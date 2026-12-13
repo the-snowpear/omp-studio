@@ -5,7 +5,34 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { StudioResourceService } from "../src/studio/services/resource-service";
 import { Settings } from "../src/config/settings";
+import { LineJournal, runJobOutputs } from "../src/async/job-output";
+import { validateResourceOperation } from "../src/studio/resources-protocol";
 import { runtimeText } from "../src/studio/locale";
+
+test("reads a caller-owned proc output stream and detects its replacement during a read", async () => {
+	const journal = new LineJournal();
+	journal.push("compiled\ntests passed\n");
+	const job = { id: "build", ownerId: "main", generation: 1, outputs: runJobOutputs(journal, undefined) };
+	let retained = job;
+	const session = {
+		sessionId: "s",
+		studioToolSession: {
+			cwd: process.cwd(),
+			settings: Settings.isolated(),
+			getSessionFile: () => undefined,
+			getAgentId: () => "main",
+			getSessionId: () => "s",
+			asyncJobManager: { getJob: () => retained, getAllJobs: () => [job] },
+		},
+	};
+	const service = new StudioResourceService(session as never);
+	const input = { kind: "resource.read" as const, sessionId: "s", uri: "proc://build/streams/0" };
+	validateResourceOperation(input);
+	expect((await service.read({ ...input, uri: "proc://build/streams" })).text).toContain(input.uri);
+	expect((await service.read(input)).text).toContain("tests passed");
+	retained = { ...job, generation: 2 };
+	await expect(service.read(input)).rejects.toThrow("no longer owned or retained");
+});
 test("native local resources paginate, bind versions and reject traversal and foreign sessions", async () => {
 	const root = await mkdtemp(join(tmpdir(), "studio-resource-"));
 	await mkdir(join(root, "local"));

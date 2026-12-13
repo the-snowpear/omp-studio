@@ -37,16 +37,18 @@ describe("MarkdownInline", () => {
     }
   });
 
-  it("routes git, session and multi-level mr URIs inside Studio without external URL opening", () => {
+  it("routes proc, git, session and multi-level mr URIs inside Studio without external URL opening", () => {
     const open = vi.fn(), openUrl = vi.fn();
     (globalThis as unknown as { ompStudioChrome?: { openUrl: typeof openUrl } }).ompStudioChrome = { openUrl };
     render(<SpillViewer.Provider value={open}><I18nProvider forcedLanguage="en"><MarkdownText text={
-      "[branch](git://branch/main) · [session](session://01JDEMO0000000000000000000) · [merge request](mr://gitlab.example.com/group/subgroup/project/41/diff/all)"
+      "[output](proc://build/streams/0) · [branch](git://branch/main) · [session](session://01JDEMO0000000000000000000) · [merge request](mr://gitlab.example.com/group/subgroup/project/41/diff/all)"
     } /></I18nProvider></SpillViewer.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "output" }));
     fireEvent.click(screen.getByRole("button", { name: "branch" }));
     fireEvent.click(screen.getByRole("button", { name: "session" }));
     fireEvent.click(screen.getByRole("button", { name: "merge request" }));
     expect(open.mock.calls).toEqual([
+      ["proc://build/streams/0"],
       ["git://branch/main"],
       ["session://01JDEMO0000000000000000000"],
       ["mr://gitlab.example.com/group/subgroup/project/41/diff/all"],

@@ -8,7 +8,12 @@ import { isEvaluationOperationKind, validateEvaluationOperation } from "./evalua
 import { type PredictionOperation, validatePredictionQuery } from "./prediction-protocol";
 import { validateChromeRelayHostOperation } from "./chrome-relay-host-protocol";
 import { isArchiveQueryKind, validateArchiveQuery } from "./archive-protocol";
-import { isRuntimeViewKind, validateRuntimeViewOperation, type RuntimeViewOperation } from "./runtime-views-protocol";
+import {
+	checkRewindOptions,
+	isRuntimeViewKind,
+	validateRuntimeViewOperation,
+	type RuntimeViewOperation,
+} from "./runtime-views-protocol";
 import { isSelectiveCommitKind, validateSelectiveCommitOperation } from "./commit-protocol";
 import { isModelServicesKind, type ModelServicesOperation } from "./model-services-protocol";
 import type { SessionOwnerOperation } from "./session-owner-protocol";
@@ -109,6 +114,13 @@ export type StudioOperation =
 	| { kind: "live.start"; deviceId?: string }
 	| { kind: "live.stop" }
 	| { kind: "queue.enqueue"; text: string }
+	| {
+			kind: "session.execute";
+			sessionId: string;
+			language: "bash" | "python";
+			code: string;
+			excludeFromContext: boolean;
+	  }
 	| { kind: "session.clearContext" }
 	| { kind: "session.drop" }
 	| { kind: "session.fork"; mode?: SessionForkMode; targetId?: string; studioTargetCwd?: string }
@@ -174,7 +186,7 @@ export type StudioOperation =
 	| { kind: "btw.ask"; question: string; images?: ImageContent[]; command?: { name: string; arguments: string } }
 	| { kind: "btw.abort"; ephemeralId: string }
 	| { kind: "btw.branch"; branchToken: string }
-	| { kind: "tan.start"; work: string }
+	| { kind: "tan.start"; work: string; name?: string }
 	| { kind: "omfg.generate"; complaint: string }
 	| { kind: "omfg.amend"; candidateId: string; feedback: string }
 	| { kind: "omfg.commit"; candidateId: string; scope: "project" | "user"; overwrite: boolean }
@@ -388,6 +400,7 @@ export interface StudioEventEnvelope {
 		| { kind: "runtime.shutdownComplete" }
 		| StudioInteractionRequiredEvent
 		| StudioInteractionResolvedEvent
+		| { kind: "tan.changed"; sessionId?: string; tan: import("./generated/contracts/tan").TanSessionView }
 		| { kind: "btw.changed"; snapshot: StudioBtwSnapshot }
 		| { kind: "evaluation.changed"; id: string; revision: number }
 		| { kind: "session.telemetry.changed"; sessionId: string; telemetry: StudioSessionTelemetry }
@@ -469,7 +482,7 @@ export interface StudioRuntimeIdentitySnapshot {
 
 export interface StudioOperatorStateSnapshot extends Pick<
 	OperatorStateSnapshot,
-	"scheduledPromptsCount" | "nextScheduledAt"
+	"scheduledPromptsCount" | "nextScheduledAt" | "sessionCapabilities" | "requestStall"
 > {
 	continuationOf?: string;
 	resumedFromSessionId?: string;
@@ -958,9 +971,20 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			exactKeys(operation, ["kind", "branchToken"]);
 			if (!nonEmptyString(operation.branchToken)) throw new StudioFrameError("Invalid BTW branch token");
 			break;
+		case "session.execute":
+			if (
+				!nonEmptyString(operation.sessionId) ||
+				(operation.language !== "bash" && operation.language !== "python") ||
+				!nonEmptyString(operation.code) ||
+				typeof operation.excludeFromContext !== "boolean"
+			)
+				throw new StudioFrameError("Invalid session execution");
+			break;
 		case "tan.start":
-			exactKeys(operation, ["kind", "work"]);
+			exactKeys(operation, ["kind", "work", "name"]);
 			if (!nonEmptyString(operation.work)) throw new StudioFrameError("Invalid TAN work request");
+			if (operation.name !== undefined && (!nonEmptyString(operation.name) || operation.name.length > 256))
+				throw new StudioFrameError("Invalid TAN name");
 			break;
 		case "omfg.generate":
 			exactKeys(operation, ["kind", "complaint"]);
@@ -1216,6 +1240,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				throw new StudioFrameError("Fork target is required");
 			break;
 		case "session.rewind.execute":
+			checkRewindOptions(operation);
 			exactKeys(operation, [
 				"kind",
 				"targetId",
@@ -1223,6 +1248,13 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				"selectedPaths",
 				"previewToken",
 				"allowStaleOverwrite",
+				"granularity",
+				"blockIndex",
+				"toolCallId",
+				"stopInFlight",
+				"summarizeBranch",
+				"summaryInstructions",
+				"reopenAsk",
 			]);
 			if (!nonEmptyString(operation.targetId) || typeof operation.restoreFiles !== "boolean")
 				throw new StudioFrameError("Invalid rewind request");

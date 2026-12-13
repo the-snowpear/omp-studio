@@ -30,7 +30,7 @@ function model(title: string): SessionHistoryReadModel {
 describe("useProjectHistories", () => {
   it("fills the initial page with six families even when siblings occupy its first slots", async () => {
     const entries = ["a", "b", "source", "1", "2", "3", "4", "5"].map((id, i) => ({
-      ...model(id).entries[0]!, sessionId: id as SessionId, ...(i < 2 && { forkedFromSessionId: "source" as SessionId }),
+      ...model(id).entries[0]!, sessionId: id as SessionId, ...(i < 2 && { parentSessionId: "source" as SessionId }),
     }));
     const query = vi.fn(async (_name: string, { limit }: { limit: number }) => ({ entries: entries.slice(0, limit), total: entries.length }));
     const client = { query } as unknown as Pick<StudioClient, "query">;

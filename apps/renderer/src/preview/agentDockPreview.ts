@@ -110,7 +110,7 @@ export function getPreviewDockAgents(zh = isZh()): readonly StudioAgentSnapshot[
     }];
   });
   // Children follow their parent in the roster's parent-first order either way.
-  return [...side, ...extra];
+  return withSubagent195([...side, ...extra], zh);
 }
 
 export const PREVIEW_DOCK_AGENTS: readonly StudioAgentSnapshot[] = getPreviewDockAgents();
@@ -124,4 +124,26 @@ export function previewAgentDisplay(agentId: string, zh = isZh()) {
     tokens: fixture.tokens,
     cost: fixture.cost,
   } : undefined;
+}
+
+/** v19.5.0 subagent fields on two demo members: shared task context with a retry in flight, and an extension-provided agent with limited actions. */
+function withSubagent195(agents: StudioAgentSnapshot[], zh: boolean): StudioAgentSnapshot[] {
+  const tasks = agents.filter(agent => agent.kind === "task");
+  const [first, second] = tasks;
+  return agents.map(agent => {
+    if (agent === first) return {
+      ...agent,
+      sharedContext: zh
+        ? "仓库：omp-studio\n分支：feat/omp-19.5.0-frontend\n约束：只改 apps/renderer/**，动效只用 tokens.css 与 motion.css 的令牌。\n目标：把 v19.5.0 的新界面接入真实合约，老版本 Runtime 降级为提示。"
+        : "Repository: omp-studio\nBranch: feat/omp-19.5.0-frontend\nLimits: change apps/renderer/** only; motion uses tokens from tokens.css and motion.css.\nGoal: wire the v19.5.0 surfaces to the real contracts and show a notice on older Runtimes.",
+      retry: { attempt: 2, maxAttempts: 4, nextRetryAt: Date.now() + 45_000, errorSummary: "429 rate_limit_error: This request would exceed your organization's rate limit." },
+    };
+    if (agent === second) return {
+      ...agent,
+      source: "extension", extensionId: "linear-sync", extensionName: "Linear Sync",
+      capabilities: { canSteer: false, canFollowUp: true, canKill: true, canRevive: false,
+        disabledReasons: zh ? { canSteer: "扩展未提供引导通道", canRevive: "扩展代理结束后不能恢复" } : { canSteer: "The extension has no steering channel", canRevive: "Extension agents can't be revived once finished" } },
+    };
+    return agent;
+  });
 }

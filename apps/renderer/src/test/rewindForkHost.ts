@@ -17,7 +17,7 @@ const items: ConversationItem[] = [
 
 /** Controlled typed transport for full App acceptance. Commands mutate session state,
  * return receipts, and subsequent reads reflect those mutations. No model/Host I/O. */
-export function createRewindForkHost(options: { legacy?: boolean; streaming?: boolean; noFiles?: boolean; singleClient?: boolean; cold?: boolean; unknownForkSupport?: boolean } = {}) {
+export function createRewindForkHost(options: { paths?: boolean; legacy?: boolean; streaming?: boolean; noFiles?: boolean; singleClient?: boolean; cold?: boolean; unknownForkSupport?: boolean } = {}) {
   const { snapshot: baseSnapshot, stateVersion: _baseStateVersion, ...base } = structuredClone(contractFixtures.bootstrap);
   const sessions = new Map([[REWIND_SOURCE_ID, new PreviewConversationTree(items, REWIND_SOURCE_ID)]]);
   const calls: { name: string; input: unknown; sessionId: string; kind: "query" | "command" | "context" }[] = [];
@@ -61,12 +61,21 @@ export function createRewindForkHost(options: { legacy?: boolean; streaming?: bo
         const id = input.sessionId ?? input.target?.sessionId ?? sessionId;
         if (request.queryName === "capabilities.get") result = capabilities();
         else if (request.queryName === "projects.list") {
-          const original = contractFixtures.queryResponses["projects.list"];
-          const model = original.ok ? original.result : undefined;
-          result = { ...model, activeWorkspaceId: REWIND_WORKSPACE_ID, workspaces: model?.workspaces.slice(0, 1).map(workspace => ({ ...workspace, workspaceId: REWIND_WORKSPACE_ID, name: "Acceptance", root: "/acceptance" })) ?? [] };
+          result = { activeWorkspaceId: REWIND_WORKSPACE_ID, workspaces: [{
+            workspaceId: REWIND_WORKSPACE_ID, name: "Acceptance", root: "/acceptance",
+            active: true, lastOpenedAt: "2026-12-01T10:03:00Z",
+          }] };
         } else if (request.queryName === "history.list") {
           const ids = input.sessionId ? [input.sessionId] : [...sessions.keys()].filter(id => sessions.get(id)!.page().items.length > 0);
-          result = { entries: ids.map(entry), total: ids.length };
+          result = { entries: ids.map(id => {
+            const row = entry(id);
+            if (!options.paths || id !== REWIND_SOURCE_ID) return row;
+            const active = sessions.get(id)!.page().items.at(-1)?.itemId;
+            return { ...row, branches: ["assistant-second", "user-second-alternative"].map((leafId, index) => ({
+              branchId: leafId, leafId, firstPrompt: index ? "Investigate another approach" : "Fix types",
+              depth: 1, isActive: active === leafId, lastActiveAt: row.lastActiveAt,
+            })) };
+          }), total: ids.length };
         } else if (request.queryName === "conversation.open") {
           const live = streams.has(id) ? [
             { kind: "conversation.message.started", sessionId: id, turnId: "stream-turn", messageId: "stream-tail", role: "assistant", createdAt: new Date().toISOString() },

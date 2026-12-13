@@ -1,3 +1,4 @@
+import { StudioExtensionLayers } from "./extension-layers-service";
 import {
 	createWorkbenchHandlers,
 	type CoreWorkbenchOperation,
@@ -72,7 +73,6 @@ import type { UnitSnapshot } from "../../daemon/protocol";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { heldShellProcesses } from "../../exec/bash-executor";
 import { killLeftoverProcesses, listLeftoverProcesses, type LeftoverProcess } from "../../exec/session-processes";
-import { cfgBashReapBackground } from "../../exec/settings";
 import { adoptService, listServices, modeService, requestService, startService } from "../../launch/services";
 import type { AgentSession } from "../../session/agent-session";
 import { SessionControlError, type SessionControlService } from "./session-control-service";
@@ -133,6 +133,7 @@ export class StudioWorkbenchService {
 	readonly queuedCompaction: StudioQueuedCompactionService;
 	readonly nativePreferences: StudioNativePreferencesService;
 	readonly featureSettings: StudioFeatureSettingsService;
+	readonly extensionLayers: StudioExtensionLayers;
 	readonly settingsRegistry: StudioSettingsRegistryService;
 	readonly portability: StudioSessionPortabilityService;
 	readonly compression: StudioSessionCompressionService;
@@ -176,6 +177,7 @@ export class StudioWorkbenchService {
 		this.scheduledPrompts = new StudioScheduledPromptsService(session);
 		this.sampling = new StudioSamplingService(session);
 		this.managedSkills = new StudioManagedSkillsService(session);
+		this.extensionLayers = new StudioExtensionLayers(session);
 		this.advisorConfig = new StudioAdvisorConfigService(session);
 		this.contextView = new StudioContextViewService(session);
 		this.titles = new StudioSessionTitlesService(session);
@@ -211,7 +213,7 @@ export class StudioWorkbenchService {
 		this.runtimeFeatures = new StudioRuntimeFeatureService(session, mcpManager);
 		this.catalog = new StudioRuntimeCatalogService(session, mcpManager, this.runtimeFeatures.mcpAuth);
 		this.modelSystemTemplates = new StudioModelSystemTemplatesService(session);
-		this.modelAuth = new StudioModelAuthService(session);
+		this.modelAuth = new StudioModelAuthService(session, this.accounts);
 		this.modelRoster = new StudioModelRosterService(session);
 		this.promptHistory = new StudioPromptHistoryService(session);
 		this.views = new StudioRuntimeViews(session, liveAudio);
@@ -305,6 +307,13 @@ export class StudioWorkbenchService {
 		throw new SessionControlError("COMMAND_BLOCKED", "Unknown native model operation");
 	}
 	readonly #handlers = createWorkbenchHandlers({
+		tan: operation => {
+			const tan = this.views.tan;
+			if (!tan) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Tangent service is unavailable");
+			return operation.kind === "tan.abort"
+				? tan.abort(operation.sessionId, operation.tanId)
+				: tan.followUp(operation.sessionId, operation.tanId, operation.text, operation.images);
+		},
 		agentSubcommands: operation => {
 			const hub = this.agentHub;
 			if (!hub) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Subagent commands are unavailable");
@@ -331,6 +340,7 @@ export class StudioWorkbenchService {
 			return this.accounts.unpin(operation.sessionId, operation.provider);
 		},
 		managedSkills: operation => this.managedSkills.execute(operation),
+		extensionLayers: operation => this.extensionLayers.execute(operation),
 		settingsRegistry: operation => this.settingsRegistry.execute(operation),
 		todoBackend: operation => this.todoBackend.execute(operation),
 		mcpAuth: operation => this.runtimeFeatures.mcpAuth.execute(operation),
@@ -446,7 +456,6 @@ export class StudioWorkbenchService {
 			const leftovers = await this.#listLeftovers();
 			return {
 				enabled,
-				reapBackground: cfgBashReapBackground.get(this.session.settings),
 				leftovers: leftovers.map(projectLeftoverProcess),
 			};
 		}
@@ -473,7 +482,7 @@ export class StudioWorkbenchService {
 				);
 			}
 			try {
-				const unit = await adoptService(session, operation.name, operation.pid);
+				const { unit } = await adoptService(session, operation.name, operation.pid);
 				return { service: projectService(unit, this.session.sessionId) };
 			} catch (error) {
 				throw new SessionControlError("COMMAND_BLOCKED", error instanceof Error ? error.message : String(error));
@@ -550,12 +559,13 @@ export class StudioWorkbenchService {
 
 	async #listLeftovers(): Promise<LeftoverProcess[]> {
 		const sessionId = this.session.sessionManager.getSessionId();
-		const excluded: number[] = [];
-		for (const job of this.session.asyncJobManager?.getAllJobs() ?? []) {
-			if (job.status === "running" && job.process) excluded.push(...job.process.pids());
-		}
+		const activePids = () =>
+			(this.session.asyncJobManager?.getAllJobs() ?? []).flatMap(job =>
+				job.status === "running" && job.process ? job.process.pids() : [],
+			);
+		const excluded = activePids();
 		const held = heldShellProcesses(sessionId);
-		const initial = listLeftoverProcesses(sessionId, held, excluded);
+		const initial = listLeftoverProcesses(sessionId, held, excluded, activePids);
 		if (initial.length === 0) return [];
 		if (cfgLaunchEnabled.get(this.session.settings)) {
 			const toolSession = this.session.studioToolSession;
@@ -577,7 +587,7 @@ export class StudioWorkbenchService {
 				);
 			}
 		}
-		return listLeftoverProcesses(sessionId, held, excluded);
+		return listLeftoverProcesses(sessionId, held, excluded, activePids);
 	}
 
 	#selectLeftovers(

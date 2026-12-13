@@ -31,14 +31,14 @@ import {
 import { StudioStateProjector } from "./state-projector";
 import type { StudioBridgeLifecycle, StudioHostRuntime } from "./studio-host-mode";
 
-const UPSTREAM_COMMIT = "95ebe3e61da61c2d6e1bfaee8e95f604db5312f0";
+const UPSTREAM_COMMIT = "a5f826f1852f60006122faf97da8a784dee50396";
 /**
  * Must match `omp-patch/patches/series.json` `patchsetVersion`. The Runtime
  * reports `${VERSION}-${PATCHSET_VERSION}` in its Studio Hello, and packaging
  * refuses to sign an artifact whose probed identity disagrees with the series,
  * so a stale value here fails the build (see `scripts/build-omp-host.mjs`).
  */
-const PATCHSET_VERSION = "studio.12";
+const PATCHSET_VERSION = "studio.10";
 
 /** Reads and interrupts must not wait for `core.prompt` to finish. Prompt holds
  *  `#dispatchQueue` for the whole turn, including 503 auto-retry backoff. */
@@ -448,7 +448,7 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 							});
 						if (
 							CONCURRENT_DISPATCH_OPERATION_KINDS.has(request.operation.kind) ||
-							isConcurrentStudioOperation(request.operation.kind)
+							isConcurrentStudioOperation(request.operation)
 						) {
 							void dispatch().catch(error => {
 								logger.warn("Studio Bridge concurrent dispatch failed", {

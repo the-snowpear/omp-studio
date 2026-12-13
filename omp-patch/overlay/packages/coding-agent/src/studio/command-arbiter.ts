@@ -84,8 +84,11 @@ const LIVE_TURN_OPERATION_KINDS = new Set<string>([
 ]);
 
 /** The wire dispatcher and command lease must agree on mid-turn operations. */
-export function isConcurrentStudioOperation(kind: string): boolean {
-	return CONCURRENT_WITH_LEASE_OPERATION_KINDS.has(kind);
+export function isConcurrentStudioOperation(operation: StudioRequest["operation"]): boolean {
+	return (
+		(operation.kind === "session.rewind.execute" && operation.stopInFlight === true) ||
+		CONCURRENT_WITH_LEASE_OPERATION_KINDS.has(operation.kind)
+	);
 }
 
 const DEFERRED_SESSION_PREFERENCE_KINDS = new Set<string>([
@@ -222,7 +225,8 @@ export class StudioRuntimeCommandArbiter {
 		if (
 			request.expectedStateVersion !== undefined &&
 			request.expectedStateVersion !== state.stateVersion &&
-			!LIVE_TURN_OPERATION_KINDS.has(request.operation.kind)
+			!LIVE_TURN_OPERATION_KINDS.has(request.operation.kind) &&
+			!isConcurrentStudioOperation(request.operation)
 		) {
 			throw new StudioRuntimeCommandError("STATE_VERSION_CONFLICT", "State version does not match");
 		}
@@ -246,7 +250,7 @@ export class StudioRuntimeCommandArbiter {
 		) {
 			throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "An interaction is active");
 		}
-		if (isConcurrentStudioOperation(request.operation.kind)) {
+		if (isConcurrentStudioOperation(request.operation)) {
 			return await execute();
 		}
 		if (this.#lease !== undefined) {

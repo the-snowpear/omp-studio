@@ -14,6 +14,7 @@ const PANEL_ZH_LABELS: Record<string, { title?: string; menuTitle?: string }> = 
   "local-files": { title: "会话本地文件" },
   "spill-output": { title: "完整输出" },
   "token-counter": { title: "Token 计数", menuTitle: "离线 Token 计数" },
+  "request-debug": { title: "请求调试", menuTitle: "请求调试 · Request debug" },
 };
 
 export function localizePanelDefinition(definition: PanelDefinition, zh: boolean): PanelDefinition {
@@ -50,4 +51,5 @@ export const WORKBENCH_PANELS: readonly PanelDefinition[] = [
   { id: "logs", title: "OMP Logs", icon: "book" },
   { id: "pvlogs", title: "Preview Logs", icon: "globe" },
   { id: "btw", chatCompatible: true, title: "BTW", icon: "sparkles", initialHeight: 360 },
+  { id: "request-debug", title: "Request debug", icon: "console", minHeight: 240, initialHeight: 480 },
 ];

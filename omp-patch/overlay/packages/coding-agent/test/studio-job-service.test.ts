@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
+import { AsyncJobManager, type AsyncJob } from "../src/async/job-manager";
+import { LineJournal, runJobOutputs } from "../src/async/job-output";
+import { inspectAsyncJob } from "../src/session/async-job-views";
+import { expiredJobTail, watchShellOutput } from "../src/studio/services/job-output";
 import {
 	StudioJobError,
 	StudioJobService,
+	taskJobProgress,
 	type StudioJobsPort,
 	type StudioJobConfirmationGate,
 } from "@oh-my-pi/pi-coding-agent/studio/services/job-service";
@@ -79,6 +83,7 @@ const SECRET = "D:/secret/jobs/private.jsonl";
 function job(id: string, overrides: Partial<AsyncJob> = {}): AsyncJob {
 	return {
 		id,
+		generation: 1,
 		type: "task",
 		status: "running",
 		startTime: 1_700_000_000_000,
@@ -136,6 +141,75 @@ function fixture(options: { confirm?: boolean; confirmationGate?: StudioJobConfi
 }
 
 describe("StudioJobService job tree and widgets", () => {
+	test("an & child streams its journal into the strip and inspector, then keeps only the owner's delivered tail", async () => {
+		const manager = new AsyncJobManager({ consumedResultEvictionMs: 5 });
+		const journal = new LineJournal();
+		const done = Promise.withResolvers<string>();
+		const changed = Promise.withResolvers<void>();
+		const stop = watchShellOutput(manager, changed.resolve);
+		const service = new StudioJobService(manager, { get: () => undefined });
+		const session = {
+			sessionId: "s",
+			asyncJobManager: manager,
+			inspectAsyncJob: (id: string) => inspectAsyncJob(manager, "Main", id),
+		} as unknown as AgentSession;
+		try {
+			const id = manager.register("bash", "node", () => done.promise, {
+				ownerId: "Main",
+				origin: "shellChild",
+				outputs: runJobOutputs(journal, undefined),
+			});
+			journal.push("first\nsecond\n");
+			await changed.promise;
+			expect(service.get(id).latestLine).toBe("second");
+			journal.push("third\n");
+			expect((await inspectStudioJob(session, id)).output).toBe("first\nsecond\nthird");
+			const uri = `proc://${id}/streams/0`;
+			manager.getJob(id)!.resultTail = { streamId: 0, uri, from: 3, lines: ["third"] };
+			done.resolve("exit 0");
+			await manager.waitForAll();
+			expect((await inspectStudioJob(session, id, "out")).output).toContain("third");
+			manager.consumeJobResults([id]);
+			for (let n = 0; n < 100 && manager.getJob(id); n++) await Bun.sleep(10);
+			expect(expiredJobTail(manager, "Main", id)?.text).toBe("third");
+			expect(expiredJobTail(manager, "Other", id)).toBeUndefined();
+			stop();
+			expect(expiredJobTail(manager, "Main", id)).toBeUndefined();
+		} finally {
+			done.resolve("exit 0");
+			stop();
+			await manager.dispose({ timeoutMs: 1000 });
+		}
+	});
+	test("follows redirected output, pins an explicit source and resumes the primary output when it flows", async () => {
+		let modified = 0;
+		const redirected = {
+			id: "file:1",
+			kind: "file",
+			producer: "build",
+			consumer: "build.log",
+			bytes: 10,
+			open: true,
+			modified: Date.now(),
+			tail: () => "compiled module",
+		};
+		const session = {
+			sessionId: "s",
+			inspectAsyncJob: () => ({ pids: [], output: "starting", outputModified: modified, streams: [redirected] }),
+		} as unknown as AgentSession;
+		expect((await inspectStudioJob(session, "build")).output).toBe("compiled module");
+		expect((await inspectStudioJob(session, "build", "out")).output).toBe("starting");
+		modified = Date.now();
+		expect((await inspectStudioJob(session, "build", "file:1")).output).toBe("compiled module");
+		expect((await inspectStudioJob(session, "build")).output).toBe("starting");
+		await expect(inspectStudioJob(session, "build", "file:2")).rejects.toThrow();
+	});
+
+	test("lists only the latest terminal-clean line of a running shell job", () => {
+		const { service, jobs } = fixture();
+		jobs.set("build", job("build", { type: "bash", progressText: "start\n\x1b[32mcompiled\x1b[0m\n" }));
+		expect(service.list({ callerAgentId: "Main" })[0]?.latestLine).toBe("compiled");
+	});
 	test("lists only observed widgets without authoring until an inspector shows the job", async () => {
 		let authored = 0;
 		const widgets = new JobWidgets({
@@ -233,14 +307,36 @@ describe("StudioJobService job tree and widgets", () => {
 		h.jobs.set(
 			"task-1",
 			job("task-1", {
-				latestDetails: { progress: [{ id: "task-1", stage: " wiring the parser ", completionPercent: 140 }] },
+				latestDetails: {
+					progress: [
+						{
+							id: "task-1",
+							stage: " wiring the parser ",
+							completionPercent: 140,
+							retryState: {
+								attempt: 3,
+								maxAttempts: 10,
+								startedAtMs: 1_000,
+								delayMs: 18_000,
+								errorMessage: "busy",
+							},
+						},
+					],
+				},
 			}),
 		);
 		const row = h.service.get("task-1");
 		expect(row.stage).toBe("wiring the parser");
 		expect(row.completionPercent).toBe(100);
+		expect(taskJobProgress(h.jobs.get("task-1")!).retry).toEqual({
+			attempt: 3,
+			maxAttempts: 10,
+			nextRetryAt: 19_000,
+			errorSummary: "busy",
+		});
 		h.jobs.get("task-1")!.status = "completed";
 		expect(h.service.get("task-1").completionPercent).toBeUndefined();
+		expect(taskJobProgress(h.jobs.get("task-1")!).retry).toBeUndefined();
 	});
 });
 

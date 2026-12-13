@@ -1,7 +1,9 @@
+import type { SessionHistoryBranchSummary } from "@omp-studio/client-contract";
+
 /**
  * 侧栏分叉树：从同一会话分叉出的对话收在原会话下面。
  *
- * 父子关系来自会话目录（`forkedFromSessionId`）；刚分叉、目录还没刷新到的
+ * 父子关系来自会话目录（`parentSessionId`）；刚分叉、目录还没刷新到的
  * 新会话先用本窗口记下的来源顶上。折叠与「移出」是纯 Renderer 布局记忆
  * （localStorage，与 expandMemory 同介质），不进 Host；预览模式只留在内存里。
  */
@@ -13,6 +15,7 @@ export function forkKey(targetId: string | null, workspaceId: string, sessionId:
 
 export interface ForkTreeSnapshot {
   readonly folded: ReadonlySet<string>;
+  readonly expanded: ReadonlySet<string>;
   /** Forks the operator moved out of their source's family. */
   readonly detached: ReadonlySet<string>;
   /** Forks made in this window, until the catalog lists their source itself. */
@@ -24,7 +27,9 @@ export interface ForkTreeSnapshot {
 export interface ForkRow<T> {
   readonly item: T;
   readonly key: string | undefined;
-  /** Every fork below this row, shown or folded away. */
+  /** A path is a view of its owning session, never another paginated item. */
+  readonly branch?: { summary: SessionHistoryBranchSummary; number: number };
+  /** Every descendant below this row, shown or folded away. */
   readonly forks: number;
   readonly folded: boolean;
   readonly children: readonly ForkRow<T>[];
@@ -48,6 +53,8 @@ export interface ForkListRules<T> {
   rankOf: (item: T) => number;
   /** The source the session catalog records for a row. */
   listedSourceOf: (item: T) => string | undefined;
+  pathsOf?: (item: T) => readonly SessionHistoryBranchSummary[] | undefined;
+  originOf?: (item: T) => string | undefined;
   isActive: (item: T) => boolean;
 }
 
@@ -59,7 +66,7 @@ export interface ForkListRules<T> {
  * folding a family never moves other conversations behind "load more".
  */
 export function layoutForks<T>(
-  items: readonly T[], { sessionIdOf, listedSourceOf, rankOf, isActive }: ForkListRules<T>,
+  items: readonly T[], { sessionIdOf, listedSourceOf, pathsOf, originOf, rankOf, isActive }: ForkListRules<T>,
   state: ForkTreeSnapshot, limit: number, targetId: string | null, workspaceId: string,
 ): ForkLayout<T> {
   const ids = items.map(sessionIdOf);
@@ -85,9 +92,30 @@ export function layoutForks<T>(
   const children = items.map((): number[] => []);
   parents.forEach((parent, index) => { if (parent !== undefined) children[parent]!.push(index); });
 
-  function pathTo(index: number | undefined): string[] {
+  // The History page also lists other sessions in a family's root summary.
+  // All actual conversations already have rows. Only insert this session's leaves.
+  const paths = items.map((item, i) => {
+    const local = new Map<string, SessionHistoryBranchSummary>();
+    if (keys[i]) for (const branch of pathsOf?.(item) ?? []) {
+      if (branch.leafId && (!branch.sessionId || branch.sessionId === ids[i])) local.set(branch.leafId, branch);
+    }
+    return local.size > 1 ? local : undefined;
+  });
+  const pathKey = (index: number, leaf: string) => JSON.stringify([keys[index], leaf]);
+  const origins = items.map((item, index) => {
+    const parent = sources[index];
+    const leaf = originOf?.(item);
+    return parent !== undefined && leaf && paths[parent]?.has(leaf) ? pathKey(parent, leaf) : undefined;
+  });
+  function pathTo(index: number, parent = parents[index]): string[] {
     const path: string[] = [];
-    for (let at = index; at !== undefined; at = parents[at]) path.push(keys[at]!);
+    while (parent !== undefined) {
+      const origin = origins[index];
+      if (origin) path.push(origin);
+      path.push(keys[parent]!);
+      index = parent;
+      parent = parents[index];
+    }
     return path;
   }
   let budget = limit;
@@ -95,22 +123,48 @@ export function layoutForks<T>(
   let hidden = 0;
   let activePath: readonly string[] | undefined;
   const walk = (index: number, shown: boolean): ForkRow<T> => {
-    const key = keys[index];
-    const folded = key !== undefined && children[index]!.length > 0 && state.folded.has(key);
-    if (isActive(items[index]!)) activePath = pathTo(parents[index]);
+    const key = keys[index], item = items[index]!, local = paths[index];
+    const kids = children[index]!;
+    const active = isActive(item);
+    // Keep inactive history-only rows compact until explicitly opened.
+    const folded = key !== undefined && (kids.length > 0 || !!local) &&
+      (state.folded.has(key) || (!!local && !kids.length && !active && !state.expanded.has(key)));
+    if (active) activePath = [...(local && key ? [key] : []), ...pathTo(index)];
     if (shown) shownRows += 1;
     else hidden += 1;
     let forks = 0;
     const rows: ForkRow<T>[] = [];
-    for (const child of children[index]!) {
-      const result = walk(child, shown && !folded);
-      forks += 1 + result.forks;
-      if (shown && !folded) rows.push(result);
+    const groups = new Map<string | undefined, number[]>();
+    for (const child of kids) {
+      const group = groups.get(origins[child]) ?? [];
+      group.push(child);
+      groups.set(origins[child], group);
     }
+    const renderKids = (group: string | undefined, visible: boolean, out: ForkRow<T>[]) => {
+      let count = 0;
+      for (const child of groups.get(group) ?? []) {
+        const result = walk(child, visible);
+        count += 1 + result.forks;
+        if (visible) out.push(result);
+      }
+      return count;
+    };
+    if (local) {
+      let number = 0;
+      for (const [leaf, summary] of local) {
+        const id = pathKey(index, leaf);
+        const closed = groups.has(id) && state.folded.has(id);
+        const children: ForkRow<T>[] = [];
+        const count = renderKids(id, shown && !folded && !closed, children);
+        forks += 1 + count;
+        if (shown && !folded) rows.push({ key: id, item, branch: { summary, number: ++number }, forks: count, folded: closed, children });
+      }
+    }
+    forks += renderKids(undefined, shown && !folded, rows);
     const source = sources[index];
     return {
-      item: items[index]!, key, forks, folded, children: rows,
-      ...(source === undefined ? {} : { source: { item: items[source]!, path: pathTo(source), attached: parents[index] === source } }),
+      item, key, forks, folded, children: rows,
+      ...(source === undefined ? {} : { source: { item: items[source]!, path: pathTo(index, source), attached: parents[index] === source } }),
     };
   };
   // Keep a detached fork near its source only within the same priority tier.
@@ -145,15 +199,15 @@ const STORAGE_KEY = "omp.sidebar.forkTree";
 /* 上限只防存储无限膨胀；正常使用远达不到。 */
 const MAX_KEYS = 512;
 
-function readStored(): { folded: string[]; detached: string[] } {
+function readStored(): { folded: string[]; expanded: string[]; detached: string[] } {
   const ids = (value: unknown) => Array.isArray(value)
     ? value.filter((id): id is string => typeof id === "string" && id.length > 0).slice(-MAX_KEYS)
     : [];
   try {
     const stored = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}") as Record<string, unknown>;
-    return { folded: ids(stored.folded), detached: ids(stored.detached) };
+    return { folded: ids(stored.folded), expanded: ids(stored.expanded), detached: ids(stored.detached) };
   } catch {
-    return { folded: [], detached: [] };
+    return { folded: [], expanded: [], detached: [] };
   }
 }
 
@@ -169,15 +223,18 @@ export class ForkTreeMemory {
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly persist: boolean) {
-    const stored = persist ? readStored() : { folded: [], detached: [] };
-    this.state = { folded: new Set(stored.folded), detached: new Set(stored.detached), sources: new Map(), arrived: undefined };
+    const stored = persist ? readStored() : { folded: [], expanded: [], detached: [] };
+    this.state = { folded: new Set(stored.folded), expanded: new Set(stored.expanded), detached: new Set(stored.detached), sources: new Map(), arrived: undefined };
   }
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = () => this.state;
 
-  toggleFolded(key: string): void {
-    this.update({ folded: this.state.folded.has(key) ? without(this.state.folded, key) : new Set(this.state.folded).add(key) });
+  toggleFolded(key: string, folded = this.state.folded.has(key)): void {
+    this.update({
+      folded: folded ? without(this.state.folded, key) : new Set(this.state.folded).add(key),
+      expanded: folded ? new Set(this.state.expanded).add(key) : without(this.state.expanded, key),
+    });
   }
 
   /** Opens folds that hide a row the operator went to; a fold they close over it stays closed. */
@@ -200,7 +257,9 @@ export class ForkTreeMemory {
   recordFork(targetId: string | null, workspaceId: string, sessionId: string, source: string): void {
     const key = forkKey(targetId, workspaceId, sessionId);
     const folded = without(this.state.folded, forkKey(targetId, workspaceId, source));
-    this.update({ sources: new Map(this.state.sources).set(key, source), folded, arrived: key });
+    const sources = new Map(this.state.sources).set(key, source);
+    if (sources.size > MAX_KEYS) sources.delete(sources.keys().next().value!);
+    this.update({ sources, folded, arrived: key });
   }
 
   settle(key: string): void {
@@ -209,10 +268,11 @@ export class ForkTreeMemory {
 
   private update(patch: Partial<ForkTreeSnapshot>): void {
     const next = { ...this.state, ...patch };
-    if (this.persist && (next.folded !== this.state.folded || next.detached !== this.state.detached)) {
+    if (this.persist && (next.folded !== this.state.folded || next.expanded !== this.state.expanded || next.detached !== this.state.detached)) {
       try {
         globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({
           folded: [...next.folded].slice(-MAX_KEYS),
+          expanded: [...next.expanded].slice(-MAX_KEYS),
           detached: [...next.detached].slice(-MAX_KEYS),
         }));
       } catch {

@@ -31,7 +31,7 @@ export function ForkFoldButton({ row, memory }: { row: ForkRow<unknown>; memory:
   if (row.forks === 0 || key === undefined) return null;
   const label = row.folded ? t("sidebar.showForks", { count: row.forks }) : t("sidebar.hideForks");
   return (
-    <button type="button" className="t-fold" aria-expanded={!row.folded} aria-label={label} data-tip={label} onClick={() => memory.toggleFolded(key)}>
+    <button type="button" className="t-fold" aria-expanded={!row.folded} aria-label={label} data-tip={label} onClick={() => memory.toggleFolded(key, row.folded)}>
       <Icon name="chevron-r" extra="sm" />
     </button>
   );
@@ -58,7 +58,7 @@ export function ForkMenuItems<T>({ row, titleOf, memory, run }: {
   if (key === undefined) return null;
   const items: ReactNode[] = [];
   if (row.forks > 0) {
-    items.push(<MenuItem key="fold" icon={row.folded ? "chevron-d" : "chevron-u"} onClick={() => run(() => memory.toggleFolded(key))}>
+    items.push(<MenuItem key="fold" icon={row.folded ? "chevron-d" : "chevron-u"} onClick={() => run(() => memory.toggleFolded(key, row.folded))}>
       {row.folded ? t("sidebar.showForks", { count: row.forks }) : t("sidebar.hideForks")}
     </MenuItem>);
   }

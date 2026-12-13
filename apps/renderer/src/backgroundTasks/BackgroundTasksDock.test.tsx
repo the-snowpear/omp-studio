@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
+import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider, PreviewSurface } from "../preview/PreviewContext";
 import { activityHub } from "../notifications/activityStore";
@@ -22,15 +23,15 @@ import * as serviceCommands from "../services/serviceCommands";
 let frames: FrameRequestCallback[] = [];
 function flush() { act(() => { const pending = frames; frames = []; pending.forEach(callback => callback(0)); }); }
 afterEach(() => { cleanup(); activityHub.resetForTests(); localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); frames = []; });
-function Surface({ client }: { client: StudioClient }) {
+function Surface({ client, strip }: { client: StudioClient; strip?: boolean }) {
   const { layout } = useDock();
   return <>
     <div className="adaptive-workbench" data-dock-window="main-surface"><div className="convo-wrap"><DockRail mode={layout.rail.mode} /></div><DockGroupRegion region="right" visible={layout.right.visible} /></div>
     <DockFloatingLayer />
-    <BackgroundTasksDock client={client} scopeKey="preview-task-test" available={false} jobsReady={false} workbenchVisible canListServices={false} canStopServices={false} canCancelJobs={false} />
+    <BackgroundTasksDock stripHost={strip ? document.getElementById("job-strip") : null} client={client} scopeKey="preview-task-test" available={false} jobsReady={false} workbenchVisible canListServices={false} canStopServices={false} canCancelJobs={false} />
   </>;
 }
-function setup(collapsed = false, manager?: WorkbenchWindows) {
+function setup(collapsed = false, manager?: WorkbenchWindows, strip = false) {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
   vi.stubGlobal("cancelAnimationFrame", () => {});
@@ -52,7 +53,7 @@ function setup(collapsed = false, manager?: WorkbenchWindows) {
   store.dispatch({ type: "railMode", mode: "expanded" });
   store.dispatch({ type: "card", panel: "jobs", collapsed });
   const client = { command: vi.fn() } as unknown as StudioClient;
-  render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled><WindowFocusContext.Provider value={focus}><DockProvider definitions={WORKBENCH_PANELS} store={store}><Surface client={client} /></DockProvider></WindowFocusContext.Provider></PreviewModeProvider></I18nProvider>);
+  render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled><WindowFocusContext.Provider value={focus}><DockProvider definitions={WORKBENCH_PANELS} store={store}><Surface client={client} strip={strip} /></DockProvider></WindowFocusContext.Provider></PreviewModeProvider></I18nProvider>);
   flush(); flush();
   return { store, client, focus };
 }
@@ -174,6 +175,45 @@ function clickCardJob(index = 0) {
   fireEvent.click(button, { detail: 1 });
   flush(); flush();
 }
+
+it("keeps a real shell job visible when another process sorts above this session's main agent", () => {
+  const strip = document.createElement("div");
+  const store = new DockStore(null);
+  const snapshot = {
+    agents: [{ kind: "main", agentId: "11388", peer: true }, { kind: "main", agentId: "Main" }],
+    jobs: [
+      { jobId: "build", generation: 1, ownerAgentId: "Main", type: "bash", label: "Build", status: "running", latestLine: "module 3" },
+      { jobId: "other", generation: 1, ownerAgentId: "11388", type: "bash", label: "Other session", status: "running" },
+    ],
+  } as unknown as OperatorStateSnapshot;
+  render(<I18nProvider forcedLanguage="en"><DockProvider definitions={WORKBENCH_PANELS} store={store}>
+    <BackgroundTasksDock stripHost={strip} snapshot={snapshot} sessionId="local" scopeKey="local" available jobsReady workbenchVisible
+      canListServices={false} canStopServices={false} canCancelJobs={false} />
+  </DockProvider></I18nProvider>);
+  expect(strip.textContent).toContain("module 3");
+  expect(strip.textContent).not.toContain("Other session");
+});
+
+it("opens the clicked strip job, reuses its details from the context menu and shares cancellation with the card", () => {
+  render(<div id="job-strip" />);
+  const { store, client } = setup(false, undefined, true);
+  const strip = document.getElementById("job-strip")!;
+  const row = (name: string) => within(strip).getByText(name).closest("button")!;
+  fireEvent.click(row("tsc -b --watch")); flush(); flush();
+  const id = rightJobs(store)[0]!;
+  const detail = panelBody(id);
+  expect(detail.querySelector(".bt-detail h3")?.textContent).toBe("tsc -b --watch");
+  expect(detail.querySelector(".ji-output")?.textContent).toContain("Found 0 errors");
+  fireEvent.contextMenu(row("rg | sed | sort"));
+  fireEvent.click(within(strip).getAllByRole("menuitem")[0]!); flush(); flush();
+  expect(rightJobs(store)).toEqual([id]);
+  expect(detail.querySelector(".bt-detail h3")?.textContent).toBe("rg | sed | sort");
+  fireEvent.contextMenu(row("rg | sed | sort"));
+  fireEvent.click(within(strip).getAllByRole("menuitem")[1]!); flush(); flush();
+  expect(strip.textContent).not.toContain("rg | sed | sort");
+  expect(detail.querySelector(".bt-detail-summary")?.textContent).toContain("已取消");
+  expect(client.command).not.toHaveBeenCalled();
+});
 
 it("switches different tasks inside one right-side page without opening a float", () => {
   const { store } = setup();

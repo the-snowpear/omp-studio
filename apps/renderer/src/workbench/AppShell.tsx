@@ -1,6 +1,8 @@
 import { supportsWorkbenchReads } from "../workbenchRead";
 import { CHAT_WORKSPACE_ID, type ChatSystemPromptConfig, type SessionKind } from "@omp-studio/client-contract";
 import { revealWorkspaceFile } from "../fileBrowser/fileBrowserLinks";
+import { Runtime195Provider } from "../client/Runtime195Context";
+import { useRuntime195Value } from "./Runtime195Surfaces";
 import { useSessionLifetime, useOwnerRef, useOwnerState } from "../conversationWorkspace/SessionSurface";
 import { openReadyConversation } from "../conversationWorkspace/client";
 import { pickProject as chooseHostProject } from "../web/chooseProject";
@@ -112,7 +114,7 @@ import { ProjectHistoryStore, streamingProjectHistoryRefreshKey, useProjectHisto
 import { createResumeGenerationGate, ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
 import { createSerialTaskQueue } from "../workspaceActionQueue";
 import { applyDraftPreset, draftSessionInput, DRAFT_PRESET_MEMORY_KEY } from "./draftSession";
-import { type ArchivePending, type ClientStateSource, type ProjectShellActionResult, type Route, type SecondaryRoute, type ShellChrome, type ShellDialog, type ThreadRowActionKind, type ViewState } from "./types";
+import { type ArchivePending, type ClientStateSource, type ProjectShellActionResult, type Route, type SecondaryRoute, type ShellChrome, type ShellDialog, type PathRequest, type ThreadRowActionKind, type ViewState } from "./types";
 import { CURRENT_PROJECT, PROJECT_THREADS_INITIAL, PROJECT_THREADS_PAGE, PROJECT_THREADS_QUERY_MAX, type SelectedProject } from "./sessionSelection";
 import { SECONDARY_META, isSecondary, parseRoute, snapshotFrom } from "./shellState";
 import { archiveConfirmIsStreaming, partialSessionDeletionNotice, resumePreparedHistoryEntry, runtimeSettingsPropsOf, shouldOpenLiveProvisional } from "./sessionActions";
@@ -782,6 +784,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     state.bootstrap?.capabilityManifest,
   );
   const environment = state.model.environment;
+  const runtime195 = useRuntime195Value({ upstreamVersion: runtime?.upstreamVersion, runtimeVersion: runtime?.runtimeVersion, manifest: capabilities, preview: previewMode.preview });
   const hubWorkspaceId = previewMode.preview ? undefined : selectedProject?.id;
   const hubFileIndex = useMemo(
     () => (previewMode.preview || hubWorkspaceId === undefined
@@ -1769,7 +1772,10 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           return next;
         });
       }
+      // Archiving releases the Runtime. Discard cached views bound to that lease, but keep drafts.
       if (selectedHistoryId === entry.historyId) onNewThread();
+      mdi?.store.removeSessionViews(executionTarget.id, workspaceId, archivedIds, t("menu.newThread"),
+        state.route === "history" ? mdi.document.id : undefined);
       await sessionWait(() => refreshHistoryModels(workspaceId));
       setShellNotice({ text: zhRef.current ? `已归档「${entry.title}」，可在会话历史页查看` : `Archived "${entry.title}"; view it in History`, icon: "archive" });
     }));
@@ -1887,7 +1893,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       void sessionAction(() => getDefaultThumbStore().dropSession(String(id)).catch(() => {}));
     }
     setProvisionalThreadsBySession(current => Object.fromEntries(Object.entries(current).filter(([id]) => !deleted.has(id))));
-    mdi?.store.removeDeletedSessions(executionTarget.id, workspaceId, deleted, t("menu.newThread"), keepHistory ? mdi.document.id : undefined);
+    mdi?.store.removeSessionViews(executionTarget.id, workspaceId, deleted, t("menu.newThread"), keepHistory ? mdi.document.id : undefined);
   };
 
   const refreshAfterDeletion = async (workspaceId: WorkspaceId | undefined) => {
@@ -1962,7 +1968,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     const threads = new Set(ids.map(id => PREVIEW_HISTORY_THREADS[id] ?? id));
     if (mdi) {
       mdi.store.recordPreviewDeletion([...threads]);
-      mdi.store.removeDeletedSessions(executionTarget.id, previewProjectId, threads, t("menu.newThread"), keepHistory ? mdi.document.id : undefined);
+      mdi.store.removeSessionViews(executionTarget.id, previewProjectId, threads, t("menu.newThread"), keepHistory ? mdi.document.id : undefined);
     } else {
       setLocalPreviewDeletes(current => new Set([...current, ...threads]));
     }
@@ -2031,6 +2037,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   };
 
   // Header, topbar and row menus share the exact same confirmation path as /fork.
+  const [pathRequest, setPathRequest] = useOwnerState<PathRequest>(scope);
   const [forkNonce, setForkNonce] = useOwnerState(scope, 0);
   const forkThread = () => { onRoute("workbench"); setForkNonce(value => value + 1); };
 
@@ -2712,14 +2719,16 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     const draftId = destination.hasMessages ? undefined : createDraftId();
     const owner = draftId ?? (isPreview ? destination.previewThreadId ?? destination.sessionId : destination.sessionId);
     pendingForkFills.add(draft);
+    composerDraftBook.prepareActivation(owner);
+    const source = isPreview ? previewThreadId : destination.sourceSessionId;
     composerDraftBook.set(owner, draft, {
       kind: draftId ? "new-chat" : "session", workspaceId: project, sessionKind: sourceRef.sessionKind,
-      ...(draftId && { forkedFromSessionId: destination.sourceSessionId }),
+      ...(draftId && { forkedFromSessionId: source }),
     });
+    const child = isPreview && !draftId ? destination.previewThreadId : destination.sessionId;
+    if (source && child) forkTreeMemory(isPreview).recordFork(executionTarget.id, project, child, source);
     if (draftId) composerDraftBook.bindSession(draftId, destination.sessionId);
-    if (isPreview && destination.previewThreadId && destination.hasMessages) registerPreviewForkThread(destination.previewThreadId, project, destination.keptItemIds?.length ?? 0);
-    // The sidebar nests the fork under its source before the catalog lists it.
-    forkTreeMemory(isPreview).recordFork(executionTarget.id, project, destination.sessionId, destination.sourceSessionId);
+    if (isPreview && destination.previewThreadId && destination.hasMessages) registerPreviewForkThread(destination.previewThreadId, project, destination.keptItemIds?.length ?? 0, source, destination.originLeafId);
     if (!isPreview) {
       if (destination.hasMessages) provisionalStore.setCache(current => ({ ...current, [destination.sessionId]: {
         workspaceId: project, sessionId: destination.sessionId as SessionId, title, titleState: "stable", running: false, submitted: true,
@@ -3577,8 +3586,34 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     onLoadProjectHistory: (workspaceId) => {
       if (!previewMode.preview) void sessionAction(() => loadProjectHistory(workspaceId as WorkspaceId, projectList.snapshot().limits[sidebarProjectKey(workspaceId)]));
     },
-    onSelectThread: (entry, workspaceId) => {
-      openHistoryEntry(entry, workspaceId);
+    onSelectThread: (entry, workspaceId, branch, action = "switch") => {
+      if (!branch || previewMode.preview) {
+        void openHistoryEntry(entry, workspaceId);
+        return;
+      }
+      void sessionAction(() => workspaceActionQueue.enqueue(async () => {
+        try {
+          const target = branch.sessionId && branch.sessionId !== entry.sessionId
+            ? (await client.query("history.list", { ...(workspaceId ? { workspaceId } : {}), sessionId: branch.sessionId, limit: 1 })).entries.find(row => row.sessionId === branch.sessionId)
+            : entry;
+          if (!target) throw new Error(zhRef.current ? "找不到所选分支" : "The selected branch is unavailable");
+          if (!branch.leafId || !target.sessionId || (action === "switch" && branch.isActive)) {
+            await openHistoryEntry(target, workspaceId, { skipQueue: true });
+            return;
+          }
+          const request = { action, leafId: branch.leafId, sessionId: target.sessionId, prompt: branch.firstPrompt };
+          if (mdi) {
+            if (!go("workbench")) return;
+            mdi.store.requestPath({ targetId: executionTarget.id, workspaceId: workspaceId ?? mdi.document.ref.workspaceId,
+              sessionId: target.sessionId, historyId: target.historyId, threadId: target.threadId }, request, target.title);
+          } else {
+            await sessionWait(() => openHistoryEntry(target, workspaceId, { resumeForAction: true, skipQueue: true }));
+            setPathRequest(request);
+          }
+        } catch (cause) {
+          setSessionActionError(hostErrorMessage(cause, zhRef.current ? "打开分支失败" : "Could not open branch"));
+        }
+      }));
     },
     onSelectProvisionalThread: openProvisionalThread,
     onPickProject: () => {
@@ -3621,13 +3656,19 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     projectThreadLimits,
     hiddenPreviewThreads: previewHiddenThreads,
     onSelectPreviewProject: selectPreviewProject,
-    onSelectPreviewThread: (id) => {
+    onSelectPreviewThread: (id, branch, action = "switch") => {
+      const request = branch?.leafId ? { action, leafId: branch.leafId, sessionId: id, prompt: branch.firstPrompt } : undefined;
       if (mdi) {
         const hit = findPreviewThread(id, zh);
-        if (hit) mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId: hit.project.id, previewProjectId: hit.project.id, previewThreadId: id });
+        if (hit) {
+          const ref = { targetId: executionTarget.id, workspaceId: hit.project.id, previewProjectId: hit.project.id, previewThreadId: id };
+          if (request) mdi.store.requestPath(ref, request, hit.thread.title);
+          else mdi.store.openFromDirectory(ref);
+        }
         go("workbench");
         return;
       }
+      if (request) setPathRequest(request);
       setPreviewThreadId(id);
       const hit = findPreviewThread(id, zh);
       if (hit) {
@@ -3698,7 +3739,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   useEffect(() => {
     if (!mdi?.active || !windowAction) return;
     mdi.store.takeAction(mdi.document.id);
-    if (windowAction.kind === "archive") requestArchiveThread(windowAction.entry, windowAction.workspaceId as WorkspaceId);
+    if (windowAction.kind === "path") setPathRequest(windowAction.request);
+    else if (windowAction.kind === "archive") requestArchiveThread(windowAction.entry, windowAction.workspaceId as WorkspaceId);
     else if (windowAction.kind === "delete") requestSidebarDelete({ kind: "real", entry: windowAction.entry, workspaceId: windowAction.workspaceId as WorkspaceId });
     else runThreadRowAction(windowAction.entry, windowAction.workspaceId as WorkspaceId, windowAction.kind);
   }, [mdi?.active, windowAction?.id]);
@@ -3930,6 +3972,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   }, [mdi?.store, mdi?.document.id]);
   useLayoutEffect(focusPendingComposer);
   return (
+    <Runtime195Provider value={runtime195}>
     <AnnotationsProvider client={client} workspaceId={hubWorkspaceId} sessionId={viewedSessionId} runtimeSessionId={snapshot?.sessionId} onInsert={insertPreparedPrompt} ownerKey={mdi?.ownerKey}>
     <BrowserRevealProvider value={pureChat ? null : browserReveal}>
     <SessionReferencesProvider {...sessionReferences}>
@@ -4197,6 +4240,9 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             onBranchedSession={selectBranchedSession}
             onForkedSession={openForkedSession}
             forkNonce={forkNonce}
+            pathRequest={pathRequest}
+            onPathConsumed={() => setPathRequest(undefined)}
+            onTreeChanged={() => { if (!previewMode.preview) void sessionAction(() => refreshHistoryModels(currentSessionWorkspaceId)); }}
             hiddenPreviewThreads={chrome.hiddenPreviewThreads}
             sideOpen={mdi ? sideOpen : layout.sideShown}
             panelWidth={panelWidth}
@@ -4431,6 +4477,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     </SessionReferencesProvider>
     </BrowserRevealProvider>
     </AnnotationsProvider>
+    </Runtime195Provider>
   );
 }
 

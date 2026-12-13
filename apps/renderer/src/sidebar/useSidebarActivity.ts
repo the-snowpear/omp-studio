@@ -61,7 +61,8 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
       const listed = new Set<SessionId>();
       for (const entry of history.model.entries) {
         if (entry.sessionId) listed.add(entry.sessionId);
-        if (entry.forkedFromSessionId) wanted.add(entry.forkedFromSessionId);
+        const parent = entry.parentSessionId ?? entry.forkedFromSessionId;
+        if (parent) wanted.add(parent);
       }
       for (const { workspaceId, sessionId } of pendingSources) {
         if (workspaceId === workspace && sessionId) wanted.add(sessionId as SessionId);
@@ -96,7 +97,8 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
           const entry = model.entries.find(row => row.sessionId === sessionId);
           if (!entry) return;
           rows.push({ workspaceId, entry });
-          if (entry.forkedFromSessionId) await visit(entry.forkedFromSessionId);
+          const parent = entry.parentSessionId ?? entry.forkedFromSessionId;
+          if (parent) await visit(parent);
         } catch { /* Keep the available rows when a source cannot be read. */ }
       }
       await Promise.all(missing.map(visit));

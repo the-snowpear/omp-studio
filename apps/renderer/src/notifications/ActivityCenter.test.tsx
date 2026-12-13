@@ -361,7 +361,15 @@ describe("ActivityCenter & unified notification hub", () => {
         </PreviewModeProvider>,
       );
 
-      fireEvent.click(screen.getByRole("button", { name: /后台活动与通知/ }));
+      const trigger = screen.getByRole("button", { name: "后台活动与通知" });
+      expect(trigger.querySelector(".ac-trigger-badges")).toBeNull();
+      fireEvent.click(trigger);
+      expect(screen.getByText("后台任务与服务")).toBeTruthy();
+      act(() => activityHub.setSessionScope("target:local", [
+        { key: "target:local:s-1", sessionId: "s-1", workspaceId: "ws-1", targetId: null, title: "Local", phase: "running" },
+      ]));
+      expect(trigger.getAttribute("aria-label")).toContain("1 项运行中");
+      expect(trigger.querySelector(".ac-trigger-badges")?.textContent).toBe("1");
       fireEvent.click(screen.getByText("remote-build"));
       expect(navigated[0]).toMatchObject({ targetId: "ssh-1", workspaceId: "ws-r", sessionId: "s-r", panel: "jobs", focusKind: "background-task", itemKey: "job:remote-build:1" });
 

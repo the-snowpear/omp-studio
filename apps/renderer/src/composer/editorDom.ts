@@ -1,6 +1,6 @@
 import { iconSvg } from "../icons";
 import { chipPayload, chipIconName, parseChipPayload } from "./ingest";
-import { defaultImageChipLabel, normalizeDoc } from "./serialize";
+import { defaultImageChipLabel, needsEditingSpacer, normalizeDoc } from "./serialize";
 import { splitChipLabel, type ComposerChip, type ComposerDoc, type ComposerNode, type PromptImage } from "./types";
 import { modeChipConflictsWith } from "./commands";
 
@@ -86,10 +86,16 @@ export function syncChipTruncation(root: ParentNode): void {
   }
 }
 
+/** Capability pills share one icon per capability so they read as switches, not files. */
+function capabilityIconName(kind: "browser" | "computer" | "integration"): Parameters<typeof iconSvg>[0] {
+  return kind === "browser" ? "globe" : kind === "computer" ? "monitor" : "plug";
+}
+
 export function createChipElement(chip: ComposerChip, document: Document, zh: boolean): HTMLSpanElement {
   const span = document.createElement("span");
-  span.className = `cm-chip cm-chip-${chip.kind}`;
+  span.className = `cm-chip cm-chip-${chip.kind}${chip.capability ? ` cm-chip-capability capability-${chip.capability.kind}` : ""}`;
   span.contentEditable = "false";
+  if (chip.capability) span.dataset.capability = chip.capability.kind === "integration" ? `int:${chip.capability.name}` : chip.capability.kind;
   if (chip.kind === "github" || chip.kind === "git-commit" || chip.kind === "browser" || chip.kind === "session" || chip.kind === "paste") {
     span.setAttribute("role", "button");
     span.tabIndex = 0;
@@ -97,7 +103,7 @@ export function createChipElement(chip: ComposerChip, document: Document, zh: bo
   }
   span.dataset.chip = chipPayload(chip);
   if (chip.kind !== "secret") span.title = chip.path ?? chip.name ?? chip.label;
-  const icon = chip.kind === "mode" ? "" : iconSvg(chipIconName(chip.kind), "sm");
+  const icon = chip.kind === "mode" ? "" : iconSvg(chip.capability ? capabilityIconName(chip.capability.kind) : chipIconName(chip.kind), "sm");
   span.innerHTML = `${icon}<span class="cm-chip-label">${chipLabelHtml(chip.label)}</span>${removeButtonHtml(chip.label, zh)}`;
   return span;
 }
@@ -217,7 +223,7 @@ export function readDoc(editor: HTMLElement, images: Map<string, PromptImage>): 
 /** Match the contenteditable separators when constructing a draft offscreen. */
 export function needsChipSpacer(node: ComposerNode, next: ComposerNode | undefined): boolean {
   if (node.type !== "chip" || next?.type === "text") return false;
-  return !["mode", "github", "git-commit", "browser", "session"].includes(node.chip.kind);
+  return needsEditingSpacer(node.chip);
 }
 
 export function writeDoc(editor: HTMLElement, doc: ComposerDoc, images: Map<string, PromptImage>, zh: boolean): void {
@@ -526,4 +532,38 @@ export function replaceMention(mention: MentionQuery, chipEl: HTMLSpanElement): 
 
 export function editorIsEmpty(editor: HTMLElement): boolean {
   return readDoc(editor, new Map()).nodes.every((node) => node.type === "text" && !node.value.replace(/\u00a0/g, " ").trim());
+}
+
+/** An inline command with its exact editable range. */
+export type LineSlash = { readonly name: string; readonly args: string; readonly hasSpace: boolean; readonly node: Text; readonly start: number; readonly end: number };
+
+function startsWord(node: Node): boolean {
+  for (let previous = node.previousSibling; previous; previous = previous.previousSibling) {
+    if (previous.nodeName === "BR") return true;
+    if (previous.nodeType === Node.TEXT_NODE && (previous as Text).data.length === 0) continue;
+    if (previous.nodeType === Node.TEXT_NODE) return /\s$/u.test((previous as Text).data);
+    return previous.nodeType === Node.ELEMENT_NODE && /^(DIV|P|LI)$/u.test(previous.nodeName);
+  }
+  const parent = node.parentNode;
+  return parent !== null && parent.nodeType === Node.ELEMENT_NODE && (/^(DIV|P|LI)$/u.test(parent.nodeName) || (parent as Element).getAttribute("contenteditable") === "true");
+}
+
+/** Whitespace delimits commands. A slash inside a path or URL stays literal. */
+export function lineSlashAtCaret(editor: HTMLElement): LineSlash | null {
+  const selection = editor.ownerDocument.defaultView?.getSelection();
+  if (!selection?.isCollapsed || selection.rangeCount === 0) return null;
+  const node = selection.anchorNode;
+  if (!node || node.nodeType !== Node.TEXT_NODE || !editor.contains(node) || inChip(node)) return null;
+  const text = node as Text;
+  const offset = selection.anchorOffset;
+  const before = text.data.slice(0, offset);
+  const after = text.data.slice(offset);
+  if (after && !after.startsWith("\n")) return null;
+  const lineStart = before.lastIndexOf("\n") + 1;
+  const line = before.slice(lineStart);
+  const match = /(?:^|\s)\/([A-Za-z][\w-]*|)(\s+(.*))?$/u.exec(line);
+  if (!match) return null;
+  const start = lineStart + match.index + (match[0].startsWith("/") ? 0 : 1);
+  if (start === 0 && !startsWord(text)) return null;
+  return { name: (match[1] ?? "").toLowerCase(), args: (match[3] ?? "").trim(), hasSpace: match[2] !== undefined, node: text, start, end: offset };
 }

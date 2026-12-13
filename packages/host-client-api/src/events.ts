@@ -31,6 +31,7 @@ import type {
 } from "@omp-studio/client-contract";
 import type {
   BtwSnapshot,
+  TanSessionView,
   ComputerWorkspaceChange,
   CommandLedgerEntry,
   ConversationRuntimeEvent,
@@ -97,6 +98,12 @@ export type HostEventSeed =
       readonly sessionId: SessionId;
       readonly eventSeq: number;
       readonly snapshot: BtwSnapshot;
+    })
+  | (HostEventSeedBase & {
+      readonly kind: "tan.changed";
+      readonly sessionId: SessionId;
+      readonly eventSeq: number;
+      readonly tan: TanSessionView;
     });
 
 interface Subscriber {

@@ -127,6 +127,9 @@ for path in map(pathlib.Path, sys.argv[1:]):
   // Native module teardown is unstable in Bun's Windows test workers.
   // Keep suite isolation with OS processes instead of the worker pool.
   const suites = [
+      // Exercise native PTY and RPC child startup before the longer projection suites.
+      "packages/coding-agent/test/studio-worker-headless-pty.test.ts",
+      "packages/coding-agent/test/rpc-queued-message.test.ts",
       "packages/agent/test/pause-gate.test.ts",
       "packages/coding-agent/test/cli-argv-routing.test.ts",
       "packages/coding-agent/test/cli-unknown-flag.test.ts",
@@ -147,7 +150,6 @@ for path in map(pathlib.Path, sys.argv[1:]):
     "packages/coding-agent/test/loop-condition.test.ts",
     "packages/coding-agent/test/agent-session-prewalk.test.ts",
     "packages/coding-agent/test/agent-session-queue-update-events.test.ts",
-    "packages/coding-agent/test/rpc-queued-message.test.ts",
     "packages/coding-agent/test/config/settings-registry.test.ts",
     "packages/coding-agent/test/bench-profiles.test.ts",
     "packages/coding-agent/test/bench-cache.test.ts",

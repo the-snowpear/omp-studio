@@ -1,6 +1,6 @@
 import type { RuntimeModelChoice } from "./workbench-protocol";
 import type { AccountResetPolicy, AccountResetPolicyKey } from "./accounts-protocol";
-import type { ProviderEngineDetection } from "./generated/contracts/model-services";
+import type { ModelAuthProvidersResult, ProviderEngineDetection } from "./generated/contracts/model-services";
 import { runtimeText } from "./locale";
 
 export interface ModelSystemPromptSelection {
@@ -49,24 +49,7 @@ export interface ModelSystemTemplateInspection {
 	live?: { selection?: ModelSystemPromptSelection; content: string; matchesPreview: boolean };
 	truncated: boolean;
 }
-export interface ModelAuthProvider {
-	id: string;
-	name: string;
-	available: boolean;
-	authenticated: boolean;
-	kind: "api-key" | "oauth";
-	credentials: Array<{ id: number; label: string; type: "api_key" | "oauth" }>;
-	loginBehavior?: "add-account" | "replace";
-	credentialProvider?: string;
-	loginVariant?: "anthropic-year" | "otari-region";
-	warning?: string;
-	paused?: boolean;
-	pauseReason?: string;
-}
-export interface ModelAuthProvidersResult {
-	sessionId: string;
-	providers: ModelAuthProvider[];
-}
+export type { ModelAuthProvider, ModelAuthProvidersResult } from "./generated/contracts/model-services";
 export interface ModelAuthLoginResult {
 	providerId: string;
 	authenticated: boolean;
@@ -117,6 +100,8 @@ export interface RuntimeModelDiscovery {
 	fetchedAt?: number;
 }
 export interface ModelRosterEntry extends RuntimeModelChoice {
+	intelligenceScore?: number;
+	extraBodySupported?: boolean;
 	id?: string;
 	api: string;
 	source?: "registry";

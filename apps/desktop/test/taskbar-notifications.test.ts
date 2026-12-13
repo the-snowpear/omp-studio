@@ -269,6 +269,19 @@ describe("TaskbarController & PNG icons", () => {
     };
   }
 
+  test("background jobs alone do not activate the running overlay or progress bar", () => {
+    const state = (runningCount: number) => computeTaskbarVisualState({
+      attention: { ...EMPTY_ATTENTION_SNAPSHOT, runningCount, backgroundJobCount: 3 },
+      prefs: { ...DEFAULT_DESKTOP_SHELL_PREFS, taskbarProgress: true },
+      focused: false,
+      locale: "en",
+    });
+    assert.equal(state(0).overlay, null);
+    assert.equal(state(0).progressMode, "none");
+    assert.equal(state(2).overlay?.description, "2 agents running");
+    assert.equal(state(2).progressMode, "indeterminate");
+  });
+
   test("quiet default: normal running stays calm while focused, shows overlay when unfocused, escalates waiting/error", () => {
     const running: DesktopAttentionSnapshot = { ...EMPTY_ATTENTION_SNAPSHOT, runningCount: 2 };
     const focusedRunning = computeTaskbarVisualState({

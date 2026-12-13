@@ -20,6 +20,7 @@ import type { StudioForkGrantBinding, StudioForkGrantPackage } from "../src/stud
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import { StudioTreeService } from "../src/studio/services/tree-service";
 import { SessionSecrets } from "../src/secrets/session-secrets";
+import { cfgSecretsEnabled } from "../src/secrets/settings";
 import { StudioSecretsService } from "../src/studio/services/secrets-service";
 import { StudioRewindService } from "../src/studio/services/rewind-service";
 import { ConversationLiveProjector } from "../src/studio/services/conversation-live-projector";
@@ -125,6 +126,33 @@ for (const kind of ["fork", "branch"] as const)
 			await f.close();
 		}
 	});
+
+test("an explicitly interrupting rewind stops the live reply and restores its prompt", async () => {
+	const f = await fixture();
+	try {
+		const prompt = f.session.prompt("Change direction");
+		while (!f.mock.calls.length) await Bun.sleep(5);
+		const target = f.manager
+			.getBranch()
+			.findLast(entry => entry.type === "message" && entry.message.role === "user")!;
+		const rewind = new StudioRewindService(f.session);
+		await expect(rewind.execute({ targetId: target.id, restoreFiles: false })).rejects.toMatchObject({
+			code: "BUSY_STREAMING",
+		});
+		const preview = await rewind.preview({ sessionId: f.session.sessionId, targetId: target.id });
+		const result = await rewind.execute({
+			targetId: target.id,
+			restoreFiles: false,
+			stopInFlight: true,
+			previewToken: preview.previewToken,
+		});
+		await prompt;
+		expect(f.session.isStreaming).toBe(false);
+		expect(result.editorText).toBe("Change direction");
+	} finally {
+		await f.close();
+	}
+});
 
 test("before first user produces a reloadable empty clone and preserves SVG and authored chips", async () => {
 	const f = await fixture();
@@ -561,6 +589,7 @@ test("private fork transfer restores first-user named and nested ephemeral draft
 				richText: result.editorRichText!,
 			};
 			await expect(secrets.execute(submit)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+			cfgSecretsEnabled.override(destination.session.settings, "off");
 			const { importToken } = await importer.execute({ kind: "prepare", binding: bindingOf(payload!) });
 			await expect(importer.execute({ kind: "import", importToken, package: payload! })).resolves.toEqual({
 				imported: true,
@@ -578,6 +607,11 @@ test("private fork transfer restores first-user named and nested ephemeral draft
 			await expect(secrets.execute(submit)).resolves.toMatchObject({ started: true });
 			await destination.session.waitForIdle();
 			expect(destination.model.calls).toHaveLength(1);
+			expect(destination.session.obfuscator?.obfuscates()).toBe(false);
+			await expect(destination.session.registerNamedSecret("new-while-off", "test-value")).rejects.toThrow(
+				"disabled",
+			);
+			cfgSecretsEnabled.override(destination.session.settings, "auto");
 			await destination.session.registerNamedSecret("e-next", "next-ephemeral-value", { ephemeral: true });
 			expect(destination.session.obfuscator?.describeNamedSecret("e-next")?.n).toBe(3);
 			await expect(

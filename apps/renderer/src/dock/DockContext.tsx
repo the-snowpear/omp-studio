@@ -14,7 +14,7 @@ import { isBrowserPagePanelId, isInstancePanelId, isScopedPanelId, panelBaseId, 
 export type AgentDockEntry = { agentId: string; name: string; model: string; status: string; tone: string; stale: boolean };
 export type AgentDockCatalog = { scope: string; entries: readonly AgentDockEntry[]; open: (agentId: string) => void };
 type DynamicPanelDefinitions = readonly PanelDefinition[];
-type DefinitionFamily = "browserPages" | "fileViews" | "diagramViews";
+type DefinitionFamily = "browserPages" | "fileViews" | "diagramViews" | "tanViews";
 type DefinitionSetter = (definitions: DynamicPanelDefinitions) => void;
 /** Site icons are data URLs; comparing them by value is cheap, serializing every update is not. */
 function sameDynamicDefinitions(a: DynamicPanelDefinitions, b: DynamicPanelDefinitions): boolean {
@@ -25,7 +25,7 @@ function sameDynamicDefinitions(a: DynamicPanelDefinitions, b: DynamicPanelDefin
       && !left.close === !right.close && left.close?.pending === right.close?.pending && left.close?.label === right.close?.label && left.close?.tip === right.close?.tip;
   });
 }
-export type DockEngine = { store: DockStore; hosts: PanelHosts; definitions: readonly PanelDefinition[]; conversationTitle?: string | undefined; railHiddenByDefault: boolean; newConversationRailOpened: boolean; setNewConversation: (active: boolean) => void; agentCatalog: AgentDockCatalog | null; setAgentCatalog: (catalog: AgentDockCatalog | null) => void; setFileViewDefinitions: DefinitionSetter; setBrowserPageDefinitions: DefinitionSetter; setDiagramViewDefinitions: DefinitionSetter };
+export type DockEngine = { store: DockStore; hosts: PanelHosts; definitions: readonly PanelDefinition[]; conversationTitle?: string | undefined; railHiddenByDefault: boolean; newConversationRailOpened: boolean; setNewConversation: (active: boolean) => void; agentCatalog: AgentDockCatalog | null; setAgentCatalog: (catalog: AgentDockCatalog | null) => void; setFileViewDefinitions: DefinitionSetter; setBrowserPageDefinitions: DefinitionSetter; setDiagramViewDefinitions: DefinitionSetter; setTanViewDefinitions: DefinitionSetter };
 /** Extra instances reuse the registered tool's chrome, never its content adapter. */
 function scopedDefinition(id: ScopedPanelId, base: PanelDefinition): PanelDefinition {
   return {
@@ -67,12 +67,12 @@ export function useDockSelector<T>(selector: (state: DockSnapshot) => T, isEqual
 
 function registrations({ layout, scope, preview }: DockSnapshot) {
   return { scope, preview, agentPanels: layout.agentPanels, browserPages: layout.browserPages,
-    fileViews: layout.fileViews, diagramViews: layout.diagramViews, scoped: scopedPanelIds(layout) };
+    fileViews: layout.fileViews, diagramViews: layout.diagramViews, tanViews: layout.tanViews, scoped: scopedPanelIds(layout) };
 }
 
 function sameRegistrations(a: ReturnType<typeof registrations>, b: ReturnType<typeof registrations>) {
   return a.scope === b.scope && a.preview === b.preview && a.agentPanels === b.agentPanels &&
-    a.browserPages === b.browserPages && a.fileViews === b.fileViews && a.diagramViews === b.diagramViews &&
+    a.browserPages === b.browserPages && a.fileViews === b.fileViews && a.diagramViews === b.diagramViews && a.tanViews === b.tanViews &&
     shallowEqual(a.scoped, b.scoped);
 }
 
@@ -100,7 +100,7 @@ export function DockProvider({ children, definitions, store, ownerId, conversati
   const [agentCatalog, setCatalog] = useState<AgentDockCatalog | null>(null);
   const setAgentCatalog = useCallback((next: AgentDockCatalog | null) => setCatalog(previous =>
     previous?.open === next?.open && JSON.stringify([previous?.scope, previous?.entries]) === JSON.stringify([next?.scope, next?.entries]) ? previous : next), []);
-  const [dynamicDefinitions, setDynamicDefinitions] = useState<Record<DefinitionFamily, DynamicPanelDefinitions>>({ browserPages: [], fileViews: [], diagramViews: [] });
+  const [dynamicDefinitions, setDynamicDefinitions] = useState<Record<DefinitionFamily, DynamicPanelDefinitions>>({ browserPages: [], fileViews: [], diagramViews: [], tanViews: [] });
   const definitionSetters = useMemo(() => {
     // Definitions carry close callbacks; only visible changes replace them, not every content render.
     const register = (family: DefinitionFamily, next: DynamicPanelDefinitions) => setDynamicDefinitions(previous =>
@@ -108,6 +108,7 @@ export function DockProvider({ children, definitions, store, ownerId, conversati
     return {
       setFileViewDefinitions: (next: DynamicPanelDefinitions) => register("fileViews", next),
       setDiagramViewDefinitions: (next: DynamicPanelDefinitions) => register("diagramViews", next),
+      setTanViewDefinitions: (next: DynamicPanelDefinitions) => register("tanViews", next),
       setBrowserPageDefinitions: (next: DynamicPanelDefinitions) => register("browserPages", next),
     };
   }, []);
@@ -125,7 +126,8 @@ export function DockProvider({ children, definitions, store, ownerId, conversati
         compactLabel: (entry?.name ?? descriptor.target.displayName ?? descriptor.target.agentId).slice(0, 2), detail: entry ? `${title}\n${entry.status}\n${entry.model}` : descriptor.target.resolvedModel ? `${title}\n${resolvedLanguage === "zh" ? "最近记录模型" : "Last recorded model"}: ${descriptor.target.resolvedModel}` : title };
     }), ...Object.entries(snapshot.browserPages).map(([id, descriptor]): PanelDefinition => dynamicDefinitions.browserPages.find(definition => definition.id === id)
       ?? { id: id as PanelId, title: descriptor.title || "Browser", icon: "globe", initialHeight: 320, minHeight: 180, compactLabel: (descriptor.title || "Browser").slice(0, 2) }), ...Object.entries(snapshot.fileViews).map(([id, descriptor]): PanelDefinition => dynamicDefinitions.fileViews.find(definition => definition.id === id) ?? { id: id as PanelId, title: descriptor.title, icon: "file" }),
-      ...Object.keys(snapshot.diagramViews).map((id): PanelDefinition => dynamicDefinitions.diagramViews.find(definition => definition.id === id) ?? { id: id as PanelId, title: zh ? "Mermaid 图表" : "Mermaid diagram", icon: "chart" })];
+      ...Object.keys(snapshot.diagramViews).map((id): PanelDefinition => dynamicDefinitions.diagramViews.find(definition => definition.id === id) ?? { id: id as PanelId, title: zh ? "Mermaid 图表" : "Mermaid diagram", icon: "chart" }),
+      ...Object.entries(snapshot.tanViews).map(([id, descriptor]): PanelDefinition => dynamicDefinitions.tanViews.find(definition => definition.id === id) ?? { id: id as PanelId, title: descriptor.name ?? "/tan", icon: "sparkles", initialHeight: 520, minHeight: 240 })];
   }, [definitions, snapshot, agentCatalog, resolvedLanguage, dynamicDefinitions]);
   const value = useMemo(() => ({ ...engine, definitions: allDefinitions, conversationTitle, railHiddenByDefault, newConversationRailOpened, setNewConversation, agentCatalog, setAgentCatalog, ...definitionSetters }), [engine, allDefinitions, conversationTitle, railHiddenByDefault, newConversationRailOpened, setNewConversation, agentCatalog, setAgentCatalog, definitionSetters]);
   const layer = useRef<HTMLDivElement>(null);

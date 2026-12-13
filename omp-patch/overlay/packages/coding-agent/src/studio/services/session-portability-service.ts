@@ -1,5 +1,12 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { setProjectDir } from "@oh-my-pi/pi-utils";
+import { rescopeSessionToCwd } from "../../session/cwd-rescope";
+import { USER_INTERRUPT_LABEL } from "../../session/messages";
+import { announceSessionMove, isEmptySession } from "../../session/session-move-notice";
+import { resolveToCwd } from "../../tools/path-utils";
+import { StudioHandoffService } from "./handoff-service";
+import { runtimeText } from "../locale";
 import { createHash } from "node:crypto";
 import { writeArchive } from "@oh-my-pi/pi-utils/ar";
 import type { AgentSession } from "../../session/agent-session";
@@ -68,12 +75,56 @@ export class StudioSessionPortabilityService {
 		clearTimeout(pending.timer);
 		await fs.unlink(pending.file).catch(() => {});
 	}
+	async #move(targetPath: string) {
+		const { session } = this;
+		const manager = session.sessionManager;
+		const fromCwd = manager.getCwd();
+		const target = resolveToCwd(targetPath, fromCwd);
+		const id = session.sessionId;
+		const stat = await fs.stat(target).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+		});
+		if (!stat?.isDirectory())
+			throw new SessionControlError(
+				"INVALID_ARGUMENT",
+				runtimeText("请选择现有目录。", "Choose an existing directory."),
+			);
+		this.#check(id);
+		if (target === fromCwd) return { moved: true, cwd: fromCwd, silent: true };
+		const silent = isEmptySession(session);
+		await session.withQueueDrainPaused(async () => {
+			if (session.isStreaming) await session.abort({ reason: USER_INTERRUPT_LABEL, preserveQueuedInput: true });
+			await session.settings.flush();
+			this.#check(id);
+			const previous = manager.captureState();
+			await session.moveSession(target);
+			try {
+				setProjectDir(target);
+				await rescopeSessionToCwd(session, session.settings, target);
+			} catch (error) {
+				try {
+					await manager.rollbackMove(previous);
+				} finally {
+					setProjectDir(manager.getCwd());
+					await rescopeSessionToCwd(session, session.settings, manager.getCwd(), { restore: true });
+				}
+				throw error;
+			}
+			if (!silent) await announceSessionMove(session, { fromCwd, cwd: target });
+		});
+		return { moved: true, cwd: target, silent };
+	}
 	async execute(operation: SessionPortabilityOperation): Promise<unknown> {
 		this.#check(operation.sessionId);
 		if (operation.kind === "session.portability.status")
 			return this.#owner === operation.sessionId ? structuredClone(this.#status) : { phase: "idle" };
 		if (["preparing", "exporting", "importing"].includes(this.#status.phase))
 			throw new SessionControlError("COMMAND_BLOCKED", "A session transfer is already running");
+		if (operation.kind === "session.move") return this.#move(operation.targetPath);
+		if (operation.kind === "session.handoff.local.prepare")
+			return new StudioHandoffService(this.session).prepareLocal(operation.customInstructions);
+		if (operation.kind === "session.handoff.local.commit")
+			return new StudioHandoffService(this.session).commitLocal(operation.brief);
 		if (operation.kind === "session.portability.cancel") {
 			if (
 				!this.#pending ||

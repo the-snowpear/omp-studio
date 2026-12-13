@@ -7,12 +7,15 @@ import { beginWindowDrag } from "./windowDrag";
 import { workbenchBounds } from "./workbenchGeometry";
 import { clampFloat } from "./model";
 import type { PanelHosts } from "./hosts";
+import { filePanelDrop } from "../files/fileCapsule";
 import { panelWindowTint } from "./windowTint";
 
-export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: DockStore, panels: PanelId[], floatingId: string | undefined, hosts: PanelHosts, definitions: readonly PanelDefinition[] = WORKBENCH_PANELS) {
+export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: DockStore, panels: PanelId[], floatingId: string | undefined, hosts: PanelHosts, definitions: readonly PanelDefinition[] = WORKBENCH_PANELS, zh = false) {
   const snapshot = store.getSnapshot();
   if (event.button !== 0 || snapshot.preferences.locked) return;
   const source = event.currentTarget;
+  const file = panels.length === 1 ? snapshot.layout.fileViews[panels[0]!] : undefined;
+  const fileDrop = file && filePanelDrop(source.ownerDocument, file, zh);
   const manager = store.windowManager;
   const group = snapshot.layout.floats.find(group => group.id === floatingId);
   const whole = group && group.panels.length === panels.length && group.panels.every(panel => panels.includes(panel));
@@ -32,7 +35,10 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
   };
   return beginWindowDrag(event, {
     hosts, valid, subscribe: store.subscribe,
-    zones: snapshot.preferences.snap ? { frame: original, manager, windowId, minimum, layout: snapshot.layout, owner: store.documentId, panels } : {},
+    zones: {
+      ...(snapshot.preferences.snap && { frame: original, manager, windowId, minimum, layout: snapshot.layout, owner: store.documentId, panels }),
+      ...(fileDrop && { composer: { immediate: true } }),
+    },
     appearance: {
       frame, external: host.element, title: definition?.title ?? active, tint: panelWindowTint(active),
       borrow: slots => hosts.borrowToCarrier(active, slots.element),
@@ -52,8 +58,10 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
     onStart: () => {
       if (snapshot.modalPanel && panels.includes(snapshot.modalPanel)) store.endModalFocus(snapshot.modalPanel);
     },
-    onCancel: () => {},
-    onDrop: (rect, _, zone) => {
+    capsule: (point, zone) => !!fileDrop?.hover(point, zone?.composer ?? null),
+    onCancel: () => fileDrop?.clear(),
+    onDrop: (rect, point, zone) => {
+      if (fileDrop?.drop(point)) return;
       const snap = zone?.snap;
       if (snap && manager) {
         manager.transaction(() => {

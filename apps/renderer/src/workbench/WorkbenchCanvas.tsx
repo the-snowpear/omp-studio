@@ -17,6 +17,18 @@ import { useWorkbenchResizers } from "../layout/useWorkbenchResizers";
 import { useWorkbenchBranches } from "../git/useWorkbenchBranches";
 import { FileDockInstances } from "../files/FileDockInstances";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
+import { TanDockInstances } from "../tan/TanDockInstances";
+import { tanPanelId } from "../dock/types";
+import type { TanSessionView } from "@omp-studio/studio-protocol";
+import { Runtime195Provider } from "../client/Runtime195Context";
+import { BranchMapDialog } from "../conversation/rewind/BranchMapDialog";
+import { PerfDiagnosticsPane } from "../diagnostics/PerfDiagnosticsPane";
+import { R195Dialog } from "../client/R195Dialog";
+import { ConversationRequestStall, ConversationTans, usePreviewTans, useRuntime195Value, useTanActions } from "./Runtime195Surfaces";
+import { PREVIEW_195_THREAD } from "../preview/runtime195Preview";
+import { MoveSessionDialog } from "../conversation/MoveSessionDialog";
+import { LocalHandoffDialog } from "../conversation/LocalHandoffDialog";
+import { RequestDebugDock } from "../diagnostics/RequestDebugPanel";
 import { useTerminalStore } from "../terminalSessions";
 import { SharedSurface, useConversationWorkspace, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
 import { isDraftInteractiveReady, type DraftSessionPreset } from "../conversationWorkspace/model";
@@ -79,6 +91,7 @@ import { ChatSystemPromptControl } from "../composer/ChatSystemPromptControl";
 import { dragComposerCapsule } from "../composer/capsuleDrag";
 import { useOpenFile } from "../files/fileLinks";
 import { composerSlashCatalog, composerSlashExecute, isChatSlashCommand, isSessionModeCommand, planComposerSend, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
+import { inputMode } from "../composer/inputMode";
 import { executeSlashCommand } from "../composer/executeSlash";
 import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerPromptEnabled, composerQueueEnabled, composerRunningForTarget, createComposerDispatchGate, promptTargetChanged, visibleQueuedMessages } from "../composer/dispatch";
@@ -267,7 +280,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   sessionKind?: SessionKind;
   chatSystemPrompt?: ChatSystemPromptConfig | undefined;
   onChangeSessionKind?: (kind: SessionKind) => void;
@@ -308,6 +321,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   onBranchedSession?: (sessionId: string) => Promise<boolean>;
   onForkedSession?: (destination: ForkDestination, mode: ForkOpenMode) => Promise<void>;
   forkNonce?: number;
+  pathRequest?: import("./types").PathRequest | undefined;
+  onPathConsumed?: () => void;
+  onTreeChanged?: () => void;
   hiddenPreviewThreads?: ReadonlySet<string>;
   sideOpen: boolean;
   layoutOverlayDismiss?: () => void;
@@ -702,6 +718,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     state.bootstrap?.capabilityManifest,
   );
   const commandManifest = state.model.commandManifest;
+  const runtime195 = useRuntime195Value({ upstreamVersion: runtime?.upstreamVersion, runtimeVersion: runtime?.runtimeVersion, manifest: capabilities, preview });
   const capabilityById = useMemo(() => new Map((capabilities?.capabilities ?? []).map((capability) => [capability.id, capability])), [capabilities]);
   const can = (id: string) => {
     const entry = capabilityById.get(id);
@@ -713,6 +730,68 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const hasSpeedControl = preview || (can("session.speed.get") && can("session.speed.set"));
   const conversationClient = useMemo(() => asConversationClient(client), [client]);
   const runtimeConnected = runtime?.status === "connected";
+  const [moveDialog, setMoveDialog] = useState<{ path: string } | null>(null);
+  const [handoffDialog, setHandoffDialog] = useState<{ instructions: string } | null>(null);
+  const [branchMapOpen, setBranchMapOpen] = useState(false);
+  const [branchTarget, setBranchTarget] = useState<string>();
+  const [branchMode, setBranchMode] = useState<"compare" | "rewind">();
+  useEffect(() => {
+    if (!branchMapOpen) { setBranchTarget(undefined); setBranchMode(undefined); }
+  }, [branchMapOpen]);
+  useEffect(() => { setBranchMapOpen(false); }, [selectedSessionId ?? snapshot?.sessionId, preview, previewThreadId]);
+  const [perfDialog, setPerfDialog] = useState<{ days: number } | null>(null);
+  // OMP v19.5.0 `/loop`: while the user is writing a draft, ask the Runtime to
+  // hold the next loop re-prompt so it doesn't fire under their cursor.
+  const loopDraftHolding = !snapshotIsEmpty(draft);
+  const loopHoldSession = snapshot?.sessionId;
+  const loopHoldSupported = runtime195.has("loop.draftHold");
+  const branchMapSupported = preview || runtime195.has("session.tree.graph") && Boolean(selectedSessionId ?? snapshot?.sessionId);
+  // Alt+B toggles the branch map wherever focus is in this workbench window.
+  useEffect(() => {
+    if (!branchMapSupported) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.code !== "KeyB") return;
+      event.preventDefault();
+      setBranchMapOpen(open => !open);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [branchMapSupported]);
+  useEffect(() => {
+    if (preview || !runtimeConnected || !loopHoldSupported || !loopHoldSession || !snapshot?.loop) return;
+    const timer = window.setTimeout(() => {
+      void client.query("loop.draftHold", { sessionId: loopHoldSession, holding: loopDraftHolding }).catch(() => undefined);
+    }, loopDraftHolding ? 0 : 400);
+    return () => window.clearTimeout(timer);
+  }, [client, preview, runtimeConnected, loopHoldSession, loopHoldSupported, loopDraftHolding, Boolean(snapshot?.loop)]);
+  useEffect(() => {
+    if (preview || !loopHoldSession || !loopHoldSupported || !runtimeConnected || !snapshot?.loop) return;
+    return () => { void client.query("loop.draftHold", { sessionId: loopHoldSession, holding: false }).catch(() => undefined); };
+  }, [client, preview, runtimeConnected, loopHoldSession, loopHoldSupported, Boolean(snapshot?.loop)]);
+  const [jobStripHost, setJobStripHost] = useState<HTMLDivElement | null>(null);
+  const previewTanStore = usePreviewTans(preview && previewThreadId === PREVIEW_195_THREAD);
+  const tanOwner = !preview && runtimeConnected && runtime195.has("tan.live") ? snapshot?.sessionId : undefined;
+  const [restoredTans, setRestoredTans] = useState<{ owner: string; items: Record<string, TanSessionView> }>();
+  useEffect(() => {
+    setRestoredTans(undefined);
+    if (!tanOwner) return;
+    let active = true;
+    void client.query("tan.list", { sessionId: tanOwner }).then(({ items }) => {
+      if (active) setRestoredTans({ owner: tanOwner, items: Object.fromEntries(items.map(tan => [tan.tanId, tan])) });
+    }, () => { /* Live events still update the current conversation. */ });
+    return () => { active = false; };
+  }, [client, tanOwner, snapshot?.runtimeId]);
+  const liveTans = useMemo(() => preview ? previewTanStore.tans : !tanOwner ? EMPTY_TANS : {
+    ...(restoredTans?.owner === tanOwner ? restoredTans.items : {}), ...state.clientState?.entities.tans,
+  }, [preview, previewTanStore.tans, tanOwner, restoredTans, state.clientState?.entities.tans]);
+  const tanSessionKey = preview ? `preview:${previewThreadId ?? ""}` : snapshot?.sessionId;
+  const popOutTan = useCallback((tan: TanSessionView) => {
+    if (tanSessionKey === undefined) return;
+    dock.store.dispatch({ type: "tan-open", panel: tanPanelId(tanSessionKey, tan.tanId), descriptor: { sessionId: tanSessionKey, tanId: tan.tanId, name: tan.name } });
+  }, [dock.store, tanSessionKey]);
+  const realTanActions = useTanActions(preview ? null : client, snapshot?.sessionId, popOutTan);
+  const tanActions = useMemo(() => preview ? { ...previewTanStore.actions, popOut: popOutTan } : realTanActions, [preview, previewTanStore.actions, popOutTan, realTanActions]);
+  const tanDisabledReason = preview ? undefined : !runtimeConnected ? t("common.unavailable") : !runtime195.has("tan.live") ? t("r195.common.upgradeRequired") : undefined;
   // The viewed chat owns the browser pages, matching the dock layout's scope.
   const browserChatId = preview ? previewThreadId : selectedSessionId ?? snapshot?.sessionId;
   const insertBrowserReferences = useCallback((references: BrowserElementReference[]) => {
@@ -1595,9 +1674,16 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const unboundDraft = !preview && selectedSessionId === undefined && Boolean(draftPresetEditable || sessionCreating);
   const draftCanStart = unboundDraft ? canPrepareSession && hostWritable && ensureNewSession !== undefined : undefined;
   const slashCatalog = useMemo(() => {
-    const catalog = composerSlashCatalog(preview ? undefined : commandManifest, resolvedLanguage === "zh", draftCanStart);
-    return pureChat ? catalog.filter(isChatSlashCommand) : catalog;
-  }, [commandManifest, preview, resolvedLanguage, draftCanStart, pureChat]);
+    const catalog = composerSlashCatalog(preview ? undefined : commandManifest, resolvedLanguage === "zh", draftCanStart, runtime195.runtime195);
+    return catalog.filter(command => {
+      if (pureChat && !isChatSlashCommand(command)) return false;
+      if (command.ui === "session-move") return runtime195.has("session.move");
+      if (command.ui === "perf-diagnostics") return runtime195.has("diagnostics.perf.read");
+      if (command.ui === "request-debug") return runtime195.has("diagnostics.request.read");
+      if (command.typed?.name === "secrets.session.remove") return runtime195.has("secrets.session.remove");
+      return true;
+    });
+  }, [commandManifest, preview, resolvedLanguage, draftCanStart, pureChat, runtime195]);
   const draftModes = unboundDraft ? new Map<string, () => void>() : undefined;
   if (draftModes && draftCanStart && !sessionCreating && !busy && !sending) {
     for (const row of slashCatalog) {
@@ -1788,10 +1874,33 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const treeActions = useConversationTreeActions({ client, sessionId: forkSessionId, preview, marks, previewThreadId,
     conversationOnly: pureChat, engine: convo.engine, mdi: mdi?.store.isWindowed() === true, streaming: running,
     rewindSupported: can("session.rewind"), forkSupport,
+    onOpenMap: branchMapSupported ? targetId => { setBranchTarget(targetId); setBranchMapOpen(true); } : undefined,
     rewindDisabledReason: userRestoreDisabledReason, forkDisabledReason: userBranchDisabledReason,
-    prepare: prepareTreeSession, fillComposer: applyComposerFill, clearQueued: clearTreeQueued,
+    prepare: prepareTreeSession, onTreeChanged, fillComposer: applyComposerFill, clearQueued: clearTreeQueued,
     onForked: async (destination, mode) => { if (!onForkedSession) throw new Error(t("conversationTree.failed")); await onForkedSession(destination, mode); },
   });
+  // The destination document owns the operation, including cold history views.
+  // Consume once, only after that view has adopted the requested session.
+  const handledPath = useRef<typeof pathRequest>(undefined);
+  useEffect(() => {
+    if (!pathRequest || handledPath.current === pathRequest || state.loading || !workbenchVisible) return;
+    const session = preview ? previewThreadId : forkSessionId;
+    if (!session || session !== pathRequest.sessionId) return;
+    handledPath.current = pathRequest;
+    onPathConsumed?.();
+    const { action, leafId, prompt } = pathRequest;
+    if (action === "switch") {
+      if (userRestoreDisabledReason) setComposerError(userRestoreDisabledReason);
+      else treeActions.navigate(leafId);
+    } else if (action === "fork") {
+      if (userBranchDisabledReason) setComposerError(userBranchDisabledReason);
+      else treeActions.forkPath(leafId, prompt);
+    } else {
+      const open = () => { setBranchTarget(leafId); setBranchMode(action); setBranchMapOpen(true); };
+      if (preview) open();
+      else void prepareTreeSession().then(open, error => setComposerError(hostErrorMessage(error, t("conversationTree.failed"))));
+    }
+  }, [pathRequest, state.loading, workbenchVisible, preview, previewThreadId, forkSessionId]);
   const previousForkNonce = useOwnerRef(scope, forkNonce);
   useEffect(() => { if (forkNonce !== previousForkNonce.current) { previousForkNonce.current = forkNonce; treeActions.forkHead(); } }, [forkNonce, treeActions.forkHead, previousForkNonce]);
   const restoreUserMessage = treeActions.rewind;
@@ -2153,7 +2262,43 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   };
   const hintCompression = preview ? (previewThreadId === "t1" ? previewHintCompression : undefined) : snapshot?.hintCompression;
   const [btwAnchors, setBtwAnchors] = useOwnerState<BtwAnchor[]>(scope, []);
-  const btwMode = draft.text.startsWith("?");
+  const mode = inputMode(draft.text);
+  const btwMode = mode?.kind === "btw";
+  const execution = !pureChat && mode && mode.kind !== "btw" ? mode : undefined;
+  const [executing, setExecuting] = useOwnerState(scope, false);
+  const executeDraft = async (payload: ComposerSnapshot, cell: NonNullable<typeof execution>) => {
+    if (executing || !cell.body || promptDispatchGate.busy) return;
+    if (!preview && runtimeConnected && executionMatches && capabilities && !can("session.execute")) {
+      setComposerError(zh ? "当前 Runtime 不支持原生命令，请升级后重试。" : "Upgrade this Runtime to run native commands.");
+      return;
+    }
+    if (busy || sending || composerRunning || pendingInteraction || queueEdit) {
+      setComposerError(zh ? "请在会话空闲时执行，草稿已保留。" : "Run this when the session is idle. Your draft is preserved.");
+      return;
+    }
+    if (payload.images.length || payload.doc.nodes.some(node => node.type === "chip")) {
+      setComposerError(zh ? "命令只接受纯文本，请先移除附件和引用。" : "Commands require plain text. Remove attachments and references first.");
+      return;
+    }
+    if (preview) {
+      if (marks) setStatusToast(t("r195.common.demoLocal"));
+      return;
+    }
+    setExecuting(true);
+    setComposerError(undefined);
+    try {
+      const sessionId = await sessionWait(() => prepareComposerSession(new AbortController().signal));
+      const handle = await sessionWait(() => client.command("session.execute", {
+        sessionId, code: cell.body, language: cell.kind, excludeFromContext: cell.prefix.length === 2,
+      }));
+      await sessionWait(() => waitReceipt(client, handle.requestId, null));
+      if (JSON.stringify(takeComposerSnapshot().doc) === JSON.stringify(payload.doc)) replaceDraft(emptySnapshot());
+      await sessionWait(() => reloadConversation.current());
+      onSessionTitleMaybeChanged?.();
+    } catch (error) {
+      setComposerError(hostErrorMessage(error, zh ? "执行失败，草稿已保留。" : "Execution failed. Your draft is preserved."));
+    } finally { setExecuting(false); }
+  };
   const skipAsk = preview ? previewDeckActive && previewDeckKind === "ask" : pendingInteraction?.kind === "form" || pendingInteraction?.kind === "ask";
   const skipLabel = zh ? "跳过并发送" : "Skip & send";
   const sendPrompt = async () => {
@@ -2163,6 +2308,15 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (draftBlobLoad.current && await sessionWait(() => draftBlobLoad.current) === undefined) return;
     if (await sessionWait(() => composerInputRef.current?.waitForAttachments?.()) === false) return;
     const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
+    if (continueEnabled && !composerRunning && !pendingInteraction && !payload.images.length && !hasStatusCapsules &&
+      payload.doc.nodes.every(node => node.type === "text") && inputPreferences["input.continueShortcuts"]?.includes(payload.text.trim()) &&
+      (preview || (snapshot?.sessionId && can("core.continue")))) {
+      replaceDraft(emptySnapshot());
+      continueTurn();
+      return;
+    }
+    const input = inputMode(payload.text);
+    if (!pureChat && input && input.kind !== "btw") return executeDraft(payload, input);
     const slash = composerSlashExecute(payload, slashCatalog, zh, draftCanStart);
     const address = !pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
     if (address) {
@@ -2193,8 +2347,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       openLocalFiles(slash.args);
       return;
     }
-    if (payload.text.startsWith("?")) {
-      const question = payload.text.slice(1).trim();
+    if (input?.kind === "btw") {
+      const question = input.body;
       if (!question) return;
       if (!preview && selectedSessionId === undefined && (snapshot === undefined || draftPresetEditable)) {
         ensureNewSession?.(draftPreset);
@@ -2522,7 +2676,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       const localAgents = scope === "chat" || (!scope && search) ? localAgentMentions(snapshot?.agents ?? [], query) : [];
       if (trigger === "@" && mentionSessionId && can("composer.mentions.read")) {
         const [native, extra, recent] = await sessionWait(() => Promise.all([
-          client.query("composer.mentions.read", { sessionId: mentionSessionId, query }).catch(() => ({ items: [] })),
+          client.query("composer.mentions.read", { sessionId: mentionSessionId, query: !runtime195.runtime195 && scope === "int" ? "mcp:" + search : query }).catch(() => ({ items: [] })),
           scope ? Promise.resolve([]) : loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? mentionSessionId : undefined, zh),
           history,
         ]));
@@ -2536,7 +2690,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     } catch {
       return [];
     }
-  }, [preview, previewThreadId, client, fileIndex, composerOwner, mentionSessionId, capabilities, zh, snapshot?.agents, pureChat, sessionKind, sessionMentionSearch]);
+  }, [preview, previewThreadId, client, fileIndex, composerOwner, mentionSessionId, capabilities, zh, snapshot?.agents, pureChat, sessionKind, sessionMentionSearch, runtime195.runtime195]);
   const predictDraft = useCallback(async (before:string,prefix:string,version:number) => {
     if(preview||!composerOwner||!can("prediction.query"))return {version,suffix:null,engine:"off" as const};
     return client.query("prediction.query",{sessionId:composerOwner,version,before,prefix});
@@ -2589,9 +2743,15 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return;
     }
     if (ui === "session-tree") {
-      openChanges();
+      // v19.5.0 Runtimes answer `session.tree.graph`; older ones keep the previous tree view.
+      if (branchMapSupported) setBranchMapOpen(true);
+      else openChanges();
       return;
     }
+    if (ui === "request-debug") { dock.store.dispatch({ type: "open", panel: "request-debug" }); return; }
+    if (ui === "session-move") { setMoveDialog({ path: args ?? "" }); return; }
+    if (ui === "local-handoff") { setHandoffDialog({ instructions: args ?? "" }); return; }
+    if (ui === "perf-diagnostics") { const days = Number.parseInt(args ?? "", 10); setPerfDialog({ days: Number.isFinite(days) && days > 0 ? days : 7 }); return; }
     if (ui === "user-message-branch") { treeActions.latestUser("fork"); return; }
     if (ui === "session-fork") { treeActions.forkHead(); return; }
     if (ui === "session-rewind") { treeActions.latestUser("rewind"); return; }
@@ -2798,6 +2958,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   };
 
   return (
+    <Runtime195Provider value={runtime195}>
     <InputPreferencesContext.Provider value={inputPreferences}>
     <ComputerLinkProvider onOpen={openComputerFrame}>
     <SelectiveCommitLauncherProvider value={{ open: () => openSelectiveCommit(), blocked: commitBlocked }}>
@@ -2835,7 +2996,16 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           <SpillViewer.Provider value={openSpill}><InlineBtwContext.Provider value={{ anchors: btwAnchors.filter(note => note.scope === runWindowKey), session: btwSession, openPanel: () => dock.store.dispatch({ type: "open", panel: "btw" }) }}>
           <CommandBlockProvider terminalAllowed={!pureChat} workspaceId={workspaceId} sessionId={terminalSessionId} conversationId={terminalConversationId}>
           <ConversationPane
-            {...(preview && previewThreadId === "t15" ? { supplement: <ContentGallerySamples /> } : {})}
+            {...(preview && previewThreadId === "t15" ? { supplement: <ContentGallerySamples /> } : Object.keys(liveTans).length > 0 ? {
+              supplement: <ConversationTans tans={liveTans} actions={tanActions} demo={preview} marks={marks} disabledReason={tanDisabledReason} />,
+            } : {})}
+            afterActivity={<>
+              {(!preview || previewThreadId === PREVIEW_195_THREAD) && <div ref={setJobStripHost} style={{ display: "contents" }} />}
+              <ConversationRequestStall client={client} snapshot={snapshot} sessionId={snapshot?.sessionId} preview={preview} marks={marks}
+                previewThreadId={previewThreadId} available={runtimeConnected && executionMatches && !connection?.resyncRequired}
+                canRetry={runtime195.has("diagnostics.request.read")}
+                onOpenRequestDebug={() => dock.store.dispatch({ type: "open", panel: "request-debug" })} />
+            </>}
             {...(preview && previewThreadId !== undefined ? { previewThreadId } : {})}
             runtimeTools={{ client, actions: client, sessionId: snapshot?.sessionId, enabled: preview || runtimeConnected && executionMatches && can("shell.view.read") }}
             snapshot={convo}
@@ -3375,7 +3545,14 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             </div> : null}</DraftModeRegion>
             <div className={`composer${btwMode ? " btw-mode" : ""}${composerRunning ? ` running ${composerExpanded ? "expanded" : "compact"}` : ""}`} id="composer">
               {addressee ? <ComposerRecipient label={addressee.label} agent={addressee.agent} onRemove={() => replaceDraft(addressee.body)} /> : null}
-              {btwMode ? <div className="composer-mode-hint" data-mode="btw">
+              {execution ? <div className="composer-mode-hint" data-mode={execution.kind} role="status">
+                <span className="composer-mode-badge"><Icon name="terminal" extra="sm" />{execution.kind === "bash" ? "Bash" : "Python"}</span>
+                <span className="composer-mode-text">{executing ? (zh ? "等待确认或执行中…" : "Awaiting confirmation or running…")
+                  : !execution.body && execution.kind === "python" ? (zh ? "在 $ 后输入空格和 Python 代码" : "Type a space and Python code after $")
+                  : execution.prefix.length === 2 ? (zh ? "确认后执行 · 不加入模型上下文" : "Confirm to run · excluded from model context")
+                  : (zh ? "确认后执行 · 结果加入模型上下文" : "Confirm to run · result included in model context")}</span>
+                <span className="composer-mode-key">{zh ? "行首退格退出" : "Backspace at start to exit"}</span>
+              </div> : btwMode ? <div className="composer-mode-hint" data-mode="btw">
                 <span className="composer-mode-badge"><Icon name="sparkles" extra="sm" />BTW</span>
                 <span className="composer-mode-text">{zh ? "旁路提问 · 不打断当前对话" : "Side question · the main chat keeps going"}</span>
                 <span className="composer-mode-key">{zh ? "删除开头的 ? 退出" : "Remove the leading ? to exit"}</span>
@@ -3439,11 +3616,11 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 }}
                 onQueue={() => {
                   const payload = takeComposerSnapshot();
-                  if ((!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) || payload.text.startsWith("?") || skipAsk) void sessionAction(() => sendPrompt());
+                  if ((!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) || (pureChat ? payload.text.startsWith("?") : inputMode(payload.text)) || skipAsk) void sessionAction(() => sendPrompt());
                   else enqueueDraft();
                 }}
                 onFollowUp={() => {
-                  if (!pureChat && composerAgentAddress(takeComposerSnapshot(), preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) { void sessionAction(() => sendPrompt()); return; }
+                  if (!pureChat && (inputMode(takeComposerSnapshot().text) || composerAgentAddress(takeComposerSnapshot(), preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []))) { void sessionAction(() => sendPrompt()); return; }
                   if (queueEdit !== undefined) {
                     commitQueuedEdit();
                     return;
@@ -3578,6 +3755,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 </>}
                 <span className="spacer" aria-hidden="true"><i className="cmp-bar-metrics" /></span>
                 <ComposerModelPicker
+                  onOpenFrontier={runtime195.runtime195 ? () => {
+                    setModelConfigIntent({ tab: "providers", frontier: true });
+                    onRoute("model-config");
+                  } : undefined}
                   preview={preview}
                   previewSpeed={previewSpeed}
                   onPreviewSpeedChange={setPreviewSpeed}
@@ -3622,7 +3803,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                       className="send-btn"
                       disabled={!continueEnabled}
                       onClick={continueTurn}
-                      data-tip={continueEnabled ? t("composer.continueTurnAria") : retryTurnDisabledReason ?? t("composer.continueUnavailable")}
+                      data-tip={continueEnabled ? [t("composer.continueTurnAria"), inputPreferences["input.continueShortcuts"]?.join(" / ")].filter(Boolean).join(" · ") : retryTurnDisabledReason ?? t("composer.continueUnavailable")}
                       aria-label={t("composer.continueTurnAria")}
                     >
                       <Icon name="play" extra="sm" />
@@ -3630,7 +3811,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   ) : (
                     <button
                       className="send-btn"
-                      disabled={!hostWritable || worktreeGated || needsAgentWorkspace || (queueEdit === undefined && !((btwMode || skipAsk) && textReady || promptEnabled || queueEnabled || slashExecuteReady || (preview && running) || (composerRunning && textReady)))}
+                      disabled={!hostWritable || worktreeGated || needsAgentWorkspace || (execution ? !execution.body || executing || !!queueEdit || composerRunning || !!pendingInteraction : queueEdit === undefined && !((btwMode || skipAsk) && textReady || promptEnabled || queueEnabled || slashExecuteReady || (preview && running) || (composerRunning && textReady)))}
                       onClick={() => {
                         setComposerExpanded(true);
                         if (queueEdit !== undefined) {
@@ -3653,7 +3834,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                               ? t("composer.resolvePendingFirst")
                               : t("composer.send")
                       }
-                      aria-label={queueEdit !== undefined ? t("composer.commitQueueAria") : skipAsk && !btwMode ? skipLabel : btwMode ? "BTW" : t("composer.send")}
+                      aria-label={execution ? (zh ? "确认并执行" : "Confirm and run") : queueEdit !== undefined ? t("composer.commitQueueAria") : skipAsk && !btwMode ? skipLabel : btwMode ? "BTW" : t("composer.send")}
                     >
                       <Icon name="arrow-u" extra="sm" />
                     </button>
@@ -3701,7 +3882,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         onMain={goMainAgent} onOpenRoster={openRosterAgent} links={agentDeckLinks}
         commandContext={{ client, capabilities, preview, viewingLive: preview || agentRosterSource === "live", online: runtimeConnected && !connection?.resyncRequired, sessionId: snapshot?.sessionId }} />
       <ChangesDockMeter rows={convo.rows} />
-      <BackgroundTasksDock client={client} snapshot={snapshot} sessionId={selectedSessionId ?? snapshot?.sessionId}
+      <BackgroundTasksDock stripHost={jobStripHost} onStatus={setStatusToast} client={client} snapshot={snapshot} sessionId={selectedSessionId ?? snapshot?.sessionId}
         workspaceName={activeWorkspace?.name}
         scopeKey={`${executionTarget.id ?? "local"}:${workspaceId ?? ""}:${selectedSessionId ?? snapshot?.sessionId ?? ""}:${connection?.runtimeEpoch ?? ""}:${preview ? previewThreadId ?? "preview" : "real"}`}
         available={runtimeConnected && executionMatches && !connection?.resyncRequired && !sessionCreating}
@@ -3836,13 +4017,36 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       <BrowserDockInstances client={client} sessionId={browserChatId} available={runtimeConnected && executionMatches && !connection?.resyncRequired} capabilities={capabilities} remote={!!executionTarget.id} watching={sessionStreaming} onReferences={insertBrowserReferences} />
       <ToastHost message={statusToast} icon="info" onDismiss={() => setStatusToast(null)} />
       <DiagramDockInstances />
+      <TanDockInstances tans={liveTans} owner={tanSessionKey} actions={tanActions} demo={preview} marks={marks} disabledReason={tanDisabledReason}
+        />
+      <RequestDebugDock agentId={snapshot?.requestStall?.agentId ?? inspectTarget?.agentId} client={client} sessionId={snapshot?.sessionId} preview={preview} marks={marks} available={runtimeConnected && !connection?.resyncRequired} />
       <ToastHost message={terminalBindingError ? hostErrorMessage(terminalBindingError, zh ? "无法更新终端所属会话，原进程仍保留" : "Could not update the terminal's conversation; its process is preserved") : null} icon="terminal" onDismiss={() => setTerminalBindingError(undefined)} />
       {treeActions.dialog}
+      {moveDialog ? <MoveSessionDialog client={client} sessionId={snapshot?.sessionId} initialPath={moveDialog.path} preview={preview} marks={marks}
+        onClose={() => setMoveDialog(null)}
+        onMoved={(cwd, silent) => { if (!silent && (!preview || marks)) setStatusToast(t("r195.move.done", { cwd })); }} /> : null}
+      {handoffDialog ? <LocalHandoffDialog client={client} sessionId={snapshot?.sessionId} instructions={handoffDialog.instructions} preview={preview} marks={marks}
+        onClose={() => setHandoffDialog(null)}
+        onHandedOff={newSessionId => {
+          setStatusToast(t("r195.handoff.done"));
+          if (!preview && onBranchedSession) void sessionWait(() => onBranchedSession(newSessionId));
+        }} /> : null}
+      {perfDialog ? <R195Dialog wide kicker="/perf" title={t("r195.perf.title")} onClose={() => setPerfDialog(null)}>
+        <PerfDiagnosticsPane client={client} sessionId={snapshot?.sessionId} initialDays={perfDialog.days} framed={false} />
+      </R195Dialog> : null}
+      {branchMapOpen ? <BranchMapDialog client={client} sessionId={forkSessionId} preview={preview} marks={marks} streaming={sessionStreaming}
+        onClose={() => setBranchMapOpen(false)}
+        initialTargetId={branchTarget} initialMode={branchMode} onExecute={treeActions.confirmRewind}
+        onRewound={() => { if (preview && marks) setStatusToast(t("r195.branch.rewound")); }}
+        {...(!preview && onBranchedSession ? { onOpenSession: (id: string) => { setBranchMapOpen(false); void sessionWait(() => onBranchedSession(id)); } } : {})} /> : null}
       {inputConfirmation.dialog}
       {inputConfirmation.repeatHint ? <ToastHost message={inputConfirmation.repeatHint} icon="info" onDismiss={inputConfirmation.dismissRepeatHint} /> : null}
     </SubagentHoverProvider>
     </SelectiveCommitLauncherProvider>
     </ComputerLinkProvider>
     </InputPreferencesContext.Provider>
+    </Runtime195Provider>
   );
 }
+
+const EMPTY_TANS: Readonly<Record<string, TanSessionView>> = {};

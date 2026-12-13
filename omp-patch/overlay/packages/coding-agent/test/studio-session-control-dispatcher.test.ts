@@ -42,6 +42,16 @@ class FakeSession {
 	promptCalls = 0;
 	promptError: Error | undefined;
 	retryResult = true;
+	readonly executed: string[] = [];
+
+	async executeBash(code: string, _onChunk: unknown, options: { excludeFromContext: boolean }): Promise<void> {
+		this.executed.push(`bash:${code}:${options.excludeFromContext}`);
+	}
+
+	async executePython(code: string, _onChunk: unknown, options: { excludeFromContext: boolean }): Promise<void> {
+		this.executed.push(`python:${code}:${options.excludeFromContext}`);
+	}
+
 	newSessionCalls = 0;
 	waitForIdleCalls = 0;
 
@@ -170,7 +180,7 @@ function fixture() {
 		runtimeEpoch: 7,
 		sessionId: "session-control-test",
 		session,
-		sessionManager: { getLeafId: () => "new-leaf" },
+		sessionManager: { getLeafId: () => "new-leaf", getCwd: () => "C:/project" },
 		waitForShutdown: () => new Promise<void>(() => {}),
 		requestShutdown: () => {
 			shutdownRequests += 1;
@@ -362,6 +372,7 @@ test("Ask re-answer resets and publishes its receipt before an immediate resumed
 	const navigate = spyOn(f.runtime.services.tree, "navigate").mockResolvedValue({
 		cancelled: false,
 		askReanswerCommitted: true,
+		leafId: "new-leaf",
 	});
 	const resume = spyOn(f.runtime.services.tree, "resumeAfterReanswer").mockImplementation(() => {
 		expect(f.serviceCalls).toContain("reset:new-leaf");
@@ -596,6 +607,38 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 		expect(session.retryCalls).toBe(1);
 		expect(projector.stateVersion).toBe(1);
 		expect(events).toHaveLength(1);
+	});
+
+	test("user commands wait for confirmation and run on the chosen interpreter without prompting the agent", async () => {
+		const { session, allEvents, dispatcher, request } = fixture();
+		for (const [index, language] of (["bash", "python", "bash"] as const).entries()) {
+			const code = language === "bash" ? "echo ok" : "print(1)";
+			const pending = dispatcher.dispatch(
+				request(`exec-${index}`, {
+					kind: "session.execute",
+					sessionId: session.sessionId,
+					language,
+					code,
+					excludeFromContext: language === "python",
+				}),
+			);
+			await Promise.resolve();
+			expect(session.executed).toHaveLength(index);
+			const interaction = allEvents.findLast(e => e.event.kind === "interaction.required")?.event;
+			if (interaction?.kind !== "interaction.required") throw new Error("Missing execution confirmation");
+			await dispatcher.dispatch(
+				request(`confirm-${index}`, {
+					kind: "interaction.respond",
+					interactionId: interaction.request.interactionId,
+					commandId: interaction.request.commandId,
+					decision: "submit",
+					value: index < 2,
+				}),
+			);
+			await pending;
+		}
+		expect(session.executed).toEqual(["bash:echo ok:false", "python:print(1):true"]);
+		expect(session.promptCalls).toBe(0);
 	});
 
 	test("session.drop waits for a destructive interaction and executes only after explicit approval", async () => {

@@ -140,6 +140,8 @@ declare global {
         clearAvatar(): Promise<void>;
         openProjectInEditor(workspaceId: string, targetId?: string): Promise<WorkspaceShellEditorResult>;
         openProjectDirectory(workspaceId: string, targetId?: string): Promise<void>;
+        /** Native folder picker (desktop only). Web falls back to a path-input dialog. */
+        pickDirectory?(): Promise<string | undefined>;
         /** Electron `webUtils.getPathForFile` for dropped / pasted File objects. */
         getPathForFile(file: File): string | null;
         /**

@@ -20,7 +20,7 @@ function Dialog({ initial, client, preview, save }: { initial: ModelEditState; c
   const { t } = useI18n();
   const [edit, setEdit] = useState<ModelEditState | null>(initial);
   return edit ? <ModelParametersDialog context={{ client }} availableModels={[]} modelEditLeaving={false} setModelEdit={setEdit}
-    modelEditView={edit} t={t} client={client} preview={preview} modelEditHost={host} data={null} editor={host}
+    modelEditView={edit} t={t} client={client} preview={preview} modelEditHost={host} data={null}
     persistProviderDraft={async next => { save(next); }} setEditor={next => { if (next && typeof next !== "function") save(next); }}
     toast={() => undefined} setModelsTab={() => undefined} /> : null;
 }
@@ -47,6 +47,14 @@ it.each([
   const advanced = view.container.querySelector<HTMLDetailsElement>(".mc-model-adv")!;
   fireEvent.click(advanced.querySelector("summary")!);
   expect(advanced.open).toBe(true);
+  const body = screen.getByLabelText("compat.extraBody") as HTMLTextAreaElement;
+  const submit = screen.getByRole<HTMLButtonElement>("button", { name: kind === "override" ? "保存 Override" : "保存模型" });
+  for (const value of ["not JSON", "[]", "null", "123"]) {
+    fireEvent.change(body, { target: { value } });
+    expect(screen.getByText(/请输入有效的 JSON 对象/)).toBeTruthy();
+    expect(submit.disabled).toBe(true);
+  }
+  fireEvent.change(body, { target: { value: '{"quality":"high"}' } });
   const remote = screen.getByRole<HTMLInputElement>("textbox", { name: "远程压缩模型" });
   fireEvent.change(remote, { target: { value: " gateway/remote " } });
   fireEvent.change(screen.getByLabelText("远程压缩端点"), { target: { value: " https://example.test/compact " } });
@@ -79,6 +87,7 @@ it.each([
   }
 
   view.rerender(page("en"));
+  expect(body.value).toBe('{"quality":"high"}');
   expect(screen.getByRole("textbox", { name: "Remote Compaction Model" })).toBe(remote);
   expect(remote.value).toBe(" gateway/remote ");
   expect(screen.getByRole("combobox", { name: "Requires thinking presence" }).textContent).toContain("Off");
@@ -95,7 +104,7 @@ it.each([
   const saved = save.mock.calls[0]![0] as Draft;
   const values = kind === "override" ? saved.modelOverrides.example : saved.models[0];
   expect(values).toMatchObject({
-    bedrockMessagesApi: false, requiresThinkingPresence: false, extendedCacheTtlBeta: true, statefulResponses: false, preferWebsockets: true,
+    extraBody: { quality: "high" }, bedrockMessagesApi: false, requiresThinkingPresence: false, extendedCacheTtlBeta: true, statefulResponses: false, preferWebsockets: true,
     premiumMultiplier: 0, imageCountBudget: 8, headers: { "X-Model": "value" }, snapcompactShape: { variant: "compact", frameSize: 128 },
     contextPromotionTarget: "gateway/large", compactionModel: "gateway/compact",
     remoteCompaction: { enabled: kind !== "override", endpoint: "https://example.test/compact", model: "gateway/remote" },
@@ -187,4 +196,15 @@ it.each([true, false])("translates edited demo provider statuses on the mounted 
   view.rerender(page("zh"));
   expect(screen.getByTestId("provider-status-0").textContent).toBe(marks ? "已登录 · 演示账号" : "已登录");
   expect(screen.getByTestId("provider-status-3").textContent).toBe(marks ? "演示 · 已禁用" : "已禁用");
+});
+
+it("clears saved extraBody explicitly and leaves unconfigured requests inherited", () => {
+  const model = createPreviewModelConfig().providers.find(p => p.id === "image-gateway")!.models[0]!;
+  const form = blankCustomForm(model);
+  expect(JSON.parse(form.extraBodyText)).toEqual({ quality: "high" });
+  const edited = entryFromCustomForm("image-gateway", { ...form, extraBodyText: "" })!;
+  expect(providerUpsertFromDraft({ ...host, models: [edited] }).models?.[0]?.extraBody).toEqual({});
+  const override = blankOverrideForm({ extraBody: { quality: "low" } });
+  expect(applyOverrideToDraft(host, "example", { ...override, extraBodyText: "" }).parsed?.extraBody).toEqual({});
+  expect(entryFromCustomForm("gateway", { ...blankCustomForm(), id: "new" })?.extraBody).toBeUndefined();
 });

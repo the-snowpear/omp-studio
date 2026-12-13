@@ -114,6 +114,7 @@ import {
   type RuntimeResolution,
   type RuntimeResolverEnvironment,
   type StudioBtwForward,
+  type StudioTanForward,
   type StudioComputerForward,
   type StudioConversationForward,
   type StudioTelemetryForward,
@@ -243,7 +244,7 @@ export interface DesktopRuntimeSessionPort {
   /** Synchronous read-only borrow within the requested workspace. */
   connectedSessionForWorkspace?(workspaceId: string): DesktopRuntimeSession | undefined;
   /** Await legacy in-process fork/branch identity adoption and transfer the writer lease. */
-  synchronizeSessionIdentity?(session: DesktopRuntimeSession): Promise<void>;
+  synchronizeSessionIdentity?(session: DesktopRuntimeSession, movedTo?: { workspaceId: string; cwd: string }): Promise<void>;
   /** Main-only, one-shot secret handoff staged before the public fork receipt. */
   stageForkSecretTransfer?(source: DesktopRuntimeSession, newSessionId: string): Promise<void>;
   discardForkSecretTransfer?(sessionId: string): void;
@@ -515,6 +516,7 @@ function createSessionForwarders() {
     conversationResync: new IsolatedForwarder<string>(),
     telemetryEvents: new IsolatedForwarder<StudioTelemetryForward>(),
     btwEvents: new IsolatedForwarder<StudioBtwForward>(),
+    tanEvents: new IsolatedForwarder<StudioTanForward>(),
     computerEvents: new IsolatedForwarder<StudioComputerForward>(),
   };
 }
@@ -537,6 +539,7 @@ function bindSessionStreams(
     controller.onConversationEvent?.(event => targetForwarders.conversationEvents.publish(event)),
     controller.onConversationResync?.(reason => targetForwarders.conversationResync.publish(reason)),
     controller.onTelemetryEvent?.(event => targetForwarders.telemetryEvents.publish(event)),
+    controller.onTanEvent?.(event => targetForwarders.tanEvents.publish(event)),
     controller.onBtwEvent?.(event => targetForwarders.btwEvents.publish(event)),
     controller.onComputerEvent?.(event => targetForwarders.computerEvents.publish(event)),
   ];
@@ -1001,7 +1004,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
         discardForkSecretTransfer: sessionId => context.runtimeSession!.discardForkSecretTransfer!(sessionId),
       }),
       ...(context.runtimeSession?.synchronizeSessionIdentity === undefined ? {} : {
-        synchronizeSessionIdentity: session => context.runtimeSession!.synchronizeSessionIdentity!(session),
+        synchronizeSessionIdentity: (session, movedTo) => context.runtimeSession!.synchronizeSessionIdentity!(session, movedTo),
       }),
       ...(context.runtimeSession?.switchSession === undefined
         ? {}
@@ -1181,6 +1184,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       onConversationEvent: (listener) => context.conversationEvents.subscribe(listener),
       onConversationResync: (listener) => context.conversationResync.subscribe(listener),
       onTelemetryEvent: (listener) => context.telemetryEvents.subscribe(listener),
+      onTanEvent: listener => context.tanEvents.subscribe(listener),
       onBtwEvent: (listener) => context.btwEvents.subscribe(listener),
       onComputerEvent: (listener) => context.computerEvents.subscribe(listener),
       onInteractionEvent: (listener) => context.interaction.subscribe(listener),

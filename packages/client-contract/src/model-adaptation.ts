@@ -1,6 +1,7 @@
 import type { ModelThinkingConfig } from "./model-thinking.js";
 import type { ModelKind } from "./model-kinds.js";
-import type { ModelCostMeta } from "./read-models.js";
+import type { RuntimeModelPricingStatus } from "@omp-studio/studio-protocol";
+import type { ModelCostMeta, ModelPricingMeta } from "./read-models.js";
 
 export interface SnapcompactShape { readonly variant: string; readonly frameSize?: number }
 
@@ -28,6 +29,9 @@ export interface ModelParameterOrigin {
 export type ModelParameterSources = Readonly<Partial<Record<ModelParameterField, ModelParameterOrigin>>>;
 
 export interface ModelAdaptationCandidate {
+  readonly intelligenceScore?: number;
+  readonly pricingStatus?: RuntimeModelPricingStatus;
+  readonly pricing?: ModelPricingMeta;
   readonly kind?: ModelKind;
   readonly webSearch?: string;
   readonly key: string;
@@ -69,6 +73,8 @@ export interface ModelCatalogStatus {
 }
 
 export interface ModelNativeProviderInfo {
+  /** First UTC instant when the upstream policy disables this provider. */
+  readonly disabledFrom?: string;
   readonly id: string;
   readonly name: string;
   readonly credentialScoped: boolean;

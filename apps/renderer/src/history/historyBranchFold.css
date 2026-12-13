@@ -1,0 +1,21 @@
+.hist-branch-toggle {
+  display: inline-flex; align-items: center; gap: var(--sp-4); padding: var(--sp-2) var(--sp-8); border: 1px solid var(--border); border-radius: var(--r-10);
+  background: transparent; color: var(--text-2); font-size: var(--fs-11); white-space: nowrap; cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.hist-branch-toggle:hover { background: var(--surface-hover); color: var(--text); }
+.hist-branch-toggle.open { border-color: var(--purple); color: var(--purple); }
+.hist-branch-chevron { transition: transform var(--dur-fast) var(--ease-out); }
+.hist-branch-toggle.open .hist-branch-chevron { transform: rotate(90deg); }
+.hist-branches { list-style: none; margin: 0 0 var(--sp-6); padding: 0 var(--sp-12) 0 calc(var(--sp-24) * 2); display: flex; flex-direction: column; gap: var(--sp-2); animation: var(--motion-unfold); }
+.hist-branch {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-8); width: 100%;
+  padding: var(--sp-4) var(--sp-8) var(--sp-4) calc(var(--sp-12) + var(--hb-depth, 0) * var(--sp-12)); border: 0; border-radius: var(--r-6);
+  background: transparent; color: var(--text-2); font-size: var(--fs-12); text-align: left; cursor: pointer; transition: background var(--dur-fast) var(--ease);
+}
+.hist-branch:hover { background: var(--surface-hover); color: var(--text); }
+.hist-branch.active { color: var(--text); }
+.hist-branch-rail { position: absolute; left: calc(var(--sp-4) + var(--hb-depth, 0) * var(--sp-12)); top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--border); }
+.hist-branch.active .hist-branch-rail { background: var(--purple); }
+.hist-branch-prompt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-branch-time { color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }

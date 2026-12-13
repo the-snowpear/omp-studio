@@ -1,3 +1,5 @@
+import { filePanelDrop } from "./fileCapsule";
+import type { FilePanelDescriptor } from "../dock/types";
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent, type SetStateAction, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -240,7 +242,7 @@ export function ImageHeaderTools({ url, name, jpeg, view, onView, preview, marks
   </>;
 }
 
-type PanDrag = { readonly kind: "pan"; readonly pointerId: number; readonly x: number; readonly y: number; readonly left: number; readonly top: number };
+type PanDrag = { readonly drop?: ReturnType<typeof filePanelDrop>; readonly kind: "pan"; readonly pointerId: number; readonly x: number; readonly y: number; readonly left: number; readonly top: number };
 type DrawDrag = { readonly kind: "draw"; readonly pointerId: number; readonly tool: "pen" | "rect" | "arrow"; readonly color: string; readonly strokeWidth: number; points: AnnotationPoint[] };
 type CropDrag = { readonly kind: "crop"; readonly pointerId: number; readonly mode: CropHandle | "move" | "new"; readonly start: AnnotationPoint; readonly origin: ImageCrop };
 type Drag = PanDrag | DrawDrag | CropDrag;
@@ -252,10 +254,11 @@ function draftOp(drag: DrawDrag): AnnotationOp | null {
 }
 
 /** The image itself: zoom, pan, and the drawing / crop surfaces the edit popover turns on. */
-export function ImagePane({ url, name, view, onView, onInfo }: {
+export function ImagePane({ url, name, view, onView, onInfo, descriptor }: {
+  descriptor?: FilePanelDescriptor;
   url: string; name: string; view: ImageView; onView: Dispatch<SetStateAction<ImageView>>; onInfo: (info: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const document = useSurfaceDocument(), window = surfaceWindow(document);
   const viewport = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), textInput = useRef<HTMLTextAreaElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -292,7 +295,13 @@ export function ImagePane({ url, name, view, onView, onInfo }: {
     if (element) { element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2; element.scrollTop = (element.scrollHeight - element.clientHeight) / 2; }
   }, [view.rotation, view.flipH, view.flipV, view.crop, view.cropping]);
 
-  useEffect(() => { drag.current = null; setDraft(null); }, [view.tool, view.cropping]);
+  useEffect(() => {
+    setDraft(null);
+    return () => {
+      if (drag.current?.kind === "pan") drag.current.drop?.clear();
+      drag.current = null;
+    };
+  }, [view.tool, view.cropping, url]);
   useEffect(() => { if (textDraft !== null) textInput.current?.focus(); }, [textDraft?.x, textDraft?.y]);
 
   useLayoutEffect(() => {
@@ -361,7 +370,8 @@ export function ImagePane({ url, name, view, onView, onInfo }: {
       event.preventDefault();
       return;
     }
-    drag.current = { kind: "pan", pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop };
+    const drop = descriptor && filePanelDrop(document, descriptor, resolvedLanguage === "zh");
+    drag.current = { kind: "pan", drop, pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop };
     element.setPointerCapture?.(event.pointerId);
   };
 
@@ -369,6 +379,7 @@ export function ImagePane({ url, name, view, onView, onInfo }: {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
     if (current.kind === "pan") {
+      if (current.drop?.hover({ x: event.clientX, y: event.clientY })) return;
       event.currentTarget.scrollLeft = current.left - event.clientX + current.x;
       event.currentTarget.scrollTop = current.top - event.clientY + current.y;
       return;
@@ -401,6 +412,13 @@ export function ImagePane({ url, name, view, onView, onInfo }: {
     if (!current || current.pointerId !== event.pointerId) return;
     drag.current = null;
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture?.(event.pointerId);
+    if (current.kind === "pan" && current.drop) {
+      if (event.type === "pointerup") {
+        const point = { x: event.clientX, y: event.clientY };
+        current.drop.hover(point);
+        current.drop.drop(point);
+      } else current.drop.clear();
+    }
     if (current.kind !== "draw") return;
     const committed = draftOp(current);
     setDraft(null);

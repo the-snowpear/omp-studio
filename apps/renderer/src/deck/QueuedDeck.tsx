@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { AskActions, AskBody, AskHead } from "./AskCard";
 import { ASK_GENIE_HOLD_MS, ASK_GENIE_MS } from "./askGenie";
 import { MOTION_SLACK_MS, motionReduced } from "../motion";
 import { TAB_PANE_MS } from "../pageTransition";
-import { askAnswered, initialAskAnswer, nextPicked, patchAskAnswer } from "./askContent";
+import { askAnswered, askCardShortcut, initialAskAnswer, nextPicked, patchAskAnswer, questionSummary } from "./askContent";
 import { lazyPanel } from "../DeferredPanel";
 const PlanCard = lazyPanel(() => import("./PlanCard").then(module => ({ default: module.PlanCard })));
 import { type DeckQueue } from "./PromptHead";
@@ -420,12 +420,33 @@ export function QueuedDeck({
     return <div ref={deckRef} className="deck" role="region" aria-label={regionLabel} />;
   }
 
-  /* 本批次全部 ask 的 header（按队列顺序，含当前卡），供标题行胶囊切换 */
-  const headers = remaining
-    .map((item, at) => (item.kind === "ask" && item.question.header
-      ? { header: item.question.header, active: at === index, index: at }
-      : null))
-    .filter((entry): entry is AskHeader => entry !== null);
+  const headers: AskHeader[] = remaining.flatMap((item, at) => {
+    if (item.kind !== "ask") return [];
+    return [{
+      header: item.question.header || String(at + 1), active: at === index, index: at,
+      summary: questionSummary(item.question.question),
+    }];
+  });
+
+  const handleAskKeys = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (headers.length < 2 || actionsLocked || attachmentBusy) return;
+    const action = askCardShortcut(event);
+    if (!action) return;
+    if (action === "note") {
+      const note = liveRef.current?.querySelector<HTMLElement>('.ask-field--note [contenteditable="true"]');
+      if (!note) return;
+      note.focus();
+    } else {
+      // Skipping only changes the visible question. No draft is submitted or cancelled.
+      const at = headers.findIndex(header => header.active);
+      const next = action === "skip" ? (at + 1) % headers.length : at - 1;
+      if (next < 0) return;
+      event.currentTarget.focus({ preventScroll: true });
+      navigate(headers[next]!.index);
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
 
   const queue: DeckQueue | undefined = total > 1
     ? { index, total, onPrev: () => navigate(index - 1), onNext: () => navigate(index + 1) }
@@ -479,7 +500,7 @@ export function QueuedDeck({
               {...(onPlanSaveAndQuit === undefined ? {} : { onSaveAndQuit: () => onPlanSaveAndQuit(current) })}
             />
           ) : current.kind === "form" ? null : (
-            <div className="ask-card">
+            <div className="ask-card" tabIndex={-1} onKeyDown={handleAskKeys}>
               <QuestionHeightHandle visible={!collapsed} />
               {/* 标题行：队列位置与胶囊高亮始终是当前卡的，不随离场正文回退 */}
               <AskHead

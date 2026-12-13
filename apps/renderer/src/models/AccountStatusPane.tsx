@@ -375,6 +375,8 @@ export function AccountStatusPane({
                 {zh ? "优先级" : "Priority"} {account.policy.priority.toLocaleString(locale)} · {zh ? "保留" : "Reserve"} {account.policy.reservePct.toLocaleString(locale)}% ({account.policy.reserveSource === "global" ? (zh ? "全局" : "global") : (zh ? "账户覆盖" : "override")}) · {policyState}
                 {account.policy.remainingPct === undefined ? "" : zh ? ` · 剩余 ${account.policy.remainingPct.toLocaleString(locale)}%` : ` · ${account.policy.remainingPct.toLocaleString(locale)}% left`}
               </p> : null}
+              {account.equivalentListPriceUsd !== undefined ? <p className="muted small">{zh ? "等效目录价格" : "Equivalent list price"} · USD {account.equivalentListPriceUsd.toFixed(2)}</p> : null}
+              {account.googleSearchGrounding ? <span className="chip xs">Google Search · {zh ? "搜索接地" : "Grounding"}</span> : null}
               {quotas(localized?.limits ?? account.limits)}
               {account.resetPolicies?.length || account.source === "oauth" ? <div className="account-resets-block">
                 <div className="account-resets-head">

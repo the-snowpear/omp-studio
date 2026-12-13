@@ -11,6 +11,7 @@ export const WORKSPACE_SHELL_IPC_CHANNELS = {
   openInEditor: "omp-studio:desktop:workspace-open-in-editor",
   revealInFileManager: "omp-studio:desktop:workspace-reveal-in-file-manager",
   resolveDroppedPaths: "omp-studio:desktop:workspace-resolve-dropped-paths",
+  pickDirectory: "omp-studio:desktop:workspace-pick-directory",
   pickPlanSavePath: "omp-studio:desktop:workspace-pick-plan-save-path",
   fileOpen: "omp-studio:desktop:file-open",
   fileOpenWith: "omp-studio:desktop:file-open-with",

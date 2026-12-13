@@ -288,9 +288,9 @@ export function ActivityCenter() {
   const waitingTotal = snapshot.waitingCount + snapshot.ptyWaitCount;
   const entry = snapshot.updateProgress;
   const updateActive = entry?.phase === "downloading" || entry?.phase === "verifying" || entry?.phase === "applying";
-  const runningTotal = snapshot.runningCount + snapshot.backgroundJobCount + Number(updateActive);
+  const runningTotal = snapshot.runningCount + Number(updateActive);
   const errorTotal = snapshot.errorCount + Number(entry?.phase === "failed");
-  const liveTotal = waitingTotal + errorTotal + runningTotal + Number(entry?.phase === "ready");
+  const liveTotal = waitingTotal + errorTotal + runningTotal + snapshot.backgroundTasks.length + Number(entry?.phase === "ready");
 
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<ActivityTab>("live");
@@ -300,11 +300,11 @@ export function ActivityCenter() {
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open || runningTotal === 0) return;
+    if (!open || (runningTotal === 0 && snapshot.backgroundJobCount === 0)) return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [open, runningTotal]);
+  }, [open, runningTotal, snapshot.backgroundJobCount]);
 
   useEffect(() => {
     if (!open) return;

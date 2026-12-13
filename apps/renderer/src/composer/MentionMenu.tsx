@@ -2,7 +2,8 @@ import { Fragment, useLayoutEffect, useRef } from "react";
 import type { ComposerMentionCategory, SessionKind } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
-import { composerMentionScopes, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates } from "./mentionScopes";
+import { useRuntime195 } from "../client/Runtime195Context";
+import { isDeprecatedMentionQuery, composerMentionScopes, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates } from "./mentionScopes";
 import type { MentionCandidate } from "./types";
 import "./mentionMenu.css";
 
@@ -11,6 +12,7 @@ const ICONS: Record<ComposerMentionCategory | "skills", IconName> = {
   models: "bot",
   chat: "message",
   vcs: "branch",
+  int: "plug",
   mcp: "plug",
   ssh: "terminal",
   secrets: "lock",
@@ -34,7 +36,7 @@ export function localizeMentionStatus(status: string, zh: boolean): string {
   }
 }
 
-export function MentionMenu({ trigger, query, items, sessionKind = "agent", activeIndex, emptyHint, onSelect, onHover, onScope }: {
+export function MentionMenu({ trigger, query, items, sessionKind = "agent", activeIndex, emptyHint, onSelect, onHover, onScope, onConvert }: {
   trigger: "@" | "/" | "^";
   sessionKind?: SessionKind;
   query: string;
@@ -44,6 +46,8 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
   onSelect: (item: MentionCandidate) => void;
   onHover: (index: number) => void;
   onScope?: (scope: ComposerMentionCategory | undefined) => void;
+  /** Rewrites a deprecated `@mcp:` query to `@int:` in place. */
+  onConvert?: () => void;
 }) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -61,12 +65,15 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
     models: zh ? "模型" : "Models",
     chat: zh ? "会话" : "Chat",
     vcs: "Git",
+    int: t("r195.mention.int"),
     mcp: "MCP",
     ssh: "SSH",
     secrets: zh ? "秘密" : "Secrets",
     skills: "Skills",
   };
-  const scope = trigger === "^" ? "models" : mentionScope(query);
+  const modern = useRuntime195().runtime195;
+  const rawScope = trigger === "^" ? "models" : mentionScope(query);
+  const scope = rawScope === "int" && !modern ? "mcp" : rawScope;
   const search = mentionSearch(query);
   const ordered = orderMentionCandidates(items);
   const grouped: Array<{ category: ComposerMentionCategory | "skills"; entries: Array<{ item: MentionCandidate; index: number }> }> = [];
@@ -79,10 +86,14 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
   }
   return <div className="cm-mention cm-mention-palette">
     {trigger === "@" ? <div className="cm-mention-scopes" role="tablist" aria-label={zh ? "引用分类" : "Mention categories"}>
-      {composerMentionScopes(sessionKind).map(category => <button type="button" key={category} role="tab" aria-selected={(scope ?? "files") === category}
+      {composerMentionScopes(sessionKind).map(item => !modern && item === "int" ? "mcp" as const : item).map(category => <button type="button" key={category} role="tab" aria-selected={(scope ?? "files") === category}
         className={"cm-mention-scope category-" + category} onMouseDown={event => { event.preventDefault(); onScope?.(scope === category ? undefined : category); }}>
         <Icon name={ICONS[category]} extra="xs" /><span>{labels[category]}</span>
       </button>)}
+    </div> : null}
+    {trigger === "@" && sessionKind !== "chat" && modern && isDeprecatedMentionQuery(query) ? <div className="cm-mention-renamed" role="status">
+      <Icon name="info" extra="xs" /><span>{t("r195.mention.renamed")}</span>
+      <button type="button" className="btn tiny outline" onMouseDown={event => { event.preventDefault(); onConvert?.(); }}>{t("r195.mention.convert")}</button>
     </div> : null}
     <div className="cm-mention-head"><span>{scope ? labels[scope] : zh ? "引用" : "Mention"}</span><span className="muted tiny">{search || (sessionKind === "chat" ? t("chatComposer.mentionSearch") : zh ? "搜索文件、会话和资源" : "Search files, chats and resources")}</span></div>
     <div ref={resultsRef} className="cm-mention-results" role="listbox" aria-label={zh ? "引用搜索结果" : "Mention search results"}>
@@ -93,6 +104,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
             className={"cm-mention-item category-" + category + (index === activeIndex ? " active" : "")} onMouseEnter={() => onHover(index)}
             onMouseDown={event => { event.preventDefault(); onSelect(item); }}>
             <Icon name={ICONS[category]} extra="sm" /><span className="cm-mention-label">{item.label}</span>
+            {item.namespaceShortcut ? <kbd>Tab</kbd> : null}
             {item.status ? <span className={"cm-mention-status status-" + item.status}>{localizeMentionStatus(item.status, zh)}</span> : null}
             {item.detail ? <span className="cm-mention-detail">{item.detail}</span> : null}
           </button>)}

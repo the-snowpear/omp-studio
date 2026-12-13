@@ -2,7 +2,8 @@ import type { ComposerMentionCategory, ComposerMentionItem, SessionKind, StudioA
 import { parseSessionUri } from "./sessionReference";
 import type { MentionCandidate } from "./types";
 
-export const MENTION_SCOPES = ["files", "models", "chat", "vcs", "mcp", "ssh", "secrets"] as const;
+/** `@mcp:` was renamed to `@int:` in v19.5.0; the old prefix still resolves to the same scope. */
+export const MENTION_SCOPES = ["files", "models", "chat", "vcs", "int", "ssh", "secrets"] as const;
 const CHAT_MENTION_SCOPES = ["files", "models", "chat", "secrets"] as const;
 
 export function composerMentionScopes(kind: SessionKind): readonly ComposerMentionCategory[] {
@@ -14,16 +15,48 @@ const NAMESPACE: Record<ComposerMentionCategory, string> = {
   models: "m:",
   chat: "chat:",
   vcs: "git:",
+  int: "int:",
   mcp: "mcp:",
   ssh: "ssh:",
   secrets: "s:",
 };
+export const DEPRECATED_MENTION_PREFIX = "mcp:";
+
+/** True while the query still uses the old `@mcp:` namespace. */
+export function isDeprecatedMentionQuery(query: string): boolean {
+  return query.startsWith(DEPRECATED_MENTION_PREFIX);
+}
+
+/** Prefix completion is local so an empty catalog or a slow connection never hides it. */
+export function mentionShortcuts(query: string, modern: boolean, zh: boolean, kind: SessionKind = "agent"): MentionCandidate[] {
+  if (!query || query.includes(":")) return [];
+  const needle = query.toLowerCase();
+  const scopes = composerMentionScopes(kind).map(scope => !modern && scope === "int" ? "mcp" as const : scope);
+  return scopes.flatMap(category => {
+    const prefix = NAMESPACE[category];
+    const legacy = category === "int" && DEPRECATED_MENTION_PREFIX.startsWith(needle);
+    if (!legacy && !prefix.startsWith(needle)) return [];
+    return [{
+      kind: "file" as const, category, id: `scope:${category}`, namespaceShortcut: true,
+      label: legacy ? "@mcp: → @int:" : `@${prefix}`, insertText: `@${prefix}`,
+      detail: legacy ? (zh ? "集成已更名 · 补全为 @int:" : "Integrations renamed · complete as @int:")
+        : (zh ? "进入分类" : "Search category"),
+    }];
+  });
+}
+
+/** `mcp:github` → `int:github`, keeping the search text and caret meaning. */
+export function canonicalMentionQuery(query: string): string {
+  return isDeprecatedMentionQuery(query) ? `${NAMESPACE.int}${query.slice(DEPRECATED_MENTION_PREFIX.length)}` : query;
+}
 
 export function mentionScope(query: string): ComposerMentionCategory | undefined {
+  if (isDeprecatedMentionQuery(query)) return "int";
   return MENTION_SCOPES.find(scope => NAMESPACE[scope] && query.startsWith(NAMESPACE[scope]));
 }
 
 export function mentionSearch(query: string): string {
+  if (isDeprecatedMentionQuery(query)) return query.slice(DEPRECATED_MENTION_PREFIX.length);
   const scope = mentionScope(query);
   return scope ? query.slice(NAMESPACE[scope].length) : query;
 }
@@ -131,6 +164,7 @@ export function nativeMentionCandidate(item: ComposerMentionItem): MentionCandid
     ...(item.appendSpace === false ? { appendSpace: false } : {}),
     ...(item.detail ? { detail: item.detail } : {}),
     ...(item.status ? { status: item.status } : {}),
+    ...(item.capabilityActivation ? { capability: item.capabilityActivation } : {}),
     atom: {
       type: "mention",
       url,

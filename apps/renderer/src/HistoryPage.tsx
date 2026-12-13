@@ -2,6 +2,7 @@ import { secondaryRead } from "./conversationWorkspace/projectReads";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { AppSelect } from "./AppSelect";
 import { timeTravelPreview } from "./preview/timeTravelPreview";
+import { foldHistoryBranches, HistoryBranchList, HistoryBranchToggle, useBranchFold } from "./history/HistoryBranchFold";
 import { CopySessionMenuItem, type SessionIdentity } from "./composer/SessionReferences";
 import { useExecutionTarget } from "./workspaces/ExecutionTargets";
 import { ResumeScopePane, type OpenPreparedSession } from "./history/ResumeScopePane";
@@ -211,7 +212,7 @@ function PreviewHistRow({
   selection,
 }: {
   row: PreviewHistoryRow;
-  onOpen: () => void;
+  onOpen: (branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
   onAct: (kind: "resume" | "fork" | "more" | "unarchive") => void;
   onMore: (event: React.MouseEvent<HTMLButtonElement>) => void;
   selection?: RowSelection | undefined;
@@ -219,7 +220,9 @@ function PreviewHistRow({
   const status = PREVIEW_STATUS[row.status];
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  return (
+  const fold = useBranchFold();
+  const branches = row.branches && row.branches.length > 1 ? row.branches : undefined;
+  return (<>
     <div className="hist-row" data-selected={selection?.checked || undefined}>
       {selection ? <HistoryRowCheckbox selection={selection} title={row.title} /> : null}
       <span className="a-ic purple" aria-hidden="true"><Icon name="message" extra="sm" /></span>
@@ -239,6 +242,7 @@ function PreviewHistRow({
           {row.forkedFrom ? <span className="h-fork">{t("history.forkedFrom", { title: row.forkedFrom })}</span> : null}
         </span>
       </a>
+      {branches ? <HistoryBranchToggle count={branches.length} open={fold.open} controls={fold.id} onToggle={fold.toggle} /> : null}
       <span className={`chip ${status.chip}`}>{t(status.key)}</span>
       <div className="h-acts">
         <button
@@ -256,7 +260,8 @@ function PreviewHistRow({
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
     </div>
-  );
+    {branches && fold.open ? <HistoryBranchList id={fold.id} branches={branches} onOpen={() => onOpen()} /> : null}
+  </>);
 }
 
 
@@ -272,7 +277,7 @@ function HostHistRow({
   entry: SessionHistoryEntry;
   lease?: boolean | null | undefined;
   titleRow?: SessionTitleRow | undefined;
-  onOpen: () => void;
+  onOpen: (branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
   onUnarchive: (() => void) | undefined;
   onMore: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onTimeTravel: (() => void) | undefined;
@@ -283,7 +288,9 @@ function HostHistRow({
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const title = hostHistoryTitle(entry, t("conversation.untitledSession"));
-  return (
+  const fold = useBranchFold();
+  const branches = entry.branches && entry.branches.length > 1 ? entry.branches : undefined;
+  return (<>
     <div className="hist-row" data-selected={selection?.checked || undefined}>
       {selection ? <HistoryRowCheckbox selection={selection} title={title} /> : null}
       <span className="a-ic purple" aria-hidden="true"><Icon name="message" extra="sm" /></span>
@@ -300,6 +307,7 @@ function HostHistRow({
           {entry.summary ? <span>{entry.summary}</span> : null}
         </span>
       </a>
+      {branches ? <HistoryBranchToggle count={branches.length} open={fold.open} controls={fold.id} onToggle={fold.toggle} /> : null}
       <span className={`chip ${status.chip}`}>{t(status.key)}</span>
       <div className="h-acts">
         {onTimeTravel ? <button type="button" className="icon-btn small" data-tip="Time Travel" aria-label="Time Travel" onClick={onTimeTravel}><Icon name="history" extra="sm" /></button> : null}
@@ -309,7 +317,7 @@ function HostHistRow({
           data-tip={archived ? t("history.unarchiveFirst") : t("history.resume")}
           aria-label={t("history.resume")}
           disabled={archived}
-          onClick={onOpen}
+          onClick={() => onOpen()}
         ><Icon name="refresh" extra="sm" /></button>
         <button type="button" className="icon-btn small" disabled data-tip={t("history.forkNotImplemented")} aria-label="Fork"><Icon name="fork" extra="sm" /></button>
         {archived && onUnarchive !== undefined ? (
@@ -318,7 +326,8 @@ function HostHistRow({
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
     </div>
-  );
+    {branches && fold.open ? <HistoryBranchList id={fold.id} branches={branches} onOpen={branch => { if (!archived) onOpen(branch); }} /> : null}
+  </>);
 }
 
 export function HistoryPage({
@@ -356,7 +365,7 @@ export function HistoryPage({
   onImported?: () => void;
   history?: SessionHistoryReadModel;
   onRoute: (route: PageRoute) => void;
-  onSelectThread: (entry: SessionHistoryEntry) => void;
+  onSelectThread: (entry: SessionHistoryEntry, workspaceId?: WorkspaceId, branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
   /** 真实模式「取消归档」（session.unarchive）；预览模式下为 undefined（走演示 toast）。 */
   onUnarchive?: (entry: SessionHistoryEntry) => Promise<boolean>;
   onDeleteSession?: (entry: SessionHistoryEntry, deleteManagedArtifacts?: boolean) => Promise<boolean> | boolean;
@@ -482,10 +491,10 @@ export function HistoryPage({
   );
   const hostHistory = statusTab === "archived" && client ? archivedHistory.model : history;
   const hostRows = useMemo(
-    () => (hostHistory && deletedSessions ? withoutDeletedSessions(hostHistory, deletedSessions).entries : hostHistory?.entries ?? [])
+    () => foldHistoryBranches((hostHistory && deletedSessions ? withoutDeletedSessions(hostHistory, deletedSessions).entries : hostHistory?.entries ?? [])
       .filter(entry => kindFilter === "all" || (entry.sessionKind ?? "agent") === kindFilter)
       .filter((entry) => `${hostHistoryTitle(entry, t("conversation.untitledSession"))} ${entry.summary ?? ""}`.toLowerCase().includes(q))
-      .filter((entry) => matchesStatusTab(entry.status, statusTab)),
+      .filter((entry) => matchesStatusTab(entry.status, statusTab)), () => statusTab === "archived"),
     [hostHistory, deletedSessions, q, statusTab, t, kindFilter],
   );
   const selectableRows: readonly BatchRow[] = useMemo(() => {
@@ -758,7 +767,7 @@ export function HistoryPage({
                 selection={selectionFor(entry.historyId)}
                 lease={leases[entry.sessionId ?? ""]}
                 titleRow={titleMetadata.rows.get(entry.sessionId ?? "")}
-                onOpen={() => onSelectThread(entry)}
+                onOpen={branch => onSelectThread(entry, undefined, branch)}
                 onUnarchive={entry.status === "archived" && onUnarchive !== undefined ? () => onUnarchive(entry) : undefined}
                 onMore={(event) => openMenu(entry.historyId, event)}
                 onTimeTravel={timeTravelSettings.settings?.enabled && entry.sessionId ? () => setTimeTravelSession(entry.sessionId) : undefined}

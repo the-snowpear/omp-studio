@@ -122,12 +122,13 @@ function useAutomaticCardHeights(list: RefObject<HTMLDivElement | null>, panels:
 }
 
 function useDockDrag() {
+  const { resolvedLanguage } = useI18n();
   const { store, hosts, definitions } = useDockEngine();
   return (event: ReactPointerEvent<HTMLElement>, panels: PanelId[], floatingId?: string) => {
     const doc = event.currentTarget.ownerDocument;
     const content = panels.length === 1 ? definitions.find(definition => definition.id === panels[0])?.content : undefined;
     if (doc === document && content) { content.drag(event); return; }
-    if (doc === document) { beginDockDrag(event, store, panels, floatingId, hosts, definitions); return; }
+    if (doc === document) { beginDockDrag(event, store, panels, floatingId, hosts, definitions, resolvedLanguage === "zh"); return; }
     // Native windows only reorder their own tabs; returning to the app is explicit.
     const groupId = event.currentTarget.closest<HTMLElement>("[data-dock-float]")?.dataset.dockFloat;
     if (!groupId || preferencesLocked(store) || event.button !== 0) return;

@@ -7,6 +7,7 @@ import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { PLATFORM } from "../platform";
 import { isZh } from "../i18n";
 import { demoPath } from "./demoPaths";
+import type { SessionHistoryBranchSummary } from "@omp-studio/client-contract";
 import type { TreeGitStatus } from "../git/treeStatus";
 import type { IconName } from "../icons";
 import type { ShellEventLogEntry } from "../shellMemory";
@@ -59,6 +60,7 @@ export type PreviewThread = {
   unread?: number;
   /** The thread this one was forked from, as the session catalog records it. */
   forkOf?: string;
+  originLeafId?: string;
 };
 
 export type PreviewProjectRemote = {
@@ -185,6 +187,8 @@ export type PreviewHistoryRow = {
   forkedFrom: string | null;
   checkpoints: number;
   pinned: boolean;
+  /** v19.5.0 session branches, folded under the row. */
+  branches?: readonly SessionHistoryBranchSummary[];
 };
 
 export type PreviewTtKind = "user" | "plan" | "tool" | "file" | "test" | "checkpoint";
@@ -220,8 +224,10 @@ export type PreviewSideAgent = {
 
 const previewChatTitles = new Map<string, string>();
 export function renamePreviewChat(id: string, title: string) { previewChatTitles.set(id, title); }
-const previewForkThreads = new Map<string, { projectId: string; messages: number }>();
-export function registerPreviewForkThread(id: string, projectId: string, messages: number) { previewForkThreads.set(id, { projectId, messages }); }
+const previewForkThreads = new Map<string, { projectId: string; messages: number; forkOf?: string; originLeafId?: string }>();
+export function registerPreviewForkThread(id: string, projectId: string, messages: number, source?: string, origin?: string) {
+  previewForkThreads.set(id, { projectId, messages, ...(source && { forkOf: source }), ...(origin && { originLeafId: origin }) });
+}
 
 export function getPreviewProjects(zh = isZh()): PreviewProject[] {
   const projects: PreviewProject[] = [
@@ -244,9 +250,9 @@ export function getPreviewProjects(zh = isZh()): PreviewProject[] {
         { id: "t13", title: zh ? "命令块：Bash / PowerShell 多行与着色" : "Command blocks: Bash / PowerShell multiline & highlighting", time: "8m ago", msgs: 4, status: "idle" },
         { id: "t14", title: zh ? "工具检查：失败修复、空结果与长日志" : "Tool checks: failure recovery, empty results & long logs", time: "5m ago", msgs: 6, status: "idle", hasSub: false },
         { id: "t12", title: zh ? "修 MermaidBlock 的 TS2322（中途停止）" : "Fix TS2322 in MermaidBlock (interrupted)", time: "1h ago", msgs: 7, status: "idle" },
-        { id: "t17", title: zh ? "上游同步：只改文档" : "Upstream sync: docs only", time: "1h ago", msgs: 31, status: "idle", forkOf: "t1" },
+        { id: "t17", title: zh ? "上游同步：只改文档" : "Upstream sync: docs only", time: "1h ago", msgs: 31, status: "idle", forkOf: "t1", originLeafId: "ph1-tests" },
         { id: "t19", title: zh ? "上游同步：补回退步骤" : "Upstream sync: rollback steps", time: "45m ago", msgs: 36, status: "idle", forkOf: "t17" },
-        { id: "t18", title: zh ? "跟踪上游 pi-web 更新到 omp-web (fork)" : "Track upstream pi-web updates to omp-web (fork)", time: "3h ago", msgs: 24, status: "idle", forkOf: "t1" },
+        { id: "t18", title: zh ? "跟踪上游 pi-web 更新到 omp-web (fork)" : "Track upstream pi-web updates to omp-web (fork)", time: "3h ago", msgs: 24, status: "idle", forkOf: "t1", originLeafId: "ph1-first" },
       ],
     },
     {
@@ -316,7 +322,7 @@ export function getPreviewProjects(zh = isZh()): PreviewProject[] {
     },
   ];
   return projects.map(project => ({ ...project, threads: [
-    ...[...previewForkThreads].filter(([, fork]) => fork.projectId === project.id).reverse().map(([id, fork]): PreviewThread => ({ id, title: zh ? "分叉会话" : "Forked session", time: zh ? "刚刚" : "just now", msgs: fork.messages, status: "idle" })),
+    ...[...previewForkThreads].filter(([, fork]) => fork.projectId === project.id).reverse().map(([id, fork]): PreviewThread => ({ id, title: zh ? "分叉会话" : "Forked session", time: zh ? "刚刚" : "just now", msgs: fork.messages, status: "idle", ...(fork.forkOf && { forkOf: fork.forkOf }), ...(fork.originLeafId && { originLeafId: fork.originLeafId }) })),
     ...project.threads,
   ] }));
 }
@@ -695,10 +701,18 @@ export function getPreviewPvLogs(zh = isZh()) {
 
 export const PREVIEW_PV_LOGS = getPreviewPvLogs();
 
+export function previewPaths(zh: boolean) {
+  return getPreviewHistory(zh).find(row => row.threadId === "t1")!.branches!;
+}
+
 export function getPreviewHistory(zh = isZh()): PreviewHistoryRow[] {
   const c = (usd: string) => (zh ? `¥ ${usd}` : `$ ${usd}`);
   return [
-    { id: "ph1", threadId: "t1", title: zh ? "跟踪上游 pi-web 更新到 omp-web" : "Track upstream pi-web updates to omp-web", project: "omp-web", branch: "main", time: "32m ago", model: "gemini-3.6-flash", status: "running", files: 4, cost: c("4.62"), forkedFrom: null, checkpoints: 12, pinned: true },
+    { id: "ph1", threadId: "t1", title: zh ? "跟踪上游 pi-web 更新到 omp-web" : "Track upstream pi-web updates to omp-web", project: "omp-web", branch: "main", time: "32m ago", model: "gemini-3.6-flash", status: "running", files: 4, cost: c("4.62"), forkedFrom: null, checkpoints: 12, pinned: true, branches: [
+      { branchId: "ph1-main", leafId: "preview-assistant-1", depth: 0, firstPrompt: zh ? "跟踪上游 pi-web 更新到 omp-web" : "Track upstream pi-web updates to omp-web", lastActiveAt: "2026-12-12T06:40:00Z", isActive: true },
+      { branchId: "ph1-tests", leafId: "ph1-tests", parentBranchId: "ph1-main", depth: 1, firstPrompt: zh ? "先跑一遍测试再合并 v0.8.1" : "Run the tests before merging v0.8.1", lastActiveAt: "2026-12-12T05:58:00Z", isActive: false },
+      { branchId: "ph1-first", leafId: "ph1-first", parentBranchId: "ph1-main", depth: 1, firstPrompt: zh ? "换个思路：只同步 package.json" : "Different idea: only sync package.json", lastActiveAt: "2026-12-11T22:15:00Z", isActive: false },
+    ] },
     { id: "ph2", threadId: "t7", title: zh ? "Mermaid 渲染优化与全屏缩放拖拽" : "Mermaid rendering optimization and fullscreen zoom & pan", project: "omp-web (feat/mermaid)", branch: "feat/mermaid-zoom", time: "18m ago", model: "gemini-3.6-flash", status: "running", files: 7, cost: c("2.31"), forkedFrom: zh ? "跟踪上游 pi-web 更新…" : "Track upstream pi-web updates…", checkpoints: 5, pinned: false },
     { id: "ph3", threadId: "t2", title: "Audit and fix OSS repository issues", project: "omp-web", branch: "main", time: "2h ago", model: "claude-sonnet-4.5", status: "completed", files: 9, cost: c("8.14"), forkedFrom: null, checkpoints: 3, pinned: false },
     { id: "ph4", threadId: "t16", title: zh ? "选择 gemini3.6flash 随意发送消息后报错…" : "Error after selecting gemini3.6flash and sending a test message…", project: "omp-web", branch: "main", time: "4d ago", model: "gemini-3.6-flash", status: "failed", files: 0, cost: c("0.42"), forkedFrom: null, checkpoints: 0, pinned: false },

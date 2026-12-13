@@ -29,6 +29,13 @@ export class PreviewConversationTree {
     for (const item of items) if (this.nodes.has(item.itemId)) this.nodes.set(item.itemId, item);
     for (const [id, item] of this.nodes) if (id.endsWith("-alternative") && item.kind === "message") this.nodes.set(id, { ...item, content: [text(zh ? "采用另一种方案，先分析，再修改。" : "Try another approach: analyze first, then make changes.")] });
   }
+  addPaths(paths: readonly import("@omp-studio/client-contract").SessionHistoryBranchSummary[]) {
+    for (const path of paths) {
+      if (path.isActive || !path.leafId) continue;
+      this.nodes.set(path.leafId, { kind: "message", itemId: path.leafId, role: "user",
+        parentId: "preview-extension-notice", createdAt: path.lastActiveAt, content: [text(path.firstPrompt)] });
+    }
+  }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private publish() { this.changed = true; for (const listener of this.listeners) listener(); }
   get untouched() { return !this.changed; }

@@ -1,4 +1,5 @@
 import { oauthAccountKey } from "@oh-my-pi/pi-ai";
+import { providerAccessOff } from "@oh-my-pi/pi-catalog/compat/auth";
 import { serviceTierOffersByAccount } from "@oh-my-pi/pi-ai/types";
 import { computePolicyDiagnostics } from "../../cli/usage-cli";
 import { cfgRetryUsageReservePct, resetWindowSettings } from "../../session/settings";
@@ -39,6 +40,26 @@ export function accountMatchesReport(account: OAuthAccountSummary, report: Usage
 	if (typeof metadata.accountId === "string") return metadata.accountId === account.accountId;
 	if (typeof metadata.email === "string") return metadata.email === account.email;
 	return false;
+}
+/** List-price usage recorded on attributed replies in this session's active branch. */
+function googlePlanCosts(session: AgentSession) {
+	const totals = new Map<number, { total: number; byModel: Map<string, number> }>();
+	for (const entry of session.sessionManager.getBranchView()) {
+		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+		const { provider, credentialId, usage, model } = entry.message;
+		if (
+			provider !== "google-ai-ultra" ||
+			credentialId === undefined ||
+			!finite(usage?.cost?.total) ||
+			usage.cost.total === 0
+		)
+			continue;
+		const cost = totals.get(credentialId) ?? { total: 0, byModel: new Map<string, number>() };
+		cost.total += usage.cost.total;
+		cost.byModel.set(model, (cost.byModel.get(model) ?? 0) + usage.cost.total);
+		totals.set(credentialId, cost);
+	}
+	return totals;
 }
 export function projectQuota(report: UsageReport, details = false): AccountQuotaWindow[] {
 	return report.limits.slice(0, 64).map(limit => {
@@ -105,6 +126,18 @@ export class StudioAccountStatusService {
 	#refreshing: Promise<void> | undefined;
 	#abort: AbortController | undefined;
 	constructor(readonly session: AgentSession) {}
+
+	/** Last fetched allowance for this exact stored grant; listing logins never polls providers. */
+	googlePlanReport(credentialId: number): UsageReport | undefined {
+		const accounts = this.session.modelRegistry.authStorage.oauth.accounts("google-ai-ultra");
+		return this.#reports
+			.filter(report => {
+				if (report.provider !== "google-ai-ultra") return false;
+				const owners = accounts.filter(account => accountMatchesReport(account, report));
+				return owners.length === 1 && owners[0].credentialId === credentialId;
+			})
+			.sort((left, right) => right.fetchedAt - left.fetchedAt)[0];
+	}
 
 	async listOAuth(sessionId: string): Promise<SessionOAuthAccountsReadModel> {
 		this.#requireSessionAccount(sessionId);
@@ -261,9 +294,10 @@ export class StudioAccountStatusService {
 			});
 			await this.#refreshing;
 		}
+		const available = this.session.modelRegistry.getAvailable("all");
 		const providers = new Set([
 			...auth.credentials.list().map(row => row.provider),
-			...this.session.modelRegistry.getAvailable("all").map(model => model.provider),
+			...available.map(model => model.provider),
 		]);
 		const accounts: StudioAccountStatus[] = [];
 		const assigned = new Set<UsageReport>();
@@ -274,6 +308,16 @@ export class StudioAccountStatusService {
 			const fastOffers = model ? serviceTierOffersByAccount(model, tier) : undefined;
 			const sticky = auth.sessions?.sticky?.(provider, this.session.sessionId);
 			const stickyId = sticky?.credentialId;
+			const google = provider === "google-ai-ultra" && native.length > 0;
+			const planCosts = google ? googlePlanCosts(this.session) : undefined;
+			const groundingModels = google
+				? new Set(
+						available
+							.filter(model => model.provider === provider && model.webSearch === "gemini")
+							.map(model => model.id),
+					)
+				: undefined;
+			const planCredentials = google ? auth.credentials.list(provider) : [];
 			for (const account of native) {
 				const matches = this.#reports.filter(
 					report =>
@@ -283,7 +327,16 @@ export class StudioAccountStatusService {
 				);
 				const report = matches.sort((left, right) => right.fetchedAt - left.fetchedAt)[0];
 				if (report) matches.forEach(item => assigned.add(item));
+				const credential = planCredentials.find(row => row.id === account.credentialId)?.credential;
+				const grounding =
+					credential?.type === "oauth" &&
+					!providerAccessOff(provider, credential.scope) &&
+					!!groundingModels?.size;
+				const cost = planCosts?.get(account.credentialId);
+				const limits = report ? projectQuota(report, details || provider === "kiro") : [];
 				accounts.push({
+					...(cost === undefined ? {} : { equivalentListPriceUsd: cost.total }),
+					...(google ? { googleSearchGrounding: grounding } : {}),
 					policy: computePolicyDiagnostics(provider, account, report?.limits, {
 						globalReservePct: cfgRetryUsageReservePct.get(this.session.settings),
 						getAccountPolicy: (provider, identity) => auth.oauth.policy(provider, identity),
@@ -313,7 +366,18 @@ export class StudioAccountStatusService {
 					credentialId: account.credentialId,
 					subscriptionPlan: usageSubscriptionPlan(report),
 					resetPolicies: this.#resetPolicies(provider),
-					limits: report ? projectQuota(report, details || provider === "kiro") : [],
+					limits: google
+						? limits.map(limit => {
+								const modelCost = limit.model && cost?.byModel.get(limit.model);
+								return {
+									...limit,
+									...(typeof modelCost === "number" ? { equivalentListPriceUsd: modelCost } : {}),
+									...(grounding && limit.model && groundingModels?.has(limit.model)
+										? { googleSearchGrounding: true }
+										: {}),
+								};
+							})
+						: limits,
 					...(report ? { reportedAt: report.fetchedAt } : {}),
 					resets: resetStatus(
 						this.#resets.find(item => item.provider === provider && item.credentialId === account.credentialId),

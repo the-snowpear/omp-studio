@@ -89,6 +89,7 @@ export function ConversationPane({
   onRetryTurn,
   retryTurnDisabledReason,
   supplement,
+  afterActivity,
   previewThreadId,
   ...treeActions
 }: ConversationTreeActionsProps & {
@@ -131,6 +132,8 @@ export function ConversationPane({
   retryTurnDisabledReason?: string;
   /** Display-only content following the transcript, captured with its switch transition. */
   supplement?: ReactNode;
+  /** Live strips under the activity line: background jobs and a stalled request. */
+  afterActivity?: ReactNode;
   previewThreadId?: string;
 }) {
   const { resolvedLanguage } = useI18n();
@@ -345,6 +348,7 @@ export function ConversationPane({
     <>
       {welcome}
       {activity === undefined ? null : <ActivityLine {...activity} />}
+      {afterActivity}
     </>
   ) : (
     <>
@@ -416,6 +420,7 @@ export function ConversationPane({
         <div className="convo-notice info" role="status">{zh ? "正在同步" : "Syncing"}</div>
       ) : null}
       {activity === undefined ? null : <ActivityLine {...activity} />}
+      {afterActivity}
     </>
   );
   // leaving 期间即使新会话已经读到，也必须继续画进入过场前捕获的旧节点；此前这里会在

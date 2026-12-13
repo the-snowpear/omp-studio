@@ -72,8 +72,9 @@ function familyCount(entries: readonly SessionHistoryEntry[]): number {
   const roots = new Set<string>();
   const children = new Set<SessionId>();
   for (const entry of entries) {
-    roots.add(entry.forkedFromSessionId ?? entry.sessionId ?? entry.historyId);
-    if (entry.forkedFromSessionId && entry.sessionId) children.add(entry.sessionId);
+    const parent = entry.parentSessionId ?? entry.forkedFromSessionId;
+    roots.add(parent ?? entry.sessionId ?? entry.historyId);
+    if (parent && entry.sessionId) children.add(entry.sessionId);
   }
   for (const child of children) roots.delete(child);
   return roots.size;

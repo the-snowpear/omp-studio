@@ -44,6 +44,7 @@ export interface WorkspaceShellActions {
   openInExternalEditor(cwd: string, targetId?: string): Promise<WorkspaceShellEditorResult>;
   revealInFileManager(cwd: string): Promise<void>;
   resolveDroppedPaths(cwd: string | undefined, paths: readonly string[]): Promise<ReadonlyArray<ResolvedDroppedPath>>;
+  pickDirectory(sender: WorkspaceShellSender): Promise<string | undefined>;
   /** Native save-as picker for plans; Main owns the dialog and the cwd. */
   pickPlanSavePath(cwd: string): Promise<PlanSavePathPickResult>;
   /** Open a workspace file with the OS default association. */
@@ -88,6 +89,7 @@ export function registerWorkspaceShellIpc(options: WorkspaceShellIpcOptions): Wo
   ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.openInEditor);
   ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.revealInFileManager);
   ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.resolveDroppedPaths);
+  ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.pickDirectory);
   ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.pickPlanSavePath);
   ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.fileOpen);
   ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.fileOpenWith);
@@ -113,6 +115,11 @@ export function registerWorkspaceShellIpc(options: WorkspaceShellIpcOptions): Wo
     const input = parseResolveDroppedPathsInput(payload);
     const cwd = input.workspaceId === CHAT_WORKSPACE_ID ? undefined : await options.actions.resolveWorkspaceCwd(input.workspaceId);
     return await options.actions.resolveDroppedPaths(cwd, input.paths);
+  });
+
+  ipc.handle(WORKSPACE_SHELL_IPC_CHANNELS.pickDirectory, event => {
+    assertTrusted(event.sender);
+    return options.actions.pickDirectory(event.sender);
   });
 
   ipc.handle(WORKSPACE_SHELL_IPC_CHANNELS.pickPlanSavePath, async (event, payload) => {
@@ -172,6 +179,7 @@ export function registerWorkspaceShellIpc(options: WorkspaceShellIpcOptions): Wo
       ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.openInEditor);
       ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.revealInFileManager);
       ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.resolveDroppedPaths);
+      ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.pickDirectory);
       ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.pickPlanSavePath);
       ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.fileOpen);
       ipc.removeHandler(WORKSPACE_SHELL_IPC_CHANNELS.fileOpenWith);

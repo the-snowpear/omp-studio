@@ -458,6 +458,7 @@ export function ComposerModelPicker({
   onDraftPresetChange,
   busy,
   onRun,
+  onOpenFrontier,
   openNonce = 0,
 }: {
   preview: boolean;
@@ -479,6 +480,7 @@ export function ComposerModelPicker({
   busy: boolean;
   onRun: <T extends CommandName>(name: T, input: CommandInput<T>) => Promise<boolean>;
   /** Increment to open the model menu from `/model`. */
+  onOpenFrontier?: (() => void) | undefined;
   openNonce?: number;
 }) {
   const { scope } = useSessionLifetime();
@@ -809,7 +811,10 @@ export function ComposerModelPicker({
             allowConfigured={allowConfigured && !taskPicking}
             disabled={selecting || draftBusy || (taskPicking ? !taskReady : !modelReady)}
             sampling={taskPicking ? null : { client, sessionId: snapshot?.sessionId, modelSelector: pick?.selector, can }}
-            header={
+            header={<>
+              {onOpenFrontier ? <button type="button" className="cmp-task-toggle" onClick={() => { closeAll(); onOpenFrontier(); }}>
+                <Icon name="chart" extra="sm" /><span>{t("r195.frontier.title")}</span>
+              </button> : null}
               <button
                 type="button"
                 className={`cmp-task-toggle${taskPicking ? " is-on" : ""}`}
@@ -823,7 +828,7 @@ export function ComposerModelPicker({
                 <span className="spacer" />
                 {taskLabel ? <span className="cmp-task-current">{taskLabel}</span> : null}
               </button>
-            }
+            </>}
             {...(taskPicking
               ? {
                   inheritOption: {

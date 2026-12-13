@@ -77,6 +77,7 @@ interface Actions {
 
 function register(actions: Partial<{
   resolveWorkspaceCwd(workspaceId: string): Promise<string>;
+  pickDirectory(): Promise<string | undefined>;
   openInExternalEditor(cwd: string): Promise<WorkspaceShellEditorResult>;
   revealInFileManager(cwd: string): Promise<void>;
   resolveDroppedPaths: WorkspaceShellActions["resolveDroppedPaths"];
@@ -121,6 +122,7 @@ function register(actions: Partial<{
           name: "x",
         }));
       }),
+      pickDirectory: actions.pickDirectory ?? (async () => undefined),
       pickPlanSavePath: async () => ({ status: "cancelled" } as const),
       openFile: actions.openFile ?? (async (cwd, target) => {
         calls.fileCalls.push({ cwd, target });
@@ -214,6 +216,13 @@ describe("workspace shell payload validation", () => {
 });
 
 describe("registerWorkspaceShellIpc", () => {
+  test("pickDirectory returns the chosen path or cancellation without registering a workspace", async () => {
+    const select = register({ pickDirectory: async () => "D:/chosen" });
+    assert.equal(await select.invoke(WORKSPACE_SHELL_IPC_CHANNELS.pickDirectory, makeSender()), "D:/chosen");
+    assert.deepEqual(select.calls.resolveCalls, []);
+    assert.equal(await register().invoke(WORKSPACE_SHELL_IPC_CHANNELS.pickDirectory, makeSender()), undefined);
+  });
+
   test("openInEditor resolves the id and launches the editor with the Host cwd", async () => {
     const shell = register();
     await shell.invoke(WORKSPACE_SHELL_IPC_CHANNELS.openInEditor, makeSender(), { workspaceId: "ws-editor" });

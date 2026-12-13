@@ -355,6 +355,11 @@ export function chipCopyToken(chip: ComposerChip): string {
 }
 
 /** Join adjacent text nodes; drop empty text. Used after DOM reads. */
+/** The editable gap after a capsule is part of the draft, including before first mount. */
+export function needsEditingSpacer(chip: ComposerChip): boolean {
+  return !["mode", "github", "git-commit", "browser", "session"].includes(chip.kind);
+}
+
 export function normalizeDoc(doc: ComposerDoc): ComposerDoc {
   const nodes: Array<ComposerDoc["nodes"][number]> = [];
   for (const node of doc.nodes) {

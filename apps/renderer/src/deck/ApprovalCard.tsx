@@ -1,3 +1,4 @@
+import { QuestionText } from "./QuestionText";
 import { useRef, useState, type ReactNode } from "react";
 
 import { Icon, type IconName } from "../icons";
@@ -67,7 +68,7 @@ export function ApprovalCard({
         </span>
       </div>
       <div className="approval-body">
-        <p className="dk-sub">{view.title}</p>
+        <QuestionText>{view.title}</QuestionText>
         {view.command ? (
           <div className="codeblock dk-cmd"><span className="dk-prompt" aria-hidden="true">$</span><div className="c-cmd">{view.command}</div></div>
         ) : null}

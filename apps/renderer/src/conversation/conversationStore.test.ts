@@ -60,6 +60,7 @@ it("keeps extension notifications distinct from assistant replies when the live 
   store.applyEvent({ kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "extension", item: extension }, 2);
   frames.flush();
   expect(store.getSnapshot().rows).toMatchObject([{ type: "extension", text: "扩展已准备" }]);
+  expect(store.getSnapshot().state.openTurnItems).toEqual({});
   store.hydrate({ items: [extension], headCursor: "h2" as never, hasMoreBefore: false });
   expect(store.getSnapshot().rows).toMatchObject([{ type: "extension", text: "扩展已准备" }]);
   store.dispose();

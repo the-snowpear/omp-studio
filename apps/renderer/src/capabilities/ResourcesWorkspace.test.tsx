@@ -186,6 +186,14 @@ describe("URI resources", () => {
     expect(within(screen.getByRole("navigation", { name: "最近访问的资源" })).getAllByRole("button")).toHaveLength(1);
   });
 
+  it("opens proc URIs in the current real session", async () => {
+    const client = clientWith();
+    render(surface(client)); await reader();
+    address("proc://node-3/streams/0"); fireEvent.click(button("读取"));
+    await screen.findByDisplayValue("First page");
+    expect(client.command).toHaveBeenLastCalledWith("resource.read", { sessionId: "s", uri: "proc://node-3/streams/0" });
+  });
+
   it("late reads from a previous session neither pollute the new page nor unlock its request", async () => {
     const old = deferred<unknown>(), current = deferred<unknown>();
     const client = clientWith((kind, input) => kind === "resource.local.list" ? { files: [], truncated: false } : input.sessionId === "first" ? old.promise : current.promise);
@@ -204,7 +212,7 @@ describe("URI resources", () => {
     expect(within(screen.getByRole("navigation", { name: "最近访问的资源" })).queryByText("omp://docs")).toBeNull();
   });
 
-  it("uses all seven preview protocols, preserves local edits, and hides demo copy with marks off without Host calls", async () => {
+  it("uses all eight preview protocols, preserves local edits, and hides demo copy with marks off without Host calls", async () => {
     window.history.replaceState({}, "", "/?marks=off");
     const client = clientWith(); render(surface(client, "s", true)); await ready();
     fireEvent.change(editor(), { target: { value: "Preview-only edit" } }); fireEvent.click(button("保存到原文件"));
@@ -214,6 +222,8 @@ describe("URI resources", () => {
     await screen.findByDisplayValue(/This is a local preview resource/);
     fireEvent.click(button("git://")); fireEvent.click(button("读取"));
     await screen.findByDisplayValue(/Git 状态/);
+    fireEvent.click(button("proc://")); fireEvent.click(button("读取"));
+    await screen.findByDisplayValue(/0 errors, 0 warnings/);
     fireEvent.click(button("session://")); fireEvent.click(button("读取"));
     await screen.findByDisplayValue(/最近会话/);
     fireEvent.click(button("mr://")); fireEvent.click(button("读取"));

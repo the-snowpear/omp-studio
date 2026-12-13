@@ -863,3 +863,51 @@ describe("ModelConfigPage YAML 卡片随表单实时更新", () => {
     expect(input.overlay).toMatchObject({ id: "gateway", endpointUrl: "" });
   });
 });
+
+it.each([["9", 9], ["off", "off"], ["", null]])("writes image fallback %s with the expected file hash", async (text, value) => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const client = fakeClient(PROBE_OK, {
+    ...readModel(), contentHash: "saved-hash", fallbackImageCountBudget: 5,
+    providers: [{ ...gateway(), deprecation: { status: "sunset", sunsetDate: "2026-01-01", message: "Use gateway B" } }],
+  });
+  render(<PreviewModeProvider switchEnabled><I18nProvider forcedLanguage="en"><ModelConfigPage client={client} /></I18nProvider></PreviewModeProvider>);
+  expect(await screen.findByText("Retired")).toBeTruthy();
+  expect(screen.getByText("January 1, 2026")).toBeTruthy();
+  expect(screen.getByText("Use gateway B")).toBeTruthy();
+  const field = screen.getByLabelText("Default image limit per request") as HTMLInputElement;
+  expect(field.value).toBe("5");
+  fireEvent.change(field, { target: { value: "0" } });
+  const save = within(field.form!).getByRole<HTMLButtonElement>("button", { name: "Save" });
+  expect(save.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: text } });
+  fireEvent.click(save);
+  await waitFor(() => expect(client.command).toHaveBeenCalledWith("models.yml.write", { expectedHash: "saved-hash", fallbackImageCountBudget: value }));
+});
+
+it("keeps preview image limits local and localizes provider notices in place", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const client = fakeClient();
+  const page = (language: "zh" | "en") => <PreviewModeProvider switchEnabled><I18nProvider forcedLanguage={language}>
+    <ModelConfigPage client={client} />
+  </I18nProvider></PreviewModeProvider>;
+  const view = render(page("zh"));
+  const field = await screen.findByLabelText("每次请求的默认图片上限") as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "off" } });
+  fireEvent.click(within(field.form!).getByRole("button", { name: "保存" }));
+  expect(screen.getByText("2026年12月29日")).toBeTruthy();
+  view.rerender(page("en"));
+  expect(screen.getByText("December 29, 2026")).toBeTruthy();
+  expect(screen.getByText("Retiring soon")).toBeTruthy();
+  expect(field.value).toBe("off");
+  view.rerender(page("zh"));
+  expect(screen.getByText("即将停服")).toBeTruthy();
+  fireEvent.click(screen.getByRole("heading", { name: /原生供应商目录/ }));
+  selectOption(await screen.findByRole("combobox", { name: "原生供应商" }), /Inception/);
+  expect(screen.getAllByText("2026年12月29日")).toHaveLength(2);
+  view.rerender(page("en"));
+  expect(screen.getAllByText("Retiring soon")).toHaveLength(2);
+  view.rerender(page("zh"));
+  expect(screen.getAllByText("即将停服")).toHaveLength(2);
+  expect(field.value).toBe("off");
+  expect(client.command).not.toHaveBeenCalled();
+});

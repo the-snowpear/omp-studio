@@ -38,7 +38,7 @@ function entry(id: string, title: string, forkedFrom?: string): SessionHistoryEn
     lastActiveAt: "2026-12-01T00:00:00.000Z",
     messageCount: 4,
     status: "active",
-    ...(forkedFrom ? { forkedFromSessionId: `session-${forkedFrom}` as SessionId } : {}),
+    ...(forkedFrom ? { parentSessionId: `session-${forkedFrom}` as SessionId } : {}),
   };
 }
 
@@ -65,7 +65,7 @@ function chrome(overrides: Record<string, unknown> = {}): Props["chrome"] {
     selectedHistoryId: null,
     selectedProject: null,
     skillsEnabledCount: 0,
-    previewProjectId: "p1",
+    previewProjectId: "p1", projectListExpanded: true,
     previewThreadId: "t0",
     projectThreadLimits: {},
     hiddenPreviewThreads: new Set<string>(),
@@ -91,7 +91,7 @@ function renderSidebar(props: Props["chrome"], preview = false) {
 
 const row = (name: RegExp) => screen.getByRole("button", { name }).closest(".thread-row") as HTMLElement;
 const nestedUnder = (name: RegExp) => row(name).closest(".fork-kids")?.parentElement?.querySelector(":scope > .thread-row .t-scroll")?.textContent;
-const titles = () => [...document.querySelectorAll(".thread .t-scroll")].map(title => title.textContent);
+const titles = () => [...document.querySelectorAll(".thread-row .t-scroll")].map(title => title.textContent);
 const openMenu = (name: RegExp) => { fireEvent.contextMenu(row(name), { clientX: 40, clientY: 60 }); return screen.getByRole("menu"); };
 const history = (page: SessionHistoryEntry[], total = page.length) => ({
   [workspaceId]: { status: "ready", requestedLimit: 6, model: { entries: page, total } },
@@ -213,7 +213,7 @@ describe("AppSidebar fork tree", () => {
     const memory = forkTreeMemory(false);
     const items = [...entries, entry("new", "新分叉")];
     const rows = (target: string | null, project: string) => layoutForks(items, {
-      sessionIdOf: item => item.sessionId, listedSourceOf: item => item.forkedFromSessionId,
+      sessionIdOf: item => item.sessionId, listedSourceOf: item => item.parentSessionId,
       isActive: () => false, rankOf: () => 3,
     }, memory.snapshot(), 6, target, project).rows;
     memory.recordFork(null, workspaceId, "session-new", "session-source");
@@ -238,10 +238,60 @@ describe("AppSidebar fork tree", () => {
     expect(screen.getByRole("button", { name: /展开分叉/, expanded: false })).toBe(fold);
   });
 
+  it("opens only the selected local path and keeps all children through fold, detach and restore", () => {
+    const onSelectThread = vi.fn();
+    const source = entries[2]!;
+    const path = (leafId: string, firstPrompt: string, isActive = false) => ({
+      leafId, branchId: leafId, sessionId: source.sessionId!, depth: 1,
+      lastActiveAt: source.lastActiveAt, firstPrompt, isActive,
+    });
+    const left = path("left", "Left path", true), right = path("right", "Right path");
+    const owner = { ...source, branches: [left, right, { ...left, sessionId: entries[0]!.sessionId!, firstPrompt: "Duplicate" }] };
+    const page = [{ ...entries[0]!, originLeafId: "right" }, entries[1]!, owner];
+    const props = chrome({ projectHistories: history(page), onSelectThread });
+    const view = renderSidebar(props);
+    expect(nestedUnder(/分叉乙/)).toBe("Right path");
+    expect(nestedUnder(/分叉甲/)).toBe("源会话");
+    expect(titles()).toEqual(["源会话", "Left path", "Right path", "分叉乙", "分叉甲"]);
+    fireEvent.click(screen.getByRole("button", { name: /预览历史路径.*Right path/ }));
+    expect(onSelectThread).not.toHaveBeenCalled();
+    view.rerender(sidebar(props, "en"));
+    fireEvent.click(screen.getByRole("button", { name: "Switch to this path" }));
+    expect(onSelectThread).toHaveBeenCalledWith(owner, workspaceId, right, "switch");
+    view.rerender(sidebar(props));
+    fireEvent.click(within(openMenu(/分叉乙/)).getByRole("menuitem", { name: /移出/ }));
+    expect(nestedUnder(/分叉乙/)).toBeUndefined();
+    fireEvent.click(within(row(/源会话/)).getByRole("button", { name: "收起分叉" }));
+    fireEvent.click(within(openMenu(/分叉乙/)).getByRole("menuitem", { name: /移回/ }));
+    expect(nestedUnder(/分叉乙/)).toBe("Right path");
+    fireEvent.click(within(row(/预览历史路径.*Right path/)).getByRole("button", { name: "收起分叉" }));
+    expect(screen.queryByRole("button", { name: /分叉乙/ })).toBeNull();
+    view.rerender(sidebar({ ...props, selectedHistoryId: entries[0]!.historyId }));
+    expect(nestedUnder(/分叉乙/)).toBe("Right path");
+    expect(document.querySelector(".load-more")).toBeNull();
+    fireEvent.click(within(openMenu(/预览历史路径.*Right path/)).getByRole("menuitem", { name: "从此路径分叉" }));
+    expect(onSelectThread).toHaveBeenLastCalledWith(owner, workspaceId, right, "fork");
+  });
+
+  it("keeps history-only rows compact and localizes untitled paths before double click", () => {
+    const source = entries[2]!;
+    const owner = { ...source, branches: ["active", "alternative"].map((id, i) => ({
+      leafId: id, branchId: id, depth: 1, lastActiveAt: source.lastActiveAt, firstPrompt: i ? " " : "Active", isActive: !i,
+    })) };
+    const props = chrome({ projectHistories: history([owner]), onSelectThread: vi.fn() });
+    const view = renderSidebar(props);
+    expect(titles()).toEqual(["源会话"]);
+    fireEvent.click(screen.getByRole("button", { name: "展开分叉（2）" }));
+    expect(titles()).toEqual(["源会话", "Active", "分支 2"]);
+    view.rerender(sidebar({ ...props, selectedHistoryId: source.historyId }, "en"));
+    fireEvent.doubleClick(screen.getByRole("button", { name: /Preview path.*Branch 2/ }));
+    expect(props.onSelectThread).toHaveBeenCalledWith(owner, workspaceId, owner.branches[1], "switch");
+  });
+
   it("shows the demo fork family in preview", () => {
     renderSidebar(chrome(), true);
 
-    expect(nestedUnder(/上游同步：只改文档/)).toBe("跟踪上游 pi-web 更新到 omp-web");
+    expect(nestedUnder(/上游同步：只改文档/)).toBe("先跑一遍测试再合并 v0.8.1");
     expect(nestedUnder(/上游同步：补回退步骤/)).toBe("上游同步：只改文档");
   });
 });

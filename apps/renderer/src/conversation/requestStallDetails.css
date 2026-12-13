@@ -1,0 +1,32 @@
+.rsd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin-top: var(--sp-8);
+  padding: var(--sp-10) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--amber) 30%, var(--border));
+  border-radius: var(--r-8);
+  background: color-mix(in srgb, var(--amber-soft) 55%, var(--surface-2));
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  animation: var(--motion-unfold);
+}
+.rsd.phase-retrying { border-color: color-mix(in srgb, var(--blue) 28%, var(--border)); background: color-mix(in srgb, var(--blue-soft) 45%, var(--surface-2)); }
+.rsd-head { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; flex-wrap: wrap; }
+.rsd-icon { display: inline-grid; place-items: center; color: var(--amber); animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite; }
+.rsd.phase-retrying .rsd-icon { color: var(--blue); }
+.rsd-title { font-weight: 600; color: var(--text); }
+.rsd-silent { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rsd-toggle { margin-left: auto; }
+.rsd-metrics { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-12); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rsd-retry { color: var(--text-2); }
+.rsd-body { display: flex; flex-direction: column; gap: var(--sp-8); animation: var(--motion-unfold); }
+.rsd-message { padding: var(--sp-6) var(--sp-8); border-radius: var(--r-4); background: var(--surface-3); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rsd-timeline { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-2); }
+.rsd-timeline li { display: flex; gap: var(--sp-8); min-width: 0; }
+.rsd-at { flex: none; width: 88px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rsd-kind { flex: none; color: var(--text); }
+.rsd-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.rsd-id { color: var(--text-3); }
+.rsd-actions { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.rsd-kbd { margin-left: var(--sp-4); padding: 0 var(--sp-4); border-radius: var(--r-4); background: color-mix(in srgb, currentColor 18%, transparent); font: inherit; font-size: var(--fs-10); }

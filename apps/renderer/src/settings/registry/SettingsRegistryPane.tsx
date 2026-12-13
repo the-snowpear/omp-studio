@@ -130,13 +130,19 @@ export function useSettingsRegistry(): RegistryState {
 }
 
 /** A missing capability keeps existing older-Runtime entrypoints rather than probing unknown operations. */
-export function SettingsRegistryPane({ group, fallback, exclude = registryCustomSettingIds }: { group: ActiveSettingsGroup; fallback?: ReactNode; exclude?: ReadonlySet<string> }) {
+export function SettingsRegistryPane({ group, inspectBackend, fallback, exclude = registryCustomSettingIds }: { group: ActiveSettingsGroup; inspectBackend?: "hindsight" | "mnemopi" | undefined; fallback?: ReactNode; exclude?: ReadonlySet<string> }) {
   const state = useSettingsRegistry();
   const { t } = useI18n(), { preview, marks } = usePreviewMode();
   const [scope, setScope] = useSettingsScope();
   const sharedScope = useHasSettingsScope();
   if (!state.modern) return <>{fallback}</>;
-  const rows = state.items.filter(item => settingsRegistryGroup(item) === group && !exclude.has(item.id));
+  const backend = state.items.find(item => item.id === "memory.backend")?.configuredValue;
+  const rows = state.items.filter(item => {
+    if (settingsRegistryGroup(item) !== group || exclude.has(item.id)) return false;
+    if (backend === undefined) return true;
+    const domain = item.id.split(".", 1)[0];
+    return (domain !== "hindsight" && domain !== "mnemopi") || domain === backend || domain === inspectBackend;
+  });
   return <section className="feature-settings" aria-label={t("settings.registry.title")}>
     {!sharedScope ? <label className="small muted">{t("settings.registry.scope")}<AppSelect className="select" aria-label={t("settings.registry.scope")} value={scope} onChange={event => setScope(event.target.value as SettingsRegistryScope)}><option value="global">{t("settings.registry.global")}</option><option value="session">{t("settings.registry.session")}</option></AppSelect></label> : null}
     {preview && marks ? <span className="feature-eyebrow">{t("common.demo")}</span> : null}

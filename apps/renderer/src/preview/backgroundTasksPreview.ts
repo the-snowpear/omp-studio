@@ -1,5 +1,6 @@
 import type { JobInspection, StudioJobAgentLink, StudioJobSnapshot, StudioServiceRow } from "@omp-studio/studio-protocol";
 import { buildPreviewHub, previewJobInspections } from "../hubPreview";
+import { previewBackgroundJobs } from "./runtime195Preview";
 import { PREVIEW_SERVICES } from "./servicesPreview";
 
 export function previewJobStreamOutput(consumer: string, zh: boolean): string {
@@ -8,6 +9,7 @@ export function previewJobStreamOutput(consumer: string, zh: boolean): string {
 
 // Reuse the command stories, but this surface demonstrates work run by the main conversation.
 const now = Date.now();
+export const PREVIEW_STRIP_JOBS = previewBackgroundJobs(now);
 const hub = buildPreviewHub(now);
 export const PREVIEW_BACKGROUND_MAIN_AGENT_ID = "main";
 export const PREVIEW_BACKGROUND_JOB_AGENTS: StudioJobAgentLink[] = [];
@@ -42,6 +44,10 @@ export const PREVIEW_BACKGROUND_SERVICES: StudioServiceRow[] = PREVIEW_SERVICES.
 export const PREVIEW_BACKGROUND_DETAILS: Record<string, JobInspection> = {
   ...Object.fromEntries(PREVIEW_BACKGROUND_JOBS.map(job => [job.jobId, {
     jobId: String(job.jobId), purpose: job.label, pids: [], ...(job.summary ? { output: job.summary } : {}),
+  } satisfies JobInspection])),
+  ...Object.fromEntries(PREVIEW_STRIP_JOBS.map(job => [job.jobId, {
+    jobId: String(job.jobId), pids: [], ...(job.command ? { command: job.command } : {}),
+    ...(job.latestLine ? { output: job.latestLine } : {}),
   } satisfies JobInspection])),
   ...previewJobInspections(now),
   "job-82": {

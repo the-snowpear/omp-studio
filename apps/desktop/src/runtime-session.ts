@@ -23,9 +23,7 @@ interface ResidentRuntime {
   sessionId: string;
   readonly sessionKind: "agent" | "chat";
   /**
-   * The workspace this Worker was spawned under. A Runtime process binds its
-   * cwd at spawn time (`--cwd`). Re-registering that directory can assign a
-   * new registry ID to the same Worker without changing its cwd.
+   * The workspace bound at launch or after a successful session.move.
    */
   workspace: { workspaceId: string; cwd: string };
   port: SingleRuntimeWorkerPort;
@@ -941,13 +939,18 @@ export function createDesktopRuntimeSessionPort(
         !resident.stopping && resident.session.hello() !== undefined &&
         resident.session.controller.publication()?.snapshot !== undefined)?.session;
     },
-    synchronizeSessionIdentity(session) {
+    synchronizeSessionIdentity(session, movedTo) {
       const resident = [...residents.values()].find(row => row.session === session && !row.stopping);
       if (!resident) return Promise.reject(new Error(desktopText("会话 Worker 已不再常驻", "The session Worker is no longer resident")));
       return runExclusive(async () => {
         const resident = [...residents.values()].find(row => row.session === session && !row.stopping);
         if (!resident) throw new Error(desktopText("会话 Worker 已不再常驻", "The session Worker is no longer resident"));
         await rebindResidentIdentity(resident);
+        if (movedTo) {
+          resident.workspace = movedTo;
+          if (activeSessionId === resident.sessionId) adoptWorkspace(movedTo);
+          emitResidents();
+        }
       });
     },
     openContextSession(target, intent, input) {

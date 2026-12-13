@@ -12,8 +12,10 @@ import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { isZh } from "../i18n";
 import { createDraftId, hasPersistableDraft, sessionComposerDraftBook } from "../composer/draftStore";
 import { snapTree, WINDOW_MINIMUM, type SnapRatios, type SnapNode, type SnapTemplate, type WindowSnapLayout } from "../dock/snap";
+import type { PathRequest } from "../workbench/types";
 
-export type ConversationAction = { id: string; kind: "rename" | "fork" | "handoff" | "compact" | "export" | "archive" | "delete"; entry: SessionHistoryEntry; workspaceId: string };
+type ConversationActionKind = "rename" | "fork" | "handoff" | "compact" | "export" | "archive" | "delete";
+export type ConversationAction = { id: string; kind: "path"; request: PathRequest } | { id: string; kind: ConversationActionKind; entry: SessionHistoryEntry; workspaceId: string };
 export const WORKSPACE_STORAGE_KEY = "omp.conversation-workspace.v1";
 type WorkspaceMetadata = Omit<ConversationWorkspaceLayout, "views" | "snap" | "snapAssistCell">;
 const initial = (): WorkspaceMetadata => ({ version: 4, coordinateVersion: 1, documents: [], activeViewId: null, activeDocumentId: null, sidebarWidth: 272, sidebarVisible: true, panelWidth: 480, bottomHeight: 240, railCollapsed: false });
@@ -293,7 +295,7 @@ export class ConversationWorkspaceStore {
     this.deletionNotice = notice;
     this.publish(false);
   };
-  removeDeletedSessions(
+  removeSessionViews(
     targetId: string | null,
     workspaceId: string | undefined,
     identities: ReadonlySet<string>,
@@ -345,7 +347,13 @@ export class ConversationWorkspaceStore {
     this.deletedPreviewSessions = new Set([...this.deletedPreviewSessions, ...ids]);
     this.publish(false);
   }
-  requestAction(ref: ConversationRef, entry: SessionHistoryEntry, kind: ConversationAction["kind"]) {
+  requestPath(ref: ConversationRef, request: PathRequest, title?: string) {
+    const view = this.openFromDirectory(ref, title);
+    const document = this.documentFor(view)!;
+    this.actions.set(document.id, { id: createDraftId(), kind: "path", request });
+    this.publish(false);
+  }
+  requestAction(ref: ConversationRef, entry: SessionHistoryEntry, kind: ConversationActionKind) {
     const viewId = this.open(ref), document = this.documentFor(viewId)!;
     this.actions.set(document.id, { id: createDraftId(), kind, entry, workspaceId: ref.workspaceId! });
     this.publish(false);

@@ -2132,6 +2132,25 @@
 .task-atype { font-family: var(--font-mono); font-size: var(--fs-11); color: var(--text-faint); }
 .tc-ask { display: flex; flex-direction: column; gap: var(--sp-8); }
 .tc-ask .ask-q { font-size: var(--fs-12); line-height: 1.5; color: var(--text-2); }
+.tc-ask.ask-history { overflow-wrap: anywhere; white-space: pre-wrap; }
+.ask-history section + section { border-top: 1px solid var(--border); padding-top: var(--sp-8); }
+.ask-history .ask-response {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-6);
+  margin-top: var(--sp-4);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+.ask-history .ask-response .icon { flex-shrink: 0; align-self: flex-start; margin-top: var(--sp-4); }
+.ask-history .ask-response-note {
+  margin-top: var(--sp-4);
+  padding: var(--sp-6) var(--sp-8);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
 .tc-ask .ask-opts {
   border: 1px solid var(--border);
   border-radius: var(--r-6);
@@ -3815,6 +3834,10 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+.dk-question { min-width: 0; overflow-wrap: anywhere; }
+.dk-question-clamped { max-height: 6lh; overflow: hidden; }
+.dk-question > .btn { margin-top: var(--sp-4); color: var(--accent); }
+.dk-question kbd { font: inherit; color: var(--text-3); }
 .dk-sub { font-size: var(--fs-14); font-weight: var(--fw-medium); margin: 0; }
 .dk-opts { display: flex; flex-direction: column; gap: var(--sp-4); }
 .dk-opt {

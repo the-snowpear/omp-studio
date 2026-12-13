@@ -559,7 +559,7 @@
    ::before），把下一个兄弟接上。线色与侧栏底色预混成实色，几段叠在
    一起不会变深；画在行底色之上，悬停与选中时线也不断。 */
 .sb-directory {
-  --fork-indent: 18px;
+  --fork-indent: 15px;
   /* 状态列中心：.thread 左内边距 + 14px 列宽的一半，再退半个线宽。 */
   --fork-rail: calc(var(--sp-8) + 6.5px);
   --fork-line: color-mix(in srgb, var(--text) 15%, var(--bg-inset));
@@ -660,7 +660,7 @@
 .thread-row:is(:hover, :has(:focus-visible)) > .t-fold { opacity: 1; }
 .thread-row:has(> .t-fold):is(:hover, :has(:focus-visible)) .t-gutter > * { opacity: 0; }
 /* 收起的家族在标题后挂分叉数；悬停时与时间戳一起让位给操作按钮。 */
-.thread .t-forks {
+:is(.thread, .t-path) .t-forks {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -678,6 +678,42 @@
   border-radius: var(--r-6);
   animation: var(--motion-reveal), omp-mm-flash var(--dur-flash) var(--ease-out);
 }
+
+/* Leave room for the title and actions even in long chains. */
+.fork-kids .fork-kids .fork-kids .fork-kids { --fork-indent: 8px; }
+.fork-kids .fork-kids .fork-kids .fork-kids .fork-kids .fork-kids { --fork-indent: 0px; }
+.fork-path .t-path {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  padding: var(--sp-6) var(--sp-8);
+  border-radius: var(--r-6);
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: var(--fs-12);
+}
+.fork-path:hover .t-path { background: var(--surface-hover); }
+.fork-path .t-path.active, .fork-path .t-gutter { color: var(--accent); }
+.fork-path .t-gutter { display: inline-flex; flex: none; width: 14px; justify-content: center; }
+.fork-path .t-path-current { flex: none; font-size: var(--fs-11); color: var(--blue); }
+.fork-path .t-title { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fork-path:is(:hover, :focus-within) .t-path { padding-right: var(--sp-32); }
+.fork-path:is(:hover, :focus-within) .t-path-current { display: none; }
+.fork-path-preview {
+  margin: var(--sp-4) var(--sp-8) var(--sp-8);
+  padding: var(--sp-8);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+.fork-path-preview p { margin: var(--sp-6) 0; white-space: pre-wrap; }
+.fork-path-preview .btn { max-width: 100%; height: auto; white-space: normal; }
+.fork-path-preview .path-time { color: var(--text-3); font-size: var(--fs-11); }
 
 /* ---------- 上下区分隔 ---------- */
 .sb-divider {

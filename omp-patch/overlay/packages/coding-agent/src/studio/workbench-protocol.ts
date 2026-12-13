@@ -1,3 +1,5 @@
+import { EXTENSION_LAYER_KINDS, EXTENSION_LAYER_READ_KINDS } from "./generated/contracts/extensions-layer";
+import { checkExtensionLayerInput } from "./extensions-layer-protocol";
 import {
 	SCHEDULED_PROMPTS_KINDS,
 	validateScheduledPromptsOperation,
@@ -125,6 +127,7 @@ export type {
 import type { StudioServiceSpec } from "./generated/contracts/workbench";
 
 export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
+	...EXTENSION_LAYER_READ_KINDS,
 	...SENSITIVE_OPERATION_KINDS,
 	"session.schedule.list",
 	"session.sampling.get",
@@ -158,6 +161,7 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"session.compaction.status",
 	"preferences.native.get",
 	...FEATURE_SETTINGS_READ_KINDS,
+	"session.handoff.local.prepare",
 	"session.portability.status",
 	"maintenance.compression.status",
 	"worktrees.session.list",
@@ -232,12 +236,37 @@ function registerDomain<const K extends readonly WorkbenchOperation["kind"][]>(
 
 /** One kind-to-domain table serves both input validation and service dispatch. */
 export const WORKBENCH_DOMAINS = {
+	tan: registerDomain(["tan.followUp", "tan.abort"] as const, value => {
+		const row = record(value);
+		text(row.sessionId);
+		text(row.tanId);
+		if (row.kind === "tan.followUp") {
+			text(row.text, 80_000);
+			if (row.images !== undefined) {
+				if (!Array.isArray(row.images) || row.images.length > 16) throw Error("Invalid tangent images");
+				for (const item of row.images) {
+					const image = record(item);
+					if (
+						image.type !== "image" ||
+						!["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"].includes(
+							String(image.mimeType),
+						) ||
+						typeof image.data !== "string" ||
+						!image.data.length ||
+						!/^[A-Za-z0-9+/]+={0,2}$/u.test(image.data)
+					)
+						throw Error("Invalid tangent image");
+				}
+			}
+		}
+	}),
 	agentSubcommands: registerDomain(AGENT_SUBCOMMAND_KINDS, validateAgentSubcommandsOperation),
 	secrets: registerDomain(SECRETS_KINDS, validateSecretsOperation),
 	scheduledPrompts: registerDomain(SCHEDULED_PROMPTS_KINDS, validateScheduledPromptsOperation),
 	sampling: registerDomain(SAMPLING_KINDS, validateSamplingOperation),
 	sessionAccounts: registerDomain(SESSION_ACCOUNTS_KINDS, validateSessionAccountsOperation),
 	managedSkills: registerDomain(MANAGED_SKILLS_KINDS, validateManagedSkillsOperation),
+	extensionLayers: registerDomain(EXTENSION_LAYER_KINDS, checkExtensionLayerInput),
 	settingsRegistry: registerDomain(SETTINGS_REGISTRY_KINDS, validateSettingsRegistryOperation),
 	todoBackend: registerDomain(TODO_BACKEND_KINDS, validateTodoBackendOperation),
 	mcpAuth: registerDomain(MCP_AUTH_KINDS, validateMcpAuthOperation),

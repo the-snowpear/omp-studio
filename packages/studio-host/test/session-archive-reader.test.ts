@@ -94,6 +94,19 @@ function textOf(item: { readonly kind: string } & Record<string, unknown>): stri
   return content.filter((block) => block.type === "text").map((block) => block.text ?? "").join("");
 }
 
+test("restores assistant latency from an archived session with and without native timing fields", async () => {
+  const legacy = assistantToolLine("old", "tool", "user", "x");
+  const message = { role: "assistant", content: [{ type: "text", text: "Completed" }], requestId: "req-archive", ttft: 60_001,
+    duration: 72_345, longestSilenceMs: 62_340, providerRetries: [{ at: 1, delayMs: 50, attempt: 1 }] };
+  const { reader } = await fixture([userLine("user", "Review", null), legacy,
+    JSON.stringify({ type: "message", id: "slow", parentId: "old", message }) + "\n"]);
+  const { items } = await reader.readPage({ sessionId: HEADER.id });
+  const slow = items.find(item => item.itemId === "slow"), old = items.find(item => item.itemId === "old");
+  assert.ok(slow?.kind === "message" && old?.kind === "message");
+  assert.deepEqual(slow.turnLatency, { requestId: "req-archive", ttftMs: 60_001, totalMs: 72_345, maxSilenceMs: 62_340, retryCount: 1, hadSlowResponse: true });
+  assert.equal(old.turnLatency, undefined);
+});
+
 test("reads a copied session ID from the explicitly selected workspace", async () => {
   const data = await fixture([userLine("first", "First workspace", null)]);
   const sessionsRoot = dirname(dirname(data.sessionFile));
@@ -474,4 +487,42 @@ test("snaps pagination to user turn boundaries and honours entry activeLeafId an
   assert.equal(older.items[0]?.itemId, "u-1");
   assert.equal(older.hasMoreBefore, false);
   assert.equal(older.items.length + latest.items.length, 111);
+});
+
+test("an off-branch step summary updates a cached page, and a cold marker annotates the compaction once", async () => {
+  const { reader, sessionFile } = await fixture([
+    userLine("u", "Test", null),
+    assistantToolLine("a", "read", "u", "file"),
+    toolResultLine("r", "read", "a", "done"),
+  ]);
+  await reader.readPage({ sessionId: "session-a" });
+  const records = [
+    { type: "model_usage", id: "caption", parentId: "r", activeLeafId: "r", purpose: "step-summary", completion: { reply: "Read the file" } },
+    { type: "compaction", id: "c", parentId: "r", summary: "History compacted", method: "spotlight" },
+    { type: "custom_message", id: "marker", parentId: "c", customType: "idle-compaction-marker", display: true, details: { method: "spotlight", trigger: "cold-resume", tokensBefore: 220000 }, content: "Spotlight compacted" },
+  ];
+  await appendFile(sessionFile, JSON.stringify(records[0]) + "\n");
+  const updated = (await reader.readPage({ sessionId: "session-a" })).items.find(item => item.itemId === "a");
+  assert.equal(updated?.kind === "message" && updated.stepSummary, "Read the file");
+  await appendFile(sessionFile, records.slice(1).map(record => JSON.stringify(record)).join("\n") + "\n");
+  const page = await reader.readPage({ sessionId: "session-a" });
+  const compacted = page.items.filter(item => item.kind === "compaction");
+  assert.equal(compacted.length, 1);
+  assert.equal(compacted[0]?.method, "spotlight");
+  assert.equal(compacted[0]?.cold, true);
+  assert.ok(!page.items.some(item => item.itemId === "marker"));
+});
+
+test("the archived background card retains its terminal output and bounded file changes", async () => {
+  const initial = { type: "message", id: "r", parentId: "a", message: { role: "toolResult", toolCallId: "call", toolName: "bash", content: [{ type: "text", text: "Running" }], details: { async: { jobId: "b1", state: "running" } } } };
+  const final = { type: "custom", id: "done", parentId: "r", customType: "job_result", data: { toolCallId: "call", toolName: "bash", result: { content: [{ type: "text", text: "Built the queue" }], details: { async: { jobId: "b1", state: "completed" }, changes: [{ tool: "write", args: { path: "queue.ts" } }], changesOmitted: 2 } } } };
+  const { reader, sessionFile } = await fixture([userLine("u", "Build", null), assistantToolLine("a", "call", "u", "queue"), JSON.stringify(initial) + "\n"]);
+  await reader.readPage({ sessionId: "session-a" });
+  await appendFile(sessionFile, JSON.stringify(final) + "\n");
+  const page = await reader.readPage({ sessionId: "session-a" });
+  const step = page.items.find(item => item.itemId === "a");
+  const block = step?.kind === "message" && step.content.find(item => item.type === "toolResult");
+  assert.ok(block && block.type === "toolResult");
+  assert.equal(block.output, "Built the queue");
+  assert.deepEqual(block.data, { ...final.data.result.details, changedFilesCount: 3 });
 });

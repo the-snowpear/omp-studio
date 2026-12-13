@@ -1,3 +1,4 @@
+import type { AgentMcpAccess, AgentCacheRetention } from "./read-models.js";
 import type { WorkbenchView, WorkbenchViewResults, RuntimeViewOperation, RuntimeViewResultMap, FormSubmitValue, InteractionForm, ModelServicesCommandInputMap, ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { TimeTravelSettings, TimeTravelTimeline, TimeTravelRestorePreview, TimeTravelRestoreInput, TimeTravelRestoreResult } from "./time-travel.js";
 type ClientRuntimeView = Exclude<RuntimeViewOperation, { kind: "runtime.views.workbenchRead" }> | WorkbenchView;
@@ -9,7 +10,7 @@ import type { ClientInteraction } from "./lifecycle.js";
 import type { ForgeAuthReadModel, ForgeTarget, ForgeRepositories, ForgeListInput, ForgeItemPage, ForgeItemInput, ForgeItemDetail, ForgeDiscussion, ForgeFilesPage, ForgeFileDiff, GitLabQueryInputMap, GitLabQueryResultMap } from "./forge.js";
 import type { ContextViewOperation, ContextViewResultMap, ComputerWorkspaceQuery, ComputerWorkspaceResultMap } from "@omp-studio/studio-protocol";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "./model-adaptation.js";
-import type { SecretsOperation, WorkbenchOperation, WorkbenchResultMap } from "@omp-studio/studio-protocol";
+import type { SecretsOperation, WorkbenchOperation, WorkbenchResultMap, WorkbenchQueryKind } from "@omp-studio/studio-protocol";
 import type { PredictionQuery, PredictionResult } from "@omp-studio/studio-protocol";
 import type { UpgradeOperation, UpgradeResultMap } from "@omp-studio/studio-protocol";
 import type { EvaluationOperation } from "@omp-studio/studio-protocol";
@@ -34,6 +35,8 @@ import type {
   ChatSystemPromptConfig,
   MediaRequest,
   BtwSnapshot,
+  TanSessionView,
+  JobId,
   CapabilityManifest,
   ConversationTranscriptPage,
   ConversationOpenResult,
@@ -119,9 +122,10 @@ export type EmptyInput = Readonly<Record<string, never>>;
 
 type ContextViewQueryMap = { [K in ContextViewOperation["kind"]]: Omit<Extract<ContextViewOperation, { kind: K }>, "kind"> };
 type ComputerWorkspaceQueryMap = { [K in ComputerWorkspaceQuery["kind"]]: Omit<Extract<ComputerWorkspaceQuery, { kind: K }>, "kind"> };
-type SecretsQueryKind = Exclude<SecretsOperation["kind"], "richText.submit">;
+type SecretsQueryKind = Exclude<SecretsOperation["kind"], "richText.submit" | "secrets.session.remove">;
 type SecretsQueryMap = { [K in SecretsQueryKind]: Omit<Extract<SecretsOperation, { kind: K }>, "kind"> };
-export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap, GitLabQueryInputMap {
+type WorkbenchQueryMap = { [K in WorkbenchQueryKind]: Omit<Extract<WorkbenchOperation, { kind: K }>, "kind"> };
+export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap, GitLabQueryInputMap {
   "composer.preferences.get": EmptyInput;
   "canvas.projects.list": EmptyInput;
   "canvas.project.read": { projectId: string };
@@ -228,7 +232,7 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
   "github.pr.checks": ForgeTarget & { readonly number: number };
 }
 
-export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol").SecretsResultMap, "richText.submit">, Omit<RuntimeViewResultMap, "runtime.views.workbenchRead">, WorkbenchViewResults, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
+export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryKind>, Pick<import("@omp-studio/studio-protocol").SecretsResultMap, SecretsQueryKind>, Omit<RuntimeViewResultMap, "runtime.views.workbenchRead">, WorkbenchViewResults, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
   "composer.preferences.get": import("@omp-studio/studio-protocol").InputPreferences;
   "canvas.projects.list": { projects: CanvasProject[] };
   "canvas.project.read": { project: CanvasProject; document: CanvasDocument };
@@ -447,6 +451,9 @@ export interface AgentDefinitionUpsertInput {
   readonly blocking?: boolean | null;
   readonly structured?: boolean | null;
   readonly autoloadSkills?: ReadonlyArray<string> | null;
+  /** Omit to preserve a current declaration. Null restores inheritance. */
+  readonly mcpServers?: AgentMcpAccess | null;
+  readonly skillsAllowlist?: readonly string[] | null;
   readonly readSummarize?: boolean | null;
   readonly prewalk?: boolean | string | null;
   readonly advisor?: boolean | string | null;
@@ -461,6 +468,11 @@ export interface AgentDefinitionDeleteInput {
 
 /** Persist `task.disabledAgents` / `task.agentModelOverrides` / `task.agentPrewalk` / `task.agentAdvisor`. */
 export interface AgentDefinitionConfigureInput {
+  readonly mcpOverride?: AgentMcpAccess | null;
+  readonly cacheRetention?: AgentCacheRetention | null;
+  /** Task-wide settings, independent of the selected agent. Null restores the native default. */
+  readonly maxIdleAgents?: number | null;
+  readonly pendingJobs?: "handoff" | "block" | null;
   readonly name: string;
   readonly disabled?: boolean;
   readonly overrideModel?: string | null;
@@ -485,7 +497,7 @@ export type PromptTextInput = {
 export type EvaluationCommandInputMap = { [K in EvaluationOperation["kind"]]: Omit<Extract<EvaluationOperation, {kind:K}>, "kind"> };
 type UpgradeInputMap = { [K in UpgradeOperation["kind"]]: Omit<Extract<UpgradeOperation, { kind: K }>, "kind" | "fallbackCwd"> };
 type WorkbenchInputMap = {
-  [K in Exclude<WorkbenchOperation["kind"], "agent.command.invoke" | "agent.view.focus" | SecretsQueryKind>]:
+  [K in Exclude<WorkbenchOperation["kind"], "agent.command.invoke" | "agent.view.focus" | SecretsQueryKind | WorkbenchQueryKind>]:
     Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd">;
 };
 export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, UpgradeInputMap, WorkbenchInputMap, ModelServicesCommandInputMap {
@@ -500,6 +512,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
   "runtime.settings.set": StudioRuntimeSettingSetInput;
   "turn.retry": EmptyInput;
   "core.continue": EmptyInput;
+  "session.execute": Omit<Extract<import("@omp-studio/studio-protocol").StudioOperation, { kind: "session.execute" }>, "kind">;
   "mode.plan.enter": { readonly initialPrompt?: string };
   "mode.plan.exit": { readonly discardDraft?: boolean };
   "mode.plan.review.open": EmptyInput;
@@ -573,7 +586,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
    */
   "btw.branch": { readonly branchToken: string };
   /** Start a background side-agent. */
-  "tan.start": { readonly work: string };
+  "tan.start": { readonly work: string; readonly name?: string };
   /** Generate a TTSR rule candidate from a complaint. */
   "omfg.generate": { readonly complaint: string };
   /** Spawn a subagent via the native structured-subagent path. */
@@ -721,6 +734,9 @@ interface CoreCommandInputMap {
   "models.provider.setEnabled": ModelProviderSetEnabledInput;
   /** Replace models.yml from the source editor. Redacted apiKey values keep the previous secret. */
   "models.yml.write": {
+    readonly fallbackImageCountBudget: number | "off" | null;
+    readonly expectedHash?: string;
+  } | {
     readonly text: string;
     readonly expectedHash?: string;
     /** When the form above is dirty, overlay this provider onto the parsed YAML before write. */
@@ -991,6 +1007,13 @@ export interface ContinueTurnOutcome {
   readonly mode: "restored" | "continue" | "none";
 }
 
+export interface TanStartOutcome extends OperatorStateSnapshot {
+  readonly jobId: JobId;
+  readonly agentId: AgentId;
+  readonly status: "running";
+  readonly tan?: TanSessionView;
+}
+
 export interface SessionForkOutcome extends SessionForkResult {
   /** Present for a Chat fork into a code project. */
   readonly newWorkspaceId?: WorkspaceId;
@@ -1014,6 +1037,7 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
     | "session.tree.branch"
     | WorkbenchOperation["kind"]
     | UpgradeOperation["kind"]
+    | "tan.start"
     | "btw.ask"
     | "btw.branch"
     | "runtime.settings.get"
@@ -1024,12 +1048,13 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
 } & {
   [K in EvaluationOperation["kind"]]: EvaluationCommandOutcome;
 } & {
-  [K in Exclude<WorkbenchOperation["kind"], SecretsQueryKind>]: { readonly snapshot: OperatorStateSnapshot; readonly result: WorkbenchResultMap[K] };
+  [K in Exclude<WorkbenchOperation["kind"], SecretsQueryKind | WorkbenchQueryKind>]: { readonly snapshot: OperatorStateSnapshot; readonly result: WorkbenchResultMap[K] };
 } & {
   [K in UpgradeOperation["kind"]]: { readonly snapshot: OperatorStateSnapshot; readonly result: UpgradeResultMap[K] };
 } & {
   "operator.invoke": OperatorInvokeOutcome;
 
+  "tan.start": TanStartOutcome;
   "session.fork": SessionForkOutcome;
   "session.rewind.execute": SessionRewindOutcome;
   "session.rewind.undo": SessionRewindOutcome;

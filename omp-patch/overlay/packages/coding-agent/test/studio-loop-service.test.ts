@@ -68,7 +68,7 @@ function fixture(action: "prompt" | "compact" | "reset" = "prompt") {
 }
 
 describe("WP-033 StudioLoopService", () => {
-	test("manual prompt preparation holds automatic submission and can resume a previously paused loop", async () => {
+	test("an ordinary send resumes a paused loop without replacing its original prompt", async () => {
 		const harness = fixture();
 		harness.service.enable("previous");
 		harness.service.pause();
@@ -78,7 +78,19 @@ describe("WP-033 StudioLoopService", () => {
 		expect(harness.timers.size).toBe(0);
 		held.release();
 		await harness.runNext();
-		expect(harness.submitted).toEqual(["replacement"]);
+		expect(harness.submitted).toEqual(["previous"]);
+	});
+
+	test("typing a draft holds an idle loop until the composer clears it", async () => {
+		const harness = fixture();
+		harness.service.enable("keep testing");
+		harness.service.scheduleNext();
+		harness.service.setDraftHold(true);
+		expect(harness.service.scheduleNext()).toBe(false);
+		expect(harness.timers.size).toBe(0);
+		harness.service.setDraftHold(false);
+		await harness.runNext();
+		expect(harness.submitted).toEqual(["keep testing"]);
 	});
 
 	test("pausing during a held prompt invalidates its late capture", async () => {

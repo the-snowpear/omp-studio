@@ -2,7 +2,8 @@ import { AppSelect } from "../AppSelect";
 import { MarkdownInline } from "../conversation/markdown";
 import { useI18n } from "../i18n";
 import { PLATFORM } from "../platform";
-import {useState,useEffect,useRef,useId} from "react";
+import { useState, useEffect, useRef, useId } from "react";
+import { QuestionText } from "./QuestionText";
 import type { ChipComposerHandle } from "../composer/ChipComposer";
 import {AskImages} from "./AskImages";
 import { PromptHead, type DeckQueue } from "./PromptHead";
@@ -46,6 +47,7 @@ export function AskHead({
                 role="tab"
                 aria-selected={entry.active}
                 className={`dk-head-chip${entry.active ? " active" : ""}`}
+                data-tip={entry.summary}
                 data-dk-focus={`chip:${entry.index}`}
                 onClick={() => onJump(entry.index)}
               >
@@ -106,7 +108,7 @@ export function AskBody({
 
   return (
     <div className="ask-body">
-      <div className="dk-sub"><MarkdownInline text={question.question} k={`q-${question.id}`} /></div>
+      <QuestionText><MarkdownInline text={question.question} k={`q-${question.id}`} /></QuestionText>
       <p className="ask-selection-hint">
         {question.toggleList && onChoose
           ? (zh ? "点击切换勾选，每次点击都会立即发送；选完后点结束项" : "Click to toggle a mark; each click is sent right away. Pick the finishing row when done")

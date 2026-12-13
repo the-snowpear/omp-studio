@@ -33,12 +33,13 @@ import { useRegionPresence } from "../pageTransition";
 import { NavUpdateMark, useNavUpdateLabel } from "../NavRail";
 import type { UpdateBadgeInfo } from "../settings/appUpdate";
 import { avatarInitial, useOperatorProfile } from "../settings/operatorProfile";
-import { getPreviewChatProject, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
+import { getPreviewChatProject, getPreviewHistory, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
 import { getPreviewUpdate } from "../preview/updatePreview";
 import { PreviewFileTree } from "../preview/surfaces";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { ThreadSpin } from "./ThreadSpin";
 import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
+import { SessionPathRow } from "./SessionPathRow";
 import { forkKey, forkTreeMemory, layoutForks, type ForkListRules, type ForkRow } from "./forkTree";
 import { ForkBadge, ForkFoldButton, ForkMenuItems, forkArrival, forkBranch, renderForkForest } from "./ForkTreeRow";
 import { relativeThreadTime, resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
@@ -401,6 +402,8 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     ...(liveSnapshot?.lastTurnOutcome === undefined ? {} : { snapshotLastTurnOutcome: liveSnapshot.lastTurnOutcome }),
     ...(persistedLastTurnError === undefined ? {} : { persistedLastTurnError }),
   });
+  const pathMenu = { openId: openRowMenuId, toggle: setOpenRowMenuId, point: rowMenuPoint, open: openRowMenuAtCursor };
+  const [previewLeaves, setPreviewLeaves] = useState<Record<string, string>>({});
   const forkMemory = forkTreeMemory(preview);
   const forkTree = useSyncExternalStore(forkMemory.subscribe, forkMemory.snapshot);
   const pendingSources = [
@@ -456,7 +459,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
       : residentForSession(residentRows, entry.sessionId)?.title;
     return sidebarThreadTitle(entry, provisionalThreadForHistoryEntry(chrome.provisionalThreads, entry), t("conversation.untitledSession"), liveTitle);
   };
-  const historyActive = (entry: SessionHistoryEntry) => selectedHistoryId === entry.historyId || selectedSessionId === entry.sessionId;
+  const historyActive = (entry: SessionHistoryEntry) => selectedHistoryId === entry.historyId || (!!entry.sessionId && selectedSessionId === entry.sessionId);
   const ompConnected = runtime?.status === "connected";
   const ompVersion = (preview ? getPreviewUpdate().state.components?.runtime.currentVersion : runtime?.runtimeVersion) ?? "—";
   const ompMeta = preview ? (marks ? `${t("runtime.ready")} · ${t("common.demo")}` : t("runtime.ready")) : (runtime ? formatRuntimeClassification(runtime.classification, (k) => t(k)) : t("common.unavailable"));
@@ -678,6 +681,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
           </div>}
           {open ? (() => {
             const limit = chrome.projectThreadLimits[project.id] ?? PROJECT_THREADS_INITIAL;
+            const previewBranches = new Map(getPreviewHistory(zh).map(row => [row.threadId, row.branches]));
             const threads = project.threads.filter((thread) => !chrome.hiddenPreviewThreads.has(thread.id));
             const rows = [
               ...newChats.filter(draft => draft.workspaceId === project.id).map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
@@ -688,6 +692,11 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
             const forks = layoutRows(project.id, rows, {
               sessionIdOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.thread.id,
               listedSourceOf: row => row.kind === "history" ? row.thread.forkOf : row.draft.forkedFromSessionId,
+              pathsOf: row => row.kind === "history" ? previewBranches.get(row.thread.id)?.map(branch => {
+                const leaf = previewLeaves[row.thread.id];
+                return leaf ? { ...branch, isActive: branch.leafId === leaf } : branch;
+              }) : undefined,
+              originOf: row => row.kind === "history" ? row.thread.originLeafId : undefined,
               isActive: row => row.kind === "new-draft" ? draftActive(row.draft) : threadActive(row.thread),
             }, limit);
             const remaining = rows.length - forks.shown - forks.hidden;
@@ -696,6 +705,13 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                 const row = node.item;
                 if (row.kind === "new-draft") return renderDraftRow(row.draft, node, titleOf);
                 const thread = row.thread;
+                const branch = node.branch;
+                if (branch) return <SessionPathRow key={node.key} row={node} memory={forkMemory} branch={branch}
+                  active={threadActive(thread)} running={false} menu={pathMenu}
+                  onAction={action => {
+                    if (action === "switch") setPreviewLeaves(prev => ({ ...prev, [thread.id]: branch.summary.leafId! }));
+                    chrome.onSelectPreviewThread(thread.id, branch.summary, action);
+                  }} />;
                 const wait = thread.id === "t3" ? chrome.previewDeckWait : thread.wait;
                 const running = thread.status === "running";
                 const errored = !running && !wait && thread.lastTurnError === true;
@@ -892,7 +908,9 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                 : row.kind === "provisional" ? provisionalTitle(row.thread) : historyTitle(row.entry);
               const forks = layoutRows(workspace.workspaceId, rows, {
                 sessionIdOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.kind === "provisional" ? row.thread.sessionId : row.entry.sessionId,
-                listedSourceOf: row => row.kind === "history" ? row.entry.forkedFromSessionId : row.kind === "new-draft" ? row.draft.forkedFromSessionId : undefined,
+                pathsOf: row => row.kind === "history" ? row.entry.branches : undefined,
+                originOf: row => row.kind === "history" ? row.entry.originLeafId : undefined,
+                listedSourceOf: row => row.kind === "history" ? row.entry.parentSessionId ?? row.entry.forkedFromSessionId : row.kind === "new-draft" ? row.draft.forkedFromSessionId : undefined,
                 isActive: row => row.kind === "new-draft" ? draftActive(row.draft)
                   : row.kind === "provisional" ? selectedSessionId === row.thread.sessionId : historyActive(row.entry),
               }, limit);
@@ -1007,6 +1025,10 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                   const active = activeIn(workspace.workspaceId) && historyActive(entry);
                   const wait = threadWaitForSession(entry.sessionId, entry.waitingForApproval);
                   const running = entryRunning(entry);
+                  const branch = node.branch;
+                  if (branch) return <SessionPathRow key={node.key} row={node} memory={forkMemory} branch={branch}
+                    active={active} running={running} menu={pathMenu}
+                    onAction={action => chrome.onSelectThread(entry, workspace.workspaceId, branch.summary, action)} />;
                   const errored = !wait && !running && threadErrorForSession(entry.sessionId, entry.lastTurnError);
                   const completed = !wait && !running && !errored && isRecentlyCompleted(entry.sessionId);
                   const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(entry.sessionId ?? ""), timeLabel: relativeThreadTime(entry.lastActiveAt, zh) });

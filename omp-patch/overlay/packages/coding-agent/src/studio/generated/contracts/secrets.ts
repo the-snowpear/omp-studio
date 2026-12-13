@@ -10,6 +10,12 @@ export type SecretAtom = {
 	readonly ref?: string;
 };
 
+/** Public numbered reference to a secret held by the active session. */
+export interface SessionSecretMeta {
+	readonly ref: string;
+	readonly n: number;
+}
+
 export interface NamedSecretMeta {
 	readonly id: string;
 	readonly createdAt: number;
@@ -17,6 +23,15 @@ export interface NamedSecretMeta {
 }
 
 export type SecretsOperation =
+	| {
+			readonly kind: "secrets.session.list";
+			readonly sessionId: string;
+	  }
+	| {
+			readonly kind: "secrets.session.remove";
+			readonly sessionId: string;
+			readonly ref: number | string;
+	  }
 	| {
 			readonly kind: "secrets.detectPaste";
 			readonly sessionId: string;
@@ -63,6 +78,8 @@ export const SECRETS_KINDS = [
 	"secrets.listMeta",
 	"secrets.remove",
 	"secrets.activate",
+	"secrets.session.list",
+	"secrets.session.remove",
 	"richText.submit",
 ] as const;
 
@@ -72,9 +89,17 @@ export const SENSITIVE_OPERATION_KINDS = [
 	"secrets.listMeta",
 	"secrets.remove",
 	"secrets.activate",
+	"secrets.session.list",
 ] as const;
 
 export interface SecretsResultMap {
+	"secrets.session.list": {
+		readonly items: readonly SessionSecretMeta[];
+	};
+	"secrets.session.remove": {
+		readonly removed: true;
+		readonly ref: string;
+	};
 	/** Detected spans are replaced in Runtime before the text is returned. */
 	"secrets.detectPaste": {
 		readonly detected: boolean;

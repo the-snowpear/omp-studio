@@ -116,6 +116,7 @@ import {
   type HostBackend,
   type RuntimePublication,
   type StudioBtwForward,
+  type StudioTanForward,
   type StudioConversationForward,
   type StudioInteractionForward,
   type StudioTelemetryForward,
@@ -320,6 +321,7 @@ export interface HostRuntimeAccess {
   readonly onConversationResync?: (listener: (reason: string) => void) => () => void;
   readonly onTelemetryEvent?: (listener: (event: StudioTelemetryForward) => void) => () => void;
   readonly onInteractionEvent?: (listener: (event: StudioInteractionForward) => void) => () => void;
+  readonly onTanEvent?: (listener: (event: StudioTanForward) => void) => () => void;
   readonly onBtwEvent?: (listener: (event: StudioBtwForward) => void) => () => void;
   /** Optional for older Runtime/composition roots; no command/receipt fallback. */
   readonly readComputer?: StudioRuntimeSessionController["readComputer"];
@@ -356,7 +358,7 @@ export type HostInvokeOutcome =
   | ModelServicesCommandResultMap[keyof ModelServicesCommandResultMap];
 
 /** One session-history row as supplied by the Host-side catalog provider. */
-export interface HostCatalogEntry {
+export interface HostCatalogEntry extends Pick<import("@omp-studio/studio-host").SessionCatalogEntry, "parentSessionId" | "rootSessionId" | "forkPointId" | "originLeafId" | "branchCount" | "branches"> {
   readonly sessionKind?: SessionKind;
   readonly waitingForApproval?: boolean;
   readonly lastTurnError?: boolean;
@@ -526,7 +528,7 @@ export interface HostModelsService {
   setRoleStorage(input: { readonly storage: "global" | "project" }): ConfigWriteResult | Promise<ConfigWriteResult>;
   setFallback(input: ModelFallbackSetInput): ConfigWriteResult | Promise<ConfigWriteResult>;
   setProviderOrder(input: { readonly order: ReadonlyArray<string> }): ConfigWriteResult | Promise<ConfigWriteResult>;
-  writeModelsYml(input: {
+  writeModelsYml(input: { readonly fallbackImageCountBudget: number | "off" | null; readonly expectedHash?: string } | {
     readonly text: string;
     readonly expectedHash?: string;
     readonly overlay?: ModelProviderUpsertInput;

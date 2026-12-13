@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import type { Stats } from "node:fs";
 import { lstat, readFile, stat } from "node:fs/promises";
-import { dirname, join, parse, sep } from "node:path";
+import { dirname, parse, sep } from "node:path";
+import { windowsLocalRoots } from "./windows-volumes.js";
 import { promisify } from "node:util";
 import type { WorkspacePathKind, WorkspacePathResolution } from "@omp-studio/client-contract";
 
@@ -15,12 +16,7 @@ const fileKind = (info: Stats): WorkspacePathKind | undefined =>
 
 async function localPaths(): Promise<(path: string) => boolean> {
   if (process.platform === "win32") {
-    const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    // DriveType gets volume metadata. Listing a drive root could connect a disconnected mapping.
-    const { stdout } = await execute(powershell, ["-NoProfile", "-NonInteractive", "-Command",
-      "foreach ($drive in [IO.DriveInfo]::GetDrives()) { if ($drive.DriveType -in 'Removable','Fixed','CDRom','Ram') { $drive.Name } }"
-    ], { windowsHide: true, timeout: 3000 });
-    const localRoots = new Set(stdout.trim().toUpperCase().split(/\s+/));
+    const localRoots = await windowsLocalRoots();
     return path => localRoots.has(parse(path).root.toUpperCase());
   }
 

@@ -6,7 +6,8 @@ import { Callout } from "../workspaces/StatusBits";
 import { hostErrorMessage } from "../hostError";
 import { ConversationActionDialog } from "./ConversationActionDialog";
 
-export function RewindDialog({ targetId, supported, loadPreview, onConfirm, onCancel, demo = false, conversationOnly = false }: {
+export function RewindDialog({ targetId, supported, loadPreview, onConfirm, onCancel, onOpenMap, demo = false, conversationOnly = false }: {
+  onOpenMap?: (() => void) | undefined;
   targetId: string; supported: boolean; loadPreview: () => Promise<SessionRewindPreview | null>;
   onConfirm: (input: SessionRewindExecuteInput) => Promise<void>; onCancel: () => void; demo?: boolean; conversationOnly?: boolean;
 }) {
@@ -56,6 +57,9 @@ export function RewindDialog({ targetId, supported, loadPreview, onConfirm, onCa
     footer={<button type="button" className="btn primary" disabled={busy || loading || stale || (available && !preview)} onClick={() => void execute()} data-action="confirm-rewind">
       {busy ? t("conversationTree.working") : paths.length ? t("conversationTree.confirmFiles", { count: paths.length }) : t("conversationTree.conversationOnly")}
     </button>}>
+    {onOpenMap && available ? <button type="button" className="btn small outline" disabled={busy || loading} onClick={onOpenMap}>
+      <Icon name="branch" extra="sm" />{t("r195.branch.title")}
+    </button> : null}
     {loading ? <div className="conversation-action-loading" role="status"><span className="spinner" aria-hidden="true" />{t(conversationOnly ? "chatComposer.rewindLoading" : "conversationTree.loading")}</div> : null}
     {!available && !conversationOnly ? <Callout>{t("conversationTree.legacyRewind")}</Callout> : null}
     {supported && preview && !loading ? <>

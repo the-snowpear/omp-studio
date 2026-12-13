@@ -73,6 +73,8 @@ export function projectAvailableRuntimeModel(model: Model, discovery?: ProviderD
 					},
 				}
 			: {}),
+		...(typeof model.int === "number" && Number.isFinite(model.int) ? { intelligenceScore: model.int } : {}),
+		...(model.api === "openai-images" ? { extraBodySupported: true } : {}),
 		cost: tokenCost(cost),
 		pricingStatus: getModelPricingStatus(model),
 		...(cost.longContext || cost.timeBased

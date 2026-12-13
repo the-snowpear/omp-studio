@@ -9,6 +9,8 @@ import { AppSelect } from "./AppSelect";
 import { PageTabBar } from "./PageTabBar";
 import { isOpenCodeProvider, NativeModelAccessPane } from "./models/NativeModelAccessPane";
 import { modelServiceAvailable, useModelAuth } from "./models/useModelAuth";
+import { ProviderDeprecation } from "./models/ProviderDeprecation";
+import { ImageBudgetField } from "./models/config/ImageBudgetField";
 import { ModelAvailabilityStrip } from "./models/ModelAvailabilityStrip";
 import { loadRuntimeModels } from "./models/runtimeModels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -80,6 +82,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { preview, marks } = usePreviewMode();
+  const [openFrontier, setOpenFrontier] = useState(false);
   const [tab, setTab] = useState<McTab>("providers");
   const { shown: shownTab, phase: tabPhase, dir: tabDir } = useDeferredKey(tab, mcTabRank);
   const [visited, setVisited] = useState<ReadonlySet<McTab>>(() => new Set([shownTab]));
@@ -140,6 +143,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const [editorState, setEditor] = useState<Draft | null>(null);
   const [showKey, setShowKey] = useState(false);
   const { shown: editor, phase: editorPhase, live: editorLive, dir: editorDir } = useDeferredPresence(editorState);
+  const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const [modelsYmlDraft, setModelsYmlDraft] = useState<string | null>(null);
   const [configYmlDraft, setConfigYmlDraft] = useState<string | null>(null);
   const [providerBaseline, setProviderBaseline] = useState<Draft | null>(null);
@@ -382,7 +386,8 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     if (intent.tab === "subagents" || intent.agent) setTab("subagents");
     if (intent.tab === "websearch") setTab("websearch");
     if (intent.tab === "presets" || intent.tab === "accounts") setTab(intent.tab);
-    if (intent.edit) {
+    if (intent.frontier) setOpenFrontier(true);
+    if (intent.edit || intent.frontier) {
       setTab("providers");
     }
     if (intent.assign) setAssignSel(intent.assign);
@@ -534,7 +539,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
       || (revertPolicyDraft !== null && revertPolicyDraft !== (data?.fallbackRevertPolicy ?? "cooldown-expiry"))
     ),
   );
-  const ymlCardsDirty = providerFormDirty || roleFormDirty || modelsYmlEdited || configYmlEdited || fallbackDirty;
+  const ymlCardsDirty = budgetDraft !== null || providerFormDirty || roleFormDirty || modelsYmlEdited || configYmlEdited || fallbackDirty;
 
   useEffect(() => {
     setModelConfigDirty(ymlCardsDirty || providerLimitDirty || accountPoolsDirty || systemTemplatesDirty || webSearchDirty);
@@ -551,6 +556,39 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const mergeContentHash = (hash: string | undefined) => {
     if (!hash) return;
     mutateLocal((current) => ({ ...current, contentHash: hash }));
+  };
+
+  const saveImageBudget = async (value: number | "off" | null) => {
+    if (!data) return;
+    if (preview) {
+      mutateLocal(current => {
+        const { fallbackImageCountBudget: _, ...rest } = current;
+        const parsed = parseStructured("yaml", current.generatedModelsYml);
+        const yaml = { ...(parsed.ok ? parsed.value as Record<string, unknown> : {}) };
+        if (value === null) delete yaml.fallbackImageCountBudget;
+        else yaml.fallbackImageCountBudget = value;
+        return { ...rest, ...(value === null ? {} : { fallbackImageCountBudget: value }), generatedModelsYml: serializeModelsYmlNode(yaml) };
+      });
+      setBudgetDraft(null);
+      if (marks) toast(t("modelConfig.demoYamlUpdated"));
+      return;
+    }
+    const epoch = refreshEpoch.current;
+    setBusy(true);
+    try {
+      const result = await runWrite(client, "models.yml.write", {
+        fallbackImageCountBudget: value,
+        ...(data.contentHash ? { expectedHash: data.contentHash } : {}),
+      });
+      if (epoch !== refreshEpoch.current) return;
+      setBudgetDraft(null);
+      toast(result.message ?? t("modelConfig.modelsYmlWritten"));
+      await refresh();
+    } catch (error) {
+      if (epoch === refreshEpoch.current) toast(hostErrorMessage(error, t("modelConfig.saveFailed")));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const persistModelsYml = async (text: string, overlayForm: boolean, close: boolean): Promise<boolean> => {
@@ -2144,6 +2182,8 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                 demo={preview && marks} onRefresh={() => void refreshAvailability()}>
                 <button type="button" className="btn primary" onClick={() => { setModelEdit(null); setEditor(blankDraft()); setEditExisting(false); setPresetOpen(false); setPresetSel(null); setConfirmDelete(false); setTestResult(null); }}><Icon name="plus" extra="sm" />{t("modelConfig.addProvider")}</button>
               </ModelAvailabilityStrip>
+              {data ? <ImageBudgetField value={data.fallbackImageCountBudget} draft={budgetDraft} busy={busy}
+                onChange={setBudgetDraft} onSave={saveImageBudget} /> : null}
               <div className="mr-toolbar mc-pv-filters">
                 <input className="input" placeholder={t("modelConfig.searchProviderPlaceholder")} aria-label={t("modelConfig.searchProviderPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} />
                 <span className="spacer" />
@@ -2254,6 +2294,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                         </button>
                       </div>
                     </div>
+                    <ProviderDeprecation info={provider.deprecation} />
                     {testResult && testResult.source === "list" && testResult.providerId === provider.id ? (
                       <ProviderTestRow result={testResult} />
                     ) : null}
@@ -2303,6 +2344,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
               )}
               {/* Native sign-in and authorized rosters are a secondary tool here (the Accounts tab owns sign-in), so they sit after the list, folded. */}
               <NativeModelAccessPane context={modelContext} auth={nativeAuth} visible={shownTab === "providers"} selected={nativeProvider} onSelect={setNativeProvider} onChanged={() => { void refresh(); }} />
+              <ModelFrontierSection providers={providers} roles={roles} initiallyOpen={openFrontier} />
               <div className="mp-sec">
                 <h3>{t("modelConfig.providerOrderTitle")} <span className="chip-code">modelProviderOrder</span></h3>
                 <p className="sec-desc">{t("modelConfig.providerOrderSubtitle")}</p>
@@ -2360,7 +2402,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
             </>
           )}
             {modelEditView && modelEditHost ? createPortal(
-              <ModelParametersDialog context={modelContext} availableModels={usable} modelEditLeaving={modelEditLeaving} setModelEdit={setModelEdit} modelEditView={modelEditView} t={t} client={client} preview={preview} modelEditHost={modelEditHost} data={data} editor={editor} persistProviderDraft={persistProviderDraft} setEditor={setEditor} toast={toast} setModelsTab={setModelsTab} />
+              <ModelParametersDialog context={modelContext} availableModels={usable} modelEditLeaving={modelEditLeaving} setModelEdit={setModelEdit} modelEditView={modelEditView} t={t} client={client} preview={preview} modelEditHost={modelEditHost} data={data} persistProviderDraft={persistProviderDraft} setEditor={setEditor} toast={toast} setModelsTab={setModelsTab} />
             , document.body) : null}
           </div>
         </section>)}
@@ -2722,6 +2764,7 @@ const SessionOptionsPane = lazyPanel(() => import("./models/SessionOptionsPane")
 
 const AccountStatusPane = lazyPanel(() => import("./models/AccountStatusPane").then(module => ({ default: module.AccountStatusPane })));
 
+const ModelFrontierSection = lazyPanel(() => import("./models/ModelFrontierChart").then(module => ({ default: module.ModelFrontierSection })));
 const ModelSystemTemplates = lazyPanel(() => import("./models/ModelSystemTemplates").then(module => ({ default: module.ModelSystemTemplates })));
 const ModelSystemTemplateInspector = lazyPanel(() => import("./models/ModelSystemTemplates").then(module => ({ default: module.ModelSystemTemplateInspector })));
 

@@ -5,7 +5,7 @@ import { hostErrorMessage } from "../hostError";
 import { Callout } from "../workspaces/StatusBits";
 import { ConversationActionDialog } from "./ConversationActionDialog";
 
-export type ForkSource = "user-before" | "assistant-after" | "session-head";
+export type ForkSource = "user-before" | "assistant-after" | "session-head" | "path";
 export type ForkOpenMode = "new-window" | "current";
 export type ForkSupport = "modern" | "legacy";
 export type ForkAvailability = { status: ForkSupport | "checking" } | { status: "unavailable"; error?: unknown };
@@ -23,10 +23,10 @@ export function ForkDialog({ source, text, mdi, streaming, capability, preview =
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [error, setError] = useState<unknown>();
-  const suffix = source === "user-before" ? "User" : source === "assistant-after" ? "Assistant" : "Head";
+  const suffix = source === "path" ? "Path" : source === "user-before" ? "User" : source === "assistant-after" ? "Assistant" : "Head";
   const modern = capability.status === "modern";
   const legacy = capability.status === "legacy";
-  const canConfirm = modern || (legacy && source !== "assistant-after");
+  const canConfirm = modern || (legacy && source !== "assistant-after" && source !== "path");
   const chooseDestination = mdi && modern;
   const destination = chooseDestination ? mode : "current";
   const destinations: readonly ForkOpenMode[] = chooseDestination ? ["new-window", "current"] : ["current"];

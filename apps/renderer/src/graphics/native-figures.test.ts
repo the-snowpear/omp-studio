@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { analyzeTable, planChart } from "@omp-vendor/auto-graph";
 import { nativeTableFigure } from "./native-table-chart";
 import { validateSvgFigure } from "./SvgFigureImage";
 import { closePartialSvg } from "@omp-vendor/svg-source";
@@ -25,6 +26,18 @@ describe("native Studio figures", () => {
         ],
       }),
     ).toBeUndefined();
+  });
+  it.each([
+    ["calendar", ["Day", "Commits"], Array.from({ length: 63 }, (_, i) => [new Date(Date.UTC(2026, 1, i + 1)).toISOString().slice(0, 10), String(i % 13)])],
+    ["sankey", ["From", "To", "Requests"], [["Gateway", "API", "135"], ["Gateway", "Cache", "90"], ["API", "Cache", "15"], ["API", "Worker", "70"]]],
+    ["treemap", ["Agent", "Tokens spent", "Share"], [31, 20, 16, 12, 10, 7, 4].map((n, i) => [`Agent ${i}`, `${n}k`, `${n}%`])],
+    ["scatter", ["Scorer", "Sequential p50", "Throughput at concurrency 16"], [["Native", "72.2 ms", "11.8 req/s"], ["Python", "99.5 ms", "8.2 req/s"], ["Optimized", "82.1 ms", "9.6 req/s"]]],
+    ["scorecard", ["Model", "Tests", "Cost", "Time"], [["A", "24/24", "$4", "2 ms"], ["B", "18/24", "$5", "5 ms"], ["C", "19/24", "$7", "9 ms"]]],
+  ] satisfies [string, string[], string[][]][])("renders a safe %s from table data", (kind, header, rows) => {
+    expect(planChart(analyzeTable(header, rows))?.kind).toBe(kind);
+    const figure = nativeTableFigure({ header, rows });
+    expect(figure?.alt).toBeTruthy();
+    validateSvgFigure(figure!.svg);
   });
   it("rejects chart requests beyond the explicit row budget", () => {
     expect(() =>

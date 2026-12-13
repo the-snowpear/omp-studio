@@ -20,6 +20,13 @@
   animation: var(--motion-unfold);
   transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
+.composer-mode-hint[data-mode="bash"],
+.composer-mode-hint[data-mode="python"] {
+  --mode-ink: var(--text);
+  --mode-fill: var(--amber-soft);
+  --mode-badge: var(--surface);
+  --mode-badge-ink: var(--amber);
+}
 .composer-mode-hint[data-mode="btw"] {
   --mode-ink: var(--accent);
   --mode-fill: var(--accent-softer);

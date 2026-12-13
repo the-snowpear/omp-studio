@@ -9,6 +9,7 @@ import type {
 import type { JsonValue } from "@omp-studio/client-contract";
 import type { TimelineRow } from "../conversation/conversationViewModel";
 import { isZh } from "../i18n";
+import { previewPaths } from "./fixtures";
 import { getNativeToolGallery } from "./nativeToolGallery";
 import { getPreviewThreadItems, PreviewConversationTree } from "./conversationScenarios";
 const previewTrees = new Map<string, PreviewConversationTree>();
@@ -17,6 +18,7 @@ export function getPreviewConversationTree(threadId: string | undefined, zh: boo
   let tree = previewTrees.get(key);
   if (!tree) { tree = new PreviewConversationTree(previewConversationItems(threadId, zh), key); previewTrees.set(key, tree); }
   tree.localize(previewConversationItems(threadId, zh), zh);
+  if (key === "t1") tree.addPaths(previewPaths(zh));
   return tree;
 }
 export function registerPreviewFork(tree: PreviewConversationTree) { previewTrees.set(tree.id, tree); }
@@ -45,6 +47,7 @@ function outputString(card: { readonly [key: string]: JsonValue }): string {
 function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[], idPrefix: string): ConversationContentBlock[] {
   const blocks: ConversationContentBlock[] = [];
   for (const [index, card] of cards.entries()) {
+    const { resultData, ...args } = card;
     const name = typeof card.name === "string" ? card.name : `tool-${index}`;
     const status = typeof card.status === "string" ? card.status : "done";
     const id = `${idPrefix}-${index}`;
@@ -52,13 +55,14 @@ function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[]
       type: "toolCall",
       toolCallId: id,
       toolName: name,
-      arguments: card,
+      arguments: args,
     });
     blocks.push({
       type: "toolResult",
       toolCallId: id,
       toolName: name,
       output: outputString(card),
+      ...(resultData !== undefined ? { data: resultData } : {}),
       isError: status === "error",
     });
   }

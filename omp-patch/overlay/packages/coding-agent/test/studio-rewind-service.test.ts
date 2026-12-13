@@ -14,6 +14,10 @@ import { AuthStorage } from "../src/session/auth-storage";
 import { modelMentionTag } from "../src/session/model-mention-syntax";
 import { MODEL_MENTION_ENTRY_TYPE } from "../src/session/model-mentions";
 import { SessionManager } from "../src/session/session-manager";
+import { makeAssistantMessage } from "./session-manager/helpers";
+import { compareSessionBranches, readSessionBranchGraph } from "../src/studio/services/session-tree-view";
+import { StudioScriptedInteractionPort } from "../src/studio/services/interaction-port";
+import { StudioTreeService } from "../src/studio/services/tree-service";
 import { StudioRewindService } from "../src/studio/services/rewind-service";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
@@ -546,4 +550,102 @@ test("untracked shell warning uses native resolution facts, not command text", a
 		},
 	});
 	expect((await f.preview(target)).hasUntrackedShellCommands).toBe(true);
+});
+
+test("block rewind retains the chosen tool and its result, leaves the old branch reachable, and undoes exactly", async () => {
+	const f = await fixture();
+	const split = f.user();
+	const assistant = f.manager.appendMessage({
+		...makeAssistantMessage(),
+		stopReason: "toolUse",
+		content: [
+			{ type: "thinking", thinking: "Plan" },
+			{ type: "toolCall", id: "one", name: "read", arguments: {} },
+			{ type: "toolCall", id: "two", name: "write", arguments: {} },
+		],
+	});
+	for (const [id, name] of [
+		["one", "read"],
+		["two", "write"],
+	] as const) {
+		f.manager.appendMessage({
+			role: "toolResult",
+			toolCallId: id,
+			toolName: name,
+			content: [{ type: "text", text: id }],
+			isError: false,
+			timestamp: Date.now(),
+		});
+	}
+	await f.write("same-turn", "old", "new", split);
+	const old = f.manager.appendMessage({
+		...makeAssistantMessage(),
+		content: [{ type: "text", text: "Finished both" }],
+	});
+	const pick = {
+		sessionId: f.session.sessionId,
+		targetId: assistant,
+		granularity: "toolCall" as const,
+		toolCallId: "one",
+		blockIndex: 1,
+	};
+	const graph = await readSessionBranchGraph(f.manager);
+	expect(graph.nodes.find(node => node.messageId === assistant && node.blockIndex === 1)?.toolCallId).toBe("one");
+	const preview = await f.service.preview(pick);
+	expect(preview.files.find(row => row.path === "same-turn")?.status).toBe("unrevertible");
+	await expect(
+		f.service.execute({
+			...pick,
+			blockIndex: 2,
+			toolCallId: "two",
+			restoreFiles: false,
+			previewToken: preview.previewToken,
+		}),
+	).rejects.toMatchObject({ code: "REWIND_CONFLICT" });
+	const rewind = await f.service.execute({ ...pick, previewToken: preview.previewToken, restoreFiles: false });
+	expect(rewind.newLeafId).toBe(f.manager.getLeafId());
+	const kept = f.manager
+		.getBranchView()
+		.filter(entry => entry.type === "message" && entry.message.role === "toolResult");
+	expect(
+		kept.map(entry => entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolCallId),
+	).toEqual(["one"]);
+	const comparison = await compareSessionBranches(f.manager, split);
+	expect(comparison.branches.length).toBe(2);
+	expect(comparison.branches.some(branch => branch.entries.some(entry => entry.preview === "Finished both"))).toBe(
+		true,
+	);
+	await f.service.undo({ rewindId: rewind.rewindId });
+	expect(f.manager.getLeafId()).toBe(old);
+	expect(await Bun.file(path.join(f.cwd, "same-turn")).text()).toBe("new");
+});
+
+test("rewinding to a previous Ask commits a new sibling answer and undo restores the original branch", async () => {
+	const f = await fixture();
+	f.user();
+	const html = '<form><label><input name="q" type="text">Answer</label></form>';
+	f.manager.appendMessage({
+		...makeAssistantMessage(),
+		stopReason: "toolUse",
+		content: [{ type: "toolCall", id: "ask-1", name: "ask", arguments: { html } }],
+	});
+	const old = f.manager.appendMessage({
+		role: "toolResult",
+		toolName: "ask",
+		toolCallId: "ask-1",
+		content: [{ type: "text", text: "Old answer" }],
+		isError: false,
+		timestamp: Date.now(),
+	});
+	const tree = new StudioTreeService(f.session, new StudioScriptedInteractionPort([{ data: { q: "New answer" } }]));
+	const rewind = new StudioRewindService(f.session, tree);
+	const result = await rewind.execute(
+		{ targetId: old, granularity: "message", restoreFiles: false, reopenAsk: true },
+		"rewind-ask",
+	);
+	expect(result.newLeafId).not.toBe(old);
+	expect(f.manager.getEntry(old)).toBeDefined();
+	expect(JSON.stringify(f.manager.getEntry(result.newLeafId!))).toContain("New answer");
+	await rewind.undo({ rewindId: result.rewindId });
+	expect(f.manager.getLeafId()).toBe(old);
 });

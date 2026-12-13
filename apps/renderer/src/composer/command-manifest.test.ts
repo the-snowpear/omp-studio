@@ -286,3 +286,24 @@ it("uses only tool-free slash commands and text templates in Chat", () => {
   expect(composerSlashCatalog(undefined, false).filter(isChatSlashCommand).some(command => command.aliases.includes("drop"))).toBe(true);
   expect(composerSlashCatalog(runtime, false).some(command => command.name === "plan")).toBe(true);
 });
+
+it.each([
+  ["/debug request", "request-debug", undefined],
+  ["/perf 14", "perf-diagnostics", "14"],
+  ["/cd D:/project", "session-move", "D:/project"],
+  ["/handoff --local focus", "local-handoff", "focus"],
+])("opens %s through the workbench without submitting a prompt", async (text, ui, args) => {
+  const catalog = composerSlashCatalog(manifest([]), false, undefined, true);
+  const plan = composerSlashExecute(snapshotFromText(text!), catalog, false)!;
+  const onNativeUi = vi.fn();
+  await executeSlashCommand(plan.command, plan.args, { onNativeUi } as unknown as SlashExecution);
+  expect(onNativeUi).toHaveBeenCalledWith(ui, args);
+});
+
+it("routes a numbered session secret removal to the active session", async () => {
+  const catalog = composerSlashCatalog(manifest([]), false, undefined, true);
+  const plan = composerSlashExecute(snapshotFromText("/secrets rm #7"), catalog, false)!;
+  const onTyped = vi.fn();
+  await executeSlashCommand(plan.command, plan.args, { sessionId: "active", onTyped } as unknown as SlashExecution);
+  expect(onTyped).toHaveBeenCalledWith({ name: "secrets.session.remove", input: { sessionId: "active", ref: 7 } });
+});
