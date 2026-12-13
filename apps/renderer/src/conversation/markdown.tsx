@@ -253,7 +253,7 @@ export const MarkdownText = memo(function MarkdownText({ text, streaming = false
   }, [streaming, text]);
   const atomContext = useMemo(() => ({ ...(sessionId ? { sessionId } : {}), ...(atomReferences ? { references: atomReferences } : {}) }), [sessionId, atomReferences]);
   const inkRoot = useRef<HTMLDivElement>(null);
-  useStreamingInk(inkRoot, streaming);
+  useStreamingInk(inkRoot, streaming, text);
   return <AtomContext.Provider value={atomContext}><div className="ev-body">
     <div ref={inkRoot} className={`convo-md${streaming ? " is-streaming" : ""}`}>
       <MarkdownBlockList blocks={parts.frozen} magic={magicKeywords} staticPreview={staticPreview} scope="frozen" />

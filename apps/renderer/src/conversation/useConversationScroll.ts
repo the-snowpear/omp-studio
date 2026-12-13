@@ -166,19 +166,25 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
       return;
     }
     if (glideFrame.current !== 0) return;
-    let last = performance.now();
+    let last = 0;
     const step = (now: number) => {
       glideFrame.current = 0;
       if (!pinned.current || !el.isConnected) return;
       const target = el.scrollHeight - el.clientHeight;
       const remaining = target - el.scrollTop;
       if (remaining <= 0.5) return;
-      const elapsed = Math.min(MOTION_MS.fast, Math.max(0, now - last));
+      const elapsed = last === 0 ? 16 : Math.min(MOTION_MS.fast, Math.max(0, now - last));
       last = now;
+      const prevTop = el.scrollTop;
       const move = Math.max(1, remaining * (1 - Math.exp(-elapsed / GLIDE_TAU_MS)));
-      el.scrollTop = Math.min(target, el.scrollTop + move);
+      el.scrollTop = Math.min(target, prevTop + move);
       lastStickTop.current = el.scrollTop;
       lastScrollTop.current = el.scrollTop;
+      // Non-integer DPI scaling (e.g. 125%/150% on Windows) can clamp scrollTop
+      // slightly below the integer `scrollHeight - clientHeight`; stop once
+      // scrollTop stops advancing so rAF never spins while idle.
+      if (el.scrollTop <= prevTop + 0.01) return;
+      if (target - el.scrollTop <= 0.5) return;
       glideFrame.current = requestAnimationFrame(step);
     };
     glideFrame.current = requestAnimationFrame(step);

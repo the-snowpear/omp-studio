@@ -2044,9 +2044,17 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     const pendingDraft = options?.clearComposer && plan.kind !== "execute" && persistenceOwner
       ? { owner: persistenceOwner, snapshot: payload } : undefined;
     if (pendingDraft) pendingDraftPersistence.current = pendingDraft;
+    const outboundPayload = plan.kind === "execute" ? undefined : plan.kind === "prompt" ? payload : plan.snapshot;
+    const hasRichAtoms = outboundPayload?.richText?.some(part => typeof part !== "string") === true;
+    const hasPrompt = outboundPayload !== undefined && (outboundPayload.text.trim() !== "" || outboundPayload.images.length > 0 || hasRichAtoms);
+    const commandName = options?.asFollowUp === true || plan.kind === "follow-up" ? "core.followUp" : "core.prompt";
+    let cancelLaunch = () => {};
     if (options?.clearComposer) {
       // A prompt leaves the composer as a message flying to its bubble.
-      if (plan.kind !== "execute") armComposerLaunch(composerBoxRef.current);
+      // Only arm when a pending user row will actually mount (skip follow-ups and mode-only commands).
+      if (plan.kind !== "execute" && hasPrompt && commandName === "core.prompt") {
+        cancelLaunch = armComposerLaunch(composerBoxRef.current);
+      }
       replaceDraft(emptySnapshot());
     }
     const settlePendingDraft = () => {
@@ -2069,6 +2077,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       sent: { selectedSessionId, selectedThreadId }, current: selectedTargetRef.current, createdSessionId,
     });
     const restoreClearedDraft = (createdSessionId?: string) => {
+      cancelLaunch();
       // A failed legacy preset can adopt the session without returning its ID. The draft owner still identifies its editor.
       const sameUnboundOwner = targetSessionId === undefined && createdSessionId === undefined && persistenceOwner !== undefined;
       if (options?.clearComposer && sessionCurrent() && persistenceOwnerRef.current === persistenceOwner
@@ -2105,9 +2114,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         handled = await sessionWait(() => runSlashCommand(plan.command, plan.args, payload.images, prepare));
         return handled;
       }
-      const outboundPayload = plan.kind === "prompt" ? payload : plan.snapshot;
-      const hasRichAtoms = outboundPayload.richText?.some(part => typeof part !== "string") === true;
-      const hasPrompt = outboundPayload.text.trim() !== "" || outboundPayload.images.length > 0 || hasRichAtoms;
+      if (outboundPayload === undefined) return false;
       if (!hasPrompt && plan.kind !== "apply-then-prompt") return false;
       // A restored conversation can outlive its worker. Keep an independent copy
       // so typing the next draft cannot overwrite an unconfirmed submission.
@@ -2145,7 +2152,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       rememberSubmittedPrompt(targetSessionId ?? composerOwner);
       const resumed = targetSessionId !== undefined && snapshot?.sessionId !== targetSessionId;
       const outbound = promptInputOf(outboundPayload);
-      const commandName = options?.asFollowUp === true || plan.kind === "follow-up" ? "core.followUp" : "core.prompt";
       if (hasPrompt && commandName === "core.prompt") {
         pendingMessage = {
           requestId: `optimistic:${Date.now()}:${nextOptimisticPromptId++}`,
@@ -2278,6 +2284,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       if (pureChat && targetSessionId === undefined && readySessionId === undefined) setComposerSubmitted(false);
       return false;
     } finally {
+      if (!pendingMessage) cancelLaunch();
       if (!awaitingReceipt) {
         if (!handled) restoreClearedDraft(readySessionId);
         settlePendingDraft();

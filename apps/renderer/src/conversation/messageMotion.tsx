@@ -38,31 +38,57 @@ function liveRow(row: TimelineRow): boolean {
   return (row.type === "user" && row.pending !== undefined) || (row.type === "assistant" && row.status === "streaming");
 }
 
-type Registry = { seen: Map<string, TimelineRow["type"]>; fresh: Map<string, number>; rows: readonly TimelineRow[] | null };
+function pendingUserRow(row: TimelineRow): boolean {
+  return row.type === "user" && row.pending !== undefined;
+}
+
+type Registry = {
+  seen: Map<string, TimelineRow["type"]>;
+  fresh: Map<string, number>;
+  rows: readonly TimelineRow[] | null;
+  token?: object | null;
+  scope?: string | undefined;
+};
 
 /**
  * Decides which rows are arriving. Pure bookkeeping on the row list, never on
  * mounted DOM, so virtualization cannot make an old row look new.
  *
  * - The first list a transcript shows is history, except rows that are live
- *   by definition (a Sending message, a streaming reply).
+ *   by definition (a Sending message, or a sole streaming reply on an empty start).
+ *   Switching into an already-streaming session does not replay its arrival.
  * - Later, a new row appended after the last known one arrives, unless it
  *   replaces a row of its kind that left in the same update: the Sending row
  *   that becomes your saved message, a streamed reply that is saved. That is
  *   the same message continuing, and it has already arrived.
  * - Rows inserted before the known ones (an older page) never arrive.
  */
-export function updateArrivals(registry: Registry, rows: readonly TimelineRow[], now: number): void {
-  if (registry.rows === rows) return;
+export function updateArrivals(
+  registry: Registry,
+  rows: readonly TimelineRow[],
+  now: number,
+  shapeToken?: object,
+  scope?: string,
+): void {
+  const scopeChanged = scope !== undefined && registry.scope !== undefined && registry.scope !== scope;
+  if (!scopeChanged && shapeToken !== undefined && registry.token === shapeToken) return;
+  if (!scopeChanged && shapeToken === undefined && registry.rows === rows) return;
   registry.rows = rows;
+  registry.token = shapeToken ?? null;
+  registry.scope = scope;
   for (const [key, at] of registry.fresh) if (now - at > FRESH_MS) registry.fresh.delete(key);
   const keys = rows.map(timelineRowKey);
-  const known = keys.some(key => registry.seen.has(key));
+  const known = !scopeChanged && keys.some(key => registry.seen.has(key));
   if (!known) {
+    if (scopeChanged) registry.fresh.clear();
     registry.seen.clear();
     rows.forEach((row, index) => {
       registry.seen.set(keys[index]!, row.type);
-      if (liveRow(row)) registry.fresh.set(keys[index]!, now);
+      // Mark a newly sent pending user row fresh; only mark a streaming assistant
+      // fresh on initial mount if it has no prior saved history (never on session switch).
+      if (pendingUserRow(row) || (!scopeChanged && rows.length === 1 && liveRow(row))) {
+        registry.fresh.set(keys[index]!, now);
+      }
     });
     return;
   }
@@ -85,12 +111,48 @@ export function updateArrivals(registry: Registry, rows: readonly TimelineRow[],
   rows.forEach((row, index) => registry.seen.set(keys[index]!, row.type));
 }
 
+function nextRegistrySnapshot(
+  base: Registry,
+  rows: readonly TimelineRow[],
+  now: number,
+  shapeToken?: object,
+  scope?: string,
+): Registry {
+  const scopeChanged = scope !== undefined && base.scope !== undefined && base.scope !== scope;
+  if (!scopeChanged && shapeToken !== undefined && base.token === shapeToken) return base;
+  if (!scopeChanged && shapeToken === undefined && base.rows === rows) return base;
+  const next: Registry = {
+    seen: new Map(base.seen),
+    fresh: new Map(base.fresh),
+    rows: base.rows,
+    token: base.token ?? null,
+    scope: base.scope,
+  };
+  updateArrivals(next, rows, now, shapeToken, scope);
+  return next;
+}
+
 /** One registry per transcript. Call during render, before rows mount. */
-export function useMessageArrivals(rows: readonly TimelineRow[]): Arrivals {
-  const registry = useRef<Registry>({ seen: new Map(), fresh: new Map(), rows: null });
-  updateArrivals(registry.current, rows, Date.now());
+export function useMessageArrivals(
+  rows: readonly TimelineRow[],
+  shapeToken?: object,
+  scope?: string,
+): Arrivals {
+  const committed = useRef<Registry>({ seen: new Map(), fresh: new Map(), rows: null, token: null, scope: undefined });
+  const next = useMemo(
+    () => nextRegistrySnapshot(committed.current, rows, Date.now(), shapeToken, scope),
+    // `shapeToken` stays reference-equal across streaming text/tool deltas, keeping
+    // streaming renders O(1) while still tracking row additions, replacements and scope switches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shapeToken ?? rows, scope],
+  );
+  const activeFresh = useRef<Map<string, number>>(next.fresh);
+  activeFresh.current = next.fresh;
+  useLayoutEffect(() => {
+    committed.current = next;
+  }, [next]);
   return useMemo(() => ({ isFresh: (key: string) => {
-    const at = registry.current.fresh.get(key);
+    const at = activeFresh.current.get(key);
     return at !== undefined && Date.now() - at <= FRESH_MS;
   } }), []);
 }
@@ -120,6 +182,7 @@ type Launch = {
   /** Where the first character of the draft sat, in viewport pixels. */
   readonly textLeft: number;
   readonly textTop: number;
+  readonly timer: ReturnType<typeof setTimeout>;
   claimed: boolean;
 };
 
@@ -128,8 +191,12 @@ type Flight = {
   readonly scroller: HTMLElement;
   readonly text: string;
   target: HTMLElement;
+  readonly targets: Set<HTMLElement>;
   /** The bubble's rect when the flight began: the path's far end follows it as it moves. */
   readonly from: DOMRect;
+  readonly origin: { x: number; y: number };
+  ghostLeft: number;
+  ghostTop: number;
   readonly animations: Animation[];
   readonly clock: Animation;
   frame: number;
@@ -143,8 +210,9 @@ const flights = new Set<Flight>();
 
 const SKIP_ATTRIBUTES = ["id", "contenteditable", "data-placeholder", "aria-placeholder", "role", "tabindex", "aria-label", "aria-multiline"];
 
-function inert(node: HTMLElement): HTMLElement {
-  for (const element of [node, ...node.querySelectorAll<HTMLElement>("*")]) {
+function inert<T extends Node>(node: T): T {
+  if (!(node instanceof Element)) return node;
+  for (const element of [node, ...node.querySelectorAll("*")]) {
     for (const name of SKIP_ATTRIBUTES) element.removeAttribute(name);
   }
   node.setAttribute("aria-hidden", "true");
@@ -180,10 +248,10 @@ function dissolve(ghost: HTMLElement) {
  * editor never shows an empty frame; the Sending row that mounts next claims
  * it and the copy flies to the bubble.
  */
-export function armComposerLaunch(composer: HTMLElement | null): void {
-  if (composer === null || motionReduced() || typeof document === "undefined") return;
+export function armComposerLaunch(composer: HTMLElement | null): () => void {
+  if (composer === null || motionReduced() || typeof document === "undefined") return () => {};
   const editor = composer.querySelector<HTMLElement>(".chip-composer-editor");
-  if (editor === null || (editor.textContent ?? "").trim() === "") return;
+  if (editor === null || (editor.textContent ?? "").trim() === "") return () => {};
   const scroller = composer.closest(".convo-wrap, .workbench-main, main")?.querySelector<HTMLElement>(".convo-scroll") ?? document.querySelector<HTMLElement>(".convo-scroll");
   let host: HTMLElement | null = composer.parentElement;
   while (host !== null && scroller !== null && !host.contains(scroller)) host = host.parentElement;
@@ -211,13 +279,31 @@ export function armComposerLaunch(composer: HTMLElement | null): void {
   ghost.appendChild(lift);
   host.appendChild(ghost);
   place(ghost, fixedOrigin(host), { left: textLeft, top: textTop, width: 0, height: 0 });
-  const launch: Launch = { armedAt: performance.now(), host, ghost, lift, textLeft, textTop, claimed: false };
+  const launch: Launch = {
+    armedAt: performance.now(),
+    host,
+    ghost,
+    lift,
+    textLeft,
+    textTop,
+    claimed: false,
+    timer: setTimeout(() => {
+      if (launch.claimed) return;
+      launch.claimed = true;
+      const index = launches.indexOf(launch);
+      if (index >= 0) launches.splice(index, 1);
+      dissolve(ghost);
+    }, CLAIM_WINDOW_MS),
+  };
   launches.push(launch);
-  setTimeout(() => {
+  return () => {
     if (launch.claimed) return;
-    launches.splice(launches.indexOf(launch), 1);
-    dissolve(ghost);
-  }, CLAIM_WINDOW_MS);
+    launch.claimed = true;
+    clearTimeout(launch.timer);
+    const index = launches.indexOf(launch);
+    if (index >= 0) launches.splice(index, 1);
+    ghost.remove();
+  };
 }
 
 function bubbleOf(row: HTMLElement): HTMLElement | null {
@@ -234,7 +320,10 @@ function land(flight: Flight) {
   flight.landed = true;
   cancelAnimationFrame(flight.frame);
   flights.delete(flight);
-  for (const row of flight.scroller.querySelectorAll<HTMLElement>(".ev-user[data-motion='flight']")) row.dataset.motion = "landed";
+  for (const row of flight.targets) {
+    if (row.dataset.motion === "flight") row.dataset.motion = "landed";
+  }
+  flight.targets.clear();
   flight.launch.ghost.remove();
 }
 
@@ -243,6 +332,8 @@ function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): b
   if (bubble === null) return false;
   const from = bubble.getBoundingClientRect();
   if (!visibleIn(scroller, from)) return false;
+  const yLayer = document.createElement("div");
+  if (typeof yLayer.animate !== "function") return false;
   const bubbleStyle = getComputedStyle(bubble);
   const padLeft = Number.parseFloat(bubbleStyle.paddingLeft) || 0;
   const padTop = Number.parseFloat(bubbleStyle.paddingTop) || 0;
@@ -254,12 +345,14 @@ function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): b
   const shell = inert(bubble.cloneNode(false) as HTMLElement);
   const ink = document.createElement("div");
   ink.className = "msg-flight-ink";
-  for (const child of bubble.childNodes) ink.appendChild(inert(child.cloneNode(true) as HTMLElement));
+  for (const child of bubble.childNodes) {
+    if (child.nodeType === Node.COMMENT_NODE) continue;
+    ink.appendChild(inert(child.cloneNode(true)));
+  }
   shell.appendChild(ink);
   skin.appendChild(shell);
   const xLayer = document.createElement("div");
   xLayer.className = "msg-flight-x";
-  const yLayer = document.createElement("div");
   yLayer.className = "msg-flight-y";
   lift.style.left = `${padLeft}px`;
   lift.style.top = `${padTop}px`;
@@ -267,6 +360,8 @@ function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): b
   xLayer.appendChild(yLayer);
   ghost.replaceChildren(xLayer);
   const origin = fixedOrigin(launch.host);
+  const ghostLeft = from.left - origin.x;
+  const ghostTop = from.top - origin.y;
   place(ghost, origin, from);
   const dx = launch.textLeft - (from.left + padLeft);
   const dy = launch.textTop - (from.top + padTop);
@@ -288,9 +383,27 @@ function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): b
     lift.animate([{ opacity: 1, offset: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 0, offset: 0.46 }, { opacity: 0, offset: 1 }], { duration, easing: MOTION_EASE.standard, fill: "both" }),
     ink.animate([{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.1 }, { opacity: 1, offset: 0.46 }, { opacity: 1, offset: 1 }], { duration, easing: MOTION_EASE.standard, fill: "both" }),
   ];
+  // Hide the real row only after the ghost and its animations are live.
+  row.dataset.motion = "flight";
   launch.claimed = true;
-  launches.splice(launches.indexOf(launch), 1);
-  const flight: Flight = { launch, scroller, text: bubble.textContent ?? "", target: row, from, animations, clock, frame: 0, landed: false };
+  clearTimeout(launch.timer);
+  const launchIndex = launches.indexOf(launch);
+  if (launchIndex >= 0) launches.splice(launchIndex, 1);
+  const flight: Flight = {
+    launch,
+    scroller,
+    text: bubble.textContent ?? "",
+    target: row,
+    targets: new Set([row]),
+    from,
+    origin,
+    ghostLeft,
+    ghostTop,
+    animations,
+    clock,
+    frame: 0,
+    landed: false,
+  };
   flights.add(flight);
   // The bubble can move while the copy is in the air (the transcript glides up
   // to make room, the Sending row becomes the saved one). The start of the path
@@ -299,10 +412,19 @@ function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): b
     if (flight.landed) return;
     const target = flight.target.isConnected ? bubbleOf(flight.target) : null;
     if (target !== null) {
+      // Read both rects before writing styles, deriving the live fixed origin from
+      // the ghost's own viewport box instead of inserting/removing a probe element.
       const now = target.getBoundingClientRect();
+      const ghostRect = ghost.getBoundingClientRect();
+      const liveOrigin = ghostRect.width > 0 || ghostRect.height > 0
+        ? { x: ghostRect.left - flight.ghostLeft, y: ghostRect.top - flight.ghostTop }
+        : flight.origin;
       const progress = flight.clock.effect?.getComputedTiming().progress ?? 0;
-      const drift = { x: (now.left - flight.from.left) * progress, y: (now.top - flight.from.top) * progress };
-      place(ghost, fixedOrigin(launch.host), { left: flight.from.left + drift.x, top: flight.from.top + drift.y, width: now.width, height: now.height });
+      const left = flight.from.left + (now.left - flight.from.left) * progress;
+      const top = flight.from.top + (now.top - flight.from.top) * progress;
+      flight.ghostLeft = left - liveOrigin.x;
+      flight.ghostTop = top - liveOrigin.y;
+      place(ghost, liveOrigin, { left, top, width: now.width, height: now.height });
     }
     flight.frame = requestAnimationFrame(follow);
   };
@@ -326,6 +448,7 @@ function userRowMounted(row: HTMLElement, fresh: boolean): void {
     // The Sending row was replaced by the saved message: same words, new node.
     if (!flight.target.isConnected && flight.text === text) {
       flight.target = row;
+      flight.targets.add(row);
       row.dataset.motion = "flight";
       return;
     }
@@ -334,11 +457,12 @@ function userRowMounted(row: HTMLElement, fresh: boolean): void {
   const now = performance.now();
   const launch = launches.find(candidate => !candidate.claimed && now - candidate.armedAt <= CLAIM_WINDOW_MS && candidate.host.contains(scroller));
   if (launch !== undefined && !motionReduced()) {
-    row.dataset.motion = "flight";
     if (startFlight(launch, row, scroller)) return;
-    // The bubble is out of view (you are reading further up): the draft just floats away.
+    // The bubble is out of view (you are reading further up) or WAAPI is unavailable: float the draft away.
     launch.claimed = true;
-    launches.splice(launches.indexOf(launch), 1);
+    clearTimeout(launch.timer);
+    const launchIndex = launches.indexOf(launch);
+    if (launchIndex >= 0) launches.splice(launchIndex, 1);
     dissolve(launch.ghost);
   }
   row.dataset.motion = "arrive";
@@ -389,21 +513,26 @@ export function LeavingSlot<T>({ value, className, children }: {
   className: string;
   children: (value: T) => ReactNode;
 }) {
+  const reduced = motionReduced();
   const last = useRef(value);
   if (value !== undefined) last.current = value;
   const [gone, setGone] = useState(value === undefined);
   if (value !== undefined && gone) setGone(false);
-  const leaving = value === undefined && !gone;
+  const leaving = value === undefined && !gone && !reduced;
   useEffect(() => {
-    if (!leaving) return;
-    if (motionReduced()) {
-      setGone(true);
+    if (value !== undefined) return;
+    if (reduced || gone) {
+      last.current = undefined;
+      if (!gone) setGone(true);
       return;
     }
-    const timer = window.setTimeout(() => setGone(true), MOTION_MS.slow + MOTION_MS.fast);
+    const timer = window.setTimeout(() => {
+      last.current = undefined;
+      setGone(true);
+    }, MOTION_MS.slow + MOTION_MS.fast);
     return () => window.clearTimeout(timer);
-  }, [leaving]);
-  const shown = value ?? (gone ? undefined : last.current);
+  }, [value, gone, reduced]);
+  const shown = value ?? (leaving ? last.current : undefined);
   if (shown === undefined) return null;
   return (
     <div className={className} {...(leaving ? { "data-leaving": "" } : {})} aria-hidden={leaving || undefined}>

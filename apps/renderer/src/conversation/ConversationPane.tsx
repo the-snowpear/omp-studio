@@ -348,7 +348,7 @@ export function ConversationPane({
   ) : showWelcome ? (
     <>
       {welcome}
-      <LeavingSlot value={activity} className="msg-leaving">{(shown) => <ActivityLine {...shown} />}</LeavingSlot>
+      <LeavingSlot key={switchKey} value={activity} className="msg-leaving">{(shown) => <ActivityLine {...shown} />}</LeavingSlot>
       {afterActivity}
     </>
   ) : (
@@ -420,7 +420,7 @@ export function ConversationPane({
       {state.hydrateStatus === "resyncing" ? (
         <div className="convo-notice info" role="status">{zh ? "正在同步" : "Syncing"}</div>
       ) : null}
-      <LeavingSlot value={activity} className="msg-leaving">{(shown) => <ActivityLine {...shown} />}</LeavingSlot>
+      <LeavingSlot key={switchKey} value={activity} className="msg-leaving">{(shown) => <ActivityLine {...shown} />}</LeavingSlot>
       {afterActivity}
     </>
   );

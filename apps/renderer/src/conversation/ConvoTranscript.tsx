@@ -354,7 +354,7 @@ export function ConvoTranscript({
     return result;
   }, [planLink, structureToken]);
   const visualItems = useMemo(() => renderItems(rows), [shapeToken]);
-  const arrivals = useMessageArrivals(rows);
+  const arrivals = useMessageArrivals(rows, shapeToken, stateScopeKey);
   const revealRef = useRef<((index: number, mounted: () => void) => void) | null>(null);
   const revealData = useRef({ rows, visualItems });
   revealData.current = { rows, visualItems };
