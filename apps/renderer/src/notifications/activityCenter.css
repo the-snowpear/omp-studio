@@ -241,6 +241,10 @@
 .ac-row:hover {
   background: var(--surface-hover);
 }
+.ac-task { display: flex; align-items: center; }
+.ac-task .ac-row { flex: 1; min-width: 0; }
+.ac-task .ac-icon-btn { flex: none; margin-inline-end: var(--sp-4); }
+.ac-task-url { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ac-row.is-unread {
   background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
 }

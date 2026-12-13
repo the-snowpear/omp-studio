@@ -69,6 +69,19 @@ export function createPreviewActivitySnapshot(zh: boolean): ActivityHubSnapshot 
         failed: false,
         startedAt: now - 42_000,
       },
+      {
+        scopeKey: "preview",
+        key: "service:worker:one",
+        sessionId: "preview-s-plan",
+        workspaceId: "preview-ws-api",
+        label: "worker-queue",
+        kind: "service",
+        state: "exited",
+        active: false,
+        failed: true,
+        startedAt: now - 18 * 60_000 - 35_000,
+        endedAt: now - 18 * 60_000,
+      },
     ],
     inbox: [
       {
@@ -113,7 +126,7 @@ export function createPreviewActivitySnapshot(zh: boolean): ActivityHubSnapshot 
     unreadCount: 2,
     runningCount: 1,
     waitingCount: 2,
-    errorCount: 0,
+    errorCount: 1,
     backgroundJobCount: 2,
     ptyWaitCount: 0,
     updateProgress: null,

@@ -24,7 +24,7 @@ import {
   type DesktopNotificationKind,
   type NotificationInboxItem,
 } from "./activityStore";
-import { taskStatusLabel } from "../backgroundTasks/backgroundTasksModel";
+import { taskDuration, taskStatusLabel } from "../backgroundTasks/backgroundTasksModel";
 import { createPreviewActivitySnapshot } from "./notificationPreview";
 import { usePreviewUpdate, cancelPreviewUpdateDownload, markPreviewUpdateInboxRead, clearPreviewUpdateInbox } from "../preview/updatePreview";
 import "./activityCenter.css";
@@ -137,6 +137,7 @@ function LiveActivityView({
   zh,
   onSelectSession,
   onSelectTask,
+  onDismissService,
   onOpenUpdate,
   onCancelUpdate,
 }: {
@@ -146,6 +147,7 @@ function LiveActivityView({
   zh: boolean;
   onSelectSession: (session: ActivitySessionEntry) => void;
   onSelectTask: (task: ActivityBackgroundTaskEntry) => void;
+  onDismissService: (task: ActivityBackgroundTaskEntry) => void;
   onOpenUpdate: () => void;
   onCancelUpdate: () => void;
 }) {
@@ -182,21 +184,31 @@ function LiveActivityView({
         <div>
           <div className="ac-section-label">{zh ? "后台任务与服务" : "Background jobs & services"}</div>
           {snapshot.backgroundTasks.map((task) => (
-            <button key={`${task.scopeKey}:${task.key}`} type="button" className="ac-row" onClick={() => onSelectTask(task)}>
-              <span className={`ac-row-icon ${task.failed ? "error" : "running"}`}>
-                <Icon name={task.kind === "service" ? "server" : "terminal"} extra="sm" />
-              </span>
-              <span className="ac-row-main">
-                <span className="ac-row-top">
-                  <span className="ac-row-title">{task.label}</span>
-                  <span className="ac-row-time">{formatElapsedShort(task.startedAt, now)}</span>
+            <div key={`${task.scopeKey}:${task.key}`} className="ac-task">
+              <button type="button" className="ac-row" onClick={() => onSelectTask(task)}>
+                <span className={`ac-row-icon ${task.failed ? "error" : "running"}`}>
+                  <Icon name={task.kind === "service" ? "server" : "terminal"} extra="sm" />
                 </span>
-                <span className="ac-row-meta">
-                  <span>{taskStatusLabel(task, zh)}</span>
-                  {task.previewUrl ? <span>· {task.previewUrl}</span> : null}
+                <span className="ac-row-main">
+                  <span className="ac-row-top">
+                    <span className="ac-row-title">{task.label}</span>
+                    <span className="ac-row-time">{taskDuration(task, now)}</span>
+                  </span>
+                  <span className="ac-row-meta">
+                    <span>{taskStatusLabel(task, zh)}</span>
+                    {task.previewUrl ? <span className="ac-task-url" data-tip={task.previewUrl}>· {task.previewUrl}</span> : null}
+                  </span>
                 </span>
-              </span>
-            </button>
+              </button>
+              {task.kind === "service" && task.failed && !task.active ? (
+                <button type="button" className="ac-icon-btn"
+                  aria-label={zh ? `忽略「${task.label}」的本次失败` : `Dismiss failure for ${task.label}`}
+                  data-tip={zh ? "忽略本次失败，保留服务历史" : "Dismiss this failure and keep service history"}
+                  onClick={() => onDismissService(task)}>
+                  <Icon name="x" extra="sm" />
+                </button>
+              ) : null}
+            </div>
           ))}
         </div>
       ) : null}
@@ -271,6 +283,7 @@ export function ActivityCenter() {
   const previewBase = useMemo(() => createPreviewActivitySnapshot(zh), [zh]);
   const [previewReadIds, setPreviewReadIds] = useState<ReadonlySet<string>>(() => new Set());
   const [previewCleared, setPreviewCleared] = useState(false);
+  const [previewDismissed, setPreviewDismissed] = useState<ReadonlySet<string>>(() => new Set());
   const [previewDnd, setPreviewDnd] = useState(false);
 
   const snapshot = useMemo(() => {
@@ -281,8 +294,11 @@ export function ActivityCenter() {
       title: updateReadyTitle(undefined, t), body: t("appUpdate.readyNotificationBody"), target: { focusKind: "app-update", itemKey: item.targetKey },
     }));
     const inbox = [...updates, ...fixtureInbox];
-    return { ...previewBase, updateProgress: projectUpdateActivity(previewUpdate.state, t), inbox, unreadCount: inbox.filter(item => !item.read).length };
-  }, [preview, realSnapshot, previewBase, previewReadIds, previewCleared, previewUpdate, t]);
+    const backgroundTasks = previewBase.backgroundTasks.filter(task => !previewDismissed.has(task.key));
+    const errorCount = previewBase.sessions.filter(session => session.phase === "error").length
+      + backgroundTasks.filter(task => task.failed).length;
+    return { ...previewBase, backgroundTasks, errorCount, updateProgress: projectUpdateActivity(previewUpdate.state, t), inbox, unreadCount: inbox.filter(item => !item.read).length };
+  }, [preview, realSnapshot, previewBase, previewReadIds, previewCleared, previewDismissed, previewUpdate, t]);
 
   const dnd = preview ? previewDnd : settings.notifyDoNotDisturb;
   const waitingTotal = snapshot.waitingCount + snapshot.ptyWaitCount;
@@ -290,13 +306,14 @@ export function ActivityCenter() {
   const updateActive = entry?.phase === "downloading" || entry?.phase === "verifying" || entry?.phase === "applying";
   const runningTotal = snapshot.runningCount + Number(updateActive);
   const errorTotal = snapshot.errorCount + Number(entry?.phase === "failed");
-  const liveTotal = waitingTotal + errorTotal + runningTotal + snapshot.backgroundTasks.length + Number(entry?.phase === "ready");
+  const liveTotal = waitingTotal + errorTotal + runningTotal + snapshot.backgroundJobCount + Number(entry?.phase === "ready");
 
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<ActivityTab>("live");
   const [now, setNow] = useState(Date.now);
   const [anchorPos, setAnchorPos] = useState<{ top: number; right: number }>({ top: 40, right: 12 });
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const liveTabRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -371,6 +388,12 @@ export function ActivityCenter() {
       focusKind: "background-task",
       itemKey: task.key,
     });
+  };
+
+  const onDismissService = (task: ActivityBackgroundTaskEntry) => {
+    if (preview) setPreviewDismissed(prev => new Set([...prev, task.key]));
+    else activityHub.dismissFailedService(task);
+    liveTabRef.current?.focus({ preventScroll: true });
   };
 
   const onInboxItemClick = (item: NotificationInboxItem) => {
@@ -478,7 +501,7 @@ export function ActivityCenter() {
           ) : null}
 
           <div className="ac-tabs" role="tablist">
-            <button type="button" role="tab" className="ac-tab" aria-selected={tab === "live"} onClick={() => setTab("live")}>
+            <button ref={liveTabRef} type="button" role="tab" className="ac-tab" aria-selected={tab === "live"} onClick={() => setTab("live")}>
               <span>{zh ? "后台活动" : "Live"}</span>
               {liveTotal > 0 ? <span className={`ac-tab-count${waitingTotal > 0 ? " is-alert" : ""}`}>{liveTotal}</span> : null}
             </button>
@@ -517,6 +540,7 @@ export function ActivityCenter() {
                 zh={zh}
                 onSelectSession={onSessionClick}
                 onSelectTask={onTaskClick}
+                onDismissService={onDismissService}
                 onOpenUpdate={() => { setOpen(false); activityHub.navigate({ focusKind: "app-update" }); }}
                 onCancelUpdate={preview ? cancelPreviewUpdateDownload : () => void cancelAppUpdate()}
               />
