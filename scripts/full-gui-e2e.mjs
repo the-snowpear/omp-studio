@@ -170,8 +170,9 @@ try{
  await invoke('resource.read',{uri:'omp://'});
  const prediction=await query('prediction.query',{sessionId:session.sessionId,version:1,before:'',prefix:'unsent-verification'});
  if(prediction.version!==1)throw Error('Prediction version mismatch');
- await query('stats.read',{filter:{range:'all'}});
- report.checks.push('resources, ephemeral prediction and isolated stats worker');
+ const dashboard=await query('stats.dashboard');
+ if(!dashboard.available||!dashboard.url)throw Error(dashboard.reason??'Statistics dashboard unavailable');
+ report.checks.push('resources, ephemeral prediction and live statistics dashboard');
  const editor=page.locator('.composer-region [contenteditable="true"]').first();await editor.fill('unsent draft ');
  const cdp=await page.context().newCDPSession(page);
  await cdp.send('Input.imeSetComposition',{text:'中文输入',selectionStart:4,selectionEnd:4});
@@ -184,17 +185,31 @@ try{
   await page.evaluate(({preview,route})=>{localStorage.setItem('omp.previewMode',preview?'1':'0');localStorage.setItem('omp.lastRoute',route);},{preview,route});
   const routeUrl=new URL(page.url());routeUrl.search=preview?'?preview=1':'';
   await page.goto(routeUrl.href);await page.waitForFunction(()=>!!window.ompStudio);await page.waitForTimeout(800);
-  if(route==='agent-hub')await page.getByRole('button',{name:'Agent Hub',exact:true}).click();
-  else {
+  if(preview){
+   await page.locator('html[data-preview]').waitFor({state:'attached'});
+   if(await page.locator('html').getAttribute('data-preview')!=='on')throw Error('Expected an isolated preview surface');
+  }
+  if(route==='agent-hub'){
+   // Home and tool-free Chat do not have the Agent workbench toolbar.
+   await page.locator('.app-rail-btn[data-route="home"]').waitFor();
+   await page.keyboard.press('ControlOrMeta+k');
+   await page.locator('.cmdk [role="combobox"]').fill('Agent Hub');
+   await page.locator('[data-cmdk-id="page-hub"]').click();
+   await page.locator('.page-body[data-route="agent-hub"]').waitFor();
+  }else{
    await page.getByRole('button',{name:/^统计$|^Statistics$/}).click();
    if(route!=='statistics'){
-    if(['capabilities','settings','model-config','history'].includes(route))await page.locator('nav.app-rail [data-route="'+route+'"]').click();
+    if(['capabilities','settings','model-config','history'].includes(route))await page.locator('.app-rail-btn[data-route="'+route+'"]').click();
     else await page.locator('nav.page-nav [data-nav="'+route+'"]:not([aria-hidden="true"])').click();
    }
   }
   if(route==='statistics'){
-   await page.getByRole('tab',{name:'Frustration',exact:true}).click();
-   if(preview){await page.getByRole('button',{name:/估算分析范围与费用|Estimate analysis and cost/}).click();await page.getByRole('alertdialog').waitFor();await page.getByRole('button',{name:/确认并分析|Confirm and analyze/}).click();}
+   if(preview)await page.locator('.stats-demo').waitFor();
+   else{
+    await page.locator('iframe.stats-frame-body').waitFor();
+    await page.locator('.stats-overlay').waitFor({state:'hidden'});
+    if(!(await query('stats.dashboard',{probeOnly:true})).available)throw Error('Statistics dashboard stopped responding');
+   }
   }
   if(route==='model-config'){
    await page.locator('#mcTabRoles').click();
@@ -217,35 +232,53 @@ try{
    await page.getByRole('region',{name:/会话存储压缩|Session storage compression/}).scrollIntoViewIfNeeded();
    if(preview){await page.getByRole('button',{name:/扫描候选文件|Scan candidates/}).click();await page.getByRole('button',{name:/压缩这些文件|Compress these files/}).waitFor();}
   }
-  if(route==='evaluation')await page.getByRole('tab',{name:/判断批次|Judgment batches/}).click();
+  if(route==='evaluation')await page.getByRole('tab',{name:/模型评判|Judgments/}).click();
   if(route==='capabilities'){
    await page.locator('#capTab-disassembler').click();
    await page.getByRole('heading',{name:/Disassembler|反汇编/}).waitFor();
-   if(preview){await page.getByRole('button',{name:/数据库视图与编辑|Database views and edits/}).click();await page.getByRole('combobox',{name:/IDA 数据库|IDA database/}).selectOption({index:1});await page.getByRole('button',{name:/^检查操作$|^Review operation$/}).click();await page.getByRole('alertdialog').waitFor();await page.getByRole('alertdialog').getByRole('button',{name:/^返回$|^Back$/}).click();}
+   if(preview){
+    await page.getByRole('button',{name:/^修改数据库$|^Edit database$/}).click();
+    await page.getByRole('combobox',{name:/IDA 操作|IDA action/}).click();
+    await page.getByRole('option',{name:/^保存数据库$|^Save database$/}).click();
+    await page.getByRole('button',{name:/^检查操作$|^Review operation$/}).click();
+    const review=page.getByRole('dialog',{name:/确认反汇编操作|Confirm disassembler operation/});
+    await review.getByRole('button',{name:/^返回$|^Back$/}).click();
+    await page.getByRole('dialog',{name:/^修改数据库$|^Edit database$/}).getByRole('button',{name:/^返回$|^Back$/}).click();
+   }
   }
   await capture((preview?'preview-':'real-')+route);report.checks.push((preview?'preview':'real')+' '+route);
  }
  const previewUrl=new URL(page.url());previewUrl.search='?preview=1';await page.goto(previewUrl.href);
- await page.getByText('选择 gemini3.6flash 随意发送消息后报错…',{exact:true}).first().click();
+ await page.locator('.app-rail-btn[data-route="workbench"]').click();
+ await page.getByText('Mermaid 全屏缩放计划与交互确认',{exact:true}).first().click();
  const deck=page.getByRole('region',{name:'待处理的审批与提问（演示）'});
- await deck.getByRole('button',{name:'Approve and execute',exact:true}).click();
- const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5V8AAAAASUVORK5CYII=','base64');
- await deck.locator('.ask-images input[type=file]').first().setInputFiles({name:'answer.png',mimeType:'image/png',buffer:png});
- await deck.getByRole('img',{name:'回答 / Answer 1',exact:true}).waitFor();
- await deck.getByRole('textbox',{name:'备注 / Note',exact:true}).fill('First question note');
+ await deck.getByRole('button',{name:/批准并执行|Approve and execute/}).click();
+ const note=deck.getByRole('textbox',{name:/^附注：做成设置项/});
+ const removeImage=deck.getByRole('button',{name:'移除图片 1',exact:true});
+ const addNote=async text=>{
+  await deck.getByRole('button',{name:/^添加附注：做成设置项/}).click();
+  await note.fill(text);
+  // Native forms accept pasted files on the selected option's note.
+  await note.evaluate(element=>{
+   const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5V8AAAAASUVORK5CYII='),c=>c.charCodeAt(0));
+   const clipboardData=new DataTransfer();
+   clipboardData.items.add(new File([bytes],'note.png',{type:'image/png'}));
+   element.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,clipboardData}));
+  });
+  await removeImage.waitFor();
+ };
+ await addNote('First question note');
  const deckBox=await deck.boundingBox();const nextBox=await deck.getByRole('button',{name:'下一个请求',exact:true}).boundingBox();
  if(!deckBox||!nextBox||nextBox.x<deckBox.x-1||nextBox.x+nextBox.width>deckBox.x+deckBox.width+1||nextBox.y<deckBox.y-1)throw Error('Ask navigation is outside the visible deck');
  await deck.getByRole('button',{name:'下一个请求',exact:true}).click();
  await deck.locator('.dk-cell-out').waitFor({state:'detached'});
- await deck.getByRole('textbox',{name:'备注 / Note',exact:true}).fill('Second question note');
- await deck.locator('.ask-images input[type=file]').nth(1).setInputFiles({name:'note.png',mimeType:'image/png',buffer:png});
- await deck.getByRole('img',{name:'备注 / Note 1',exact:true}).waitFor();
+ await addNote('Second question note');
  await deck.getByRole('button',{name:'上一个请求',exact:true}).click();
  await deck.locator('.dk-cell-out').waitFor({state:'detached'});
- await deck.getByRole('img',{name:'回答 / Answer 1',exact:true}).waitFor();
- if(await deck.getByRole('textbox',{name:'备注 / Note',exact:true}).inputValue()!=='First question note')throw Error('Ask ownership mismatch');
- await deck.getByRole('button',{name:'删除 / Remove 回答 / Answer 1',exact:true}).click();
- await capture('preview-ask-images');report.checks.push('real Electron Ask image picker, per-question notes and attachments, navigation and removal');
+ if(await note.inputValue()!=='First question note')throw Error('Ask ownership mismatch');
+ await removeImage.click();
+ await removeImage.waitFor({state:'hidden'});
+ await capture('preview-ask-images');report.checks.push('Electron form image paste, per-question notes, navigation and removal');
  }
  // Exercise the real fresh-session policy without sending any prompt.
  await page.evaluate(()=>localStorage.setItem('omp.previewMode','0'));
