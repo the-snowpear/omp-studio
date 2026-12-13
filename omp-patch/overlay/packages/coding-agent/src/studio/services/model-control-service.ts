@@ -99,7 +99,8 @@ export class StudioModelControlService {
 		if (model && (current?.provider !== model.provider || current.id !== model.id)) {
 			if (temporary) await this.session.setModelTemporary(model, level, { ephemeral: true });
 			else await this.#commit({ ...selection, ...(level && { thinking: level }) });
-		} else if (level !== undefined && level !== this.session.configuredThinkingLevel()) this.session.setThinkingLevel(level);
+		} else if (level !== undefined && level !== this.session.configuredThinkingLevel())
+			this.session.setThinkingLevel(level);
 		this.#pending = undefined;
 		this.#notifyChanged();
 	}

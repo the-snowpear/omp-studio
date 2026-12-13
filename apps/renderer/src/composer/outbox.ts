@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { ConversationSubmission, OutboxControl, OutboxEntry, PromptTextInput, StudioClient } from "@omp-studio/client-contract";
 import { submitPromptWithImages } from "@omp-studio/client";
-import { conversationAuthority, initializeConversationClient } from "../conversationWorkspace/client";
+import { conversationAuthority, initializeConversationClient, onAuthorityRestored } from "../conversationWorkspace/client";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import type { ComposerDraftBook } from "./draftStore";
 import type { ComposerSnapshot } from "./types";
@@ -39,7 +39,8 @@ class Outbox {
         promptDraftId: entry.draftId, workspaceId: entry.workspaceId });
     }
     if (entry.phase === "submitted" || entry.phase === "removed") {
-      item?.book?.deleteDraft(entry.id);
+      if (!item) return;
+      item.book?.deleteDraft(entry.id);
       this.#items.delete(entry.id);
     } else {
       this.#items.set(entry.id, { ...item, entry, local: false });
@@ -60,16 +61,30 @@ class Outbox {
         this.#publish();
       }
       this.#target = target;
-      let seen: Set<string> | undefined = new Set();
-      this.#unsubscribe = target.subscribe({ scope: "all" }, event => {
+      // Subscribe before reading the baseline. Events racing a slow read always win.
+      let seen: Set<string> | undefined;
+      const refresh = async () => {
+        const changes = seen = new Set<string>();
+        try {
+          const rows = await target.query("conversation.outbox.get", {});
+          if (this.#target !== target || changes !== seen) return;
+          const ids = new Set(rows.map(row => row.id));
+          for (const [id, item] of this.#items) {
+            if (!item.local && !ids.has(id) && !changes.has(id)) this.#items.delete(id);
+          }
+          for (const row of rows) if (!changes.has(row.id)) this.#receive(row);
+          this.#publish();
+        } catch { /* The recovery copy remains available without a connection. */ }
+        finally { if (seen === changes) seen = undefined; }
+      };
+      const off = target.subscribe({ scope: "all" }, event => {
         if (event.kind !== "conversation.outbox.changed") return;
         seen?.add(event.entry.id);
         this.#receive(event.entry);
       });
-      void target.query("conversation.outbox.get", {}).then(rows => {
-        if (this.#target !== target) return;
-        for (const row of rows) if (!seen?.has(row.id)) this.#receive(row);
-      }).catch(() => {}).finally(() => { seen = undefined; });
+      const offRestore = onAuthorityRestored(target, () => void refresh());
+      this.#unsubscribe = () => { off(); offRestore?.(); };
+      void refresh();
     }
     return target;
   }
@@ -85,6 +100,9 @@ class Outbox {
     this.#publish();
     const send = async () => {
       try {
+        const blocked = [...this.#items.values()].some(item => item.local && item.entry.phase === "failed"
+          && (item.entry.sessionId ?? item.entry.draftId) === scope);
+        if (blocked) throw new Error(zh ? "前一条消息尚未确认，请手动恢复。" : "The previous message is unconfirmed. Restore manually.");
         const target = await this.connect(client);
         if (!target) throw new Error(zh ? "请升级 Host 后发送。消息已保留。" : "Upgrade the Host to send. Your message is saved.");
         await book.flush();

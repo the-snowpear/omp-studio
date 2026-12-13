@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
 import { StrictMode } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ClientEvent, GitRepositoryReadModel, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import { useGitContext } from "./useGitContext";
 import { useGitRepository } from "./useGitRepository";
 import { acquireProjectReads, bindConnectionReads, bindProjectReads } from "../conversationWorkspace/projectReads";
 
@@ -36,6 +37,35 @@ function fixture() {
     },
   };
 }
+it("shows the branch independently, reuses same-worktree context and ignores old change counts", async () => {
+  const target = fixture();
+  bindConnectionReads(target.client, target.client);
+  const oldStats = deferred<GitRepositoryReadModel>();
+  const nextStats = deferred<GitRepositoryReadModel>();
+  const head = deferred<GitRepositoryReadModel>();
+  target.query.mockImplementationOnce(async () => repository(workspace, "feature"))
+    .mockImplementationOnce(() => oldStats.promise)
+    .mockImplementationOnce(() => head.promise)
+    .mockImplementationOnce(() => nextStats.promise);
+  const view = renderHook(() => useGitContext(target.client, workspace));
+  await waitFor(() => expect(view.result.current.head?.branch).toBe("feature"));
+  expect(view.result.current.stats).toBeUndefined();
+  act(() => target.changed());
+  expect(view.result.current.head).toBeUndefined();
+  await act(async () => {
+    head.resolve(repository(workspace, "next"));
+    nextStats.resolve({ ...repository(), insertions: 8, deletions: 2 });
+    oldStats.resolve({ ...repository(), insertions: 99, deletions: 0 });
+  });
+  expect(view.result.current.head?.branch).toBe("next");
+  expect(view.result.current.stats?.insertions).toBe(8);
+  view.unmount();
+  const revisit = renderHook(() => useGitContext(target.client, workspace));
+  expect(revisit.result.current.head?.branch).toBe("next");
+  expect(revisit.result.current.stats?.insertions).toBe(8);
+  revisit.unmount();
+});
+
 function Consumer({ client, workspaceId = workspace, name }: { client: StudioClient; workspaceId?: WorkspaceId; name: string }) {
   const result = useGitRepository(client, workspaceId);
   return <section>

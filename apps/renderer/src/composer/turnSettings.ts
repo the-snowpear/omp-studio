@@ -1,9 +1,10 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type { TurnPreferences } from "@omp-studio/client-contract";
 import type { DraftSessionPreset } from "../conversationWorkspace/model";
 import { useTargetMemory } from "../workspaces/ExecutionTargets";
 
 type Mode = TurnPreferences["mode"];
+export const NEXT_MODE_KEY = "composer.nextMode";
 
 function read(key: string): DraftSessionPreset {
   try { return JSON.parse(localStorage.getItem(key) ?? "{}"); } catch { return {}; }
@@ -23,7 +24,11 @@ export function useTurnSettings(target: string | null, sessionId: string | undef
     const stored = read(owner);
     return stored.model || stored.thinking ? stored : initial ?? {};
   });
-  const [intent, setIntent] = useTargetMemory<Mode>("composer.nextMode", () => undefined);
+  // A first keystroke can give the initial draft a durable id before the Host binds it.
+  useLayoutEffect(() => {
+    if (manual.model || manual.thinking) save(owner, manual);
+  }, [owner, manual]);
+  const [intent, setIntent] = useTargetMemory<Mode>(NEXT_MODE_KEY, () => undefined);
   const plan = useRef<DraftSessionPreset | undefined>(undefined);
   const receivePlan = useCallback((value: DraftSessionPreset | undefined) => { plan.current = value; }, []);
   function change(preset: DraftSessionPreset) {

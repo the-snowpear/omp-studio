@@ -439,7 +439,12 @@ export class StudioModeControlService {
 	}
 
 	/** Resolve the frozen selection at the user-turn boundary, never on menu interaction. */
-	async prepareTurn(mode: "plan" | "goal" | "vibe" | undefined, text: string, applyModel: (configured?: string) => Promise<void>, manual: boolean) {
+	async prepareTurn(
+		mode: "plan" | "goal" | "vibe" | undefined,
+		text: string,
+		applyModel: (configured?: string) => Promise<void>,
+		manual: boolean,
+	) {
 		const active = this.#committedKind();
 		if (mode && mode !== active) this.#assertNoOtherMode(mode);
 		const previous = this.session.model;

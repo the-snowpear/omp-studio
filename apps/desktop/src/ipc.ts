@@ -257,7 +257,15 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
     window.byId.clear();
     for (const detach of window.detachListeners.splice(0)) detach();
     if (windows.get(window.sender.id) === window) windows.delete(window.sender.id);
-    for (const [id, entry] of contexts) if (entry.owner === window.sender.id) { contexts.delete(id); void entry.transport.close(); }
+    for (const [id, entry] of contexts) {
+      if (entry.owner !== window.sender.id) continue;
+      contexts.delete(id);
+      // The Host also releases its views on disconnect. A disappearing window
+      // cannot await context.close, and shutdown can close the shared peer first.
+      void entry.transport.close().catch(error => {
+        if (error?.name !== "RemoteConnectionError") console.warn("[omp-studio] closing conversation context", error);
+      });
+    }
   }
 
   function forward(window: WindowSubscriptions, scope: ScopeSubscription, event: ClientEvent): void {

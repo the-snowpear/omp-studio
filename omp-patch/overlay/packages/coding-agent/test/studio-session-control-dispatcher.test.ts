@@ -166,7 +166,9 @@ function fixture() {
 		},
 	};
 	const models = {
-		applyForTurn: async (model: string) => { serviceCalls.push(`model:${model}`); },
+		applyForTurn: async (model: string) => {
+			serviceCalls.push(`model:${model}`);
+		},
 		state: () => undefined,
 		// The projector reads the Task subagent pill and subscribes to switches:
 		// a partial `models` fake would throw while building any snapshot.
@@ -422,7 +424,14 @@ test("rewind conflicts retain their code after acceptance; compaction rejects be
 describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 	test("turn.submit applies one frozen selection and rejects a rebound target", async () => {
 		const { session, serviceCalls, dispatcher, request, frames } = fixture();
-		const turn = { kind: "turn.submit", sessionId: session.sessionId, mode: "plan", model: "test/picked", manual: true, text: "inspect" } as const;
+		const turn = {
+			kind: "turn.submit",
+			sessionId: session.sessionId,
+			mode: "plan",
+			model: "test/picked",
+			manual: true,
+			text: "inspect",
+		} as const;
 		await dispatcher.dispatch(request("turn-1", turn));
 		expect((frames.at(-1)!.body as StudioReceipt).status).toBe("completed");
 		expect(serviceCalls.slice(0, 2)).toEqual(["model:test/picked", "mode:plan"]);

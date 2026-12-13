@@ -55,6 +55,34 @@ async function openColdComposer(h: ReturnType<typeof host>) {
   return document.querySelector<HTMLElement>('.cw-main-conversation [contenteditable="true"]')!;
 }
 
+it("keeps the manual model ahead of an explicit Plan role and restores automatic selection", async () => {
+  const h = host(undefined, true, undefined, { planModel: "test/planner" });
+  const editor = await openColdComposer(h);
+  await chooseModel();
+  fireEvent.click(screen.getByRole("button", { name: "Session Mode" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Plan\b/ }));
+  const picker = screen.getByRole("button", { name: "Select Model" });
+  expect(picker.textContent).toContain("Manual");
+  expect(picker.getAttribute("aria-description")).toBe("Chosen model");
+  expect(document.activeElement).toBe(editor);
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /Restore automatic selection/ }));
+  await waitFor(() => expect(picker.textContent).toContain("Plan role"));
+  expect(h.calls.some(call => ["session.model.set", "mode.plan.enter", "session.create"].includes(call.name))).toBe(false);
+  editor.textContent = "inspect"; fireEvent.input(editor); fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.find(call => call.name === "conversation.submit")?.input.preferences)
+    .toMatchObject({ mode: "plan", model: "test/planner", manual: false }));
+});
+
+it("keeps drafts editable on older Hosts and never uses a fallback send", async () => {
+  const h = host(undefined, true, undefined, { legacy: true });
+  const editor = await openColdComposer(h);
+  editor.textContent = "keep this draft"; fireEvent.input(editor); fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(document.querySelector(".composer-error")?.textContent).toContain("Upgrade the Host"));
+  expect(editor.textContent).toBe("keep this draft");
+  expect(h.calls.some(call => ["session.create", "conversation.submit", "core.prompt"].includes(call.name))).toBe(false);
+});
+
 it("keeps a blocked first mode and its text in the draft without starting a session", async () => {
   const response = contractFixtures.queryResponses["commands.getManifest"];
   if (!response.ok) throw new Error("missing manifest fixture");

@@ -1,3 +1,4 @@
+import { NEXT_MODE_KEY } from "../composer/turnSettings";
 import { supportsWorkbenchReads } from "../workbenchRead";
 import { CHAT_WORKSPACE_ID, type ChatSystemPromptConfig, type SessionKind } from "@omp-studio/client-contract";
 import { revealWorkspaceFile } from "../fileBrowser/fileBrowserLinks";
@@ -2299,7 +2300,9 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     const { document } = mdi;
     if (document.ref.draftId && document.ref.draftId !== "initial" && !composerDraftBook.hydrated) return false;
     if (mdi.store.demo && document.ref.previewThreadId !== "t0") return false;
-    if (!isUnboundDraftRef(document.ref)) return false;
+    if (!isUnboundDraftRef(document.ref) || executionTarget.memory.get(NEXT_MODE_KEY)) return false;
+    const draftId = document.ref.draftId === "initial" ? document.id : document.ref.draftId;
+    if (draftId && composerDraftBook.getNewChatsSnapshot().some(draft => draft.key === draftId && draft.promptDraftId)) return false;
     if (document.ref.targetId !== targetId || (document.ref.workspaceId ?? null) !== (workspaceId ?? null)) return false;
     if ((document.ref.sessionKind ?? "agent") !== kind || (document.ref.chatSystemPrompt && document.ref.chatSystemPrompt.mode !== "default")) return false;
     if (!!document.ref.noContextFiles !== noContextFiles) return false;
@@ -2311,7 +2314,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     composerFocusPending.current = true;
     queueMicrotask(() => { if (sessionCurrent()) focusPendingComposer(); });
     return true;
-  }, [scope, composerDraftBook, mdi?.active, mdi?.document, mdi?.view?.id, creatingSession, selectedProvisionalSessionId, draftSkills, draftPreset, go, workbenchHidden]);
+  }, [scope, composerDraftBook, executionTarget.memory, mdi?.active, mdi?.document, mdi?.view?.id, creatingSession, selectedProvisionalSessionId, draftSkills, draftPreset, go, workbenchHidden]);
 
   const newPureChat = useCallback((prompt?: ChatSystemPromptConfig) => {
     if (!mdi || !chatAvailable) return;

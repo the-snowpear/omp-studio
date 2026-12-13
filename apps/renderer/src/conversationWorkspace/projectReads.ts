@@ -393,7 +393,12 @@ export class ProjectReads {
   }
   observe(event: ClientEvent, targetSessionId?: SessionId): void {
     this.owner.observeAuthority(event);
-    if (event.kind === "git.repository.changed") this.invalidate("git.");
+    if (event.kind === "git.repository.changed" && event.repository.workspaceId === this.workspaceId) this.invalidate("git.");
+    if (event.kind === "conversation.outbox.changed" && event.entry.workspaceId === this.workspaceId &&
+        event.entry.phase === "submitted" && event.entry.sessionId) {
+      this.invalidatePage(event.entry.sessionId);
+      this.invalidate("history.list");
+    }
     if (event.kind === "snapshot") {
       const sessionId = String(event.snapshot.sessionId);
       const nextTitle = event.snapshot.sessionTitle?.trim() || undefined;

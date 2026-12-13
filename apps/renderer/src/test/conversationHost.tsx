@@ -15,8 +15,8 @@ export async function closeConversationTestClients() {
   for (const client of clients.splice(0)) await client.close();
 }
 
-export function host(createReady?: Promise<void>, atomicPreset = true, coldManifest?: OperatorCommandManifest) {
-  const fixture = { ...structuredClone(contractFixtures.bootstrap), conversationSubmit: true as const };
+export function host(createReady?: Promise<void>, atomicPreset = true, coldManifest?: OperatorCommandManifest, options?: { legacy?: boolean; planModel?: string }) {
+  const fixture = { ...structuredClone(contractFixtures.bootstrap), ...(!options?.legacy && { conversationSubmit: true as const }) };
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
   const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
   const secretPasteSessions: string[] = [];
@@ -32,7 +32,8 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
   if (!modelsResponse.ok) throw new Error("models fixture");
   const models: ModelConfigReadModel = {
     ...modelsResponse.result,
-    roles: [{ ...modelsResponse.result.roles[0]!, id: "default", primary: selector }],
+    roles: [{ ...modelsResponse.result.roles[0]!, id: "default", primary: selector },
+      ...(options?.planModel ? [{ ...modelsResponse.result.roles[0]!, id: "plan", primary: options.planModel }] : [])],
     availableModels: [{ provider: "test", id: "chosen", selector, name: "Chosen model", reasoning: true, kind: "chat" }],
   };
   const manifest = { ...fixture.capabilityManifest, capabilities: [

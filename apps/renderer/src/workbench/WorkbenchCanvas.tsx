@@ -99,7 +99,7 @@ import { composerSlashCatalog, composerSlashExecute, isChatSlashCommand, isSessi
 import { inputMode } from "../composer/inputMode";
 import { executeSlashCommand } from "../composer/executeSlash";
 import { LuxOrbit } from "../lux/LuxOrbit";
-import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerPromptEnabled, composerQueueEnabled, composerRunningForTarget, promptTargetChanged } from "../composer/dispatch";
+import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerRunningForTarget, promptTargetChanged } from "../composer/dispatch";
 import { beginQueueEdit, cancelQueueEdit, commitQueueEdit, parkQueueEdit, switchQueueEdit, type QueueEditState } from "../composer/queueEdit";
 import { createLocalSessionMentionSearch, createWorkspaceFileIndex, followWorkspaceFileIndex, loadAbsoluteFileMentions, loadMentions, previewAbsoluteFileMentions, previewMentions, previewSessionMentions, workspaceDirectoryLister } from "../composer/mentions";
 import { snapshotFromDoc, snapshotFromText, snapshotIsEmpty } from "../composer/serialize";
@@ -1628,24 +1628,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return true;
     });
   }, [commandManifest, preview, resolvedLanguage, draftCanStart, pureChat, runtime195]);
-  const promptChannelReady =
-    !targetOffline &&
-    !busy &&
-    !worktreeGated &&
-    !connection?.resyncRequired &&
-    !sending &&
-    sessionCreating !== true &&
-    promptTargetReady &&
-    (can("core.prompt") || (!!mdi && !boundSessionId && selectedSessionId !== undefined && selectedThreadId !== undefined));
-  const promptEnabled = composerPromptEnabled({
-    textReady,
-    sending,
-    running: composerRunning,
-    pendingInteraction: pendingInteraction !== null,
-    promptChannelReady,
-    sessionCreating,
-    newConversation: !preview && isNewConversation,
-  });
+  const promptChannelReady = hostWritable && !targetOffline && !worktreeGated && !needsAgentWorkspace && !busy;
+  const promptEnabled = textReady && (!pendingInteraction || composerRunning);
   const slashExecuteReady = composerSlashExecute(draft, slashCatalog, zh, draftCanStart) !== undefined;
   const testRerunDisabled = !promptChannelReady || running || pendingInteraction !== null;
   const testRerunTitle = running
@@ -1656,7 +1640,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         ? (zh ? "重跑" : "Rerun")
         : (zh ? "未就绪" : "Not ready");
   // Ordinary Enter can reach the Host while a turn is running. Explicit follow-ups use the live session.
-  const queueEnabled = composerQueueEnabled({ textReady, running: composerRunning, promptChannelReady });
   const followUpChannelReady =
     !targetOffline &&
     !busy &&
@@ -1980,18 +1963,22 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         return false;
       }
     }
-    if (!welcomeWorkspaceId || !hostWritable || targetOffline) return false;
+    if (!welcomeWorkspaceId || !hostWritable) return false;
+    if (targetOffline) {
+      setComposerError(zh ? "连接已断开。请重连后发送，草稿已保留。" : "Reconnect to send. Your draft is saved.");
+      return false;
+    }
     if (state.bootstrap && !state.bootstrap.conversationSubmit) {
       setComposerError(zh ? "请升级 Host 后发送。草稿已保留。" : "Upgrade the Host to send. Draft preserved.");
       return false;
     }
     const id = "prompt-" + createDraftId();
-    const sessionId = selectedSessionId as SessionId | undefined ?? composerOwner;
+    const sessionId = (selectedSessionId ?? composerOwner) as SessionId | undefined;
     const preferences = turn.freeze(intent);
     const title = provisionalThreadTitle(body.text);
     const input = {
       id, workspaceId: welcomeWorkspaceId as WorkspaceId, prompt, preferences,
-      ...(sessionId ? { sessionId: sessionId as SessionId, ...(selectedThreadId && { threadId: selectedThreadId as ThreadId }) }
+      ...(sessionId ? { sessionId, ...(selectedThreadId && { threadId: selectedThreadId as ThreadId }) }
         : { draftId: outboxDraftId, create: draftSessionInput(draftPreset, mdi?.document.ref) }),
     };
     armComposerLaunch(composerBoxRef.current);
@@ -3508,7 +3495,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   ) : (
                     <button
                       className="send-btn"
-                      disabled={!!imageWarning || !hostWritable || worktreeGated || needsAgentWorkspace || (execution ? !execution.body || executing || !!queueEdit || composerRunning || !!pendingInteraction : queueEdit === undefined && !((btwMode || skipAsk) && textReady || (textReady && !preview && !pendingInteraction) || promptEnabled || queueEnabled || slashExecuteReady || (preview && running) || (composerRunning && textReady)))}
+                      disabled={!!imageWarning || !hostWritable || worktreeGated || needsAgentWorkspace || (execution ? !execution.body || executing || !!queueEdit || composerRunning || !!pendingInteraction : queueEdit === undefined && !((btwMode || skipAsk) && textReady || promptEnabled || slashExecuteReady || (preview && running)))}
                       onClick={() => {
                         setComposerExpanded(true);
                         if (queueEdit !== undefined) {

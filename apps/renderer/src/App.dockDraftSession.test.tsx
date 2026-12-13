@@ -133,9 +133,10 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
           const { id, sessionId, prompt } = request.input as import("@omp-studio/client-contract").ConversationSubmission;
           const createdAt = new Date().toISOString();
           const entry = { id, sessionId, workspaceId, phase: "submitted" };
-          const emit = (listeners: Set<(event: ClientEvent) => void>, event: object) => {
-            const value = { ...event, authorityEpoch: base.authority.authorityEpoch, cursor: String(++cursor), occurredAt: createdAt } as ClientEvent;
-            for (const listener of listeners) listener(value);
+          const emit = (recipients: Set<(event: ClientEvent) => void>, event: object) => {
+            // Each Host projection sequences its events independently.
+            const value = { ...event, authorityEpoch: base.authority.authorityEpoch, cursor: String(recipients === listeners ? ++cursor : cursor + 1), occurredAt: createdAt } as ClientEvent;
+            for (const listener of recipients) listener(value);
           };
           for (const [view, readers] of contexts) if (view.sessionId === sessionId) {
             emit(readers, { kind: "conversation.changed", sessionId, eventSeq: 1, streamSeq: 1, update: {

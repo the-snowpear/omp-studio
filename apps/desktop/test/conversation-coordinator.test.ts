@@ -11,7 +11,7 @@ function message(id: string): ConversationSubmission {
   return { workspaceId, draftId: "draft", id, prompt: { text: id }, preferences: { mode: "plan", model: "test/picked", manual: true } };
 }
 
-function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean } = {}) {
+function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean; reply?: Promise<void> } = {}) {
   const calls: Array<{ name: string; input: unknown }> = [];
   const base = contractFixtures.bootstrap;
   const snapshot = { ...base.snapshot!, sessionId, isStreaming: false, isCompacting: false };
@@ -33,6 +33,16 @@ function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean
         if (commandName === "session.create") {
           await options.ready;
           emit({ kind: "snapshot", snapshot });
+        }
+        if (commandName === "turn.submit" && options.reply) {
+          const createdAt = new Date().toISOString();
+          emit({ kind: "command.accepted", accepted: { requestId, commandName, status: "accepted", acceptedAt: createdAt } });
+          emit({ kind: "conversation.changed", sessionId, eventSeq: 1, streamSeq: 1, update: {
+            kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "sent",
+            item: { kind: "message", role: "user", itemId: "sent", parentId: null, createdAt,
+              content: [{ type: "text", text: (input as { text: string }).text }] },
+          } });
+          await options.reply;
         }
         const result = commandName === "worktrees.session.startPolicy" ? { result: { eligible: true, policy: "ask" } } : snapshot;
         const fail = options.fail && commandName === "turn.submit";
@@ -67,6 +77,20 @@ test("first send and a second Enter share one session and cannot replay the firs
   await reached("two", "submitted");
   assert.deepEqual(calls.map(call => call.name), ["session.create", "turn.submit", "turn.submit"]);
   assert.deepEqual(calls[1]!.input, { sessionId, text: "one", ...message("one").preferences });
+});
+
+test("a committed user message is never replayed when the assistant later fails", async t => {
+  let release!: () => void;
+  const reply = new Promise<void>(resolve => { release = resolve; });
+  const { coordinator, reached, calls, owner } = fixture({ reply, fail: true });
+  t.after(() => coordinator.close());
+  coordinator.submit(owner, message("one"));
+  coordinator.submit(owner, message("two"));
+  await reached("one", "submitted");
+  release();
+  await reached("two", "paused");
+  assert.equal(coordinator.submit(owner, message("one")).phase, "submitted");
+  assert.equal(calls.filter(call => call.name === "turn.submit").length, 1);
 });
 
 test("an unsuccessful first turn blocks the queue until explicit resume", async t => {

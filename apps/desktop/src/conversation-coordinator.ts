@@ -69,10 +69,10 @@ export class ConversationCoordinator {
   stage(owner: object, chunk: QueryInput<"conversation.image.stage">) {
     const { uploadId, data, offset, final } = chunk;
     const previous = this.#uploads.get(uploadId);
-    if (previous && previous.owner !== owner) throw new Error("Image belongs to another client");
+    if (previous && previous.owner !== owner) throw new Error(desktopText("图片来自其他客户端", "Image belongs to another client"));
     if (chunk.abort) { this.#dropUpload(uploadId); return { staged: false }; }
     if (previous?.final || offset !== (previous?.data.length ?? 0) || typeof data !== "string" ||
-      offset + data.length > 90_000_000 || (!previous && this.#uploads.size >= 256)) throw new Error("Invalid image chunk");
+      offset + data.length > 90_000_000 || (!previous && this.#uploads.size >= 256)) throw new Error(desktopText("图片分块无效，请重新上传", "Invalid image chunk. Upload the image again."));
     this.#dropUpload(uploadId);
     const timer = setTimeout(() => this.#dropUpload(uploadId), 120_000);
     timer.unref();
@@ -82,7 +82,7 @@ export class ConversationCoordinator {
 
   submit(owner: object, input: ConversationSubmission) {
     const { id, draftId, workspaceId, sessionId, prompt } = input;
-    if (!id || !workspaceId || !(sessionId || draftId) || !prompt?.text) throw new Error("Missing conversation target or message");
+    if (!id || !workspaceId || !(sessionId || draftId) || !prompt?.text) throw new Error(desktopText("缺少对话目标或消息", "Missing conversation target or message"));
     const existing = this.#entries.get(id);
     if (existing) return existing;
     const key = this.#key(workspaceId, sessionId, draftId);
@@ -131,7 +131,7 @@ export class ConversationCoordinator {
 
   control(owner: object, { id, action }: OutboxControl) {
     const entry = this.#entries.get(id);
-    if (!entry) throw new Error("Outbox item no longer exists");
+    if (!entry) throw new Error(desktopText("待发消息已不存在", "Outbox item no longer exists"));
     const lane = [...this.#lanes.values()].find(row => row.jobs.some(job => job.entry.id === id));
     const job = lane?.jobs.find(item => item.entry.id === id);
     if (!lane || !job) return entry;

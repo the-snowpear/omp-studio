@@ -34,6 +34,18 @@ export function projectsSession(client: StudioClient, ref: ConversationRef) {
 }
 
 const submitTargets = new WeakMap<StudioClient, () => StudioClient | Promise<StudioClient>>();
+export function onAuthorityRestored(client: StudioClient, refresh: () => void) {
+  const target = client as StatefulClient;
+  let previous = target.getState?.().connection;
+  return target.onState?.(({ connection }) => {
+    if (connection === previous) return;
+    const restored = previous && !connection.resyncRequired && connection.phase === "bootstrapped"
+      && (previous.resyncRequired || connection.authorityEpoch !== previous.authorityEpoch);
+    previous = connection;
+    if (restored) refresh();
+  });
+}
+
 export async function conversationAuthority(client: StudioClient) {
   return await (submitTargets.get(client)?.() ?? client);
 }

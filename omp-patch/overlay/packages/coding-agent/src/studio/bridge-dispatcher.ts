@@ -508,13 +508,22 @@ export class StudioBridgeDispatcher {
 			if (sessionId !== this.runtime.sessionId || session.isStreaming || session.isRunActive || session.isCompacting)
 				throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "The target session is no longer idle");
 			const checkInput = captureStudioSessionInput(session);
-			await services.modes.prepareTurn(mode, text, async configured => {
-				await services.models.applyForTurn(model ?? configured, thinking, !manual && Boolean(model || configured));
-			}, manual === true);
+			await services.modes.prepareTurn(
+				mode,
+				text,
+				async configured => {
+					await services.models.applyForTurn(
+						model ?? configured,
+						thinking,
+						!manual && Boolean(model || configured),
+					);
+				},
+				manual === true,
+			);
 			checkInput();
 			const payload = { text, ...(images && { images }) };
 			operation = richText?.some(part => typeof part !== "string")
-				? { ...payload, kind: "richText.submit", sessionId, mode: "prompt", richText } as WorkbenchOperation
+				? ({ ...payload, kind: "richText.submit", sessionId, mode: "prompt", richText } as WorkbenchOperation)
 				: { ...payload, kind: "core.prompt" };
 		}
 		// Keep replay signatures on the compact request. Only the executing session sees the bytes.
