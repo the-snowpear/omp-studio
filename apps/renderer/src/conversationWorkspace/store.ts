@@ -10,7 +10,7 @@ import { clampFloat } from "../dock/model";
 import { DocumentHosts } from "./hosts";
 import { WorkbenchShellBridge } from "./shellBridge";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
-import { isZh } from "../i18n";
+import { activeLanguage, isZh, translate } from "../i18n";
 import { createDraftId, hasPersistableDraft, sessionComposerDraftBook } from "../composer/draftStore";
 import { snapTree, WINDOW_MINIMUM, type SnapRatios, type SnapNode, type SnapTemplate, type WindowSnapLayout } from "../dock/snap";
 import type { PathRequest } from "../workbench/types";
@@ -79,6 +79,9 @@ export class ConversationWorkspaceStore {
       coordinator = new SessionArchiveCoordinator(this.history(target), this.provisional(target), () => {
         const active = this.state.activeDocumentId;
         return (active && this.hosts.existing(active)?.surface) || document;
+      }, (workspaceId, ids) => {
+        // A provisional document may have acquired its final identity while the move ran.
+        this.removeSessionViews(target, workspaceId, ids, translate(activeLanguage(), "menu.newThread"));
       });
       this.archives.set(target, coordinator);
     }
@@ -364,12 +367,14 @@ export class ConversationWorkspaceStore {
   }
   requestPath(ref: ConversationRef, request: PathRequest, title?: string) {
     const view = this.openFromDirectory(ref, title);
+    if (!view) return null;
     const document = this.documentFor(view)!;
     this.actions.set(document.id, { id: createDraftId(), kind: "path", request });
     this.publish(false);
     return view;
   }
   requestAction(ref: ConversationRef, entry: SessionHistoryEntry, kind: ConversationActionKind) {
+    if (this.isArchiving(ref)) return;
     const viewId = this.open(ref), document = this.documentFor(viewId)!;
     this.actions.set(document.id, { id: createDraftId(), kind, entry, workspaceId: ref.workspaceId! });
     this.publish(false);
@@ -449,7 +454,11 @@ export class ConversationWorkspaceStore {
     const offset = count % 5 * 24;
     return clampFloat({ x: canvas.x - workbench.x + (canvas.width - width) / 2 + offset, y: canvas.y - workbench.y + Math.min(64, (canvas.height - height) / 2) + offset, width, height }, { width: workbench.width, height: workbench.height }, 280);
   }
-  openFromDirectory(ref: ConversationRef, title?: string): string {
+  isArchiving(ref: ConversationRef) {
+    return this.archives.get(ref.targetId)?.isPending(ref) ?? false;
+  }
+  openFromDirectory(ref: ConversationRef, title?: string): string | null {
+    if (this.isArchiving(ref)) return null;
     const finish = sessionSwitchPerformance.span("switch.dispatch");
     try {
       const existing = this.viewFor(ref);

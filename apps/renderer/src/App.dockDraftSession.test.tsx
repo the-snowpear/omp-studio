@@ -330,7 +330,7 @@ describe("AppShell draft adoption and formal session switching", () => {
     clients.push(client);
     render(<App client={client} />);
     await waitFor(() => expect(document.querySelector("#composerInput")).not.toBeNull());
-    await waitFor(() => expect(screen.getByText("Existing thread")).toBeTruthy());
+    await sidebarRow("Existing thread");
 
     // Type an unsent draft in the initial draft document.
     const editor = document.querySelector<HTMLElement>("#composerInput")!;
@@ -343,7 +343,7 @@ describe("AppShell draft adoption and formal session switching", () => {
     await waitFor(() => expect(findSidebarProvisionalRow()).toBeTruthy());
 
     // Switch away to the existing formal thread.
-    fireEvent.click(screen.getByText("Existing thread"));
+    fireEvent.click((await sidebarRow("Existing thread")).querySelector(".thread")!);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
 
     // Click the provisional draft row button in the sidebar to return to the original MDI document.

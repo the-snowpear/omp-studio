@@ -163,7 +163,7 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
         return;
       }
       hideCapsuleGhost(surface);
-      const id = moving?.id ?? ("ref" in source ? store.open(source.ref, "float", rect) : undefined);
+      const id = moving?.id ?? ("ref" in source && !store.isArchiving(source.ref) ? store.open(source.ref, "float", rect) : undefined);
       if (!id) return;
       store.manager.transaction(() => {
         if (dockTarget) store.dockPanel(id, dockTarget);

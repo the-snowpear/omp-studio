@@ -16,7 +16,7 @@ export interface ToastAction {
   readonly onClick: () => void;
 }
 
-type ToastText = string | ((t: I18nContextValue["t"]) => string);
+type ToastText = string | ((t: I18nContextValue["t"], language: I18nContextValue["resolvedLanguage"]) => string);
 type GlobalToastAction = { readonly label: ToastText; readonly onClick: () => void };
 
 interface QueuedToast {
@@ -170,8 +170,8 @@ export function pushGlobalToast(
 }
 
 function ToastItemView({ item, onActionDone }: { item: QueuedToast; onActionDone?: () => void }) {
-  const { t } = useI18n();
-  const text = (value: ToastText) => typeof value === "string" ? value : value(t);
+  const { t, resolvedLanguage } = useI18n();
+  const text = (value: ToastText) => typeof value === "string" ? value : value(t, resolvedLanguage);
   return (
     <div
       key={item.id}

@@ -5,7 +5,7 @@ import { contractFixtures } from "@omp-studio/testkit";
 type CommandRequest = Parameters<ClientTransport["command"]>[0];
 
 /** An isolated archive scenario shared by App tests and the browser harness. */
-export function createArchiveConfirmationFixture(options: { contexts?: boolean; running?: boolean } = {}) {
+export function createArchiveConfirmationFixture(options: { contexts?: boolean; running?: boolean; failArchiveRefresh?: boolean } = {}) {
   const base = structuredClone(contractFixtures.bootstrap);
   const history = contractFixtures.queryResponses["history.list"];
   if (!history.ok) throw new Error("Missing history fixture");
@@ -51,6 +51,7 @@ export function createArchiveConfirmationFixture(options: { contexts?: boolean; 
         if (!response) throw new Error(`No archive fixture for ${request.queryName}`);
         if (request.queryName === "projects.list") response.result = projects;
         if (request.queryName === "history.list") {
+          if (options.failArchiveRefresh && archived.size) throw new Error("History refresh failed");
           const visible = entries.filter(entry => !archived.has(entry.threadId));
           response.result = { entries: visible, total: visible.length };
         }

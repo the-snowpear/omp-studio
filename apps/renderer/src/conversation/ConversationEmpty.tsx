@@ -37,7 +37,7 @@ type ConversationEmptyProps = {
   projectName?: string;
   runningSessionId?: string;
   waitingSessionId?: string;
-  hiddenPreviewThreadIds?: ReadonlySet<string>;
+  hiddenRecentIds?: ReadonlySet<string>;
   onSelectThread?: (entry: SessionHistoryEntry) => void;
   onSelectPreviewThread?: (threadId: string) => void;
   onOpenHistory: () => void;
@@ -248,7 +248,7 @@ function beat(n: number) {
 function ChatWelcome({
   client,
   runningSessionId,
-  hiddenPreviewThreadIds,
+  hiddenRecentIds,
   onSelectThread,
   onSelectPreviewThread,
   onOpenHistory,
@@ -272,9 +272,9 @@ function ChatWelcome({
 
   const recents = preview
     ? getPreviewChatProject(resolvedLanguage === "zh").threads
-      .filter(thread => thread.status !== "archived" && !hiddenPreviewThreadIds?.has(thread.id))
+      .filter(thread => thread.status !== "archived" && !hiddenRecentIds?.has(thread.id))
       .slice(0, 3).map(thread => ({ id: thread.id, title: thread.title, time: thread.time, running: thread.status === "running", open: () => onSelectPreviewThread?.(thread.id) }))
-    : collectHistoryRecents({ entries: history, projectName: "", lang: resolvedLanguage, ...(runningSessionId ? { runningSessionId } : {}) })
+    : collectHistoryRecents({ entries: history, hiddenIds: hiddenRecentIds, projectName: "", lang: resolvedLanguage, ...(runningSessionId ? { runningSessionId } : {}) })
       .map(row => ({ id: row.id, title: row.title, time: row.time, running: row.status === "running", open: () => { if (row.entry) onSelectThread?.(row.entry); } }));
 
   const focusRecent = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -346,7 +346,7 @@ function AgentWelcome({
   projectName,
   runningSessionId,
   waitingSessionId,
-  hiddenPreviewThreadIds,
+  hiddenRecentIds,
   onSelectThread,
   onSelectPreviewThread,
   onOpenHistory,
@@ -424,16 +424,17 @@ function AgentWelcome({
     />
   )), [heatmap, resolvedLanguage]);
   const recents = useMemo((): EmptyRecentRow[] => {
-    if (preview) return collectPreviewRecents(hiddenPreviewThreadIds ?? new Set(), resolvedLanguage);
+    if (preview) return collectPreviewRecents(hiddenRecentIds ?? new Set(), resolvedLanguage);
     const entries = (history ?? fetchedHistory)?.entries ?? [];
     return collectHistoryRecents({
       entries,
+      hiddenIds: hiddenRecentIds,
       projectName: effectiveProjectName,
       ...(runningSessionId === undefined ? {} : { runningSessionId }),
       ...(waitingSessionId === undefined ? {} : { waitingSessionId }),
       lang: resolvedLanguage,
     });
-  }, [effectiveProjectName, fetchedHistory, hiddenPreviewThreadIds, history, resolvedLanguage, preview, runningSessionId, waitingSessionId]);
+  }, [effectiveProjectName, fetchedHistory, hiddenRecentIds, history, resolvedLanguage, preview, runningSessionId, waitingSessionId]);
 
   const greet = `${greetingPart(new Date(), resolvedLanguage)}，${profile.displayName}`;
   const usageReason = !preview && liveUsage?.unavailableReason ? liveUsage.unavailableReason : undefined;

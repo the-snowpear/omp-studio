@@ -494,6 +494,12 @@ export function createDesktopSemanticCommands(options: {
       const chatId = current === undefined && prepared === undefined ? await chatWorkspace?.resolveThreadId(threadId) : undefined;
       const target = prepared?.result.targetSessionId ?? current?.sessionId ?? chatId;
       if (target === undefined) throw new StudioHostError("INVALID_ARGUMENT", "Session is not available in this workspace");
+      // The archive may belong to another window and have already stopped the writer.
+      if (sessionFileOperations.has(threadIdFor(target))) {
+        throw new StudioHostError("COMMAND_BLOCKED", desktopText(
+          "正在处理该会话的文件，请稍后再恢复。", "Session files are busy. Try resuming again shortly.",
+        ));
+      }
       const isChat = chatId !== undefined || current?.sessionKind === "chat";
       if (isChat && chatWorkspace === undefined) {
         throw new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText("此 Host 暂不支持纯对话。", "Chat is unavailable on this Host."));
@@ -967,11 +973,13 @@ async function findCatalogSession(
 ): Promise<CatalogSessionIdentity | undefined> {
   const active = options.sessionRef?.current?.controller.publication()?.snapshot;
   if (active !== undefined && threadIdFor(active.sessionId) === threadId) {
-    return { ...active, origin: "studio" };
+    // A Studio worker can also resume a CLI session. Residency says nothing
+    // about its origin if the worker disappears before evacuation.
+    return active;
   }
   const resident = options.resolveResidentSession?.(threadId);
   if (resident !== undefined) {
-    return { ...resident, origin: "studio" };
+    return resident;
   }
   const entries = await options.catalog.list();
   const match = entries.find((entry) => threadIdFor(entry.sessionId) === threadId);

@@ -385,6 +385,26 @@ test("canvas deletion retries retaining paid media before removing the session c
   }
 });
 
+test("another context cannot resume a session during its archive move", async () => {
+  const sessionFileOperations = new Map<ThreadId, Promise<unknown>>();
+  const threadId = threadIdFor("session-a");
+  let release!: () => void;
+  const moving = new Promise<void>(resolve => { release = resolve; });
+  const first = createDesktopSemanticCommands({ ...baseOptions, sessionFileOperations,
+    archive: () => ({ archive: () => moving }) as unknown as StudioSessionArchiveService,
+  });
+  const second = createDesktopSemanticCommands({ ...baseOptions, sessionFileOperations,
+    switchSession: async () => { throw new Error("Unexpected resume during archive"); },
+  });
+  const archive = first.archive!({ threadId });
+  try {
+    await assert.rejects(async () => second.resume!({ threadId }), { code: "COMMAND_BLOCKED" });
+  } finally {
+    release();
+    await archive;
+  }
+});
+
 test("session.archive keeps the crash-tail grace armed for a dormant session", async () => {
   const calls: ArchiveCall[] = [];
   const commands = createDesktopSemanticCommands({ ...baseOptions, archive: archiveStub(calls) });
@@ -408,6 +428,18 @@ test("session.archive keeps the grace armed when evacuation finds no resident wr
   const commands = createDesktopSemanticCommands({
     ...baseOptions,
     archive: archiveStub(calls),
+    evacuateResident: async () => ({ found: false }),
+  });
+  await commands.archive!({ threadId: threadIdFor("session-a") as ThreadId });
+  assert.deepEqual(calls, [{ sessionId: "session-a", skipWriteGrace: false }]);
+});
+
+test("session.archive keeps the grace for a resumed CLI session that disappears before evacuation", async () => {
+  const calls: ArchiveCall[] = [];
+  const commands = createDesktopSemanticCommands({
+    ...baseOptions,
+    archive: archiveStub(calls),
+    resolveResidentSession: () => ({ sessionId: "session-a", origin: "cli" }),
     evacuateResident: async () => ({ found: false }),
   });
   await commands.archive!({ threadId: threadIdFor("session-a") as ThreadId });
