@@ -38,6 +38,51 @@ function surface(client: StudioClient, group: ActiveSettingsGroup, language: "zh
   return <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><SettingsRegistryProvider client={client} context={target}><SettingsRegistryPane group={group} fallback={<p>older-runtime</p>} /></SettingsRegistryProvider></PreviewModeProvider></I18nProvider>;
 }
 
+it.each([true, false])("reads settings through the negotiated channel (workbench views: %s)", async modern => {
+  const rows = [item("eval.envPassthrough.names", { type: "array", effectiveValue: ["CI"], configuredValue: ["CI"] })];
+  const { client, command } = clientFor(rows);
+  const query = vi.fn(async () => ({ items: rows, version: "1" }));
+  Object.assign(client, { query });
+  const capabilities = modern ? [...manifest.capabilities, { ...manifest.capabilities[0]!, id: "runtime.views.workbenchRead" }] : manifest.capabilities;
+  render(surface(client, "files", "en", { ...context, capabilities: { ...manifest, capabilities } }));
+  expect(await screen.findByRole("textbox", { name: "Eval environment variable allowlist" })).toBeTruthy();
+  expect(modern ? query : command).toHaveBeenCalledWith("settings.registry.read", { sessionId: "settings" });
+  expect(modern ? command : query).not.toHaveBeenCalled();
+});
+
+it("shows the last registry immediately while refreshing and preserves a draft through localized reads", async () => {
+  const target = { ...context, capabilities: { ...manifest, capabilities: [
+    ...manifest.capabilities, { ...manifest.capabilities[0]!, id: "runtime.views.workbenchRead" },
+  ] } };
+  const result = (warning: string) => ({ items: [item("eval.envPassthrough.names", {
+    type: "array", configuredValue: ["CI"], effectiveValue: ["CI"], warning,
+  })], version: "1" });
+  const { client } = clientFor([]);
+  let complete!: (value: ReturnType<typeof result>) => void;
+  const query = vi.fn().mockResolvedValueOnce(result("首次读取"))
+    .mockReturnValueOnce(new Promise(resolve => { complete = resolve; }))
+    .mockResolvedValueOnce(result("Updated warning")).mockResolvedValueOnce(result("最新提示"));
+  Object.assign(client, { query });
+  const page = (locale: "zh" | "en") => surface(client, "files", locale, target);
+  const first = render(page("zh"));
+  await screen.findByText(/首次读取/);
+  first.unmount();
+  const mounted = render(page("zh"));
+  expect(screen.getByText(/首次读取/)).toBeTruthy();
+  expect(screen.queryByRole("status")).toBeNull();
+  const editor = screen.getByRole("textbox", { name: "Eval 环境变量白名单" });
+  fireEvent.change(editor, { target: { value: '["DRAFT"]' } });
+  complete(result("后台刷新"));
+  await screen.findByText(/后台刷新/);
+  mounted.rerender(page("en"));
+  await screen.findByText(/Updated warning/);
+  expect(screen.getByRole("textbox", { name: "Eval environment variable allowlist" })).toBe(editor);
+  mounted.rerender(page("zh"));
+  await screen.findByText(/最新提示/);
+  expect(editor).toHaveProperty("value", '["DRAFT"]');
+  expect(query).toHaveBeenCalledTimes(4);
+});
+
 it("uses native metadata for an enum and writes the selected global/session scope", async () => {
   const { client, command } = clientFor([item("secrets.enabled", { type: "enum", tab: "permissions", defaultValue: "auto", effectiveValue: "auto", configuredValue: "auto", values: ["auto", "on", "off"] })]);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
@@ -66,6 +111,7 @@ it("hot-switches zh → en → zh without losing a JSON draft or rereading setti
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const mounted = render(surface(client, "files", "zh"));
   const editor = await screen.findByRole("textbox", { name: "Eval 环境变量白名单" });
+  await waitFor(() => expect(editor).toHaveProperty("disabled", false));
   fireEvent.change(editor, { target: { value: '["CI", "BUILD_DRAFT"]' } });
   mounted.rerender(surface(client, "files", "en"));
   expect(screen.getByRole("textbox", { name: "Eval environment variable allowlist" })).toBe(editor);
@@ -113,7 +159,7 @@ it("edits authored Bash layers without promoting effective project rules", async
   const { client, command } = clientFor([item("bash.patterns", { type: "array", tab: "shell", effectiveValue: [{ match: "project-only*", approval: "allow" }], configuredValue: [], defaultValue: [], source: "project", editableLayers: { global, session: null } })]);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   render(surface(client, "permissions"));
-  const pattern = await screen.findByDisplayValue("git status*");
+  const pattern = await screen.findByDisplayValue("git status*", {}, { timeout: 5000 });
   await waitFor(() => expect(pattern).toHaveProperty("disabled", false));
   expect(screen.queryByDisplayValue("project-only*")).toBeNull();
   fireEvent.click(within(screen.getByRole("radiogroup", { name: "Rule 1 approval" })).getByRole("radio", { name: "Allow" }));

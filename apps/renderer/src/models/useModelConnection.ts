@@ -11,7 +11,7 @@ export function modelConnection(state: ClientState | undefined) {
   const sessionId = state?.entities.snapshot?.sessionId;
   return {
     sessionId,
-    workspaceId: sessionId === undefined ? undefined : state?.entities.residents?.residents.find(row => row.sessionId === sessionId)?.workspaceId ?? state?.connection.selected?.workspaceId,
+    workspaceId: (sessionId && state?.entities.residents?.residents.find(row => row.sessionId === sessionId)?.workspaceId) || state?.connection.selected?.workspaceId,
     runtimeStatus: state?.connection.runtime?.status,
   };
 }

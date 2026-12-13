@@ -7,7 +7,7 @@ import { resolveModelPrice } from "@omp-studio/client-contract";
 import { ProviderIcon } from "../providerIcon/ProviderIcon";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
-import { getModelAuthTypes } from "../../preview/modelConfigFixtures";
+import { getModelAuthTypes } from "./modelOptions";
 import { fmtK } from "../modelPresentation";
 import { type TestResultView } from "./types";
 import { thinkingMenuAnchor } from "./RoleControls";

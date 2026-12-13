@@ -305,7 +305,7 @@ export function validateModelAvailableOperation(
 		modelInputError("Invalid model snapshot cursor");
 	if (
 		operation.limit !== undefined &&
-		(!Number.isSafeInteger(operation.limit) || operation.limit < 1 || operation.limit > 200)
+		(!Number.isSafeInteger(operation.limit) || operation.limit < (operation.cursor ? 0 : 1) || operation.limit > 200)
 	)
 		modelInputError("Model page size must be between 1 and 200");
 	if (
@@ -315,7 +315,10 @@ export function validateModelAvailableOperation(
 			operation.providers.some(provider => !modelInputText(provider, 256)))
 	)
 		modelInputError("Invalid model provider selection");
-	if (operation.cursor !== undefined && (operation.providers !== undefined || operation.limit !== undefined))
+	if (
+		operation.cursor !== undefined &&
+		(operation.providers !== undefined || (operation.limit !== undefined && operation.limit !== 0))
+	)
 		modelInputError("Continue a model snapshot with its cursor only");
 }
 /** Restoring a paused provider is an explicit global operator action, never a project override. */

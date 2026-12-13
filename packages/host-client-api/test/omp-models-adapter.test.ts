@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { createModelOriginStore } from "../src/model-adaptation.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,6 +34,35 @@ import {
 import { parse as parseYaml } from "yaml";
 import { deleteYamlRecordEntry } from "../src/model-config-yaml.js";
 import { restoreRedactedApiKeys } from "../src/models-yml.js";
+
+test("same-size writes remain visible when the filesystem reports identical timestamps", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-same-timestamp-"));
+  const stat = fs.stat;
+  const frozen = t.mock.method(fs, "stat", async (path: string) => {
+    const info = await stat(path);
+    if (String(path).startsWith(directory)) info.mtimeMs = info.ctimeMs = 123;
+    return info;
+  });
+  syncBuiltinESMExports();
+  try {
+    const service = createOmpModelsService({ agentDir: directory });
+    const origins = createModelOriginStore(directory);
+    for (const [id, effort, limit] of [["alpha", "low", 1000], ["bravo", "max", 2000]] as const) {
+      const saved = await service.writeModelsYml({ text: `providers:\n  gateway:\n    api: openai-completions\n    models:\n      - id: ${id}\n` });
+      await service.setRole({ roleId: "default", selector: `gateway/${id}:${effort}` });
+      await origins.save("gateway", { model: { values: { maxTokens: limit }, sources: { maxTokens: { source: "endpoint" } } } });
+      const read = await service.get();
+      assert.equal(read.contentHash, saved.contentHash);
+      assert.equal(read.providers[0]?.models[0]?.id, id);
+      assert.equal(read.roles.find(role => role.id === "default")?.thinking, effort);
+      assert.equal((await origins.sources("gateway", "model", { maxTokens: limit })).maxTokens?.source, "endpoint");
+    }
+  } finally {
+    frozen.mock.restore();
+    syncBuiltinESMExports();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("Google Decisions uses the Google key header and unsupported model lists make no guessed HTTP requests", async () => {
   const request = modelListRequest("https://generativelanguage.googleapis.com/v1beta", "google-decisions", "test-key");

@@ -667,7 +667,7 @@ export function parseStudioHelloRequest(value: unknown): StudioHelloRequest {
 export function parseStudioRequest(value: unknown): StudioRequest {
 	const input = record(value);
 	exactKeys(input, ["type", "requestId", "runtimeEpoch", "expectedStateVersion", "idempotencyKey", "operation"]);
-	const operation = record(input.operation);
+	let operation = record(input.operation);
 	if (
 		input.type !== "studio.request" ||
 		!nonEmptyString(input.requestId) ||
@@ -710,7 +710,10 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		} catch (error) {
 			throw new StudioFrameError(error instanceof Error ? error.message : "Invalid Runtime view operation");
 		}
-		return input as unknown as StudioRequest;
+		if (operation.kind !== "runtime.views.workbenchRead") return input as unknown as StudioRequest;
+		// Reuse exactly the same input checks as legacy commands, without dispatching a command.
+		operation = record(operation.read);
+		if (!nonEmptyString(operation.kind)) throw new StudioFrameError("Missing workbench read kind");
 	}
 	if (isModelServicesKind(operation.kind)) return input as unknown as StudioRequest;
 	if (isContextViewKind(operation.kind)) return input as unknown as StudioRequest;

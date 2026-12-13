@@ -1,13 +1,9 @@
+import { lazyPanel } from "../DeferredPanel";
 import { useState } from "react";
 import { AppSelect } from "../AppSelect";
 import { useI18n } from "../i18n";
 import { detectPlatform } from "../platform";
-import { DockSettings } from "../dock/DockSettings";
 import { ConversationWidthSettings } from "./ConversationWidthSettings";
-import { FontSettings } from "./FontSettings";
-import { MobileAccessSettings } from "./MobileAccessSettings";
-import { WebAccessSettings } from "../web/WebAccessSettings";
-import { UpdateAutomationSettings } from "./UpdateAutomationSettings";
 import { CONVERSATION_WIDTH_KEYS, DEFAULT_APP_SETTINGS, LONG_TASK_MINUTES, type AppSettings, type LongTaskThresholdMinutes } from "./appSettings";
 import { sendTestDesktopNotification } from "./desktopNotice";
 import { pushGlobalToast } from "../ToastHost";
@@ -186,3 +182,13 @@ export function LocalSettings({ ctl, section }: { ctl: SettingsCtl; section: "ge
     </SettingSection>
   </>;
 }
+
+const FontSettings = lazyPanel(() => import("./FontSettings").then(module => ({ default: module.FontSettings })));
+
+const UpdateAutomationSettings = lazyPanel(() => import("./UpdateAutomationSettings").then(module => ({ default: module.UpdateAutomationSettings })));
+
+const DockSettings = lazyPanel(() => import("../dock/DockSettings").then(module => ({ default: module.DockSettings })));
+
+const MobileAccessSettings = lazyPanel(() => import("./MobileAccessSettings").then(module => ({ default: module.MobileAccessSettings })));
+
+const WebAccessSettings = lazyPanel(() => import("../web/WebAccessSettings").then(module => ({ default: module.WebAccessSettings })));

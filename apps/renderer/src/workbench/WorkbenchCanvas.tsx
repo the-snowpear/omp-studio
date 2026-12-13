@@ -157,7 +157,7 @@ import { partialFormResponse, useFormInteractionLifecycle } from "../deck/FormSe
 import { ASK_GENIE_HOLD_MS, isAskDeckInteraction } from "../deck/askGenie";
 import { motionReduced } from "../motion";
 import { interactionDeckDisabled, planReviewDeckDisabled, usableCapabilityManifest } from "../deck/interactionGate";
-import { PlanReviewDeck, PlanViewDialog, type PlanOperationResult } from "../deck/PlanCard";
+import type { PlanOperationResult } from "../deck/PlanCard";
 import { type PlanActionDetail, type PlanActionId } from "../deck/types";
 import { residentForSession } from "../sidebar/threadRunning";
 import { sidebarProjectOrder } from "../sidebar/projectOrder";
@@ -178,6 +178,8 @@ import { canStartPlanSaveAndQuit, isLiveSessionPreferenceCommand, planSaveAndQui
 import { takeSlashUiIntent, type SlashUiIntent } from "./slashUiIntent";
 import { GitWorkbenchPanels } from "../git/GitWorkbenchPanels";
 
+const PlanReviewDeck = lazyPanel(() => import("../deck/PlanCard").then(module => ({ default: module.PlanReviewDeck })));
+const PlanViewDialog = lazyPanel(() => import("../deck/PlanCard").then(module => ({ default: module.PlanViewDialog })));
 const SpillReader = lazyPanel(() => import("../capabilities/ResourcesPane").then(module => ({ default: module.ResourceReader })));
 const LocalFilesPane = lazyPanel(() => import("../capabilities/LocalFilesPane").then(module => ({ default: module.LocalFilesPane })));
 
@@ -2504,7 +2506,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         if (scope === "chat") return recent;
         if (!scope) return previewAbsoluteFileMentions(search, zh);
       }
-      return [...previewMentions(trigger, query, zh), ...recent];
+      return [...await previewMentions(trigger, query, zh), ...recent];
     }
     try {
       if (scope === "models") return await sessionWait(() => loadMentions(client, "^", search, fileIndex));

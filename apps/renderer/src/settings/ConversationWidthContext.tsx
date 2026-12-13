@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { PREVIEW_APP_SETTINGS } from "../preview/settingsPreview";
+
 import {
-  CONVERSATION_WIDTH_KEYS,
+  DEFAULT_APP_SETTINGS, CONVERSATION_WIDTH_KEYS,
   normalizeConversationCustomWidth,
   useAppSettings,
   type ConversationWidthMode,
@@ -25,8 +25,8 @@ function ConversationWidthState({ children }: { children: ReactNode }) {
   const { preview } = usePreviewMode();
   const real = useAppSettings();
   const [demo, setDemo] = useState<ConversationWidthPreferences>(() => ({
-    conversationWidthMode: PREVIEW_APP_SETTINGS.conversationWidthMode,
-    conversationCustomWidth: PREVIEW_APP_SETTINGS.conversationCustomWidth,
+    conversationWidthMode: DEFAULT_APP_SETTINGS.conversationWidthMode,
+    conversationCustomWidth: DEFAULT_APP_SETTINGS.conversationCustomWidth,
   }));
   const preferences = preview ? demo : real.settings;
   const update = useCallback((patch: Partial<ConversationWidthPreferences>) => {
@@ -42,8 +42,8 @@ function ConversationWidthState({ children }: { children: ReactNode }) {
   const reset = useCallback(() => {
     if (preview) {
       setDemo({
-        conversationWidthMode: PREVIEW_APP_SETTINGS.conversationWidthMode,
-        conversationCustomWidth: PREVIEW_APP_SETTINGS.conversationCustomWidth,
+        conversationWidthMode: DEFAULT_APP_SETTINGS.conversationWidthMode,
+        conversationCustomWidth: DEFAULT_APP_SETTINGS.conversationCustomWidth,
       });
     } else {
       real.reset(CONVERSATION_WIDTH_KEYS);

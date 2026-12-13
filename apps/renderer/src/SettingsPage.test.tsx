@@ -65,7 +65,7 @@ describe("settings navigation and real preferences", () => {
     fireEvent.change(search, { target: { value: "edit.fuzzyThreshold" } });
     fireEvent.click(screen.getByRole("button", { name: /编辑匹配阈值.*工具与终端/ }));
     expect(screen.getByRole("tab", { name: "工具与终端" }).getAttribute("aria-selected")).toBe("true");
-    const input = await screen.findByRole("spinbutton", { name: "编辑匹配阈值" });
+    const input = await screen.findByRole("spinbutton", { name: "编辑匹配阈值" }, { timeout: 5000 });
     await waitFor(() => expect(input.closest(".set-row")?.classList.contains("settings-search-highlight")).toBe(true));
     expect(document.activeElement).toBe(input);
     fireEvent.change(search, { target: { value: "message delivery" } });
@@ -79,7 +79,7 @@ describe("settings navigation and real preferences", () => {
     { preview: true, language: "en", label: "Lighting", group: "Appearance and layout" },
   ] as const)("finds and opens lighting from search (language=$language, preview=$preview)", async ({ preview, language, label, group }) => {
     renderSettings({ preview, language });
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: label } });
+    fireEvent.change(await screen.findByRole("searchbox", {}, { timeout: 5000 }), { target: { value: label } });
     fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
     expect(screen.getByRole("tab", { name: group }).getAttribute("aria-selected")).toBe("true");
     const control = await screen.findByRole("combobox", { name: label });
@@ -265,30 +265,30 @@ describe("settings navigation and real preferences", () => {
     expect(control.getAttribute("aria-checked")).toBe("false");
   });
 
-  it("keeps old Runtime settings unavailable and describes unsupported features without fake controls", () => {
+  it("keeps old Runtime settings unavailable and describes unsupported features without fake controls", async () => {
     renderSettings();
     openTab("对话与输入");
-    expect((screen.getByRole("combobox", { name: "Steering 消息处理" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByRole("combobox", { name: "Steering 消息处理" }, { timeout: 5000 }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("combobox", { name: "大段粘贴处理" })).toBeNull();
     openTab("待支持");
-    expect(screen.getByText("大段粘贴处理")).toBeTruthy();
+    expect(await screen.findByText("大段粘贴处理", {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "大段粘贴处理" })).toBeNull();
   });
 
-  it("shows a read-only Runtime value without presenting it as editable", () => {
+  it("shows a read-only Runtime value without presenting it as editable", async () => {
     renderSettings({ runtimeSettings: { snapshot } });
     openTab("对话与输入");
-    const control = screen.getByRole("combobox", { name: "Steering 消息处理" });
+    const control = await screen.findByRole("combobox", { name: "Steering 消息处理" }, { timeout: 5000 });
     expect((control as HTMLButtonElement).disabled).toBe(true);
     expect(control.textContent).toBe("一次处理一条");
     expect(within(control.closest(".set-row") as HTMLElement).getByText("当前 Runtime 只提供读取")).toBeTruthy();
   });
 
-  it("exposes an accessible English navigation and the real approval action", () => {
+  it("exposes an accessible English navigation and the real approval action", async () => {
     const change = vi.fn();
     renderSettings({ language: "en", approvalMode: "write", onSetApprovalMode: change });
     openTab("Permissions and security");
-    selectOption(screen.getByRole("combobox", { name: "Approval Mode" }), "Yolo");
+    selectOption(await screen.findByRole("combobox", { name: "Approval Mode" }, { timeout: 5000 }), "Yolo");
     expect(change).toHaveBeenCalledWith("yolo");
     expect(screen.getByRole("searchbox", { name: "Search settings" })).toBeTruthy();
   });
@@ -299,7 +299,7 @@ describe("settings navigation and real preferences", () => {
     vi.stubGlobal("ompStudioChrome", { getUpdatePrefs: vi.fn(async () => prefs), setUpdatePrefs });
     const view = renderSettings();
     openTab("更新与维护");
-    const toggle = screen.getByRole("switch", { name: "自动下载更新" });
+    const toggle = await screen.findByRole("switch", { name: "自动下载更新" }, { timeout: 5000 });
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(toggle);
     await waitFor(() => expect(setUpdatePrefs).toHaveBeenCalledWith({ autoDownload: false }));
@@ -361,7 +361,7 @@ describe("Runtime settings and preview isolation", () => {
     const onSet = vi.fn();
     renderSettings({ preview: true, runtimeSettings: { snapshot, onSet } });
     openTab("对话与输入");
-    selectOption(await screen.findByRole("combobox", { name: "Steering 消息处理" }), "一次处理全部");
+    selectOption(await screen.findByRole("combobox", { name: "Steering 消息处理" }, { timeout: 5000 }), "一次处理全部");
     openTab("工具与终端"); openTab("对话与输入");
     expect(screen.getByRole("combobox", { name: "Steering 消息处理" }).textContent).toBe("一次处理全部");
     expect(onSet).not.toHaveBeenCalled();

@@ -1,5 +1,8 @@
+import { WORKBENCH_READ_KINDS } from "@omp-studio/studio-protocol";
 import type { ClientEvent } from "@omp-studio/client-contract";
 import type { ClientState } from "@omp-studio/client";
+
+const reads = new Set<string>([...WORKBENCH_READ_KINDS, "runtime.settings.get"]);
 
 /** Bottom-bar event log row: identity only, never the live payload. */
 export type ShellEventLogEntry = {
@@ -13,6 +16,8 @@ export type ShellEventLogEntry = {
  * whole workbench and retains up to 200 full tool/text payloads.
  */
 export function shouldRecordShellEvent(event: ClientEvent): boolean {
+  if (event.kind === "command.accepted" && reads.has(event.accepted.commandName)) return false;
+  if (event.kind === "command.receipt" && reads.has(event.receipt.commandName)) return false;
   if (event.kind === "conversation.changed") {
     const kind = event.update.kind;
     return kind !== "conversation.message.delta" && kind !== "conversation.tool.updated";
@@ -43,7 +48,11 @@ export function layoutRestoreNeeded(input: {
 export function clientShellChanged(previous: ClientState, next: ClientState): boolean {
   if (previous.entities !== next.entities) return true;
   if (previous.interaction !== next.interaction) return true;
-  if (previous.commands !== next.commands) return true;
+  if (previous.commands !== next.commands) {
+    for (const [id, command] of Object.entries(next.commands)) {
+      if (command !== previous.commands[id as keyof ClientState["commands"]] && !reads.has(command.commandName)) return true;
+    }
+  }
   const before = previous.connection;
   const after = next.connection;
   return (

@@ -1,7 +1,7 @@
+import { readWorkbench } from "../workbenchRead";
 import { AppSelect } from "../AppSelect";
 import { useEffect, useRef, useState } from "react";
 import type { AvailableModelRecord } from "@omp-studio/client-contract";
-import type { StudioRuntimeSettingsGetResult } from "@omp-studio/studio-protocol";
 import type { FeatureSettingsProps } from "../settings/useFeatureSettings";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
@@ -24,8 +24,10 @@ export function JudgeModelPane(props: FeatureSettingsProps) {
     if (!props.visible || !enabled) return;
     if (preview) { const choices = createPreviewModelConfig(zhRef.current).availableModels.filter(row => row.kind === "judge" || row.kind === "chat" || !row.kind); setModels([...choices]); setConfigured(choices.find(row => row.kind === "judge")?.selector ?? ""); return; }
     void (async () => {
-      const [choices, handle] = await Promise.all([loadRuntimeModels(props.client!, () => current === epoch.current), props.client!.command("runtime.settings.get", { keys: ["modelRoles.judge"] })]);
-      const settings = await waitReceipt<StudioRuntimeSettingsGetResult>(props.client!, handle.requestId);
+      const [choices, settings] = await Promise.all([
+        loadRuntimeModels(props.client!, () => current === epoch.current),
+        readWorkbench(props.client!, "runtime.settings.get", { keys: ["modelRoles.judge"] }, props.context?.capabilities),
+      ]);
       if (current !== epoch.current) return;
       setModels(choices.filter(row => row.kind === "judge" || row.kind === "chat" || !row.kind)); setConfigured(String(settings.values["modelRoles.judge"] ?? ""));
     })().catch(cause => { if (current === epoch.current) setError(hostErrorMessage(cause, zhRef.current ? "无法读取评判模型" : "Cannot read judge models")); });

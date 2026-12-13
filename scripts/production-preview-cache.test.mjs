@@ -181,6 +181,8 @@ test("the production launcher builds once, reuses it, and rebuilds when source c
   await copyFile(join(repo, "node_modules/electron-winstaller/vendor/rcedit.exe"), join(root, "node_modules/electron-winstaller/vendor/rcedit.exe"));
   await copyFile(join(repo, "apps/desktop/resources/icon.ico"), join(root, "apps/desktop/resources/icon.ico"));
   await mkdir(join(root, "scripts"));
+  await put(root, "omp-patch/vendor/oh-my-pi/package.json", "{}");
+  await copyFile(join(repo, "scripts/setup-worktree.mjs"), join(root, "scripts/setup-worktree.mjs"));
   await copyFile(join(repo, "scripts/preview.mjs"), join(root, "scripts/preview.mjs"));
   await copyFile(join(repo, "scripts/production-preview-cache.mjs"), join(root, "scripts/production-preview-cache.mjs"));
   await put(root, "scripts/preload-bundle.mjs", `import {writeFileSync} from 'node:fs'; export function bundlePreload(){writeFileSync('apps/desktop/dist/preload.cjs','preload');}`);

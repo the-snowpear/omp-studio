@@ -3,7 +3,7 @@ import { createModelParameterDraft, effectiveModelParameters, effectiveParameter
 import { thinkingForRoleModel, sameModelParameter, modelParameterValues } from "@omp-studio/client-contract";
 import type { AvailableModelRecord, ModelCatalogEntry, ModelConfigReadModel, ModelCostMeta, ModelPresetItem, ModelProviderRecord, ModelProviderRemoteCompaction, ModelProviderUpsertInput, ModelRoleRecord } from "@omp-studio/client-contract";
 import { clampRoleThinking, roleThinkingControl } from "@omp-studio/client-contract";
-import { MODEL_THINKING } from "../../preview/modelConfigFixtures";
+import { MODEL_THINKING } from "./modelOptions";
 import { isRunnerApi } from "./modelPurpose";
 import { type CustomModelForm, type Draft, type DraftOverride, type DraftOverrideForm, type ModelEditState, type ModelRoleDraft, type SharedModelForm } from "./types";
 

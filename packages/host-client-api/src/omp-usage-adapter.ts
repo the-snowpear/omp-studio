@@ -446,7 +446,10 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
       return emptyModel(generatedAt, hostText("尚未同步到用量数据。可点击「打开 OMP Stats」生成统计库。", "No usage data synced yet. Click Open OMP Stats to build the stats database."));
     },
 
-    async dashboard(): Promise<StatsDashboardReadModel> {
+    async dashboard(input): Promise<StatsDashboardReadModel> {
+      if (input?.probeOnly) {
+        return await probeDashboard() ? { available: true, url: DASHBOARD_EMBED_URL } : { available: false };
+      }
       const result = await ensureDashboard();
       return "url" in result ? { available: true, url: result.url } : { available: false, reason: result.reason };
     },

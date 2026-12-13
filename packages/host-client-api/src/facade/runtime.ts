@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { isSensitiveOperationKind } from "@omp-studio/studio-protocol";
 import type { RuntimeViewOperation, SecretsOperation, StudioRequest } from "@omp-studio/studio-protocol";
 import { isComputerWorkspaceCommand, type ComputerWorkspaceQuery, type ContextViewOperation } from "@omp-studio/studio-protocol";
-import { isWorkbenchOperationKind } from "@omp-studio/studio-protocol";
+import { isWorkbenchViewKind, WORKBENCH_VIEW_KINDS, type WorkbenchView, isWorkbenchOperationKind } from "@omp-studio/studio-protocol";
 import type {
   ClientCommandAccepted,
   ClientCommandRequest,
@@ -49,6 +49,7 @@ import { disconnectDiagnostic, readDisconnect, readUnavailable, unavailableDiagn
 import { RuntimeEvents } from "./runtime-events.js";
 
 const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
+  ...WORKBENCH_VIEW_KINDS,
   "composer.mentions.read", "composer.attachment.import",
   "archive.search", "archive.transcript.read", "archive.calls.list",
   "archive.messages.grep", "archive.stats.read", "history.prompts.list",
@@ -279,7 +280,17 @@ export class RuntimeFacade {
   async #readRuntimeView(request: ClientQueryRequest): Promise<ClientQueryResponse> {
     const session = this.runtimeSession();
     if (!session) throw unavailableError("Runtime view requires a connected Runtime");
-    const result = await session.readRuntimeView({ ...request.input, kind: request.queryName } as RuntimeViewOperation);
+    let operation: RuntimeViewOperation;
+    if (isWorkbenchViewKind(request.queryName)) {
+      const read = { ...request.input, kind: request.queryName } as WorkbenchView;
+      // Keep the envelope bound to the caller's session. The dispatcher rejects stale reads normally.
+      const sessionId = ("sessionId" in read ? read.sessionId : undefined) ?? this.currentSnapshotRef()?.sessionId;
+      if (!sessionId) throw unavailableError("Runtime view requires a connected session");
+      operation = { kind: "runtime.views.workbenchRead", sessionId, read };
+    } else {
+      operation = { ...request.input, kind: request.queryName } as RuntimeViewOperation;
+    }
+    const result = await session.readRuntimeView(operation);
     return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
   }
 

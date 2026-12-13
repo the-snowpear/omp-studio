@@ -207,7 +207,7 @@ it.each([true, false])("keeps the preview shell persistent and fixture reads iso
   fireEvent.click(document.querySelector(".new-convo-btn")!);
   expectSameShell(before);
   await waitFor(() => expect(document.querySelectorAll(".ce-row").length).toBeGreaterThan(0));
-  expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).not.toBe("—");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).not.toBe("—"));
   if (!marks) expect(document.querySelectorAll(".demo-mark, .preview-mark")).toHaveLength(0);
   expect(h.calls).toEqual([]);
 });

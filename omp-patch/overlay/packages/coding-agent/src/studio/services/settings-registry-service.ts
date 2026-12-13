@@ -23,13 +23,19 @@ const COMPUTER_SETTING_KEYS: Readonly<Record<string, true>> = {
 	"computer.maxHeight": true,
 	"computer.takeover": true,
 };
+function copyValue(value: unknown): SettingsRegistryValue {
+	return (
+		value !== null && typeof value === "object" ? structuredClone(value) : (value ?? null)
+	) as SettingsRegistryValue;
+}
+
 function valueAt(layer: unknown, segments: readonly string[]): SettingsRegistryValue {
 	let value = layer;
 	for (const segment of segments) {
 		if (!value || typeof value !== "object" || !Object.hasOwn(value, segment)) return null;
 		value = (value as Record<string, unknown>)[segment];
 	}
-	return structuredClone(value ?? null) as SettingsRegistryValue;
+	return copyValue(value);
 }
 function inferredTab(id: string): string {
 	if (/^(auth|toolInterceptor|bashInterceptor)\./u.test(id)) return "permissions";
@@ -71,11 +77,13 @@ export class StudioSettingsRegistryService {
 	): SettingsRegistryItem {
 		const { definition, ui, id } = setting;
 		const secret = setting.isCredential;
-		const configured = structuredClone(
-			this.#deferred.has(id)
-				? (this.session.settings.underlyingValue(setting) ?? setting.default ?? null)
-				: (setting.get(this.session.settings) ?? null),
-		) as SettingsRegistryValue;
+		const configured = secret
+			? null
+			: copyValue(
+					this.#deferred.has(id)
+						? (this.session.settings.underlyingValue(setting) ?? setting.default ?? null)
+						: (setting.get(this.session.settings) ?? null),
+				);
 		const effective = this.#atLaunch.get(id) ?? configured;
 		const options = ui?.options;
 		return {
@@ -86,7 +94,7 @@ export class StudioSettingsRegistryService {
 			label: ui?.label ?? id,
 			description: ui?.description ?? "",
 			...(ui?.warning ? { warning: ui.warning } : {}),
-			defaultValue: secret ? null : (structuredClone(setting.default ?? null) as SettingsRegistryValue),
+			defaultValue: secret ? null : copyValue(setting.default),
 			...(setting.enumValues ? { values: [...setting.enumValues] } : {}),
 			...(Array.isArray(options) ? { options: options.map(option => ({ ...option })) } : {}),
 			...(secret
@@ -121,8 +129,8 @@ export class StudioSettingsRegistryService {
 		return {
 			items: orderedSettings()
 				.filter(isStudioRegistrySetting)
-				.map(setting => this.#item(setting, layers))
-				.filter(item => tab === undefined || item.tab === tab),
+				.filter(setting => tab === undefined || (setting.ui?.tab ?? inferredTab(setting.id)) === tab)
+				.map(setting => this.#item(setting, layers)),
 			version: "1",
 		};
 	}

@@ -1,6 +1,7 @@
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { Locale } from "../i18n/types";
+import { activeLanguage, pendingDesktopLanguage } from "../i18n";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { estimateValueBytes } from "../valueBytes";
 
@@ -118,14 +119,14 @@ export function invalidateConnectionCached(client: object, workspaceId: string, 
   for (const key of owner.metadata.entries.keys()) if (key.startsWith(keyPrefix)) owner.metadata.delete(key);
   for (const key of owner.pending.keys()) if (key.startsWith(keyPrefix)) owner.pending.delete(key);
 }
-export function readConnectionCached<T>(client: object, name: string, scope: CacheScope, load: () => Promise<T>, ttl: number | ((value: T) => number) = 3_000, force = false): Promise<T> {
+export function readConnectionCached<T>(client: object, name: string, scope: CacheScope, load: () => Promise<T>, ttl: number | ((value: T) => number) = 3_000, force: boolean | "revalidate" = false): Promise<T> {
   const owner = cacheOwner(client);
   if (!owner) return load();
   const key = connectionKey(owner, client, name, scope), epoch = owner.epoch;
   const cached = owner.metadata.get(key) as T | undefined;
   if (!force && cached !== undefined) return Promise.resolve(cached);
   const pending = owner.pending.get(key);
-  if (pending && !force) return pending as Promise<T>;
+  if (pending && force !== true) return pending as Promise<T>;
   owner.retainRoot();
   const task = load().then(value => {
     if (epoch === owner.epoch && owner.pending.get(key) === task) owner.metadata.set(key, value, typeof ttl === "number" ? ttl : ttl(value));
@@ -136,6 +137,41 @@ export function readConnectionCached<T>(client: object, name: string, scope: Cac
   });
   owner.pending.set(key, task);
   return task;
+}
+
+type SecondaryName = "models.get" | "skills.get" | "mcp.get" | "history.list" | "settings.registry.read" | "session.lease.read" | "stats.dashboard";
+type SecondaryScope = CacheScope & { locale: Locale };
+
+/** The route and its page share a single read, even if it finishes during page exit. */
+export function secondaryRead<K extends SecondaryName>(client: StudioClient, name: K, scope: SecondaryScope, input: QueryInput<K>) {
+  // A desktop root may open a page before it owns a conversation context.
+  if (!cacheOwner(client) && "getState" in client) connectionReads(client);
+  const key = { ...scope, key: ["secondary", input, scope.key] };
+  type Display = { data: QueryResult<K>; prefetchedUntil: number };
+  const cached = () => getConnectionCached<Display>(client, name, key);
+  const invalidate = () => {
+    const owner = cacheOwner(client);
+    if (!owner) return;
+    const slot = connectionKey(owner, client, name, key);
+    owner.metadata.delete(slot);
+    owner.pending.delete(slot);
+  };
+  const refresh = async (prefetch = false) => {
+    const sync = pendingDesktopLanguage(scope.locale);
+    if (sync) await sync;
+    const hit = cached();
+    if (!prefetch && hit && hit.prefetchedUntil > Date.now()) {
+      hit.prefetchedUntil = 0;
+      return hit.data;
+    }
+    const result = await readConnectionCached(client, name, key, async () => ({
+      data: await client.query(name, input),
+      prefetchedUntil: prefetch ? Date.now() + 2_000 : 0,
+    }), 300_000, "revalidate");
+    if (!prefetch) result.prefetchedUntil = 0;
+    return result.data;
+  };
+  return { peek: () => cached()?.data, invalidate, refresh, preload: () => { void refresh(true).catch(() => {}); } };
 }
 
 /** Pointer intent only. Aborting drops queued work and prevents late cache writes. */
@@ -256,6 +292,21 @@ class ConnectionReads {
     if (this.authorityEpoch !== undefined && this.authorityEpoch !== authority) this.invalidate();
     this.authorityEpoch = authority;
     if (event.kind === "resync.required") this.invalidate();
+    if (event.kind !== "command.receipt" || event.receipt.status !== "completed") return;
+    const name = event.receipt.commandName;
+    if (/^(models\.presets\.list|skills\.managed\.(list|provenance)|accounts\.status(\.details)?|settings\.registry\.read|runtime\.settings\.get)$/.test(name)) return;
+    const prefixes = /^(models\.|config\.|runtime\.install|accounts\.|(?:runtime\.)?settings\.)/.test(name)
+      ? ["models.", "accounts.", "settings.", "agents.definitions."]
+      : /^(skills\.|plugins\.)/.test(name) ? ["skills.", "mcp.", "agents.definitions.", "commands."]
+      : name.startsWith("mcp.") ? ["mcp."]
+      : name.startsWith("agents.definition.") ? ["agents.definitions."]
+      : /^(session\.(history\.|archive|unarchive|delete|create)|core\.prompt)/.test(name) ? ["history.list", "session.lease."]
+      : [];
+    if (!prefixes.length) return;
+    // Multiple workspace contexts can share the same configuration files.
+    const matches = (key: string) => prefixes.some(prefix => key.includes(`\0${prefix}`));
+    for (const key of this.metadata.entries.keys()) if (matches(key)) this.metadata.delete(key);
+    for (const key of this.pending.keys()) if (matches(key)) this.pending.delete(key);
   }
   readUsage(locale: Locale): Promise<TokenUsageReadModel> {
     const cached = this.usage.get(locale);
@@ -362,7 +413,6 @@ export class ProjectReads {
     }
     if (event.kind === "command.receipt" && event.receipt.status === "completed") {
       const name = event.receipt.commandName;
-      if (/^(models\.|skills\.|plugins\.|config\.|runtime\.install)/.test(name)) this.owner.invalidateMetadata();
       if (name !== "session.titles.inspect" && /^(session\.|timeTravel\.|core\.prompt)/.test(name)) {
         this.invalidate("history.list");
         const result = event.receipt.result as { sessionId?: SessionId } | undefined;
@@ -395,14 +445,15 @@ export class ProjectReads {
     for (const key of this.owner.pending.keys()) if (key.startsWith(`${this.workspaceId}\0${prefix}`)) this.owner.pending.delete(key);
   }
   async read<K extends QueryName>(name: K, input: QueryInput<K>, background = false): Promise<QueryResult<K>> {
-    const key = `${this.workspaceId}\0${name}\0${JSON.stringify(input)}`, epoch = this.owner.epoch;
+    const locale = name === "skills.get" || name === "history.list" ? activeLanguage() : undefined;
+    const key = `${this.workspaceId}\0${name}\0${JSON.stringify([locale, input])}`, epoch = this.owner.epoch;
     const cached = this.owner.metadata.get(key);
     if (cached !== undefined) { sessionSwitchPerformance.mark("project.cache.hit"); return cached as QueryResult<K>; }
     const pending = this.owner.pending.get(key);
     if (pending) return pending as Promise<QueryResult<K>>;
     if (!background) this.owner.foreground++;
     const task = this.client().then(client => client.query(name, input)).then(result => {
-      if (epoch === this.owner.epoch) this.owner.metadata.set(key, result, metadataTtl[name] ?? 3_000);
+      if (epoch === this.owner.epoch && this.owner.pending.get(key) === task) this.owner.metadata.set(key, result, metadataTtl[name] ?? 3_000);
       return result;
     }).finally(() => {
       if (!background) this.owner.foreground--;

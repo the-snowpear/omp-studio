@@ -1,3 +1,4 @@
+import { readWorkbench } from "../workbenchRead";
 import { SessionBudgetPane } from "./SessionBudgetPane";
 import { AppSelect } from "../AppSelect";
 import {
@@ -136,8 +137,8 @@ export function SessionOptionsPane({
       try {
         if (!lock.current) {
           const [nextSpeed, nextWarming] = await Promise.all([
-            invoke("session.speed.get", { sessionId }),
-            invoke("session.warming.get", { sessionId }),
+            readWorkbench(client, "session.speed.get", { sessionId }, capabilities),
+            readWorkbench(client, "session.warming.get", { sessionId }, capabilities),
           ]);
           if (active && !lock.current) {
             setSpeed(nextSpeed);

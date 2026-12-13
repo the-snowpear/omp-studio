@@ -1,4 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useSecondaryOwner } from "../../conversationWorkspace/secondaryOwner";
+import { useOwnerState } from "../../conversationWorkspace/SessionSurface";
+import { secondaryRead } from "../../conversationWorkspace/projectReads";
+import { readWorkbench, supportsWorkbenchReads } from "../../workbenchRead";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import type { SettingsRegistryItem, SettingsRegistryResultMap, SettingsRegistryScope, SettingsRegistryValue } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../../AppSelect";
@@ -9,10 +13,11 @@ import type { ActiveSettingsGroup } from "../catalog";
 import type { NativePreferencesContext } from "../NativePreferencesPane";
 import { SettingRow, Switch, settingSourceBadge } from "../SettingRow";
 import { useHasSettingsScope, useSettingsScope } from "../SettingsScope";
-import { settingsRegistryGroup } from "./domainMapping";
+import { settingsRegistryGroup, registryCustomSettingIds } from "./domainMapping";
 import { localizeRegistryItem } from "./localeOverrides";
 import { registryOptionLabel } from "./optionLabels";
-import { RegistryRuleControl, registryCustomSettingIds } from "./customControls";
+import { lazyPanel } from "../../DeferredPanel";
+const RegistryRuleControl = lazyPanel(() => import("./customControls").then(module => ({ default: module.RegistryRuleControl })));
 import type * as RegistryPreview from "./settingsRegistryPreview";
 import "../featureSettings.css";
 
@@ -30,18 +35,25 @@ interface RegistryState {
 }
 const RegistryContext = createContext<RegistryState | null>(null);
 
-export function SettingsRegistryProvider({ client, context, children }: { client?: StudioClient | undefined; context?: NativePreferencesContext | undefined; children: ReactNode }) {
+export function SettingsRegistryProvider({ workspaceId, client, context, children }: { workspaceId?: string | undefined; client?: StudioClient | undefined; context?: NativePreferencesContext | undefined; children: ReactNode }) {
   const { preview } = usePreviewMode();
-  const { t } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const sessionId = context?.sessionId;
   const supports = (kind: string) => preview || !!(client && context?.available && sessionId && context.capabilities?.capabilities.some(row => row.id === kind && row.grade !== "unavailable"));
   const modern = supports("settings.registry.read");
-  const [items, setItems] = useState<SettingsRegistryItem[]>([]);
-  const [loading, setLoading] = useState(preview || modern), [busy, setBusy] = useState(false), [notice, setNotice] = useState(false);
+  const locale = !preview && modern && supportsWorkbenchReads(context?.capabilities) ? resolvedLanguage : undefined;
+  const source = useMemo(() => client && sessionId && locale
+    ? secondaryRead(client, "settings.registry.read", { workspaceId, sessionId, locale }, { sessionId })
+    : undefined, [client, workspaceId, sessionId, locale]);
+  const owner = useSecondaryOwner(client, workspaceId, sessionId, preview);
+  const registry = useMemo(() => ({ owner, modern }), [owner, modern]);
+  const [items, setItems] = useOwnerState<SettingsRegistryItem[]>(registry, () => source?.peek()?.items ?? []);
+  const [loading, setLoading] = useOwnerState(registry, () => modern && !source?.peek());
+  const [busy, setBusy] = useState(false), [notice, setNotice] = useState(false);
   const [failure, setFailure] = useState<{ cause: unknown; kind: "read" | "write" } | null>(null);
   const error = failure ? hostErrorMessage(failure.cause, t(failure.kind === "read" ? "settings.registry.readError" : "settings.registry.writeError")) : "";
   const base = useRef<readonly SettingsRegistryItem[]>([]), previewModule = useRef<typeof RegistryPreview | null>(null);
-  const epoch = useRef(0), locked = useRef(false);
+  const epoch = useRef(0), readEpoch = useRef(0), locked = useRef(false);
   const invoke = useCallback(async <K extends keyof SettingsRegistryResultMap>(kind: K, input: CommandInput<K>): Promise<SettingsRegistryResultMap[K]> => {
     const handle = await client!.command(kind, input);
     return (await waitReceipt<{ result: SettingsRegistryResultMap[K] }>(client!, handle.requestId)).result;
@@ -49,8 +61,7 @@ export function SettingsRegistryProvider({ client, context, children }: { client
   useEffect(() => {
     const stamp = ++epoch.current;
     locked.current = false; setBusy(false); setNotice(false); setFailure(null);
-    base.current = []; previewModule.current = null; setItems([]);
-    setLoading(preview || modern);
+    base.current = []; previewModule.current = null;
     if (preview) {
       void import("./settingsRegistryPreview").then(module => {
         if (stamp !== epoch.current) return;
@@ -59,19 +70,29 @@ export function SettingsRegistryProvider({ client, context, children }: { client
         setItems(module.createSettingsRegistryPreview());
       }).catch(cause => { if (stamp === epoch.current) setFailure({ cause, kind: "read" }); })
         .finally(() => { if (stamp === epoch.current) setLoading(false); });
-    } else if (modern && sessionId) {
-      void invoke("settings.registry.read", { sessionId }).then(result => { if (stamp === epoch.current) setItems(result.items); })
-        .catch(cause => { if (stamp === epoch.current) setFailure({ cause, kind: "read" }); })
-        .finally(() => { if (stamp === epoch.current) setLoading(false); });
     }
     return () => { epoch.current++; };
-  }, [preview, modern, sessionId, invoke]);
-  const refresh = async () => {
+  }, [registry, preview]);
+
+  const refresh = useCallback(async () => {
     if (preview || !modern || !sessionId) return;
-    const stamp = epoch.current;
-    const result = await invoke("settings.registry.read", { sessionId });
-    if (stamp === epoch.current) setItems(result.items);
-  };
+    const stamp = ++readEpoch.current;
+    try {
+      const result = await (source?.refresh() ?? readWorkbench(client!, "settings.registry.read", { sessionId }, context?.capabilities));
+      if (stamp !== readEpoch.current) return;
+      setItems(result.items);
+      setFailure(previous => previous?.kind === "read" ? null : previous);
+    } catch (cause) {
+      if (stamp === readEpoch.current) setFailure({ cause, kind: "read" });
+    } finally {
+      if (stamp === readEpoch.current) setLoading(false);
+    }
+  }, [registry, source, preview, modern, client, sessionId]);
+  useEffect(() => {
+    void refresh();
+    return () => { readEpoch.current++; };
+  }, [refresh]);
+
   const mutate = async (id: string, scope: SettingsRegistryScope, value?: SettingsRegistryValue): Promise<boolean> => {
     const kind = value === undefined ? "settings.override.clear" : "settings.value.set";
     if (locked.current || loading || !supports(kind)) return false;
@@ -87,6 +108,7 @@ export function SettingsRegistryProvider({ client, context, children }: { client
           ? await invoke("settings.override.clear", { sessionId: sessionId!, id, scope })
           : await invoke("settings.value.set", { sessionId: sessionId!, id, value, scope });
         if (stamp !== epoch.current) return false;
+        readEpoch.current++; // A slower background read cannot overwrite the saved value.
         setItems(current => current.map(item => item.id === id ? result : item));
       }
       if (stamp === epoch.current) {
@@ -132,7 +154,7 @@ function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope
   const format = (next: SettingsRegistryValue) => next === null ? "" : typeof next === "object" ? JSON.stringify(next, null, 2) : String(next);
   const serialized = format(value);
   const [draft, setDraft] = useState(item.secret ? "" : serialized), [jsonError, setJsonError] = useState(false);
-  useEffect(() => { setDraft(item.secret ? "" : serialized); setJsonError(false); }, [item.secret, serialized, scope]);
+  useLayoutEffect(() => { setDraft(item.secret ? "" : serialized); setJsonError(false); }, [item.secret, serialized, scope]);
   const readOnly = item.scopePolicy === "read_only";
   const wrongScope = item.scopePolicy === "global_only" && scope === "session";
   const disabled = readOnly || wrongScope || state.busy || state.loading || !state.supports("settings.value.set");

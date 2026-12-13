@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { secondaryRead } from "./conversationWorkspace/projectReads";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { PREVIEW_STATS_TOTALS } from "./preview/fixtures";
@@ -23,7 +24,7 @@ type Phase = "loading" | "ready" | "unavailable";
  * would claim a local service exists when it does not. Preview shows demo
  * aggregates and says so.
  */
-export function StatisticsPage({ client }: { client: StudioClient }) {
+export function StatisticsPage({ client, workspaceId, sessionId }: { client: StudioClient; workspaceId?: string | undefined; sessionId?: string | undefined }) {
   const { preview, marks } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -31,70 +32,49 @@ export function StatisticsPage({ client }: { client: StudioClient }) {
   const [url, setUrl] = useState<string | undefined>(undefined);
   const [reason, setReason] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const framedRef = useRef(false);
-  const zhRef = useRef(zh);
-  zhRef.current = zh;
-  const urlRef = useRef(url);
-  urlRef.current = url;
+  const source = useMemo(() => secondaryRead(client, "stats.dashboard", { workspaceId, sessionId, locale: resolvedLanguage }, {}),
+    [client, workspaceId, sessionId, resolvedLanguage]);
+  const loadedUrl = useRef<string | undefined>(undefined);
   const epochRef = useRef(0);
+
+  const connect = useCallback(async (probeOnly: boolean) => {
+    const epoch = ++epochRef.current;
+    setPhase("loading");
+    let failure: string;
+    try {
+      // Chromium fires load even for chrome-error:// pages. Verify the live endpoint
+      // without consuming a prefetched URL or restarting the service behind the frame.
+      const result = probeOnly ? await client.query("stats.dashboard", { probeOnly: true }) : await source.refresh();
+      if (epoch !== epochRef.current) return;
+      if (result.available && result.url) {
+        const dashboard = new URL(result.url);
+        const next = globalThis.OMP_STUDIO_WEB_ENTRY ? `/stats/${dashboard.search}${dashboard.hash}` : result.url;
+        if (probeOnly) loadedUrl.current = next;
+        setUrl(next);
+        if (loadedUrl.current === next) setPhase("ready");
+        return;
+      }
+      failure = result.reason ?? (zh ? "本机统计面板不可用。" : "The local statistics panel is unavailable.");
+    } catch (cause) {
+      if (epoch !== epochRef.current) return;
+      failure = hostErrorMessage(cause, zh ? "统计面板不可用" : "Statistics panel unavailable");
+    }
+    source.invalidate();
+    loadedUrl.current = undefined;
+    setUrl(undefined);
+    setReason(failure);
+    setPhase("unavailable");
+  }, [client, source, zh]);
 
   useEffect(() => {
     if (preview) {
-      epochRef.current += 1;
-      return;
+      loadedUrl.current = undefined;
+      setUrl(undefined);
+    } else {
+      void connect(false);
     }
-    const epoch = ++epochRef.current;
-    let active = true;
-    setReason("");
-    setPhase("loading");
-    void (async () => {
-      try {
-        const result = await client.query("stats.dashboard", {});
-        if (!active || epoch !== epochRef.current) return;
-        if (result.available && result.url !== undefined) {
-          if (result.url === urlRef.current && framedRef.current) {
-            setPhase("ready");
-            return;
-          }
-          framedRef.current = false;
-          const dashboard = new URL(result.url);
-          setUrl(globalThis.OMP_STUDIO_WEB_ENTRY ? `/stats/${dashboard.search}${dashboard.hash}` : result.url);
-          return;
-        }
-        framedRef.current = false;
-        setPhase("unavailable");
-        setReason(result.reason ?? (zhRef.current ? "本机统计面板不可用。" : "The local statistics panel is unavailable."));
-      } catch (cause) {
-        if (!active || epoch !== epochRef.current) return;
-        framedRef.current = false;
-        setPhase("unavailable");
-        setReason(hostErrorMessage(cause, zhRef.current ? "统计面板不可用" : "Statistics panel unavailable"));
-      }
-    })();
-    return () => {
-      active = false;
-      epochRef.current += 1;
-    };
-  }, [client, preview, attempt]);
-
-  // A load event also fires for the panel's own error document, so the frame is
-  // only trusted once a probe confirms the server still answers.
-  const onFrameLoad = useCallback(() => {
-    if (framedRef.current) return;
-    framedRef.current = true;
-    const epoch = epochRef.current;
-    void (async () => {
-      try {
-        const result = await client.query("stats.dashboard", {});
-        if (epoch !== epochRef.current) return;
-        setPhase(result.available ? "ready" : "unavailable");
-        if (!result.available) setReason(result.reason ?? "");
-      } catch {
-        if (epoch !== epochRef.current) return;
-        setPhase("unavailable");
-      }
-    })();
-  }, [client]);
+    return () => { epochRef.current++; };
+  }, [connect, preview, attempt]);
 
   const openExternal = useCallback(() => {
     void client.command("usage.openDashboard", {});
@@ -146,7 +126,7 @@ export function StatisticsPage({ client }: { client: StudioClient }) {
             className="stats-frame-body"
             src={url}
             title={zh ? "OMP 统计面板" : "OMP statistics panel"}
-            onLoad={onFrameLoad}
+            onLoad={() => void connect(true)}
           />
         ) : null}
         {phase === "loading" ? (

@@ -32,14 +32,29 @@ export class SharedProjectReads {
     if (pending) return pending as Promise<T>;
     const epoch = this.#epoch;
     const task = Promise.resolve().then(run).then(value => {
-      if (epoch !== this.#epoch) return value;
+      if (epoch !== this.#epoch || this.#pending.get(key) !== task) return value;
       this.set(key, value, ttl);
       return value;
     }).finally(() => { if (this.#pending.get(key) === task) this.#pending.delete(key); });
     this.#pending.set(key, task);
     return task;
   }
-  invalidate(): void { this.#epoch++; this.#values.clear(); this.#pending.clear(); this.#bytes = 0; }
+  invalidate(...names: string[]): void {
+    if (!names.length) {
+      this.#epoch++;
+      this.#values.clear();
+      this.#pending.clear();
+      this.#bytes = 0;
+      return;
+    }
+    const matches = (key: string) => names.some(name => key.includes(`\0${name}\0`));
+    for (const [key, entry] of this.#values) {
+      if (!matches(key)) continue;
+      this.#bytes -= entry.bytes;
+      this.#values.delete(key);
+    }
+    for (const key of this.#pending.keys()) if (matches(key)) this.#pending.delete(key);
+  }
   diagnostics() { return { entries: this.#values.size, estimatedBytes: this.#bytes, inFlight: this.#pending.size }; }
 }
 

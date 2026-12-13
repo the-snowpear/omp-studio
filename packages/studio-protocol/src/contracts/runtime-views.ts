@@ -1,3 +1,6 @@
+import type { CoreOperation } from "./commands.js";
+import type { StudioRuntimeSettingsGetResult } from "./runtime-settings.js";
+import type { WorkbenchOperation, WorkbenchResultMap } from "./workbench.js";
 import type { ComposerMentionCategory, ComposerMentionResult } from "./composer-mentions.js";
 import { type ChromeRelayHostOperation, type ChromeRelayHostStatus } from "./managed-browser.js";
 import { ARCHIVE_QUERY_KINDS, type ArchiveQueryOperation, type ArchiveQueryResultMap } from "./archive.js";
@@ -74,8 +77,23 @@ export interface SessionRewindPreview {
   readonly previewToken: string;
 }
 
+/** Distinct wire kind keeps old command clients on their original receipt path. */
+export const WORKBENCH_VIEW_KINDS = [
+  "runtime.settings.get", "settings.registry.read", "accounts.status", "accounts.status.details",
+  "session.speed.get", "session.warming.get", "models.presets.list", "search.credentials.list",
+] as const;
+export type WorkbenchViewKind = typeof WORKBENCH_VIEW_KINDS[number];
+export type WorkbenchView = Extract<WorkbenchOperation | CoreOperation, { kind: WorkbenchViewKind }>;
+export type WorkbenchViewResults = Pick<WorkbenchResultMap, Exclude<WorkbenchViewKind, "runtime.settings.get">> & {
+  "runtime.settings.get": StudioRuntimeSettingsGetResult;
+};
+export function isWorkbenchViewKind(kind: string): kind is WorkbenchViewKind {
+  return (WORKBENCH_VIEW_KINDS as readonly string[]).includes(kind);
+}
+
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
+  | { kind: "runtime.views.workbenchRead"; sessionId: string; read: WorkbenchView }
  | Extract<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }>
  | ArchiveQueryOperation
   | Extract<SelectiveCommitOperation, { kind: keyof SelectiveCommitQueryInputMap }>
@@ -100,7 +118,8 @@ export type RuntimeViewOperation =
   | { kind: "live.webrtc.mute"; sessionId: string; audioId: string; muted: boolean }
   | { kind: "live.webrtc.release"; sessionId: string; audioId: string };
 export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServicesQueryResultMap, SelectiveCommitQueryResultMap, PromptHistoryQueryResultMap {
- "browser.relayHost.status": ChromeRelayHostStatus;
+  "runtime.views.workbenchRead": WorkbenchViewResults[WorkbenchViewKind];
+  "browser.relayHost.status": ChromeRelayHostStatus;
   "composer.attachment.import": { uri: string; path: string; pending?: boolean };
   "composer.mentions.read": ComposerMentionResult;
   "runtime.close.confirm": { allowed: boolean };
@@ -120,7 +139,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "live.webrtc.mute": LiveAudioState;
   "live.webrtc.release": LiveAudioState;
 }
-export const RUNTIME_VIEW_KINDS = ["browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "composer.attachment.import", "composer.mentions.read", "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "session.rewind.preview", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
+export const RUNTIME_VIEW_KINDS = ["runtime.views.workbenchRead", "browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "composer.attachment.import", "composer.mentions.read", "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "session.rewind.preview", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
 export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["kind"] {
   return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
 }

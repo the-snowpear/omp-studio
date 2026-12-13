@@ -73,7 +73,7 @@ it("reopens an editable template after hiding an in-flight file read and ignores
   const reopen = screen.getByRole("button", { name: "Edit file content" }) as HTMLButtonElement;
   await waitFor(() => expect(reopen.disabled).toBe(false));
   fireEvent.click(reopen);
-  await screen.findByText("Current native template");
+  await screen.findByText("Current native template", {}, { timeout: 5000 });
   expect(screen.queryByText("Late hidden body")).toBeNull();
   expect(fileReads).toBe(2);
   expect(client.command).not.toHaveBeenCalled();

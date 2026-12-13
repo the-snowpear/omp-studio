@@ -703,7 +703,7 @@ export interface HostUsageService {
    * Loopback endpoint of the native statistics dashboard. Starts the dashboard
    * when nothing is listening yet, so `available` means a server answered.
    */
-  dashboard?(): Promise<import("@omp-studio/client-contract").StatsDashboardReadModel>;
+  dashboard?(input?: QueryInput<"stats.dashboard">): Promise<QueryResult<"stats.dashboard">>;
 }
 
 /** Input accepted by the semantic interaction responder. */
