@@ -2,7 +2,7 @@ import { ArchiveActivityPane } from "../history/ArchiveExplorer";
 // The archive pane is shared with History; its styles ship with that page, so load them here too.
 import "../history/archive.css";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type AnimationEvent, type CSSProperties } from "react";
 import type {
   ClientBootstrap,
   ClientInteraction,
@@ -22,7 +22,6 @@ import type {
 } from "@omp-studio/studio-protocol";
 import {
   WorkspaceDialog,
-  WorkspaceEmpty,
   WorkspaceStatus,
 } from "../workspaces/Workspace";
 import { PageTabBar } from "../PageTabBar";
@@ -305,7 +304,10 @@ export function EvaluationPage({
           : await client.query("evaluations.rows", { id, offset, limit: 30 });
         if (active) setPage(result);
       } catch (cause) {
-        if (active) setError({ cause, kind: "read" });
+        if (active) {
+          setRecord((current) => (current && current.spec.kind !== tab ? undefined : current));
+          setError({ cause, kind: "read" });
+        }
       }
     };
     let stop: (() => void) | undefined;
@@ -615,13 +617,14 @@ export function EvaluationPage({
         : t("对比报告：先在「历史记录」中选择一份要对比的报告。", "Compare: choose a report to compare in History first."),
     );
   // Tabs are siblings: the next pane drifts in from the side the user moved towards.
-  const lastTab = useRef(tab),
-    tabDir = useRef<"fwd" | "back" | "">("");
-  if (lastTab.current !== tab) {
-    tabDir.current = EVALUATION_KINDS.indexOf(tab) >= EVALUATION_KINDS.indexOf(lastTab.current) ? "fwd" : "back";
-    lastTab.current = tab;
-  }
-  const paneClass = tabDir.current ? ` tab-pane-enter-${tabDir.current}` : "";
+  // Drop the entrance class on completion so it does not retain a permanent z-index stacking context.
+  const [tabDir, setTabDir] = useState<"fwd" | "back" | "">("");
+  const paneClass = tabDir ? ` tab-pane-enter-${tabDir}` : "";
+  const clearTabAnim = (event: AnimationEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && event.animationName === "omp-enter") {
+      setTabDir("");
+    }
+  };
   // A real read for the new tab is still in flight: hold a skeleton rather than
   // the previous tab's report under the new title.
   const staleRecord = !preview && !!record && record.spec.kind !== tab;
@@ -644,6 +647,7 @@ export function EvaluationPage({
         value={tab}
         onChange={(value) => {
           pendingIntentRef.current = undefined;
+          setTabDir(EVALUATION_KINDS.indexOf(value) >= EVALUATION_KINDS.indexOf(tab) ? "fwd" : "back");
           setTab(value);
           setSelected(undefined);
           setOffset(0);
@@ -745,7 +749,7 @@ export function EvaluationPage({
             </button>
           </div>
         ) : null}
-        <div className={`eval-pane${paneClass}`} key={tab}>
+        <div className={`eval-pane${paneClass}`} key={tab} onAnimationEnd={clearTabAnim}>
         {draft ? (
           <div className="eval-create">
             <div className="eval-toolbar eval-create-head">
@@ -817,7 +821,7 @@ export function EvaluationPage({
           </div>
         ) : staleRecord ? (
           <div className="eval-run-stack" aria-busy="true">
-            <div className="eval-run eval-skeleton" aria-label={t("正在读取评测", "Loading evaluation")}>
+            <div className="eval-run eval-skeleton" role="status" aria-label={t("正在读取评测", "Loading evaluation")}>
               <span className="eval-skel w40" />
               <span className="eval-skel w25" />
               <div className="eval-skel-grid">
@@ -846,11 +850,11 @@ export function EvaluationPage({
                   </span>
                   {runSubjects.length ? (
                     <div className="eval-run-subjects">
-                      {runSubjects.map((subject) =>
+                      {runSubjects.map((subject, index) =>
                         subject.kind === "model" ? (
-                          <ModelBadge key={subject.value} selector={subject.value} compact />
+                          <ModelBadge key={`${subject.kind}:${subject.value}:${index}`} selector={subject.value} compact />
                         ) : (
-                          <span key={subject.value} className="eval-subject">
+                          <span key={`${subject.kind}:${subject.label}:${index}`} className="eval-subject">
                             <small>{subject.label}</small>
                             {subject.value}
                           </span>
@@ -900,7 +904,12 @@ export function EvaluationPage({
                   <span className="eval-stat-note">
                     <i className={`eval-dot ${record.failed ? "red" : "green"}`} />
                     {record.failed
-                      ? t(`占 ${Math.round((record.failed / Math.max(1, record.total)) * 100)}%`, `${Math.round((record.failed / Math.max(1, record.total)) * 100)}% of total`)
+                      ? record.total > 0
+                        ? t(
+                            `占 ${Math.min(100, Math.round((record.failed / record.total) * 100))}%`,
+                            `${Math.min(100, Math.round((record.failed / record.total) * 100))}% of total`,
+                          )
+                        : t(`${record.failed} 次失败`, `${record.failed} failed`)
                       : t("没有失败请求", "No failed requests")}
                   </span>
                 </div>
@@ -1110,7 +1119,15 @@ export function EvaluationPage({
                 </header>
                 <ol className="eval-approval-stages">
                   {(["inputs", "grader", "plan"] as const).map((stage, index) => {
-                    const state = approvals[stage] === "current" ? "done" : stage === nextStage ? "next" : approvals[stage] === "stale" ? "stale" : "todo";
+                    const reviewDisabled = busy || working || !!record.clientInteraction || !record.detail.nativeState;
+                    const state =
+                      approvals[stage] === "current"
+                        ? "done"
+                        : approvals[stage] === "stale"
+                          ? "stale"
+                          : stage === nextStage && !reviewDisabled
+                            ? "next"
+                            : "todo";
                     return (
                       <li key={stage} className={`eval-step ${state}`} style={{ "--i": index } as CSSVars}>
                         <div className="eval-step-track">
@@ -1139,9 +1156,7 @@ export function EvaluationPage({
                         </span>
                         <button
                           className={`btn small ${state === "done" ? "" : "outline"}`}
-                          disabled={
-                            busy || working || !!record.clientInteraction || !record.detail.nativeState
-                          }
+                          disabled={reviewDisabled}
                           onClick={() => control({ action: "approve", stage })}
                         >
                           {t("审查", "Review")}

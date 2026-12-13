@@ -39,12 +39,80 @@ export function getPreviewSkillshareSearch(zh = isZh()): SkillshareResultMap["sk
   return { hits, total: hits.length, page: 0, perPage: 20 };
 }
 
-export function getPreviewSkillsharePackage(zh = isZh()): SkillshareResultMap["skillshare.package"] {
-  const hit = buildHit(zh);
+export function getPreviewSkillsharePackage(
+  zh = isZh(),
+  name?: string,
+  requestedVersion?: string,
+  marks = true,
+): SkillshareResultMap["skillshare.package"] {
+  const all = [buildHit(zh), ...moreHits(zh)];
+  const hit = (name ? all.find((item) => item.package === name) : undefined) ?? all[0]!;
+  const owner = hit.package.startsWith("@") && hit.package.includes("/")
+    ? hit.package.slice(1, hit.package.indexOf("/"))
+    : "studio";
+  const parts = hit.version.split(".").map(Number);
+  const prevVersion =
+    parts.length === 3 && parts.every(Number.isFinite)
+      ? parts[1]! > 0
+        ? `${parts[0]}.${parts[1]! - 1}.0`
+        : parts[2]! > 0
+          ? `${parts[0]}.${parts[1]}.${parts[2]! - 1}`
+          : `${Math.max(0, parts[0]! - 1)}.9.0`
+      : "1.0.0";
+  const hasScripts = hit.package === "@studio/service-review" || hit.package === "@lab/flaky-hunter";
+  const versions = [
+    {
+      version: hit.version,
+      integrity: "sha512-3f9c2a17",
+      bytes: 4120,
+      fileCount: hasScripts ? 2 : 1,
+      hasScripts,
+      yanked: false,
+      ...(hit.deprecated ? { deprecated: hit.deprecated } : {}),
+      publishedAt: hit.updatedAt,
+    },
+    ...(prevVersion !== hit.version
+      ? [
+          {
+            version: prevVersion,
+            integrity: "sha512-9b71ce42",
+            bytes: 3000,
+            fileCount: 1,
+            hasScripts: false,
+            yanked: false,
+            publishedAt: hit.updatedAt - 86400000,
+          },
+        ]
+      : []),
+  ];
+  const chosen =
+    (requestedVersion ? versions.find((row) => row.version === requestedVersion) : undefined) ??
+    versions[0]!;
+  const keywords = hit.package
+    .replace(/^@/, "")
+    .split(/[/-]+/u)
+    .filter(Boolean);
   return {
-    package: hit.package, description: hit.description, keywords: ["services", "review"], owners: ["studio"], tags: { latest: "1.2.0", stable: "1.1.0" }, totalVersions: 2,
-    versions: [{ version: "1.2.0", integrity: "sha512-3f9c2a17", bytes: 4120, fileCount: 2, hasScripts: true, yanked: false, publishedAt: hit.updatedAt }, { version: "1.1.0", integrity: "sha512-9b71ce42", bytes: 3000, fileCount: 1, hasScripts: false, yanked: false, publishedAt: hit.updatedAt - 86400000 }],
-    selected: { version: { version: "1.2.0", integrity: "sha512-3f9c2a17", bytes: 4120, fileCount: 2, hasScripts: true, yanked: false, publishedAt: hit.updatedAt }, files: [{ path: "SKILL.md", size: 3800, executable: false }, { path: "scripts/check.sh", size: 320, executable: true }], publisher: "studio", provenance: zh ? "演示：来自已验证的发布工作流" : "Demo: from verified release workflow" },
+    package: hit.package,
+    description: hit.description,
+    keywords,
+    owners: [owner],
+    tags: { latest: hit.version, ...(versions[1] ? { stable: versions[1].version } : {}) },
+    totalVersions: versions.length,
+    versions,
+    selected: {
+      version: chosen,
+      files: chosen.hasScripts
+        ? [
+            { path: "SKILL.md", size: 3800, executable: false },
+            { path: "scripts/check.sh", size: 320, executable: true },
+          ]
+        : [{ path: "SKILL.md", size: 3000, executable: false }],
+      publisher: owner,
+      provenance: marks
+        ? (zh ? "演示：来自已验证的发布工作流" : "Demo: from verified release workflow")
+        : (zh ? "来自已验证的发布工作流" : "From verified release workflow"),
+    },
   };
 }
 
@@ -59,7 +127,19 @@ export function getPreviewSkillshareInstalled(): SkillshareResultMap["skillshare
 
 export function getPreviewSkillshareTokens(): SkillshareResultMap["skillshare.tokens"] {
   const hit = buildHit(true);
-  return { tokens: [{ id: "demo-ci", name: "Release CI", packages: [hit.package], createdAt: hit.updatedAt - 86400000, expiresAt: hit.updatedAt + 2592000000 }] };
+  const day = 86400000;
+  const now = Date.now();
+  return {
+    tokens: [
+      {
+        id: "demo-ci",
+        name: "Release CI",
+        packages: [hit.package],
+        createdAt: now - 3 * day,
+        expiresAt: now + 90 * day,
+      },
+    ],
+  };
 }
 
 export const PREVIEW_SKILLSHARE_STATUS = getPreviewSkillshareStatus();

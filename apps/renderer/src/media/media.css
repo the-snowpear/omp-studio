@@ -230,7 +230,7 @@
 
 /* ---------- Preview column ---------- */
 .al-inspector-slot {
-  position: sticky; top: var(--sp-12);
+  position: sticky; top: calc(59px + var(--sp-12));
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--r-12);

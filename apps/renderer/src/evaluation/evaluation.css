@@ -446,6 +446,7 @@ td > .eval-fold[data-open] { height: auto; }
   transition: border-color var(--dur-slow) var(--ease), box-shadow var(--dur-slow) var(--ease);
 }
 .eval-run.tone-neutral { border-color: var(--border); }
+.eval-run:has(.eval-export[open]) { z-index: var(--z-menu); }
 /* The light layer keeps the card itself unclipped, so the export menu can leave it. */
 .eval-run-light {
   position: absolute;

@@ -101,7 +101,7 @@ export function ExtensionLayersPane({ client, sessionId, visible }: { client: St
         {lockedCount ? <span className="cap-sum-stat"><Icon name="lock" extra="xs" /><strong>{lockedCount}</strong><span className="muted">{zh ? "已锁定" : "locked"}</span></span> : null}
       </div> : null}
     </div>
-    <p className="ext-layers-hint" key={scope}><Icon name="info" extra="xs" />{scope === "global" ? t("r195.ext.globalHint") : t("r195.ext.projectHint")}</p>
+    <p className="ext-layers-hint" key={`${scope}-hint`}><Icon name="info" extra="xs" />{scope === "global" ? t("r195.ext.globalHint") : t("r195.ext.projectHint")}</p>
     {error ? <p className="r195-error" role="alert">{error}</p> : null}
     {loading && !data ? <div className="ext-empty" role="status"><span className="spinner" aria-hidden="true" /><span>{t("r195.common.loading")}</span></div> : null}
     {data && items.length === 0 ? <div className="ext-empty">
@@ -109,7 +109,7 @@ export function ExtensionLayersPane({ client, sessionId, visible }: { client: St
       <strong>{filter ? t("r195.ext.noMatch") : t("r195.ext.empty")}</strong>
       {filter ? <button type="button" className="btn small outline" onClick={() => setFilter("")}>{zh ? "清除搜索" : "Clear search"}</button> : null}
     </div> : null}
-    <div className="ext-groups" key={scope}>
+    <div className="ext-groups" key={`${scope}-groups`}>
       {groups.map(group => <section className="ext-group" key={group.source} aria-label={t(`r195.ext.source.${group.source}`)}>
         <header className="ext-group-head">
           <span className="ext-group-title">{t(`r195.ext.source.${group.source}`)}</span>

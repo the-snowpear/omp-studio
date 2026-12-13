@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type {
   EvaluationRecord,
   EvaluationResultPage,
@@ -13,15 +13,21 @@ type T = (cn: string, en: string) => string;
 type Vars = CSSProperties & Record<`--${string}`, string | number>;
 
 /** A region that folds open under the control that owns it. The body mounts on
- * first open and stays mounted, so closing folds it away instead of cutting it. */
-export function Fold({ open, children, className }: { open: boolean; children: ReactNode; className?: string }) {
+ * first open and stays mounted, so closing folds it away instead of cutting it.
+ * Accepts a render function so collapsed rows skip eager JSX and JSON.stringify work. */
+export function Fold({ open, children, className }: { open: boolean; children: ReactNode | (() => ReactNode); className?: string }) {
   const [seen, setSeen] = useState(open);
   if (open && !seen) setSeen(true);
   return (
     <div className={`eval-fold${className ? ` ${className}` : ""}`} data-open={open || undefined} aria-hidden={!open || undefined} inert={!open || undefined}>
-      <div className="eval-fold-inner">{seen ? children : null}</div>
+      <div className="eval-fold-inner">{seen ? (typeof children === "function" ? children() : children) : null}</div>
     </div>
   );
+}
+
+function LazyJsonPre({ value }: { value: unknown }) {
+  const formatted = useMemo(() => JSON.stringify(value, null, 2), [value]);
+  return <pre>{formatted}</pre>;
 }
 
 /* Provider identity: a stable hue per provider, never a status colour. */
@@ -92,45 +98,66 @@ function NativeDetails({ value, t }: { value: unknown; t: T }) {
   );
 }
 function Probability({ value }: { value: unknown }) {
+  const valid = typeof value === "number" && Number.isFinite(value);
+  const pct = valid ? Math.max(0, Math.min(100, value * 100)) : 0;
   return (
     <span className="eval-probability">
       <span className="eval-probability-track">
-        <i style={{ width: `${typeof value === "number" ? value * 100 : 0}%` }} />
+        <i style={{ width: `${pct}%` }} />
       </span>
-      {typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "—"}
+      {valid ? `${(value * 100).toFixed(1)}%` : "—"}
     </span>
   );
 }
 /** Train and held-out score per round. Lines and the area are drawn in a
  * stretched SVG; points and labels are HTML placed by percentage, so text and
  * dots keep their size at any width. */
-function RatchetChart({ metrics, best, t }: { metrics: EvaluationMetricRow[]; best: unknown; t: T }) {
+function RatchetChart({ metrics, best, lowerBetter = false, t }: { metrics: EvaluationMetricRow[]; best: unknown; lowerBetter?: boolean; t: T }) {
   const gradient = useId().replace(/:/g, "");
   const values = metrics
     .flatMap((r) => [r.metrics.train, r.metrics.test])
-    .filter((x): x is number => x !== null && x !== undefined);
+    .filter((x): x is number => typeof x === "number" && Number.isFinite(x));
   if (!values.length) return null;
   const rawLow = Math.min(...values),
     rawHigh = Math.max(...values),
-    pad = (rawHigh - rawLow || 0.1) * 0.18,
-    low = rawLow - pad,
-    high = rawHigh + pad,
+    flat = rawHigh === rawLow,
+    axisLow = flat ? rawLow - 0.05 : rawLow,
+    axisHigh = flat ? rawHigh + 0.05 : rawHigh,
+    pad = (axisHigh - axisLow) * 0.18,
+    low = axisLow - pad,
+    high = axisHigh + pad,
     extent = high - low;
   const x = (i: number) => (metrics.length < 2 ? 50 : 4 + (i * 92) / (metrics.length - 1));
   const y = (n: number) => 100 - ((n - low) / extent) * 100;
   const points = (key: "train" | "test") =>
-    metrics.flatMap((m, i) => (m.metrics[key] == null ? [] : [[x(i), y(m.metrics[key]!)] as const]));
+    metrics.flatMap((m, i) => {
+      const value = m.metrics[key];
+      return typeof value === "number" && Number.isFinite(value) ? [[x(i), y(value)] as const] : [];
+    });
   const test = points("test");
   const area = test.length > 1
     ? `M${test[0]![0]},100 ${test.map(([px, py]) => `L${px},${py}`).join(" ")} L${test.at(-1)![0]},100 Z`
     : "";
   const baseline = metrics[0]?.metrics.test;
   const bestRow = metrics.find((m) => m.id === best) ?? metrics.reduce<EvaluationMetricRow | undefined>(
-    (top, m) => (m.metrics.test != null && (top?.metrics.test == null || m.metrics.test > top.metrics.test!) ? m : top),
+    (top, m) => {
+      const candidate = m.metrics.test;
+      const current = top?.metrics.test;
+      if (typeof candidate !== "number" || !Number.isFinite(candidate)) return top;
+      if (typeof current !== "number" || !Number.isFinite(current)) return m;
+      return (lowerBetter ? candidate < current : candidate > current) ? m : top;
+    },
     undefined,
   );
-  const lift = bestRow?.metrics.test != null && baseline != null ? bestRow.metrics.test - baseline : undefined;
-  const ticks = [0, 0.5, 1].map((p) => rawHigh - p * (rawHigh - rawLow || 0.1));
+  const lift =
+    typeof bestRow?.metrics.test === "number" &&
+    Number.isFinite(bestRow.metrics.test) &&
+    typeof baseline === "number" &&
+    Number.isFinite(baseline)
+      ? bestRow.metrics.test - baseline
+      : undefined;
+  const improved = lift !== undefined && (lowerBetter ? lift <= 0 : lift >= 0);
+  const ticks = [0, 0.5, 1].map((p) => axisHigh - p * (axisHigh - axisLow));
   return (
     <figure className="eval-trend">
       <figcaption>
@@ -148,7 +175,7 @@ function RatchetChart({ metrics, best, t }: { metrics: EvaluationMetricRow[]; be
               {t("最佳", "Best")} <b>{bestRow.label}</b>
               <span className="mono">{number(bestRow.metrics.test, 3)}</span>
               {lift !== undefined && bestRow.id !== metrics[0]?.id ? (
-                <em className={lift >= 0 ? "up" : "down"}>{lift >= 0 ? "+" : ""}{number(lift, 3)}</em>
+                <em className={improved ? "up" : "down"}>{lift >= 0 ? "+" : ""}{number(lift, 3)}</em>
               ) : null}
             </span>
           ) : null}
@@ -193,16 +220,17 @@ function RatchetChart({ metrics, best, t }: { metrics: EvaluationMetricRow[]; be
           </svg>
           <div className="eval-chart-points">
             {metrics.flatMap((m, i) =>
-              (["train", "test"] as const).map((key) =>
-                m.metrics[key] == null ? null : (
+              (["train", "test"] as const).map((key) => {
+                const value = m.metrics[key];
+                return typeof value !== "number" || !Number.isFinite(value) ? null : (
                   <span
                     key={`${m.id}:${key}`}
                     className={`eval-chart-dot ${key}${key === "test" && m.id === bestRow?.id ? " best" : ""}`}
-                    style={{ left: `${x(i)}%`, top: `${y(m.metrics[key]!)}%` }}
-                    title={`${m.label} · ${key === "train" ? t("训练", "Train") : t("留出", "Held-out")}: ${number(m.metrics[key], 3)}`}
+                    style={{ left: `${x(i)}%`, top: `${y(value)}%` }}
+                    title={`${m.label} · ${key === "train" ? t("训练", "Train") : t("留出", "Held-out")}: ${number(value, 3)}`}
                   />
-                ),
-              ),
+                );
+              }),
             )}
           </div>
         </div>
@@ -219,13 +247,14 @@ function RatchetChart({ metrics, best, t }: { metrics: EvaluationMetricRow[]; be
 /* Which way is better for each column; neutral columns get no winner. */
 const LOWER_BETTER = new Set(["ttft", "ttftP95", "cold.ttft", "warm.ttft", "cost", "durationMs", "testHalf", "prewarmed"]);
 const NEUTRAL = new Set(["lowerBound", "upperBound", "totalB", "pi90LowB", "pi90HighB"]);
-function columnStats(rows: EvaluationMetricRow[], key: string) {
+function columnStats(rows: EvaluationMetricRow[], key: string, ratchetLower = false) {
   const values = rows.map((row) => row.metrics[key]).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
   const max = Math.max(0, ...values.map(Math.abs));
   const distinct = new Set(values).size > 1;
+  const lower = LOWER_BETTER.has(key) || (ratchetLower && (key === "train" || key === "test"));
   const best = !distinct || NEUTRAL.has(key) || values.length < 2
     ? undefined
-    : LOWER_BETTER.has(key) ? Math.min(...values) : Math.max(...values);
+    : lower ? Math.min(...values) : Math.max(...values);
   return { max, best };
 }
 const decisionTone: Record<string, string> = { baseline: "neutral", keep: "green", revert: "red", rerun: "amber" };
@@ -315,7 +344,8 @@ export function EvaluationResults({
             ["testHalf", t("95% 区间半宽", "95% CI half-width")],
           ];
   const best = asObject(record.detail.best).variant;
-  const stats = Object.fromEntries(columns.map(([key]) => [key, columnStats(ranked, key)]));
+  const ratchetLower = record.spec.kind === "ratchet" && record.spec.direction === "lower";
+  const stats = Object.fromEntries(columns.map(([key]) => [key, columnStats(ranked, key, ratchetLower)]));
   const rankedColumn =
     kind === "benchmark"
       ? ({ decode: "decode", prefill: record.spec.kind === "benchmark" && record.spec.profile === "detailed" ? "prefill.prefill" : "prefill" } as Record<string, string>)[effectiveMetric] ?? effectiveMetric
@@ -336,7 +366,7 @@ export function EvaluationResults({
         : t("高亮为每列最优值", "Highlights mark the best value per column");
   return (
     <>
-      {kind === "ratchet" ? <RatchetChart metrics={record.metrics} best={best} t={t} /> : null}
+      {kind === "ratchet" ? <RatchetChart metrics={record.metrics} best={best} lowerBetter={ratchetLower} t={t} /> : null}
       {record.metrics.length ? (
         <section className="eval-board" aria-label={boardTitle}>
           <header className="eval-board-head">
@@ -369,7 +399,14 @@ export function EvaluationResults({
                 </label>
               </div>
             ) : (
-              <span className="eval-count">{ranked.length} {kind === "judgment" ? t("个问题", "questions") : kind === "ratchet" ? t("个版本", "variants") : t("个模型", "models")}</span>
+              <span className="eval-count">
+                {ranked.length}{" "}
+                {kind === "judgment"
+                  ? t("个问题", ranked.length === 1 ? "question" : "questions")
+                  : kind === "ratchet"
+                    ? t("个版本", ranked.length === 1 ? "variant" : "variants")
+                    : t("个模型", ranked.length === 1 ? "model" : "models")}
+              </span>
             )}
           </header>
           {kind === "size-bench" ? (
@@ -455,17 +492,18 @@ export function EvaluationResults({
                       </td>
                       {columns.map(([key]) => {
                         const value = row.metrics[key];
+                        const finite = typeof value === "number" && Number.isFinite(value);
                         const stat = stats[key]!;
-                        const isBest = stat.best !== undefined && value === stat.best;
-                        const width = typeof value === "number" && stat.max > 0 ? (Math.abs(value) / stat.max) * 100 : 0;
+                        const isBest = finite && stat.best !== undefined && value === stat.best;
+                        const width = finite && stat.max > 0 ? Math.min(100, (Math.abs(value) / stat.max) * 100) : 0;
                         return (
                           <td className={`numeric${isBest ? " is-best" : ""}${key === rankedColumn ? " ranked" : ""}`} key={key}>
                             <span className="eval-num">
                               <span className="eval-num-value">
-                                {isBest ? <i className="eval-best-dot" aria-label={t("最优", "Best")} /> : null}
+                                {isBest ? <i className="eval-best-dot" role="img" aria-label={t("最优", "Best")} /> : null}
                                 {number(value, key === "cost" ? 5 : kind === "ratchet" ? 3 : kind === "judgment" && key !== "answered" ? 2 : 1)}
                               </span>
-                              {typeof value === "number" && !NEUTRAL.has(key) ? (
+                              {finite && !NEUTRAL.has(key) ? (
                                 <span className="eval-num-bar" aria-hidden="true"><i style={{ width: `${width}%` }} /></span>
                               ) : null}
                             </span>
@@ -473,10 +511,10 @@ export function EvaluationResults({
                         );
                       })}
                     </tr>,
-                    <tr key={`${row.id}:native`} className={`eval-native-row${native ? " open" : ""}`}>
+                    <tr key={`${row.id}:native`} className={`eval-native-row${native ? " open" : ""}`} aria-hidden={!native || undefined}>
                       <td colSpan={columns.length + 2}>
                         <Fold open={native}>
-                          <pre>{JSON.stringify(row.detail ?? row.metrics, null, 2)}</pre>
+                          {() => <LazyJsonPre value={row.detail ?? row.metrics} />}
                         </Fold>
                       </td>
                     </tr>,
@@ -586,7 +624,7 @@ export function EvaluationResults({
               ? "fail"
               : (kind === "wm-bench" && asObject(data.result).status !== "pass") ||
                   (kind === "size-bench" && data.status !== "correct") ||
-                  (kind === "ratchet" && data.decision === "revert")
+                  (kind === "ratchet" && (data.decision === "revert" || data.decision === "rerun"))
                 ? "warn"
                 : "ok";
             const source =
@@ -667,6 +705,7 @@ export function EvaluationResults({
                   </span>
                 </button>
                 <Fold open={open}>
+                  {() => (
                   <div className="eval-result-body">
                     {failed ? (
                       <p className="eval-error">
@@ -676,11 +715,11 @@ export function EvaluationResults({
                     {source ? (
                       <section>
                         <h4>{t("原始样本", "Original input")}</h4>
-                        <pre>
-                          {typeof source.state === "string"
-                            ? source.state
-                            : JSON.stringify(source.state, null, 2)}
-                        </pre>
+                        {typeof source.state === "string" ? (
+                          <pre>{source.state}</pre>
+                        ) : (
+                          <LazyJsonPre value={source.state} />
+                        )}
                         {source.images?.length ? (
                           <p>
                             {t("图片", "Images")}: {source.images.join(", ")}
@@ -814,6 +853,7 @@ export function EvaluationResults({
                       <NativeDetails value={row.data} t={t} />
                     )}
                   </div>
+                  )}
                 </Fold>
               </article>
             );

@@ -54,3 +54,15 @@ it("saving a real configuration never starts a process and defaults to session l
   expect(client.command).not.toHaveBeenCalled();
   expect((screen.queryByRole("button", { name: "启动服务" }) as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
 });
+
+it("marks collapsed service logs inert so closed forms are unreachable by keyboard", async () => {
+  mount(true);
+  const rowBtn = (await screen.findAllByRole("button", { name: /web-dev/ }))[0]!;
+  fireEvent.click(rowBtn);
+  const fold = rowBtn.closest(".service-row")?.querySelector(".svc-fold");
+  expect(fold?.hasAttribute("data-open")).toBe(true);
+  expect(fold?.hasAttribute("inert")).toBe(false);
+  fireEvent.click(rowBtn);
+  expect(fold?.hasAttribute("data-open")).toBe(false);
+  expect(fold?.hasAttribute("inert")).toBe(true);
+});

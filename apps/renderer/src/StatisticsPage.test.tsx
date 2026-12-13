@@ -10,6 +10,7 @@ import { StatisticsPage } from "./StatisticsPage";
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  window.history.replaceState(null, "", "/");
 });
 
 function clientReturning(dashboard: { available: boolean; url?: string; reason?: string }) {
@@ -114,4 +115,18 @@ it("preview never fabricates an embed and never reaches the Host", async () => {
   expect(screen.getByText(/需关闭预览后查看/)).toBeTruthy();
   expect(client.query).not.toHaveBeenCalled();
   expect(client.command).not.toHaveBeenCalled();
+});
+
+it("hides demo copy in preview when marks=false", () => {
+  window.history.replaceState(null, "", "/?preview=1&marks=off");
+  const client = clientReturning({ available: false });
+  render(
+    <I18nProvider forcedLanguage="zh">
+      <PreviewModeProvider switchEnabled>
+        <StatisticsPage client={client} />
+      </PreviewModeProvider>
+    </I18nProvider>,
+  );
+  expect(screen.queryByText(/演示/)).toBeNull();
+  expect(screen.queryByText(/关闭预览/)).toBeNull();
 });

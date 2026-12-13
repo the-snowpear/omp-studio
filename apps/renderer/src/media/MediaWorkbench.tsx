@@ -90,6 +90,7 @@ export function MediaWorkbench({
   const [jobs, setJobs] = useState<MediaJob[]>([]);
   const [selected, setSelected] = useState<string>();
   const [detail, setDetail] = useState<MediaDetail>();
+  const [detailError, setDetailError] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -205,6 +206,7 @@ export function MediaWorkbench({
     setJobs(preview ? previewDetails.map((value) => value.job) : []);
     setSelected(preview ? example?.job.id : undefined);
     setDetail(preview ? example : undefined);
+    setDetailError(false);
     setFileChannel(preview);
     setReview(undefined);
     setCloseId(undefined);
@@ -306,11 +308,15 @@ export function MediaWorkbench({
       try {
         const value = await invoke("media.read", { sessionId, id: selected });
         if (!alive) return;
+        setDetailError(false);
         setDetail(value);
         if (active(value.job)) timer = setTimeout(() => void poll(), 2000);
         else if (value.outputs.length) onArtifactsChanged();
       } catch (cause) {
-        if (alive) setError(hostErrorMessage(cause, "Cannot read media task"));
+        if (alive) {
+          setDetailError(true);
+          setError(hostErrorMessage(cause, "Cannot read media task"));
+        }
       }
     };
     void poll();
@@ -359,12 +365,17 @@ export function MediaWorkbench({
     try {
       const optionalNumber = (value: string) =>
         value.trim() ? Number(value) : undefined;
+      const validImageAspect = aspect === "21:9" || aspect === "9:21" ? "" : aspect;
+      const validSpeechFormat =
+        choice?.formats?.length && !choice.formats.includes(format)
+          ? choice.formats[0]!
+          : format;
       const fields: Record<string, unknown> =
         type === "image"
           ? {
               prompt,
               inputArtifacts: picked,
-              aspectRatio: aspect || undefined,
+              aspectRatio: validImageAspect || undefined,
               imageSize: size || undefined,
               count: show("count") ? count : undefined,
             }
@@ -394,7 +405,7 @@ export function MediaWorkbench({
               ? {
                   text,
                   voice: voice || undefined,
-                  format,
+                  format: validSpeechFormat,
                   speed: show("speed") ? optionalNumber(speed) : undefined,
                   sampleRate: show("sampleRate")
                     ? optionalNumber(sampleRate)
@@ -488,10 +499,14 @@ export function MediaWorkbench({
     setPicked([]);
     setReview(undefined);
     setFormat("wav");
+    if (next === "image" && (aspect === "21:9" || aspect === "9:21")) {
+      setAspect("");
+    }
   };
   const chooseJob = (job: MediaJob) => {
     setSelected(job.id);
     setDetail(preview ? demos.current.get(job.id) : undefined);
+    setDetailError(false);
     setCloseId(undefined);
     setError("");
   };
@@ -769,7 +784,7 @@ export function MediaWorkbench({
                         const src = thumbFor(row);
                         return (
                           <i key={row.artifactId} style={{ "--i": index } as CSSProperties}>
-                            {src ? <img src={src} alt="" /> : <Icon name={row.kind === "audio" ? "pulse" : row.kind === "video" ? "play" : "image"} extra="xs" />}
+                            {src ? <img src={src} alt="" loading="lazy" decoding="async" /> : <Icon name={row.kind === "audio" ? "pulse" : row.kind === "video" ? "play" : "image"} extra="xs" />}
                           </i>
                         );
                       })}
@@ -788,7 +803,7 @@ export function MediaWorkbench({
                   <div className="media-input-list mw-ref-grid">
                     {inputList.map((row, index) => {
                       const on = picked.includes(row.artifactId);
-                      const src = thumbFor(row);
+                      const src = refsOpen ? thumbFor(row) : undefined;
                       return (
                         <label
                           key={row.artifactId}
@@ -811,7 +826,7 @@ export function MediaWorkbench({
                           />
                           <span className="mw-ref-thumb" data-kind={row.kind}>
                             {src ? (
-                              <img src={src} alt="" />
+                              <img src={src} alt="" loading="lazy" decoding="async" />
                             ) : (
                               <Icon
                                 name={
@@ -916,8 +931,10 @@ export function MediaWorkbench({
                   className="select"
                   value={model}
                   onChange={(event) => {
-                    setModel(event.target.value);
-                    setFormat("wav");
+                    const nextModel = event.target.value;
+                    const nextChoice = matching.find((row) => row.selector === nextModel);
+                    setModel(nextModel);
+                    setFormat(nextChoice?.formats?.[0] ?? "wav");
                     setReview(undefined);
                   }}
                 >
@@ -1086,7 +1103,11 @@ export function MediaWorkbench({
                     </span>
                     <ChoiceChips
                       labelledBy={`${fieldId}-format`}
-                      value={format}
+                      value={
+                        choice?.formats?.length && !choice.formats.includes(format)
+                          ? choice.formats[0]!
+                          : format
+                      }
                       onChange={setFormat}
                       options={(choice?.formats ?? ["wav"]).map((value) => ({
                         value,
@@ -1689,12 +1710,34 @@ export function MediaWorkbench({
                 </div>
               </>
             ) : selected && visibleJobs.some((job) => job.id === selected) ? (
-              <div className="mw-stage-empty" role="status">
-                <span className="mw-pending-orb">
-                  <Icon name="clock" />
-                </span>
-                <strong>{t("正在读取任务…", "Loading task…")}</strong>
-              </div>
+              detailError ? (
+                <div className="mw-stage-empty" role="alert">
+                  <span className="mw-empty-tile">
+                    <Icon name="alert" />
+                  </span>
+                  <strong>{t("无法读取任务详情", "Could not load task details")}</strong>
+                  <button
+                    type="button"
+                    className="btn small outline"
+                    disabled={busy}
+                    onClick={() => {
+                      setDetailError(false);
+                      setError("");
+                      setRefresh((value) => value + 1);
+                    }}
+                  >
+                    <Icon name="refresh" extra="sm" />
+                    {t("重试", "Retry")}
+                  </button>
+                </div>
+              ) : (
+                <div className="mw-stage-empty" role="status">
+                  <span className="mw-pending-orb">
+                    <Icon name="clock" />
+                  </span>
+                  <strong>{t("正在读取任务…", "Loading task…")}</strong>
+                </div>
+              )
             ) : (
               <div className="mw-stage-empty">
                 <span className="mw-empty-tile">
@@ -1803,10 +1846,8 @@ function ChoiceChips({
   onChange(value: string): void;
 }) {
   const group = useRef<HTMLDivElement>(null);
-  const current = Math.max(
-    0,
-    options.findIndex((option) => option.value === value),
-  );
+  const matched = options.findIndex((option) => option.value === value);
+  const focusIndex = matched >= 0 ? matched : 0;
   return (
     <div
       ref={group}
@@ -1814,6 +1855,7 @@ function ChoiceChips({
       role="radiogroup"
       aria-labelledby={labelledBy}
       onKeyDown={(event) => {
+        if (!options.length) return;
         const step =
           event.key === "ArrowRight" || event.key === "ArrowDown"
             ? 1
@@ -1822,7 +1864,7 @@ function ChoiceChips({
               : 0;
         if (!step) return;
         event.preventDefault();
-        const next = (current + step + options.length) % options.length;
+        const next = (focusIndex + step + options.length) % options.length;
         onChange(options[next]!.value);
         group.current
           ?.querySelectorAll<HTMLButtonElement>("[role=radio]")
@@ -1834,8 +1876,8 @@ function ChoiceChips({
           type="button"
           role="radio"
           key={option.value || "default"}
-          aria-checked={index === current}
-          tabIndex={index === current ? 0 : -1}
+          aria-checked={index === matched}
+          tabIndex={index === focusIndex ? 0 : -1}
           className="mw-chip"
           onClick={() => onChange(option.value)}
         >

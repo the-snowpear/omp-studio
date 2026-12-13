@@ -1,7 +1,16 @@
 import { SlidingTabs } from "../SlidingTabs";
 import { AppSelect } from "../AppSelect";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type AnimationEvent,
+  type CSSProperties,
+} from "react";
 import { Icon, type IconName } from "../icons";
+import { motionReduced } from "../motion";
 import { WorkspaceDialog } from "../workspaces/Workspace";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import {
@@ -16,9 +25,9 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import {
   getPreviewSkillsharePackage,
   getPreviewSkillshareSearch,
+  getPreviewSkillshareTokens,
   PREVIEW_SKILLSHARE_INSTALLED,
   PREVIEW_SKILLSHARE_STATUS,
-  PREVIEW_SKILLSHARE_TOKENS,
 } from "../preview/skillsharePreview";
 import "./skillshare.css";
 
@@ -231,7 +240,7 @@ export function SkillsharePane({
       setStatus(PREVIEW_SKILLSHARE_STATUS);
       setSearch(getPreviewSkillshareSearch(zh));
       setInstalled(PREVIEW_SKILLSHARE_INSTALLED);
-      setTokens(PREVIEW_SKILLSHARE_TOKENS);
+      setTokens(getPreviewSkillshareTokens());
       return;
     }
     if (!available || !sessionId || !visible) return;
@@ -411,7 +420,7 @@ export function SkillsharePane({
   ) =>
     void run(async (generation) => {
       if (preview) {
-        const previewPkg = getPreviewSkillsharePackage(zh);
+        const previewPkg = getPreviewSkillsharePackage(zh, name, requestedVersion, marks);
         setDetail(previewPkg);
         setPackageName(previewPkg.package);
         return;
@@ -430,7 +439,14 @@ export function SkillsharePane({
   const find = (page = 0) =>
     void run(async (generation) => {
       if (preview) {
-        setSearch(getPreviewSkillshareSearch(zh));
+        const base = getPreviewSkillshareSearch(zh);
+        const needle = query.trim().toLowerCase();
+        const hits = needle
+          ? base.hits.filter((hit) =>
+              `${hit.package} ${hit.description}`.toLowerCase().includes(needle),
+            )
+          : base.hits;
+        setSearch({ ...base, hits, total: hits.length });
         return;
       }
       const value = await invoke("skillshare.search", {
@@ -481,7 +497,14 @@ export function SkillsharePane({
   const explore = () =>
     void run(async (generation) => {
       if (preview) {
-        setSearch(getPreviewSkillshareSearch(zh));
+        const base = getPreviewSkillshareSearch(zh);
+        const needle = query.trim().toLowerCase();
+        const hits = needle
+          ? base.hits.filter((hit) =>
+              `${hit.package} ${hit.description}`.toLowerCase().includes(needle),
+            )
+          : base.hits;
+        setSearch({ ...base, hits, total: hits.length });
         return;
       }
       const home = await invoke("skillshare.home", {
@@ -504,9 +527,15 @@ export function SkillsharePane({
     });
   const installForm = useRef<HTMLInputElement>(null);
   const fillInstallForm = (spec: string) => {
-    setSpecs(spec);
+    setSpecs((current) => {
+      const existing = words(current);
+      return existing.includes(spec) ? current : [...existing, spec].join(" ");
+    });
     installForm.current?.focus({ preventScroll: true });
-    installForm.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    installForm.current?.scrollIntoView?.({
+      block: "nearest",
+      behavior: motionReduced() ? "auto" : "smooth",
+    });
   };
   const disabledReason = !enabled
     ? t(
@@ -518,13 +547,21 @@ export function SkillsharePane({
     !preview &&
     (!status?.privateTokenChannel ||
       !globalThis.ompStudioChrome?.revealSkillshareToken);
+  const privateChannelReady = Boolean(
+    status?.privateTokenChannel &&
+      (preview || globalThis.ompStudioChrome?.revealSkillshareToken),
+  );
   const pageCount = search
     ? Math.max(1, Math.ceil(search.total / Math.max(1, search.perPage)))
     : 1;
-  const numberFormat = new Intl.NumberFormat(zh ? "zh-CN" : "en-US", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  });
+  const numberFormat = useMemo(
+    () =>
+      new Intl.NumberFormat(zh ? "zh-CN" : "en-US", {
+        notation: "compact",
+        maximumFractionDigits: 1,
+      }),
+    [zh],
+  );
   const dateFormat = (at: number) =>
     new Date(at).toLocaleDateString(zh ? "zh-CN" : "en-US", {
       ...(new Date(at).getFullYear() === new Date().getFullYear()
@@ -536,13 +573,17 @@ export function SkillsharePane({
   const scopeLabel = (value: "project" | "user") =>
     value === "project" ? t("当前项目", "Project") : t("当前用户", "User");
   const tabOrder = ["browse", "installed", "manage", "tokens"] as const;
-  const tabDir = useRef<"fwd" | "back">("fwd");
-  const lastTab = useRef(tab);
-  if (lastTab.current !== tab) {
-    tabDir.current =
-      tabOrder.indexOf(tab) >= tabOrder.indexOf(lastTab.current) ? "fwd" : "back";
-    lastTab.current = tab;
-  }
+  const [tabAnim, setTabAnim] = useState<"" | "fwd" | "back">("");
+  const switchTab = (next: (typeof tabOrder)[number]) => {
+    if (next === tab) return;
+    setTabAnim(tabOrder.indexOf(next) >= tabOrder.indexOf(tab) ? "fwd" : "back");
+    setTab(next);
+  };
+  const clearTabAnim = (event: AnimationEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && event.animationName === "omp-enter") {
+      setTabAnim("");
+    }
+  };
   const actionTone = (state: SkillshareActionState["state"]) =>
     state === "completed"
       ? "green"
@@ -551,51 +592,102 @@ export function SkillsharePane({
         : state === "uncertain"
           ? "amber"
           : "purple";
-  const MANAGE_GROUPS: Array<{
-    title: string;
-    items: Array<{
-      id: SkillshareAction["type"];
-      icon: IconName;
-      label: string;
-      hint: string;
-    }>;
-  }> = [
-    {
-      title: t("本地目录", "Local workspace"),
-      items: [
-        { id: "publish", icon: "export", label: t("发布本地目录", "Publish directory"), hint: t("打包并发布工作区内的技能目录", "Pack and publish a skill directory") },
-        { id: "version", icon: "tag", label: t("修改本地版本号", "Bump local version"), hint: t("只改本地清单，不写注册表", "Edits the local manifest only") },
-        { id: "import", icon: "download", label: t("导入并发布 .skill", "Import and publish .skill"), hint: t("从 .skill 归档发布", "Publish from a .skill archive") },
-      ],
-    },
-    {
-      title: t("注册表版本", "Registry versions"),
-      items: [
-        { id: "tag.set", icon: "tag", label: t("设置版本标签", "Set tag"), hint: t("把标签指向某个版本", "Point a dist-tag at a version") },
-        { id: "tag.remove", icon: "x", label: t("移除版本标签", "Remove tag"), hint: t("删除一个 dist-tag", "Delete a dist-tag") },
-        { id: "yank", icon: "archive", label: t("撤回 / 恢复版本", "Yank / restore version"), hint: t("控制版本是否可被安装", "Control whether a version installs") },
-        { id: "deprecate", icon: "alert", label: t("弃用 / 取消弃用", "Deprecate / clear"), hint: t("给版本附加弃用说明", "Attach a deprecation notice") },
-      ],
-    },
-    {
-      title: t("维护者与运行时", "Owners and runtime"),
-      items: [
-        { id: "owner.add", icon: "user", label: t("添加维护者", "Add owner"), hint: t("授予发布权限", "Grant publishing rights") },
-        { id: "owner.remove", icon: "user", label: t("移除维护者", "Remove owner"), hint: t("收回发布权限", "Revoke publishing rights") },
-        { id: "reload", icon: "refresh", label: t("重新加载技能", "Refresh skills"), hint: t("让 Runtime 重新读取技能", "Make the Runtime re-read skills") },
-      ],
-    },
-  ];
-  const manageMeta = MANAGE_GROUPS.flatMap((group) => group.items).find(
-    (item) => item.id === actionType,
+  const manageGroups = useMemo<
+    Array<{
+      id: string;
+      title: string;
+      items: Array<{
+        id: SkillshareAction["type"];
+        icon: IconName;
+        label: string;
+        hint: string;
+      }>;
+    }>
+  >(
+    () => [
+      {
+        id: "workspace",
+        title: zh ? "本地目录" : "Local workspace",
+        items: [
+          { id: "publish", icon: "export", label: zh ? "发布本地目录" : "Publish directory", hint: zh ? "打包并发布工作区内的技能目录" : "Pack and publish a skill directory" },
+          { id: "version", icon: "tag", label: zh ? "修改本地版本号" : "Bump local version", hint: zh ? "只改本地清单，不写注册表" : "Edits the local manifest only" },
+          { id: "import", icon: "download", label: zh ? "导入并发布 .skill" : "Import and publish .skill", hint: zh ? "从 .skill 归档发布" : "Publish from a .skill archive" },
+        ],
+      },
+      {
+        id: "registry",
+        title: zh ? "注册表版本" : "Registry versions",
+        items: [
+          { id: "tag.set", icon: "tag", label: zh ? "设置版本标签" : "Set tag", hint: zh ? "把标签指向某个版本" : "Point a dist-tag at a version" },
+          { id: "tag.remove", icon: "x", label: zh ? "移除版本标签" : "Remove tag", hint: zh ? "删除一个 dist-tag" : "Delete a dist-tag" },
+          { id: "yank", icon: "archive", label: zh ? "撤回 / 恢复版本" : "Yank / restore version", hint: zh ? "控制版本是否可被安装" : "Control whether a version installs" },
+          { id: "deprecate", icon: "alert", label: zh ? "弃用 / 取消弃用" : "Deprecate / clear", hint: zh ? "给版本附加弃用说明" : "Attach a deprecation notice" },
+        ],
+      },
+      {
+        id: "owners",
+        title: zh ? "维护者与运行时" : "Owners and runtime",
+        items: [
+          { id: "owner.add", icon: "user", label: zh ? "添加维护者" : "Add owner", hint: zh ? "授予发布权限" : "Grant publishing rights" },
+          { id: "owner.remove", icon: "user", label: zh ? "移除维护者" : "Remove owner", hint: zh ? "收回发布权限" : "Revoke publishing rights" },
+          { id: "reload", icon: "refresh", label: zh ? "重新加载技能" : "Refresh skills", hint: zh ? "让 Runtime 重新读取技能" : "Make the Runtime re-read skills" },
+        ],
+      },
+    ],
+    [zh],
   );
+  const manageActionOrder = useMemo(
+    () => manageGroups.flatMap((group) => group.items.map((item) => item.id)),
+    [manageGroups],
+  );
+  const manageRadioGroup = useRef<HTMLDivElement>(null);
+  const manageMeta = manageGroups
+    .flatMap((group) => group.items)
+    .find((item) => item.id === actionType);
   const manageMissing =
-    ["publish"].includes(actionType) && !publishScope.trim()
-      ? t("填写发布命名空间", "Enter a publishing scope")
-      : !["publish", "version", "import", "reload"].includes(actionType) &&
-          !packageName.trim()
-        ? t("填写注册表包名", "Enter a registry package")
-        : "";
+    actionType === "publish"
+      ? !directory.trim()
+        ? t("填写工作区内技能目录", "Enter a skill directory in the workspace")
+        : !publishScope.trim()
+          ? t("填写发布命名空间", "Enter a publishing scope")
+          : ""
+      : actionType === "version"
+        ? !directory.trim()
+          ? t("填写工作区内技能目录", "Enter a skill directory in the workspace")
+          : !bump.trim()
+            ? t("填写版本递增方式或精确版本", "Enter a bump kind or exact version")
+            : ""
+        : actionType === "import"
+          ? !directory.trim()
+            ? t("填写工作区内 .skill 文件路径", "Enter a .skill file path")
+            : ""
+          : actionType === "tag.set"
+            ? !packageName.trim()
+              ? t("填写注册表包名", "Enter a registry package")
+              : !tag.trim()
+                ? t("填写版本标签", "Enter a dist-tag")
+                : !version.trim()
+                  ? t("填写精确版本", "Enter an exact version")
+                  : ""
+            : actionType === "tag.remove"
+              ? !packageName.trim()
+                ? t("填写注册表包名", "Enter a registry package")
+                : !tag.trim()
+                  ? t("填写版本标签", "Enter a dist-tag")
+                  : ""
+              : actionType === "yank" || actionType === "deprecate"
+                ? !packageName.trim()
+                  ? t("填写注册表包名", "Enter a registry package")
+                  : !version.trim()
+                    ? t("填写精确版本", "Enter an exact version")
+                    : ""
+                : actionType === "owner.add" || actionType === "owner.remove"
+                  ? !packageName.trim()
+                    ? t("填写注册表包名", "Enter a registry package")
+                    : !username.trim()
+                      ? t("填写维护者用户名", "Enter an owner username")
+                      : ""
+                  : "";
   return (
     <section className="skillshare-pane" aria-label="Skillshare">
       <header className="sks-hero" data-online={enabled && status ? "" : undefined}>
@@ -621,11 +713,11 @@ export function SkillsharePane({
           <div className="sks-pills" aria-label={t("认证状态", "Authentication")}>
             {(
               [
-                [t("账户认证", "Account authentication"), status?.accountAuthenticated, "user"],
-                [t("发布认证", "Publishing authentication"), status?.publishAuthenticated, "export"],
-                [t("私有令牌通道", "Private token channel"), status?.privateTokenChannel, "shield-key"],
+                [t("账户认证", "Account authentication"), status?.accountAuthenticated, "user", t("未登录", "Not signed in")],
+                [t("发布认证", "Publishing authentication"), status?.publishAuthenticated, "export", t("未登录", "Not signed in")],
+                [t("私有令牌通道", "Private token channel"), privateChannelReady, "shield-key", t("不可用", "Unavailable")],
               ] as const
-            ).map(([label, ok, icon]) => (
+            ).map(([label, ok, icon, offLabel]) => (
               <span
                 key={label}
                 className="sks-pill"
@@ -638,21 +730,22 @@ export function SkillsharePane({
                     ? "—"
                     : ok
                       ? t("已就绪", "Ready")
-                      : t("未登录", "Not signed in")}
+                      : offLabel}
                 </b>
               </span>
             ))}
           </div>
         </div>
-        <button
-          className="btn small outline sks-hero-refresh"
-          disabled={busy || !enabled}
-          data-tip={disabledReason || undefined}
-          onClick={() => void run(async () => load())}
-        >
-          <Icon name="refresh" extra="sm" />
-          {t("刷新状态", "Refresh status")}
-        </button>
+        <span className="sks-tip-wrap sks-hero-refresh" data-tip={disabledReason || undefined}>
+          <button
+            className="btn small outline"
+            disabled={busy || !enabled}
+            onClick={() => void run(async () => load())}
+          >
+            <Icon name="refresh" extra="sm" />
+            {t("刷新状态", "Refresh status")}
+          </button>
+        </span>
         <p className="sks-hero-note">
           <Icon name="shield" extra="xs" />
           <span>
@@ -682,10 +775,11 @@ export function SkillsharePane({
       ) : null}
       <SlidingTabs ariaLabel={t("注册表视图", "Registry view")} value={tab} orientation="horizontal" className="workspace-tabs skillshare-tabs"
         items={tabOrder.map(id => ({ id, icon: ({ browse: "search", installed: "package", manage: "wrench", tokens: "key" } as const)[id], label: { browse: t("发现与安装", "Discover / install"), installed: t("已安装", "Installed"), manage: t("发布与维护", "Publish / maintain"), tokens: t("发布令牌", "Publish tokens") }[id], buttonId: `skillshare-tab-${id}`, panelId: `skillshare-${id}` }))}
-        onChange={setTab} />
+        onChange={switchTab} />
       <div
         key={tab}
-        className={`sks-panel tab-pane-enter-${tabDir.current}`}
+        className={`sks-panel${tabAnim ? ` tab-pane-enter-${tabAnim}` : ""}`}
+        onAnimationEnd={clearTabAnim}
         role="tabpanel"
         id={`skillshare-${tab}`}
         aria-labelledby={`skillshare-tab-${tab}`}
@@ -701,7 +795,7 @@ export function SkillsharePane({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && !busy && enabled) find();
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing && !busy && enabled) find();
                 }}
               />
             </label>
@@ -715,23 +809,25 @@ export function SkillsharePane({
               <option value="downloads">{t("下载量", "Downloads")}</option>
               <option value="recent">{t("最近更新", "Recent")}</option>
             </AppSelect>
-            <button
-              className="btn small primary"
-              disabled={busy || !enabled}
-              data-tip={disabledReason || undefined}
-              onClick={() => find()}
-            >
-              {t("搜索", "Search")}
-            </button>
-            <button
-              className="btn small outline"
-              disabled={busy || !enabled}
-              data-tip={disabledReason || undefined}
-              onClick={explore}
-            >
-              <Icon name="sparkles" extra="sm" />
-              {t("浏览热门与新发布", "Explore registry")}
-            </button>
+            <span className="sks-tip-wrap" data-tip={disabledReason || undefined}>
+              <button
+                className="btn small primary"
+                disabled={busy || !enabled}
+                onClick={() => find()}
+              >
+                {t("搜索", "Search")}
+              </button>
+            </span>
+            <span className="sks-tip-wrap" data-tip={disabledReason || undefined}>
+              <button
+                className="btn small outline"
+                disabled={busy || !enabled}
+                onClick={explore}
+              >
+                <Icon name="sparkles" extra="sm" />
+                {t("浏览热门与新发布", "Explore registry")}
+              </button>
+            </span>
           </div>
           {search ? (
             <div className="sks-results-head">
@@ -742,7 +838,9 @@ export function SkillsharePane({
               </span>
               <b>{search.hits.length}</b>
               <span className="sks-results-total">
-                {t(`注册表共 ${search.total} 个包`, `${search.total} packages in registry`)}
+                {search.perPage === 150 || !query.trim()
+                  ? t(`注册表共 ${search.total} 个包`, `${search.total} packages in registry`)
+                  : t(`匹配 ${search.total} 个包`, `${search.total} matching packages`)}
               </span>
             </div>
           ) : null}
@@ -939,24 +1037,26 @@ export function SkillsharePane({
               <option value="user">{t("当前用户", "User")}</option>
             </AppSelect>
             <span className="spacer" />
-            <button
-              className="btn small outline"
-              disabled={busy || !enabled}
-              data-tip={disabledReason || undefined}
-              onClick={() => prepare({ type: "reload" })}
-            >
-              <Icon name="refresh" extra="sm" />
-              {t("检查技能重载请求", "Review skill refresh")}
-            </button>
-            <button
-              className="btn small primary"
-              disabled={busy || !enabled}
-              data-tip={disabledReason || undefined}
-              onClick={() => prepare({ type: "update", names: [], scope })}
-            >
-              <Icon name="update" extra="sm" />
-              {t("检查该范围全部更新", "Review all updates in scope")}
-            </button>
+            <span className="sks-tip-wrap" data-tip={disabledReason || undefined}>
+              <button
+                className="btn small outline"
+                disabled={busy || !enabled}
+                onClick={() => prepare({ type: "reload" })}
+              >
+                <Icon name="refresh" extra="sm" />
+                {t("检查技能重载请求", "Review skill refresh")}
+              </button>
+            </span>
+            <span className="sks-tip-wrap" data-tip={disabledReason || undefined}>
+              <button
+                className="btn small primary"
+                disabled={busy || !enabled}
+                onClick={() => prepare({ type: "update", names: [], scope })}
+              >
+                <Icon name="update" extra="sm" />
+                {t("检查该范围全部更新", "Review all updates in scope")}
+              </button>
+            </span>
           </div>
           {installed?.skills.length ? (
             <ul className="sks-list">
@@ -1035,7 +1135,7 @@ export function SkillsharePane({
                   "Only native Skillshare manifest / lock installations appear here.",
                 )}
               </p>
-              <button className="btn small outline" onClick={() => setTab("browse")}>
+              <button className="btn small outline" onClick={() => switchTab("browse")}>
                 <Icon name="search" extra="sm" />
                 {t("去发现技能", "Discover skills")}
               </button>
@@ -1074,9 +1174,35 @@ export function SkillsharePane({
                 <p>{t("本地动作只改工作区；其余动作写入注册表。", "Local actions touch the workspace only; the rest write to the registry.")}</p>
               </div>
             </header>
-            <div className="sks-actions" role="radiogroup" aria-label={t("维护动作", "Maintenance action")}>
-              {MANAGE_GROUPS.map((group) => (
-                <div className="sks-action-group" key={group.title}>
+            <div
+              ref={manageRadioGroup}
+              className="sks-actions"
+              role="radiogroup"
+              aria-label={t("维护动作", "Maintenance action")}
+              onKeyDown={(event) => {
+                const count = manageActionOrder.length;
+                if (!count) return;
+                const current = Math.max(0, manageActionOrder.indexOf(actionType));
+                let nextIndex = -1;
+                if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                  nextIndex = (current + 1) % count;
+                } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                  nextIndex = (current - 1 + count) % count;
+                } else if (event.key === "Home") {
+                  nextIndex = 0;
+                } else if (event.key === "End") {
+                  nextIndex = count - 1;
+                }
+                if (nextIndex < 0) return;
+                event.preventDefault();
+                setActionType(manageActionOrder[nextIndex]!);
+                manageRadioGroup.current
+                  ?.querySelectorAll<HTMLButtonElement>("[role=radio]")
+                  [nextIndex]?.focus();
+              }}
+            >
+              {manageGroups.map((group) => (
+                <div className="sks-action-group" key={group.id}>
                   <span className="sks-action-group-title">{group.title}</span>
                   <div className="sks-action-grid">
                     {group.items.map((item) => (
@@ -1085,6 +1211,7 @@ export function SkillsharePane({
                         type="button"
                         role="radio"
                         aria-checked={actionType === item.id}
+                        tabIndex={actionType === item.id ? 0 : -1}
                         className={`sks-action${actionType === item.id ? " is-on" : ""}`}
                         onClick={() => setActionType(item.id)}
                       >
@@ -1272,26 +1399,27 @@ export function SkillsharePane({
                 "Lists contain metadata only. New tokens are revealed once through the private desktop channel; copy manually. No automatic saving.",
               )}
             </p>
-            <button
-              className="btn small outline"
-              disabled={busy || !enabled}
-              data-tip={disabledReason || undefined}
-              onClick={() =>
-                void run(async (generation) => {
-                  if (preview) {
-                    setTokens(PREVIEW_SKILLSHARE_TOKENS);
-                    return;
-                  }
-                  const value = await invoke("skillshare.tokens", {
-                    sessionId: sessionId!,
-                  });
-                  if (generation === epoch.current) setTokens(value);
-                })
-              }
-            >
-              <Icon name="refresh" extra="sm" />
-              {t("读取发布令牌", "List publish tokens")}
-            </button>
+            <span className="sks-tip-wrap" data-tip={disabledReason || undefined}>
+              <button
+                className="btn small outline"
+                disabled={busy || !enabled}
+                onClick={() =>
+                  void run(async (generation) => {
+                    if (preview) {
+                      setTokens(getPreviewSkillshareTokens());
+                      return;
+                    }
+                    const value = await invoke("skillshare.tokens", {
+                      sessionId: sessionId!,
+                    });
+                    if (generation === epoch.current) setTokens(value);
+                  })
+                }
+              >
+                <Icon name="refresh" extra="sm" />
+                {t("读取发布令牌", "List publish tokens")}
+              </button>
+            </span>
           </div>
           {tokens?.tokens.length ? (
             <ul className="sks-list">
@@ -1472,6 +1600,7 @@ export function SkillsharePane({
                         : ""),
                   );
                   setTab("browse");
+                  setTabAnim("");
                   setDetail(undefined);
                 }}
               >
@@ -1510,6 +1639,7 @@ export function SkillsharePane({
                 <button
                   className={`sks-version${detail.selected?.version.version === row.version ? " is-on" : ""}`}
                   key={row.version}
+                  aria-pressed={detail.selected?.version.version === row.version}
                   disabled={busy}
                   onClick={() => {
                     setVersion(row.version);
@@ -1517,9 +1647,9 @@ export function SkillsharePane({
                   }}
                 >
                   <b>{row.version}</b>
-                  {row.yanked ? <span className="chip xs red">yanked</span> : null}
-                  {row.deprecated ? <span className="chip xs amber">deprecated</span> : null}
-                  {row.hasScripts ? <span className="chip xs blue">scripts</span> : null}
+                  {row.yanked ? <span className="chip xs red">{t("已撤回", "yanked")}</span> : null}
+                  {row.deprecated ? <span className="chip xs amber">{t("已弃用", "deprecated")}</span> : null}
+                  {row.hasScripts ? <span className="chip xs blue">{t("含脚本", "scripts")}</span> : null}
                 </button>
               ))}
               {detail.nextOffset !== undefined ? (

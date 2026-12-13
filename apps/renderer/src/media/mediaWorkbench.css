@@ -182,6 +182,8 @@ textarea.input.mw-prompt-input {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: var(--sp-8);
+  max-height: 260px;
+  overflow-y: auto;
   padding: var(--sp-4) 3px 3px;
 }
 .mw-ref-tile {
@@ -552,7 +554,7 @@ textarea.input.mw-transcript-text {
 .mac-tile:disabled,
 .mac-tile[data-disabled] { cursor: not-allowed; opacity: 0.55; }
 .mac-drop:has(.mac-file:focus-visible) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.mac-file { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.mac-file { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
 .mac-orb {
   position: relative; flex: none;
   display: grid; place-items: center;

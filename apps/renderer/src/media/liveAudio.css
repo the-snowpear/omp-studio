@@ -53,6 +53,8 @@
 .la-hero-light > i {
   position: absolute; width: 360px; height: 360px; border-radius: 50%;
   background: radial-gradient(closest-side, color-mix(in srgb, var(--c) calc(22% * var(--lux-k)), transparent), transparent);
+}
+.live-audio-pane[data-active] .la-hero-light > i {
   animation: omp-field-drift var(--loop-ambient) var(--ease-loop) infinite alternate;
 }
 .la-hero-light > i:nth-child(1) { --c: var(--la-tone); --drift-x: 70px; --drift-y: 30px; left: -140px; top: -200px; }

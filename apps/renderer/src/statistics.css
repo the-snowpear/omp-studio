@@ -266,10 +266,10 @@
 
 .stats-share-bar { display: flex; gap: 2px; height: 10px; overflow: hidden; border-radius: var(--r-full); background: var(--surface-2); animation: omp-chart-wipe var(--dur-slower) var(--ease-out) both; animation-delay: calc(var(--stagger) * 5); }
 .stats-share-bar > i { flex: 0 0 var(--w); background: var(--series, var(--accent)); }
-[data-series="0"] { --series: var(--accent); }
-[data-series="1"] { --series: var(--blue); }
-[data-series="2"] { --series: var(--green); }
-[data-series="3"] { --series: var(--amber); }
+.stats-page [data-series="0"] { --series: var(--accent); }
+.stats-page [data-series="1"] { --series: var(--blue); }
+.stats-page [data-series="2"] { --series: var(--green); }
+.stats-page [data-series="3"] { --series: var(--amber); }
 .stats-share-list { display: grid; gap: var(--sp-6); margin: 0; padding: 0; list-style: none; }
 .stats-share-list li {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-8);

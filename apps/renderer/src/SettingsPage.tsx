@@ -329,7 +329,7 @@ function SettingsPageContent({
           || candidate.dataset.settingLabel?.toLocaleLowerCase() === lower
           || candidate.textContent?.trim().startsWith(label)
           || candidate.textContent?.trim().toLocaleLowerCase().startsWith(lower));
-      if (!element && panel && !panel.querySelector(".spinner") && attempts >= 12) {
+      if (!element && panel && !panel.querySelector(".spinner, .rs-spinner") && attempts >= 12) {
         element = panel.querySelector<HTMLElement>("h3") ?? undefined;
       }
       if (element) {
@@ -380,7 +380,7 @@ function SettingsPageContent({
     if (!registry.modern || id === "unsupported") return legacyGroupContent(id);
     const visible = group === id;
     const settings = <SettingsRegistryPane group={id} inspectBackend={inspectBackend} />;
-    const custom = <RegistryCustomControls group={id} items={registry.items} client={client} context={nativeContext} visible={visible} disabled={registry.busy || registry.loading || !registry.supports("settings.value.set")} runtime={registryRuntime} memoryTargetId={memoryTargetId} onSaved={() => { void registry.refresh(); }} save={registry.save} clear={registry.clear} onDictationModels={onDictationModels} />;
+    const custom = <RegistryCustomControls group={id} items={registry.items} client={client} context={nativeContext} visible={visible} disabled={registry.busy || registry.loading || !registry.supports("settings.value.set")} loading={registry.loading} canWrite={registry.supports("settings.value.set")} canClear={registry.supports("settings.override.clear")} runtime={registryRuntime} memoryTargetId={memoryTargetId} onSaved={() => { void registry.refresh(); }} save={registry.save} clear={registry.clear} onDictationModels={onDictationModels} />;
     switch (id) {
       case "general": return <><LocalSettings ctl={ctl} section="general" /><TimeTravelSettings client={client} visible={visible} />{settings}</>;
       case "appearance": return <><LocalSettings ctl={ctl} section="appearance" /><BackgroundSettingsPane ctl={ctl} visible={visible} onDemoAction={flashDemo} />{settings}</>;

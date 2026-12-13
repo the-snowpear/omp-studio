@@ -155,19 +155,23 @@ function StatisticsPreview({ zh, marks }: { zh: boolean; marks: boolean }) {
   const usage = useMemo(() => buildPreviewUsage(), []);
   // The demo curve keeps its shape but is scaled so the whole demo year adds up
   // to the KPI total above; otherwise the chart and the tiles would disagree.
-  const scale = demo.tokens / Math.max(1, usage.days.reduce((sum, day) => sum + day.totalTokens, 0));
-  const days = usage.days.slice(-30).map(day => ({ date: day.date, totalTokens: Math.round(day.totalTokens * scale) }));
-  const hourly = Array.from({ length: 24 }, (_, hour) => usage.hours.filter(row => row.hour === hour).reduce((sum, row) => sum + row.tokens, 0));
-  const hourPeak = Math.max(1, ...hourly);
-  const busiest = hourly.indexOf(hourPeak);
-  const peak = Math.max(1, ...days.map(day => day.totalTokens));
-  const total30 = days.reduce((sum, day) => sum + day.totalTokens, 0);
-  const inRange = new Set(days.map(day => day.date));
-  const shares = usage.models.map(model => ({
-    id: model.id,
-    tokens: Math.round(usage.byModel.filter(row => row.model === model.id && inRange.has(row.date)).reduce((sum, row) => sum + row.tokens, 0) * scale),
-  })).sort((a, b) => b.tokens - a.tokens);
-  const shareTotal = Math.max(1, shares.reduce((sum, row) => sum + row.tokens, 0));
+  const { days, hourly, hourPeak, busiest, peak, total30, shares, shareTotal } = useMemo(() => {
+    const scale = demo.tokens / Math.max(1, usage.days.reduce((sum, day) => sum + day.totalTokens, 0));
+    const days = usage.days.slice(-30).map(day => ({ date: day.date, totalTokens: Math.round(day.totalTokens * scale) }));
+    const hourly = Array.from({ length: 24 }, (_, hour) => usage.hours.filter(row => row.hour === hour).reduce((sum, row) => sum + row.tokens, 0));
+    const rawHourPeak = Math.max(0, ...hourly);
+    const hourPeak = Math.max(1, rawHourPeak);
+    const busiest = rawHourPeak > 0 ? hourly.indexOf(rawHourPeak) : 0;
+    const peak = Math.max(1, ...days.map(day => day.totalTokens));
+    const total30 = days.reduce((sum, day) => sum + day.totalTokens, 0);
+    const inRange = new Set(days.map(day => day.date));
+    const shares = usage.models.map(model => ({
+      id: model.id,
+      tokens: Math.round(usage.byModel.filter(row => row.model === model.id && inRange.has(row.date)).reduce((sum, row) => sum + row.tokens, 0) * scale),
+    })).sort((a, b) => b.tokens - a.tokens);
+    const shareTotal = Math.max(1, shares.reduce((sum, row) => sum + row.tokens, 0));
+    return { days, hourly, hourPeak, busiest, peak, total30, shares, shareTotal };
+  }, [demo.tokens, usage]);
   const errorRate = demo.requests ? demo.errors / demo.requests : 0;
   const perRequest = demo.requests ? Math.round(demo.tokens / demo.requests) : 0;
   const dateLabel = (key: string) => {
@@ -187,7 +191,11 @@ function StatisticsPreview({ zh, marks }: { zh: boolean; marks: boolean }) {
         <header className="stats-hero">
           <span className="stats-hero-icon" aria-hidden="true"><Icon name="chart" /></span>
           <div className="stats-hero-copy">
-            <span className="stats-eyebrow">{zh ? "本机统计 · 演示汇总" : "Local statistics · demo aggregates"}</span>
+            <span className="stats-eyebrow">
+              {marks
+                ? (zh ? "本机统计 · 演示汇总" : "Local statistics · demo aggregates")
+                : (zh ? "本机统计" : "Local statistics")}
+            </span>
             <h2>{zh ? "用量总览" : "Usage overview"}</h2>
           </div>
           <span className="stats-range"><Icon name="clock" />{zh ? "近 30 天" : "Last 30 days"}</span>
@@ -246,10 +254,12 @@ function StatisticsPreview({ zh, marks }: { zh: boolean; marks: boolean }) {
                 </li>
               ))}
             </ul>
-            <p className="stats-panel-foot">
-              <Icon name="info" />
-              <span>{zh ? "关闭预览后，这里是完整的 omp stats 面板：范围切换、钻取与调用追踪。" : "With preview off, this page is the full omp stats panel: ranges, drill-downs and call traces."}</span>
-            </p>
+            {marks ? (
+              <p className="stats-panel-foot">
+                <Icon name="info" />
+                <span>{zh ? "关闭预览后，这里是完整的 omp stats 面板：范围切换、钻取与调用追踪。" : "With preview off, this page is the full omp stats panel: ranges, drill-downs and call traces."}</span>
+              </p>
+            ) : null}
           </section>
           <section className="stats-panel stats-panel-hours" aria-label={zh ? "活跃时段" : "Active hours"}>
             <header className="stats-panel-head">

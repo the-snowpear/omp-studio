@@ -274,7 +274,7 @@ export function ArtifactLibraryPane({
     <section className="artifact-library" aria-label={t("media.library")}>
       <header className="al-head">
         <div className="al-head-copy">
-          <span className="al-eyebrow">ARTIFACTS</span>
+          <span className="al-eyebrow">{zh ? "媒体产物" : "ARTIFACTS"}</span>
           <h3>
             {t("media.library")}
             <span className="mw-rail-count">{rows.length}</span>

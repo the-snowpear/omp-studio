@@ -59,9 +59,12 @@ function RuntimeSetting({ name, runtime, persist }: { name: GuiSettingKey; runti
     : persist
       ? (runtime?.activation?.configured[name] ?? runtime?.snapshot?.[name])
       : runtime?.snapshot?.[name];
-  const [draft, setDraft] = useState("");
+  const saved = definition.type === "strings" && Array.isArray(value) ? value.join("\n") : typeof value === "object" ? JSON.stringify(value ?? {}, null, 2) : String(value ?? "");
+  const [draftState, setDraftState] = useState(() => ({ base: saved, text: saved }));
   const [error, setError] = useState("");
-  useEffect(() => { setDraft(definition.type === "strings" && Array.isArray(value) ? value.join("\n") : typeof value === "object" ? JSON.stringify(value ?? {}, null, 2) : String(value ?? "")); setError(""); }, [value, definition.type]);
+  const draft = draftState.base === saved ? draftState.text : saved;
+  const setDraft = (text: string) => setDraftState({ base: saved, text });
+  useEffect(() => { setError(""); }, [saved]);
   const enabled = preview || value !== undefined;
   const readOnly = enabled && !preview && runtime?.set === undefined;
   const globalOnly = name === "plan.defaultOnStartup";
@@ -79,7 +82,6 @@ function RuntimeSetting({ name, runtime, persist }: { name: GuiSettingKey; runti
   const higher = (persist && (source === "project" || source === "overlay" || source === "env" || source === "runtime")) || (!persist && canOverride);
   const restart = runtime?.activation?.restartRequired.includes(name);
   const effectiveNumber = typeof value !== "number" ? undefined : name === "read.defaultLimit" ? Math.max(1, Math.min(3000, value)) : name === "async.maxJobs" ? Math.max(1, Math.floor(Math.min(100, value))) : name === "mnemopi.recallLimit" ? Math.max(1, Math.floor(value)) : name === "mnemopi.injectionTokenLimit" ? Math.max(256, Math.floor(value)) : name === "tools.maxTimeout" && value <= 0 ? 0 : undefined;
-  const saved = definition.type === "strings" && Array.isArray(value) ? value.join("\n") : typeof value === "object" ? JSON.stringify(value ?? {}, null, 2) : String(value ?? "");
   const dirty = draft !== saved;
   const folding = definition.type === "thresholds" || definition.type === "strings";
   const fold = useFoldEditor(folding && dirty, folding && !!error);
@@ -115,8 +117,9 @@ function RuntimeSetting({ name, runtime, persist }: { name: GuiSettingKey; runti
 }
 
 /** Keep specialized lifecycle/credential flows, not parallel generic writes to the same setting. */
-export function RegistryCustomControls({ group, items, client, context, visible, disabled, runtime, memoryTargetId, onSaved, save, clear, onDictationModels }: {
+export function RegistryCustomControls({ group, items, client, context, visible, disabled, loading, canWrite, canClear, runtime, memoryTargetId, onSaved, save, clear, onDictationModels }: {
   group: ActiveSettingsGroup; items: readonly SettingsRegistryItem[]; client?: StudioClient | undefined; context?: NativePreferencesContext | undefined; disabled: boolean;
+  loading?: boolean | undefined; canWrite?: boolean | undefined; canClear?: boolean | undefined;
   visible: boolean; runtime: RuntimeSettingsCtl; memoryTargetId: string | null; onSaved(): void;
   save(id: string, value: SettingsRegistryValue, scope: SettingsRegistryScope): Promise<boolean>;
   clear(id: string, scope: SettingsRegistryScope): Promise<boolean>;
@@ -132,7 +135,7 @@ export function RegistryCustomControls({ group, items, client, context, visible,
       // The registry owns stt.* on this Runtime (they are kept out of the generic rows), so the
       // dictation rows read and write through it instead of a second feature-settings read.
       const dictation: FeatureSettingRow[] = items.filter(item => item.id === "stt.enabled" || item.id === "stt.language" || item.id === "stt.submitTrigger").map(item => ({ key: item.id as FeatureSettingKey, value: (item.editableLayers?.[scope] ?? item.configuredValue) as FeatureSettingValue, source: item.source }));
-      return <DictationSettingsPane {...props} external={{ rows: dictation, disabled, save: (key, value) => save(key, value as SettingsRegistryValue, scope), clear: key => clear(key, "session") }} {...(onDictationModels ? { onModels: onDictationModels } : {})} />;
+      return <DictationSettingsPane {...props} external={{ rows: dictation, disabled, loading, canWrite, canClear, save: (key, value) => save(key, value as SettingsRegistryValue, scope), clear: key => clear(key, "session") }} {...(onDictationModels ? { onModels: onDictationModels } : {})} />;
     }
     case "files": return <TodoBackendSettings {...props} />;
     case "context": return <MemoryCredentialPane runtime={runtime} targetId={memoryTargetId} client={client} inspect />;

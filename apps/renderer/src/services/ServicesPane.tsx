@@ -169,6 +169,7 @@ export function ServicesPane({
   }, [preview, workspaceId]);
   useEffect(() => {
     generation.current++;
+    lastSelected.current = undefined;
     setSelected(undefined);
     setLogs("");
     setError("");
@@ -556,7 +557,7 @@ export function ServicesPane({
             <span className="seg" role="tablist" aria-label={label("范围", "Scope")}>
               {([["all", label("全部", "All")], ["session", label("当前会话", "Session")], ["project", label("当前项目", "Project")], ["global", label("全局守护进程", "Global daemon")]] as const).map(([id, text]) => {
                 const count = id === "all" ? rows.length : rows.filter(row => row.scope === id).length;
-                return <button key={id} type="button" role="tab" aria-selected={scope === id} className={scope === id ? "active" : undefined} disabled={id !== "all" && count === 0} onClick={() => setScope(id)}>
+                return <button key={id} type="button" role="tab" aria-selected={scope === id} className={scope === id ? "active" : undefined} disabled={id !== "all" && count === 0} onClick={() => { setScope(id); setConfirm(undefined); }}>
                   {text}<span className="service-scope-count">{count}</span>
                 </button>;
               })}
@@ -699,7 +700,12 @@ export function ServicesPane({
                       </button>
                     </div>
                   ) : null}
-                  <div className="svc-fold" data-open={isSelected ? "" : undefined}>
+                  <div
+                    className="svc-fold"
+                    data-open={isSelected ? "" : undefined}
+                    aria-hidden={!isSelected || undefined}
+                    inert={!isSelected ? true : undefined}
+                  >
                     <div className="svc-fold-inner">
                       {shownLog === row.name ? (
                         <section className="service-log">
@@ -736,7 +742,7 @@ export function ServicesPane({
                             />
                             <button
                               className="btn small outline"
-                              disabled={busy || selected?.manageable === false || !canControl || !input}
+                              disabled={busy || !selected || selected.manageable === false || !canControl || !input}
                             >
                               <Icon name="send" extra="sm" />
                               {label("发送输入", "Send input")}

@@ -10,6 +10,10 @@
 .session-options-error { color: var(--red); }
 .session-options-confirm { padding: var(--sp-20); border: 1px solid var(--accent); border-radius: var(--r-12); background: var(--surface); }
 .session-options-confirm .btn { margin-right: var(--sp-8); }
+.session-options-card .media-parameter-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-12); margin-top: var(--sp-12); }
+.session-options-card .media-parameter-grid label { display: grid; gap: var(--sp-6); font-size: var(--fs-12); min-width: 0; }
+.session-options-card .media-review { margin: var(--sp-20) 0 0; border: 1px solid var(--border-strong); border-radius: var(--r-10); background: var(--surface); padding: var(--sp-20); min-width: 0; }
+.session-options-card .media-review .btn { margin-right: var(--sp-8); margin-top: var(--sp-12); }
 
 .native-preference-controls { display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--sp-8); }
 .native-preference-controls .input { max-width:100px; }
@@ -28,6 +32,8 @@
   .session-options-row > label { flex: 1 1 100%; min-width: 0; }
   .session-options-confirm { padding: var(--sp-12); }
   .session-options-confirm .btn { margin-bottom: var(--sp-6); }
+  .session-options-card .media-parameter-grid { grid-template-columns: minmax(0, 1fr); }
+  .session-options-card .media-review { padding: var(--sp-12); }
   .native-preference-controls { justify-content: flex-start; }
   .native-preference-controls details { flex-basis: 100%; text-align: left; }
 }
