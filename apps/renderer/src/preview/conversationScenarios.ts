@@ -39,6 +39,7 @@ export class PreviewConversationTree {
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private publish() { this.changed = true; for (const listener of this.listeners) listener(); }
   get untouched() { return !this.changed; }
+  currentLeaf = () => this.leaf;
   private branch(leaf = this.leaf): ConversationItem[] {
     const result: ConversationItem[] = [], seen = new Set<string>();
     while (leaf && !seen.has(leaf)) { seen.add(leaf); const item = this.nodes.get(leaf); if (!item) break; result.unshift(item); leaf = item.parentId; }

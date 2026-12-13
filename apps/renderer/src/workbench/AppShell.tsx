@@ -41,7 +41,7 @@ import { useWorkbenchLayout } from "../layout/useWorkbenchLayout";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { layoutPanelForRegion, type DockRegion } from "../layout/workbenchLayout";
 import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
-import type { CommandName, CommandInput, CommandResult, OperatorInvokeOutcome, SessionHistoryEntry, SessionHistoryReadModel, SessionId, StudioClient, ThreadId, StudioRuntimeSettingKey, StudioRuntimeSettingValue, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import type { CommandName, CommandInput, CommandResult, OperatorInvokeOutcome, SessionHistoryBranchSummary, SessionHistoryEntry, SessionHistoryReadModel, SessionId, StudioClient, ThreadId, StudioRuntimeSettingKey, StudioRuntimeSettingValue, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import type { ApprovalMode, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { AppIcon, Icon, type IconName } from "../icons";
 import { translate, useI18n } from "../i18n";
@@ -114,7 +114,7 @@ import { ProjectHistoryStore, streamingProjectHistoryRefreshKey, useProjectHisto
 import { createResumeGenerationGate, ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
 import { createSerialTaskQueue } from "../workspaceActionQueue";
 import { applyDraftPreset, draftSessionInput, DRAFT_PRESET_MEMORY_KEY } from "./draftSession";
-import { type ArchivePending, type ClientStateSource, type ProjectShellActionResult, type Route, type SecondaryRoute, type ShellChrome, type ShellDialog, type PathRequest, type ThreadRowActionKind, type ViewState } from "./types";
+import { type ArchivePending, type ClientStateSource, type ProjectShellActionResult, type Route, type SecondaryRoute, type ShellChrome, type ShellDialog, type PathAction, type PathRequest, type ThreadRowActionKind, type ViewState } from "./types";
 import { CURRENT_PROJECT, PROJECT_THREADS_INITIAL, PROJECT_THREADS_PAGE, PROJECT_THREADS_QUERY_MAX, type SelectedProject } from "./sessionSelection";
 import { SECONDARY_META, isSecondary, parseRoute, snapshotFrom } from "./shellState";
 import { archiveConfirmIsStreaming, partialSessionDeletionNotice, resumePreparedHistoryEntry, runtimeSettingsPropsOf, shouldOpenLiveProvisional } from "./sessionActions";
@@ -155,6 +155,11 @@ type SidebarDelete =
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const emptyIds = () => EMPTY_IDS;
 const noSubscription = () => () => {};
+
+function pathRequestFor(entry: SessionHistoryEntry, branch?: SessionHistoryBranchSummary, action: PathAction = "switch"): PathRequest | undefined {
+  if (!entry.sessionId || !branch?.leafId || (action === "switch" && branch.isActive)) return undefined;
+  return { action, leafId: branch.leafId, sessionId: entry.sessionId, prompt: branch.firstPrompt };
+}
 
 function isSnapshotStarted(
   snapshot: OperatorStateSnapshot | undefined,
@@ -3597,14 +3602,16 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             ? (await client.query("history.list", { ...(workspaceId ? { workspaceId } : {}), sessionId: branch.sessionId, limit: 1 })).entries.find(row => row.sessionId === branch.sessionId)
             : entry;
           if (!target) throw new Error(zhRef.current ? "找不到所选分支" : "The selected branch is unavailable");
-          if (!branch.leafId || !target.sessionId || (action === "switch" && branch.isActive)) {
+          if (target.status === "archived") throw new Error(t("history.unarchiveFirst"));
+          const request = pathRequestFor(target, branch, action);
+          if (!request) {
             await openHistoryEntry(target, workspaceId, { skipQueue: true });
             return;
           }
-          const request = { action, leafId: branch.leafId, sessionId: target.sessionId, prompt: branch.firstPrompt };
           if (mdi) {
             if (!go("workbench")) return;
-            mdi.store.requestPath({ targetId: executionTarget.id, workspaceId: workspaceId ?? mdi.document.ref.workspaceId,
+            mdi.store.requestPath({ targetId: executionTarget.id, sessionKind: target.sessionKind,
+              workspaceId: target.sessionKind === "chat" ? CHAT_WORKSPACE_ID : workspaceId ?? mdi.document.ref.workspaceId,
               sessionId: target.sessionId, historyId: target.historyId, threadId: target.threadId }, request, target.title);
           } else {
             await sessionWait(() => openHistoryEntry(target, workspaceId, { resumeForAction: true, skipQueue: true }));
@@ -3905,10 +3912,10 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     readyClient: fileTargets.readyClient,
     toggle: item => projectList.toggle(item.key),
     showMore: item => { showMoreProjectThreads(item.key); },
-    open: async (item, entry) => {
+    open: async (item, entry, branch, action) => {
       const { targetId, workspaceId } = item;
       if (targetId === executionTarget.id) {
-        await openHistoryEntry(entry, workspaceId);
+        chrome.onSelectThread(entry, workspaceId, branch, action);
         return;
       }
       if (!confirmRouteChange("workbench")) return;
@@ -3916,6 +3923,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       if (!current()) return;
       const target = await sessionWait(() => fileTargets.readyClient(targetId));
       if (!current()) return;
+      const request = pathRequestFor(entry, branch, action);
       let sessionId = entry.sessionId;
       if (!mdi || !sessionId) {
         const open = await sessionWait(() => target.command("workspace.open", { workspaceId }));
@@ -3928,13 +3936,14 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       }
       if (!mdi) {
         await sessionWait(() => executionTarget.select(targetId));
+        if (request) setPathRequest(request);
         return;
       }
       const title = sidebarThreadTitle(entry, undefined, translate(zhRef.current ? "zh" : "en", "conversation.untitledSession"));
       const ref = { targetId, workspaceId, sessionId, threadId: entry.threadId, historyId: entry.historyId };
       await openReadyConversation(mdi.store, target, ref, {
         current,
-        open: () => mdi.store.openFromDirectory(ref, title),
+        open: () => request ? mdi.store.requestPath(ref, request, title) : mdi.store.openFromDirectory(ref, title),
         zh: () => zhRef.current,
       });
     },
@@ -4066,7 +4075,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
                   {...(chatAvailable ? { groups: [
                     { id: CHAT_WORKSPACE_ID, name: t("pureChat.group") },
                     ...(previewMode.preview ? getPreviewProjects(zh).map(p => ({ id: p.id, name: p.name })) : (state.model.workspaces?.workspaces ?? []).map(p => ({ id: p.workspaceId, name: p.name }))),
-                  ], onGroupChange: (id: string) => setHistoryGroup(id as WorkspaceId), onOpenPreviewThread: chrome.onSelectPreviewThread } : {})}
+                  ], onGroupChange: (id: string) => setHistoryGroup(id as WorkspaceId) } : {})}
+                  onOpenPreviewThread={chrome.onSelectPreviewThread}
                   active={state.route === "history"}
                   archiveRevision={archiveRevision}
                   workspaceName={selectedProject?.name}
@@ -4085,7 +4095,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
                   onImportedOpen={(sessionId, workspaceId) => { void sessionAction(() => client.query("history.list", { workspaceId, limit: PROJECT_THREADS_QUERY_MAX }).then(history => { const entry = history.entries.find(item => item.sessionId === sessionId); if (entry) void sessionAction(() => openHistoryEntry(entry, workspaceId)); else setSessionActionError(zhRef.current ? "导入的会话尚未出现在目录中，请刷新会话历史" : "Imported session is not yet available; refresh history"); })); }}
                   {...(historyModel ? { history: historyModel } : {})}
                   onRoute={go}
-                  onSelectThread={entry => chrome.onSelectThread(entry, historyWorkspaceId)}
+                  onSelectThread={chrome.onSelectThread}
                   onUnarchive={chrome.onUnarchiveThread}
                   onDeleteSession={(entry, deleteManagedArtifacts = false) => deleteSessionThread(entry, deleteManagedArtifacts, historyWorkspaceId, true)}
                   onDeleteArchivedSessions={deleteArchivedSessions}

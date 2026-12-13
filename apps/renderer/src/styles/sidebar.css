@@ -374,7 +374,6 @@
    换算标题坐标：clear = 48 - 8 = 40px，带宽 18px → fade = 58px。
    即：文字恰好在 ⋯ 按钮左缘前完全消失，之前保持可见。 */
 .thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-meta,
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-forks,
 .thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-wait {
   opacity: 0;
   max-width: 0;
@@ -665,20 +664,27 @@
 .thread-row > .t-fold[aria-expanded="true"] .icon { rotate: 90deg; }
 .thread-row:is(:hover, :has(:focus-visible)) > .t-fold { opacity: 1; }
 .thread-row:has(> .t-fold):is(:hover, :has(:focus-visible)) .t-gutter > * { opacity: 0; }
-/* 收起的家族在标题后挂分叉数；悬停时与时间戳一起让位给操作按钮。 */
-:is(.thread, .t-path) .t-forks {
+/* Keep the count clickable while the title column swaps its timestamp for actions. */
+.thread-row:has(> .t-forks) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.thread-row:has(> .t-forks) > :is(.thread, .t-path, .t-actions) { grid-area: 1 / 1 / 2 / 2; }
+.thread-row > .t-forks {
+  grid-area: 1 / 2;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  flex: none;
-  overflow: hidden;
-  max-width: 48px;
-  font-size: calc(10.5px * var(--text-font-scale));
+  padding: var(--sp-4) var(--sp-6);
+  border-radius: var(--r-full);
+  font-size: var(--fs-11);
   font-variant-numeric: tabular-nums;
-  color: var(--text-faint);
-  transition: opacity var(--dur-fast) var(--ease-out), max-width var(--dur-fast) var(--ease-out), margin-left var(--dur-fast) var(--ease-out);
+  background: var(--bg-inset);
+  color: var(--text-2);
+  cursor: pointer;
 }
-.thread.active .t-forks { color: var(--accent); }
+.thread-row > .t-forks:is(:hover, :focus-visible) { color: var(--accent); background: var(--accent-soft); }
+.thread-row > .t-forks:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* 刚移出、移回或刚分叉出来的行在落点闪一下，眼睛跟得上它去了哪。 */
 .thread-row[data-fork-arrive] {
   border-radius: var(--r-6);

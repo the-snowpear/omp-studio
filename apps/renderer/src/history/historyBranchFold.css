@@ -7,15 +7,67 @@
 .hist-branch-toggle.open { border-color: var(--purple); color: var(--purple); }
 .hist-branch-chevron { transition: transform var(--dur-fast) var(--ease-out); }
 .hist-branch-toggle.open .hist-branch-chevron { transform: rotate(90deg); }
-.hist-branches { list-style: none; margin: 0 0 var(--sp-6); padding: 0 var(--sp-12) 0 calc(var(--sp-24) * 2); display: flex; flex-direction: column; gap: var(--sp-2); animation: var(--motion-unfold); }
-.hist-branch {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-8); width: 100%;
-  padding: var(--sp-4) var(--sp-8) var(--sp-4) calc(var(--sp-12) + var(--hb-depth, 0) * var(--sp-12)); border: 0; border-radius: var(--r-6);
-  background: transparent; color: var(--text-2); font-size: var(--fs-12); text-align: left; cursor: pointer; transition: background var(--dur-fast) var(--ease);
+.hist-branches, .hist-branches ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
 }
-.hist-branch:hover { background: var(--surface-hover); color: var(--text); }
-.hist-branch.active { color: var(--text); }
-.hist-branch-rail { position: absolute; left: calc(var(--sp-4) + var(--hb-depth, 0) * var(--sp-12)); top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--border); }
-.hist-branch.active .hist-branch-rail { background: var(--purple); }
-.hist-branch-prompt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hist-branch-time { color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }
+.hist-branches {
+  margin: 0 var(--sp-12) var(--sp-12) var(--sp-24);
+  font-size: var(--fs-12);
+  animation: var(--motion-unfold);
+  container-type: inline-size;
+}
+.hist-branches ul { --indent: 16px; padding-left: var(--indent); }
+.hist-branches ul ul ul ul { --indent: 8px; }
+.hist-branches ul ul ul ul ul ul { --indent: 0px; }
+.hist-branches li { position: relative; }
+.hist-branches ul > li::before, .hist-branches ul > li::after {
+  content: "";
+  position: absolute;
+  left: calc(10px - var(--indent));
+  pointer-events: none;
+}
+.hist-branches ul > li::before { top: 0; bottom: 0; border-left: 1px solid var(--border); }
+.hist-branches ul > li:last-child::before { height: 16px; }
+.hist-branches ul > li::after { top: 16px; width: max(0px, var(--indent) - 6px); border-top: 1px solid var(--border); }
+.hist-branch-line { display: flex; align-items: center; min-width: 0; height: 32px; }
+.hist-branch-fold, .hist-branch-rail {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  border-radius: var(--r-4);
+}
+.hist-branch-fold[aria-expanded="true"] .icon { rotate: 90deg; }
+.hist-branch-rail::before {
+  content: "";
+  border-radius: var(--r-full);
+  border: 1px solid var(--border-strong);
+  width: 6px;
+  height: 6px;
+}
+.hist-branch-line:has(.active) .hist-branch-rail::before { background: var(--accent); border-color: var(--accent); }
+.hist-branch {
+  display: flex; align-items: center; gap: var(--sp-8); flex: 1; min-width: 0; height: 30px;
+  padding: 0 var(--sp-8); border: 0; border-radius: var(--r-6);
+  background: transparent; color: var(--text-2); text-align: left; cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.hist-branch:hover, .hist-branch-fold:hover { background: var(--surface-hover); color: var(--text); }
+.hist-branch:focus-visible, .hist-branch-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hist-branch.active { color: var(--text); background: var(--accent-soft); }
+.hist-branch[aria-disabled="true"] { cursor: default; color: var(--text-3); background: transparent; }
+.hist-branch-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-branch-prompt mark { color: var(--accent); background: var(--accent-soft); font-weight: var(--fw-medium); }
+.hist-branch-point, .hist-branch-time { color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }
+.hist-branch-point { font-family: var(--font-mono); display: inline-flex; align-items: center; gap: var(--sp-4); }
+@container (max-width: 440px) { .hist-branch-point { display: none; } }
+@container (max-width: 320px) { .hist-branch-time { display: none; } }
+@media (max-width: 560px) {
+  .hist-row:has(.hist-branch-toggle) > .hist-branch-toggle { grid-row: 3; grid-column: 1 / -1; justify-self: start; }
+  .hist-branches { margin-inline: var(--sp-4); }
+}

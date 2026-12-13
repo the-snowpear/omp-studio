@@ -1843,7 +1843,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     busy
     || (!treeTargetMatches && !canResumeViewedHistory)
     || (treeTargetMatches && (!runtimeConnected || !snapshotReady));
-  const userRestoreDisabledReason = running ? t("conversationTree.busy") : userMessageRestoreDisabledReason({
+  // The preview's simulated streaming job does not own a live conversation.
+  const userRestoreDisabledReason = preview ? undefined : running ? t("conversationTree.busy") : userMessageRestoreDisabledReason({
     preview,
     running,
     compacting: treeTargetMatches && snapshot?.isCompacting === true,
@@ -1861,7 +1862,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     && bootstrapSnapshot.runtimeEpoch === snapshot.runtimeEpoch
     ? state.bootstrap?.capabilityManifest : undefined;
   const forkSupport = forkSupportFromManifest(forkManifest);
-  const userBranchDisabledReason = userMessageRestoreDisabledReason({
+  const userBranchDisabledReason = preview ? undefined : userMessageRestoreDisabledReason({
     preview,
     running: retrying,
     compacting: treeTargetMatches && snapshot?.isCompacting === true,

@@ -6,6 +6,7 @@ import { useI18n } from "../../i18n";
 import { hostErrorMessage, waitReceipt } from "../../hostError";
 import { R195Dialog } from "../../client/R195Dialog";
 import { DemoMark, UpgradeNotice, useRuntime195 } from "../../client/Runtime195Context";
+import { usePreviewPath } from "../../preview/usePreviewHistory";
 import { previewBranchComparison, previewBranchGraph, previewSidebarGraph } from "../../preview/runtime195Preview";
 import { branchRows, forkPoints, granularitiesFor, rewindTarget } from "./branchModel";
 import { BranchTree } from "./BranchTree";
@@ -40,8 +41,9 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
   const rewindSupported = preview || runtime.has("session.rewind.fineGrained");
   const [snapshot, setGraph] = useState<SessionBranchGraph>();
   const [startedAt] = useState(Date.now);
+  const { leaf } = usePreviewPath(preview && !!initialMode, zh);
   const graph = useMemo(() => !preview ? snapshot : initialMode
-    ? previewSidebarGraph(zh) : previewBranchGraph(startedAt, zh), [preview, initialMode, startedAt, zh, snapshot]);
+    ? previewSidebarGraph(zh, leaf ?? undefined) : previewBranchGraph(startedAt, zh), [preview, initialMode, startedAt, zh, snapshot, leaf]);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
   const [mode, setMode] = useState<Mode>("detail");

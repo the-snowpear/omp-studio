@@ -115,7 +115,7 @@ async function mount(preview = false, input = client(), workbenchResizes?: Set<(
   await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
 }
 
-function remoteProjectHistories(options: { rejectSessionBootstrap?: string } = {}) {
+function remoteProjectHistories(options: { rejectSessionBootstrap?: string; paths?: boolean } = {}) {
   const workspaceId = contractFixtures.bootstrap.residents!.residents[0]!.workspaceId;
   const ssh = "sidebar-ssh";
   const wsl = "wsl:sidebar-test";
@@ -149,6 +149,15 @@ function remoteProjectHistories(options: { rejectSessionBootstrap?: string } = {
       const { limit = 6 } = request.input as QueryInput<"history.list">;
       const prefix = id === ssh ? "SSH" : "WSL";
       const [example] = response.result.entries;
+      if (options.paths) {
+        const parent = { ...example, title: "Login", sessionId: "remote-parent", threadId: "remote-parent-thread", historyId: "remote-history",
+          branches: ["Password", "Email"].map((name, i) => ({ branchId: name, leafId: name, firstPrompt: name,
+            depth: 1, lastActiveAt: example.lastActiveAt, isActive: !i })) };
+        const child = { ...example, title: "2FA", sessionId: "remote-child", threadId: "remote-child-thread",
+          historyId: "child-history", parentSessionId: parent.sessionId, originLeafId: "Email" };
+        response.result = { total: 2, entries: [child, parent] };
+        return response;
+      }
       response.result = { total: 8, entries: Array.from({ length: Math.min(limit, 8) }, (_, i) => ({
         ...example, title: `${prefix} conversation ${i + 1}`, sessionId: `${prefix}-session-${i + 1}`,
         historyId: `${prefix}-history-${i + 1}`, threadId: `${prefix}-thread-${i + 1}`,
@@ -159,17 +168,25 @@ function remoteProjectHistories(options: { rejectSessionBootstrap?: string } = {
   });
   const select = vi.fn(async () => {});
   const closeContext = vi.fn(async (_id: string, context: string) => { contexts.delete(context); });
+  const command = vi.fn(async (_id: string, request: Parameters<ClientTransport["command"]>[0], _context?: string) =>
+    ({ commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() }));
   vi.stubGlobal("ompStudioRemote", {
-    list: async () => structuredClone({ profiles, statuses }), connect, select, openContext, query,
+    list: async () => structuredClone({ profiles, statuses }), connect, select, openContext, query, command,
     onChanged: () => () => {}, onEvent: () => () => {}, closeContext,
     bootstrap: async (_id: string, context?: string) => {
       const value = structuredClone(contractFixtures.bootstrap);
       const sessionId = context ? contexts.get(context)?.sessionId : undefined;
+      if (options.paths && sessionId) {
+        return { ...value, snapshot: { ...value.snapshot, sessionId },
+          selected: { ...value.selected, workspaceId, sessionId },
+          capabilityManifest: { ...value.capabilityManifest, capabilities: [...value.capabilityManifest.capabilities,
+            { id: "session.tree.navigate", grade: "stable", version: 1, evidence: "test" }] } };
+      }
       if (sessionId && sessionId === options.rejectSessionBootstrap) throw new Error("Remote conversation could not be initialized");
       return { ...value, selected: { ...value.selected, workspaceId, ...(sessionId ? { sessionId } : {}) } };
     },
   });
-  return { ssh, wsl, workspaceId, connect, query, select, openContext, closeContext };
+  return { ssh, wsl, workspaceId, connect, query, command, select, openContext, closeContext };
 }
 
 function sidebarProject(name: string) {
@@ -184,6 +201,25 @@ function drag(element: Element, cancel = false) {
   else fireEvent.pointerUp(window, { clientX: 550, clientY: 200 });
 }
 describe("conversation windows", () => {
+  it("previews an SSH path locally, then sends the selected leaf only to its prepared remote context", async () => {
+    const remote = remoteProjectHistories({ paths: true });
+    const localOpen = vi.fn();
+    await mount(false, client({ reportActiveProject: true, openContext: localOpen }));
+    await waitFor(() => expect(sidebarProject("SSH project")).toBeDefined());
+    fireEvent.click(sidebarProject("SSH project"));
+    const ssh = sidebarProject("SSH project").closest<HTMLElement>(".project")!;
+    const child = await within(ssh).findByText("2FA");
+    expect(child.closest(".fork-kids")?.parentElement?.querySelector(".t-path")?.textContent).toContain("Email");
+    fireEvent.click(within(ssh).getByText("Email"));
+    expect(remote.openContext).not.toHaveBeenCalled();
+    fireEvent.click(within(ssh).getByRole("button", { name: "Switch to this path" }));
+    await waitFor(() => expect(remote.openContext).toHaveBeenCalledWith(remote.ssh, { workspaceId: remote.workspaceId, sessionId: "remote-parent" }));
+    await waitFor(() => expect(remote.command).toHaveBeenCalledWith(remote.ssh,
+      expect.objectContaining({ commandName: "session.tree.navigate", input: { targetId: "Email", exactLeaf: true } }),
+      expect.stringContaining(remote.ssh + "/")));
+    expect(localOpen).not.toHaveBeenCalled();
+  });
+
   it("cross-target sidebar expands and pages local and SSH history independently without navigating, then opens the SSH session", async () => {
     const remote = remoteProjectHistories();
     const openLocalContext = vi.fn();

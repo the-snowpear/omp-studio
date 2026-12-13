@@ -1,5 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import type { SessionHistoryEntry, StudioClient } from "@omp-studio/client-contract";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import type { SessionHistoryBranchSummary, SessionHistoryEntry, StudioClient } from "@omp-studio/client-contract";
 import type { RemoteConnectionStatus } from "../../../desktop/src/remote/shared";
 import { useConversationView } from "../conversationWorkspace/Context";
 import { dragConversation } from "../conversationWorkspace/drag";
@@ -13,16 +13,23 @@ import { ThreadSpin } from "./ThreadSpin";
 import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
 import { relativeThreadTime, resolveThreadTrailingState } from "./threadTrailing";
 import { PROJECT_HISTORY_QUERY_MAX, type ProjectHistoryStore } from "./useProjectHistories";
+import { forkTreeMemory, layoutForks } from "./forkTree";
+import { ForkFoldButton, ForkMenuItems, forkArrival, forkBranch, renderForkForest } from "./ForkTreeRow";
+import { SessionPathRow, type PathMenu } from "./SessionPathRow";
+import { useOffPageSessions } from "./useSidebarActivity";
+import { ThreadRowMenu } from "../workbench/menus";
+import type { PathAction } from "../workbench/types";
 
 export interface SidebarHistoryTargets {
   store(targetId: string | null): ProjectHistoryStore;
   readyClient(targetId: string | null): Promise<StudioClient>;
   toggle(item: UnifiedProjectItem): void;
   showMore(item: UnifiedProjectItem): void;
-  open(item: UnifiedProjectItem, entry: SessionHistoryEntry): Promise<void>;
+  open(item: UnifiedProjectItem, entry: SessionHistoryEntry, branch?: SessionHistoryBranchSummary, action?: PathAction): Promise<void>;
 }
 
-export function TargetProjectHistory({ item, status, limit, targets }: {
+export function TargetProjectHistory({ item, status, limit, targets, menu }: {
+  menu: PathMenu;
   item: UnifiedProjectItem;
   status: RemoteConnectionStatus | undefined;
   limit: number;
@@ -47,6 +54,12 @@ export function TargetProjectHistory({ item, status, limit, targets }: {
     if (connected) void store.load(workspaceId, () => readyClient(targetId), limit, { generation });
   }, [connected, generation, limit, readyClient, store, targetId, workspaceId]);
 
+  const memory = forkTreeMemory(false);
+  const tree = useSyncExternalStore(memory.subscribe, memory.snapshot);
+  // A reconnect invalidates in-flight ancestor reads even when the session ids repeat.
+  const source = useCallback(() => readyClient(targetId), [readyClient, targetId, generation]);
+  const extra = useOffPageSessions(source, connected && history ? { [workspaceId]: history } : undefined, new Set([workspaceId]));
+
   if (!connected && targetId !== null) {
     const host = item.badge?.name ?? targetId;
     const pending = connecting || remoteConnectionPending(status);
@@ -70,34 +83,58 @@ export function TargetProjectHistory({ item, status, limit, targets }: {
     </>;
   }
 
-  const entries = history?.model?.entries.slice(0, limit) ?? [];
-  const remaining = (history?.model?.total ?? 0) - entries.length;
-  const open = async (entry: SessionHistoryEntry) => {
+  const entries = [...(history?.model?.entries ?? []), ...extra.map(row => row.entry)];
+  const forks = layoutForks(entries, {
+    sessionIdOf: entry => entry.sessionId,
+    listedSourceOf: entry => entry.parentSessionId ?? entry.forkedFromSessionId,
+    pathsOf: entry => entry.branches,
+    originOf: entry => entry.originLeafId,
+    rankOf: () => 0,
+    isActive: () => false,
+  }, tree, limit, targetId, workspaceId);
+  const remaining = (history?.model?.total ?? 0) - forks.shown - forks.hidden;
+  const titleOf = (entry: SessionHistoryEntry) => sidebarThreadTitle(entry, undefined, t("conversation.untitledSession"));
+  const open = async (entry: SessionHistoryEntry, branch?: SessionHistoryBranchSummary, action?: PathAction) => {
+    if (opening) return;
     setOpenFailed(false);
     setOpening(true);
-    try { await targets.open(item, entry); }
+    try { await targets.open(item, entry, branch, action); }
     catch { setOpenFailed(true); }
     finally { setOpening(false); }
   };
   const retry = () => { void store.load(workspaceId, () => readyClient(targetId), limit, { generation }); };
   return <>
-    {entries.map((entry) => {
-      const title = sidebarThreadTitle(entry, undefined, t("conversation.untitledSession"));
+    {renderForkForest(forks.rows, node => {
+      const { item: entry, branch } = node;
+      if (branch) return <SessionPathRow key={node.key} row={node} branch={branch} memory={memory}
+        active={false} running={false} menu={menu} onAction={action => void open(entry, branch.summary, action)} />;
+      const title = titleOf(entry);
+      const id = "target-thread:" + node.key;
+      const hasMenu = !!node.source || node.forks > 0;
       const trailing = resolveThreadTrailingState({ timeLabel: relativeThreadTime(entry.lastActiveAt, resolvedLanguage === "zh") });
-      return <div className="thread-row" key={entry.historyId}>
+      return <div className="thread-row" key={entry.historyId} {...forkArrival(node, tree.arrived)}
+        data-trailing-hover={hasMenu ? "reveal" : undefined}
+        onContextMenu={hasMenu ? event => menu.open(event, id) : undefined}>
+        <ForkFoldButton row={node} memory={memory} />
         <button type="button" className="thread" disabled={opening}
+          aria-description={node.source ? t("sidebar.forkedFrom", { title: titleOf(node.source.item) }) : undefined}
           data-window-drag={mdi ? "" : undefined}
           onPointerDown={event => {
             if (mdi) dragConversation(event, mdi.store, { ref: { targetId, workspaceId, sessionId: entry.sessionId, threadId: entry.threadId, historyId: entry.historyId }, title }, resolvedLanguage === "zh");
           }}
           onClick={() => void open(entry)}>
-          <ThreadSpin running={false} />
+          <ThreadSpin running={false} branch={forkBranch(node)} />
           <span className="t-title">
             {entry.pinned ? <span className="t-pin" role="img" aria-label={t("history.pinned")}><Icon name="pin" extra="sm" /></span> : null}
             <span className="t-scroll">{title}</span>
           </span>
           <ThreadTrailingSlot state={trailing} />
         </button>
+        {hasMenu ? <span className="t-actions">
+          <ThreadRowMenu id={id} openId={menu.openId} onToggle={menu.toggle} contextPoint={menu.openId === id ? menu.point : null}
+            menu={<ForkMenuItems row={node} titleOf={titleOf} memory={memory} standalone
+              run={action => { menu.toggle(null); action(); }} />} />
+        </span> : null}
       </div>;
     })}
     {remaining > 0 && limit < PROJECT_HISTORY_QUERY_MAX && history?.status !== "error" ? (

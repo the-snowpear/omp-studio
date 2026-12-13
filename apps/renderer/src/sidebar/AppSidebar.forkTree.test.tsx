@@ -108,7 +108,7 @@ describe("AppSidebar fork tree", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "收起分叉" }));
     expect(titles()).toEqual(["源会话"]);
-    expect(screen.getByRole("img", { name: "已收起 2 个分叉" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "已收起 2 个分叉" })).toBeTruthy();
     // Folded rows are there to open, not to load: the count of unloaded rows stays put.
     expect(screen.getByText("+2")).toBeTruthy();
 
@@ -281,7 +281,8 @@ describe("AppSidebar fork tree", () => {
     const props = chrome({ projectHistories: history([owner]), onSelectThread: vi.fn() });
     const view = renderSidebar(props);
     expect(titles()).toEqual(["源会话"]);
-    fireEvent.click(screen.getByRole("button", { name: "展开分叉（2）" }));
+    fireEvent.click(screen.getByRole("button", { name: "已收起 2 个分叉" }));
+    expect(props.onSelectThread).not.toHaveBeenCalled();
     expect(titles()).toEqual(["源会话", "Active", "分支 2"]);
     view.rerender(sidebar({ ...props, selectedHistoryId: source.historyId }, "en"));
     fireEvent.doubleClick(screen.getByRole("button", { name: /Preview path.*Branch 2/ }));

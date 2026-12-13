@@ -34,7 +34,7 @@ import { useRegionPresence } from "../pageTransition";
 import { NavUpdateMark, useNavUpdateLabel } from "../NavRail";
 import type { UpdateBadgeInfo } from "../settings/appUpdate";
 import { avatarInitial, useOperatorProfile } from "../settings/operatorProfile";
-import { getPreviewChatProject, getPreviewHistory, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
+import { getPreviewChatProject, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
 import { getPreviewUpdate } from "../preview/updatePreview";
 import { PreviewFileTree } from "../preview/surfaces";
 import { usableCapabilityManifest } from "../deck/interactionGate";
@@ -42,7 +42,7 @@ import { ThreadSpin } from "./ThreadSpin";
 import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
 import { SessionPathRow } from "./SessionPathRow";
 import { forkKey, forkTreeMemory, layoutForks, type ForkListRules, type ForkRow } from "./forkTree";
-import { ForkBadge, ForkFoldButton, ForkMenuItems, forkArrival, forkBranch, renderForkForest } from "./ForkTreeRow";
+import { ForkFoldButton, ForkMenuItems, forkArrival, forkBranch, renderForkForest } from "./ForkTreeRow";
 import { relativeThreadTime, resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
 import { sessionComposerDraftBook, type NewChatDraftSummary } from "../composer/draftStore";
 import { useSidebarActivity } from "./useSidebarActivity";
@@ -65,6 +65,7 @@ import { previewProjectHostBadge } from "../preview/remoteProjects";
 import { unifiedProjectKey, type UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import { previewSessionId } from "../preview/fixtures";
 import { PROJECT_THREADS_INITIAL, PROJECT_THREADS_QUERY_MAX } from "../workbench/sessionSelection";
+import { usePreviewHistory } from "../preview/usePreviewHistory";
 import { TargetProjectHistory, type SidebarHistoryTargets } from "./TargetProjectHistory";
 import { fileManagerName } from "../platformCopy";
 import type { SelectedProject } from "../workbench/sessionSelection";
@@ -404,7 +405,8 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     ...(persistedLastTurnError === undefined ? {} : { persistedLastTurnError }),
   });
   const pathMenu = { openId: openRowMenuId, toggle: setOpenRowMenuId, point: rowMenuPoint, open: openRowMenuAtCursor };
-  const [previewLeaves, setPreviewLeaves] = useState<Record<string, string>>({});
+  const previewHistory = usePreviewHistory(preview, zh);
+  const previewBranches = useMemo(() => new Map(previewHistory.map(row => [row.threadId, row.branches])), [previewHistory]);
   const forkMemory = forkTreeMemory(preview);
   const forkTree = useSyncExternalStore(forkMemory.subscribe, forkMemory.snapshot);
   const pendingSources = [
@@ -630,6 +632,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     const trailing = resolveThreadTrailingState({ wait, running, completed, unsentNewChat: true });
     return <div className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}`} data-trailing-hover={trailingHoverMode(trailing)} key={id}
       {...forkArrival(node, forkTree.arrived)} onContextMenu={event => openRowMenuAtCursor(event, id)}>
+      <ForkFoldButton row={node} memory={forkMemory} />
       <button type="button" className={`thread${active ? " active" : ""}`} aria-current={active ? "page" : undefined}
         aria-label={title} aria-description={forkedFrom(node, titleOf)} data-window-drag={mdi ? "" : undefined}
         onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: {
@@ -682,7 +685,6 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
           </div>}
           <SidebarFold open={open}>{() => {
             const limit = chrome.projectThreadLimits[project.id] ?? PROJECT_THREADS_INITIAL;
-            const previewBranches = new Map(getPreviewHistory(zh).map(row => [row.threadId, row.branches]));
             const threads = project.threads.filter((thread) => !chrome.hiddenPreviewThreads.has(thread.id));
             const rows = [
               ...newChats.filter(draft => draft.workspaceId === project.id).map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
@@ -693,10 +695,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
             const forks = layoutRows(project.id, rows, {
               sessionIdOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.thread.id,
               listedSourceOf: row => row.kind === "history" ? row.thread.forkOf : row.draft.forkedFromSessionId,
-              pathsOf: row => row.kind === "history" ? previewBranches.get(row.thread.id)?.map(branch => {
-                const leaf = previewLeaves[row.thread.id];
-                return leaf ? { ...branch, isActive: branch.leafId === leaf } : branch;
-              }) : undefined,
+              pathsOf: row => row.kind === "history" ? previewBranches.get(row.thread.id) : undefined,
               originOf: row => row.kind === "history" ? row.thread.originLeafId : undefined,
               isActive: row => row.kind === "new-draft" ? draftActive(row.draft) : threadActive(row.thread),
             }, limit);
@@ -709,10 +708,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                 const branch = node.branch;
                 if (branch) return <SessionPathRow key={node.key} row={node} memory={forkMemory} branch={branch}
                   active={threadActive(thread)} running={false} menu={pathMenu}
-                  onAction={action => {
-                    if (action === "switch") setPreviewLeaves(prev => ({ ...prev, [thread.id]: branch.summary.leafId! }));
-                    chrome.onSelectPreviewThread(thread.id, branch.summary, action);
-                  }} />;
+                  onAction={action => chrome.onSelectPreviewThread(thread.id, branch.summary, action)} />;
                 const wait = thread.id === "t3" ? chrome.previewDeckWait : thread.wait;
                 const running = thread.status === "running";
                 const errored = !running && !wait && thread.lastTurnError === true;
@@ -738,7 +734,6 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                   >
                     <ThreadSpin running={running} errored={errored} branch={forkBranch(node)} />
                     <span className="t-title"><SessionTitleMark row={previewSessionTitle(thread.id,thread.title)} title={thread.title}/><span className="t-scroll">{thread.title}</span></span>
-                    <ForkBadge row={node} />
                     <ThreadTrailingSlot state={trailing} />
                   </button>
                   {/* 预览行只开放本地归档与当前行的内存树分叉；其余写操作不伪造 Host 目标。 */}
@@ -859,7 +854,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                   </button>
                 </span>
               </div>
-              <SidebarFold open={open}>{() => historyTargets ? <TargetProjectHistory item={item} status={status} limit={limit} targets={historyTargets} /> : null}</SidebarFold>
+              <SidebarFold open={open}>{() => historyTargets ? <TargetProjectHistory item={item} status={status} limit={limit} targets={historyTargets} menu={pathMenu} /> : null}</SidebarFold>
             </div>
           );
         }
@@ -948,7 +943,6 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                       >
                         <ThreadSpin running={thread.running} errored={errored} branch={forkBranch(node)} />
                         <span className="t-title"><SessionTitleMark row={titleMetadata.rows.get(String(thread.sessionId))} title={transientTitle}/><span className="t-scroll">{transientTitle}</span></span>
-                        <ForkBadge row={node} />
                         <ThreadTrailingSlot state={trailing} />
                       </button>
                       {thread.submitted ? (
@@ -1056,7 +1050,6 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                         {entry.pinned === true ? <span className="t-pin" role="img" aria-label={t("history.pinned")}><Icon name="pin" extra="sm" /></span> : null}
                         <SessionTitleMark row={titleMetadata.rows.get(entry.sessionId ?? "")} title={resolvedEntryTitle}/><span className="t-scroll">{resolvedEntryTitle}</span>
                       </span>
-                      <ForkBadge row={node} />
                       <ThreadTrailingSlot state={trailing} />
                     </button>
                     {/* 悬停操作区：最右「归档」（session.archive），其左 ⋯ 菜单（顶栏同款；

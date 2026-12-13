@@ -156,7 +156,7 @@ export function previewExtensionLayers(): ExtensionLayersReadResult {
 /** Graph for the same conversation that supplies the sidebar path examples. */
 export function previewSidebarGraph(zh: boolean, active?: string): SessionBranchGraph {
   const paths = previewPaths(zh);
-  const current = active ?? paths.find(path => path.isActive)?.leafId ?? null;
+  const current = paths.find(path => path.leafId === active)?.leafId ?? paths.find(path => path.isActive)?.leafId ?? null;
   return {
     sessionId: "t1", activeLeafId: current, emptyBranchesFiltered: 0, supportsFineGrainedRewind: true,
     nodes: [{ id: "sync", messageId: "sync", parentId: null, kind: "user", label: zh ? "上游同步" : "Upstream sync",

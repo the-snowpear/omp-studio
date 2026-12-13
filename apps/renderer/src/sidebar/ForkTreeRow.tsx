@@ -30,24 +30,22 @@ export function ForkFoldButton({ row, memory }: { row: ForkRow<unknown>; memory:
   const key = row.key;
   if (row.forks === 0 || key === undefined) return null;
   const label = row.folded ? t("sidebar.showForks", { count: row.forks }) : t("sidebar.hideForks");
-  return (
+  return <>
     <button type="button" className="t-fold" aria-expanded={!row.folded} aria-label={label} data-tip={label} onClick={() => memory.toggleFolded(key, row.folded)}>
       <Icon name="chevron-r" extra="sm" />
     </button>
-  );
-}
-
-/** How many forks a folded row is holding. */
-export function ForkBadge({ row }: { row: ForkRow<unknown> }) {
-  const { t } = useI18n();
-  if (!row.folded) return null;
-  return <span className="t-forks" role="img" aria-label={t("sidebar.forksHidden", { count: row.forks })}><Icon name="fork" extra="sm" />{row.forks}</span>;
+    {row.folded ? <button type="button" className="t-forks" aria-expanded={false} aria-label={t("sidebar.forksHidden", { count: row.forks })}
+      data-tip={label} onClick={() => memory.toggleFolded(key, true)}>
+      <Icon name="fork" extra="sm" />{row.forks}
+    </button> : null}
+  </>;
 }
 
 const SOURCE_TITLE_CHARS = 16;
 
 /** The row menu's tree section: fold a family, or take a fork out of it and back. */
-export function ForkMenuItems<T>({ row, titleOf, memory, run }: {
+export function ForkMenuItems<T>({ row, titleOf, memory, run, standalone = false }: {
+  standalone?: boolean;
   row: ForkRow<T>;
   titleOf: (item: T) => string;
   memory: ForkTreeMemory;
@@ -70,5 +68,5 @@ export function ForkMenuItems<T>({ row, titleOf, memory, run }: {
       {t(source.attached ? "sidebar.moveOutOfFork" : "sidebar.moveBackToFork", { title })}
     </MenuItem>);
   }
-  return items.length > 0 ? <>{items}<div className="menu-sep" /></> : null;
+  return items.length > 0 ? <>{items}{!standalone && <div className="menu-sep" />}</> : null;
 }

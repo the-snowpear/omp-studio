@@ -50,12 +50,24 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
     return () => clearTimeout(timer);
   }, [ended]);
 
+  const extra = useOffPageSessions(client, preview ? undefined : histories, expanded, { pendingSources, ended, residents });
+  return { ended, extra };
+}
+
+/** Read missing ancestors on the client that owns the page, without moving its cursor. */
+export function useOffPageSessions(source: StudioClient | (() => Promise<StudioClient>),
+  histories: ProjectHistoryCache | undefined, expanded: ReadonlySet<string>,
+  activity?: {
+    pendingSources: readonly PendingSource[];
+    ended: ReadonlyMap<SessionId, Ended>;
+    residents: readonly ResidentSessionRow[] | undefined;
+  }) {
   // Resolve off-page residents and fork ancestors through the same scoped lookup.
   // Keep these rows separate from the page so they never advance its cursor.
   const requests: Lookup[] = [];
-  if (!preview) {
+  if (histories) {
     for (const workspace of expanded) {
-      const history = histories?.[workspace];
+      const history = histories[workspace];
       if (!history?.model) continue;
       const wanted = new Set<SessionId>();
       const listed = new Set<SessionId>();
@@ -64,11 +76,11 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
         const parent = entry.parentSessionId ?? entry.forkedFromSessionId;
         if (parent) wanted.add(parent);
       }
-      for (const { workspaceId, sessionId } of pendingSources) {
+      for (const { workspaceId, sessionId } of activity?.pendingSources ?? []) {
         if (workspaceId === workspace && sessionId) wanted.add(sessionId as SessionId);
       }
-      for (const [id, row] of ended) if (row.workspaceId === workspace) wanted.add(id);
-      for (const row of residents ?? []) {
+      for (const [id, row] of activity?.ended ?? []) if (row.workspaceId === workspace) wanted.add(id);
+      for (const row of activity?.residents ?? []) {
         if (row.workspaceId === workspace && (row.phase === "running" || row.phase === "compacting" || row.lastTurnError)) wanted.add(row.sessionId);
       }
       const missing = [...wanted].filter(id => !listed.has(id));
@@ -76,8 +88,8 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
     }
   }
   const missingKey = JSON.stringify(requests);
-  const [located, setLocated] = useState<{ owner: StudioClient; key: string; rows: Located[] }>();
-  const current = located?.owner === client && located.key === missingKey ? located.rows : undefined;
+  const [located, setLocated] = useState<{ owner: typeof source; key: string; rows: Located[] }>();
+  const current = located?.owner === source && located.key === missingKey ? located.rows : undefined;
   const refreshing = current !== undefined && requests.some(({ workspaceId }) => histories?.[workspaceId]?.status === "loading");
   useEffect(() => {
     // The page stays mounted during refresh. Keep its ancestors visible too,
@@ -86,7 +98,7 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
     let live = true;
     const lookups: Lookup[] = JSON.parse(missingKey);
     if (!lookups.length) { setLocated(undefined); return; }
-    const resolve = async ({ workspaceId, missing, listed }: Lookup) => {
+    const resolve = async (client: StudioClient, { workspaceId, missing, listed }: Lookup) => {
       const seen = new Set(listed);
       const rows: Located[] = [];
       async function visit(sessionId: SessionId): Promise<void> {
@@ -104,10 +116,14 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
       await Promise.all(missing.map(visit));
       return rows;
     };
-    void Promise.all(lookups.map(resolve)).then(groups => {
-      if (live) setLocated({ owner: client, key: missingKey, rows: groups.flat() });
-    });
+    void (async () => {
+      let client: StudioClient;
+      try { client = typeof source === "function" ? await source() : source; }
+      catch { return; }
+      const groups = await Promise.all(lookups.map(lookup => resolve(client, lookup)));
+      if (live) setLocated({ owner: source, key: missingKey, rows: groups.flat() });
+    })();
     return () => { live = false; };
-  }, [client, missingKey, refreshing]);
-  return { ended, extra: current ?? [] };
+  }, [source, missingKey, refreshing]);
+  return current ?? [];
 }

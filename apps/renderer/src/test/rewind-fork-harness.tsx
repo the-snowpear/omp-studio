@@ -25,7 +25,7 @@ import "../App.css";
 const query = new URL(location.href).searchParams;
 const preview = query.get("preview") === "1";
 const cold = query.has("cold");
-const host = createRewindForkHost({ legacy: query.has("legacy"), streaming: query.has("stream"), noFiles: query.has("noFiles"), singleClient: query.has("singleClient"), cold, unknownForkSupport: query.has("unknownForkSupport") });
+const host = createRewindForkHost({ paths: query.has("paths"), legacy: query.has("legacy"), streaming: query.has("stream"), noFiles: query.has("noFiles"), singleClient: query.has("singleClient"), cold, unknownForkSupport: query.has("unknownForkSupport") });
 localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
 localStorage.setItem(ONBOARDING_STORAGE_KEY, ONBOARDING_TOUR_ID);
 updateAppSettings({ startupPage: "workbench", restoreLastSession: true, language: query.get("lang") === "en" ? "en" : "zh", theme: query.get("theme") === "dark" ? "dark" : "light" });

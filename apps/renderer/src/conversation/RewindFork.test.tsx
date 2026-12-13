@@ -227,7 +227,39 @@ async function mountApp({ mdi = false, previewMode = false, ...hostOptions }: Mo
   return host;
 }
 
+async function openHistoryBranches() {
+  fireEvent.click(document.querySelector('.app-rail-btn[data-route="history"]')!);
+  // Wait on the lazy catalog only. Scanning the parked transcript on each DOM
+  // mutation can starve the import while the preview stream is animating.
+  const toggle = await waitFor(() => {
+    const element = document.querySelector<HTMLButtonElement>("#pageBody .hist-branch-toggle");
+    if (!element) throw new Error("Waiting for the History branch toggle");
+    return element;
+  }, { timeout: 6000 });
+  fireEvent.click(toggle);
+  return within(screen.getByRole("tree", { name: "Session branches" }));
+}
+
 describe("full application fork routing", () => {
+  it("opens a preview path from History while the demo stream is visible without commanding the Host", async () => {
+    const host = await mountApp({ previewMode: true });
+    const history = await openHistoryBranches();
+    fireEvent.click(history.getByRole("treeitem", { name: /Different idea/ }));
+    await waitFor(() => expect(document.querySelector('[data-item-id="ph1-first"]')).toBeTruthy());
+    expect(document.querySelector(".fork-path:has(.t-path-current) .t-title")?.textContent).toContain("package.json");
+    expect(host.calls.some(call => call.name === "session.tree.navigate")).toBe(false);
+  });
+
+  it("routes a History branch through the selected workspace and reloads its exact leaf", async () => {
+    const host = await mountApp({ paths: true });
+    const history = await openHistoryBranches();
+    fireEvent.click(history.getByRole("treeitem", { name: /Investigate another approach/ }));
+    await waitFor(() => expect(document.querySelector('[data-item-id="user-second-alternative"]')).toBeTruthy());
+    expect(host.calls.filter(call => call.name === "session.tree.navigate")).toEqual([
+      expect.objectContaining({ sessionId: REWIND_SOURCE_ID, input: { targetId: "user-second-alternative", exactLeaf: true } }),
+    ]);
+  });
+
   it.each([true, false])("previews a sidebar path, switches the exact leaf and keeps the draft (cold=%s)", async cold => {
     const host = await mountApp({ paths: true, cold });
     const editor = document.querySelector<HTMLElement>('.chip-composer-editor[contenteditable="true"]')!;

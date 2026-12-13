@@ -352,6 +352,7 @@ export class ConversationWorkspaceStore {
     const document = this.documentFor(view)!;
     this.actions.set(document.id, { id: createDraftId(), kind: "path", request });
     this.publish(false);
+    return view;
   }
   requestAction(ref: ConversationRef, entry: SessionHistoryEntry, kind: ConversationActionKind) {
     const viewId = this.open(ref), document = this.documentFor(viewId)!;

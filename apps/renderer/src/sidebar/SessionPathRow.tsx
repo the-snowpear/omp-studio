@@ -5,8 +5,15 @@ import { useI18n } from "../i18n";
 import { MenuItem } from "../menus";
 import { ThreadRowMenu } from "../workbench/menus";
 import type { PathAction } from "../workbench/types";
-import { ForkBadge, ForkFoldButton } from "./ForkTreeRow";
+import { ForkFoldButton } from "./ForkTreeRow";
 import type { ForkRow, ForkTreeMemory } from "./forkTree";
+
+export interface PathMenu {
+  openId: string | null;
+  point: { x: number; y: number } | null;
+  toggle: (id: string | null) => void;
+  open: (event: MouseEvent, id: string) => void;
+}
 
 export function SessionPathRow({ row, branch, memory, active, running, onAction, menu }: {
   row: ForkRow<unknown>;
@@ -15,12 +22,7 @@ export function SessionPathRow({ row, branch, memory, active, running, onAction,
   active: boolean;
   running: boolean;
   onAction: (action: PathAction) => void;
-  menu: {
-    openId: string | null;
-    point: { x: number; y: number } | null;
-    toggle: (id: string | null) => void;
-    open: (event: MouseEvent, id: string) => void;
-  };
+  menu: PathMenu;
 }) {
   const { t, resolvedLanguage } = useI18n();
   const [expanded, setExpanded] = useState(false);
@@ -45,7 +47,6 @@ export function SessionPathRow({ row, branch, memory, active, running, onAction,
         onKeyDown={event => { if (event.key === "Escape") setExpanded(false); }}>
         <span className="t-gutter" aria-hidden="true"><Icon name="history" extra="sm" /></span>
         <span className="t-title"><span className="t-scroll">{title}</span></span>
-        <ForkBadge row={row} />
         {summary.isActive ? <span className="t-meta t-path-current">{t("r195.histBranch.active")}</span> : null}
       </button>
       <span className="t-actions">

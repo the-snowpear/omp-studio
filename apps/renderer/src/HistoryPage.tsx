@@ -2,7 +2,7 @@ import { secondaryRead } from "./conversationWorkspace/projectReads";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { AppSelect } from "./AppSelect";
 import { timeTravelPreview } from "./preview/timeTravelPreview";
-import { foldHistoryBranches, HistoryBranchList, HistoryBranchToggle, useBranchFold } from "./history/HistoryBranchFold";
+import { foldHistoryBranches, historyMatch, HistoryBranchList, HistoryBranchToggle, useBranchFold } from "./history/HistoryBranchFold";
 import { CopySessionMenuItem, type SessionIdentity } from "./composer/SessionReferences";
 import { useExecutionTarget } from "./workspaces/ExecutionTargets";
 import { ResumeScopePane, type OpenPreparedSession } from "./history/ResumeScopePane";
@@ -18,13 +18,13 @@ import { SessionImportPanel } from "./SessionImportPanel";
 import type { StudioClient, SessionId, WorkspaceId } from "@omp-studio/client-contract";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { SessionHistoryEntry, SessionHistoryReadModel, SessionHistoryStatus, ThreadId } from "@omp-studio/client-contract";
+import type { SessionHistoryBranchSummary, SessionHistoryEntry, SessionHistoryReadModel, SessionHistoryStatus, ThreadId } from "@omp-studio/client-contract";
 import { Icon, type IconName } from "./icons";
 import { ToastHost } from "./ToastHost";
 import type { PageRoute } from "./HomePage";
 import { usePreviewMode } from "./preview/PreviewContext";
+import { usePreviewHistory } from "./preview/usePreviewHistory";
 import {
-  getPreviewHistory,
   findPreviewThread,
   previewSessionId,
   type PreviewHistoryRow,
@@ -205,14 +205,15 @@ function HistoryRowCheckbox({ selection, title }: { selection: RowSelection; tit
 }
 
 function PreviewHistRow({
-  row,
+  row, query,
   onOpen,
   onAct,
   onMore,
   selection,
 }: {
   row: PreviewHistoryRow;
-  onOpen: (branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
+  query: string;
+  onOpen: (branch?: SessionHistoryBranchSummary) => void;
   onAct: (kind: "resume" | "fork" | "more" | "unarchive") => void;
   onMore: (event: React.MouseEvent<HTMLButtonElement>) => void;
   selection?: RowSelection | undefined;
@@ -220,8 +221,8 @@ function PreviewHistRow({
   const status = PREVIEW_STATUS[row.status];
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const fold = useBranchFold();
   const branches = row.branches && row.branches.length > 1 ? row.branches : undefined;
+  const fold = useBranchFold(historyMatch(branches, query) ? query : "");
   return (<>
     <div className="hist-row" data-selected={selection?.checked || undefined}>
       {selection ? <HistoryRowCheckbox selection={selection} title={row.title} /> : null}
@@ -260,13 +261,13 @@ function PreviewHistRow({
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
     </div>
-    {branches && fold.open ? <HistoryBranchList id={fold.id} branches={branches} onOpen={() => onOpen()} /> : null}
+    {branches && fold.open ? <HistoryBranchList key={query} id={fold.id} branches={branches} query={query} archived={row.status === "archived"} onOpen={onOpen} /> : null}
   </>);
 }
 
 
 function HostHistRow({
-  entry,
+  entry, query, owners,
   lease, titleRow,
   onOpen,
   onUnarchive,
@@ -275,9 +276,11 @@ function HostHistRow({
   selection,
 }: {
   entry: SessionHistoryEntry;
+  query: string;
+  owners: ReadonlyMap<SessionId, SessionHistoryEntry>;
   lease?: boolean | null | undefined;
   titleRow?: SessionTitleRow | undefined;
-  onOpen: (branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
+  onOpen: (branch?: SessionHistoryBranchSummary) => void;
   onUnarchive: (() => void) | undefined;
   onMore: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onTimeTravel: (() => void) | undefined;
@@ -288,8 +291,8 @@ function HostHistRow({
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const title = hostHistoryTitle(entry, t("conversation.untitledSession"));
-  const fold = useBranchFold();
   const branches = entry.branches && entry.branches.length > 1 ? entry.branches : undefined;
+  const fold = useBranchFold(historyMatch(branches, query) ? query : "");
   return (<>
     <div className="hist-row" data-selected={selection?.checked || undefined}>
       {selection ? <HistoryRowCheckbox selection={selection} title={title} /> : null}
@@ -326,7 +329,7 @@ function HostHistRow({
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
     </div>
-    {branches && fold.open ? <HistoryBranchList id={fold.id} branches={branches} onOpen={branch => { if (!archived) onOpen(branch); }} /> : null}
+    {branches && fold.open ? <HistoryBranchList key={query} id={fold.id} branches={branches} query={query} owners={owners} archived={archived} onOpen={onOpen} /> : null}
   </>);
 }
 
@@ -351,7 +354,7 @@ export function HistoryPage({
 }: {
   groups?: readonly { id: string; name: string }[];
   onGroupChange?: (id: string) => void;
-  onOpenPreviewThread?: (id: string) => void;
+  onOpenPreviewThread?: (id: string, branch?: SessionHistoryBranchSummary) => void;
   nativeContext?: NativeHistoryContext;
   client?: StudioClient;
   workspaceId?: WorkspaceId | undefined;
@@ -365,7 +368,7 @@ export function HistoryPage({
   onImported?: () => void;
   history?: SessionHistoryReadModel;
   onRoute: (route: PageRoute) => void;
-  onSelectThread: (entry: SessionHistoryEntry, workspaceId?: WorkspaceId, branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
+  onSelectThread: (entry: SessionHistoryEntry, workspaceId?: WorkspaceId, branch?: SessionHistoryBranchSummary) => void;
   /** 真实模式「取消归档」（session.unarchive）；预览模式下为 undefined（走演示 toast）。 */
   onUnarchive?: (entry: SessionHistoryEntry) => Promise<boolean>;
   onDeleteSession?: (entry: SessionHistoryEntry, deleteManagedArtifacts?: boolean) => Promise<boolean> | boolean;
@@ -480,23 +483,29 @@ export function HistoryPage({
     }
   };
 
+  const previewHistory = usePreviewHistory(preview, zh);
   const previewRows = useMemo(
-    () => getPreviewHistory(zh).map(row => ({ ...row, ...previewMetadata[row.id] })).sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned))
+    () => previewHistory.map(row => ({ ...row, ...previewMetadata[row.id] })).sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned))
       .filter((row) => !localPreviewDeletes.has(row.id) && !deletedPreviewSessionIds?.has(row.id))
       .filter(row => !groups || !workspaceId || row.project === groups.find(group => group.id === workspaceId)?.name)
       .filter(row => kindFilter === "all" || (row.sessionKind ?? "agent") === kindFilter)
-      .filter((row) => `${row.title} ${row.project} ${row.branch}`.toLowerCase().includes(q))
+      .filter((row) => `${row.title} ${row.project} ${row.branch}`.toLowerCase().includes(q) || historyMatch(row.branches, q))
       .filter((row) => matchesStatusTab(row.status, statusTab)),
-    [q, statusTab, previewMetadata, localPreviewDeletes, deletedPreviewSessionIds, zh, groups, workspaceId, kindFilter],
+    [previewHistory, q, statusTab, previewMetadata, localPreviewDeletes, deletedPreviewSessionIds, zh, groups, workspaceId, kindFilter],
   );
   const hostHistory = statusTab === "archived" && client ? archivedHistory.model : history;
-  const hostRows = useMemo(
-    () => foldHistoryBranches((hostHistory && deletedSessions ? withoutDeletedSessions(hostHistory, deletedSessions).entries : hostHistory?.entries ?? [])
-      .filter(entry => kindFilter === "all" || (entry.sessionKind ?? "agent") === kindFilter)
-      .filter((entry) => `${hostHistoryTitle(entry, t("conversation.untitledSession"))} ${entry.summary ?? ""}`.toLowerCase().includes(q))
-      .filter((entry) => matchesStatusTab(entry.status, statusTab)), () => statusTab === "archived"),
-    [hostHistory, deletedSessions, q, statusTab, t, kindFilter],
-  );
+  const { rows: hostRows, owners } = useMemo(() => {
+    const catalog = preview ? undefined : hostHistory && deletedSessions ? withoutDeletedSessions(hostHistory, deletedSessions) : hostHistory;
+    const eligible = (entry: SessionHistoryEntry) => (kindFilter === "all" || (entry.sessionKind ?? "agent") === kindFilter)
+      && matchesStatusTab(entry.status, statusTab);
+    const entries = catalog?.entries ?? [];
+    const hidden = new Set(entries.filter(entry => !eligible(entry)).map(entry => entry.sessionId));
+    const visible = entries.filter(eligible).map(entry => !entry.branches ? entry : {
+      ...entry, branches: entry.branches.filter(branch => !branch.sessionId ||
+        (!hidden.has(branch.sessionId) && !deletedSessions?.has(branch.sessionId))),
+    });
+    return foldHistoryBranches(visible, q, statusTab === "archived", entry => hostHistoryTitle(entry, t("conversation.untitledSession")));
+  }, [preview, hostHistory, deletedSessions, q, statusTab, t, kindFilter]);
   const selectableRows: readonly BatchRow[] = useMemo(() => {
     if (!archiveVisible) return [];
     return preview
@@ -606,7 +615,8 @@ export function HistoryPage({
 
   const titleMetadata = useSessionTitles(client,nativeContext,hostRows.flatMap(entry=>entry.sessionId?[{id:entry.sessionId,title:entry.title}]:[]),workspaceTab==="catalog");
   const rows = preview ? previewRows : hostRows;
-  const live = rows.length ? t("history.conversationsCount", { count: rows.length }) : t("history.noMatches");
+  const countLabel = t(rows.length === 1 ? "history.oneConversation" : "history.conversationsCount", { count: rows.length });
+  const live = rows.length ? countLabel : t("history.noMatches");
   const canBatchDelete = preview || onDeleteArchivedSessions !== undefined;
   const archiveReadError = archiveVisible && !preview ? archivedHistory.error : undefined;
   const emptyLabel = archiveVisible && rows.length === 0 && !q
@@ -637,7 +647,7 @@ export function HistoryPage({
 <div className="hist-layout">
       <section className="history-catalog" aria-labelledby="histHeading">
         <header className="history-catalog-heading">
-          <div className="history-catalog-title"><h2 id="histHeading">{workspaceId === CHAT_WORKSPACE_ID ? t("pureChat.group") : zh ? "项目会话" : "Project sessions"}</h2><span className="history-catalog-count">{t("history.conversationsCount", { count: rows.length })}</span></div>
+          <div className="history-catalog-title"><h2 id="histHeading">{workspaceId === CHAT_WORKSPACE_ID ? t("pureChat.group") : zh ? "项目会话" : "Project sessions"}</h2><span className="history-catalog-count">{countLabel}</span></div>
           <div className="history-catalog-actions">
             <ResumeScopePane key={nativeContext?.sessionId ?? "no-live-session"} client={client} context={nativeContext} onOpen={onNativeResume} onPreviewOpen={() => onRoute("workbench")} />
             <SessionImportPanel client={client ?? null} onOpen={onImportedOpen ?? (() => {})} {...(onImported ? { onImported } : {})} onPreviewOpen={() => onRoute("workbench")} />
@@ -737,9 +747,13 @@ export function HistoryPage({
             ? previewRows.map((row) => (
               <PreviewHistRow
                 key={row.id}
-                row={row}
+                row={row} query={q}
                 selection={selectionFor(row.id)}
-                onOpen={() => row.threadId && onOpenPreviewThread ? onOpenPreviewThread(row.threadId) : onRoute("workbench")}
+                onOpen={branch => {
+                  if (!row.threadId || !onOpenPreviewThread) onRoute("workbench");
+                  else if (branch) onOpenPreviewThread(row.threadId, branch);
+                  else onOpenPreviewThread(row.threadId);
+                }}
                 onAct={(kind) => {
                   if (kind === "resume") {
                     if (marks) show(t("history.demoResumeToast", { title: row.title }), "refresh");
@@ -763,11 +777,14 @@ export function HistoryPage({
             ? hostRows.map((entry) => (
               <HostHistRow
                 key={entry.historyId}
-                entry={entry}
+                entry={entry} query={q} owners={owners}
                 selection={selectionFor(entry.historyId)}
                 lease={leases[entry.sessionId ?? ""]}
                 titleRow={titleMetadata.rows.get(entry.sessionId ?? "")}
-                onOpen={branch => onSelectThread(entry, undefined, branch)}
+                onOpen={branch => {
+                  const owner = branch?.sessionId ? owners.get(branch.sessionId) : undefined;
+                  onSelectThread(owner ?? entry, workspaceId, branch);
+                }}
                 onUnarchive={entry.status === "archived" && onUnarchive !== undefined ? () => onUnarchive(entry) : undefined}
                 onMore={(event) => openMenu(entry.historyId, event)}
                 onTimeTravel={timeTravelSettings.settings?.enabled && entry.sessionId ? () => setTimeTravelSession(entry.sessionId) : undefined}
@@ -784,7 +801,7 @@ export function HistoryPage({
         ) : null}
         <div className="sr-only" role="status" aria-live="polite">{live}</div>
       </section>
-      {!timeTravelSettings.settings?.enabled ? <TimeTravelEntry client={client} expanded /> : <TimeTravelPane key={`${workspaceId}:${timeTravelEntry?.sessionId}:${preview}`} client={client} entry={preview ? timeTravelPreview.entry : timeTravelEntry} onOpen={() => { if (timeTravelEntry) onSelectThread(timeTravelEntry); }} />}
+      {!timeTravelSettings.settings?.enabled ? <TimeTravelEntry client={client} expanded /> : <TimeTravelPane key={`${workspaceId}:${timeTravelEntry?.sessionId}:${preview}`} client={client} entry={preview ? timeTravelPreview.entry : timeTravelEntry} onOpen={() => { if (timeTravelEntry) onSelectThread(timeTravelEntry, workspaceId); }} />}
       <HistMoreMenu
         open={menu !== null}
         rect={menu?.rect ?? null}
@@ -848,7 +865,7 @@ export function HistoryPage({
     </div>
 </WorkspacePanel>
 <WorkspacePanel id="history-workspace" name="transfer" active={workspaceTab==="transfer"}>{workspaceTab === "transfer" ? <SessionPortabilityPane client={client} context={nativeContext} visible={workspaceTab==="transfer"} entries={history?.entries ?? []} onImported={onImported} onOpen={onImportedOpen} /> : null}</WorkspacePanel>
-<WorkspacePanel id="history-workspace" name="archive" active={workspaceTab==="archive"}><NativeArchivePane client={client} context={nativeContext} active={workspaceTab==="archive"} canOpen={id=>(history?.entries??[]).some(entry=>entry.sessionId===id)} onOpen={id=>{const entry=(history?.entries??[]).find(entry=>entry.sessionId===id);if(entry)onSelectThread(entry);}}/></WorkspacePanel>
+<WorkspacePanel id="history-workspace" name="archive" active={workspaceTab==="archive"}><NativeArchivePane client={client} context={nativeContext} active={workspaceTab==="archive"} canOpen={id=>(history?.entries??[]).some(entry=>entry.sessionId===id)} onOpen={id=>{const entry=(history?.entries??[]).find(entry=>entry.sessionId===id);if(entry)onSelectThread(entry, workspaceId);}}/></WorkspacePanel>
     </div>
   );
 }
