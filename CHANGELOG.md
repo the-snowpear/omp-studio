@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 在会话中右键点击文件时，「打开方式」子菜单会在主菜单旁展开，不再出现横向滚动条。已安装的 VS Code、Cursor 和 Windsurf 会显示各自的图标。
+  When you right-click a file in a conversation, the Open With submenu now opens beside the menu without a horizontal scrollbar. It shows icons for VS Code, Cursor and Windsurf when installed.
+
 ## [0.2.17] - 2026-12-13
 
 ### Added

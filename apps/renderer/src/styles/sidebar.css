@@ -358,18 +358,20 @@
    （.menu 基础 min-width 240px）稍窄；定位与视口钳制由 JS 计算。 */
 .thread-row-popover { position: fixed; min-width: 208px; }
 /* Explorer 文件/目录行 ⋯ 菜单弹层（FileRowMenu portal 到 body）：
-   宽度、钳制与翻叠同会话行弹层；「打开方式」子菜单在弹层内绝对定位。 */
+   宽度、钳制与翻叠同会话行弹层。 */
 .explorer-file-popover { position: fixed; min-width: 216px; }
-.explorer-openwith-zone { position: relative; }
 .explorer-openwith-zone > .menu-item .icon:last-child { margin-left: auto; }
 .explorer-openwith-flyout {
-  position: absolute;
-  top: 0;
-  min-width: 200px;
-  z-index: 1;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: inherit;
+  min-width: min(200px, 100vw - 16px);
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
-.explorer-openwith-flyout.side-right { left: calc(100% + 8px); }
-.explorer-openwith-flyout.side-left { right: calc(100% + 8px); }
 .t-actions .icon-btn { width: 20px; height: 20px; }
 /* 悬停态坐标推导（相对【行】右缘，再换算到【标题盒】右缘）：
    .t-actions 距行右缘 4px（--sp-4），宽 42px（20 + 2 + 20），
