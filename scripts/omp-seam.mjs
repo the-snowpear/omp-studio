@@ -181,6 +181,7 @@ export const SEAM_GROUPS = Object.freeze([
 			"packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts",
 			"packages/coding-agent/src/modes/controllers/command-controller.ts",
 			"packages/coding-agent/src/modes/controllers/tan-command-controller.ts",
+			"packages/coding-agent/src/modes/settings.ts",
 			"packages/coding-agent/src/modes/interactive-mode.ts",
 			"packages/coding-agent/src/modes/rpc/rpc-mode.ts",
 			"packages/coding-agent/src/modes/types.ts",

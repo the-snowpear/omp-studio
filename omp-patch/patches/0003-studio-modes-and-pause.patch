@@ -1588,6 +1588,20 @@ index b90a70f9cd..1599f9c4e4 100644
  	headless?: boolean;
  	subagentEventBus?: EventBus;
  	input?: ReadableStream<Uint8Array>;
+diff --git a/packages/coding-agent/src/modes/settings.ts b/packages/coding-agent/src/modes/settings.ts
+index c749c8d47c..e9c2963ea3 100644
+--- a/packages/coding-agent/src/modes/settings.ts
++++ b/packages/coding-agent/src/modes/settings.ts
+@@ -1493,7 +1493,8 @@ export const cfgSpellingAutocomplete = register({
+ export const cfgComposerPredictions = register({
+ 	id: "composer.predictions",
+ 	type: "boolean",
+-	default: true,
++	// The Studio distribution requires opt-in for additional billed requests.
++	default: false,
+ 	ui: {
+ 		tab: "interaction",
+ 		group: "Input",
 diff --git a/packages/coding-agent/src/modes/types.ts b/packages/coding-agent/src/modes/types.ts
 index 14c3b90c88..c7654117d3 100644
 --- a/packages/coding-agent/src/modes/types.ts

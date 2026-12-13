@@ -274,8 +274,8 @@ test("worktree removal preserves files changed after review and startup policy f
 	}
 });
 
-test("message suggestions can be disabled, cancel when a draft appears, and still account for a late reply", async () => {
-	const settings = Settings.isolated({ "composer.predictions": false });
+test("message suggestions require opt-in, cancel when a draft appears, and still account for a late reply", async () => {
+	const settings = Settings.isolated();
 	const reply = Promise.withResolvers<{ replyText: string; assistantMessage: AssistantMessage }>();
 	const usage = mock(() => {}),
 		publish = mock(() => {}),
