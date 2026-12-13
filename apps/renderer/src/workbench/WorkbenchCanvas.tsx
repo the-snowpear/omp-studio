@@ -1854,6 +1854,24 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     canNavigateTree: can("session.rewind") || can("session.tree.navigate") || can("session.tree") || canResumeViewedHistory,
   }, zh);
   const forkSessionId = selectedSessionId ?? snapshot?.sessionId;
+  // A branch-map link points to an existing session. The source Worker has
+  // not changed identity, so use the same navigation as a history row.
+  const openBranchOwner = async (id: string) => {
+    try {
+      const history = await sessionWait(() => client.query("history.list", {
+        ...(workspaceId ? { workspaceId: workspaceId as WorkspaceId } : {}),
+        sessionId: id as SessionId, limit: 1,
+      }));
+      const entry = history.entries.find(row => row.sessionId === id);
+      if (!entry || entry.status === "archived") {
+        setStatusToast(entry ? t("history.unarchiveFirst") : t("conversationTree.failed"));
+        return;
+      }
+      onSelectThread?.(entry);
+    } catch (error) {
+      if (sessionCurrent()) setStatusToast(hostErrorMessage(error, t("conversationTree.failed")));
+    }
+  };
   const bootstrapSnapshot = state.bootstrap?.snapshot;
   // The shell model can still describe a previous Runtime. Only skip the probe
   // when the bootstrap manifest describes this target and Runtime generation.
@@ -4043,7 +4061,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         onClose={() => setBranchMapOpen(false)}
         initialTargetId={branchTarget} initialMode={branchMode} onExecute={treeActions.confirmRewind}
         onRewound={() => { if (preview && marks) setStatusToast(t("r195.branch.rewound")); }}
-        {...(!preview && onBranchedSession ? { onOpenSession: (id: string) => { setBranchMapOpen(false); void sessionWait(() => onBranchedSession(id)); } } : {})} /> : null}
+        {...(!preview && onSelectThread ? { onOpenSession: (id: string) => { setBranchMapOpen(false); void openBranchOwner(id); } } : {})} /> : null}
       {inputConfirmation.dialog}
       {inputConfirmation.repeatHint ? <ToastHost message={inputConfirmation.repeatHint} icon="info" onDismiss={inputConfirmation.dismissRepeatHint} /> : null}
     </SubagentHoverProvider>

@@ -118,10 +118,14 @@ try{
   dialog.showSaveDialog=async()=>({canceled:false,filePath:transferFile});
  },{workspace,transferFile});
  await page.waitForFunction(()=>!!window.ompStudio);
- await page.evaluate(()=>{localStorage.setItem('omp.appSettings',JSON.stringify({language:'zh'}));localStorage.setItem('omp.previewMode','0');localStorage.setItem('omp.startupNotice.dismissed','incomplete-v1');localStorage.setItem('omp.lastRoute','home');});
+ await page.evaluate(()=>{localStorage.setItem('omp.appSettings',JSON.stringify({language:'zh',startupPage:'home'}));localStorage.setItem('omp.previewMode','0');localStorage.setItem('omp.startupNotice.dismissed','incomplete-v1');localStorage.setItem('omp.onboarding.completed','workbench-0.2.0');});
  await page.reload();
- await page.getByRole('button',{name:/打开本地文件夹|Open local folder/i}).first().click();
- await until(()=>query('projects.list'),r=>r.workspaces.some(w=>w.active),'workspace');
+ // A first boot verifies the bundled Runtime before the workbench is interactive.
+ await page.getByRole('button',{name:/打开本地文件夹|Open local folder/i}).first().click({timeout:120000});
+ const projects=await until(()=>query('projects.list'),r=>r.workspaces.some(w=>w.active),'workspace');
+ // The picker belongs to the mounted conversation. The acceptance commands
+ // below use their own root view, which also needs an explicit selection.
+ await command('workspace.open',{workspaceId:projects.activeWorkspaceId});
  await command('session.create');
  const environment=await until(()=>query('environment.get'),r=>r.runtime.status==='connected','Runtime');
  if(environment.runtime.runtimeVersion!==runtime||environment.runtime.classification!=='managed')throw Error('Wrong Runtime');

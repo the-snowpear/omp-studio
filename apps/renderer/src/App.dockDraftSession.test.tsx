@@ -110,6 +110,11 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
         if (request.queryName === "projects.list") response.result = projects();
         if (request.queryName === "residents.list") response.result = residents;
         if (request.queryName === "session.state") response.result = snapshot(scope?.sessionId);
+        if (request.queryName === "session.tree.graph") return {
+          ok: true, result: { sessionId: scope?.sessionId, activeLeafId: null, emptyBranchesFiltered: 0, supportsFineGrainedRewind: true,
+            nodes: [{ id: "fork-message", messageId: "fork-message", kind: "user", parentId: null, label: "User", preview: "Fork question",
+              createdAt: residents.generatedAt, lane: 1, branchCount: 1, onActivePath: false, ownerSessionId: entries[1]!.sessionId }] },
+        } as typeof response;
         if (request.queryName === "history.list") {
           const status = (request.input as { status?: string }).status ?? "active";
           const visible = entries.filter(entry => !deletedThreads.has(entry.threadId) && archivedThreads.has(entry.threadId) === (status === "archived"))
@@ -670,6 +675,20 @@ describe("Composer draft persistence through desktop restart", () => {
     } finally {
       await act(async () => pending.resolve([draft, session]));
     }
+  });
+
+  it("opens the owner of a branch message in its own conversation context", async () => {
+    setupDomEnv();
+    vi.stubGlobal("CSS", { ...globalThis.CSS, escape: String });
+    const h = lifecycleHost(false, [{ id: "session.tree.graph", grade: "stable", version: 1, evidence: "test" }]);
+    const row = h.entries[0]!;
+    const windows = new ConversationWorkspaceStore(localStorage, false, true);
+    windows.open({ targetId: null, workspaceId: h.workspaceId, sessionId: row.sessionId, threadId: row.threadId, historyId: row.historyId }, "current", undefined, row.title);
+    windows.flush();
+    await mountDraft(h);
+    fireEvent.keyDown(window, { code: "KeyB", altKey: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Open containing session" }));
+    await waitFor(() => expect([...h.contexts.keys()]).toContainEqual({ workspaceId: h.workspaceId, sessionId: h.entries[1]!.sessionId }));
   });
 
   it("reopens a moved live conversation in its new project and keeps its unsent draft", async () => {
