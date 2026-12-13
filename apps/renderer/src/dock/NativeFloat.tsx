@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { closePanels } from "./panelChrome";
 import { createPortal } from "react-dom";
+import { GlobalToastStack } from "../ToastHost";
 import { TipHost } from "../TipHost";
 import { useDockEngine } from "./DockContext";
 import { FloatWindow } from "./DockRegions";
@@ -129,7 +130,7 @@ export function NativeWindowHost({ id, title, rect, sourceRect, minimized, maxim
     window.addEventListener(focusEvent, open);
     return () => window.removeEventListener(focusEvent, open);
   }, [surface, focusEvent]);
-  return surface ? createPortal(<SurfaceProvider document={surface.doc}>{children({ ...surface, bounds })}<TipHost /></SurfaceProvider>, surface.doc.body) : null;
+  return surface ? createPortal(<SurfaceProvider document={surface.doc}>{children({ ...surface, bounds })}<TipHost /><GlobalToastStack /></SurfaceProvider>, surface.doc.body) : null;
 }
 
 export function NativeFloat({ group, namespace, onError }: { group: DockFloat; namespace: string; onError: (message: string) => void }) {

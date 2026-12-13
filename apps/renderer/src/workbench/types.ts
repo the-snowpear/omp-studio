@@ -41,6 +41,7 @@ export type Action =
 export type ShellDialog = "about" | "shortcuts";
 
 export type ArchivePending =
+  | { kind: "provisional"; thread: ProvisionalProjectThread; streaming: boolean; workspaceId: WorkspaceId }
   | { kind: "preview"; threadId: string; title: string; streaming: boolean }
   | { kind: "real"; entry: SessionHistoryEntry; streaming: boolean; workspaceId?: WorkspaceId };
 
@@ -140,6 +141,8 @@ export type ShellChrome = {
   /** 侧栏会话行 ⋯ 菜单：先打开（必要时 resume）所在行会话，再执行顶栏同款动作。 */
   onThreadRowAction: (entry: SessionHistoryEntry, workspaceId: WorkspaceId | undefined, action: ThreadRowActionKind) => void;
   /** 顶栏「归档」的目标会话；undefined = 不可用（原因见 archiveTargetReason）。 */
+  archivingIds: ReadonlySet<string>;
+  archiveLeavingIds: ReadonlySet<string>;
   archiveTarget: SessionHistoryEntry | undefined;
   archiveTargetReason: string | undefined;
   /** 驻留 Runtime 正在使用的 sessionId；归档该会话时 Host 会先停止再移走文件。 */

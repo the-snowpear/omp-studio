@@ -54,7 +54,7 @@ export function createDocumentConversationClient(ref: ConversationRef, { target,
  * document adopts this same client, including its bootstrap and subscriptions. */
 export async function openReadyConversation(store: ConversationWorkspaceStore, target: StudioClient, ref: ConversationRef, { current, open, zh }: {
   current(): boolean;
-  open(): string;
+  open(): string | null;
   zh(): boolean;
 }): Promise<boolean> {
   if (!current()) return false;
@@ -66,14 +66,15 @@ export async function openReadyConversation(store: ConversationWorkspaceStore, t
     if (!current()) return false;
     const mounted = store.clientForConversation(ref);
     if (existing && mounted !== existing) return false;
-    store.batch(() => {
+    return store.batch(() => {
       const viewId = open();
+      if (!viewId) return false;
       if (!mounted) {
         store.prepareDocumentClient(viewId, client);
         handedOff = true;
       }
+      return true;
     });
-    return true;
   } finally {
     if (!existing && !handedOff) await client.close().catch(() => {});
   }

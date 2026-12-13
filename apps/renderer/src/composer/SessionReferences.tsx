@@ -209,7 +209,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
             targetId: null, workspaceId: source.workspaceId,
             previewThreadId: source.previewThreadId, previewProjectId: source.workspaceId,
           });
-          workspaceStore.focus(viewId);
+          if (viewId) workspaceStore.focus(viewId);
           return;
         }
         if (!connected(source.targetId)) throw unavailable();
@@ -220,7 +220,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
             targetId: source.targetId, workspaceId: source.workspaceId, sessionId,
             historyId: source.historyId, threadId: source.threadId,
           }, source.title);
-          workspaceStore.focus(viewId);
+          if (viewId) workspaceStore.focus(viewId);
           return;
         }
         if (source.targetId !== target.id) throw unavailable();

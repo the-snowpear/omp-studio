@@ -14,6 +14,7 @@ export function relativeThreadTime(iso: string, zh: boolean): string {
 export type ThreadTrailingHoverMode = "keep" | "reveal";
 
 export type ThreadTrailingState =
+  | { readonly kind: "archiving" }
   | { readonly kind: "wait"; readonly waitKind: ThreadWaitKind }
   | { readonly kind: "running" }
   | { readonly kind: "completed" }
@@ -23,6 +24,7 @@ export type ThreadTrailingState =
   | { readonly kind: "none" };
 
 export type ThreadTrailingInput = {
+  readonly archiving?: boolean;
   readonly wait?: ThreadWaitKind | undefined;
   readonly running?: boolean | undefined;
   readonly completed?: boolean | undefined;
@@ -32,6 +34,7 @@ export type ThreadTrailingInput = {
 };
 
 export function resolveThreadTrailingState(input: ThreadTrailingInput): ThreadTrailingState {
+  if (input.archiving) return { kind: "archiving" };
   if (input.wait) return { kind: "wait", waitKind: input.wait };
   if (input.running) return { kind: "running" };
   if (input.completed) return { kind: "completed" };
@@ -43,5 +46,5 @@ export function resolveThreadTrailingState(input: ThreadTrailingInput): ThreadTr
 
 /** A blocked thread keeps its status visible as the operator moves into it. */
 export function trailingHoverMode(state: ThreadTrailingState): ThreadTrailingHoverMode {
-  return state.kind === "wait" ? "keep" : "reveal";
+  return state.kind === "archiving" || state.kind === "wait" ? "keep" : "reveal";
 }

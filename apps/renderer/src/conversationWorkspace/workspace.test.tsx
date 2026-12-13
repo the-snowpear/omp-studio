@@ -4,10 +4,41 @@ import { conversationDockScope } from "./model";
 import { DockStore } from "../dock/store";
 import { locatePanel } from "../dock/model";
 import { PanelHosts } from "../dock/hosts";
+import { createArchiveConfirmationFixture } from "../test/archiveConfirmationFixture";
 
 const a = { targetId: null, workspaceId: "a", sessionId: "chat-a" };
 const b = { targetId: "ssh-b", workspaceId: "b", sessionId: "chat-b" };
 describe("conversation workspace", () => {
+  it("rejects directory and branch opens while archiving and closes a late binding on receipt", async () => {
+    const fixture = createArchiveConfirmationFixture({ contexts: true });
+    const client = fixture.createClient();
+    const workspaceId = (await client.bootstrap()).selected.workspaceId!;
+    const entry = (await client.query("history.list", { workspaceId })).entries[0]!;
+    const ref = { targetId: null, workspaceId, sessionId: entry.sessionId! };
+    const store = new ConversationWorkspaceStore(null);
+    const view = store.open({ targetId: null, workspaceId, draftId: "pending" });
+    const draft = store.documentFor(view)!;
+    const archive = store.archive(null);
+    fixture.hold();
+    archive.start({ kind: "real", entry, workspaceId, streaming: false }, {
+      readyClient: async () => client, activeWorkspaceId: workspaceId, marks: true,
+    });
+    try {
+      await vi.waitFor(() => expect(fixture.commands.some(command => command.commandName === "session.archive")).toBe(true));
+      expect(store.openFromDirectory(ref)).toBeNull();
+      expect(store.requestPath(ref, { sessionId: ref.sessionId, leafId: "leaf", action: "switch", prompt: "" })).toBeNull();
+      expect(store.documentFor(view)).toBe(draft);
+      store.updateDocument(draft.id, { ref });
+      const other = store.openFromDirectory({ ...ref, targetId: "ssh" });
+      fixture.release();
+      await vi.waitFor(() => expect(store.getSnapshot().documents.some(doc => doc.id === draft.id)).toBe(false));
+      expect(store.documentFor(other)?.ref.targetId).toBe("ssh");
+    } finally {
+      fixture.release();
+      await client.close();
+    }
+  });
+
   it("captures the displayed reading position before a selection reaches the window and sidebar", () => {
     const store = new ConversationWorkspaceStore(null), view = store.open(a), first = store.documentFor(view)!;
     store.hosts.bindView(view, first.id);
@@ -117,11 +148,11 @@ describe("conversation workspace", () => {
   });
   it("opens sidebar selections in new windows once windowed, keeping existing documents and partitions", () => {
     const store = new ConversationWorkspaceStore(null);
-    const first = store.openFromDirectory(a);
+    const first = store.openFromDirectory(a)!;
     expect(store.getSnapshot().views).toHaveLength(1);
     expect(store.getSnapshot().views[0]?.placement).toBe("main");
     store.float(first);
-    const second = store.openFromDirectory(b);
+    const second = store.openFromDirectory(b)!;
     store.snapView(second, "halves", 1);
     const snap = store.getSnapshot().snap;
     const third = store.openFromDirectory({ ...a, sessionId: "third" });

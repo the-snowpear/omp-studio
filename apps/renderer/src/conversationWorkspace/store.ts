@@ -2,6 +2,7 @@ import { conversationDockScope, conversationDocumentMemoryKey, conversationKey, 
 import { conversationPanelId, type DockPinMode, type DockTarget } from "../dock/types";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { SessionHistoryEntry, StudioClient, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import { SessionArchiveCoordinator } from "../sidebar/sessionArchiveCoordinator";
 import { ProjectHistoryStore } from "../sidebar/useProjectHistories";
 import { ProvisionalThreadStore } from "../sidebar/provisionalThread";
 import { WorkbenchWindows, type WindowLayout, type WorkbenchWindow } from "../dock/windows";
@@ -9,7 +10,7 @@ import { clampFloat } from "../dock/model";
 import { DocumentHosts } from "./hosts";
 import { WorkbenchShellBridge } from "./shellBridge";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
-import { isZh } from "../i18n";
+import { activeLanguage, isZh, translate } from "../i18n";
 import { createDraftId, hasPersistableDraft, sessionComposerDraftBook } from "../composer/draftStore";
 import { snapTree, WINDOW_MINIMUM, type SnapRatios, type SnapNode, type SnapTemplate, type WindowSnapLayout } from "../dock/snap";
 import type { PathRequest } from "../workbench/types";
@@ -63,6 +64,7 @@ export class ConversationWorkspaceStore {
   readonly hosts = new DocumentHosts();
   readonly shellBridge = new WorkbenchShellBridge();
   private catalogs = new Map<string | null, WorkspaceListReadModel>();
+  private archives = new Map<string | null, SessionArchiveCoordinator>();
   private histories = new Map<string | null, ProjectHistoryStore>();
   private provisionals = new Map<string | null, ProvisionalThreadStore>();
   private documentClients = new Map<string, { client: StudioClient; prepared: boolean }>();
@@ -71,6 +73,20 @@ export class ConversationWorkspaceStore {
   catalog(target: string | null) { return this.catalogs.get(target); }
   rememberCatalog(target: string | null, value: WorkspaceListReadModel) { this.catalogs.set(target, value); }
   history(target: string | null) { let value = this.histories.get(target); if (!value) { value = new ProjectHistoryStore(target); this.histories.set(target, value); } return value; }
+  archive(target: string | null) {
+    let coordinator = this.archives.get(target);
+    if (!coordinator) {
+      coordinator = new SessionArchiveCoordinator(this.history(target), this.provisional(target), () => {
+        const active = this.state.activeDocumentId;
+        return (active && this.hosts.existing(active)?.surface) || document;
+      }, (workspaceId, ids) => {
+        // A provisional document may have acquired its final identity while the move ran.
+        this.removeSessionViews(target, workspaceId, ids, translate(activeLanguage(), "menu.newThread"));
+      });
+      this.archives.set(target, coordinator);
+    }
+    return coordinator;
+  }
   provisional(target: string | null) { let value = this.provisionals.get(target); if (!value) { value = new ProvisionalThreadStore(); this.provisionals.set(target, value); } return value; }
   cancelDrag?: (() => void) | undefined;
   private legacyCoordinates = false;
@@ -303,7 +319,9 @@ export class ConversationWorkspaceStore {
     keepPageDocument?: string,
   ) {
     const documents = this.metadata.documents.filter(({ ref }) => ref.targetId === targetId && (
-      this.demo ? identities.has(ref.previewThreadId ?? "") : identities.has(ref.sessionId ?? "") || identities.has(ref.historyId ?? "")
+      this.demo ? identities.has(ref.previewThreadId ?? "")
+        : identities.has(ref.sessionId ?? "") || identities.has(ref.historyId ?? "") || identities.has(ref.threadId ?? "")
+          || (!ref.sessionId && identities.has(ref.draftId ?? ""))
     ));
     if (documents.length === 0) return;
     this.batch(() => {
@@ -349,12 +367,14 @@ export class ConversationWorkspaceStore {
   }
   requestPath(ref: ConversationRef, request: PathRequest, title?: string) {
     const view = this.openFromDirectory(ref, title);
+    if (!view) return null;
     const document = this.documentFor(view)!;
     this.actions.set(document.id, { id: createDraftId(), kind: "path", request });
     this.publish(false);
     return view;
   }
   requestAction(ref: ConversationRef, entry: SessionHistoryEntry, kind: ConversationActionKind) {
+    if (this.isArchiving(ref)) return;
     const viewId = this.open(ref), document = this.documentFor(viewId)!;
     this.actions.set(document.id, { id: createDraftId(), kind, entry, workspaceId: ref.workspaceId! });
     this.publish(false);
@@ -434,7 +454,11 @@ export class ConversationWorkspaceStore {
     const offset = count % 5 * 24;
     return clampFloat({ x: canvas.x - workbench.x + (canvas.width - width) / 2 + offset, y: canvas.y - workbench.y + Math.min(64, (canvas.height - height) / 2) + offset, width, height }, { width: workbench.width, height: workbench.height }, 280);
   }
-  openFromDirectory(ref: ConversationRef, title?: string): string {
+  isArchiving(ref: ConversationRef) {
+    return this.archives.get(ref.targetId)?.isPending(ref) ?? false;
+  }
+  openFromDirectory(ref: ConversationRef, title?: string): string | null {
+    if (this.isArchiving(ref)) return null;
     const finish = sessionSwitchPerformance.span("switch.dispatch");
     try {
       const existing = this.viewFor(ref);

@@ -329,7 +329,7 @@ export function createDesktopSemanticCommands(options: {
     }
     const service = options.deleteService();
     return await withSessionFileOperation(threadId, async () => {
-      const sessionId = await resolveCatalogSessionId(options, threadId);
+      const { sessionId } = await resolveCatalogSession(options, threadId);
       const { removed, artifactsWarning } = await deleteSessionFiles(service, sessionId, deleteManagedArtifacts, archivedOnly);
       const messages = [deleteManagedArtifacts
         ? desktopText("会话及托管产物已删除。", "Session and managed artifacts deleted.")
@@ -372,12 +372,11 @@ export function createDesktopSemanticCommands(options: {
       ? {}
       : {
           archive: ({ threadId }: { readonly threadId: ThreadId }): Promise<ConfigWriteResult> => withSessionFileOperation(threadId, async () => {
-            const sessionId = await resolveCatalogSessionId(options, threadId);
+            const { sessionId, origin } = await resolveCatalogSession(options, threadId);
             const releasedWriter = await releaseResidentSession(options, sessionId);
             // Studio-origin sessions are written only by the managed Runtime
             // broker. CLI and unknown sessions keep the full crash-writer grace.
-            const discovered = (await options.catalog.list()).find((entry) => entry.sessionId === sessionId);
-            const skipWriteGrace = releasedWriter || discovered?.origin === "studio";
+            const skipWriteGrace = releasedWriter || origin === "studio";
             try {
               await archiveFactory().archive(sessionId, { skipWriteGrace });
             } catch (error) {
@@ -387,7 +386,7 @@ export function createDesktopSemanticCommands(options: {
             return { applied: true, runtimeEffect: "immediate", message: "Session archived to the OMP cold archive" };
           }),
           unarchive: ({ threadId }: { readonly threadId: ThreadId }): Promise<ConfigWriteResult> => withSessionFileOperation(threadId, async () => {
-            const sessionId = await resolveCatalogSessionId(options, threadId);
+            const { sessionId } = await resolveCatalogSession(options, threadId);
             await archiveFactory().unarchive(sessionId);
             return { applied: true, runtimeEffect: "immediate", message: "Session restored from the archive" };
           }),
@@ -495,6 +494,12 @@ export function createDesktopSemanticCommands(options: {
       const chatId = current === undefined && prepared === undefined ? await chatWorkspace?.resolveThreadId(threadId) : undefined;
       const target = prepared?.result.targetSessionId ?? current?.sessionId ?? chatId;
       if (target === undefined) throw new StudioHostError("INVALID_ARGUMENT", "Session is not available in this workspace");
+      // The archive may belong to another window and have already stopped the writer.
+      if (sessionFileOperations.has(threadIdFor(target))) {
+        throw new StudioHostError("COMMAND_BLOCKED", desktopText(
+          "正在处理该会话的文件，请稍后再恢复。", "Session files are busy. Try resuming again shortly.",
+        ));
+      }
       const isChat = chatId !== undefined || current?.sessionKind === "chat";
       if (isChat && chatWorkspace === undefined) {
         throw new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText("此 Host 暂不支持纯对话。", "Chat is unavailable on this Host."));
@@ -550,7 +555,7 @@ export function createDesktopSemanticCommands(options: {
       if (snapshot === undefined || hello === undefined) {
         throw missingRuntime("Runtime snapshot is unavailable");
       }
-      const target = await resolveCatalogSessionId(options, threadId);
+      const { sessionId: target } = await resolveCatalogSession(options, threadId);
       if (snapshot.sessionId !== target) {
         throw new StudioHostError("INVALID_ARGUMENT", "session.drop only applies to the current session");
       }
@@ -940,16 +945,16 @@ async function releaseResidentSession(
   return true;
 }
 
-async function resolveCatalogSessionId(
+async function resolveCatalogSession(
   options: Parameters<typeof findCatalogSession>[0],
   threadId: ThreadId,
-): Promise<string> {
+): Promise<CatalogSessionIdentity> {
   const session = await findCatalogSession(options, threadId);
   if (session === undefined) throw new StudioHostError("INVALID_ARGUMENT", "Session is not available in this workspace");
-  return session.sessionId;
+  return session;
 }
 
-type CatalogSessionIdentity = Pick<HostCatalogEntry, "sessionId" | "sessionKind">;
+type CatalogSessionIdentity = Pick<HostCatalogEntry, "sessionId" | "sessionKind" | "origin">;
 
 function chatWorktreeError(): StudioHostError {
   return new StudioHostError("INVALID_ARGUMENT", desktopText(
@@ -968,6 +973,8 @@ async function findCatalogSession(
 ): Promise<CatalogSessionIdentity | undefined> {
   const active = options.sessionRef?.current?.controller.publication()?.snapshot;
   if (active !== undefined && threadIdFor(active.sessionId) === threadId) {
+    // A Studio worker can also resume a CLI session. Residency says nothing
+    // about its origin if the worker disappears before evacuation.
     return active;
   }
   const resident = options.resolveResidentSession?.(threadId);
