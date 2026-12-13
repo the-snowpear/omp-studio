@@ -2105,7 +2105,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       const first = event.currentTarget.firstChild;
       if (selection?.isCollapsed && first?.nodeType === Node.TEXT_NODE && first === selection.anchorNode) {
         const text = first as Text;
-        const mode = inputMode(text.data);
+        const mode = inputMode(text.data, sessionKind);
         const offset = selection.anchorOffset;
         if (mode && offset <= mode.prefix.length + 1 && !text.data.slice(mode.prefix.length, offset).trim()) {
           event.preventDefault();

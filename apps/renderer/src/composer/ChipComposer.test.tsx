@@ -1448,6 +1448,15 @@ it.each(["? ", "! ", "!! ", "$ ", "$$ "])("removes just the leading mode %s on B
   expect(ref.current!.getSnapshot().text).toBe("keep");
 });
 
+it("treats a shell prefix as ordinary draft text in Chat", () => {
+  render(<ChipComposer sessionKind="chat" secrets={false} dropTarget={{ documentId: "chat", sessionId: "s" }} />);
+  const editor = screen.getByRole("textbox");
+  typeText(editor, "!! keep");
+  window.getSelection()!.collapse(editor.firstChild, 3);
+  expect(fireEvent.keyDown(editor, { key: "Backspace" })).toBe(true);
+  expect(editor.textContent).toBe("!! keep");
+});
+
 it("distinguishes native cells from shell variables and copied shell prompts", () => {
   expect(inputMode("$HOME")).toBeUndefined();
   expect(inputMode("$ git status")).toBeUndefined();

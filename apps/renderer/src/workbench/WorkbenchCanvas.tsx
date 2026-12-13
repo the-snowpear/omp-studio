@@ -2262,9 +2262,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   };
   const hintCompression = preview ? (previewThreadId === "t1" ? previewHintCompression : undefined) : snapshot?.hintCompression;
   const [btwAnchors, setBtwAnchors] = useOwnerState<BtwAnchor[]>(scope, []);
-  const mode = inputMode(draft.text);
+  const mode = inputMode(draft.text, sessionKind);
   const btwMode = mode?.kind === "btw";
-  const execution = !pureChat && mode && mode.kind !== "btw" ? mode : undefined;
+  const execution = mode && mode.kind !== "btw" ? mode : undefined;
   const [executing, setExecuting] = useOwnerState(scope, false);
   const executeDraft = async (payload: ComposerSnapshot, cell: NonNullable<typeof execution>) => {
     if (executing || !cell.body || promptDispatchGate.busy) return;
@@ -2315,8 +2315,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       continueTurn();
       return;
     }
-    const input = inputMode(payload.text);
-    if (!pureChat && input && input.kind !== "btw") return executeDraft(payload, input);
+    const input = inputMode(payload.text, sessionKind);
+    if (input && input.kind !== "btw") return executeDraft(payload, input);
     const slash = composerSlashExecute(payload, slashCatalog, zh, draftCanStart);
     const address = !pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
     if (address) {
@@ -3616,11 +3616,15 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 }}
                 onQueue={() => {
                   const payload = takeComposerSnapshot();
-                  if ((!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) || (pureChat ? payload.text.startsWith("?") : inputMode(payload.text)) || skipAsk) void sessionAction(() => sendPrompt());
+                  if ((!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) || inputMode(payload.text, sessionKind) || skipAsk) void sessionAction(() => sendPrompt());
                   else enqueueDraft();
                 }}
                 onFollowUp={() => {
-                  if (!pureChat && (inputMode(takeComposerSnapshot().text) || composerAgentAddress(takeComposerSnapshot(), preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []))) { void sessionAction(() => sendPrompt()); return; }
+                  const payload = takeComposerSnapshot();
+                  if (inputMode(payload.text, sessionKind) || (!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []))) {
+                    void sessionAction(() => sendPrompt());
+                    return;
+                  }
                   if (queueEdit !== undefined) {
                     commitQueuedEdit();
                     return;

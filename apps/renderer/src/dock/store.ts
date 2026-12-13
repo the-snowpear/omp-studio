@@ -700,7 +700,7 @@ export class DockStore {
         if (descriptor && !base.agentPanels[panel]) base = dockReducer(base, { type: "agent-open", panel, descriptor });
       }
       const views = dynamicViewDescriptors([this.snapshot.layout], group.panels);
-      base = preserveDynamicViews(base, { ...base, fileViews: { ...base.fileViews, ...views.fileViews }, diagramViews: { ...base.diagramViews, ...views.diagramViews } });
+      base = preserveDynamicViews(base, { ...base, ...dynamicViewDescriptors([base, views]) });
       // Another chat's pages go home to that chat's layout instead of joining this one.
       const panels = group.panels.filter(panel => !isBrowserPagePanelId(panel) || this.snapshot.layout.browserPages[panel]?.sessionId === this.scope.session);
       for (const panel of panels) if (isBrowserPagePanelId(panel) && !base.browserPages[panel]) base = dockReducer(base, { type: "browser-page-open", panel, descriptor: this.snapshot.layout.browserPages[panel]!, reveal: false });
