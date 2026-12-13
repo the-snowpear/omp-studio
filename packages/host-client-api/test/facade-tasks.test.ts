@@ -11,7 +11,7 @@ import type {
   WorkspaceId,
 } from "@omp-studio/client-contract";
 import { StudioHostError, type HostBackend, type EvaluationCoordinator, type StudioRuntimeSessionController, type RuntimePublication } from "@omp-studio/studio-host";
-import type { CommandId, EvaluationRecord, InteractionId, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { CommandId, EvaluationRecord, InteractionId, OperatorStateSnapshot, RuntimeViewOperation } from "@omp-studio/studio-protocol";
 import {
   StudioHostClientFacade,
   createDefaultHostDiagnosticsFactory,
@@ -126,6 +126,32 @@ for (const fail of [false, true]) {
     } finally { finish(); await facade.close(); }
   });
 }
+
+test("workbench reads preserve the requested session across a switch and default unscoped reads to the active session", async () => {
+  const operations: RuntimeViewOperation[] = [];
+  const session = {
+    readRuntimeView: async (operation: RuntimeViewOperation) => {
+      operations.push(operation);
+      if (operation.sessionId !== snapshot.sessionId) throw new StudioHostError("COMMAND_BLOCKED", "Session changed");
+      return { values: {} };
+    },
+    onConversationEvent: () => () => {}, onConversationResync: () => () => {},
+  } as unknown as StudioRuntimeSessionController;
+  const facade = makeFacade({
+    runtime: { hello: () => ({ runtimeId: "runtime", runtimeEpoch: 3, classification: "managed" }),
+      snapshot: () => snapshot, currentSession: () => session },
+  });
+  try {
+    const stale = await facade.query({ queryName: "models.presets.list", input: { sessionId: "previous" } });
+    assert.equal(stale.ok, false);
+    assert.deepEqual(stale.error, { code: "INVALID_ARGUMENT", message: "Session changed" });
+    assert.ok((await facade.query({ queryName: "runtime.settings.get", input: {} })).ok);
+    assert.deepEqual(operations, [
+      { kind: "runtime.views.workbenchRead", sessionId: "previous", read: { kind: "models.presets.list", sessionId: "previous" } },
+      { kind: "runtime.views.workbenchRead", sessionId: snapshot.sessionId, read: { kind: "runtime.settings.get" } },
+    ]);
+  } finally { await facade.close(); }
+});
 
 for (const code of ["BUSY_STREAMING", "BUSY_COMPACTING", "REWIND_CONFLICT", "CAPABILITY_UNAVAILABLE"] as const) for (const ledgerFirst of [false, true]) {
   test(`rewind query and ${ledgerFirst ? "ledger-first" : "task"} receipts preserve ${code} from the Runtime`, async () => {

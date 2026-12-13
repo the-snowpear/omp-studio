@@ -196,13 +196,16 @@ export class StudioModelRosterService {
 		if (operation.kind === "models.available.release")
 			return { released: this.#snapshots.release(operation.sessionId, operation.snapshotId) };
 
+		// Only ordinary continuation pages can trust the in-memory generation. A final
+		// proof must also see credentials and models.yml written outside this process.
+		if (!operation.cursor || operation.limit === 0) {
+			await registry.authStorage.credentials.poll();
+			await registry.refreshIfStale(true);
+		}
 		if (operation.cursor) {
-			this.#syncScope(registry, operation.sessionId);
+			this.#syncScope(this.#current(operation.sessionId), operation.sessionId);
 			return this.#snapshots.read(operation.sessionId, this.#version, operation.cursor, operation.limit === 0);
 		}
-		// Native local-only refresh follows external credentials/config without issuing a model request.
-		await registry.authStorage.credentials.poll();
-		await registry.refreshIfStale(true);
 		const authGeneration = registry.authStorage.credentials.generation;
 		if (this.#preparedAuthGeneration !== authGeneration) {
 			await registry.hydrateCredentialScopedModelCaches();

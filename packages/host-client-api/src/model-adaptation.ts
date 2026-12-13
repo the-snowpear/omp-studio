@@ -210,7 +210,9 @@ type OriginFile = Record<string, Record<string, OriginRecord>>;
 export function createModelOriginStore(agentDir: string) {
   const path = join(agentDir, "studio-model-origins.v1.json");
   let cached: { revision: string; file: OriginFile } | undefined;
+  let generation = 0;
   async function read(): Promise<OriginFile> {
+    const started = generation;
     try {
       const info = await stat(path).catch(error => {
         if (error.code !== "ENOENT") throw error;
@@ -218,7 +220,7 @@ export function createModelOriginStore(agentDir: string) {
       const revision = info ? [info.mtimeMs, info.size, info.ctimeMs].join(":") : "missing";
       if (cached?.revision === revision) return cached.file;
       const file: OriginFile = info ? JSON.parse(await readFile(path, "utf8")) : {};
-      cached = { revision, file };
+      if (started === generation) cached = { revision, file };
       return file;
     } catch { return {}; }
   }
@@ -240,6 +242,8 @@ export function createModelOriginStore(agentDir: string) {
       const file = { ...await read(), [provider]: records };
       await mkdir(agentDir, { recursive: true });
       await writeFile(path, JSON.stringify(file, null, 2), "utf8");
+      generation++;
+      cached = undefined;
     },
   };
 }

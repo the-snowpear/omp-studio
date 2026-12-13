@@ -48,7 +48,8 @@ async function fixture(keyless = false) {
 		},
 	};
 	await Bun.write(modelsPath, JSON.stringify(config));
-	const auth = await AuthStorage.create(":memory:");
+	const authPath = path.join(directory.path(), "auth.db");
+	const auth = await AuthStorage.create(authPath);
 	// Disable bundled providers so the test never consumes inherited provider credentials or routes.
 	const settings = Settings.isolated({ disabledProviders: getBundledProviders() });
 	let fetches = 0;
@@ -70,6 +71,7 @@ async function fixture(keyless = false) {
 		})) as ModelAvailablePage;
 	return {
 		auth,
+		authPath,
 		registry,
 		settings,
 		session,
@@ -479,6 +481,31 @@ test("keyless native models remain selectable and frozen pages cannot be changed
 	}
 });
 
+test("a zero-row proof notices external credentials and models.yml changes without discovery", async () => {
+	const f = await fixture();
+	const writer = await AuthStorage.create(f.authPath);
+	const prove = (page: ModelAvailablePage) =>
+		f.service.available({
+			kind: "models.available.read",
+			sessionId: f.session.sessionId,
+			cursor: page.cursor,
+			limit: 0,
+		});
+	try {
+		const empty = await f.read();
+		await writer.credentials.upsert(provider, { type: "api_key", key: "external-key", source: "login" });
+		await expect(prove(empty)).rejects.toMatchObject({ code: "COMMAND_BLOCKED", retryable: true });
+		const current = await f.read();
+		expect(current.models[0]?.id).toBe("alpha");
+		await Bun.write(f.modelsPath, JSON.stringify({ providers: {} }));
+		await expect(prove(current)).rejects.toMatchObject({ code: "COMMAND_BLOCKED", retryable: true });
+		expect((await f.read()).models).toEqual([]);
+	} finally {
+		writer.close();
+		await f.close();
+	}
+});
+
 test("configuration and disabled-provider changes expire a lease instead of mixing catalogs", async () => {
 	const f = await fixture(true);
 	try {
@@ -629,7 +656,7 @@ test("large catalogs are bounded, old leases are evicted and expired cursors req
 	}
 });
 
-test("a cursor check reuses the lease without polling or loading a catalog again", async () => {
+test("an ordinary continuation reuses the lease without polling or loading a catalog again", async () => {
 	const f = await fixture(true);
 	try {
 		const first = await f.read();

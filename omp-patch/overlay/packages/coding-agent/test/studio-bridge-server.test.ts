@@ -438,6 +438,20 @@ describe("WP-011 Studio Bridge runtime server", () => {
 			);
 			expect((await received).body).toMatchObject({ type: "studio.receipt", status: "completed", result });
 		}
+		const rejected = receiveFrame(socket);
+		socket.write(
+			encodeStudioFrame("stale-view", 7, {
+				type: "studio.request",
+				requestId: "stale-view",
+				runtimeEpoch: 7,
+				operation: {
+					kind: "runtime.views.workbenchRead",
+					sessionId: "previous-session",
+					read: { kind: "models.presets.list", sessionId: "previous-session" },
+				},
+			}),
+		);
+		expect((await rejected).body).toMatchObject({ status: "rejected", error: { code: "COMMAND_BLOCKED" } });
 		const after = await exchangeSnapshot(socket, "after-views");
 		expect(after.lastEventSeq).toBe(before.lastEventSeq);
 	});

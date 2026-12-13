@@ -1403,23 +1403,35 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
 
   function cachedYaml<T>(parse: (text: string) => T) {
     const files = new Map<string, { revision: string; value: T }>();
-    return async (path: string) => {
+    let generation = 0;
+    async function read(path: string) {
+      const started = generation;
       const revision = JSON.stringify(await fingerprint(path));
       const hit = files.get(path);
       if (hit?.revision === revision) return hit.value;
       const value = parse(await readConfigText(path));
-      if (files.size >= 16) files.delete(files.keys().next().value!);
-      files.set(path, { revision, value });
+      if (started === generation) {
+        if (files.size >= 16) files.delete(files.keys().next().value!);
+        files.set(path, { revision, value });
+      }
       return value;
-    };
+    }
+    async function write(path: string, text: string) {
+      await mkdir(join(path, ".."), { recursive: true });
+      await writeFile(path, text, "utf8");
+      // Equal-length edits can share timestamps. Also fence reads already in progress.
+      generation++;
+      files.delete(path);
+    }
+    return { read, write };
   }
 
   type ParsedConfig = Record<string, unknown>;
-  const readConfig = cachedYaml(text => {
+  const { read: readConfig, write: writeConfigText } = cachedYaml(text => {
     const root = parseYaml(text);
     return { root: (root && typeof root === "object" && !Array.isArray(root) ? root : {}) as ParsedConfig, hash: hashText(text) };
   });
-  const readModelSnapshot = cachedYaml(text => ({
+  const { read: readModelSnapshot, write: writeModelsText } = cachedYaml(text => ({
     ...parseModelConfig(text.trim() ? text : "providers: {}\n"), text, hash: hashText(text),
   }));
 
@@ -1458,8 +1470,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     const next = upsertYamlStringList(text, key, items);
-    await mkdir(join(configPath, ".."), { recursive: true });
-    await writeFile(configPath, next, "utf8");
+    await writeConfigText(configPath, next);
   }
 
   /** Provider on/off is `config.yml` `disabledProviders`, not a models.yml field. */
@@ -1511,8 +1522,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       throw error;
     }
     const next = serializeModelsYml(root, source ?? previous);
-    await mkdir(join(modelsPath, ".."), { recursive: true });
-    await writeFile(modelsPath, next, "utf8");
+    await writeModelsText(modelsPath, next);
     return hashText(next);
   }
 
@@ -1531,11 +1541,6 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       return "";
     }
-  }
-
-  async function writeConfigText(configPath: string, text: string): Promise<void> {
-    await mkdir(join(configPath, ".."), { recursive: true });
-    await writeFile(configPath, text, "utf8");
   }
 
   async function readScalar(configPath: string, key: string, parsedOverride?: ParsedConfig): Promise<string | undefined> {
@@ -1903,7 +1908,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
     if (hashText(latestText) !== file.hash) return 0;
     const rendered = doc.toString();
     const out = file.text.includes("\r\n") ? rendered.replace(/\n/g, "\r\n") : rendered;
-    await writeFile(paths.modelsPath, out, "utf8");
+    await writeModelsText(paths.modelsPath, out);
     for (const [providerId, records] of originUpdates) {
       try { await origins.save(providerId, records); } catch { /* Provenance sidecar is best-effort. */ }
     }

@@ -27,46 +27,44 @@ export class RuntimeModelSnapshotReads {
     loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
     signal: AbortSignal,
   ): Promise<ModelConfigReadModel> {
+    let pending = this.#pending.get(target.owner);
+    if (!pending) { pending = new Map(); this.#pending.set(target.owner, pending); }
+    const key = JSON.stringify([target.key, target.sessionId]);
     for (let attempt = 0; ; attempt++) {
+      assertTarget(target, signal);
+      const shared = pending.get(key);
       try {
-        const model = await this.#attempt(target, loadConfig, signal);
+        if (shared?.first) await this.#check(target, shared.first);
+        const flight = shared ?? this.#start(pending, key, target, loadConfig, signal);
+        const model = await flight.task;
         assertTarget(target, signal);
         return model;
       } catch (error) {
-        // A mid-page auth/config refresh expires the entire lease. Never stitch old and new pages.
+        assertTarget(target, signal);
         const failure = error as { code?: string; retryable?: boolean };
-        if (attempt >= 1 || failure.code !== "COMMAND_BLOCKED" || failure.retryable !== true || !target.isCurrent() || signal.aborted) throw error;
+        // A joiner can outlive the caller that owned the lease. Retry once under
+        // its own lifetime, or join a newer flight if another reader already did.
+        const expired = failure.code === "COMMAND_BLOCKED" && failure.retryable === true;
+        if (attempt > 0 || (!shared && !expired)) throw error;
+        if (shared && pending.get(key) === shared) pending.delete(key);
       }
     }
   }
 
-  async #attempt(
+  #start(
+    pending: Map<string, Flight>,
+    key: string,
     target: RuntimeModelReadTarget,
     loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
     signal: AbortSignal,
-  ): Promise<ModelConfigReadModel> {
-    assertTarget(target, signal);
-    let pending = this.#pending.get(target.owner);
-    if (!pending) { pending = new Map(); this.#pending.set(target.owner, pending); }
-    const key = JSON.stringify([target.key, target.sessionId]);
-    const current = pending.get(key);
-    if (current) {
-      if (!current.first) return current.task;
-      try {
-        await this.#check(target, current.first);
-        return current.task;
-      } catch (error) {
-        if ((error as { code?: string }).code !== "COMMAND_BLOCKED") throw error;
-        if (pending.get(key) !== current) return this.#attempt(target, loadConfig, signal);
-      }
-    }
+  ): Flight {
     const flight: Flight = {
       task: this.#consume(target, loadConfig, signal, first => { flight.first = first; }).finally(() => {
         if (pending.get(key) === flight) pending.delete(key);
       }),
     };
     pending.set(key, flight);
-    return flight.task;
+    return flight;
   }
 
   #check(target: RuntimeModelReadTarget, first: ModelAvailablePage) {
@@ -110,8 +108,8 @@ export class RuntimeModelSnapshotReads {
       cursor = next.nextCursor;
     }
     if (cursor) throw Object.assign(new Error("Runtime model snapshot exceeds the read budget"), { code: "CAPABILITY_UNAVAILABLE" });
-    // The config read may have crossed a credential change even for a single-page catalog.
-    if (!first.nextCursor) await this.#check(target, first);
+    // Ordinary continuation pages only check memory. Prove the final generation against disk.
+    await this.#check(target, first);
     assertTarget(target, signal);
     return withRuntimeModels(config, { ...first, models });
   }

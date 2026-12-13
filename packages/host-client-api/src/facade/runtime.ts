@@ -282,9 +282,11 @@ export class RuntimeFacade {
     if (!session) throw unavailableError("Runtime view requires a connected Runtime");
     let operation: RuntimeViewOperation;
     if (isWorkbenchViewKind(request.queryName)) {
-      const sessionId = this.currentSnapshotRef()?.sessionId;
+      const read = { ...request.input, kind: request.queryName } as WorkbenchView;
+      // Keep the envelope bound to the caller's session. The dispatcher rejects stale reads normally.
+      const sessionId = ("sessionId" in read ? read.sessionId : undefined) ?? this.currentSnapshotRef()?.sessionId;
       if (!sessionId) throw unavailableError("Runtime view requires a connected session");
-      operation = { kind: "runtime.views.workbenchRead", sessionId, read: { ...request.input, kind: request.queryName } as WorkbenchView };
+      operation = { kind: "runtime.views.workbenchRead", sessionId, read };
     } else {
       operation = { ...request.input, kind: request.queryName } as RuntimeViewOperation;
     }
