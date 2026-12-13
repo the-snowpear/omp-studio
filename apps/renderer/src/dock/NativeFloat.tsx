@@ -87,7 +87,9 @@ export function NativeWindowHost({ id, title, rect, sourceRect, minimized, maxim
         if (!child) throw new Error("Desktop window could not be opened");
         const doc = await waitForDocument(child, key);
         if (disposed) { await api.controlFloatWindow!({ key, action: "close" }); return; }
-        doc.body.replaceChildren(); unstyle = mirrorAppearance(doc);
+        doc.body.replaceChildren();
+        doc.documentElement.dataset.floatChrome = ticket.chrome;
+        unstyle = mirrorAppearance(doc);
         const detachHosts = current.current.onSurface?.(doc), detachViews = registerConversationSurface(doc);
         const focus = () => current.current.onFocus?.(); child.addEventListener("focus", focus);
         release = () => { child.removeEventListener("focus", focus); detachHosts?.(); detachViews(); };
@@ -112,10 +114,12 @@ export function NativeWindowHost({ id, title, rect, sourceRect, minimized, maxim
   useLayoutEffect(() => {
     if (!surface) return;
     const view = surface.doc.defaultView!;
-    const resize = () => setBounds({ x: 0, y: 0, width: view.innerWidth, height: view.innerHeight });
-    resize(); view.addEventListener("resize", resize);
+    let frame = 0;
+    const measure = () => { frame = 0; setBounds({ x: 0, y: 0, width: view.innerWidth, height: view.innerHeight }); };
+    const resize = () => { if (!frame) frame = view.requestAnimationFrame(measure); };
+    measure(); view.addEventListener("resize", resize);
     void globalThis.ompStudioChrome!.controlFloatWindow!({ key: surface.key, action: "ready" });
-    return () => view.removeEventListener("resize", resize);
+    return () => { view.cancelAnimationFrame(frame); view.removeEventListener("resize", resize); };
   }, [surface]);
   useEffect(() => { if (surface) void globalThis.ompStudioChrome!.controlFloatWindow!({ key: surface.key, action: "topmost", topmost }); }, [surface, topmost]);
   useEffect(() => { if (surface) surface.doc.title = title; }, [surface, title]);
@@ -135,7 +139,7 @@ export function NativeFloat({ group, namespace, onError }: { group: DockFloat; n
   const sourceRect = { ...group.rect, x: (area?.x ?? 0) + group.rect.x, y: (area?.y ?? 0) + group.rect.y };
   return <NativeWindowHost id={`${namespace}:${store.documentId ?? "standalone"}:${group.id}`} title={floatTitle(definitions.find(definition => definition.id === group.active)?.title ?? "OMP Studio", conversationTitle)}
     rect={group.pin?.windowRect} sourceRect={sourceRect} minimized={group.minimized} maximized={group.maximized} topmost={group.pin?.mode === "topmost"}
-    onSurface={doc => hosts.attachWindow(doc)} onState={event => { store.setNativeState(group.id, event); if (event.minimized) windows?.forget(`tool:${store.documentId ?? "standalone"}:${group.id}`); hosts.flush(); }}
+    onSurface={doc => hosts.attachWindow(doc)} onState={event => { store.setNativeState(group.id, event); if (event.minimized) windows?.forget(`tool:${store.documentId ?? "standalone"}:${group.id}`); hosts.schedule(); }}
     onFocus={() => windows?.activate(`tool:${store.documentId ?? "standalone"}:${group.id}`, store.documentId ?? null)}
     onClose={() => closePanels(store, definitions, group.panels)}
     onRehome={() => store.setPin(group.id, group.pin?.returnMode ?? "application")}

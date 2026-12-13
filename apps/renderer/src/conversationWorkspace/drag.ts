@@ -1,17 +1,12 @@
 import type { PointerEvent } from "react";
 import { beginWindowDrag } from "../dock/windowDrag";
-import type { DragPreview } from "../dock/dragPreview";
+import { clampFloat } from "../dock/model";
+import { conversationWindowTint } from "../dock/windowTint";
 import { workbenchBounds } from "../dock/workbenchGeometry";
-import { WindowSnapTracker, snapCells, type ConversationSnapTarget } from "./snap";
 import { conversationKey, conversationVisible, MIN_VIEW, type ConversationRef } from "./model";
 import type { ConversationWorkspaceStore } from "./store";
-import { previewWindowLayout } from "../dock/windowProjection";
-import { dockHitTest, previewBounds } from "../dock/gestures";
-import { dockReducer } from "../dock/model";
-import { conversationPanelId, type DockTarget } from "../dock/types";
-import { measureCardPlacement, cardPlacementRect } from "../dock/cardDrag";
-import { conversationDocument } from "./dom";
-import { composerDropAt, type CapsuleOrigin, type ComposerDropTarget, type DroppedChip } from "../composer/composerDrop";
+import { conversationPanelId } from "../dock/types";
+import { updateDropCaret, type CapsuleOrigin, type ComposerDropTarget, type DroppedChip } from "../composer/composerDrop";
 import { capsuleCaptions, hideCapsuleGhost, landCapsuleGhost, showCapsuleGhost } from "../composer/capsuleGhost";
 import { sessionReferenceChip, type SessionReference } from "../composer/sessionReference";
 import { MOTION_EASE, MOTION_MS, motionReduced } from "../motion";
@@ -80,11 +75,13 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
   const directoryElement = event.currentTarget.closest("#projectList");
   const fromDirectory = !!directoryElement;
   const pointerGrab = fromDirectory || !!capsule;
+  let dropBounds: { width: number; height: number };
   let directory: DOMRect | undefined;
   let checkpoint: ReturnType<typeof store.windows.checkpoint>;
   const geometry = () => {
     const box = canvas.getBoundingClientRect(), bounds = workbenchBounds(surface) ?? box;
     if (!bounds.width || !bounds.height) return null;
+    dropBounds = { width: bounds.width, height: bounds.height };
     store.setGeometry(bounds, box);
     const measured = frame?.getBoundingClientRect();
     const sourceRect = measured?.width ? measured : moving?.placement === "float" ? { ...moving.rect, x: moving.rect.x + bounds.x, y: moving.rect.y + bounds.y } : box;
@@ -95,22 +92,29 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
     const rect = detached || pointerGrab ? { x: event.clientX - bounds.x - grabX, y: event.clientY - bounds.y - grabY, width, height } : { x: sourceRect.x - bounds.x, y: sourceRect.y - bounds.y, width, height };
     directory = directoryElement?.getBoundingClientRect();
     checkpoint = store.windows.checkpoint();
-    return { rect, bounds, sourceRect };
+    return { rect, bounds, canvas: box };
   };
   const documentId = record?.id ?? (source && "ref" in source ? store.getSnapshot().documents.find(document => conversationKey(document.ref) === conversationKey(source.ref))?.id : undefined);
-  const content: NonNullable<DragPreview["conversation"]> = { title, documentId, sourceElement: frame ?? undefined, attach: record && moving ? slots => store.hosts.preview(record.id, slots) : undefined, loadingLabel: zh ? "正在打开对话…" : "Opening conversation…" };
-  let started = false, target: ConversationSnapTarget | null = null;
-  let dockTarget: DockTarget | null = null;
+  const live = !!record && !!moving && !capsule;
+  const existingFrame = live && !detached && !fromDirectory ? bodyFrame : null;
+  let started = false;
   let composer: ComposerDropTarget | null = null;
   const panel = conversationPanelId(sourceId);
-  const scoped = conversationDocument(surface, tools.store.documentId);
-  const snapTracker = new WindowSnapTracker();
-  let restorePreview = () => {};
   const finishCapsule = () => { composer?.hideCaret(); capsule?.element.classList.remove("is-drag-origin"); };
   /** Outside every input box while the window cannot open: the capsule stays and says why. */
   const stuck = () => (locked ? captions.locked : !source ? captions.unknown : captions.cancel);
-  const gesture = beginWindowDrag(event, { geometry, hosts: tools.hosts, layout: tools.store.getSnapshot().layout,
-    conversation: content, panel, fromCapsule: !!capsule,
+  const gesture = beginWindowDrag(event, { geometry, hosts: tools.hosts, fromCapsule: !!capsule,
+    zones: {
+      frame: moving?.placement === "float" && live ? bodyFrame : null,
+      ...(opens && tools.store.getSnapshot().preferences.snap ? { layout: tools.store.getSnapshot().layout, owner: tools.store.documentId,
+        panels: [panel], manager: store.manager, windowId: sourceId, conversation: true } : {}),
+      ...(chip ? { composer: { documentId: moving ? record?.id : undefined, sessionId: reference?.sessionId } } : {}),
+    },
+    appearance: {
+      title, tint: conversationWindowTint(documentId, store), frame: existingFrame,
+      borrow: live ? slots => store.hosts.borrowToCarrier(record.id, slots) : undefined,
+      loadingLabel: zh ? "正在打开对话…" : "Opening conversation…",
+    },
     valid: () => {
       const state = store.getSnapshot(), current = moving ? state.views.find(value => value.id === moving.id) : undefined;
       return (locked || !tools.store.getSnapshot().preferences.locked) && (!frame || frame.isConnected) && (!capsule || capsule.element.isConnected) && (!moving || !!current && current.placement !== "native" && conversationVisible(current, state));
@@ -118,55 +122,28 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
     subscribe: listener => { const release = store.subscribe(listener), releaseDock = tools.store.subscribe(listener); return () => { release(); releaseDock(); }; },
     onStart: () => { started = true; capsule?.element.classList.add("is-drag-origin"); if (moving && opens) store.activate(moving.id); },
     onCancel: () => {
-      restorePreview(); store.cancelDrag = undefined;
+      store.cancelDrag = undefined;
       finishCapsule();
       if (capsule) landCapsuleGhost(surface, capsule.element); else hideCapsuleGhost(surface);
       if (started) store.windows.restoreCheckpoint(checkpoint);
     },
-    project: (point, suspended) => {
-      restorePreview(); restorePreview = () => {};
-      dockTarget = null;
-      target = null;
-      const hovered = chip ? composerDropAt(surface, point, { documentId: moving ? record?.id : undefined, sessionId: reference?.sessionId }) : null;
-      if (hovered !== composer) composer?.hideCaret();
-      composer = hovered;
+    capsule: (point, zone) => {
+      composer = updateDropCaret(composer, zone?.composer ?? null, point);
       if (composer && chip) {
-        composer.showCaret(point);
         const caption = capsule && composer === capsule.target ? captions.move : captions.insert;
-        const pill = showCapsuleGhost(surface, { kind: "session", label: chip.label, caption }, point);
-        return { rect: pill, label: caption, key: "composer", capsule: { rect: pill } };
+        showCapsuleGhost(surface, { kind: "session", label: chip.label, caption }, point);
+        return true;
       }
       if (!opens) {
-        const pill = showCapsuleGhost(surface, { kind: "session", label: title, caption: stuck(), muted: true }, point);
-        return { rect: pill, label: stuck(), key: "capsule-stuck", capsule: { rect: pill } };
+        showCapsuleGhost(surface, { kind: "session", label: title, caption: stuck(), muted: true }, point);
+        return true;
       }
       hideCapsuleGhost(surface);
-      const snapshot = tools.store.getSnapshot();
-      const hit = dockHitTest(point.x, point.y, snapshot.preferences.snap && !suspended, moving ? panel : undefined, snapshot.layout, scoped, tools.store.documentId, surface);
-      if (hit && hit.target.region !== "rail" && (hit.target.region !== "float" || hit.target.groupId)) {
-        dockTarget = hit.target;
-        snapTracker.reset();
-        const layout = moving ? snapshot.layout : { ...snapshot.layout, cards: { ...snapshot.layout.cards, [panel]: { collapsed: false, height: 400 } }, hidden: { ...snapshot.layout.hidden, [panel]: { region: "float" as const } } };
-        const projected = dockReducer(layout, { type: "move", panels: [panel], target: dockTarget });
-        const cards = dockTarget.region === "left" ? measureCardPlacement("left", projected, [panel], tools.hosts, [{ id: panel, title, icon: "message", initialHeight: 400, minHeight: 280 }], scoped) : undefined;
-        const fallback = previewBounds(hit, projected, [panel], scoped, surface);
-        return { rect: cards ? cardPlacementRect(cards, projected, [panel], fallback, scoped) : fallback, target: dockTarget, panels: [panel], layout: projected, cards, label: hit.label, key: JSON.stringify(dockTarget) };
-      }
-      const area = canvas.getBoundingClientRect();
-      if (suspended || !tools.store.getSnapshot().preferences.snap) snapTracker.reset();
-      target = !suspended && tools.store.getSnapshot().preferences.snap ? snapTracker.hit(point.x, point.y, area, store.getSnapshot().snap, !!store.manager.mainConversation(sourceId)) : null;
-      if (!target) return null;
-      if ("maximize" in target) return { rect: area, label: zh ? "最大化对话" : "Maximize conversation", key: "conversation-maximize" };
-      const projected = store.manager.project(sourceId, target);
-      restorePreview = previewWindowLayout(store.manager, projected, sourceId, surface);
-      const candidate = projected.snap!;
-      const size = store.manager.size(candidate);
-      const cell = snapCells(target.template, candidate.tree, size)[target.cell]!;
-      const viewport = canvas.querySelector<HTMLElement>(".cw-snap-viewport");
-      return { rect: { ...cell, x: area.x + cell.x - (viewport?.scrollLeft ?? 0), y: area.y + cell.y - (viewport?.scrollTop ?? 0) }, label: zh ? "吸附对话" : "Snap conversation", key: `${target.template}:${target.cell}`, workspace: { manager: store.manager, layout: projected, sourceId } };
+      return false;
     },
-    onDrop: (rect, point) => {
-      restorePreview();
+    onDrop: (free, point, zone) => {
+      const rect = clampFloat(free, dropBounds, MIN_VIEW.height);
+      const target = zone?.snap, dockTarget = zone?.target;
       store.cancelDrag = undefined;
       const into = composer;
       finishCapsule();
@@ -188,7 +165,6 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
       hideCapsuleGhost(surface);
       const id = moving?.id ?? ("ref" in source ? store.open(source.ref, "float", rect) : undefined);
       if (!id) return;
-      content.documentId = store.documentFor(id)!.id;
       store.manager.transaction(() => {
         if (dockTarget) store.dockPanel(id, dockTarget);
         else store.float(id, rect);
@@ -199,6 +175,6 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
       if (capsule) capsule.target.remove(capsule.chipId);
     },
   });
-  store.cancelDrag = gesture ? () => gesture.cancel(false) : undefined;
+  store.cancelDrag = gesture ? () => gesture.cancel() : undefined;
   return gesture;
 }

@@ -1,9 +1,10 @@
 import type { PointerEvent } from "react";
 import { beginWindowDrag } from "../dock/windowDrag";
+import { clampFloat } from "../dock/model";
 import { workbenchBounds } from "../dock/workbenchGeometry";
 import type { DockRect } from "../dock/types";
 import type { ConversationWorkspaceStore } from "../conversationWorkspace/store";
-import { acceptsFileScope, composerDropAt, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DroppedChip } from "../composer/composerDrop";
+import { acceptsFileScope, updateDropCaret, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DroppedChip } from "../composer/composerDrop";
 import { capsuleCaptions, dragCapsuleOnly, hideCapsuleGhost, landCapsuleGhost, showCapsuleGhost } from "../composer/capsuleGhost";
 import { fileLabel } from "../composer/types";
 
@@ -40,35 +41,31 @@ export function dragFile(event: PointerEvent<HTMLElement>, store: ConversationWo
   const width = Math.min(bounds.width, FILE_WINDOW.width), height = Math.min(bounds.height, FILE_WINDOW.height);
   const grabX = Math.min(120, width / 2), grabY = 14;
   const rect = { x: event.clientX - bounds.x - grabX, y: event.clientY - bounds.y - grabY, width, height };
-  const sourceRect = event.currentTarget.getBoundingClientRect();
   const home = capsule ? undefined : event.currentTarget.closest("[role=tree]")?.getBoundingClientRect();
   let composer: ComposerDropTarget | null = null;
   let wrongWorkspace = false;
   const finish = () => { composer?.hideCaret(); capsule?.element.classList.remove("is-drag-origin"); };
   return beginWindowDrag(event, {
-    rect, bounds, sourceRect, hosts: tools.hosts, layout: tools.store.getSnapshot().layout,
-    file: { title: chip.label, path: chip.path ?? chip.label, loadingLabel: zh ? "正在打开文件…" : "Opening file…" },
+    geometry: () => ({ rect, bounds }), hosts: tools.hosts, zones: { composer: {} },
+    appearance: { title: chip.label, tint: "indigo", loadingLabel: zh ? "正在打开文件…" : "Opening file…" },
     fromCapsule: !!capsule,
     valid: () => !tools.store.getSnapshot().preferences.locked && (!capsule || capsule.element.isConnected),
     subscribe: () => () => {},
     onStart: () => capsule?.element.classList.add("is-drag-origin"),
     onCancel: () => { finish(); if (capsule) landCapsuleGhost(surface, capsule.element); else hideCapsuleGhost(surface); },
-    project: point => {
-      const hovered = composerDropAt(surface, point);
+    capsule: (point, zone) => {
+      const hovered = zone?.composer ?? null;
       wrongWorkspace = hovered !== null && !acceptsFileScope(hovered, fileScope);
-      const accepting = wrongWorkspace ? null : hovered;
-      if (accepting !== composer) composer?.hideCaret();
-      composer = accepting;
+      composer = updateDropCaret(composer, wrongWorkspace ? null : hovered, point);
       if (wrongWorkspace) {
         const caption = zh ? "松手取消：工作区不同" : "Release to cancel: different workspace";
-        const pill = showCapsuleGhost(surface, { kind: chip.kind, label: chip.label, caption, muted: true }, point);
-        return { rect: pill, label: caption, key: "capsule-stuck", capsule: { rect: pill } };
+        showCapsuleGhost(surface, { kind: chip.kind, label: chip.label, caption, muted: true }, point);
+        return true;
       }
-      if (!composer) { hideCapsuleGhost(surface); return null; }
-      composer.showCaret(point);
+      if (!composer) { hideCapsuleGhost(surface); return false; }
       const caption = capsule && composer === capsule.target ? captions.move : captions.insert;
-      const pill = showCapsuleGhost(surface, { kind: chip.kind, label: chip.label, caption }, point);
-      return { rect: pill, label: caption, key: "composer", capsule: { rect: pill } };
+      showCapsuleGhost(surface, { kind: chip.kind, label: chip.label, caption }, point);
+      return true;
     },
     onDrop: (dropped, point) => {
       const into = composer;
@@ -86,7 +83,7 @@ export function dragFile(event: PointerEvent<HTMLElement>, store: ConversationWo
       hideCapsuleGhost(surface);
       // Let go over the tree it came from: nothing to open.
       if (home && point.x >= home.left && point.x <= home.right && point.y >= home.top && point.y <= home.bottom) return;
-      open(dropped, capsule ? () => {
+      open(clampFloat(dropped, { width: bounds.width, height: bounds.height }, 280), capsule ? () => {
         if (capsule.element.isConnected) capsule.target.remove(capsule.chipId);
       } : undefined);
     },

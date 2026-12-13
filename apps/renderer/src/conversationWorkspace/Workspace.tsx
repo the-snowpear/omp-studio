@@ -15,7 +15,6 @@ import { WindowPinButton } from "../dock/DockMenus";
 import { WindowFocusContext, WindowOwnerContext, useWindowOrder } from "../dock/windowOrder";
 import { clampFloat } from "../dock/model";
 import { workbenchBounds } from "../dock/workbenchGeometry";
-import { dragPreview } from "../dock/dragPreview";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { PreviewSurface, usePreviewMode } from "../preview/PreviewContext";
 import { useTerminalStore } from "../terminalSessions";
@@ -34,7 +33,6 @@ import { createDocumentConversationClient, openReadyConversation } from "./clien
 import { cachedProjectReads } from "./projectReads";
 import { WorkspaceEmpty } from "./WorkspaceEmpty";
 import { ToolWindowTabs, WindowTabAdd, WindowTabs } from "./Tabs";
-import { ConversationLayoutPreview } from "./LayoutPreview";
 import { WorkspaceShellProvider, WorkbenchShellRegion } from "./PersistentWorkbenchShell";
 import { ToastHost } from "../ToastHost";
 import { partialSessionDeletionNotice } from "../workbench/sessionActions";
@@ -53,6 +51,36 @@ export function canDeferMainSwitch(next: ConversationWorkspaceLayout, previous: 
     && next.panelWidth === previous.panelWidth && next.bottomHeight === previous.bottomHeight && next.railCollapsed === previous.railCollapsed;
 }
 
+/** A rectangle-only update belongs to its frame. Keep the shell's selection
+ * stable, but always forward changes to ownership, visibility and snap layout. */
+function useWorkspaceShell(store: ConversationWorkspaceStore) {
+  const read = useMemo(() => {
+    let state = store.getSnapshot(), windows = store.manager.getSnapshot();
+    let geometry = store.geometry, seen = state;
+    return () => {
+      const next = store.getSnapshot(), layout = store.manager.getSnapshot();
+      if (seen === next) return state;
+      seen = next;
+      if (windows !== layout && geometry === store.geometry && layout.snap === windows.snap && layout.assist === windows.assist
+        && state.activeDocumentId === next.activeDocumentId && state.documents === next.documents
+        && windows.records.length === layout.records.length && layout.records.every((record, i) => {
+          const old = windows.records[i]!;
+          return old === record || (old.id === record.id && old.content === record.content && old.placement === record.placement
+            && old.minimized === record.minimized && old.maximized === record.maximized && old.pin === record.pin
+            && old.minimum === record.minimum && old.title === record.title);
+        })) {
+        windows = layout;
+        return state;
+      }
+      windows = layout;
+      geometry = store.geometry;
+      state = next;
+      return state;
+    };
+  }, [store]);
+  return useSyncExternalStore(store.subscribe, read);
+}
+
 export function ConversationWorkspace({ client, renderDocument }: { client: StudioClient; renderDocument: (client: StudioClient) => ReactNode }) {
   const { preview } = usePreviewMode();
   const registry = useExecutionTargets();
@@ -62,8 +90,8 @@ export function ConversationWorkspace({ client, renderDocument }: { client: Stud
   const [demo] = useState(() => new ConversationWorkspaceStore(null, true));
   if (!preview) real.enablePersistence();
   useEffect(() => () => real.releasePreparedClients(), [real]);
-  const realState = useSyncExternalStore(real.subscribe, real.getSnapshot);
-  const demoState = useSyncExternalStore(demo.subscribe, demo.getSnapshot);
+  const realState = useWorkspaceShell(real);
+  const demoState = useWorkspaceShell(demo);
   const selection = useMemo(() => ({ realState, demoState, realDocuments: real.mountedViews(), demoDocuments: demo.mountedViews(),
     realGeometry: real.geometry,
     realOnlyMain: real.manager.getSnapshot().records.every(record => record.placement === "main"),
@@ -169,8 +197,7 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
         </div>
       </div>
     </div>
-    {createPortal(<div className="dock-floating-layer">{state.views.filter(view => view.placement === "float" || view.placement === "native").map((view, order) => <ConversationWindow key={view.id} view={view} store={store} hosts={hosts} bounds={bounds} order={order} snapLayer={snapLayer} />)}</div>, document.body)}
-    <ConversationLayoutPreview store={store} />
+    {createPortal(<div className="dock-floating-layer">{state.views.filter(view => view.placement === "float" || view.placement === "native").map((view, order) => <ConversationWindow key={view.id} viewId={view.id} store={store} hosts={hosts} bounds={bounds} order={order} snapLayer={snapLayer} />)}</div>, document.body)}
     {!pageVisible && !windowed && state.views.some(view => view.minimized && view.placement !== "native") ? <div className="dock-pinned-capsules" role="group" aria-label={zh ? "最小化的对话" : "Minimized conversations"}>{state.views.filter(view => view.minimized && view.placement !== "native").map(view => <MinimizedConversationCapsule key={view.id} view={view} store={store} hosts={hosts} locked={layoutLocked} />)}</div> : null}
 
     {visitedReal && selection.realDocuments.map(entry => <PreviewSurface key={`real:${entry.key}`} preview={false}><ConversationDocumentHost state={selection.realState} enabled={!preview} record={entry.document} viewId={entry.view?.id} client={client} store={real} hosts={real.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
@@ -259,7 +286,10 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
     });
   }, [clientKey, initialClient, store]);
   const surface = useSyncExternalStore(useCallback(listener => { host.listeners.add(listener); return () => { host.listeners.delete(listener); }; }, [host]), () => host.surface);
-  const view = viewId ? state.views.find(view => view.id === viewId) : undefined;
+  const selected = viewId ? state.views.find(view => view.id === viewId) : undefined;
+  const current = useSyncExternalStore(store.subscribe, () => viewId ? store.getSnapshot().views.find(view => view.id === viewId) : undefined);
+  // A deferred main selection still owns the previous document until it commits.
+  const view = current?.documentId === record.id ? current : selected;
   const active = enabled && record.id === state.activeDocumentId;
   useLayoutEffect(() => { if (active) sessionSwitchPerformance.mark("switch.commit"); }, [active, record.id]);
   const dockedVisible = useSyncExternalStore(localDock.subscribe, () => view?.placement !== "docked" || active && dockedPanelVisible(localDock.getSnapshot().layout, conversationPanelId(view.id)));
@@ -279,7 +309,7 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
     const id = view.id;
     return {
       attach: (slot, preview) => {
-        if (preview) return hosts.preview(record.id, { element: slot });
+        if (preview) return hosts.borrowToCarrier(record.id, { element: slot });
         slot.dataset.conversationView = id;
         slot.dataset.dockWindow = `conversation:${id}`;
         slot.dataset.conversationOwner = record.id;
@@ -332,7 +362,9 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
       zh: () => zhRef.current,
     });
   };
-  const context = { store, document: record, view, active, visible, root: host.element, surface, header: { title: host.title, actions: host.actions }, ownerKey, memoryKey };
+  const context = useMemo(() => ({ store, document: record, view, active, visible, root: host.element, surface,
+    header: { title: host.title, actions: host.actions }, ownerKey, memoryKey }),
+    [store, record, view, active, visible, host, surface, ownerKey, memoryKey]);
   return createPortal(<WindowOwnerContext.Provider value={record.id}><ConversationViewContext.Provider value={context}><SurfaceProvider document={surface}>
     <ExecutionTargetScope id={record.ref.targetId} memoryKey={memoryKey} onSelect={onSelectTarget}>
       <DockProvider definitions={definitions} store={localDock} ownerId={record.id} conversationTitle={record.title}>
@@ -393,12 +425,17 @@ function HeaderSlot({ hosts, id, kind, fallback }: { hosts: DocumentHosts; id: s
   return <span className={`cw-window-${kind}-slot`} ref={slot}>{fallback ? <span className="cw-window-title-placeholder">{fallback}</span> : null}</span>;
 }
 
-function ConversationWindow({ view, store, hosts, bounds, order, snapLayer }: { view: ConversationView; store: ConversationWorkspaceStore; hosts: DocumentHosts; bounds: ConversationView["rect"]; order: number; snapLayer: HTMLElement | null }) {
+function ConversationWindow({ viewId, ...props }: { viewId: string; store: ConversationWorkspaceStore; hosts: DocumentHosts; bounds: ConversationView["rect"]; order: number; snapLayer: HTMLElement | null }) {
+  const { store } = props;
+  const view = useSyncExternalStore(store.subscribe, () => store.getSnapshot().views.find(view => view.id === viewId));
+  return view ? <ConversationFrame view={view} {...props} /> : null;
+}
+
+function ConversationFrame({ view, store, hosts, bounds, order, snapLayer }: { view: ConversationView; store: ConversationWorkspaceStore; hosts: DocumentHosts; bounds: ConversationView["rect"]; order: number; snapLayer: HTMLElement | null }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const record = store.documentFor(view.id);
   const windowRecord = store.manager.get(view.id);
-  const dragging = useSyncExternalStore(dragPreview.subscribe, () => dragPreview.snapshot()?.conversation?.documentId === view.documentId);
   const frame = useRef<HTMLDivElement>(null);
   const native = view.placement === "native" && !!globalThis.ompStudioChrome?.prepareFloatWindow;
   const cell = store.snapCell(view.id), snap = store.getSnapshot().snap;
@@ -415,7 +452,7 @@ function ConversationWindow({ view, store, hosts, bounds, order, snapLayer }: { 
     const rect = snapped && snap ? snapCells(snap.template, snap.tree, store.manager.size())[cell!]! : nativeKey || view.maximized ? { x: 0, y: 0, width: area.width, height: area.height } : clampFloat({ ...view.rect, width: Math.max(MIN_VIEW.width, view.rect.width) }, { width: area.width, height: area.height }, MIN_VIEW.height);
     return <WindowOwnerContext.Provider value={record.id}><WindowFrame title={record.title} icon="message" tint={conversationWindowTint(record.id, store)} rect={rect} bounds={area} minWidth={MIN_VIEW.width} minHeight={MIN_VIEW.height}
       maximized={view.maximized} nativeKey={nativeKey} order={order} frameRef={frame} windowId={`conversation:${view.id}`} visible={!view.minimized} locked={locked} resizable={!snapped}
-      frameProps={{ className: `dock-conversation-window${snapped ? " is-snapped" : ""}${dragging ? " dock-drag-source" : ""}`, ...{ "data-conversation-view": view.id, "data-conversation-owner": view.documentId, "data-workbench-surface": view.pin === "none" ? "" : undefined, "data-dock-group": conversationPanelId(view.id), "data-dock-region": "float" }, style: snapped ? { position: "absolute" } : undefined }}
+      frameProps={{ className: `dock-conversation-window${snapped ? " is-snapped" : ""}`, ...{ "data-conversation-view": view.id, "data-conversation-owner": view.documentId, "data-workbench-surface": view.pin === "none" ? "" : undefined, "data-dock-region": "float" }, style: snapped ? { position: "absolute" } : undefined }}
       onTitleDrag={event => { if (!nativeKey) dragConversation(event, store, { viewId: view.id }, zh); }}
       onRectChange={rect => store.setWindow(view.id, { rect })}
       onControl={action => { if (nativeKey) void globalThis.ompStudioChrome!.controlFloatWindow!({ key: nativeKey, action }); else control(action); }}
@@ -432,7 +469,7 @@ function ConversationWindow({ view, store, hosts, bounds, order, snapLayer }: { 
     minimized={view.minimized} maximized={view.maximized} topmost={view.pin === "topmost"}
     onFocus={() => store.activate(view.id)} onClose={() => store.close(view.id)}
     onRehome={() => store.setPin(view.id, "none")}
-    onState={event => { if (JSON.stringify(view.nativeRect) !== JSON.stringify(event.rect) || view.minimized !== event.minimized || view.maximized !== event.maximized) store.setWindow(view.id, { nativeRect: event.rect, minimized: event.minimized, maximized: event.maximized }); }}
+    onState={event => { store.setWindow(view.id, { nativeRect: event.rect, minimized: event.minimized, maximized: event.maximized }); }}
     onError={message => { console.error(message); store.setPin(view.id, "none"); }} focusEvent="omp:conversation-focus" acceptsFocus={event => (event as CustomEvent).detail === view.id}>
     {({ key, bounds }) => content(bounds, key)}
   </NativeWindowHost>;

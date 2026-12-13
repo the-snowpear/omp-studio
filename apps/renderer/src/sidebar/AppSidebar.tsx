@@ -1,3 +1,4 @@
+import { beginPointerDrag } from "../dock/pointerDrag";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { dragConversation } from "../conversationWorkspace/drag";
 import { prefetchConversationPage } from "../conversationWorkspace/projectReads";
@@ -223,11 +224,8 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     write("--drawer-top", `${Math.max(0, top.bottom)}px`);
     write("--drawer-bottom", `${Math.max(0, window.innerHeight - box.bottom + footHeight)}px`);
   }, []);
-  /* 底栏在长高/收回的那 ~250ms 里，对话区与文件区在同一条 flex 里被挤压：分界线自己
-     会平滑移动，但文件面板是 position:fixed 的 body，靠 slot 的 rect 定位，只跟
-     ResizeObserver 会慢一帧。这里逐帧重测，顺便把技能抽屉的下边界钉在底栏实时高度上。 */
+  // 底栏动画期间，抽屉的下边界跟随底栏实时高度。
   const previousRailCollapsed = useRef(railCollapsed);
-  const dockHosts = dock?.hosts;
   useEffect(() => {
     if (previousRailCollapsed.current === railCollapsed) return;
     previousRailCollapsed.current = railCollapsed;
@@ -236,12 +234,11 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     if (duration <= 1) return;
     const end = performance.now() + duration + 120;
     let frame = requestAnimationFrame(function step() {
-      dockHosts?.flush();
       pinDrawer();
       if (performance.now() < end) frame = requestAnimationFrame(step);
     });
     return () => cancelAnimationFrame(frame);
-  }, [railCollapsed, dockHosts, pinDrawer, footerRef]);
+  }, [railCollapsed, pinDrawer, footerRef]);
   const fallbackOmpBtnRef = useRef<HTMLButtonElement>(null);
   const ompBtnRef = ompMenuAnchorRef ?? fallbackOmpBtnRef;
   const ompMenuRef = useRef<HTMLDivElement>(null);
@@ -538,7 +535,6 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     window.getSelection()?.removeAllRanges();
     const handle = event.currentTarget;
     const sidebar = handle.closest(".sidebar");
-    handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
     const startWidth = sidebar instanceof HTMLElement ? sidebar.getBoundingClientRect().width : chrome.sidebarWidth;
     const root = handle.closest<HTMLElement>(".conversation-workspace, .adaptive-workbench") ?? document.documentElement;
@@ -552,21 +548,16 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
       root.style.setProperty("--sidebar-w", `${width}px`);
       handle.setAttribute("aria-valuenow", String(Math.round(width)));
     };
-    const move = (next: PointerEvent) => {
-      next.preventDefault();
-      apply(Math.min(maxWidth, Math.max(Math.min(200, maxWidth), startWidth + next.clientX - startX)));
-    };
-    const up = () => {
+    const finish = () => {
       document.body.classList.remove("is-resizing");
       document.body.style.cursor = "";
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      chrome.onResizeSidebar(latest);
     };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    beginPointerDrag(event, {
+      resize: true,
+      onMove: point => { apply(Math.min(maxWidth, Math.max(Math.min(200, maxWidth), startWidth + point.x - startX))); },
+      onDrop: () => { finish(); chrome.onResizeSidebar(latest); },
+      onCancel: () => { apply(startWidth); finish(); },
+    });
   };
   const onResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const current = event.currentTarget.closest(".sidebar")?.getBoundingClientRect().width ?? chrome.sidebarWidth;
@@ -593,7 +584,6 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     if (span <= 0) return;
     handle.classList.add("dragging");
     sidebar.classList.add("sb-splitting");
-    handle.setPointerCapture(event.pointerId);
     const previousCursor = document.body.style.cursor;
     const previousSelect = document.body.style.userSelect;
     document.body.classList.add("is-resizing");
@@ -606,11 +596,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
       files.style.flex = `1 1 ${((1 - ratio) * 100).toFixed(3)}%`;
       handle.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
     };
-    const move = (next: PointerEvent) => {
-      next.preventDefault();
-      apply(Math.min(0.85, Math.max(0.15, (next.clientY - top) / span)));
-    };
-    const up = () => {
+    const finish = () => {
       handle.classList.remove("dragging");
       sidebar.classList.remove("sb-splitting");
       document.body.classList.remove("is-resizing");
@@ -618,14 +604,13 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
       files.style.flex = "";
       document.body.style.cursor = previousCursor;
       document.body.style.userSelect = previousSelect;
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      chrome.onResizeSplit(latest);
     };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    beginPointerDrag(event, {
+      resize: true,
+      onMove: point => { apply(Math.min(0.85, Math.max(0.15, (point.y - top) / span))); },
+      onDrop: () => { finish(); chrome.onResizeSplit(latest); },
+      onCancel: () => { apply(chrome.splitRatio); finish(); },
+    });
   };
   const projectShare = chrome.splitRatio * 100;
   const fileShare = 100 - projectShare;

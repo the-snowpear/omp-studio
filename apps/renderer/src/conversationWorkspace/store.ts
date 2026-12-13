@@ -17,7 +17,14 @@ export type ConversationAction = { id: string; kind: "rename" | "fork" | "handof
 export const WORKSPACE_STORAGE_KEY = "omp.conversation-workspace.v1";
 type WorkspaceMetadata = Omit<ConversationWorkspaceLayout, "views" | "snap" | "snapAssistCell">;
 const initial = (): WorkspaceMetadata => ({ version: 4, coordinateVersion: 1, documents: [], activeViewId: null, activeDocumentId: null, sidebarWidth: 272, sidebarVisible: true, panelWidth: 480, bottomHeight: 240, railCollapsed: false });
-const asView = (record: WorkbenchWindow): ConversationView => ({ id: record.id, documentId: record.content.documentId, placement: record.placement, rect: record.rect, minimized: record.minimized, maximized: record.maximized, pin: record.pin, ...(record.nativeRect ? { nativeRect: record.nativeRect } : {}), restoreSnap: record.restoreSnap });
+const viewsByWindow = new WeakMap<WorkbenchWindow, ConversationView>();
+function asView(record: WorkbenchWindow): ConversationView {
+  const cached = viewsByWindow.get(record);
+  if (cached) return cached;
+  const view: ConversationView = { id: record.id, documentId: record.content.documentId, placement: record.placement, rect: record.rect, minimized: record.minimized, maximized: record.maximized, pin: record.pin, ...(record.nativeRect ? { nativeRect: record.nativeRect } : {}), restoreSnap: record.restoreSnap };
+  viewsByWindow.set(record, view);
+  return view;
+}
 const conversationRefEqual = (first: ConversationRef, second: ConversationRef): boolean =>
   first.targetId === second.targetId
   && first.agentWorkspaceId === second.agentWorkspaceId
@@ -114,7 +121,7 @@ export class ConversationWorkspaceStore {
       } catch {}
     }
     this.state = this.snapshot();
-    this.manager.visible = record => conversationVisible({ ...asView(record), documentId: record.content.documentId }, this.state);
+    this.manager.visible = record => conversationVisible(asView(record), this.state);
     this.windows.resolveOwner = (id, ownerId) => {
       const record = this.manager.get(id);
       if (record?.content.kind !== "tools") return ownerId;

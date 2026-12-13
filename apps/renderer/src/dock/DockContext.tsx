@@ -1,3 +1,4 @@
+import { shallowEqual } from "./equality";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { DeferredPanel } from "../DeferredPanel";
@@ -5,11 +6,10 @@ import { useI18n } from "../i18n";
 import { localizePanelDefinition } from "../panels/registry";
 import { DockStore } from "./store";
 import { PanelHosts } from "./hosts";
-import { DockDragPreview } from "./DockDragPreview";
 import { DockMetersProvider } from "./panelMeters";
 import { SurfaceProvider } from "./SurfaceContext";
 import { locatePanel, panelInstanceIds, scopedPanelIds } from "./model";
-import { isBrowserPagePanelId, isInstancePanelId, isScopedPanelId, panelBaseId, type DockLayout, type FixedPanelId, type PanelDefinition, type PanelId, type PanelVisibility, type ScopedPanelId } from "./types";
+import { isBrowserPagePanelId, isInstancePanelId, isScopedPanelId, panelBaseId, type DockLayout, type DockSnapshot, type FixedPanelId, type PanelDefinition, type PanelId, type PanelVisibility, type ScopedPanelId } from "./types";
 
 export type AgentDockEntry = { agentId: string; name: string; model: string; status: string; tone: string; stale: boolean };
 export type AgentDockCatalog = { scope: string; entries: readonly AgentDockEntry[]; open: (agentId: string) => void };
@@ -44,11 +44,43 @@ const Context = createContext<DockEngine | null>(null);
 export function DockEngineBridge({ engine, children }: { engine: DockEngine; children: ReactNode }) {
   return <Context.Provider value={engine}>{children}</Context.Provider>;
 }
+function useStoreSelector<T>(store: DockStore, selector: (state: DockSnapshot) => T, isEqual: (a: T, b: T) => boolean) {
+  const read = useMemo(() => {
+    let previous: DockSnapshot | undefined;
+    let value: T;
+    return () => {
+      const state = store.getSnapshot();
+      if (previous !== state) {
+        const selected = selector(state);
+        if (!previous || !isEqual(value, selected)) value = selected;
+        previous = state;
+      }
+      return value;
+    };
+  }, [store, selector, isEqual]);
+  return useSyncExternalStore(store.subscribe, read);
+}
+
+export function useDockSelector<T>(selector: (state: DockSnapshot) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
+  return useStoreSelector(useDockEngine().store, selector, isEqual);
+}
+
+function registrations({ layout, scope, preview }: DockSnapshot) {
+  return { scope, preview, agentPanels: layout.agentPanels, browserPages: layout.browserPages,
+    fileViews: layout.fileViews, diagramViews: layout.diagramViews, scoped: scopedPanelIds(layout) };
+}
+
+function sameRegistrations(a: ReturnType<typeof registrations>, b: ReturnType<typeof registrations>) {
+  return a.scope === b.scope && a.preview === b.preview && a.agentPanels === b.agentPanels &&
+    a.browserPages === b.browserPages && a.fileViews === b.fileViews && a.diagramViews === b.diagramViews &&
+    shallowEqual(a.scoped, b.scoped);
+}
+
 export function DockProvider({ children, definitions, store, ownerId, conversationTitle }: { children: ReactNode; definitions: readonly PanelDefinition[]; store?: DockStore; ownerId?: string; conversationTitle?: string }) {
   const { resolvedLanguage } = useI18n();
   const [engine] = useState(() => ({ store: store ?? new DockStore(), hosts: new PanelHosts() }));
   useLayoutEffect(() => { engine.store.setLocale(resolvedLanguage === "zh"); }, [engine.store, resolvedLanguage]);
-  const snapshot = useSyncExternalStore(engine.store.subscribe, engine.store.getSnapshot);
+  const snapshot = useStoreSelector(engine.store, registrations, sameRegistrations);
   const currentScopeKey = JSON.stringify([snapshot.scope.target, snapshot.scope.project, snapshot.scope.session, snapshot.preview]);
   const [newConversation, setNewConversationState] = useState(false);
   const [railOpenedScope, setRailOpenedScope] = useState<string | null>(null);
@@ -79,26 +111,22 @@ export function DockProvider({ children, definitions, store, ownerId, conversati
       setBrowserPageDefinitions: (next: DynamicPanelDefinitions) => register("browserPages", next),
     };
   }, []);
-  const scopedIds = scopedPanelIds(snapshot.layout);
-  // Instance membership only; card geometry must not rebuild every definition.
-  const scopedKey = scopedIds.join(",");
-  const dynamicKey = JSON.stringify([snapshot.layout.agentPanels, agentCatalog?.scope, agentCatalog?.entries, snapshot.layout.browserPages, snapshot.layout.fileViews, Object.keys(snapshot.layout.diagramViews), scopedKey]);
   const allDefinitions = useMemo(() => {
     const zh = resolvedLanguage === "zh";
     const bases = definitions.map(definition => localizePanelDefinition(definition, zh));
-    return [...bases, ...scopedIds.flatMap((id): PanelDefinition[] => {
+    return [...bases, ...snapshot.scoped.flatMap((id): PanelDefinition[] => {
       const base = bases.find(definition => definition.id === panelBaseId(id));
       return base ? [scopedDefinition(id, base)] : [];
-    }), ...Object.entries(snapshot.layout.agentPanels).map(([id, descriptor]) => {
+    }), ...Object.entries(snapshot.agentPanels).map(([id, descriptor]) => {
       const entry = descriptor.scope === agentCatalog?.scope ? agentCatalog.entries.find(item => item.agentId === descriptor.target.agentId) : undefined;
       const duplicates = entry && (agentCatalog?.entries.filter(item => item.name === entry.name).length ?? 0) > 1;
       const title = `${entry?.name ?? descriptor.target.displayName ?? descriptor.target.agentId}${duplicates ? ` · ${descriptor.target.agentId.slice(-5)}` : ""}`;
       return { id: id as PanelId, title, icon: "message" as const, agentId: descriptor.target.agentId, initialHeight: 480, ...(entry ? { status: entry.tone, stale: entry.stale } : {}),
         compactLabel: (entry?.name ?? descriptor.target.displayName ?? descriptor.target.agentId).slice(0, 2), detail: entry ? `${title}\n${entry.status}\n${entry.model}` : descriptor.target.resolvedModel ? `${title}\n${resolvedLanguage === "zh" ? "最近记录模型" : "Last recorded model"}: ${descriptor.target.resolvedModel}` : title };
-    }), ...Object.entries(snapshot.layout.browserPages).map(([id, descriptor]): PanelDefinition => dynamicDefinitions.browserPages.find(definition => definition.id === id)
-      ?? { id: id as PanelId, title: descriptor.title || "Browser", icon: "globe", initialHeight: 320, minHeight: 180, compactLabel: (descriptor.title || "Browser").slice(0, 2) }), ...Object.entries(snapshot.layout.fileViews).map(([id, descriptor]): PanelDefinition => dynamicDefinitions.fileViews.find(definition => definition.id === id) ?? { id: id as PanelId, title: descriptor.title, icon: "file" }),
-      ...Object.keys(snapshot.layout.diagramViews).map((id): PanelDefinition => dynamicDefinitions.diagramViews.find(definition => definition.id === id) ?? { id: id as PanelId, title: zh ? "Mermaid 图表" : "Mermaid diagram", icon: "chart" })];
-  }, [definitions, dynamicKey, scopedKey, resolvedLanguage, dynamicDefinitions]);
+    }), ...Object.entries(snapshot.browserPages).map(([id, descriptor]): PanelDefinition => dynamicDefinitions.browserPages.find(definition => definition.id === id)
+      ?? { id: id as PanelId, title: descriptor.title || "Browser", icon: "globe", initialHeight: 320, minHeight: 180, compactLabel: (descriptor.title || "Browser").slice(0, 2) }), ...Object.entries(snapshot.fileViews).map(([id, descriptor]): PanelDefinition => dynamicDefinitions.fileViews.find(definition => definition.id === id) ?? { id: id as PanelId, title: descriptor.title, icon: "file" }),
+      ...Object.keys(snapshot.diagramViews).map((id): PanelDefinition => dynamicDefinitions.diagramViews.find(definition => definition.id === id) ?? { id: id as PanelId, title: zh ? "Mermaid 图表" : "Mermaid diagram", icon: "chart" })];
+  }, [definitions, snapshot, agentCatalog, resolvedLanguage, dynamicDefinitions]);
   const value = useMemo(() => ({ ...engine, definitions: allDefinitions, conversationTitle, railHiddenByDefault, newConversationRailOpened, setNewConversation, agentCatalog, setAgentCatalog, ...definitionSetters }), [engine, allDefinitions, conversationTitle, railHiddenByDefault, newConversationRailOpened, setNewConversation, agentCatalog, setAgentCatalog, definitionSetters]);
   const layer = useRef<HTMLDivElement>(null);
   const localLayer = useRef<HTMLDivElement>(null);
@@ -106,7 +134,7 @@ export function DockProvider({ children, definitions, store, ownerId, conversati
   useLayoutEffect(() => { const detach = engine.hosts.attach(layer.current!); return () => { engine.store.flush(); detach(); }; }, [engine]);
   useLayoutEffect(() => { if (hasLocalLayer && localLayer.current) return engine.hosts.attachLocalLayer(localLayer.current); }, [engine, hasLocalLayer]);
   const hostLayer = <div className="dock-host-layer" data-conversation-owner={ownerId} ref={layer} />;
-  return <Context.Provider value={value}><DockMetersProvider>{children}{definitions.filter(definition => definition.render).map(definition => <DockPanel key={definition.id} id={definition.id}>{definition.render!}</DockPanel>)}{ownerId ? <>{createPortal(hostLayer, document.body)}<div className="dock-host-layer" data-conversation-owner={ownerId} ref={localLayer} /></> : hostLayer}<DockDragPreview hosts={value.hosts} definitions={allDefinitions} {...(conversationTitle ? { conversationTitle } : {})} /></DockMetersProvider></Context.Provider>;
+  return <Context.Provider value={value}><DockMetersProvider>{children}{definitions.filter(definition => definition.render).map(definition => <DockPanel key={definition.id} id={definition.id}>{definition.render!}</DockPanel>)}{ownerId ? <>{createPortal(hostLayer, document.body)}<div className="dock-host-layer" data-conversation-owner={ownerId} ref={localLayer} /></> : hostLayer}</DockMetersProvider></Context.Provider>;
 }
 export function useDockEngine() {
   const value = useContext(Context);

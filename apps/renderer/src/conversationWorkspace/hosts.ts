@@ -239,7 +239,7 @@ export class DocumentHosts {
       if (current) this.place(current.documentId, "element");
     };
   }
-  preview(id: string, slots: Partial<ConversationHostSlots>) {
+  borrowToCarrier(id: string, slots: Partial<ConversationHostSlots>) {
     this.get(id);
     this.previews.set(id, slots);
     for (const part of ["element", "title", "actions"] as const) this.place(id, part);

@@ -51,7 +51,7 @@ import { artifactResponse, registerArtifactIpc } from "./chrome-artifacts.js";
 import { graphicAssetResponse } from "./graphic-protocol.js";
 import {
   TITLEBAR_OVERLAY,
-  registerTitleBarOverlayIpc,
+  registerTitleBarOverlayIpc, applyTitleBarOverlay,
 } from "./titlebar-overlay.js";
 import {
   getDesktopLanguage,
@@ -812,6 +812,7 @@ export async function main(): Promise<void> {
       window.webContents.setBackgroundThrottling(!(hasVisibleFloatingWindow || hasActiveAttention));
     };
     const floatingWindows = registerFloatingWindows({
+      initialTheme, applyTheme: (child, theme, overlay) => applyTitleBarOverlay(child, theme, process.platform, { overlay }),
       parent: window as BrowserWindow, ipcMain, allowedOrigin, preloadPath,
       restoreMainOnLastClose: process.platform === "linux",
       areas: () => screen.getAllDisplays().map(display => display.workArea),
@@ -914,7 +915,11 @@ export async function main(): Promise<void> {
       await installRemoteRuntime(remoteConnections, id, picked.filePaths[0], trustedKeys);
       return { installed: true };
     } });
-    const disposeChrome = registerTitleBarOverlayIpc({ isTrustedSender, hasTitleBarOverlay: sender => sender === window.webContents });
+    const disposeChrome = registerTitleBarOverlayIpc({
+      isTrustedSender,
+      hasTitleBarOverlay: sender => sender === window.webContents || floatingWindows.hasTitleBarOverlay(sender),
+      onTheme: (sender, payload) => { if (sender === window.webContents) floatingWindows.updateTheme(payload); },
+    });
     const disposeLanguage = registerDesktopLanguageIpc({ isTrustedSender });
     taskbarController = createTaskbarController({
       platform: process.platform,

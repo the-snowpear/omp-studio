@@ -14,7 +14,7 @@ import { splitChipLabel, type PromptImage } from "./types";
 import { I18nProvider } from "../i18n";
 import * as ingest from "./ingest";
 import { dragComposerCapsule } from "./capsuleDrag";
-import { composerDropAt } from "./composerDrop";
+import { SpatialHitIndex } from "../dock/interaction/SpatialHitIndex";
 import { PreviewFileTree } from "../preview/surfaces";
 import { DEFAULT_INPUT_PREFERENCES, InputPreferencesContext } from "./InputPreferences";
 
@@ -1235,18 +1235,20 @@ describe("ChipComposer", () => {
 
 describe("dragging capsules", () => {
   const under = (elements: () => Element[]) => Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: vi.fn(elements) });
-  const caretAt = (pick: () => Range) => Object.defineProperty(document, "caretRangeFromPoint", { configurable: true, value: vi.fn(pick) });
+  const caretAt = (pick: (x: number) => Range) => Object.defineProperty(document, "caretRangeFromPoint", { configurable: true, value: vi.fn(pick) });
   afterEach(() => { Reflect.deleteProperty(document, "elementsFromPoint"); Reflect.deleteProperty(document, "caretRangeFromPoint"); vi.unstubAllGlobals(); });
   const mountComposer = () => {
     vi.stubGlobal("PointerEvent", MouseEvent);
     const ref = createRef<ChipComposerHandle>();
     const change = vi.fn();
     render(<div className="composer"><ChipComposer ref={ref} onChange={change} dropTarget={{ documentId: "doc-a", sessionId: "session-a", fileScope: { targetId: null, workspaceId: "preview-workspace" } }} onCapsuleDrag={(event, chip, target) => dragComposerCapsule(event, chip, target, { store: null, zh: true })} /></div>);
-    return { ref, change, editor: screen.getByRole("textbox") };
+    const editor = screen.getByRole("textbox");
+    vi.spyOn(editor, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 220, 45));
+    return { ref, change, editor };
   };
   const order = (ref: { current: ChipComposerHandle | null }) => ref.current!.getSnapshot().doc.nodes.map(node => node.type === "chip" ? `[${node.chip.label}]` : node.value).join("");
 
-  it("moves a capsule to where it is dropped in the text and keeps the draft in sync", () => {
+  it("moves a capsule to where it is dropped in the text and keeps the draft in sync", async () => {
     const { ref, change, editor } = mountComposer();
     act(() => ref.current!.setSnapshot({ text: "", images: [], doc: { nodes: [{ type: "chip", chip: { id: "skill-1", kind: "skill", label: "review", name: "review" } }, { type: "text", value: " check this file" }] } }));
     const text = [...editor.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.includes("check")) as Text;
@@ -1257,10 +1259,42 @@ describe("dragging capsules", () => {
     fireEvent.pointerDown(chip, { button: 0, clientX: 10, clientY: 10 });
     fireEvent.pointerMove(window, { clientX: 80, clientY: 12 });
     expect(chip.classList.contains("is-drag-origin")).toBe(true);
+    await waitFor(() => expect(document.querySelector("[data-capsule-over]")).not.toBeNull());
     fireEvent.pointerUp(window, { clientX: 80, clientY: 12 });
     expect(order(ref)).toBe("check this [review] file");
     expect(chip.classList.contains("is-drag-origin")).toBe(false);
     expect(change).toHaveBeenCalled();
+  });
+
+  it("tracks the insertion caret across the editor and accepts a quick capsule reorder", () => {
+    const { ref, editor } = mountComposer();
+    act(() => ref.current!.setSnapshot({ text: "", images: [], doc: { nodes: [
+      { type: "chip", chip: { id: "skill-1", kind: "skill", label: "review", name: "review" } },
+      { type: "text", value: " check this file" },
+    ] } }));
+    const text = [...editor.childNodes].find(node => node.textContent?.includes("check")) as Text;
+    caretAt(x => {
+      const range = document.createRange();
+      range.setStart(text, text.data.indexOf(x < 100 ? " this" : " file"));
+      range.collapse(true);
+      return Object.assign(range, { getClientRects: () => [new DOMRect(x, 8, 0, 20)] });
+    });
+    const caret = document.querySelector<HTMLElement>(".cm-drop-caret")!;
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(editor.querySelector(".cm-chip")!, { button: 0, clientX: 10, clientY: 10 });
+      for (const x of [70, 140]) {
+        fireEvent.pointerMove(window, { clientX: x, clientY: 12 });
+        act(() => vi.advanceTimersToNextFrame());
+        expect(caret.style.transform).toBe(`translate(${x - 1}px, 8px)`);
+      }
+      fireEvent.pointerUp(window, { clientX: 140, clientY: 12 });
+      expect(order(ref)).toBe("check this [review] file");
+      expect(caret.classList.contains("is-visible")).toBe(false);
+    } finally {
+      fireEvent.keyDown(window, { key: "Escape" });
+      vi.useRealTimers();
+    }
   });
 
   it("puts the capsule back when the drag is cancelled", () => {
@@ -1278,8 +1312,15 @@ describe("dragging capsules", () => {
   it("does not add the same conversation twice and never targets the box's own conversation", () => {
     const { ref, editor } = mountComposer();
     under(() => [editor]);
-    expect(composerDropAt(document, { x: 1, y: 1 }, { sessionId: "session-a" })).toBeNull();
-    const target = composerDropAt(document, { x: 1, y: 1 }, { documentId: "doc-b", sessionId: "session-b" })!;
+    const targetFor = (sessionId: string) => {
+      const index = new SpatialHitIndex({ surface: document, composer: { sessionId } }, () => {});
+      index.hit({ x: 1, y: 1 }, false, 0);
+      const result = index.hit({ x: 1, y: 1 }, false, 120);
+      index.dispose();
+      return result?.composer;
+    };
+    expect(targetFor("session-a")).toBeUndefined();
+    const target = targetFor("session-b")!;
     const chip = { kind: "session" as const, label: "Other", sessionReference: { sessionId: "session-b", source: { targetId: null, workspaceId: "ws" as never, title: "Other" }, messages: [] } };
     act(() => { target.insertAt(chip, { x: 1, y: 1 }); target.insertAt(chip, { x: 1, y: 1 }); });
     expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
@@ -1309,7 +1350,8 @@ describe("dragging capsules", () => {
     under(() => [editor]);
     fireEvent.pointerDown(row, { button: 0, clientX: 10, clientY: 300 });
     fireEvent.pointerMove(window, { clientX: 60, clientY: 20 });
-    await waitFor(() => expect(document.querySelector(".capsule-ghost")?.textContent).toContain(row.querySelector(".fname")!.textContent!));
+    await waitFor(() => expect(document.querySelector("[data-capsule-over]")).not.toBeNull());
+    expect(document.querySelector(".capsule-ghost")?.textContent).toContain(row.querySelector(".fname")!.textContent!);
     fireEvent.pointerUp(window, { clientX: 60, clientY: 20 });
     expect(editor.querySelector(".cm-chip")?.getAttribute("title")).toBe(row.dataset.file);
   });
