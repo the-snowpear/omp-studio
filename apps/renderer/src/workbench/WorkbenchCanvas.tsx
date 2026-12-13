@@ -821,7 +821,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     : residentForSession(state.clientState?.entities.residents, selectedSessionId);
   const deferResidentHydrate = selectedResident !== undefined && snapshot?.sessionId !== selectedSessionId;
   const conversationIdentity = selectedSessionId === undefined
-    ? sessionCreating === true || snapshot === undefined
+    ? sessionCreating === true || draftPresetEditable || snapshot === undefined
       ? null
       : { runtimeEpoch: snapshot.runtimeEpoch, sessionId: snapshot.sessionId }
     : {

@@ -34,14 +34,16 @@ export function createArchiveConfirmationFixture(options: { contexts?: boolean; 
   const snapshot = (sessionId = activeSessionId) => ({ ...base.snapshot!, sessionId, sessionTitle: entries.find(entry => entry.sessionId === sessionId)?.title ?? "Archive acceptance", isStreaming: options.running ?? false });
 
   function transport(scope?: ClientContextScope): ClientTransport {
+    const contextSession = scope ? scope.sessionId : activeSessionId;
+    const { snapshot: _snapshot, stateVersion: _version, ...bootstrap } = base;
     const listeners = new Set<(event: ClientEvent) => void>();
     return {
       ...(options.contexts ? { openContext: async (next: ClientContextScope) => transport(next) } : {}),
       bootstrap: async () => ({
-        ...base,
+        ...bootstrap,
         cursor: String(cursor) as never,
-        snapshot: snapshot(scope?.sessionId),
-        selected: { ...base.selected, workspaceId, sessionId: scope?.sessionId ?? activeSessionId },
+        ...(contextSession ? { snapshot: snapshot(contextSession), stateVersion: base.stateVersion } : {}),
+        selected: contextSession ? { ...base.selected, workspaceId, sessionId: contextSession } : { workspaceId },
         residents,
       }),
       query: async request => {
@@ -53,11 +55,11 @@ export function createArchiveConfirmationFixture(options: { contexts?: boolean; 
           response.result = { entries: visible, total: visible.length };
         }
         if (request.queryName === "residents.list") response.result = residents;
-        if (request.queryName === "session.state") response.result = snapshot(scope?.sessionId);
+        if (request.queryName === "session.state") response.result = contextSession ? snapshot(contextSession) : undefined;
         return response as never;
       },
       command: async request => {
-        if (!["session.archive", "workspace.open", "session.resume"].includes(request.commandName)) {
+        if (!["session.archive", "session.unarchive", "workspace.open", "session.resume"].includes(request.commandName)) {
           throw new Error(`Archive acceptance does not execute ${request.commandName}`);
         }
         commands.push(request);
@@ -65,6 +67,7 @@ export function createArchiveConfirmationFixture(options: { contexts?: boolean; 
         if (request.commandName === "session.archive") nextFailure = undefined;
         const complete = () => {
           if (!failure && request.commandName === "session.archive") archived.add((request.input as { threadId: string }).threadId);
+          if (request.commandName === "session.unarchive") archived.delete((request.input as { threadId: string }).threadId);
           const receipt = {
             requestId: request.requestId, commandName: request.commandName, observedAt: new Date().toISOString(),
             ...(failure ? { status: "failed", error: { code: "INTERNAL_ERROR", message: failure } }
@@ -87,6 +90,7 @@ export function createArchiveConfirmationFixture(options: { contexts?: boolean; 
     commands,
     failNext: (message: string) => { nextFailure = message; },
     hold: () => { holdArchive = true; },
+    releaseNext: () => pending.shift()?.(),
     release: () => { holdArchive = false; for (const complete of pending.splice(0)) complete(); },
   };
 }

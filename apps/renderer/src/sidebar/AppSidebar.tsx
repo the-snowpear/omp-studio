@@ -39,7 +39,8 @@ import { getPreviewUpdate } from "../preview/updatePreview";
 import { PreviewFileTree } from "../preview/surfaces";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { ThreadSpin } from "./ThreadSpin";
-import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
+import { isArchiving } from "./sessionArchiveCoordinator";
+import { ArchivingThreadRow, ThreadTrailingSlot } from "./ThreadTrailingSlot";
 import { SessionPathRow } from "./SessionPathRow";
 import { forkKey, forkTreeMemory, layoutForks, type ForkListRules, type ForkRow } from "./forkTree";
 import { ForkFoldButton, ForkMenuItems, forkArrival, forkBranch, renderForkForest } from "./ForkTreeRow";
@@ -705,6 +706,9 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                 const row = node.item;
                 if (row.kind === "new-draft") return renderDraftRow(row.draft, node, titleOf);
                 const thread = row.thread;
+                if (chrome.archivingIds?.has(thread.id)) return node.branch ? null : (
+                  <ArchivingThreadRow key={thread.id} title={thread.title} leaving={chrome.archiveLeavingIds.has(thread.id)} />
+                );
                 const branch = node.branch;
                 if (branch) return <SessionPathRow key={node.key} row={node} memory={forkMemory} branch={branch}
                   active={threadActive(thread)} running={false} menu={pathMenu}
@@ -918,6 +922,9 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                   if (row.kind === "provisional") {
                     const thread = row.thread;
                     const transientTitle = provisionalTitle(thread);
+                    if (chrome.archivingIds?.has(thread.sessionId)) return (
+                      <ArchivingThreadRow key={`provisional:${thread.sessionId}`} title={transientTitle} leaving={chrome.archiveLeavingIds.has(thread.sessionId)} />
+                    );
                     const errored = !thread.running && threadErrorForSession(thread.sessionId);
                     const wait = threadWaitForSession(thread.sessionId);
                     const completed = !wait && !thread.running && !errored && isRecentlyCompleted(thread.sessionId);
@@ -1017,6 +1024,9 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                   }
                   const entry = row.entry;
                   const resolvedEntryTitle = historyTitle(entry);
+                  if (chrome.archivingIds && isArchiving(chrome.archivingIds, entry)) return node.branch ? null : (
+                    <ArchivingThreadRow key={entry.historyId} title={resolvedEntryTitle} leaving={isArchiving(chrome.archiveLeavingIds, entry)} />
+                  );
                   const active = activeIn(workspace.workspaceId) && historyActive(entry);
                   const wait = threadWaitForSession(entry.sessionId, entry.waitingForApproval);
                   const running = entryRunning(entry);

@@ -657,6 +657,7 @@ export const en: LocaleDictionary = {
     "invalid": "Enter a valid value."
   },
   "common": {
+    "undo": "Undo",
     "send": "Send",
     "save": "Save",
     "cancel": "Cancel",
@@ -1608,6 +1609,12 @@ export const en: LocaleDictionary = {
     "archived": "Archived",
     "closed": "Closed",
     "resumeSession": "Resume Session",
+    "archivedToast": "Archived \"{name}\"",
+    "demoArchiveToast": "Demo · Archived \"{name}\"",
+    "archiveFailedToast": "Could not archive. {reason}",
+    "restoreFailedToast": "Could not restore. {reason}",
+    "archiveNeedsScopedHost": "Update the Host to archive sessions from other projects.",
+    "archiveRetry": "Try again shortly.",
     "archiveSession": "Archive Session",
     "unarchiveSession": "Unarchive Session",
     "deleteSession": "Delete Session",
@@ -3976,6 +3983,7 @@ export const en: LocaleDictionary = {
     "openDetail": "Open {name} details"
   },
   "sidebar": {
+    "archiving": "Archiving",
     "waitingApproval": "Pending Approval",
     "waitingPlan": "Pending Review",
     "waitingAsk": "Pending Answer",

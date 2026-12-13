@@ -130,6 +130,9 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
   const sessionLive = liveSnapshot !== undefined;
   const sessionBusy = liveSnapshot?.isStreaming === true || liveSnapshot?.isCompacting === true;
   // The confirmation dialog distinguishes modern non-interrupting forks from legacy forks.
+  const archiveDisabled = preview
+    ? chrome.hiddenPreviewThreads.has(chrome.previewThreadId) || chrome.archivingIds.has(chrome.previewThreadId)
+    : chrome.archiveTarget === undefined;
   const forkLive = preview || sessionLive;
   const forkBusy = !preview && liveSnapshot?.isCompacting === true;
   const sessionActionReason = !sessionLive ? t("common.unavailable") : t("common.loading");
@@ -414,13 +417,13 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
                 <CopySessionMenuItem identity={chrome.sessionCopyIdentity} onClose={() => setOpenMenu(null)} />
                 <MenuItem
                   icon="archive"
-                  disabled={preview ? chrome.hiddenPreviewThreads.has(chrome.previewThreadId) : chrome.archiveTarget === undefined}
+                  disabled={archiveDisabled}
                   {...(preview
                     ? chrome.hiddenPreviewThreads.has(chrome.previewThreadId)
                     ? { title: t("history.archiveSession") }
                       : {}
                     : chrome.archiveTarget === undefined
-                      ? { title: sessionActionReason }
+                      ? { title: chrome.archiveTargetReason ?? sessionActionReason }
                       : {})}
                   onClick={() => {
                     if (preview) {
@@ -573,7 +576,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
           {continueMenu(close)}
           <CopySessionMenuItem identity={chrome.sessionCopyIdentity} onClose={close} />
           {chrome.compactPending || liveSnapshot?.isCompacting ? <MenuItem icon="x" disabled={preview || !sessionLive} onClick={() => finish(chrome.onCancelCompact)}>{t("common.cancel")}</MenuItem> : null}
-          <MenuItem icon="archive" disabled={preview ? chrome.hiddenPreviewThreads.has(chrome.previewThreadId) : chrome.archiveTarget === undefined} onClick={() => { if (preview) finish(() => chrome.onArchivePreviewThread(chrome.previewThreadId)); else if (chrome.archiveTarget) finish(() => chrome.onArchiveThread(chrome.archiveTarget!)); }}>{t("history.archiveSession")}</MenuItem>
+          <MenuItem icon="archive" disabled={archiveDisabled} onClick={() => { if (preview) finish(() => chrome.onArchivePreviewThread(chrome.previewThreadId)); else if (chrome.archiveTarget) finish(() => chrome.onArchiveThread(chrome.archiveTarget!)); }}>{t("history.archiveSession")}</MenuItem>
           {windowed ? <><div className="menu-sep" /><ConversationWidthMenu onSelect={close} onOpenSettings={() => { close(); revealMainWindow(); setSettingsIntent("appearance", "conversation.width"); onRoute("settings"); }} /></> : null}
         </>;
       }}

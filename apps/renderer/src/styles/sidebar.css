@@ -315,6 +315,10 @@
    元素非法），平铺为兄弟节点后用绝对定位浮在行右侧。 */
 .thread-row { position: relative; display: flex; align-items: center; }
 .thread-row .thread { flex: 1 1 0; width: auto; }
+.thread-row.is-archiving .thread { cursor: default; background: transparent; opacity: 1; }
+.thread-row.is-archiving .t-title { color: var(--text-faint); }
+.thread-row.is-archiving .spinner { width: 12px; height: 12px; flex: none; color: var(--text-3); }
+.thread-row.is-archiving.is-leaving { animation: var(--motion-fade-out); }
 /* 操作区：最右「归档」，其左「⋯ 更多」。鼠标仅在悬停时让位；点击行后
    行按钮仍持有焦点，不能用整行 :focus-within 将操作区永久挂住。
    键盘可见焦点与操作按钮内部焦点继续保留操作区；阻断态保留等待胶囊。

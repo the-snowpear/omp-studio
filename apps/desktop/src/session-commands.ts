@@ -329,7 +329,7 @@ export function createDesktopSemanticCommands(options: {
     }
     const service = options.deleteService();
     return await withSessionFileOperation(threadId, async () => {
-      const sessionId = await resolveCatalogSessionId(options, threadId);
+      const { sessionId } = await resolveCatalogSession(options, threadId);
       const { removed, artifactsWarning } = await deleteSessionFiles(service, sessionId, deleteManagedArtifacts, archivedOnly);
       const messages = [deleteManagedArtifacts
         ? desktopText("会话及托管产物已删除。", "Session and managed artifacts deleted.")
@@ -372,12 +372,11 @@ export function createDesktopSemanticCommands(options: {
       ? {}
       : {
           archive: ({ threadId }: { readonly threadId: ThreadId }): Promise<ConfigWriteResult> => withSessionFileOperation(threadId, async () => {
-            const sessionId = await resolveCatalogSessionId(options, threadId);
+            const { sessionId, origin } = await resolveCatalogSession(options, threadId);
             const releasedWriter = await releaseResidentSession(options, sessionId);
             // Studio-origin sessions are written only by the managed Runtime
             // broker. CLI and unknown sessions keep the full crash-writer grace.
-            const discovered = (await options.catalog.list()).find((entry) => entry.sessionId === sessionId);
-            const skipWriteGrace = releasedWriter || discovered?.origin === "studio";
+            const skipWriteGrace = releasedWriter || origin === "studio";
             try {
               await archiveFactory().archive(sessionId, { skipWriteGrace });
             } catch (error) {
@@ -387,7 +386,7 @@ export function createDesktopSemanticCommands(options: {
             return { applied: true, runtimeEffect: "immediate", message: "Session archived to the OMP cold archive" };
           }),
           unarchive: ({ threadId }: { readonly threadId: ThreadId }): Promise<ConfigWriteResult> => withSessionFileOperation(threadId, async () => {
-            const sessionId = await resolveCatalogSessionId(options, threadId);
+            const { sessionId } = await resolveCatalogSession(options, threadId);
             await archiveFactory().unarchive(sessionId);
             return { applied: true, runtimeEffect: "immediate", message: "Session restored from the archive" };
           }),
@@ -550,7 +549,7 @@ export function createDesktopSemanticCommands(options: {
       if (snapshot === undefined || hello === undefined) {
         throw missingRuntime("Runtime snapshot is unavailable");
       }
-      const target = await resolveCatalogSessionId(options, threadId);
+      const { sessionId: target } = await resolveCatalogSession(options, threadId);
       if (snapshot.sessionId !== target) {
         throw new StudioHostError("INVALID_ARGUMENT", "session.drop only applies to the current session");
       }
@@ -940,16 +939,16 @@ async function releaseResidentSession(
   return true;
 }
 
-async function resolveCatalogSessionId(
+async function resolveCatalogSession(
   options: Parameters<typeof findCatalogSession>[0],
   threadId: ThreadId,
-): Promise<string> {
+): Promise<CatalogSessionIdentity> {
   const session = await findCatalogSession(options, threadId);
   if (session === undefined) throw new StudioHostError("INVALID_ARGUMENT", "Session is not available in this workspace");
-  return session.sessionId;
+  return session;
 }
 
-type CatalogSessionIdentity = Pick<HostCatalogEntry, "sessionId" | "sessionKind">;
+type CatalogSessionIdentity = Pick<HostCatalogEntry, "sessionId" | "sessionKind" | "origin">;
 
 function chatWorktreeError(): StudioHostError {
   return new StudioHostError("INVALID_ARGUMENT", desktopText(
@@ -968,11 +967,11 @@ async function findCatalogSession(
 ): Promise<CatalogSessionIdentity | undefined> {
   const active = options.sessionRef?.current?.controller.publication()?.snapshot;
   if (active !== undefined && threadIdFor(active.sessionId) === threadId) {
-    return active;
+    return { ...active, origin: "studio" };
   }
   const resident = options.resolveResidentSession?.(threadId);
   if (resident !== undefined) {
-    return resident;
+    return { ...resident, origin: "studio" };
   }
   const entries = await options.catalog.list();
   const match = entries.find((entry) => threadIdFor(entry.sessionId) === threadId);

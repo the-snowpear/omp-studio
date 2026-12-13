@@ -2,6 +2,7 @@ import { conversationDockScope, conversationDocumentMemoryKey, conversationKey, 
 import { conversationPanelId, type DockPinMode, type DockTarget } from "../dock/types";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { SessionHistoryEntry, StudioClient, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import { SessionArchiveCoordinator } from "../sidebar/sessionArchiveCoordinator";
 import { ProjectHistoryStore } from "../sidebar/useProjectHistories";
 import { ProvisionalThreadStore } from "../sidebar/provisionalThread";
 import { WorkbenchWindows, type WindowLayout, type WorkbenchWindow } from "../dock/windows";
@@ -63,6 +64,7 @@ export class ConversationWorkspaceStore {
   readonly hosts = new DocumentHosts();
   readonly shellBridge = new WorkbenchShellBridge();
   private catalogs = new Map<string | null, WorkspaceListReadModel>();
+  private archives = new Map<string | null, SessionArchiveCoordinator>();
   private histories = new Map<string | null, ProjectHistoryStore>();
   private provisionals = new Map<string | null, ProvisionalThreadStore>();
   private documentClients = new Map<string, { client: StudioClient; prepared: boolean }>();
@@ -71,6 +73,17 @@ export class ConversationWorkspaceStore {
   catalog(target: string | null) { return this.catalogs.get(target); }
   rememberCatalog(target: string | null, value: WorkspaceListReadModel) { this.catalogs.set(target, value); }
   history(target: string | null) { let value = this.histories.get(target); if (!value) { value = new ProjectHistoryStore(target); this.histories.set(target, value); } return value; }
+  archive(target: string | null) {
+    let coordinator = this.archives.get(target);
+    if (!coordinator) {
+      coordinator = new SessionArchiveCoordinator(this.history(target), this.provisional(target), () => {
+        const active = this.state.activeDocumentId;
+        return (active && this.hosts.existing(active)?.surface) || document;
+      });
+      this.archives.set(target, coordinator);
+    }
+    return coordinator;
+  }
   provisional(target: string | null) { let value = this.provisionals.get(target); if (!value) { value = new ProvisionalThreadStore(); this.provisionals.set(target, value); } return value; }
   cancelDrag?: (() => void) | undefined;
   private legacyCoordinates = false;
@@ -303,7 +316,9 @@ export class ConversationWorkspaceStore {
     keepPageDocument?: string,
   ) {
     const documents = this.metadata.documents.filter(({ ref }) => ref.targetId === targetId && (
-      this.demo ? identities.has(ref.previewThreadId ?? "") : identities.has(ref.sessionId ?? "") || identities.has(ref.historyId ?? "")
+      this.demo ? identities.has(ref.previewThreadId ?? "")
+        : identities.has(ref.sessionId ?? "") || identities.has(ref.historyId ?? "") || identities.has(ref.threadId ?? "")
+          || (!ref.sessionId && identities.has(ref.draftId ?? ""))
     ));
     if (documents.length === 0) return;
     this.batch(() => {

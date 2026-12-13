@@ -10,7 +10,8 @@ import { remoteConnectionPending } from "../workspaces/remoteStatus";
 import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import { sidebarThreadTitle } from "./provisionalThread";
 import { ThreadSpin } from "./ThreadSpin";
-import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
+import { isArchiving, type SessionArchiveCoordinator } from "./sessionArchiveCoordinator";
+import { ArchivingThreadRow, ThreadTrailingSlot } from "./ThreadTrailingSlot";
 import { relativeThreadTime, resolveThreadTrailingState } from "./threadTrailing";
 import { PROJECT_HISTORY_QUERY_MAX, type ProjectHistoryStore } from "./useProjectHistories";
 import { forkTreeMemory, layoutForks } from "./forkTree";
@@ -21,6 +22,7 @@ import { ThreadRowMenu } from "../workbench/menus";
 import type { PathAction } from "../workbench/types";
 
 export interface SidebarHistoryTargets {
+  archive(targetId: string | null): SessionArchiveCoordinator;
   store(targetId: string | null): ProjectHistoryStore;
   readyClient(targetId: string | null): Promise<StudioClient>;
   toggle(item: UnifiedProjectItem): void;
@@ -42,6 +44,8 @@ export function TargetProjectHistory({ item, status, limit, targets, menu }: {
   const connected = targetId === null || status?.state === "connected";
   const generation = targetId === null ? undefined : status?.generation ?? 0;
   const store = targets.store(targetId);
+  const archive = targets.archive(targetId);
+  const { archivingIds, leavingIds } = useSyncExternalStore(archive.subscribe, archive.getSnapshot);
   const cached = useSyncExternalStore(store.subscribe, () => store.getProject(workspaceId));
   const history = cached?.generation === generation ? cached : undefined;
   const [connecting, setConnecting] = useState(false);
@@ -106,6 +110,9 @@ export function TargetProjectHistory({ item, status, limit, targets, menu }: {
   return <>
     {renderForkForest(forks.rows, node => {
       const { item: entry, branch } = node;
+      if (isArchiving(archivingIds, entry)) return branch ? null : (
+        <ArchivingThreadRow key={entry.historyId} title={titleOf(entry)} leaving={isArchiving(leavingIds, entry)} />
+      );
       if (branch) return <SessionPathRow key={node.key} row={node} branch={branch} memory={memory}
         active={false} running={false} menu={menu} onAction={action => void open(entry, branch.summary, action)} />;
       const title = titleOf(entry);

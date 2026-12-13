@@ -82,6 +82,8 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { BackgroundProvider } from "../background/BackgroundProvider";
 import { AppBackgroundLayer } from "../background/AppBackgroundLayer";
 import { getAppSettings, useAppSettings } from "../settings/appSettings";
+import { useSurfaceDocument } from "../dock/SurfaceContext";
+import { SessionArchiveCoordinator, archiveIds, isArchiving } from "../sidebar/sessionArchiveCoordinator";
 import { shouldConfirmArchive, suppressArchiveConfirmation } from "../settings/archiveConfirmation";
 import { getPreviewArchiveConfirmation } from "../preview/archiveConfirmationPreview";
 import { applyLightLevel } from "../lux/lightLevel";
@@ -469,6 +471,19 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     memory.set("sidebarProjectHistory", created);
     return created;
   }, [fileTargets, mdi?.store]);
+  const surface = useSurfaceDocument();
+  const archiveStoreForTarget = useCallback((targetId: string | null) => {
+    if (mdi) return mdi.store.archive(targetId);
+    const memory = fileTargets.scope(targetId, "app-shell").memory;
+    const existing = memory.get("sessionArchive") as SessionArchiveCoordinator | undefined;
+    if (existing) return existing;
+    const coordinator = new SessionArchiveCoordinator(historyStoreForTarget(targetId), new ProvisionalThreadStore(), () => surface);
+    memory.set("sessionArchive", coordinator);
+    return coordinator;
+  }, [fileTargets, historyStoreForTarget, mdi?.store, surface]);
+  const archiveStore = archiveStoreForTarget(executionTarget.id);
+  const { archivingIds, leavingIds, archivedPreviewThreads, archiveRevision: sharedArchiveRevision } =
+    useSyncExternalStore(archiveStore.subscribe, archiveStore.getSnapshot);
   const targetStatus = executionTarget.inventory.statuses.find(status => status.id === executionTarget.id);
   const sidebarTargetConnected = executionTarget.id === null || targetStatus?.state === "connected";
   const projectHistories = useProjectHistories({
@@ -481,7 +496,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     refresh: refreshProjectHistory,
     patchSession: patchProjectHistorySession,
     deletedSessions,
-    evictSessions: evictProjectHistorySessions,
     removeSessions: removeHistorySessions,
     clear: clearProjectHistory,
   } = projectHistories;
@@ -492,14 +506,12 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   ].flatMap(entry => entry.sessionId ? [entry.sessionId] : []));
   const expandProject = useCallback((workspaceId: string) => projectList.expand(sidebarProjectKey(workspaceId)), [projectList, sidebarProjectKey]);
   const collapseProject = useCallback((workspaceId: string) => projectList.collapse(sidebarProjectKey(workspaceId)), [projectList, sidebarProjectKey]);
-  /** 预览模式「归档」演示隐藏的会话 id（仅本地，不碰 Host）。 */
-  const [hiddenPreviewThreads, setHiddenPreviewThreads] = useState<ReadonlySet<string>>(() => new Set());
   const [localPreviewDeletes, setLocalPreviewDeletes] = useState<ReadonlySet<string>>(EMPTY_IDS);
   const sharedPreviewDeletes = useSyncExternalStore(mdi?.store.subscribe ?? noSubscription, mdi ? () => mdi.store.deletedPreviewSessions : emptyIds);
   const previewDeletes = mdi ? sharedPreviewDeletes : localPreviewDeletes;
   const previewHiddenThreads = useMemo(() => new Set([
-    ...hiddenPreviewThreads, ...[...previewDeletes].filter(id => !id.startsWith("ph")),
-  ]), [hiddenPreviewThreads, previewDeletes]);
+    ...archivedPreviewThreads, ...[...previewDeletes].filter(id => !id.startsWith("ph")),
+  ]), [archivedPreviewThreads, previewDeletes]);
   const previewDeletedHistoryIds = useMemo(() => new Set([
     ...previewDeletes,
     ...Object.keys(PREVIEW_HISTORY_THREADS).filter(id => previewDeletes.has(PREVIEW_HISTORY_THREADS[id]!)),
@@ -560,8 +572,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const [sessionActionError, setSessionActionError] = useOwnerState<string | undefined>(scope, undefined);
   /** 后台 session.create 进行中：欢迎区先出现，composer 可输入；发送时再等这条 Promise。 */
   const [creatingSession, setCreatingSession] = useOwnerState(scope, false);
-  const [ownProvisionalStore] = useState(() => new ProvisionalThreadStore());
-  const provisionalStore = mdi?.store.provisional(executionTarget.id) ?? ownProvisionalStore;
+  const provisionalStore = archiveStore.provisional;
   const provisionalThreadsBySession = useSyncExternalStore(provisionalStore.subscribe, provisionalStore.getSnapshot);
   const setProvisionalThreadsBySession = provisionalStore.setCache;
   const onComposerSubmitted = useCallback((sessionId: string, title?: string) => {
@@ -666,10 +677,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   /** 归档确认仅在偏好开启且不处于共享免提示期时显示。 */
   const [archivePending, setArchivePending] = useOwnerState<ArchivePending | null>(scope, null);
   const [archiveSuppressChecked, setArchiveSuppressChecked] = useOwnerState(scope, true);
-  const archiveSuppressionStarted = useOwnerRef(scope, false);
-  const [archiveBusy, setArchiveBusy] = useOwnerState(scope, false);
-  const archiveBusyRef = useOwnerRef(scope, false);
-  const [archiveError, setArchiveError] = useOwnerState<string | undefined>(scope, undefined);
+
   const [trail, setTrail] = useOwnerState<Route[]>(scope, [state.route]);
   const lastPageRoute = useOwnerRef<SecondaryRoute>(scope, "home");
   const workspaceActionQueue = useMemo(() => createSerialTaskQueue(), [scope]);
@@ -998,6 +1006,15 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     if (!hubRuntimeConnected) return false;
     return true;
   })();
+  // The document that submitted the operation may have been replaced by a draft.
+  // Each mounted shell adopts its own project's refreshed active list.
+  const activeHistoryId = state.model.workspaces?.activeWorkspaceId;
+  const activeHistory = activeHistoryId && projectHistoryCache[activeHistoryId];
+  useEffect(() => {
+    if (sharedArchiveRevision && activeHistory && activeHistory.status === "ready" && activeHistory.model) {
+      onHistoryChange(activeHistory.model);
+    }
+  }, [sharedArchiveRevision, activeHistory, onHistoryChange]);
   const wantHistoryAll = state.route === "history" && !previewMode.preview;
   useEffect(() => {
     if (!wantHistoryAll) return;
@@ -1012,19 +1029,22 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     return () => {
       cancelled = true;
     };
-  }, [wantHistoryAll, historyRead, historyWorkspaceId]);
+  }, [wantHistoryAll, historyRead, historyWorkspaceId, sharedArchiveRevision]);
   const previewThread = findPreviewThread(previewThreadId, zh);
   /** 顶栏「归档」目标：当前选中的历史会话，或驻留 Runtime 上的会话。
       进行中的会话也可以归档：Host 会先停止再移走文件。 */
   const residentSessionId = snapshot?.sessionId;
-  const archiveTargetBase = selected
+  const standaloneDraft = !mdi && !previewMode.preview && dockSelection.draft === true && freshView > 0
+    && selectedHistoryId === null && selectedProvisionalSessionId === undefined;
+  const archiveTargetBase = standaloneDraft ? undefined : selected
     ?? state.model.history?.entries.find((entry) => entry.sessionId !== undefined && entry.sessionId === residentSessionId);
   const archiveTargetReason = archiveTargetBase === undefined
     ? t("shell.archiveUnavailable")
     : archiveTargetBase.status === "archived"
       ? t("shell.archiveAlreadyArchived")
       : undefined;
-  const archiveTarget = archiveTargetReason === undefined ? archiveTargetBase : undefined;
+  const archiveTarget = archiveTargetReason === undefined && archiveTargetBase && !isArchiving(archivingIds, archiveTargetBase)
+    ? archiveTargetBase : undefined;
   // Same owner truth the workbench composer uses (`composer/dispatch.ts`): while
   // a new conversation's `session.create` is in flight the live snapshot still
   // describes the session just left, so its title, stored drafts, and sidebar
@@ -1033,7 +1053,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     && isUnboundDraftRef(mdi.document.ref) ? mdi.document : undefined;
   const activeComposerOwner = previewMode.preview ? previewThreadId : composerOwnerSessionId({
     selectedSessionId: selectedProvisionalSessionId ?? selected?.sessionId ?? mdi?.document.ref.sessionId,
-    sessionCreating: creatingSession || localDraft !== undefined,
+    sessionCreating: creatingSession || standaloneDraft || localDraft !== undefined,
     liveSessionId: snapshot?.sessionId,
   }) ?? localDraft?.id;
   const activeDraftId = !previewMode.preview || mdi?.document.ref.draftId !== "initial" || previewThreadId === "t0" ? mdi?.document.ref.draftId : undefined;
@@ -1485,39 +1505,39 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     return next;
   };
 
-  /** 预览模式「归档」演示：本地隐藏该行；若隐藏的是当前选中会话则回到新对话。 */
-  const archivePreviewThread = (threadId: string) => {
-    setHiddenPreviewThreads((current) => {
-      const next = new Set(current);
-      next.add(threadId);
-      return next;
-    });
-    if (previewThreadId === threadId) {
-      setPreviewThreadId("t0");
-    }
-  };
+  const executeArchive = (pending: ArchivePending) => {
+    setArchivePending(null);
+    if (!archiveStore.start(pending, {
+      readyClient: fileTargets.readyClient,
+      activeWorkspaceId: state.model.workspaces?.activeWorkspaceId ?? contextWorkspaceId,
+      marks: previewMode.marks,
+    })) return;
 
-  /** 归档进行中时再次点击归档入口：给出提示而不是静默吞掉。 */
-  const notifyArchiveBusy = () => {
-    setShellNotice({ text: zh ? "正在归档中，请稍候" : "Archiving in progress, please wait", icon: "archive" });
+    const ids = new Set(archiveIds(pending));
+    if (mdi) {
+      if (pending.kind === "provisional" && pending.thread.draftId) ids.add(pending.thread.draftId);
+      mdi.store.removeSessionViews(executionTarget.id, pending.kind === "preview" ? previewProjectId : pending.workspaceId,
+        ids, t("menu.newThread"), state.route === "history" ? mdi.document.id : undefined);
+    } else if (pending.kind === "preview") {
+      if (pending.threadId === previewThreadId) setPreviewThreadId("t0");
+    } else {
+      const view = deletionView.current;
+      if (ids.has(view.historyId ?? "") || ids.has(view.sessionId ?? "")) {
+        onNewThread();
+        setSelectedProvisionalSessionId(undefined);
+        beginDockDraft(pending.workspaceId ?? null);
+      }
+    }
   };
 
   const requestArchive = (target: ArchivePending) => {
-    if (archiveBusyRef.current) {
-      notifyArchiveBusy();
-      return;
-    }
-    setArchiveError(undefined);
+    if (archiveIds(target).some(id => archiveStore.getSnapshot().archivingIds.has(id))) return;
     setSessionActionError(undefined);
     const enabled = target.kind === "preview" ? getPreviewArchiveConfirmation() : getAppSettings().confirmBeforeArchive;
-    if (shouldConfirmArchive(enabled, target.kind)) {
-      archiveSuppressionStarted.current = false;
+    if (shouldConfirmArchive(enabled, target.kind === "preview" ? "preview" : "real")) {
       setArchiveSuppressChecked(true);
       setArchivePending(target);
-    } else {
-      setArchivePending(null);
-      void executeArchive(target, false);
-    }
+    } else executeArchive(target);
   };
 
   const requestArchivePreview = (threadId: string) => {
@@ -1537,7 +1557,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     const inferredWorkspaceId = (entry.sessionKind === "chat" ? CHAT_WORKSPACE_ID : undefined) ?? workspaceId
       ?? residentForSession(residentModel, entry.sessionId)?.workspaceId
       ?? cachedWorkspaceId
-      ?? (selectedProject?.id as WorkspaceId | undefined);
+      ?? (selectedProject?.id as WorkspaceId | undefined) ?? contextWorkspaceId;
     const resident = residentForSession(residentModel, entry.sessionId);
     requestArchive({
       kind: "real",
@@ -1609,9 +1629,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   };
   useEffect(() => { if (executionTarget.syncRevision > 0) recoveryHistoryRefresh.current(); }, [scope, executionTarget.syncRevision]);
 
-  /** Mutating a session is routed through the active workspace's Runtime.
-      Switch and wait for the authoritative receipt before archive/unarchive so
-      an inactive project's command cannot land on the current worker. */
+  /** Wait for workspace.open before dispatching actions on the active Runtime. */
   const ensureWorkspaceActive = async (workspaceId?: WorkspaceId): Promise<void> => {
     if (workspaceId === undefined || workspaceId === CHAT_WORKSPACE_ID) return;
     const handle = await sessionWait(() => client.command("workspace.open", { workspaceId }));
@@ -1740,85 +1758,11 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     for (const id of sessionTitleRefreshTimers.current) window.clearTimeout(id);
   }, [scope]);
 
-  /** 真实模式「归档」：session.archive 把会话移入 OMP 冷归档（gzip）。
-      进行中的会话由 Host 先 abort / 切走 Runtime，再移文件。
-      归档的是当前选中会话时回到新对话视图。确认与免提示共用此链路。 */
-  const archiveThread = async (entry: SessionHistoryEntry, workspaceId?: WorkspaceId): Promise<void> => {
-    return await sessionWait(() => workspaceActionQueue.enqueue(async () => {
-      await withWorkspaceClient(workspaceId, async scoped => {
-        const handle = await scoped.command("session.archive", { threadId: entry.threadId });
-        await waitReceipt(scoped, handle.requestId);
-      });
-      const archivedIds = new Set<string>([entry.historyId, ...(entry.sessionId ? [entry.sessionId] : [])]);
-      evictProjectHistorySessions([entry]);
-      const currentHistory = historyModelRef.current;
-      if (currentHistory !== undefined) {
-        const nextHistory = withoutDeletedSessions(currentHistory, archivedIds);
-        if (nextHistory !== currentHistory) {
-          historyModelRef.current = nextHistory;
-          onHistoryChange(nextHistory);
-        }
-      }
-      if (entry.sessionId) {
-        setHistoryCatalog(previous => {
-          if (!previous) return previous;
-          const model = sessionHistoryEntryWithPatch(previous.model, entry.sessionId!, { status: "archived" });
-          return model === undefined || model === previous.model ? previous : { ...previous, model };
-        });
-      }
-      setArchiveRevision(revision => revision + 1);
-      if (entry.sessionId !== undefined) {
-        provisionalStore.exclude(String(entry.sessionId));
-        setProvisionalThreadsBySession((current) => {
-          const key = String(entry.sessionId);
-          if (current[key] === undefined) return current;
-          const next = { ...current };
-          delete next[key];
-          return next;
-        });
-      }
-      // Archiving releases the Runtime. Discard cached views bound to that lease, but keep drafts.
-      if (selectedHistoryId === entry.historyId) onNewThread();
-      mdi?.store.removeSessionViews(executionTarget.id, workspaceId, archivedIds, t("menu.newThread"),
-        state.route === "history" ? mdi.document.id : undefined);
-      await sessionWait(() => refreshHistoryModels(workspaceId));
-      setShellNotice({ text: zhRef.current ? `已归档「${entry.title}」，可在会话历史页查看` : `Archived "${entry.title}"; view it in History`, icon: "archive" });
-    }));
-  };
-
-  const executeArchive = async (target: ArchivePending, fromDialog: boolean): Promise<void> => {
-    if (archiveBusyRef.current) return;
-    archiveBusyRef.current = true;
-    setArchiveBusy(true);
-    setArchiveError(undefined);
-    setSessionActionError(undefined);
-    try {
-      if (target.kind === "preview") archivePreviewThread(target.threadId);
-      else await archiveThread(target.entry, target.workspaceId);
-      if (fromDialog) setArchivePending(null);
-    } catch (error) {
-      const message = hostErrorMessage(error, zhRef.current ? "归档失败" : "Failed to archive");
-      if (fromDialog) setArchiveError(message);
-      else setSessionActionError(message);
-    } finally {
-      archiveBusyRef.current = false;
-      setArchiveBusy(false);
-    }
-  };
-
-  const closeArchiveConfirm = () => {
-    if (archiveBusyRef.current) return;
-    setArchivePending(null);
-    setArchiveError(undefined);
-  };
-
+  const closeArchiveConfirm = () => setArchivePending(null);
   const confirmArchive = () => {
-    if (archivePending === null || archiveBusyRef.current) return;
-    if (archiveSuppressChecked && !archiveSuppressionStarted.current) {
-      suppressArchiveConfirmation(archivePending.kind);
-      archiveSuppressionStarted.current = true;
-    }
-    void sessionAction(() => executeArchive(archivePending, true));
+    if (!archivePending) return;
+    if (archiveSuppressChecked) suppressArchiveConfirmation(archivePending.kind === "preview" ? "preview" : "real");
+    executeArchive(archivePending);
   };
 
   /** 真实模式「取消归档」：session.unarchive 恢复到进行中列表，回执结果供批量操作汇总。 */
@@ -2692,19 +2636,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   };
 
   const requestArchiveProvisionalThread = (thread: ProvisionalProjectThread) => {
-    if (discardLocalDraft(thread)) return;
-    if (archiveBusyRef.current) {
-      notifyArchiveBusy();
-      return;
-    }
-    void sessionAction(() => (async () => {
-      const entry = await sessionWait(() => resolveProvisionalHistoryEntry(thread));
-      if (entry === undefined) {
-        setSessionActionError(zhRef.current ? "会话记录仍在写入，请稍后重试" : "Conversation history is still being written; please try again shortly");
-        return;
-      }
-      requestArchiveThread(entry, thread.workspaceId);
-    })());
+    if (!thread.submitted) return;
+    requestArchive({ kind: "provisional", thread, workspaceId: thread.workspaceId, streaming: thread.running });
   };
 
   const openForkedSession = async (destination: ForkDestination, mode: ForkOpenMode): Promise<void> => {
@@ -2964,7 +2897,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [scope, mdi?.active, window, archiveBusy, archivePending, toggleBottom, toggleSidebar, dialog, go, skillsOpen, paletteOpen, closePalette, openPalette, startNewChat]);
+  }, [scope, mdi?.active, window, archivePending, toggleBottom, toggleSidebar, dialog, go, skillsOpen, paletteOpen, closePalette, openPalette, startNewChat]);
 
   // macOS menu bar: the same actions as the shortcuts above plus a few menu-only ones.
   const runMenuCommand = useRef<(command: string) => void>(() => {});
@@ -3656,6 +3589,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     compactPending,
     onCancelCompact: cancelCompact,
     onExportThread: exportThread,
+    archivingIds,
+    archiveLeavingIds: leavingIds,
     archiveTarget,
     archiveTargetReason,
     residentSessionId,
@@ -3769,7 +3704,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     mdi.store.updateDocument(mdi.document.id, { ref, title: threadTitle, projectName: previewMode.preview ? findPreviewProject(previewProjectId, zh)?.name : selectedProject?.name });
   }, [composerDraftBook, mdi?.document.id, threadTitle, dockSelection.project, selected?.sessionId, selected?.threadId, selected?.historyId, previewProjectId, previewThreadId, previewMode.preview, previewMode.preview ? zh : false, executionTarget.id, selectedProject?.name, state.loading]);
   const canvasSessionId = selectedProvisionalSessionId ?? selected?.sessionId ?? mdi?.document.ref.sessionId;
-  const canvasThreadId = selected?.threadId ?? mdi?.document.ref.threadId ?? (mdi ? undefined : state.bootstrap?.selected?.threadId);
+  const canvasThreadId = selected?.threadId ?? mdi?.document.ref.threadId ?? (mdi || standaloneDraft ? undefined : state.bootstrap?.selected?.threadId);
   const draftPresetEditable = !previewMode.preview
     && mdi !== null
     && !creatingSession
@@ -3909,6 +3844,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   });
   const sidebarHistoryTargets = useShellProps<SidebarHistoryTargets>({
     store: historyStoreForTarget,
+    archive: archiveStoreForTarget,
     readyClient: fileTargets.readyClient,
     toggle: item => projectList.toggle(item.key),
     showMore: item => { showMoreProjectThreads(item.key); },
@@ -4078,7 +4014,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
                   ], onGroupChange: (id: string) => setHistoryGroup(id as WorkspaceId) } : {})}
                   onOpenPreviewThread={chrome.onSelectPreviewThread}
                   active={state.route === "history"}
-                  archiveRevision={archiveRevision}
+                  archiveRevision={archiveRevision + sharedArchiveRevision}
                   workspaceName={selectedProject?.name}
                   client={client}
                   onImported={() => void sessionAction(() => refreshHistoryModels())}
@@ -4234,7 +4170,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             {...(canvasThreadId === undefined ? {} : { selectedThreadId: canvasThreadId as ThreadId })}
             waitForNewSession={waitForNewSession}
             ensureNewSession={ensureNewSession}
-            draftPresetEditable={draftPresetEditable}
+            draftPresetEditable={standaloneDraft || draftPresetEditable}
             {...(draftPreset === undefined ? {} : { draftPreset })}
             onDraftPresetChange={changeDraftPreset}
             {...(draftPresetEditable && canvasSessionId !== undefined ? { retryDraftPreset } : {})}
@@ -4354,13 +4290,14 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
                 <span className="create-project-kicker">THREAD</span>
                 <h2 id="archiveThreadTitle">{t("conversation.confirmArchive")}</h2>
                 <p className="create-branch-sub">
-                  {t("conversation.confirmArchiveDesc", { name: archivePending.kind === "preview" ? archivePending.title : (archivePending.entry.title ?? t("conversation.untitledSession")) })}
+                  {t("conversation.confirmArchiveDesc", { name: archivePending.kind === "preview" ? findPreviewThread(archivePending.threadId, zh)?.thread.title ?? archivePending.title
+                    : archivePending.kind === "provisional" ? archivePending.thread.title : (archivePending.entry.title ?? t("conversation.untitledSession")) })}
                 </p>
                 {archiveConfirmIsStreaming(archivePending, snapshot) ? (
                   <p className="create-branch-sub">{t("conversation.confirmArchiveStreaming")}</p>
                 ) : null}
               </div>
-              <button type="button" className="icon-btn" aria-label={t("common.close")} disabled={archiveBusy} onClick={closeArchiveConfirm}><Icon name="x" /></button>
+              <button type="button" className="icon-btn" aria-label={t("common.close")} onClick={closeArchiveConfirm}><Icon name="x" /></button>
             </div>
             <div className="create-project-body">
               <p className="create-branch-hint">
@@ -4369,17 +4306,15 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
                   : t("conversation.archiveRealNote")}
               </p>
               <label className="archive-confirm-option">
-                <input type="checkbox" checked={archiveSuppressChecked} disabled={archiveBusy} onChange={event => setArchiveSuppressChecked(event.target.checked)} />
+                <input type="checkbox" checked={archiveSuppressChecked} onChange={event => setArchiveSuppressChecked(event.target.checked)} />
                 <span>{t("conversation.archiveSuppressFiveMinutes")}</span>
               </label>
-              {archiveError ? <div className="create-project-error" role="alert"><Icon name="alert" extra="sm" />{archiveError}</div> : null}
+
             </div>
             <div className="create-project-foot">
-              <button type="button" className="btn outline" disabled={archiveBusy} onClick={closeArchiveConfirm}>{t("common.cancel")}</button>
-              <button type="button" className="btn primary" autoFocus disabled={archiveBusy} onClick={confirmArchive}>
-                {archiveBusy
-                  ? <><span className="spinner" aria-hidden="true" />{archiveConfirmIsStreaming(archivePending, snapshot) ? t("conversation.stoppingAndArchiving") : t("history.archiveSession")}</>
-                  : t("history.archiveSession")}
+              <button type="button" className="btn outline" onClick={closeArchiveConfirm}>{t("common.cancel")}</button>
+              <button type="button" className="btn primary" autoFocus onClick={confirmArchive}>
+                {t("history.archiveSession")}
               </button>
             </div>
           </section>

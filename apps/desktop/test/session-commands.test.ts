@@ -416,8 +416,11 @@ test("session.archive keeps the grace armed when evacuation finds no resident wr
 
 test("session.archive skips the grace for a dormant Studio-origin session", async () => {
   const calls: ArchiveCall[] = [];
+  let scanned = false;
   const studioCatalog: HostSessionCatalogProvider = {
     async list() {
+      if (scanned) throw new Error("Catalog unavailable after evacuation");
+      scanned = true;
       return [{ ...(await catalog.list())[0]!, origin: "studio" }];
     },
   };

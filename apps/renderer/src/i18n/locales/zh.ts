@@ -657,6 +657,7 @@ const zhRaw = {
     "invalid": "请输入有效值。"
   },
   "common": {
+    "undo": "撤销",
     "send": "发送",
     "save": "保存",
     "cancel": "取消",
@@ -1608,6 +1609,12 @@ const zhRaw = {
     "archived": "已归档",
     "closed": "已关闭",
     "resumeSession": "恢复会话",
+    "archivedToast": "已归档「{name}」",
+    "demoArchiveToast": "演示 · 已归档「{name}」",
+    "archiveFailedToast": "归档失败，{reason}",
+    "restoreFailedToast": "取消归档失败，{reason}",
+    "archiveNeedsScopedHost": "请更新 Host 后再归档其他项目的会话。",
+    "archiveRetry": "请稍后重试。",
     "archiveSession": "归档会话",
     "unarchiveSession": "取消归档",
     "deleteSession": "删除会话",
@@ -3976,6 +3983,7 @@ const zhRaw = {
     "openDetail": "打开 {name} 详情"
   },
   "sidebar": {
+    "archiving": "正在归档",
     "waitingApproval": "待确认",
     "waitingPlan": "待审核",
     "waitingAsk": "待回答",
