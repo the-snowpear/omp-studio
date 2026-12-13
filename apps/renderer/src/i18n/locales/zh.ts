@@ -2193,6 +2193,8 @@ const zhRaw = {
       "not-authenticated": "未登录",
       "auth-expired": "登录已过期",
       "offline": "离线",
+      "unverified": "未验证",
+      "no-models": "暂无可用模型",
       "config-error": "配置错误",
       "connection-failed": "连接失败",
     },

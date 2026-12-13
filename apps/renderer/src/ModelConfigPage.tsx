@@ -13,7 +13,7 @@ import { ProviderDeprecation } from "./models/ProviderDeprecation";
 import { ImageBudgetField } from "./models/config/ImageBudgetField";
 import { ModelAvailabilityStrip } from "./models/ModelAvailabilityStrip";
 import { loadRuntimeModels } from "./models/runtimeModels";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { ClientBootstrap, AvailableModelRecord, ModelCatalogEntry, ConfigWriteResult, ModelConfigReadModel, ModelDiscoveryResult, ModelFallbackRevertPolicy, ModelProviderRecord, ModelRoleRecord, ModelRoleStorage, StudioClient } from "@omp-studio/client-contract";
@@ -177,7 +177,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const [probeResult, setProbeResult] = useState<ModelDiscoveryResult | null>(null);
   const [probing, setProbing] = useState<Set<string>>(() => new Set());
   const [catalogUpdating, setCatalogUpdating] = useState(false);
-  const [availabilityRefreshing, setAvailabilityRefreshing] = useState(false);
+  const [availabilityRefreshing, setAvailabilityRefreshing] = useOwnerState(client, false);
   const [createRoleOpen, setCreateRoleOpen] = useState(false);
   const [newRole, setNewRole] = useState({ id: "", name: "", desc: "" });
   const [fallbackDraft, setFallbackDraft] = useState<string[] | null>(null);
@@ -252,6 +252,14 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
       setLoadError(hostErrorMessage(error, "models.get failed"));
     }
   }, [client, preview, modelRead, demo, runtimeAvailable, owner]);
+
+  // A manual refresh can attach a Runtime to a draft before the receipt arrives.
+  // Re-read the now-current session, not an earlier preload or in-flight snapshot.
+  const currentRead = useRef<{ client: StudioClient; reload: () => Promise<void> } | null>(null);
+  useLayoutEffect(() => {
+    currentRead.current = { client, reload: () => { modelRead.invalidate(); return refresh(); } };
+    return () => { currentRead.current = null; };
+  }, [client, modelRead, refresh]);
 
   // Cold-start ordering: models.get can run before the selected session or
   // the Runtime snapshot exist; the Host then answers with the honest
@@ -467,7 +475,9 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     const kind = model.kind ?? (implied || undefined);
     return roles.filter((role) => role.primary === selector || modelAcceptsRole(role.id, { ...(kind ? { kind } : {}), ...(model.webSearch ? { webSearch: model.webSearch } : {}) }));
   };
-  const availCount = providers.filter((item) => item.enabled && item.status === "available").length;
+  const availability = preview ? demo!.previewModelAvailability(data?.availableModels.length ?? 0) : data?.availability;
+  const catalogComplete = availability?.status === "verified" && availability.source === "runtime" && !availability.truncated;
+  const availCount = catalogComplete ? providers.filter(item => item.enabled && item.status === "available").length : undefined;
   const roleIssues = roles.filter((role) => role.issue).length;
 
   const toast = (text: string) => {
@@ -1189,39 +1199,25 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     finally { setCatalogUpdating(false); }
   };
 
-  const refreshDiscovery = async () => {
-    if (preview) {
-      if (marks) toast(t("modelConfig.toastDemoNoRefresh"));
-      return;
-    }
-    setBusy(true);
-    try {
-      const result = await runWrite(client, "models.discovery.refresh", {});
-      toast(result.message ?? t("modelConfig.toastRescannedDiscovery"));
-      await refresh();
-    } catch (error) {
-      toast(hostErrorMessage(error, t("modelConfig.toastRefreshFailed")));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  /* Current Runtime registry first; without a Runtime only the CLI cache for later sessions moves. */
   const refreshAvailability = async () => {
     if (preview) { if (marks) toast(t("modelConfig.toastDemoNoRefresh")); return; }
     setAvailabilityRefreshing(true);
     try {
-      if (runtimeAvailable && sessionId && modelServiceAvailable(modelContext, "models.available.refresh")) {
+      let message: string;
+      if (sessionId && modelServiceAvailable(modelContext, "models.available.refresh")) {
         const handle = await client.command("models.available.refresh", { sessionId });
-        await waitReceipt(client, handle.requestId, 120_000);
-        toast(zh ? "已让当前 Runtime 重新读取授权目录" : "The current Runtime re-read its authorized models");
+        await waitReceipt(client, handle.requestId);
+        message = zhRef.current ? "已刷新当前 Runtime 的授权目录" : "Refreshed the current Runtime’s authorized models";
       } else {
+        // The Host connects the workspace Runtime first; only standalone hosts use the CLI cache.
         const result = await runWrite(client, "models.discovery.refresh", {});
-        toast(result.message ?? (runtimeAvailable ? t("modelConfig.toastRescannedDiscovery") : zh ? "已更新本地 CLI 缓存；之后的会话会读取它" : "Updated the CLI cache for later sessions"));
+        message = result.message ?? t("modelConfig.toastRescannedDiscovery");
       }
-      await refresh();
+      if (currentRead.current?.client !== client) return;
+      toast(message);
+      await currentRead.current.reload();
     } catch (error) {
-      toast(hostErrorMessage(error, t("modelConfig.toastRefreshFailed")));
+      if (currentRead.current?.client === client) toast(hostErrorMessage(error, t("modelConfig.toastRefreshFailed")));
     } finally {
       setAvailabilityRefreshing(false);
     }
@@ -2024,7 +2020,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                         <button type="button" className="btn small outline" disabled={busy || probing.has(editor.id || EDITOR_PENDING_KEY)} onClick={() => void onProbe(editor.id, editor.endpointUrl || undefined, editorTestSecret(editor), editor.discoveryType || undefined, editor.discoveryTimeoutMs)}>
                           {probing.has(editor.id || EDITOR_PENDING_KEY) ? t("modelConfig.probing") : t("modelConfig.probe")}
                         </button>
-                        <button type="button" className="btn small outline" disabled={busy} onClick={() => void refreshDiscovery()}>{t("modelConfig.rescan")}</button>
+                        <button type="button" className="btn small outline" disabled={busy || availabilityRefreshing} onClick={() => void refreshAvailability()}>{t("modelConfig.rescan")}</button>
                       </span>
                     </div>
                     {probeResult ? <DiscoveryResultBlock result={probeResult} /> : null}
@@ -2176,9 +2172,10 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
             <>
               {/* One refresh: the Runtime refresh re-reads local configuration afterwards, so a separate "reload" would only duplicate it. */}
               <ModelAvailabilityStrip
-                counts={t("modelConfig.providerCounts", { total: providers.length, available: availCount })}
-                availability={preview ? demo!.previewModelAvailability(data?.availableModels.length ?? 0) : data?.availability}
-                refreshing={availabilityRefreshing} canRefresh={preview || !!data} runtimeRefresh={preview || runtimeAvailable}
+                counts={availCount === undefined ? t("modelConfig.providersCountAria", { count: providers.length })
+                  : t("modelConfig.providerCounts", { total: providers.length, available: availCount })}
+                availability={availability}
+                refreshing={availabilityRefreshing} canRefresh={!busy && (preview || !!data)} runtimeRefresh={preview || runtimeAvailable}
                 demo={preview && marks} onRefresh={() => void refreshAvailability()}>
                 <button type="button" className="btn primary" onClick={() => { setModelEdit(null); setEditor(blankDraft()); setEditExisting(false); setPresetOpen(false); setPresetSel(null); setConfirmDelete(false); setTestResult(null); }}><Icon name="plus" extra="sm" />{t("modelConfig.addProvider")}</button>
               </ModelAvailabilityStrip>
@@ -2222,10 +2219,13 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                   else next.add(provider.id);
                   return next;
                 });
-                const st = STATUS_META[provider.status] ?? STATUS_META.available;
-                const cardCls = !provider.enabled || provider.status === "disabled" ? "is-disabled"
-                  : ["config-error", "connection-failed", "offline"].includes(provider.status) ? "is-error"
-                    : ["not-authenticated", "auth-expired"].includes(provider.status) ? "is-warn" : "";
+                // The Host also uses offline for configured providers missing from a registry snapshot.
+                const status = !provider.enabled ? "disabled"
+                  : provider.status !== "offline" || preview ? provider.status
+                  : catalogComplete ? "no-models" : "unverified";
+                const st = STATUS_META[status];
+                const cardCls = status === "disabled" ? "is-disabled"
+                  : st.chip === "red" ? "is-error" : st.chip === "amber" ? "is-warn" : "";
                 const custom = SOURCE_GROUP(provider.source) !== "native";
                 const subline = provider.endpointUrl || formatProviderStatusDetail(provider.statusDetail, t, marks, resolvedLanguage === "zh");
                 const dragging = draggingId === provider.id;
@@ -2248,7 +2248,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                         <div className="pv-name">
                           <span className="pv-name-text">{provider.name}</span>
                           {custom ? <span className="chip gray xs">{t("modelConfig.customProviderBadge")}</span> : null}
-                          {cardCls === "is-error" || cardCls === "is-warn" ? <span className={`chip ${st?.chip ?? "amber"} xs`}>{t(`modelConfig.providerStatus.${provider.status}`)}</span> : null}
+                          {status !== "available" && status !== "disabled" ? <span className={`chip ${st.chip} xs`}>{t(`modelConfig.providerStatus.${status}`)}</span> : null}
                           {(providerPurposes.get(provider.id) ?? []).filter(([purpose]) => purpose !== "chat").map(([purpose, count]) => <PurposeChip key={purpose} purpose={purpose} count={count || undefined} />)}
                           {inFlightCap ? <span className="chip gray xs" data-tip={t("modelConfig.inFlightCapTooltip", { count: inFlightCap })}>{t("modelConfig.inFlightCapBadge", { count: inFlightCap })}</span> : null}
                         </div>
@@ -2260,10 +2260,10 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                       </div>
                       {/* At rest the tail shows the model count; on hover or focus the row tools take its place. */}
                       <div className="pv-tail">
-                        <span className="pv-count"><span className={`pv-dot dot ${st?.dot || "gray"}`} />{modelCountLabel}</span>
+                        <span className="pv-count"><span className={`pv-dot dot ${st.dot || "gray"}`} />{modelCountLabel}</span>
                         <span className="pv-tools">
                           <button type="button" className={`pv-act is-action${testing.has(provider.id) ? " is-testing" : ""}`} disabled={busy || testing.has(provider.id)} data-tip={t("common.test")} aria-label={t("modelConfig.testConnection")} onClick={() => void onTest("list", provider.id)}><Icon name="pulse" /></button>
-                          <button type="button" className="pv-act is-action" disabled={busy} data-tip={t("common.refresh")} aria-label={t("modelConfig.refreshModels")} onClick={() => void refreshDiscovery()}><Icon name="refresh" /></button>
+                          <button type="button" className="pv-act is-action" disabled={busy || availabilityRefreshing} data-tip={t("common.refresh")} aria-label={t("modelConfig.refreshModels")} onClick={() => void refreshAvailability()}><Icon name="refresh" /></button>
                           <button type="button" className="pv-act is-action is-edit" data-tip={t("common.edit")} aria-label={t("modelConfig.editProvider")} onClick={() => { setModelEdit(null); setEditor(draftFromProvider(provider)); setEditExisting(true); setConfirmDelete(false); setTestResult(null); }}><Icon name="pencil" /></button>
                           <button type="button" className="pv-act is-action is-copy" data-tip={t("common.copy")} aria-label={t("modelConfig.copyProviderId")} onClick={() => { void navigator.clipboard.writeText(provider.id); toast(`${t("common.copied")} ${provider.id}`); }}><Icon name="copy" /></button>
                         </span>
@@ -2301,8 +2301,8 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                     <div className={`pv-models-shell${open ? " open" : ""}`} aria-hidden={!open}>
                       <div className="pv-models">
                         {open && (provider.models.length === 0 ? <div className="pm-empty"><Icon name="box" extra="sm" />{t("modelConfig.noModels")}</div> : <ModelRows models={provider.models}>{(model, index) => (
-                          <div className={`pm-row${model.status !== "available" ? " is-off" : ""}`} key={model.selector} style={{ "--pm-i": index } as CSSProperties}>
-                            <span className="pm-name"><span className={`dot ${model.status === "available" ? "green" : "amber"}`} />{model.name}</span>
+                          <div className={`pm-row${status !== "unverified" && model.status !== "available" ? " is-off" : ""}`} key={model.selector} style={{ "--pm-i": index } as CSSProperties}>
+                            <span className="pm-name"><span className={`dot ${status === "unverified" ? "gray" : model.status === "available" ? "green" : "amber"}`} />{model.name}</span>
                             <span className="pm-sel ellipsis">{model.selector}</span>
                             <span className="pm-meta">
                               <PurposeChip purpose={modelPurpose(model, provider.api)} />

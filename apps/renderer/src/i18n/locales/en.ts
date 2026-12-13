@@ -2193,6 +2193,8 @@ export const en: LocaleDictionary = {
       "not-authenticated": "Not signed in",
       "auth-expired": "Sign-in expired",
       "offline": "Offline",
+      "unverified": "Unverified",
+      "no-models": "No available models",
       "config-error": "Configuration error",
       "connection-failed": "Connection failed",
     },

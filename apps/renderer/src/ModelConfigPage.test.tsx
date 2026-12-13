@@ -288,6 +288,68 @@ it("shows cached providers during revalidation, then applies the new authoritati
   expect(client.query.mock.calls.filter(([name]) => name === "agents.definitions.get")).toHaveLength(2);
 });
 
+it("keeps unverified providers neutral and re-reads the attached Runtime after a draft refresh", async () => {
+  const offline = { ...gateway(), status: "offline" as const, models: [] };
+  const cold: ModelConfigReadModel = { ...readModel(), providers: [offline], availableModels: [], availability: { status: "unverified", source: "none" } };
+  const client = fakeClient(PROBE_OK, cold);
+  bindConnectionReads(client, { subscribe: () => () => {} } as unknown as StudioClient);
+  const receipt = Promise.withResolvers<void>();
+  client.command.mockImplementation(async () => {
+    await receipt.promise;
+    return { requestId: "refresh" };
+  });
+  const page = (language: "en" | "zh", connected = false) => <I18nProvider forcedLanguage={language}>
+    <ModelConfigPage client={client} workspaceId="project" sessionId={connected ? "attached" : undefined} runtimeAvailable={connected} />
+  </I18nProvider>;
+  const view = render(page("zh"));
+  expect(await screen.findByText("未验证")).toBeTruthy();
+  expect(screen.queryByText(/0 个可用|离线/)).toBeNull();
+  expect(view.container.querySelector(".pv-card.is-error")).toBeNull();
+  view.rerender(page("en"));
+  expect(screen.getByText("Unverified")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Refresh model status" })).toBeTruthy();
+  view.rerender(page("zh"));
+  fireEvent.click(screen.getByRole("button", { name: "刷新模型状态" }));
+  expect(client.command).toHaveBeenCalledWith("models.discovery.refresh", {});
+  const verified = { status: "verified", source: "runtime", sessionId: "attached" } as const;
+  const pending = Promise.withResolvers<ModelConfigReadModel>();
+  const read = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ...readModel(), availability: { ...verified, total: 1 } });
+  client.query.mockImplementation(async name => name === "models.get" ? read() : { agents: [] });
+  view.rerender(page("zh", true));
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  receipt.resolve();
+  expect(await screen.findByText(/1 个可用/)).toBeTruthy();
+  pending.resolve(cold);
+  await waitFor(() => expect(screen.queryByText("未验证")).toBeNull());
+  expect(screen.getByRole("button", { name: "刷新授权目录" })).toBeTruthy();
+});
+
+it("distinguishes verified empty results from connection failures and disabled providers", async () => {
+  const providers = (["offline", "connection-failed", "disabled"] as const).map((status, index) => ({
+    ...gateway(), id: `gateway${index}`, status, enabled: status !== "disabled", models: [],
+  }));
+  const client = fakeClient(PROBE_OK, { ...readModel(), providers, availableModels: [], availability: { status: "verified", source: "runtime", total: 0 } });
+  render(<I18nProvider forcedLanguage="en"><ModelConfigPage client={client} /></I18nProvider>);
+  expect(await screen.findByText("No available models")).toBeTruthy();
+  expect(screen.getByText("Connection failed")).toBeTruthy();
+  expect(screen.getByText(/3 providers · 0 available/)).toBeTruthy();
+  expect(screen.queryByText("Offline")).toBeNull();
+});
+
+it("refreshes a connected provider through its own session and reports a failed refresh without losing the roster", async () => {
+  const client = fakeClient(new Error("Catalog temporarily unavailable"), {
+    ...readModel(), availability: { status: "verified", source: "runtime", sessionId: "live", total: 1 },
+  });
+  const capabilities = { capabilities: [{ id: "models.available.refresh", grade: "stable" }] } as ClientBootstrap["capabilityManifest"];
+  render(<I18nProvider forcedLanguage="en"><ModelConfigPage client={client} sessionId="live" runtimeAvailable capabilities={capabilities} /></I18nProvider>);
+  await screen.findByText("Company Gateway");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh authorized models" }));
+  expect(await screen.findByText("Catalog temporarily unavailable")).toBeTruthy();
+  expect(client.command).toHaveBeenCalledWith("models.available.refresh", { sessionId: "live" });
+  expect(screen.getByText("Company Gateway")).toBeTruthy();
+  expect(screen.queryByText("Offline")).toBeNull();
+});
+
 it("uses one legacy model read for an unverified connected roster across tab changes", async () => {
   const client = fakeClient(PROBE_OK, { ...readModel(), availability: { status: "unverified", source: "none" } });
   Object.assign(client, { getState: () => ({ commands: {

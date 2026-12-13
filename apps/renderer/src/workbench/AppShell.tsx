@@ -212,8 +212,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const previewMode = usePreviewMode();
   const chatAvailable = !!mdi && executionTarget.id === null && (previewMode.preview || !!state.model.workspaces?.chatWorkspaceId);
   const pureChat = mdi?.document.ref.sessionKind === "chat" || mdi?.document.ref.workspaceId === CHAT_WORKSPACE_ID;
-  const modelClient = (executionTarget.localClient ?? client) as ClientStateSource;
-  const modelConnection = useModelConnection(modelClient);
+  const modelConnection = useModelConnection(client, executionTarget);
+  const modelClient = modelConnection.client;
   const appUpdate = useAppUpdate();
   const { profile } = useOperatorProfile();
   const previewUpdate = usePreviewUpdate();
@@ -4143,7 +4143,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           ) : pageRoute === "evaluation" ? (
             <EvaluationPage intent={evaluationIntent} onOpenModels={() => go("model-config")} onOpenDiagnostics={() => go("diagnostics")} client={client} sessionId={snapshot?.sessionId} workspaceId={hubWorkspaceId} available={hubRuntimeConnected} capabilities={capabilities} />
           ) : pageRoute === "model-config" ? (
-            <ModelConfigPage capabilities={capabilities} key={mcNonce} client={modelClient} sessionId={modelConnection.sessionId} workspaceId={modelConnection.workspaceId} runtimeAvailable={modelConnection.runtimeStatus === "connected"} />
+            <ModelConfigPage capabilities={modelClient === client ? capabilities : modelConnection.capabilities} key={mcNonce} client={modelClient} sessionId={modelConnection.sessionId} workspaceId={modelConnection.workspaceId} runtimeAvailable={modelConnection.runtimeStatus === "connected"} />
           ) : pageRoute === "statistics" ? (
             <StatisticsPage workspaceId={contextWorkspaceId} sessionId={snapshot?.sessionId} client={client}/>
           ) : pageRoute === "settings" ? (
