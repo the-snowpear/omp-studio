@@ -17,8 +17,26 @@ export function getPreviewSkillshareStatus(): SkillshareResultMap["skillshare.st
   return { registry: "https://skills.omp.sh", accountAuthenticated: true, publishAuthenticated: true, privateTokenChannel: true, actions: [] };
 }
 
+/** More registry packages so the Discover grid reads like a real storefront. */
+function moreHits(zh: boolean): SkillshareResultMap["skillshare.search"]["hits"] {
+  const day = 86400000, at = buildHit(zh).updatedAt;
+  return [
+    { package: "@omp/pr-review", version: "2.4.1", downloads: 12840, updatedAt: at - 2 * day,
+      description: zh ? "按仓库约定审查 PR：读取 diff、跑测试并给出分级意见。" : "Reviews pull requests against repo conventions: reads the diff, runs tests, grades findings." },
+    { package: "@omp/release-notes", version: "1.8.0", downloads: 6420, updatedAt: at - 5 * day,
+      description: zh ? "从提交与合并请求生成双语发布说明草稿。" : "Drafts bilingual release notes from commits and merged pull requests." },
+    { package: "@lab/flaky-hunter", version: "0.9.3", downloads: 2310, updatedAt: at - 9 * day,
+      description: zh ? "重复运行可疑测试，定位不稳定用例并附上复现步骤。" : "Re-runs suspicious tests, isolates flaky cases and attaches reproduction steps." },
+    { package: "@studio/ui-snapshot", version: "1.0.2", downloads: 980, updatedAt: at - 14 * day,
+      description: zh ? "为改动过的页面截图并与基线比对，输出差异摘要。" : "Screenshots changed pages, compares them with the baseline and summarises the diff." },
+    { package: "@legacy/lint-fixer", version: "0.4.0", downloads: 145, updatedAt: at - 120 * day, deprecated: zh ? "已由 @omp/pr-review 取代" : "Superseded by @omp/pr-review",
+      description: zh ? "旧版自动修复 lint 问题的技能。" : "Older skill that auto-fixes lint findings." },
+  ];
+}
+
 export function getPreviewSkillshareSearch(zh = isZh()): SkillshareResultMap["skillshare.search"] {
-  return { hits: [buildHit(zh)], total: 1, page: 0, perPage: 20 };
+  const hits = [buildHit(zh), ...moreHits(zh)];
+  return { hits, total: hits.length, page: 0, perPage: 20 };
 }
 
 export function getPreviewSkillsharePackage(zh = isZh()): SkillshareResultMap["skillshare.package"] {
@@ -32,7 +50,11 @@ export function getPreviewSkillsharePackage(zh = isZh()): SkillshareResultMap["s
 
 export function getPreviewSkillshareInstalled(): SkillshareResultMap["skillshare.installed"] {
   const hit = buildHit(true);
-  return { total: 1, skills: [{ package: hit.package, scope: "project", range: "^1.0.0", version: "1.1.0", stored: true }] };
+  return { total: 3, skills: [
+    { package: hit.package, scope: "project", range: "^1.0.0", version: "1.1.0", stored: true },
+    { package: "@omp/pr-review", scope: "user", range: "^2.0.0", version: "2.4.1", stored: true },
+    { package: "@omp/release-notes", scope: "project", range: "~1.8.0", version: "1.8.0", stored: false },
+  ] };
 }
 
 export function getPreviewSkillshareTokens(): SkillshareResultMap["skillshare.tokens"] {
