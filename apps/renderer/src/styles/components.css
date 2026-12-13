@@ -9,21 +9,31 @@
   gap: var(--sp-6);
   height: 28px;
   padding: 0 var(--sp-10);
-  border-radius: var(--r-6);
+  border-radius: 7px;
   font-size: var(--fs-12);
   font-weight: var(--fw-medium);
   color: var(--text-2);
   border: 1px solid transparent;
   transition: background var(--dur-fast) var(--ease),
     border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
     transform var(--dur-tactile) var(--ease-out);
   white-space: nowrap;
   user-select: none;
 }
+.btn > .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--icon);
+  transition: color var(--dur-fast) var(--ease);
+}
+.btn:hover > .icon { color: currentColor; }
+.btn.primary > .icon,
+.btn.danger.solid > .icon { color: currentColor; }
 .btn:hover { background: var(--surface-hover); color: var(--text); }
 .btn:active {
   background: var(--surface-active);
-  transform: translateY(1px);  /* Physical push feedback */
+  transform: scale(0.97);
 }
 
 .btn.primary {
@@ -33,31 +43,43 @@
 .btn.primary:hover { background: var(--accent-hover); color: var(--text-on-accent); }
 .btn.primary:active {
   background: var(--accent-hover);
-  transform: translateY(1px);
+  transform: scale(0.97);
 }
 
+/* Soft-fill secondary button (Raycast / Cursor / Arc flat surface grammar):
+   no fake 3D gradients or drop shadows; separation comes from a quiet tonal
+   fill that deepens on hover. */
 .btn.outline {
-  border-color: var(--border-strong);
+  border-color: transparent;
   color: var(--text-2);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
 }
-.btn.outline:hover { border-color: var(--text-3); color: var(--text); }
-.btn.outline:active {
-  border-color: var(--text-3);
+.btn.outline:hover {
+  border-color: transparent;
   color: var(--text);
-  transform: translateY(1px);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.btn.outline:active {
+  border-color: transparent;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+  transform: scale(0.97);
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .btn.outline { border-color: var(--border-strong); }
 }
 
 .btn.danger { color: var(--red); }
 .btn.danger:hover { background: var(--red-soft); }
 .btn.danger:active {
   background: var(--red-soft);
-  transform: translateY(1px);
+  transform: scale(0.97);
 }
 
-.btn.small { height: 24px; padding: 0 var(--sp-8); font-size: var(--fs-11); }
+.btn.small { height: 24px; padding: 0 var(--sp-8); font-size: var(--fs-11); border-radius: 6px; }
+.btn.small > .icon { width: 13px; height: 13px; }
 /* 大号按钮：Deck 审批卡等需要突出决策的场合 */
-.btn.lg { height: 32px; padding: 0 var(--sp-12); font-size: var(--fs-14); }
+.btn.lg { height: 32px; padding: 0 var(--sp-12); font-size: var(--fs-14); border-radius: 8px; }
 /* Disabled: opacity alone can still read as "just quiet text" on a tinted
    button, so pointer-events are dropped too — the control cannot be hovered
    into looking live. 0.45 sits inside the 0.38-0.5 disabled range. */
@@ -79,7 +101,7 @@
 .btn.danger.solid:active {
   background: var(--red);
   filter: brightness(0.92);
-  transform: translateY(1px);
+  transform: scale(0.97);
 }
 
 /* Icon-only button */
@@ -90,7 +112,7 @@
   width: 26px;
   height: 26px;
   border-radius: var(--r-6);
-  color: var(--text-3);
+  color: var(--icon);
   flex: none;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease),
@@ -104,14 +126,14 @@
   color: var(--text);
   transform: scale(0.92);  /* Subtle squeeze feedback */
 }
-.icon-btn.active { background: var(--accent-soft); color: var(--accent); }
+.icon-btn.active { background: var(--accent-soft); color: var(--glyph-accent); }
 .icon-btn.small { width: 22px; height: 22px; }
 /* 主入口按钮（如 Agent Hub）：比标准 26px 大一圈 */
 .icon-btn.lg { width: 32px; height: 32px; }
 /* Destructive icon button (e.g. delete on Skill cards). Same red treatment
    as .btn.danger but sized for the 22px chrome. Without this the X reads as
    a neutral close icon and the data-tip is the only warning. */
-.icon-btn.danger { color: var(--text-3); }
+.icon-btn.danger { color: var(--icon); }
 .icon-btn.danger:hover,
 .icon-btn.danger:focus-visible {
   background: var(--red-soft);
@@ -157,6 +179,7 @@
   border-radius: var(--r-full);
   font-size: var(--fs-11);
   font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   user-select: none;
 }
@@ -205,8 +228,7 @@
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .menu-item > .icon:first-child {
-  color: var(--text-2);
-  stroke-width: 1.5;
+  color: var(--icon);
   transition: color var(--dur-fast) var(--ease);
 }
 .menu-item:hover { background: var(--surface-hover); color: var(--text); }
@@ -285,6 +307,7 @@
   flex-shrink: 0;
   height: 22px;
   padding: 0 var(--sp-10);
+  border: 1px solid transparent;
   border-radius: var(--r-4);
   font-size: var(--fs-11);
   font-weight: var(--fw-medium);
@@ -292,12 +315,17 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-4);
+  transition: background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    transform var(--dur-tactile) var(--ease-out);
 }
 .seg button:hover { color: var(--text); }
+.seg button:active:not(:disabled) { transform: scale(0.97); }
 .seg button.active {
   background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--border);
+  border-color: var(--border);
 }
 .seg button:disabled,
 .seg.is-disabled button {
@@ -305,7 +333,10 @@
   opacity: 0.55;
 }
 .seg.is-disabled button:hover { color: var(--text-3); }
-:root[data-theme="dark"] .seg button.active { background: var(--surface-3); }
+:root[data-theme="dark"] .seg button.active {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
 
 .tabs {
   display: flex;
@@ -319,11 +350,15 @@
   color: var(--text-3);
   font-weight: var(--fw-medium);
   border-bottom: 2px solid transparent;
+  border-radius: var(--r-4) var(--r-4) 0 0;
   display: inline-flex;
   align-items: center;
   gap: var(--sp-6);
+  transition: color var(--dur-fast) var(--ease),
+    border-bottom-color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
 }
-.tabs button:hover { color: var(--text); }
+.tabs button:hover { color: var(--text); background: var(--surface-hover); }
 .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
 
 /* ---------- Card ---------- */
@@ -649,47 +684,48 @@
   gap: var(--sp-4);
 }
 .input, .select {
-  /* 30px was below the 4.5:1-adjacent usability floor for pointer targets and
-     forced 12px text; 32px fits the 4px rhythm and takes 13px comfortably. */
-  height: 32px;
+  height: 30px;
   padding: 0 var(--sp-10);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-6);
+  border: 1px solid var(--border);
+  border-radius: 7px;
   background: var(--surface);
-  font-size: var(--fs-14);
+  font-size: calc(13px * var(--ui-font-scale));
   width: 100%;
   transition: border-color var(--dur-fast) var(--ease),
               box-shadow var(--dur-fast) var(--ease);
+}
+.input:hover:not(:disabled):not(:focus),
+.select:hover:not(:disabled):not(:focus) {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 8%, transparent);
 }
 /* Chrome's UA placeholder is opacity 0.54 of the input color, and native
    ::placeholder is painted off the control's compositor layer. An ancestor
    page-in/out `transform` then shows that text at the wrong size for a frame
    (especially on Windows ClearType when the layer is created or dropped).
-   Lock metrics to the field, use a faint color at opacity 1, and keep the
-   control on its own layer while any ancestor carries the animation class.
-   `.page-in` stays attached after the animation; dropping the layer is what
-   snaps the glyphs. */
+   Lock metrics to the field, use a quiet ink at opacity 1, and keep the
+   control on its own layer while any ancestor carries the animation class. */
 .input::placeholder,
 .select::placeholder {
-  color: var(--text-faint);
+  color: color-mix(in srgb, var(--text-3) 56%, transparent);
   opacity: 1;
-  font-size: inherit;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-regular);
+  letter-spacing: 0.01em;
   line-height: inherit;
   font-family: inherit;
-  font-weight: inherit;
 }
 .page-in input.input, .page-out input.input,
 .page-in .select, .page-out .select {
   transform: translateZ(0);
   backface-visibility: hidden;
 }
-/* 聚焦特效 = 外发光：3px 柔光环 + 弥散光晕，边框颜色保持不变；
-   关闭全局 2px 实线 outline（即用户不想要的"紫色边线"）。 */
 .input:focus, .select:focus,
 .input:focus-visible, .select:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--accent-softer),
-              0 0 14px 1px color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .input:disabled, .select:disabled {
   background: var(--surface-2);
@@ -923,7 +959,7 @@ textarea.input { height: auto; min-height: 72px; padding: var(--sp-8) var(--sp-1
   font-size: var(--fs-12);
   text-align: center;
 }
-.empty .icon { width: 28px; height: 28px; stroke-width: 1.2; color: var(--glyph-faint); }
+.empty .icon { width: 28px; height: 28px; color: var(--glyph-faint); }
 
 /* ---------- Progress bar (context usage 等) ---------- */
 .meter {

@@ -1,3 +1,4 @@
+import { SidebarFold } from "./SidebarFold";
 import { beginPointerDrag } from "../dock/pointerDrag";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { dragConversation } from "../conversationWorkspace/drag";
@@ -679,7 +680,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
               <button type="button" className="icon-btn" data-tip={t("shell.newChatInProject")} aria-label={t("shell.newChatInProject")} onClick={() => chrome.onStartChatInProject({ id: project.id, name: project.name })}><Icon name="plus" extra="sm" /></button>
             </span>
           </div>}
-          {open ? (() => {
+          <SidebarFold open={open}>{() => {
             const limit = chrome.projectThreadLimits[project.id] ?? PROJECT_THREADS_INITIAL;
             const previewBranches = new Map(getPreviewHistory(zh).map(row => [row.threadId, row.branches]));
             const threads = project.threads.filter((thread) => !chrome.hiddenPreviewThreads.has(thread.id));
@@ -793,7 +794,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
               ) : null}
               {!rows.length ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
             </>);
-          })() : null}
+          }}</SidebarFold>
         </div>
       );
     }) : realGroups.length ? (
@@ -858,7 +859,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                   </button>
                 </span>
               </div>
-              {open && historyTargets ? <TargetProjectHistory item={item} status={status} limit={limit} targets={historyTargets} /> : null}
+              <SidebarFold open={open}>{() => historyTargets ? <TargetProjectHistory item={item} status={status} limit={limit} targets={historyTargets} /> : null}</SidebarFold>
             </div>
           );
         }
@@ -885,7 +886,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                 <button type="button" className="icon-btn" data-tip={t("shell.newChatInProject")} aria-label={t("shell.newChatInProject")} onClick={() => chrome.onStartChatInProject({ id: workspace.workspaceId, name: workspace.name })}><Icon name="plus" extra="sm" /></button>
               </span>
             </div>}
-            {open ? (() => {
+            <SidebarFold open={open}>{() => {
               const cached = chrome.projectHistories?.[workspace.workspaceId];
               const historyState = item.targetId === null || cached?.generation === (status?.generation ?? 0) ? cached : undefined;
               const page = historyState?.model?.entries ?? [];
@@ -1130,7 +1131,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
                 </div> : null}
                 {historyState !== undefined && historyState.status === "ready" && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
               </>);
-            })() : null}
+            }}</SidebarFold>
           </div>
         );
       })
@@ -1178,7 +1179,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
       </div>
       <div className="sb-actions">
         <button className="action-row new-convo-btn" aria-label={t("nav.newChat")} onClick={() => chrome.onStartNewChat()}>
-          <Icon name="plus" />
+          <Icon name="plus" variant="bold" />
           <span className="lbl">{t("nav.newChat")}</span>
         </button>
         <button className="action-row skills-btn" aria-label={t("skills.sidebarAction")} aria-expanded={chrome.skillsOpen} aria-controls="skillsDrawer" onClick={chrome.onToggleSkills}>

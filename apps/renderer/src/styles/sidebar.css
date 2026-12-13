@@ -217,7 +217,7 @@
   gap: var(--sp-6);
   flex: 1;
   min-width: 0;
-  padding: 3px var(--sp-8);
+  padding: 4px var(--sp-8);
   border-radius: var(--r-8);
   cursor: pointer;
 }
@@ -236,19 +236,25 @@
 .p-actions .icon-btn { width: 20px; height: 20px; }
 /* 本机文件夹与远端系统图标共用一个槽位，悬停或聚焦时原位切换为展开箭头。 */
 .project-head .tw {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
 }
+.project-head .tw .icon { width: 15px; height: 15px; }
 .project-head .tw .tw-chev { display: none; }
-.project-head .tw .tw-folder { display: inline-flex; color: var(--text-3); }
+.project-head .tw .tw-folder {
+  display: inline-flex;
+  color: var(--icon-folder);
+  --icon-face-fill: #8b6cff;
+  --icon-face-opacity: 0.24;
+}
+.project-head .tw .tw-chev { color: var(--icon-muted); }
 .project-head .tw .brand { width: 14px; height: 14px; color: var(--text); }
 .project-head[data-remote-tone="offline"] .tw-folder { filter: grayscale(1) contrast(0.65); }
 .project-head[data-remote-tone="offline"] .brand { color: var(--text-faint); }
-.project-head .tw .tw-chev { color: var(--glyph-faint); }
 .project-head-row:hover .tw .tw-folder,
 .project-head-row:focus-within .tw .tw-folder { display: none; }
 .project-head-row:hover .tw .tw-chev,
@@ -262,7 +268,7 @@
 }
 .project-head .p-name {
   font-weight: var(--fw-semibold);
-  font-size: var(--fs-12);
+  font-size: calc(12.5px * var(--ui-font-scale));
   text-align: left;
   min-width: 0;
   flex: 1;
@@ -807,6 +813,7 @@
   cursor: pointer;
   color: var(--text-2);
   position: relative;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .tree-row:hover { background: var(--surface-hover); color: var(--text); }
 .tree-row[aria-selected="true"] {
@@ -817,30 +824,20 @@
   outline: 1px solid color-mix(in srgb, var(--accent) 68%, transparent);
   outline-offset: -1px;
 }
-.tree-row .tw { width: 14px; height: 14px; flex: none; color: var(--text-3); display: inline-flex; }
-.tree-row .tw .icon { width: 12px; height: 12px; transform: rotate(0deg); transform-origin: center; transition: transform var(--dur-fast) var(--ease-out); }
+.tree-row .tw { width: 14px; height: 14px; flex: none; color: var(--icon-muted); display: inline-flex; transition: color var(--dur-fast) var(--ease); }
+.tree-row:hover .tw { color: var(--icon); }
+.tree-row .tw .icon { width: 12px; height: 12px; transform: rotate(0deg); transform-origin: center; transition: transform var(--dur-slow) var(--ease-nav); }
 .tree-row.open > .tw .icon { transform: rotate(90deg); }
-.tree-row .fi { color: var(--text-3); display: inline-flex; flex: none; }
-/* Folders carry the accent so the eye can find structure without reading
-   names; files stay neutral. Mirrors ver2's Explorer. */
-.tree-row[data-dir] .fi { color: var(--accent); }
-/* 文件类型色（spec §4.5）。12 条追加式规则：上面两条 .fi 默认与 [data-dir] .fi
-   一行不改 —— 目录行没有 data-ftype，accent 永远先命中。颜色落在 .fi 上，
-   .fname 保持中性（唯一例外见下方 data-secret）。
-   色与形是两个正交轴：形由 iconNameFor() 决定，色由这里的 data-ftype 派生，
-   所以 README.md 可以是「中性文档色 + 书形」而 .env 是「红 + 钥匙形」。 */
-.tree-row[data-ftype="code"] .fi { color: var(--ftype-code); }
-.tree-row[data-ftype="markup"] .fi { color: var(--ftype-markup); }
-.tree-row[data-ftype="style"] .fi { color: var(--ftype-style); }
-.tree-row[data-ftype="data"] .fi { color: var(--ftype-data); }
-.tree-row[data-ftype="doc"] .fi { color: var(--ftype-doc); }
-.tree-row[data-ftype="config"] .fi { color: var(--ftype-config); }
-.tree-row[data-ftype="script"] .fi { color: var(--ftype-script); }
-.tree-row[data-ftype="test"] .fi { color: var(--ftype-test); }
-.tree-row[data-ftype="package"] .fi { color: var(--ftype-package); }
-.tree-row[data-ftype="lock"] .fi { color: var(--ftype-lock); }
-.tree-row[data-ftype="image"] .fi { color: var(--ftype-image); }
-.tree-row[data-ftype="secret"] .fi { color: var(--ftype-secret); }
+.tree-row .fi { color: var(--icon); display: inline-flex; flex: none; }
+/* Folders carry a quiet violet-charcoal outline with a clean translucent
+   lavender face so hierarchy reads crisply with studio identity. */
+.tree-row[data-dir] .fi {
+  color: var(--icon-folder);
+  --icon-face-fill: #8b6cff;
+  --icon-face-opacity: 0.24;
+}
+.tree-row[data-noise] .fi { --icon-face-opacity: 0.14; }
+.tree-row:is([data-ftype], [data-secret]) .fi { color: var(--file-ink); }
 /* 噪音目录：只弱化容器本身，子孙照常（整棵子树灰掉会让人以为加载失败）。
    降一档灰但不降到看不见：--ftype-dim 三档 4.14 / 3.76 / 3.22，全部 >3:1；
    .fname 悬停与选中回升 --text-2 —— 弱化是降噪，不是禁用。 */
@@ -944,8 +941,69 @@
   inherits: false;
   initial-value: 0px;
 }
-.tree-children { display: none; }
-.tree-row.open + .tree-children { display: block; }
+/* 项目对话列表与 Explorer 文件夹共用同一套对称展开/收起 + 逐条差异入场动效：
+   容器用 grid-template-rows: 0fr <-> 1fr 丝滑推进/收回，子项按次序微滞后滑入，
+   收起时子项零延迟同步轻收，与容器折合保持一致节奏。 */
+.tree-children,
+.project-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--dur-slower) var(--ease-nav),
+    opacity var(--dur) var(--ease-in),
+    visibility 0s var(--ease) var(--dur-slower);
+}
+.tree-row.open + .tree-children,
+.project-body[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--dur-slower) var(--ease-nav),
+    opacity var(--dur-slow) var(--ease-out),
+    visibility 0s var(--ease);
+}
+.tree-children-inner,
+.project-body-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.tree-children-inner > *,
+.project-body-inner > * {
+  opacity: 0;
+  transform: translate(calc(var(--shift-sm) * -1), calc(var(--shift-xs) * -1));
+  transition:
+    opacity var(--dur) var(--ease-in),
+    transform var(--dur) var(--ease-in);
+}
+.tree-row.open + .tree-children > .tree-children-inner > *,
+.project-body[data-open="true"] > .project-body-inner > * {
+  opacity: 1;
+  transform: translate(0, 0);
+  transition:
+    opacity var(--dur-slower) var(--ease-nav),
+    transform var(--dur-slower) var(--ease-nav);
+}
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(2),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(2) { transition-delay: calc(var(--dur-tactile) * 0.3); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(3),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(3) { transition-delay: calc(var(--dur-tactile) * 0.6); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(4),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(4) { transition-delay: calc(var(--dur-tactile) * 0.9); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(5),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(5) { transition-delay: calc(var(--dur-tactile) * 1.2); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(6),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(6) { transition-delay: calc(var(--dur-tactile) * 1.5); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(7),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(7) { transition-delay: calc(var(--dur-tactile) * 1.8); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(8),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(8) { transition-delay: calc(var(--dur-tactile) * 2.1); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(9),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(9) { transition-delay: calc(var(--dur-tactile) * 2.4); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(n+10),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(n+10) { transition-delay: calc(var(--dur-tactile) * 2.7); }
 .tree-new-row {
   display: flex;
   align-items: center;
@@ -1285,12 +1343,12 @@
   align-items: center;
   gap: var(--sp-8);
   width: 100%;
-  height: 30px;
+  height: 32px;
   padding: 0 var(--sp-10);
   border-radius: var(--r-6);
   background: transparent;
   color: var(--text);
-  font-size: var(--fs-12);
+  font-size: calc(13px * var(--ui-font-scale));
   font-weight: var(--fw-regular);
   text-align: left;
   cursor: pointer;
@@ -1300,7 +1358,9 @@
 }
 .sb-actions .action-row:hover { background: var(--surface-hover); }
 .sb-actions .action-row .icon {
-  color: var(--text-3);
+  width: 16px;
+  height: 16px;
+  color: var(--icon);
   flex: none;
   transition: color var(--dur-fast) var(--ease);
 }
@@ -1323,22 +1383,38 @@
 }
 .sb-actions .action-row .meta .count {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 18px; padding: 0 5px;
+  min-width: 19px; height: 19px; padding: 0 5px;
   border-radius: var(--r-full);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: calc(10px * var(--text-font-scale)); font-weight: var(--fw-semibold);
+  font-size: var(--fs-11); font-weight: var(--fw-semibold);
   font-family: var(--font-mono);
 }
 .sb-actions .action-row .meta .chev {
-  color: var(--glyph-faint);
-  transition: transform var(--dur-fast) var(--ease-out);
+  color: var(--icon-muted);
+  transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease);
 }
-.sb-actions .action-row:hover .meta .chev { color: var(--text-3); }
+.sb-actions .action-row:hover .meta .chev { color: var(--icon); }
 
-/* 新建对话：第一行，主操作。加号在文字左边，右侧不显示快捷键提示。 */
-.sb-actions .new-convo-btn .icon { color: var(--accent); }
-.sb-actions .new-convo-btn:hover .icon { color: var(--accent-hover); }
+/* 新建对话：第一行，主操作。轻底微圆角容器承载加号，避免孤立高饱和细线漂浮在底色上。 */
+.sb-actions .new-convo-btn .icon {
+  width: 19px;
+  height: 19px;
+  padding: 3px;
+  margin: 0 -1px;
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-2);
+  transition: background var(--dur-fast) var(--ease),
+              box-shadow var(--dur-fast) var(--ease),
+              color var(--dur-fast) var(--ease);
+}
+.sb-actions .new-convo-btn:hover .icon {
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+}
 .sb-actions .new-convo-btn .lbl { font-weight: var(--fw-medium); }
 
 /* 技能 & 插件：第二行，toggle chip。选中态 = 行底色变 accent-soft，徽章实心。 */
@@ -1628,7 +1704,7 @@
 }
 .sk-icon .icon {
   position:relative; z-index:1;
-  width:15px; height:15px; stroke-width:1.45;
+  width:15px; height:15px;
 }
 .sk-card.is-added .sk-icon { transform:scale(1.06); }
 .sk-icon-plugin {
@@ -1663,7 +1739,7 @@
   transition: transform var(--dur-slower) var(--ease-spring), opacity var(--dur) var(--ease-out), background var(--dur) var(--ease);
 }
 .sk-card.is-added .sk-added-mark { opacity:1; transform:scale(1); }
-.sk-added-mark .icon { width:7px; height:7px; stroke-width:3.4; }
+.sk-added-mark .icon { width:7px; height:7px; }
 .sk-used-mark {
   position:absolute; z-index:2; left:-3px; bottom:-3px; display:inline-flex;
   align-items:center; justify-content:center; width:11px; height:11px; border-radius:999px;
@@ -1672,7 +1748,7 @@
   transition: transform var(--dur-slower) var(--ease-spring), opacity var(--dur) var(--ease-out), background var(--dur) var(--ease);
 }
 .sk-card.is-used .sk-used-mark { opacity:1; transform:scale(1); }
-.sk-used-mark .icon { width:7px; height:7px; stroke-width:3.4; }
+.sk-used-mark .icon { width:7px; height:7px; }
 .sk-error-mark { position:absolute; z-index:2; right:-3px; bottom:-3px; width:9px; height:9px; border-radius:999px; background:var(--red); box-shadow:0 0 0 2px var(--bg-inset); }
 
 .sk-content { flex:1; min-width:0; }

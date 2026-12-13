@@ -82,7 +82,7 @@ function TriBox({ state, label, disabled, onToggle }: { state: SelectiveCommitSe
   return <button type="button" role="checkbox" className="scm-box" aria-checked={state === "all" ? "true" : state === "partial" ? "mixed" : "false"} aria-label={label} disabled={disabled}
     onClick={event => { event.stopPropagation(); onToggle(); }}
     onKeyDown={event => { if (event.key === " " || event.key === "Enter") event.stopPropagation(); }}>
-    {state === "all" ? <Icon name="check" extra="sm" /> : state === "partial" ? <i aria-hidden="true" /> : null}
+    {state === "all" ? <Icon name="check" extra="sm" variant="bold" /> : state === "partial" ? <i aria-hidden="true" /> : null}
   </button>;
 }
 
@@ -401,7 +401,7 @@ export function SelectiveCommitPane({ client, sessionId, runtimeEpoch, available
     </div>;
   } else if (step === "done" && outcome) {
     body = <div className="scm-done">
-      <span className="scm-done-mark"><Icon name="check" /></span>
+      <span className="scm-done-mark"><Icon name="check" variant="bold" /></span>
       <b>{tr("已提交", "Committed")} <code>{short(outcome.sha)}</code></b>
       <p className="scm-done-subject">{outcome.subject}</p>
       <p className="scm-done-meta">{tr(`${outcome.paths.length} 个文件 · 父提交 ${short(outcome.parent)}`, `${outcome.paths.length} files · parent ${short(outcome.parent)}`)}</p>

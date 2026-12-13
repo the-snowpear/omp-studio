@@ -1,3 +1,4 @@
+import { SidebarFold } from "../sidebar/SidebarFold";
 import { useOpenFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { useOpenFile } from "../files/fileLinks";
 import { dragFile, explorerChip } from "../files/fileDrag";
@@ -104,9 +105,9 @@ function TreeNodes({ nodes, depth, prefix, expanded, onToggle, onFile, onAction,
                   />
                 </span>
               </div>
-              {open && node.children && <div className="tree-children" role="group">
-                <TreeNodes nodes={node.children} depth={depth + 1} prefix={path} expanded={expanded} onToggle={onToggle} onFile={onFile} onAction={onAction} onDrag={onDrag} fileMenu={fileMenu} />
-              </div>}
+              <SidebarFold open={open} tree>
+                {() => node.children ? <TreeNodes nodes={node.children} depth={depth + 1} prefix={path} expanded={expanded} onToggle={onToggle} onFile={onFile} onAction={onAction} onDrag={onDrag} fileMenu={fileMenu} /> : null}
+              </SidebarFold>
             </div>
           );
         }

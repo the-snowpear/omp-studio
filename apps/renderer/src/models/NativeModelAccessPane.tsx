@@ -281,7 +281,7 @@ function AntigravityReadiness({ context, visible, zh }: { context: ModelServiceC
     </div>
     {!supported ? <p className="small muted">{tr("当前 Runtime 不提供 Antigravity 就绪检查。", "This Runtime does not report Antigravity readiness.")}</p> : <ol className="antigravity-steps">
       {steps.map(step => <li key={step.label} className={step.ok === undefined ? "is-unknown" : step.ok ? "is-ok" : "is-missing"}>
-        <span className="antigravity-step-mark">{step.ok ? <Icon name="check" extra="sm" /> : step.ok === false ? <Icon name="x" extra="sm" /> : null}</span>
+        <span className="antigravity-step-mark">{step.ok ? <Icon name="check" extra="sm" variant="bold" /> : step.ok === false ? <Icon name="x" extra="sm" variant="bold" /> : null}</span>
         <span><span>{step.label}</span>{step.detail ? <small>{step.detail}</small> : null}</span>
       </li>)}
     </ol>}

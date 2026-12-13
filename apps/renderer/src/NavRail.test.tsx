@@ -115,16 +115,30 @@ describe("AppNavRail", () => {
   it("gives the workbench its own icon instead of the sidebar-region glyph", () => {
     /* `layout` is the titlebar's "toggle the left region" mark; a destination
        reusing it would read as the same command twice in one window. The
-       workbench glyph keeps the outer frame but adds a second divider. */
+       workbench glyph keeps the outer frame but adds a second divider, and
+       switches to its duotone variant when active. */
     const svgInner = (html: string) => {
       const host = document.createElement("div");
       host.innerHTML = html;
       return host.querySelector("svg")?.innerHTML ?? "";
     };
-    const { nav } = renderRail();
-    const glyph = within(nav).getByRole("button", { name: "Chat" }).querySelector("svg")?.innerHTML ?? "";
-    expect(glyph).toBe(svgInner(iconSvg("workbench")));
-    expect(glyph).not.toBe(svgInner(iconSvg("layout")));
+    const { nav } = renderRail({ activeRoute: "home" });
+    const inactiveWorkbench = within(nav).getByRole("button", { name: "Chat" }).querySelector("svg")?.innerHTML ?? "";
+    expect(inactiveWorkbench).toBe(svgInner(iconSvg("workbench", undefined, "regular")));
+    expect(inactiveWorkbench).not.toBe(svgInner(iconSvg("layout")));
+    expect(within(nav).getByRole("button", { name: "Home" }).querySelector("svg")?.innerHTML ?? "").toBe(
+      svgInner(iconSvg("home", undefined, "duotone")),
+    );
+    expect(within(nav).getByRole("button", { name: "History" }).querySelector("svg")?.innerHTML ?? "").toBe(
+      svgInner(iconSvg("history", undefined, "regular")),
+    );
+
+    cleanup();
+    const activeView = renderRail({ activeRoute: "workbench" });
+    const activeWorkbench = within(activeView.nav).getByRole("button", { name: "Chat" }).querySelector("svg")?.innerHTML ?? "";
+    expect(activeWorkbench).toBe(svgInner(iconSvg("workbench", undefined, "duotone")));
+    expect(activeWorkbench).not.toBe(svgInner(iconSvg("workbench", undefined, "regular")));
+    expect(activeWorkbench).not.toBe(svgInner(iconSvg("layout")));
   });
 
   it("navigates when a destination is clicked", () => {
