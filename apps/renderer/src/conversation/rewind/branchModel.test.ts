@@ -23,6 +23,7 @@ describe("branch map model", () => {
     expect(granularitiesFor(tool, true)).not.toContain("turn");
     const thought = graph.nodes.find(node => node.kind === "thinking")!;
     expect(rewindTarget(thought, "thinking")).toEqual({ targetId: thought.messageId, granularity: "thinking", blockIndex: 0 });
-    expect(granularitiesFor(graph.nodes.find(node => node.id === "u3")!, true)).toEqual(["message"]);
+    expect(granularitiesFor(graph.nodes.find(node => node.id === "a4")!, true)).toEqual(["message"]);
+    expect(granularitiesFor(graph.nodes.find(node => node.id === "u3")!, true)).toEqual([]);
   });
 });

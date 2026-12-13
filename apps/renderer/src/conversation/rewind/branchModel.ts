@@ -42,6 +42,7 @@ export type Granularity = NonNullable<SessionRewindTargetOptions["granularity"]>
 
 /** The finest rewind point a node allows; the Runtime decides the rest. */
 export function granularitiesFor(node: SessionBranchGraphNode, fine: boolean): Granularity[] {
+  if (node.ownerSessionId) return [];
   const turn = node.kind === "user" && node.onActivePath;
   if (!fine) return turn ? ["turn"] : [];
   if (turn) return ["turn", "message"];

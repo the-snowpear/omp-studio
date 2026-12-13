@@ -3,6 +3,8 @@ export interface SessionBranchGraphNode {
   readonly parentId: string | null;
   readonly kind: "user" | "assistant" | "thinking" | "assistantText" | "toolCall" | "ask" | "compaction";
   readonly messageId: string;
+  /** Present only for messages outside the current session. Open their owner before rewinding. */
+  readonly ownerSessionId?: string;
   readonly blockIndex?: number;
   readonly toolCallId?: string;
   readonly toolName?: string;

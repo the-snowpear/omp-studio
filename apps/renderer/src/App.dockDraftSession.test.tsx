@@ -95,13 +95,15 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
   const snapshot = (sessionId = entries[0]!.sessionId) => ({ ...base.snapshot!, sessionId,
     sessionTitle: entries.find(entry => entry.sessionId === sessionId)?.title ?? "Lifecycle conversation", isStreaming: false, isCompacting: false, pendingMessages: 0 });
   const residents = { generatedAt: "2026-12-01T00:00:00.000Z", residents: [] };
+  const contexts = new Map<ClientContextScope, Set<(event: ClientEvent) => void>>();
   function transport(scope?: ClientContextScope): ClientTransport {
     const listeners = new Set<(event: ClientEvent) => void>();
+    if (scope) contexts.set(scope, listeners);
     return {
       openContext: async next => transport(next),
       bootstrap: async () => ({ ...coldBootstrap, capabilityManifest: manifest, cursor: String(cursor) as never,
         ...(!scope || scope.sessionId ? { snapshot: snapshot(scope?.sessionId) } : {}),
-        selected: { workspaceId, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}) }, residents }),
+        selected: { workspaceId: scope?.workspaceId ?? workspaceId, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}) }, residents }),
       query: async request => {
         const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
         if (request.queryName === "capabilities.get") response.result = manifest;
@@ -136,12 +138,20 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
         return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
       },
       subscribe: (_scope, listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-      close: async () => { listeners.clear(); },
+      close: async () => { listeners.clear(); if (scope) contexts.delete(scope); },
     };
   }
   const client = new StudioClientImpl(transport());
   clients.push(client);
-  return { client, workspaceId, entries, commands };
+  const move = (sessionId: SessionId, destination: WorkspaceId) => {
+    const event: ClientEvent = {
+      kind: "residents.changed", authorityEpoch: base.authority.authorityEpoch, cursor: String(++cursor) as ClientEvent["cursor"],
+      stateVersion: base.snapshot!.stateVersion, occurredAt: residents.generatedAt,
+      residents: { ...residents, residents: [{ sessionId, workspaceId: destination, phase: "idle", pendingMessages: 0, lastActivityAt: residents.generatedAt }] },
+    };
+    for (const listeners of contexts.values()) for (const listener of listeners) listener(event);
+  };
+  return { client, workspaceId, entries, commands, contexts, move };
 }
 async function openHistoryPage(archived = false) {
   fireEvent.click(document.querySelector<HTMLButtonElement>('.app-rail-btn[data-route="history"]')!);
@@ -660,6 +670,27 @@ describe("Composer draft persistence through desktop restart", () => {
     } finally {
       await act(async () => pending.resolve([draft, session]));
     }
+  });
+
+  it("reopens a moved live conversation in its new project and keeps its unsent draft", async () => {
+    setupDomEnv();
+    const h = lifecycleHost();
+    const row = h.entries[0]!;
+    const destination = "moved-project" as WorkspaceId;
+    const windows = new ConversationWorkspaceStore(localStorage, false, true);
+    windows.open({ targetId: null, workspaceId: h.workspaceId, sessionId: row.sessionId, threadId: row.threadId, historyId: row.historyId }, "current", undefined, row.title);
+    windows.flush();
+    const editor = await mountDraft(h);
+    typeDraft(editor, "Keep this draft");
+    const book = sessionComposerDraftBook(null, false);
+    await waitFor(() => expect(book.getRecord(row.sessionId)?.workspaceId).toBe(h.workspaceId));
+    act(() => h.move(row.sessionId, destination));
+    await waitFor(() => expect([...h.contexts.keys()]).toContainEqual({ workspaceId: destination, sessionId: row.sessionId }));
+    await waitFor(() => expect(activeEditor()?.textContent).toBe("Keep this draft"));
+    expect(book.getRecord(row.sessionId)?.workspaceId).toBe(destination);
+    act(() => window.dispatchEvent(new Event("pagehide")));
+    const saved = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY)!);
+    expect(saved.documents.find((doc: { ref: ClientContextScope }) => doc.ref.sessionId === row.sessionId)?.ref.workspaceId).toBe(destination);
   });
 
   it("keeps an unconfirmed send and the next draft across reopening the conversation", async () => {

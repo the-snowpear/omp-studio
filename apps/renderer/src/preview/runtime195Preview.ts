@@ -173,7 +173,7 @@ export function previewBranchGraph(now: number, zh: boolean): SessionBranchGraph
   });
   const nodes = [
     n("u1", null, "user", zh ? "你" : "You", zh ? "把 chat 模式的输入框改成行首也能用斜杠命令" : "Let slash commands work at the start of any composer line", 46, 0, true),
-    n("a1", "u1", "assistantText", "Claude", zh ? "我先读 ChipComposer 和 editorDom，确认光标所在行的取法。" : "I'll read ChipComposer and editorDom first to see how the caret line is found.", 45, 0, true, { branchCount: 2 }),
+    n("a1", "u1", "assistantText", "Claude", zh ? "我先读 ChipComposer 和 editorDom，确认光标所在行的取法。" : "I'll read ChipComposer and editorDom first to see how the caret line is found.", 45, 0, true, { branchCount: 2, forkedSessionIds: ["sess_fork_first_line"] }),
     n("thought", "a1", "thinking", zh ? "思考" : "Thinking", zh ? "先确认草稿是否包含图片。" : "Check whether the draft includes images.", 45, 0, true, { blockIndex: 0 }),
     n("t1", "thought", "toolCall", "read", "src/composer/ChipComposer.tsx", 44, 0, true, { toolCallId: "call_read_1", toolName: "read", blockIndex: 1 }),
     n("t2", "t1", "toolCall", "edit", "src/composer/editorDom.ts", 41, 0, true, { toolCallId: "call_edit_2", toolName: "edit", blockIndex: 2, branchCount: 2 }),
@@ -181,8 +181,8 @@ export function previewBranchGraph(now: number, zh: boolean): SessionBranchGraph
     n("q1", "a2", "ask", "ask", zh ? "常用命令要排在最前面吗？" : "Should recent commands come first?", 37, 0, true, { hasAskForm: true }),
     n("u2", "q1", "user", zh ? "你" : "You", zh ? "要，按 7 天半衰期排序" : "Yes, rank them with a 7-day half-life", 35, 0, true),
     n("k1", "u2", "compaction", zh ? "压缩" : "Compaction", zh ? "上下文已压缩：保留 12 条，摘要 2.1k tokens" : "Context compacted: kept 12 entries, summary 2.1k tokens", 30, 0, true),
-    n("u3", "a1", "user", zh ? "你" : "You", zh ? "换个思路：只在第一行支持" : "Different idea: only support the first line", 43, 1, false, { forkedSessionIds: ["sess_fork_first_line"] }),
-    n("a3", "u3", "assistantText", "Claude", zh ? "那样改动最小，但多行草稿里写的命令不会被识别。" : "That's the smallest change, but commands typed in multi-line drafts won't be recognized.", 42, 1, false),
+    n("u3", "a1", "user", zh ? "你" : "You", zh ? "换个思路：只在第一行支持" : "Different idea: only support the first line", 43, 1, false, { ownerSessionId: "sess_fork_first_line" }),
+    n("a3", "u3", "assistantText", "Claude", zh ? "那样改动最小，但多行草稿里写的命令不会被识别。" : "That's the smallest change, but commands typed in multi-line drafts won't be recognized.", 42, 1, false, { ownerSessionId: "sess_fork_first_line" }),
     n("t3", "t2", "toolCall", "bash", "npx vitest run src/composer", 40, 2, false, { toolCallId: "call_bash_3", toolName: "bash", blockIndex: 3 }),
     n("a4", "t3", "assistantText", "Claude", zh ? "测试有 2 处失败，先回到修改前。" : "Two tests failed; going back to before the edit.", 39, 2, false),
   ];

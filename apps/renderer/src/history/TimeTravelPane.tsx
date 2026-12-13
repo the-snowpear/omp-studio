@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   SessionHistoryEntry,
+  SessionId,
   StudioClient,
   TimeTravelPoint,
   TimeTravelRestorePreview,
@@ -17,6 +18,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { timeTravelPreview } from "../preview/timeTravelPreview";
 
 type RestoreKind = "code" | "conversation" | "both";
+export type WithTimeTravelClient = <T>(sessionId: SessionId, run: (client: StudioClient) => Promise<T>) => Promise<T>;
 type PendingRestore = {
   mode: RestoreKind;
   leafId: string | null;
@@ -26,16 +28,24 @@ type PendingRestore = {
 
 export function TimeTravelPane({
   client,
+  withClient,
   entry,
   onOpen,
 }: {
   client?: StudioClient | undefined;
+  withClient?: WithTimeTravelClient | undefined;
   entry?: SessionHistoryEntry | undefined;
   onOpen: () => void;
 }) {
   const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { preview, marks } = usePreviewMode();
+  // Time Travel resolves the repository from the Host context, not from the session ID.
+  const sessionId = entry?.sessionId;
+  const run = useMemo<WithTimeTravelClient | undefined>(
+    () => withClient ?? (client && ((_id, work) => work(client))),
+    [client, withClient],
+  );
   const target = useExecutionTarget();
   const syncState = target.inventory.statuses.find(
     (status) => status.id === target.id,
@@ -59,15 +69,14 @@ export function TimeTravelPane({
       setTimeline(timeTravelPreview.timeline);
       return;
     }
-    if (!client || !entry?.sessionId) return;
+    if (!run || !sessionId) return;
     let live = true;
     setTimeline(undefined);
     setError(undefined);
-    void client
-      .query("timeTravel.timeline.read", {
-        sessionId: entry.sessionId,
-        ...(branch ? { branchLeafId: branch } : {}),
-      })
+    void run(sessionId, scoped => scoped.query("timeTravel.timeline.read", {
+      sessionId,
+      ...(branch ? { branchLeafId: branch } : {}),
+    }))
       .then(
         (value) => {
           if (live) setTimeline(value);
@@ -85,7 +94,7 @@ export function TimeTravelPane({
     return () => {
       live = false;
     };
-  }, [client, entry?.sessionId, branch, revision, zh, syncState, preview]);
+  }, [run, sessionId, branch, revision, zh, syncState, preview]);
 
   const rows = useMemo(() => {
     const events = (timeline?.events ?? []).map((event) => ({
@@ -106,7 +115,7 @@ export function TimeTravelPane({
     leafId: string | null,
     point?: TimeTravelPoint,
   ) => {
-    if ((!client && !preview) || !entry?.sessionId || busy) return;
+    if ((!run && !preview) || !sessionId || busy) return;
     setError(undefined);
     if (mode === "conversation") {
       setPending({ mode, leafId });
@@ -117,10 +126,10 @@ export function TimeTravelPane({
     try {
       const changes = preview
         ? timeTravelPreview.restorePreview(point.id)
-        : await client!.query("timeTravel.restore.preview", {
-            sessionId: entry.sessionId,
+        : await run!(sessionId, scoped => scoped.query("timeTravel.restore.preview", {
+            sessionId,
             snapshotId: point.id,
-          });
+          }));
       if (mounted.current)
         setPending({ mode, leafId, point, preview: changes });
     } catch (cause) {
@@ -149,24 +158,20 @@ export function TimeTravelPane({
       setPending(undefined);
       return;
     }
-    if (!client || !entry?.sessionId || !pending || busy) return;
+    if (!run || !sessionId || !pending || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      const handle = await client.command("timeTravel.restore", {
-        sessionId: entry.sessionId,
-        leafId: pending.leafId,
-        mode: pending.mode,
-        ...(pending.point ? { snapshotId: pending.point.id } : {}),
-        ...(pending.preview
-          ? { expectedRevision: pending.preview.revision }
-          : {}),
+      const result = await run(sessionId, async scoped => {
+        const handle = await scoped.command("timeTravel.restore", {
+          sessionId,
+          leafId: pending.leafId,
+          mode: pending.mode,
+          ...(pending.point ? { snapshotId: pending.point.id } : {}),
+          ...(pending.preview ? { expectedRevision: pending.preview.revision } : {}),
+        });
+        return waitReceipt<TimeTravelRestoreResult>(scoped, handle.requestId, null);
       });
-      const result = await waitReceipt<TimeTravelRestoreResult>(
-        client,
-        handle.requestId,
-        null,
-      );
       if (!mounted.current) return;
       setPending(undefined);
       setRevision((value) => value + 1);
@@ -181,7 +186,7 @@ export function TimeTravelPane({
       } else if (result.conversationRestored) {
         window.dispatchEvent(
           new CustomEvent("omp-time-travel-restored", {
-            detail: { sessionId: entry.sessionId },
+            detail: { sessionId },
           }),
         );
         onOpen();
@@ -194,14 +199,15 @@ export function TimeTravelPane({
     }
   };
   const older = async () => {
-    if (!client || !entry?.sessionId || !timeline?.olderCursor || busy) return;
+    const cursor = timeline?.olderCursor;
+    if (!run || !sessionId || !timeline || !cursor || busy) return;
     setBusy(true);
     try {
-      const page = await client.query("timeTravel.timeline.read", {
-        sessionId: entry.sessionId,
+      const page = await run(sessionId, scoped => scoped.query("timeTravel.timeline.read", {
+        sessionId,
         ...(branch ? { branchLeafId: branch } : {}),
-        cursor: timeline.olderCursor,
-      });
+        cursor,
+      }));
       if (mounted.current)
         setTimeline({ ...page, events: [...page.events, ...timeline.events] });
     } catch (cause) {
@@ -252,7 +258,7 @@ export function TimeTravelPane({
           type="button"
           className="icon-btn small"
           aria-label={zh ? "刷新时间线" : "Refresh timeline"}
-          disabled={busy || !entry?.sessionId}
+          disabled={busy || !sessionId}
           onClick={() => setRevision((value) => value + 1)}
         >
           <Icon name="refresh" extra="sm" />
@@ -271,13 +277,13 @@ export function TimeTravelPane({
           {error}
         </p>
       ) : null}
-      {!entry?.sessionId ? (
+      {!sessionId ? (
         <div className="tt-state">
           {zh
             ? "选择左侧会话的时间线按钮开始查看。"
             : "Choose a session's timeline button to get started."}
         </div>
-      ) : !client && !preview ? (
+      ) : !run && !preview ? (
         <div className="tt-state">
           {zh
             ? "连接执行环境后即可查看。"

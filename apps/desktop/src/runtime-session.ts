@@ -231,6 +231,7 @@ export function createDesktopRuntimeSessionPort(
   let sessionSink: ((session: DesktopRuntimeSession | undefined) => void) | undefined;
   const residentSinks = new Set<(change: DesktopResidentsChange) => void>();
   const forgeChanges = new IsolatedForwarder<WorkspaceId>();
+  const sessionMoves = new IsolatedForwarder<{ session: DesktopRuntimeSession; workspace: ResidentRuntime["workspace"] }>();
   /**
    * Several owners follow the active project (the composition's facade context
    * and the Main-process workspace cwd used by chrome), so this is a set
@@ -905,6 +906,7 @@ export function createDesktopRuntimeSessionPort(
   return {
     supportsConcurrentSessions: true,
     attachForgeSink: listener => forgeChanges.subscribe(listener),
+    attachSessionMoveSink: listener => sessionMoves.subscribe(listener),
     withWorkspaceMove(paths, operation) {
       return runExclusive(async () => {
         const writers = [...residents.values()].filter(resident =>
@@ -946,9 +948,10 @@ export function createDesktopRuntimeSessionPort(
         const resident = [...residents.values()].find(row => row.session === session && !row.stopping);
         if (!resident) throw new Error(desktopText("会话 Worker 已不再常驻", "The session Worker is no longer resident"));
         await rebindResidentIdentity(resident);
-        if (movedTo) {
+        if (movedTo && (movedTo.workspaceId !== resident.workspace.workspaceId || movedTo.cwd !== resident.workspace.cwd)) {
           resident.workspace = movedTo;
           if (activeSessionId === resident.sessionId) adoptWorkspace(movedTo);
+          sessionMoves.publish({ session, workspace: movedTo });
           emitResidents();
         }
       });

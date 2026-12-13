@@ -895,6 +895,21 @@ test("conversation recovery restarts the requested resident and reports workspac
       }
       const repaired = await composition.transport.openContext!({ workspaceId: workspaceA.workspaceId as WorkspaceId, sessionId: "context-1" as SessionId });
       assert.equal((await repaired.bootstrap()).runtime.status, "connected");
+      const mirror = await composition.transport.openContext!({ workspaceId: workspaceB.workspaceId as WorkspaceId, sessionId: "background" as SessionId });
+      const moving = pool.sessionFor!("background", workspaceB.workspaceId)!;
+      await pool.synchronizeSessionIdentity!(moving, workspaceA);
+      for (const bound of [view, mirror]) {
+        const afterMove = await bound.bootstrap();
+        assert.equal(afterMove.selected.workspaceId, workspaceA.workspaceId);
+        assert.equal(afterMove.snapshot?.sessionId, "background");
+      }
+      assert.equal((await command(view, "reuse-moved", false)).status, "completed");
+      assert.equal(pool.sessionFor!("background", workspaceA.workspaceId), moving);
+      assert.equal((await command(mirror, "restart-moved")).status, "completed");
+      assert.equal((await view.bootstrap()).snapshot?.sessionId, "background");
+      assert.equal((await repaired.bootstrap()).snapshot?.sessionId, "context-1");
+      assert.equal((await wrong.bootstrap()).selected.workspaceId, workspaceB.workspaceId);
+      await mirror.close();
       await repaired.close(); await wrong.close(); await view.close();
     } finally { await composition.shutdown(); }
   }));

@@ -513,6 +513,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const [archiveRevision, setArchiveRevision] = useOwnerState(scope, 0);
   const [historyGroup, setHistoryGroup] = useOwnerState<WorkspaceId | undefined>(scope);
   const contextWorkspaceId = (mdi?.document.ref.workspaceId as WorkspaceId | undefined) ?? state.model.workspaces?.activeWorkspaceId ?? state.bootstrap?.selected.workspaceId;
+  const contextWorkspaceRef = useOwnerRef(scope, contextWorkspaceId);
+  contextWorkspaceRef.current = contextWorkspaceId;
   const historyWorkspaceId = historyGroup ?? contextWorkspaceId;
   const historyWorkspaceRef = useOwnerRef(scope, historyWorkspaceId);
   historyWorkspaceRef.current = historyWorkspaceId;
@@ -1474,8 +1476,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       // Keep the legacy global model useful to Home/History consumers, but
       // only mirror the currently active workspace; other cache keys stay
       // independent and are rendered directly from projectHistories.
-      const active = state.model.workspaces?.workspaces.find((workspace) => workspace.active);
-      if (refreshed !== undefined && active?.workspaceId === projectId) onHistoryChange(refreshed);
+      if (refreshed !== undefined && contextWorkspaceRef.current === projectId) onHistoryChange(refreshed);
     }));
   };
 
@@ -1559,28 +1560,28 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       } catch {
         return undefined;
       }
-      const active = state.model.workspaces?.workspaces.find((workspace) => workspace.active);
-      if (refreshed !== undefined && active?.workspaceId === workspaceId) onHistoryChange(refreshed);
+      if (refreshed !== undefined && contextWorkspaceRef.current === workspaceId) onHistoryChange(refreshed);
       return refreshed;
     }
+    // Home and Ctrl+K follow the document, even while History browses another project.
     const loaded = state.model.history?.entries.length ?? 20;
-    const workspaceAtRead = historyWorkspaceRef.current;
-    const scope = workspaceAtRead === undefined ? {} : { workspaceId: workspaceAtRead };
+    const context = contextWorkspaceRef.current;
+    const group = historyWorkspaceRef.current;
     invalidateProjectHistoryReads(client);
     try {
       const [active, all] = await sessionWait(() => Promise.all([
-        client.query("history.list", { ...scope, limit: Math.min(Math.max(loaded, 20), PROJECT_THREADS_QUERY_MAX), status: "active" }),
-        client.query("history.list", { ...scope, limit: PROJECT_THREADS_QUERY_MAX }),
+        client.query("history.list", { ...(context === undefined ? {} : { workspaceId: context }), limit: Math.min(Math.max(loaded, 20), PROJECT_THREADS_QUERY_MAX), status: "active" }),
+        client.query("history.list", { ...(group === undefined ? {} : { workspaceId: group }), limit: PROJECT_THREADS_QUERY_MAX }),
       ]));
-      if (historyWorkspaceRef.current !== workspaceAtRead) return undefined;
+      if (historyWorkspaceRef.current === group) setHistoryCatalog({ workspaceId: group, model: all });
+      if (contextWorkspaceRef.current !== context) return undefined;
       onHistoryChange(active);
-      setHistoryCatalog({ workspaceId: workspaceAtRead, model: all });
       return active;
     } catch {
       // 刷新失败保留现有条目；下次进入历史页会重查。
       return undefined;
     }
-  }, [client, onHistoryChange, setHistoryCatalog, refreshProjectHistory, state.model.history?.entries.length, state.model.workspaces]);
+  }, [client, onHistoryChange, setHistoryCatalog, refreshProjectHistory, state.model.history?.entries.length, contextWorkspaceRef, historyWorkspaceRef, sessionWait]);
 
   /** Semantic title updates are authoritative; refresh the owning project and
    * reconcile the legacy global/history-page models in the same turn. */
@@ -1626,6 +1627,23 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     ? JSON.stringify([snapshot.sessionId, snapshot.sessionTitle, snapshot.sessionTitleSource])
     : undefined;
   const currentResidentWorkspaceId = residentForSession(residentModel, snapshot?.sessionId)?.workspaceId;
+  useLayoutEffect(() => {
+    // A move keeps the session ID. Only follow the live Worker owned by this
+    // document, never a same-ID resident seen from a cold history view.
+    const destination = currentResidentWorkspaceId;
+    if (!mdi || previewMode.preview || !destination || !snapshot?.sessionId || creatingSession) return;
+    const document = mdi.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
+    if (!document || document.ref.sessionId !== snapshot.sessionId || document.ref.targetId !== executionTarget.id) return;
+    const source = document.ref.workspaceId;
+    if (!source || source === destination) return;
+    composerDraftBook.attachWorkspace(snapshot.sessionId, destination);
+    void refreshProjectHistory(source as WorkspaceId);
+    void refreshProjectHistory(destination);
+    mdi.store.updateDocument(document.id, {
+      ref: { ...document.ref, workspaceId: destination, agentWorkspaceId: destination },
+      projectName: undefined,
+    });
+  }, [mdi?.store, mdi?.document.id, mdi?.document.ref, previewMode.preview, currentResidentWorkspaceId, snapshot?.sessionId, creatingSession, executionTarget.id, composerDraftBook, refreshProjectHistory]);
   const currentActiveWorkspaceId = state.model.workspaces?.workspaces.find((workspace) => workspace.active)?.workspaceId;
   const currentSessionWorkspaceId = workspaceForSession({
     ...(snapshot?.sessionId === undefined ? {} : { sessionId: snapshot.sessionId }),
@@ -1829,12 +1847,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     unarchiveBusyThreadIdsRef.current = busy;
     return await sessionWait(() => workspaceActionQueue.enqueue(async () => {
       try {
-        const cachedWorkspaceId = Object.entries(projectHistoryCache).find(([, value]) =>
-          value.model?.entries.some((candidate) => candidate.historyId === entry.historyId),
-        )?.[0] as WorkspaceId | undefined;
-        const targetWorkspaceId = (entry.sessionKind === "chat" ? CHAT_WORKSPACE_ID : undefined) ?? cachedWorkspaceId
-          ?? residentForSession(residentModel, entry.sessionId)?.workspaceId
-          ?? historyWorkspaceRef.current;
+        const targetWorkspaceId = entry.sessionKind === "chat" ? CHAT_WORKSPACE_ID : historyWorkspaceId;
         await withWorkspaceClient(targetWorkspaceId, async scoped => {
           const handle = await scoped.command("session.unarchive", { threadId: entry.threadId });
           await waitReceipt(scoped, handle.requestId);
@@ -1865,18 +1878,23 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       || (sessionId === snapshot?.sessionId && (snapshot.isStreaming || snapshot.isCompacting || snapshot.pendingInteraction !== undefined));
   };
 
-  const withWorkspaceClient = async <T,>(workspaceId: WorkspaceId | undefined, run: (scoped: StudioClient) => Promise<T>): Promise<T> => {
-    if (workspaceId === undefined || workspaceId === contextWorkspaceId) return run(client);
+  const withWorkspaceClient = useCallback(async <T,>(
+    workspaceId: WorkspaceId | undefined, run: (scoped: StudioClient) => Promise<T>, sessionId?: SessionId,
+  ): Promise<T> => {
+    if (workspaceId === undefined || (workspaceId === contextWorkspaceId && (!sessionId || sessionId === snapshot?.sessionId))) return run(client);
     const target = await sessionWait(() => fileTargets.readyClient(executionTarget.id));
-    if (!target.openContext || target.supportsContexts === false) throw new Error(t("history.deleteNeedsScopedHost"));
+    if (!target.openContext || target.supportsContexts === false) throw new Error(t("history.actionNeedsScopedHost"));
     // The opened context must enter finally even if the owner left while opening.
-    const scoped = await target.openContext({ workspaceId });
+    const scoped = await target.openContext({ workspaceId, ...(sessionId ? { sessionId } : {}) });
     try {
       return await sessionWait(() => run(scoped));
     } finally {
       await scoped.close().catch(() => {});
     }
-  };
+  }, [client, contextWorkspaceId, snapshot?.sessionId, executionTarget.id, fileTargets, sessionWait, t]);
+  // A conversation restore can resume its target. Keep that binding off the current document.
+  const withHistoryClient = useCallback(<T,>(sessionId: SessionId, run: (scoped: StudioClient) => Promise<T>) =>
+    withWorkspaceClient(historyWorkspaceId, run, sessionId), [historyWorkspaceId, withWorkspaceClient]);
 
   const removeDeletedSessionViews = (entries: readonly SessionHistoryEntry[], workspaceId: WorkspaceId | undefined, keepHistory: boolean) => {
     if (entries.length === 0) return;
@@ -3176,6 +3194,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const [moveProjectError, setMoveProjectError] = useOwnerState<string>(scope);
   const [removeProjectError, setRemoveProjectError] = useOwnerState<string>(scope);
   const { openRenameDialog, renameOpen, renameBusy, setRenameOpen, renameValue, setRenameValue, submitRename: submitHostRename, renameError } = useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive,
+    ...(mdi ? { withWorkspaceClient } : {}),
     renameChat: async (sessionId, title) => {
       const host = await sessionWait(() => fileTargets.readyClient(null));
       return sessionWait(() => withLocalChatSession(host, sessionId, async scoped => {
@@ -3641,7 +3660,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     onArchivePreviewThread: requestArchivePreview,
     onArchiveThread: requestArchiveThread,
     onArchiveProvisionalThread: requestArchiveProvisionalThread,
-    onUnarchiveThread: unarchiveThread,
     onDeleteThread: (entry, workspaceId) => requestSidebarDelete({ kind: "real", entry, workspaceId }),
     onDeleteProvisionalThread: thread => requestSidebarDelete({ kind: "provisional", thread }),
     onDeletePreviewThread: threadId => requestSidebarDelete({ kind: "preview", threadId }),
@@ -4079,8 +4097,9 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
                   onOpenPreviewThread={chrome.onSelectPreviewThread}
                   active={state.route === "history"}
                   archiveRevision={archiveRevision}
-                  workspaceName={selectedProject?.name}
+                  workspaceName={historyWorkspaceId === CHAT_WORKSPACE_ID ? t("pureChat.group") : state.model.workspaces?.workspaces.find(row => row.workspaceId === historyWorkspaceId)?.name}
                   client={client}
+                  {...(mdi ? { withHistoryClient } : {})}
                   onImported={() => void sessionAction(() => refreshHistoryModels())}
                   onNativeResume={async (threadId, workspaceId) => {
                     try {
@@ -4096,7 +4115,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
                   {...(historyModel ? { history: historyModel } : {})}
                   onRoute={go}
                   onSelectThread={chrome.onSelectThread}
-                  onUnarchive={chrome.onUnarchiveThread}
+                  onUnarchive={unarchiveThread}
                   onDeleteSession={(entry, deleteManagedArtifacts = false) => deleteSessionThread(entry, deleteManagedArtifacts, historyWorkspaceId, true)}
                   onDeleteArchivedSessions={deleteArchivedSessions}
                   onDeletePreviewSessions={ids => recordPreviewDeletion(ids, true)}

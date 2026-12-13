@@ -87,7 +87,7 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
         return;
       }
       setSelectedId(target?.id ?? result.activeLeafId ?? result.nodes.at(-1)?.id);
-      if (initialMode === "rewind" && target && target.id !== result.activeLeafId && rewindSupported && result.supportsFineGrainedRewind) {
+      if (initialMode === "rewind" && target && !target.ownerSessionId && target.id !== result.activeLeafId && rewindSupported && result.supportsFineGrainedRewind) {
         setChoices(current => ({ ...current, granularity: granularitiesFor(target, true)[0] ?? "message" }));
         setMode("rewind");
       }
@@ -110,12 +110,17 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
   const rows = useMemo(() => graph ? branchRows(graph) : [], [graph]);
   const forks = useMemo(() => graph ? forkPoints(graph) : [], [graph]);
   const node = graph?.nodes.find(item => item.id === selectedId);
+  const openSessionId = node?.ownerSessionId ?? node?.forkedSessionIds?.[0];
   const granularities = useMemo(() => node && graph ? granularitiesFor(node, graph.supportsFineGrainedRewind) : [], [node, graph]);
   const isLeaf = node !== undefined && node.id === graph?.activeLeafId;
 
   const select = (id: string) => { setSelectedId(id); setMode("detail"); setTreeOpen(false); setComparison(undefined); setRewindPreview(undefined); };
-  const startRewind = (id = selectedId) => {
+  const activate = (id = selectedId) => {
     const target = graph?.nodes.find(item => item.id === id);
+    if (target?.ownerSessionId) {
+      if (!preview) onOpenSession?.(target.ownerSessionId);
+      return;
+    }
     if (!rewindSupported || !target || !graph?.supportsFineGrainedRewind || target.id === graph.activeLeafId) return;
     setSelectedId(target.id);
     setChoices(current => ({ ...current, granularity: granularitiesFor(target, graph.supportsFineGrainedRewind)[0] ?? "turn" }));
@@ -212,9 +217,10 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
         {graph?.emptyBranchesFiltered ? <span className="muted small bm-filtered">{t("r195.branch.filtered", { count: graph.emptyBranchesFiltered })}</span> : null}
       </div>
       <aside className="bm-side">
-        {graph ? <BranchTree rows={rows} selectedId={selectedId} onSelect={select} onActivate={id => startRewind(id)} />
+        {graph ? <BranchTree rows={rows} selectedId={selectedId} onSelect={select} onActivate={activate} />
           : !error ? <div className="bm-tree-skeleton" aria-busy="true">{Array.from({ length: 7 }, (_, index) => <span key={index} />)}</div> : null}
-        <p className="bm-keys muted small">{t("r195.branch.keys")}</p>
+        <p className="bm-keys muted small">{!node?.ownerSessionId ? t("r195.branch.keys")
+          : !preview && onOpenSession ? t("r195.branch.ownerKeys") : t("r195.branch.forkedSession")}</p>
       </aside>
       <section className="bm-main" aria-live="polite">
         {error ? <p className="r195-error" role="alert">{error}</p> : null}
@@ -232,14 +238,14 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
             </div>
             <p className="bm-node-preview">{node.preview}</p>
             <div className="bm-actions">
-              <button type="button" className="btn small" disabled={isLeaf || !rewindSupported || !graph?.supportsFineGrainedRewind} data-tip={!rewindSupported ? t("r195.common.upgradeRequired") : isLeaf ? t("r195.branch.isLeaf") : undefined} onClick={() => startRewind()}>
+              {!node.ownerSessionId ? <button type="button" className="btn small" disabled={isLeaf || !rewindSupported || !graph?.supportsFineGrainedRewind} data-tip={!rewindSupported ? t("r195.common.upgradeRequired") : isLeaf ? t("r195.branch.isLeaf") : undefined} onClick={() => activate()}>
                 <Icon name="rewind" extra="sm" />{t("r195.branch.rewindHere")}
-              </button>
+              </button> : null}
               <button type="button" className="btn small ghost" disabled={node.branchCount < 2} data-tip={node.branchCount < 2 ? t("r195.branch.noFork") : undefined} onClick={() => compare()}>
                 <Icon name="columns" extra="sm" />{t("r195.branch.compare")}
               </button>
-              {node.forkedSessionIds?.[0] && onOpenSession ? <button type="button" className="btn small ghost" onClick={() => onOpenSession(node.forkedSessionIds![0]!)}>
-                <Icon name="external" extra="sm" />{t("r195.branch.openFork")}
+              {openSessionId && !preview && onOpenSession ? <button type="button" className="btn small ghost" onClick={() => onOpenSession(openSessionId)}>
+                <Icon name="external" extra="sm" />{node.ownerSessionId ? t("r195.branch.openOwner") : t("r195.branch.openFork")}
               </button> : null}
             </div>
           </>}

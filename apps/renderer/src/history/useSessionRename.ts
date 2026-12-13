@@ -2,7 +2,7 @@ import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { useRef } from "react";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import type { Dispatch, SetStateAction } from "react";
-import type { OperatorInvokeOutcome, SessionHistoryEntry, SessionHistoryReadModel, SessionId, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
+import type { OperatorInvokeOutcome, SessionHistoryEntry, SessionHistoryReadModel, SessionId, StudioClient, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { type IconName } from "../icons";
 import { useI18n } from "../i18n";
@@ -25,9 +25,10 @@ interface useSessionRenameInput {
   setShellNotice: Dispatch<SetStateAction<{ text: string; icon: IconName; } | null>>;
   renameChat: (sessionId: SessionId, title: string) => Promise<string>;
   ensureWorkspaceActive: (workspaceId?: WorkspaceId) => Promise<void>;
+  withWorkspaceClient?: <T>(workspaceId: WorkspaceId | undefined, run: (scoped: StudioClient) => Promise<T>, sessionId?: SessionId) => Promise<T>;
 }
 
-export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive, renameChat }: useSessionRenameInput) {
+export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive, withWorkspaceClient, renameChat }: useSessionRenameInput) {
   const { resolvedLanguage } = useI18n();
   const { scope, isCurrent } = useSessionLifetime();
   const zhRef = useRef(resolvedLanguage === "zh");
@@ -87,26 +88,33 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
           return;
         }
         let renamedSessionId = targetSessionId;
-        if (renameNeedsSessionResume({
+        const needsResume = renameNeedsSessionResume({
           hasViewedHistory: context !== undefined || selected !== undefined,
           ...(targetSessionId === undefined ? {} : { viewedSessionId: targetSessionId }),
           ...(snapshot?.sessionId === undefined ? {} : { liveSessionId: snapshot.sessionId }),
-        })) {
-          if (targetThreadId === undefined) {
-            throw new Error(zh ? "当前查看会话缺少 threadId，无法重命名" : "Current session is missing threadId and cannot be renamed");
+        });
+        const rename = async (scoped: StudioClient) => {
+          if (needsResume || scoped !== client) {
+            if (targetThreadId === undefined) {
+              throw new Error(zh ? "当前查看会话缺少 threadId，无法重命名" : "Current session is missing threadId and cannot be renamed");
+            }
+            if (scoped === client) await ensureWorkspaceActive(targetWorkspaceId);
+            if (!isCurrent()) return;
+            const resume = await scoped.command("session.resume", { threadId: targetThreadId });
+            const resumed = await waitReceipt<OperatorStateSnapshot>(scoped, resume.requestId);
+            if (targetSessionId !== undefined && resumed.sessionId !== targetSessionId) {
+              throw new Error(zh ? "恢复的会话与目标会话不一致" : "Resumed session does not match the target session");
+            }
+            renamedSessionId = resumed.sessionId;
           }
-          await ensureWorkspaceActive(targetWorkspaceId);
           if (!isCurrent()) return;
-          const resume = await client.command("session.resume", { threadId: targetThreadId });
-          const resumed = await waitReceipt<OperatorStateSnapshot>(client, resume.requestId);
-          if (selected?.sessionId !== undefined && resumed.sessionId !== selected.sessionId) {
-            throw new Error(zh ? "恢复的会话与当前查看会话不一致" : "Resumed session does not match the currently viewed session");
-          }
-          renamedSessionId = resumed.sessionId;
-        }
-        if (!isCurrent()) return;
-        const handle = await client.command("operator.invoke", { commandId: "builtin.rename", arguments: next });
-        const outcome = await waitReceipt<OperatorInvokeOutcome>(client, handle.requestId);
+          const handle = await scoped.command("operator.invoke", { commandId: "builtin.rename", arguments: next });
+          return waitReceipt<OperatorInvokeOutcome>(scoped, handle.requestId);
+        };
+        const outcome = withWorkspaceClient
+          ? await withWorkspaceClient(targetWorkspaceId, rename, targetSessionId)
+          : await rename(client);
+        if (!outcome || !isCurrent()) return;
         if (renamedSessionId !== undefined && outcome.snapshot.sessionId !== renamedSessionId) {
           throw new Error(zh ? "重命名回执与目标会话不一致" : "Rename receipt does not match the target session");
         }

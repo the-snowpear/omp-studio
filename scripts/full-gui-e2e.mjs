@@ -71,7 +71,8 @@ try{
  // Packaged Electron must see the same existing directories as the Host.
  const roaming=process.platform==='win32'?join(isolatedHome,'AppData','Roaming'):join(temp,'roaming');
  const local=process.platform==='win32'?join(isolatedHome,'AppData','Local'):join(temp,'local');
- await Promise.all([roaming,local].map(path=>mkdir(path,{recursive:true})));
+ const knownFolders=process.platform==='win32'?['Desktop','Documents','Downloads','Pictures']:[];
+ await Promise.all([roaming,local,...knownFolders.map(name=>join(isolatedHome,name))].map(path=>mkdir(path,{recursive:true})));
  report.platform=platform;
  if(process.platform==='darwin'&&process.env.OMP_E2E_PACKAGED_EXE){
   const paths=resolveDesktopPaths({platform:'darwin',homedir:isolatedHome});
@@ -84,6 +85,7 @@ try{
   'app.getAppPath=()=>'+JSON.stringify(desktop)+';',
   "app.setPath('appData',"+JSON.stringify(roaming)+');',
   "app.setPath('userData',"+JSON.stringify(join(temp,'user-data'))+');',
+  ...knownFolders.map(name=>'app.setPath('+JSON.stringify(name.toLowerCase())+','+JSON.stringify(join(isolatedHome,name))+');'),
   'dialog.showOpenDialog=async(...args)=>({canceled:false,filePaths:[args.at(-1)?.properties?.includes("openDirectory")?'+JSON.stringify(workspace)+':'+JSON.stringify(transferFile)+']});',
   'dialog.showSaveDialog=async()=>({canceled:false,filePath:'+JSON.stringify(transferFile)+'});',
   'import('+JSON.stringify(pathToFileURL(join(desktop,'dist/src/main.js')).href)+');',

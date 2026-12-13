@@ -240,6 +240,7 @@ export type DesktopSessionSwitchIntent =
 export interface DesktopRuntimeSessionPort {
   withWorkspaceMove?(paths: WorkspaceMovePaths, operation: () => Promise<void>): Promise<void>;
   attachForgeSink?(listener: (workspaceId: WorkspaceId) => void): () => void;
+  attachSessionMoveSink?(listener: (move: { session: DesktopRuntimeSession; workspace: { workspaceId: string; cwd: string } }) => void): () => void;
   sessionFor?(sessionId: string, workspaceId?: string): DesktopRuntimeSession | undefined;
   /** Synchronous read-only borrow within the requested workspace. */
   connectedSessionForWorkspace?(workspaceId: string): DesktopRuntimeSession | undefined;
@@ -1346,6 +1347,14 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   };
   bindResident();
   const offResidents = pool.attachResidentsSink?.(bindResident);
+  const offSessionMove = pool.attachSessionMoveSink?.(({ session, workspace: next }) => {
+    // Only a view already bound to this Worker follows it. An unbound view
+    // with the same session ID in another project must stay in its own scope.
+    if (startup.closing || sessionRef.current !== session) return;
+    startup.changeWorkspace();
+    workspace.current = next;
+    context.workspaceCwd.current = next.cwd;
+  });
   const offMove = root.projectReads.onMoved(paths => {
     if (!workspace.current) return;
     const suffix = relativeWorkspacePath(paths.source, workspace.current.cwd);
@@ -1368,6 +1377,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     async close() {
       await startup.close();
       offResidents?.();
+      offSessionMove?.();
       offMove();
       detachSessionStreams?.();
       detachSessionStreams = undefined;

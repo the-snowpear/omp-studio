@@ -33,7 +33,11 @@ async function branches(manager: SessionManager) {
 	const children = new Map<string, string[]>();
 	const parents = new Map<string, string>();
 	for (const s of listed) {
-		const parent = s.branchOf ?? (s.parentSessionPath && byPath.get(path.resolve(s.parentSessionPath)));
+		if (s.continuationOf) continue;
+		// CLI forks store the parent id. Studio also supports older file-path links.
+		const link = s.parentSessionPath;
+		const parent =
+			s.branchOf ?? (link && (s.forkTrigger === "fork" && byId.has(link) ? link : byPath.get(path.resolve(link))));
 		if (!parent || parent === s.id) continue;
 		parents.set(s.id, parent);
 		const siblings = children.get(parent) ?? [];
@@ -124,6 +128,7 @@ export async function readSessionBranchGraph(manager: SessionManager): Promise<S
 			const node: SessionBranchGraphNode = {
 				id: step.id,
 				messageId: step.id,
+				...(!entry && row.sessionId && { ownerSessionId: row.sessionId }),
 				parentId,
 				kind: content.kind,
 				label: content.toolName ?? label(content.kind),

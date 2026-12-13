@@ -45,7 +45,7 @@ export function BranchTree({ rows, selectedId, onSelect, onActivate }: {
         <span className="bm-label">{node.toolName ?? node.label}</span>
         <span className="bm-preview">{node.preview}</span>
         {node.branchCount > 1 ? <span className="r195-pill purple bm-fork" data-tip={t("r195.branch.forkTip", { count: node.branchCount })}><Icon name="branch" extra="xs" />{node.branchCount}</span> : null}
-        {node.forkedSessionIds?.length ? <span className="r195-pill blue" data-tip={t("r195.branch.forkedSession")}>{t("r195.branch.session")}</span> : null}
+        {node.ownerSessionId || node.forkedSessionIds?.length ? <span className="r195-pill blue" data-tip={t("r195.branch.forkedSession")}>{t("r195.branch.session")}</span> : null}
         {node.hasAskForm ? <span className="r195-pill amber">{t("r195.branch.ask")}</span> : null}
       </div>;
     })}

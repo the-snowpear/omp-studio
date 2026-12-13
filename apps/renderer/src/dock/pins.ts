@@ -1,5 +1,9 @@
 import { createDefaultLayout, dockReducer, dynamicViewDescriptors, normalizeLayout } from "./model";
-import type { DockFloat, DockLayout, DockScope, PanelId } from "./types";
+import type { DockFloat, DockLayout, DockPinMode, DockScope, PanelId } from "./types";
+
+/** Keep saved layouts portable when the current desktop cannot keep a window above others. */
+export const effectivePinMode = (mode: DockPinMode) =>
+  mode === "topmost" && globalThis.ompStudioChrome?.supportsFloatTopmost === false ? "window" : mode;
 
 export const isNativeFloat = (group: DockFloat) => group.pin?.mode === "window" || group.pin?.mode === "topmost";
 export const pinWorkspace = (scope: DockScope) => JSON.stringify([scope.target, scope.project]);

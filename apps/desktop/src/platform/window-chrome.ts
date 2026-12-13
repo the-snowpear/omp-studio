@@ -44,8 +44,12 @@ export function canRecolorTitleBarOverlay(platform: NodeJS.Platform): boolean {
 }
 
 /** Wayland compositors cannot reliably supply caption buttons or keep-above. */
+export function supportsNativeFloatChrome(platform: NodeJS.Platform, env: NodeJS.ProcessEnv = process.env): boolean {
+  return platform !== "linux" || (env.XDG_SESSION_TYPE ? env.XDG_SESSION_TYPE !== "wayland" : !env.WAYLAND_DISPLAY);
+}
+
 export function floatWindowChromeOptions(platform: NodeJS.Platform, theme: TitlebarTheme, env: NodeJS.ProcessEnv = process.env) {
-  if (platform === "linux" && (env.XDG_SESSION_TYPE === "wayland" || (!env.XDG_SESSION_TYPE && env.WAYLAND_DISPLAY))) {
+  if (!supportsNativeFloatChrome(platform, env)) {
     return { frame: false } as const;
   }
   if (platform === "darwin") {

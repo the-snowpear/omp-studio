@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, it, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
-import type { ClientEvent, ClientTransport } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type ClientContextScope, type ClientEvent, type ClientTransport } from "@omp-studio/client-contract";
 import { App } from "./App";
 import { __resetAppSettingsForTests } from "./settings/appSettings";
 import { setModelConfigDirty } from "./models/modelConfigState";
@@ -18,7 +18,7 @@ vi.mock("./TerminalPane", () => ({ TerminalPane: () => null }));
 const clients: StudioClientImpl[] = [];
 afterEach(async () => { cleanup(); for (const client of clients.splice(0)) await client.close(); vi.restoreAllMocks(); vi.unstubAllGlobals(); setModelConfigDirty(false); localStorage.clear(); __resetAppSettingsForTests(null); });
 
-async function mount(surface: Document = document) {
+async function mount(surface: Document = document, groupedHistory = false) {
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   __resetAppSettingsForTests(JSON.stringify({ language: "en", startupPage: "workbench", rememberLayout: false, restoreLastSession: false }));
@@ -29,9 +29,33 @@ async function mount(surface: Document = document) {
   const listeners = new Set<(event: ClientEvent) => void>();
   let cursor = 0;
   let snapshot = initial.snapshot!;
-  const query = vi.fn(async (request: { queryName: string }) => structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]));
+  const project = initial.residents!.residents[0]!.workspaceId;
+  const query = vi.fn(async (request: { queryName: string; input?: { workspaceId?: string } }, _context?: ClientContextScope) => {
+    const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]);
+    if (!groupedHistory) return response;
+    if (request.queryName === "projects.list") return { ok: true, result: {
+      activeWorkspaceId: project, chatWorkspaceId: CHAT_WORKSPACE_ID, workspaces: [
+        { workspaceId: project, name: "Current project", active: true },
+        { workspaceId: "other", name: "Other project", active: false },
+      ],
+    } };
+    if (request.queryName === "timeTravel.settings.get") return { ok: true, result: { enabled: true } };
+    if (request.queryName === "history.list") {
+      const history = contractFixtures.queryResponses["history.list"];
+      if (!history.ok) throw new Error("Expected session history");
+      const entry = history.result.entries[0]!;
+      const row = request.input?.workspaceId === "other"
+        ? { ...entry, title: "Other thread", sessionId: "other-session", historyId: "other-history", threadId: "other-thread" }
+        : { ...entry, title: snapshot.sessionTitle ?? entry.title };
+      return { ok: true, result: { entries: [row], total: 1 } };
+    }
+    return response;
+  });
   const transport = {
-    bootstrap: async () => ({ ...initial, cursor: "0", residents: { ...initial.residents, activeSessionId: snapshot.sessionId, residents: [] } }),
+    ...(groupedHistory ? { openContext: async (context: ClientContextScope) => ({
+      ...transport, query: (request: Parameters<typeof query>[0]) => query(request, context),
+    }) } : {}),
+    bootstrap: async () => ({ ...initial, ...(groupedHistory ? { selected: { ...initial.selected, workspaceId: project } } : {}), cursor: "0", residents: { ...initial.residents, activeSessionId: snapshot.sessionId, residents: [] } }),
     query,
     command: async (request: { commandName: string; requestId: string }) => ({ commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() }),
     subscribe: (_scope: unknown, listener: (event: ClientEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
@@ -64,6 +88,21 @@ it("a named session refreshes history once instead of looping after the result c
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); });
   expect(f.query.mock.calls.filter(([request]) => request.queryName === "history.list")).toHaveLength(after);
   expect(after - before).toBeLessThanOrEqual(3);
+});
+
+it("keeps recent sessions with the current document and reads Time Travel in the browsed workspace", async () => {
+  const f = await mount(document, true);
+  await open("Session History");
+  fireEvent.click(await screen.findByRole("combobox", { name: "History workspace" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Other project" }));
+  await screen.findByRole("link", { name: /Other thread/ });
+  await waitFor(() => expect(f.query).toHaveBeenCalledWith(expect.objectContaining({
+    queryName: "timeTravel.timeline.read", input: { sessionId: "other-session" },
+  }), { workspaceId: "other", sessionId: "other-session" }));
+  await act(async () => f.title());
+  fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
+  expect(await screen.findByRole("option", { name: /Named session.*Current project/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /Other thread/ })).toBeNull();
 });
 
 it("blocks secondary navigation and forward when model configuration is dirty", async () => {

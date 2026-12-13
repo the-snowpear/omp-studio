@@ -620,6 +620,31 @@ test("block rewind retains the chosen tool and its result, leaves the old branch
 	expect(await Bun.file(path.join(f.cwd, "same-turn")).text()).toBe("new");
 });
 
+test.each(["Studio", "CLI"])("%s fork messages keep their owner while the shared prefix stays rewindable", async source => {
+	const f = await fixture();
+	const split = f.user();
+	await f.manager.ensureOnDisk();
+	const fork = source === "Studio"
+		? (await f.manager.cloneBranch(split))!
+		: await SessionManager.forkFrom(f.manager.getSessionFile()!, f.cwd, f.manager.getSessionDir(), undefined, {
+				copyArtifacts: false,
+				suppressBreadcrumb: true,
+			});
+	const forkId = fork.getSessionId();
+	const other = fork.appendMessage({ role: "user", content: "fork only", timestamp: Date.now() });
+	await fork.close();
+	const local = f.user();
+	const graph = await readSessionBranchGraph(f.manager);
+	const shared = graph.nodes.find(node => node.id === split);
+	expect(shared?.forkedSessionIds).toEqual([forkId]);
+	expect(shared?.ownerSessionId).toBeUndefined();
+	expect(graph.nodes.find(node => node.id === local)?.ownerSessionId).toBeUndefined();
+	expect(graph.nodes.find(node => node.id === other)?.ownerSessionId).toBe(forkId);
+	await f.preview(split);
+	const comparison = await compareSessionBranches(f.manager, split);
+	expect(comparison.branches.find(branch => branch.forkedSessionId === forkId)?.firstPrompt).toBe("fork only");
+});
+
 test("rewinding to a previous Ask commits a new sibling answer and undo restores the original branch", async () => {
 	const f = await fixture();
 	f.user();

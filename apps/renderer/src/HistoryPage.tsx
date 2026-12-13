@@ -38,7 +38,7 @@ import { type ArchivedDeleteOutcome, type DeleteArchivedSessions } from "./histo
 import { useArchivedHistory } from "./history/useArchivedHistory";
 import { withoutDeletedSessions } from "./sidebar/useProjectHistories";
 import { useTimeTravelSettings } from "./history/useTimeTravelSettings";
-import { TimeTravelPane } from "./history/TimeTravelPane";
+import { TimeTravelPane, type WithTimeTravelClient } from "./history/TimeTravelPane";
 import { TimeTravelEntry } from "./history/TimeTravelActivation";
 
 /** 工具栏状态筛选：纯客户端过滤已加载的会话模型，不涉及 Host 契约。 */
@@ -335,7 +335,7 @@ function HostHistRow({
 
 export function HistoryPage({
   nativeContext,
-  client, onImportedOpen, onNativeResume, onImported,
+  client, withHistoryClient, onImportedOpen, onNativeResume, onImported,
   workspaceId,
   workspaceName, groups, onGroupChange, onOpenPreviewThread,
   history,
@@ -357,6 +357,7 @@ export function HistoryPage({
   onOpenPreviewThread?: (id: string, branch?: SessionHistoryBranchSummary) => void;
   nativeContext?: NativeHistoryContext;
   client?: StudioClient;
+  withHistoryClient?: WithTimeTravelClient;
   workspaceId?: WorkspaceId | undefined;
   active?: boolean;
   archiveRevision?: number;
@@ -655,11 +656,11 @@ export function HistoryPage({
         </header>
         <div className="hist-toolbar">
           {groups && <>
-            <AppSelect aria-label={zh ? "历史工作区" : "History workspace"} value={workspaceId} placeholder={zh ? "工作区" : "Workspace"}
+            <AppSelect aria-label={zh ? "历史工作区" : "History workspace"} disabled={batchBusy} value={workspaceId} placeholder={zh ? "工作区" : "Workspace"}
               onChange={event => { onGroupChange?.(event.target.value); setKindFilter("all"); }}>
               {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
             </AppSelect>
-            <AppSelect aria-label={t("chatComposer.sessionType")} value={kindFilter} onChange={event => {
+            <AppSelect aria-label={t("chatComposer.sessionType")} disabled={batchBusy} value={kindFilter} onChange={event => {
               const kind = event.target.value;
               setKindFilter(kind);
               if (kind === "chat") onGroupChange?.(CHAT_WORKSPACE_ID);
@@ -801,7 +802,15 @@ export function HistoryPage({
         ) : null}
         <div className="sr-only" role="status" aria-live="polite">{live}</div>
       </section>
-      {!timeTravelSettings.settings?.enabled ? <TimeTravelEntry client={client} expanded /> : <TimeTravelPane key={`${workspaceId}:${timeTravelEntry?.sessionId}:${preview}`} client={client} entry={preview ? timeTravelPreview.entry : timeTravelEntry} onOpen={() => { if (timeTravelEntry) onSelectThread(timeTravelEntry, workspaceId); }} />}
+      {!timeTravelSettings.settings?.enabled ? <TimeTravelEntry client={client} expanded /> : (
+        <TimeTravelPane
+          key={`${workspaceId}:${timeTravelEntry?.sessionId}:${preview}`}
+          client={client}
+          withClient={withHistoryClient}
+          entry={preview ? timeTravelPreview.entry : timeTravelEntry}
+          onOpen={() => { if (timeTravelEntry) onSelectThread(timeTravelEntry, workspaceId); }}
+        />
+      )}
       <HistMoreMenu
         open={menu !== null}
         rect={menu?.rect ?? null}

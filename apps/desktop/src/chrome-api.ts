@@ -1,6 +1,7 @@
 import { FILE_VIEWER_CHANNELS, type FileViewerDesktopApi } from "./file-viewer-shared.js";
 import { PREDICTION_CHANNELS, type PredictionAttach, type PredictionControl, type PredictionResult, type PredictionEvent } from "./prediction-shared.js";
 import { FLOAT_WINDOW_CHANNELS, type FloatWindowPrepare, type FloatWindowTicket, type FloatWindowControl, type FloatWindowEvent } from "./floating-windows-shared.js";
+import { supportsNativeFloatChrome } from "./platform/window-chrome.js";
 import { SKILLSHARE_TOKEN_CHANNEL, type SkillshareTokenReveal } from "./chrome-skillshare-shared.js";
 import { LIVE_AUDIO_CHANNELS, type LiveAudioAttach, type LiveAudioChunk, type LiveAudioResult } from "./live-audio-shared.js";
 import { DICTATION_AUDIO_CHANNELS, type DictationAudioApi, type DictationAudioAttach, type DictationAudioResult, type DictationDesktopEvent } from "./dictation-audio-shared.js";
@@ -133,6 +134,7 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
     onFloatWindow(listener: (event: FloatWindowEvent) => void): () => void { return subscribeChannel(ipcRenderer, FLOAT_WINDOW_CHANNELS.changed, listener); },
     /** Fixed at preload time; renderer code reads it through `apps/renderer/src/platform.ts`. */
     platform: chromePlatform(platform),
+    supportsFloatTopmost: supportsNativeFloatChrome(chromePlatform(platform)),
     /** macOS menu bar commands; ids outside the allowlist are dropped here. */
     onMenuCommand(listener: (command: AppMenuCommand) => void): () => void {
       return subscribeChannel<unknown>(ipcRenderer, APP_MENU_COMMAND_CHANNEL, (command) => {

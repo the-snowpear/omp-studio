@@ -24,7 +24,7 @@ import { DockSlot, useDock, useDockEngine, useDockSelector } from "./DockContext
 import { DockMenuButton, DockToolsButton, DockPinButton, useDockContextMenu } from "./DockMenus";
 import { DockFullscreen, DockFullscreenButton, DockLauncher, LAUNCHER_FULLSCREEN } from "./DockLauncher";
 import { NativeFloat } from "./NativeFloat";
-import { isNativeFloat } from "./pins";
+import { effectivePinMode, isNativeFloat } from "./pins";
 import { useSurfaceDocument, surfaceWindow } from "./SurfaceContext";
 import { ToastHost } from "../ToastHost";
 import { DockMeterBadge, DockMeterRing, DockMeterSummary, usePanelMeter } from "./panelMeters";
@@ -870,6 +870,7 @@ export function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { 
     beginDockResize(event, (dx, dy) => { next = clampFloat({ ...rect, x: rect.x + dx, y: rect.y + dy }, bounds, minHeight); if (frame.current) { frame.current.style.left = `${bounds.x + next.x}px`; frame.current.style.top = `${bounds.y + next.y}px`; } hosts.flush(); }, () => store.dispatch({ type: "float", groupId: group.id, rect: next }), () => { if (frame.current) { frame.current.style.left = `${bounds.x + rect.x}px`; frame.current.style.top = `${bounds.y + rect.y}px`; } hosts.flush(); });
   };
   const activeDefinition = definitionFor(definitions, group.active);
+  const pinMode = group.pin && effectivePinMode(group.pin.mode);
   const title = activeDefinition.content ? activeDefinition.title : floatTitle(activeDefinition.title, conversationTitle);
   const closesPages = group.panels.some(id => definitionFor(definitions, id).close);
   const containsConversation = group.panels.some(id => definitionFor(definitions, id).content);
@@ -888,8 +889,8 @@ export function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { 
       "aria-label": modal ? title : text(`${title} 浮窗`, `${title} floating window`),
       className: snapped ? "is-snapped" : "",
       style: { ...(modal ? { zIndex: 81 } : {}), ...(snapped ? { position: "absolute" } : {}) },
-      ...{ "data-conversation-owner": store.documentId, "data-dock-modal": modal ? "" : undefined, "data-dock-float": group.id, "data-dock-order": order, "data-dock-focus-region": `float-${group.id}`, "data-dock-region": "float", "data-dock-pin": group.pin?.mode, "data-workbench-surface": !group.pin ? "" : undefined } }}
-    titleExtra={<>{group.panels.length > 1 && <span className="dock-count">{group.panels.length}</span>}{group.pin && <span className="dock-pin-status" data-tip={t(`dockPin.${group.pin.mode}`)} aria-label={t(`dockPin.${group.pin.mode}`)}><Icon name={group.pin.mode === "topmost" ? "pin" : group.pin.mode === "window" ? "external" : "pin"} extra="sm" /></span>}</>}
+      ...{ "data-conversation-owner": store.documentId, "data-dock-modal": modal ? "" : undefined, "data-dock-float": group.id, "data-dock-order": order, "data-dock-focus-region": `float-${group.id}`, "data-dock-region": "float", "data-dock-pin": pinMode, "data-workbench-surface": !group.pin ? "" : undefined } }}
+    titleExtra={<>{group.panels.length > 1 && <span className="dock-count">{group.panels.length}</span>}{pinMode && <span className="dock-pin-status" data-tip={t(`dockPin.${pinMode}`)} aria-label={t(`dockPin.${pinMode}`)}><Icon name={pinMode === "window" ? "external" : "pin"} extra="sm" /></span>}</>}
     controls={<DockPinButton group={group} />} tabs={tabbed && <DockTabs group={group} region="float" />} menu={menu.menu}>
     <div className="dock-group-body" id={`dock-body-${group.id}`} role={tabbed ? "tabpanel" : "region"} aria-labelledby={tabbed ? `dock-tab-${group.active}` : undefined} aria-label={tabbed ? undefined : title}><DockSlot id={group.active} /></div>
   </WindowFrame>;
