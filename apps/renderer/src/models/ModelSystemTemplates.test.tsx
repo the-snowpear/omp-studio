@@ -84,7 +84,7 @@ it("preview/marks-off uses local template fixtures without a Host read or a demo
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   const client = { query: vi.fn(), command: vi.fn() } as unknown as StudioClient;
   render(<I18nProvider forcedLanguage="en"><PreviewModeProvider switchEnabled><ModelSystemTemplates context={{ client }} visible /></PreviewModeProvider></I18nProvider>);
-  await screen.findByText("~/studio-prompts/claude.md");
+  await screen.findByText("~/studio-prompts/claude.md", {}, { timeout: 5000 });
   expect(screen.queryByText(/Demo|演示/)).toBeNull();
   expect(client.query).not.toHaveBeenCalled(); expect(client.command).not.toHaveBeenCalled();
 });

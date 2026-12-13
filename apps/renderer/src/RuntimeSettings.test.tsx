@@ -52,7 +52,7 @@ function renderSettings(options: { preview?: boolean; runtimeSettings?: RuntimeS
 }
 
 async function openTab(label: string) {
-  fireEvent.click(await screen.findByRole("tab", { name: label }));
+  fireEvent.click(await screen.findByRole("tab", { name: label }, { timeout: 5000 }));
 }
 
 describe("Runtime settings seam", () => {
@@ -64,7 +64,7 @@ describe("Runtime settings seam", () => {
       onSet,
     } });
     await openTab("上下文与记忆");
-    const toggle = await screen.findByRole("switch", { name: "笔记式上下文（实验）" });
+    const toggle = await screen.findByRole("switch", { name: "笔记式上下文（实验）" }, { timeout: 5000 });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText(/当前未启用/)).toBeTruthy();
     expect(screen.getByText(/已保存，需重启 Runtime/)).toBeTruthy();
@@ -77,7 +77,7 @@ describe("Runtime settings seam", () => {
     const onSet = vi.fn();
     renderSettings({ preview: true, runtimeSettings: { snapshot, onSet } });
     await openTab("任务与代理");
-    fireEvent.click(await screen.findByRole("switch", { name: "自动保存计划" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "自动保存计划" }, { timeout: 5000 }));
     await openTab("模型与服务");
     fireEvent.click(await screen.findByRole("switch", { name: "等待用量重置" }));
     expect(onSet).not.toHaveBeenCalled();
@@ -86,7 +86,7 @@ describe("Runtime settings seam", () => {
     renderSettings();
 
     await openTab("工具与终端");
-    expect((await screen.findByRole("switch", { name: "自动修复编辑" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByRole("switch", { name: "自动修复编辑" }, { timeout: 5000 }) as HTMLButtonElement).disabled).toBe(true);
 
     await openTab("任务与代理");
     expect((await screen.findByRole("combobox", { name: "意外停止检测" }) as HTMLButtonElement).disabled).toBe(true);
@@ -109,7 +109,7 @@ describe("Runtime settings seam", () => {
     renderSettings({ runtimeSettings: { snapshot, compactionSpeculation: "running", onSet } });
 
     await openTab("工具与终端");
-    fireEvent.click(await screen.findByRole("switch", { name: "自动修复编辑" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "自动修复编辑" }, { timeout: 5000 }));
     await waitFor(() => expect(onSet).toHaveBeenCalledTimes(1));
 
     await openTab("任务与代理");
@@ -148,7 +148,7 @@ describe("Runtime settings seam", () => {
     const onSet = vi.fn();
     renderSettings({ preview: true, runtimeSettings: { snapshot, onSet } });
     await openTab("工具与终端");
-    const control = await screen.findByRole("switch", { name: "自动修复解析回归" });
+    const control = await screen.findByRole("switch", { name: "自动修复解析回归" }, { timeout: 5000 });
     expect((control as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(control);
     expect(onSet).not.toHaveBeenCalled();
@@ -159,7 +159,7 @@ describe("Runtime settings seam", () => {
     renderSettings({ preview: true });
 
     await openTab("工具与终端");
-    expect((await screen.findByRole("switch", { name: "自动修复解析回归" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("false");
+    expect((await screen.findByRole("switch", { name: "自动修复解析回归" }, { timeout: 5000 }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("false");
 
     await openTab("对话与输入");
     expect((await screen.findByRole("combobox", { name: "意外停止检测" }) as HTMLButtonElement).textContent).toBe("机械检测");

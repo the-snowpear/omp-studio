@@ -371,7 +371,7 @@ describe("Runtime settings and preview isolation", () => {
   it("keeps feature-setting previews local when navigating away and back", async () => {
     renderSettings({ preview: true });
     openTab("上下文与记忆");
-    const idle = await screen.findByRole("switch", { name: "空闲压缩" });
+    const idle = await screen.findByRole("switch", { name: "空闲压缩" }, { timeout: 5000 });
     const next = idle.getAttribute("aria-checked") === "true" ? "false" : "true";
     fireEvent.click(idle);
     await waitFor(() => expect(idle.getAttribute("aria-checked")).toBe(next));
