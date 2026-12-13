@@ -66,6 +66,8 @@ export function DesktopShellBridge() {
 
   useEffect(() => {
     window.addEventListener("storage", activityHub.syncServiceDismissals);
+    // Other windows can dismiss failures while this client is still connecting.
+    activityHub.syncServiceDismissals();
     return () => window.removeEventListener("storage", activityHub.syncServiceDismissals);
   }, []);
 

@@ -6,7 +6,7 @@ import { I18nProvider } from "../i18n";
 import { PreviewModeProvider, PreviewSurface } from "../preview/PreviewContext";
 import { activityHub } from "../notifications/activityStore";
 import { ActivityCenter } from "../notifications/ActivityCenter";
-import { SERVICE_DISMISSALS_KEY } from "../notifications/serviceDismissals";
+import { SERVICE_DISMISSAL_PREFIX } from "../notifications/serviceDismissals";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { DockProvider, useDock } from "../dock/DockContext";
@@ -178,7 +178,7 @@ it("dismisses only the failed service launch across polls and renderer restarts"
     expect(read.mock.calls.every(([, kind]) => kind === "services.list")).toBe(true);
     expect(client.command).not.toHaveBeenCalled();
   } finally {
-    localStorage.removeItem(SERVICE_DISMISSALS_KEY);
+    for (const key of Object.keys(localStorage)) if (key.startsWith(SERVICE_DISMISSAL_PREFIX)) localStorage.removeItem(key);
   }
 });
 

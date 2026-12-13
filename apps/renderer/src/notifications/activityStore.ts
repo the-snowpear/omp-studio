@@ -14,7 +14,7 @@
 import { openAppUpdateDialog } from "../settings/updateDialogState";
 import { componentPhaseLabel, displayUpdateMessage, type AppUpdateState } from "../settings/appUpdate";
 import type { I18nContextValue } from "../i18n";
-import { readServiceDismissals, rememberServiceDismissal, serviceFailureId, SERVICE_DISMISSALS_KEY, type ServiceLocation } from "./serviceDismissals";
+import { ServiceDismissals, type ServiceLocation } from "./serviceDismissals";
 import type {
   DesktopAttentionSession,
   DesktopAttentionSnapshot,
@@ -166,7 +166,7 @@ class ActivityHubStore {
   readonly #sessionScopes = new Map<string, readonly ActivitySessionEntry[]>();
   readonly #sessionScopeOwners = new Map<string, string>();
   readonly #taskScopes = new Map<string, readonly ActivityBackgroundTaskEntry[]>();
-  #dismissedServices = readServiceDismissals();
+  #dismissedServices = new ServiceDismissals();
   readonly #ptyWaitScopes = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
   #inbox: NotificationInboxItem[] = [];
@@ -252,24 +252,24 @@ class ActivityHubStore {
   }
 
   isServiceDismissed(location: ServiceLocation, taskKey: string): boolean {
-    return this.#dismissedServices.has(serviceFailureId(location, taskKey));
+    return this.#dismissedServices.has(location, taskKey);
   }
 
   dismissFailedService(task: ActivityBackgroundTaskEntry): void {
     if (task.kind !== "service" || task.active || !task.failed) return;
-    this.#applyDismissals(rememberServiceDismissal(this.#dismissedServices, serviceFailureId(task, task.key)));
+    this.#dismissedServices.dismiss(task, task.key);
+    this.#applyDismissals();
   }
 
-  syncServiceDismissals = (event: StorageEvent): void => {
-    if (event.key === SERVICE_DISMISSALS_KEY || event.key === null) this.#applyDismissals(readServiceDismissals());
+  syncServiceDismissals = (event?: StorageEvent): void => {
+    if (this.#dismissedServices.refresh(event?.key ?? null)) this.#applyDismissals();
   };
 
-  #applyDismissals(dismissed: Set<string>): void {
-    this.#dismissedServices = dismissed;
+  #applyDismissals(): void {
     this.#inbox = this.#inbox.map(item => {
       const target = item.target;
       if (!item.read && item.kind === "backgroundTask" && target?.focusKind === "background-task"
-        && target.itemKey && this.isServiceDismissed(target, target.itemKey)) return { ...item, read: true };
+        && target.itemKey?.startsWith("service:") && this.isServiceDismissed(target, target.itemKey)) return { ...item, read: true };
       return item;
     });
     this.#commit();
@@ -447,7 +447,7 @@ class ActivityHubStore {
   }
 
   resetForTests(): void {
-    this.#dismissedServices = readServiceDismissals();
+    this.#dismissedServices = new ServiceDismissals();
     this.#sessionScopes.clear();
     this.#sessionScopeOwners.clear();
     this.#taskScopes.clear();

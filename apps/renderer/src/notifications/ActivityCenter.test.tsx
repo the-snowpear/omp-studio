@@ -26,7 +26,7 @@ import { getPreviewUpdate } from "../preview/updatePreview";
 import { ActivityCenter } from "./ActivityCenter";
 import { DesktopShellBridge } from "./DesktopShellBridge";
 import { activityHub, type DesktopAttentionSnapshot, type DesktopShellAction } from "./activityStore";
-import { SERVICE_DISMISSALS_KEY } from "./serviceDismissals";
+import { SERVICE_DISMISSAL_PREFIX } from "./serviceDismissals";
 import { useActivityCoordinator, type ActivityCoordinatorInput } from "./useActivityCoordinator";
 
 beforeEach(() => {
@@ -39,7 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  localStorage.removeItem(SERVICE_DISMISSALS_KEY);
+  for (const key of Object.keys(localStorage)) if (key.startsWith(SERVICE_DISMISSAL_PREFIX)) localStorage.removeItem(key);
   activityHub.resetForTests();
   vi.restoreAllMocks();
 });
@@ -168,7 +168,7 @@ describe("ActivityCenter & unified notification hub", () => {
     view.rerender(ui("zh"));
     expect(screen.queryByText("worker-queue")).toBeNull();
     expect(screen.getByText("vite dev")).toBeTruthy();
-    expect(localStorage.getItem(SERVICE_DISMISSALS_KEY)).toBeNull();
+    expect(Object.keys(localStorage).some(key => key.startsWith(SERVICE_DISMISSAL_PREFIX))).toBe(false);
   });
 
   it("acknowledges the matching failure only and suppresses delayed notices from the same launch", () => {

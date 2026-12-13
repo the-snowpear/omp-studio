@@ -89,6 +89,7 @@ export const CORE_RENDERER_SUITES = [
   "src/sidebar/provisionalThread.test.ts",
   "src/HistoryPage.test.tsx",
   "src/settings/DesktopUpdateRecovery.test.tsx",
+  "src/notifications/serviceDismissals.test.tsx",
   // Dock workbench: layout model, persistence, the stable host layer and the
   // body→card-column wheel handoff. Narrow-window drawers are covered by the
   // App-level suite so a regression in the layout solver fails the gate.
