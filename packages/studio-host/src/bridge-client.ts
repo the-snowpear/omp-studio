@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import {
   FrameDecoder,
+  FrameSizeError,
   STUDIO_PROTOCOL_VERSION,
   encodeFrame,
   parseAgentTranscriptPage,
@@ -364,7 +365,18 @@ export class StudioBridgeClient {
       const { leaseGeneration: _leaseGeneration, ...operation } = request.operation;
       wireRequest = { ...request, operation };
     }
-    const frame = encodeFrame(`request:${request.requestId}`, request.runtimeEpoch, wireRequest);
+    let frame: Buffer;
+    try {
+      frame = encodeFrame(`request:${request.requestId}`, request.runtimeEpoch, wireRequest);
+    } catch (error) {
+      if (!(error instanceof FrameSizeError)) throw error;
+      const size = Math.ceil(error.payloadBytes / (1024 * 1024) * 100) / 100;
+      const limit = error.limitBytes / (1024 * 1024);
+      throw new StudioHostError("INVALID_ARGUMENT", hostText(
+        `请求大小为 ${size} MiB，单帧上限为 ${limit} MiB。请缩短内容或分开发送附件。`,
+        `The request is ${size} MiB. The frame limit is ${limit} MiB. Shorten the content or send attachments separately.`,
+      ));
+    }
     beforeWrite?.();
     return new Promise<StudioReceipt>((resolve, reject) => {
       const timer =
@@ -411,6 +423,11 @@ export class StudioBridgeClient {
 
   async readRuntimeView<K extends RuntimeViewOperation["kind"]>(operation: Extract<RuntimeViewOperation, { kind: K }>): Promise<RuntimeViewResultMap[K]> {
     if (this.#state !== "ready" || this.#runtimeEpoch === undefined) throw new StudioHostError("OUTCOME_UNKNOWN", "Runtime view unavailable");
+    if (operation.kind === "composer.image.stage" && !this.#hello?.capabilityManifest.capabilities.some(
+      row => row.id === operation.kind && row.grade !== "unavailable",
+    )) {
+      throw new StudioHostError("CAPABILITY_UNAVAILABLE", hostText("请升级 Runtime 后再发送大图。", "Upgrade the Runtime to send large images."));
+    }
     const supportsReads = this.#hello?.capabilityManifest.capabilities.some(row => row.id === "runtime.views.workbenchRead" && row.grade !== "unavailable");
     if (operation.kind === "runtime.views.workbenchRead" && !supportsReads) {
       throw new StudioHostError("CAPABILITY_UNAVAILABLE", "Runtime workbench queries are unavailable");

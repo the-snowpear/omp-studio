@@ -6,7 +6,7 @@ import type { AgentSession } from "../../session/agent-session";
 import { runtimeText } from "../locale";
 import { SessionControlError } from "./session-control-service";
 
-const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
 const MAX_STAGED_UPLOADS = 16;
 
 interface StagedUpload {

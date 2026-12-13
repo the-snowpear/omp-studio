@@ -501,6 +501,21 @@ export class StudioBridgeDispatcher {
 	}
 
 	async #executeOperation(operation: StudioRequest["operation"], commandId: string): Promise<unknown> {
+		// Keep replay signatures on the compact request. Only the executing session sees the bytes.
+		if (
+			(operation.kind === "richText.submit" ||
+				operation.kind === "core.prompt" ||
+				operation.kind === "core.followUp" ||
+				operation.kind === "core.steer" ||
+				operation.kind === "agent.send") &&
+			operation.images?.some(image => isRecord(image) && image.type === "stagedImage")
+		) {
+			const images = this.runtime.services.workbench.views.promptImages.take(
+				this.runtime.sessionId,
+				operation.images,
+			);
+			operation = { ...operation, images };
+		}
 		if (isModelServicesKind(operation.kind))
 			return this.runtime.services.workbench.executeModelServices(operation as ModelServicesOperation);
 		if (operation.kind === "richText.submit" && operation.mode === "prompt")

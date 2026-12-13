@@ -3,6 +3,7 @@ import { InputPreferencesContext, useWorkspaceInputPreferences } from "../compos
 import { composerMentionScopes, localAgentMentions, mentionScope, mentionSearch, nativeMentionCandidate } from "../composer/mentionScopes";
 import { composerAgentAddress } from "../composer/agentAddress";
 import { importComposerAttachment } from "../composer/importAttachment";
+import { promptImagePlan, submitPromptWithImages } from "../composer/promptImages";
 import { ComposerRecipient } from "../composer/ComposerRecipient";
 import { PREVIEW_COMPOSER_AGENTS } from "../preview/composerMentionsPreview";
 import { useInputConfirmation } from "../composer/useInputConfirmation";
@@ -2005,6 +2006,15 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       .finally(() => setBusy(false));
   };
   const promptInputOf = (payload: ComposerSnapshot): PromptTextInput => promptInputFromSnapshot(payload, pureChat ? null : magicKeyword);
+  const legacyImages = runtimeConnected && !!capabilities && !connection?.resyncRequired &&
+    composerOwnsLiveSnapshot(composerTarget) && !can("composer.image.stage");
+  const imageWarningFor = (payload: ComposerSnapshot) => payload.images.length
+    ? promptImagePlan(promptInputOf(payload), !legacyImages, zh).warning : undefined;
+  const imageWarning = useMemo(() => imageWarningFor(draft), [draft, legacyImages, zh, pureChat, magicKeyword]);
+  const uploadSession = (expected?: string) => {
+    const live = client.getState ? client.getState().entities.snapshot?.sessionId : composerOwner;
+    return sessionCurrent() && (!expected || expected === live) ? live : undefined;
+  };
   const differentLiveSession = (id: string | undefined) => id !== undefined && client.getState !== undefined && client.getState()?.entities.snapshot?.sessionId !== id;
   const prepareComposerSession = async (signal: AbortSignal): Promise<string> => {
     const expected = selectedTargetRef.current;
@@ -2038,6 +2048,11 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   };
   // Direct submissions own draft recovery; a queued caller requeues its own failed item.
   const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly waitForReady?: boolean; readonly clearComposer?: boolean }): Promise<boolean> => {
+    const warning = imageWarningFor(payload);
+    if (warning) {
+      if (!options?.clearComposer) setComposerError(warning);
+      return false;
+    }
     const plan = planComposerSend(payload, slashCatalog, zh, draftCanStart);
     if (plan.kind === "execute" && plan.command.availability === "disabled") return unavailableSlash(plan.command);
     if (!promptDispatchGate.tryEnter()) return false;
@@ -2221,9 +2236,12 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       // A row action can rebind this client while the mode receipt (or a frame) is pending.
       checkTarget();
       pendingEngine = convoRef.current.engine;
-      const handle = await sessionWait(() => recoveryRequestId
-        ? client.command(commandName, outbound, { requestId: recoveryRequestId })
-        : client.command(commandName, outbound));
+      const handle = await sessionWait(() => submitPromptWithImages(client, outbound, () => {
+        checkTarget();
+        return uploadSession(targetSessionId ?? readySessionId);
+      }, zh, input => recoveryRequestId
+        ? client.command(commandName, input, { requestId: recoveryRequestId })
+        : client.command(commandName, input)));
       const boundSessionId = (readySessionId ?? targetSessionId ?? client.getState?.()?.entities.snapshot?.sessionId) as SessionId | undefined;
       if (boundSessionId !== undefined) rememberSubmittedPrompt(boundSessionId);
       if (optimisticRequestId !== undefined) {
@@ -2341,6 +2359,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (draftBlobLoad.current && await sessionWait(() => draftBlobLoad.current) === undefined) return;
     if (await sessionWait(() => composerInputRef.current?.waitForAttachments?.()) === false) return;
     const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
+    if (imageWarningFor(payload)) return;
     if (continueEnabled && !composerRunning && !pendingInteraction && !payload.images.length && !hasStatusCapsules &&
       payload.doc.nodes.every(node => node.type === "text") && inputPreferences["input.continueShortcuts"]?.includes(payload.text.trim()) &&
       (preview || (snapshot?.sessionId && can("core.continue")))) {
@@ -2362,10 +2381,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       setSending(true); setComposerError(undefined);
       try {
         if (!preview) {
-          const handle = await sessionWait(() => client.command("agent.send", {
+          const handle = await sessionWait(() => submitPromptWithImages(client, promptInputOf(address.body), () => uploadSession(composerOwner), zh, input => client.command("agent.send", {
             agentId: agent.agentId, expectedGeneration: agent.generation,
-            mode: agent.status === "running" ? "followUp" : "prompt", ...promptInputOf(address.body),
-          }));
+            mode: agent.status === "running" ? "followUp" : "prompt", ...input,
+          })));
           await sessionWait(() => waitReceipt(client, handle.requestId));
         }
         if (JSON.stringify(takeComposerSnapshot().doc) === JSON.stringify(payload.doc)) replaceDraft(emptySnapshot());
@@ -2447,7 +2466,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     try {
       if (!(await sessionWait(() => respond("cancel")))) throw new Error(zhRef.current ? "拒绝审批失败 / Could not deny the approval" : "Could not deny the approval");
       const outbound = promptInputOf(payload);
-      const handle = await sessionWait(() => client.command("core.steer", outbound));
+      const handle = await sessionWait(() => submitPromptWithImages(client, outbound, () => uploadSession(composerOwner), zh,
+        input => client.command("core.steer", input)));
       convoRef.current.trackPending({
         requestId: handle.requestId,
         text: outbound.text,
@@ -2524,7 +2544,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return;
     }
     const payload = takeComposerSnapshot();
-    if (snapshotIsEmpty(payload)) return;
+    if (snapshotIsEmpty(payload) || imageWarningFor(payload)) return;
     if (preview) {
       previewQueueSeqRef.current += 1;
       setPreviewQueue((queue) => [...queue, queueEntryOf(payload, previewQueueSeqRef.current)]);
@@ -2633,7 +2653,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       const outbound = promptInputOf(outboundPayload);
       // A waiting approval would hold the steer; deny it first, as OMP does when the user types.
       if (pendingInteraction?.kind === "approval" && !(await sessionWait(() => respond("cancel")))) return;
-      const handle = await sessionWait(() => client.command("core.steer", outbound));
+      const handle = await sessionWait(() => submitPromptWithImages(client, outbound, () => uploadSession(composerOwner), zh,
+        input => client.command("core.steer", input)));
       const pendingConvo = convoRef.current;
       pendingConvo.trackPending({
         requestId: handle.requestId,
@@ -3624,7 +3645,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   const fileWorkspace = preview ? previewProjectId : workspaceId;
                   openFileInViewer({ path, rect, ...(fileWorkspace === undefined ? {} : { workspaceId: fileWorkspace }), ...(onOpened ? { onOpened } : {}) });
                 } })}
-                submitDisabled={worktreeGated || needsAgentWorkspace || !hostWritable}
+                submitDisabled={!!imageWarning || worktreeGated || needsAgentWorkspace || !hostWritable}
                 compact={composerRunning && !composerExpanded}
                 sessionReferences
                 sessionKind={sessionKind}
@@ -3696,7 +3717,12 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                       ? t("composer.pendingInteractionHint")
                       : t("composer.idleHint", { shortcut: formatShortcut(SHORTCUTS.followUp, "hint") })
               }</p>
-              {composerError ? (
+              {imageWarning ? (
+                <div className="composer-error" role="alert">
+                  <Icon name="alert" extra="sm" />
+                  <span>{imageWarning}</span>
+                </div>
+              ) : composerError ? (
                 <div className="composer-error" role="alert">
                   <Icon name="alert" extra="sm" />
                   <span>{composerError}</span>
@@ -3852,7 +3878,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   ) : (
                     <button
                       className="send-btn"
-                      disabled={!hostWritable || worktreeGated || needsAgentWorkspace || (execution ? !execution.body || executing || !!queueEdit || composerRunning || !!pendingInteraction : queueEdit === undefined && !((btwMode || skipAsk) && textReady || promptEnabled || queueEnabled || slashExecuteReady || (preview && running) || (composerRunning && textReady)))}
+                      disabled={!!imageWarning || !hostWritable || worktreeGated || needsAgentWorkspace || (execution ? !execution.body || executing || !!queueEdit || composerRunning || !!pendingInteraction : queueEdit === undefined && !((btwMode || skipAsk) && textReady || promptEnabled || queueEnabled || slashExecuteReady || (preview && running) || (composerRunning && textReady)))}
                       onClick={() => {
                         setComposerExpanded(true);
                         if (queueEdit !== undefined) {

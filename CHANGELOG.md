@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 修复同一条消息粘贴多张截图时可能发送失败的问题。大图会分块传输，超限时输入框会显示大小、上限和处理建议，并保留草稿与附件。([#109](https://github.com/the-snowpear/omp-studio/issues/109))
+  Fixed failures when pasting multiple screenshots into one message. Large images transfer in chunks. If a message exceeds the limit, the composer shows its size, the limit and suggested next steps while keeping the draft and attachments.
+
 - 在会话中右键点击文件时，「打开方式」子菜单会在主菜单旁展开，不再出现横向滚动条。已安装的 VS Code、Cursor 和 Windsurf 会显示各自的图标。
   When you right-click a file in a conversation, the Open With submenu now opens beside the menu without a horizontal scrollbar. It shows icons for VS Code, Cursor and Windsurf when installed.
 

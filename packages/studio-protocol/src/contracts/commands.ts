@@ -44,6 +44,13 @@ export interface SessionEditorImage {
   readonly data: string;
 }
 
+/** One-use reference to bytes staged in the target Runtime session. */
+export interface StagedPromptImage {
+  readonly type: "stagedImage";
+  readonly mimeType: SessionEditorImage["mimeType"];
+  readonly uploadId: string;
+}
+
 /** Receipt-only editor content; image bytes never enter the public transcript. */
 export interface SessionEditorRestore {
   readonly editorText?: string;

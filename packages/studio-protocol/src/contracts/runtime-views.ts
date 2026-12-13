@@ -95,8 +95,20 @@ export function isWorkbenchViewKind(kind: string): kind is WorkbenchViewKind {
   return (WORKBENCH_VIEW_KINDS as readonly string[]).includes(kind);
 }
 
+/** One ordered Base64 fragment. Offsets count encoded characters. */
+export interface ComposerImageStage {
+  kind: "composer.image.stage";
+  sessionId: string;
+  uploadId: string;
+  offset: number;
+  data: string;
+  final: boolean;
+  abort?: boolean;
+}
+
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
+  | ComposerImageStage
   | { kind: "runtime.views.workbenchRead"; sessionId: string; read: WorkbenchView }
  | Extract<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }>
  | ArchiveQueryOperation
@@ -131,6 +143,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "runtime.views.workbenchRead": WorkbenchViewResults[WorkbenchViewKind];
   "browser.relayHost.status": ChromeRelayHostStatus;
   "composer.attachment.import": { uri: string; path: string; pending?: boolean };
+  "composer.image.stage": { staged: boolean };
   "composer.mentions.read": ComposerMentionResult;
   "runtime.close.confirm": { allowed: boolean };
   "interaction.form.read": { form: InteractionForm };
@@ -155,7 +168,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "live.webrtc.mute": LiveAudioState;
   "live.webrtc.release": LiveAudioState;
 }
-export const RUNTIME_VIEW_KINDS = ["runtime.views.workbenchRead", "session.tree.graph", "session.tree.compare", "tan.list", "tan.get", "loop.draftHold", "diagnostics.request.read", "browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "composer.attachment.import", "composer.mentions.read", "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "session.rewind.preview", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
+export const RUNTIME_VIEW_KINDS = ["runtime.views.workbenchRead", "session.tree.graph", "session.tree.compare", "tan.list", "tan.get", "loop.draftHold", "diagnostics.request.read", "browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "composer.attachment.import", "composer.image.stage", "composer.mentions.read", "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "session.rewind.preview", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
 export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["kind"] {
   return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
 }

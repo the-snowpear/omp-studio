@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Settings } from "../src/config/settings";
 import { StudioSecretsService } from "../src/studio/services/secrets-service";
+import { StudioRuntimeViews } from "../src/studio/services/runtime-view-service";
+import { encodeStudioFrame, parseStudioRequest, StudioFrameDecoder } from "../src/studio/bridge-protocol";
 import { StudioResourceService } from "../src/studio/services/resource-service";
 import type { SecretsOperation } from "../src/studio/secrets-protocol";
 import type { WorkbenchOperation } from "../src/studio/workbench-protocol";
@@ -199,7 +201,7 @@ function fixture() {
 						? resources.read(operation)
 						: secrets.execute(operation as SecretsOperation),
 				modelAuth: { dispose: () => {} },
-				views: { cancelClose: () => {} },
+				views: new StudioRuntimeViews(session as never, undefined as never),
 				agentBtw: { settle: async () => {} },
 				worktrees: {
 					cleanupOnShutdown: async () => {
@@ -490,6 +492,54 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 		await dispatcher.dispatch(request("steer-one", { kind: "core.steer", text: "use plan instead" }));
 		expect(serviceCalls).toEqual(["session.model.applyPending", "mode.applyPending", "permissions.applyPending"]);
 		expect(session.steerCalls).toBe(1);
+	});
+
+	test("three clipboard PNGs reach the session in order through bounded frames and cannot be reused", async () => {
+		const { session, dispatcher, request, frames } = fixture();
+		const prompt = spyOn(session, "prompt");
+		const send = (id: string, operation: StudioRequest["operation"]) => {
+			const frame = encodeStudioFrame(id, 7, request(id, operation));
+			const [decoded] = new StudioFrameDecoder().push(frame);
+			return dispatcher.dispatch(parseStudioRequest(decoded!.body));
+		};
+		const originals = [1, 2, 3].map(n => ({
+			type: "image" as const,
+			mimeType: "image/png" as const,
+			data: encodeRawPng(new Uint8Array(320 * 320 * 3).fill(n), 320, 320, 3, 0).toString("base64"),
+		}));
+		const text = "对比[图1][图2][图3]";
+		const richText = ["对比", ...originals.map((_, i) => ({ type: "image" as const, n: i + 1 }))];
+		const input = { kind: "richText.submit", mode: "prompt", sessionId: session.sessionId, text, richText } as const;
+		try {
+			expect(() => send("oversized", { ...input, images: originals })).toThrow("Frame exceeds limit");
+			const images = originals.map(({ mimeType }, i) => ({
+				type: "stagedImage" as const,
+				mimeType,
+				uploadId: `img-${i}`,
+			}));
+			for (const [i, { uploadId }] of images.entries()) {
+				const { data } = originals[i]!;
+				for (let offset = 0; offset < data.length; offset += 256 * 1024) {
+					const chunk = data.slice(offset, offset + 256 * 1024);
+					await send(`${uploadId}-${offset}`, {
+						kind: "composer.image.stage",
+						sessionId: session.sessionId,
+						uploadId,
+						offset,
+						data: chunk,
+						final: offset + chunk.length === data.length,
+					});
+				}
+			}
+			await send("submit", { ...input, images });
+			expect(frames.at(-1)!.body).toMatchObject({ status: "completed" });
+			expect(prompt).toHaveBeenCalledWith(text, expect.objectContaining({ images: originals, richText }));
+			await send("expired", { ...input, images });
+			expect(frames.at(-1)!.body).toMatchObject({ status: "failed", error: { code: "COMMAND_BLOCKED" } });
+			expect(prompt).toHaveBeenCalledTimes(1);
+		} finally {
+			dispatcher.dispose();
+		}
 	});
 
 	test("richText.submit uses the shared pending-preference hooks and preserves busy codes", async () => {

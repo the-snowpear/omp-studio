@@ -89,7 +89,7 @@ function optionalCapabilityFor(name: QueryName | CommandName, input: object): st
 const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
   ...WORKBENCH_VIEW_KINDS,
   "tan.list", "tan.get", "loop.draftHold", "session.tree.graph", "session.tree.compare", "diagnostics.request.read",
-  "composer.mentions.read", "composer.attachment.import",
+  "composer.mentions.read", "composer.attachment.import", "composer.image.stage",
   "archive.search", "archive.transcript.read", "archive.calls.list",
   "archive.messages.grep", "archive.stats.read", "history.prompts.list",
   "history.prompts.read", "session.lease.read", "session.cache.get", "session.rewind.preview",

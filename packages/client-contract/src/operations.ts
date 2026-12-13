@@ -486,12 +486,14 @@ export interface AgentDefinitionConfigureInput {
  * are accepted and rasterized to PNG by the Runtime before the model call.
  */
 export type PromptImageInput = SessionEditorImage;
+type SubmittedImage = PromptImageInput | import("@omp-studio/studio-protocol").StagedPromptImage;
 
 export type PromptTextInput = {
   readonly text: string;
   readonly richText?: readonly import("@omp-studio/studio-protocol").RichTextPart[];
   readonly images?: ReadonlyArray<PromptImageInput>;
 };
+type SubmittedPrompt = Omit<PromptTextInput, "images"> & { readonly images?: readonly SubmittedImage[] };
 
 /** Public semantic command inputs exposed by the Runtime control surface. */
 export type EvaluationCommandInputMap = { [K in EvaluationOperation["kind"]]: Omit<Extract<EvaluationOperation, {kind:K}>, "kind"> };
@@ -501,9 +503,9 @@ type WorkbenchInputMap = {
     Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd">;
 };
 export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, UpgradeInputMap, WorkbenchInputMap, ModelServicesCommandInputMap {
-  "core.prompt": PromptTextInput;
-  "core.steer": PromptTextInput;
-  "core.followUp": PromptTextInput;
+  "core.prompt": SubmittedPrompt;
+  "core.steer": SubmittedPrompt;
+  "core.followUp": SubmittedPrompt;
   "core.abort": EmptyInput;
   "queue.enqueue": { readonly text: string };
   "runtime.pause": EmptyInput;
@@ -608,7 +610,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
     readonly text: string;
     readonly mode: "prompt" | "steer" | "followUp";
     readonly richText?: readonly import("@omp-studio/studio-protocol").RichTextPart[];
-    readonly images?: ReadonlyArray<PromptImageInput>;
+    readonly images?: ReadonlyArray<SubmittedImage>;
   };
   /** Run a supported command against the chosen child session. */
   "agent.command.invoke": { readonly agentId: string; readonly expectedGeneration: number; readonly command: string; readonly args?: string };

@@ -4,7 +4,7 @@ import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientBootstrap, ClientEvent, ClientTransport, ConversationMessageItem, QueryInput } from "@omp-studio/client-contract";
 import { App } from "./App";
-import { __resetAppSettingsForTests } from "./settings/appSettings";
+import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 
@@ -22,11 +22,12 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-function createFollowUpHarness(options?: { readonly degradedPrompt?: boolean }) {
+function createFollowUpHarness(options?: { readonly degradedPrompt?: boolean; readonly stageImages?: boolean }) {
   const fixture = structuredClone(contractFixtures.bootstrap);
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
   // Capability manifest without legacy `session.queue.list`, matching modern Runtimes (`core.followUp` + `session.queue.get`).
   const capabilities = fixture.capabilityManifest.capabilities.filter((cap) => cap.id !== "session.queue.list");
+  if (options?.stageImages) capabilities.push({ id: "composer.image.stage", grade: "stable", version: 1, evidence: "test" });
   if (!capabilities.some((cap) => cap.id === "core.followUp")) {
     capabilities.push({ id: "core.followUp", grade: "stable", version: 1, evidence: "test" });
   }
@@ -78,6 +79,7 @@ function createFollowUpHarness(options?: { readonly degradedPrompt?: boolean }) 
       return () => listeners.delete(listener);
     },
     query: async (request) => {
+      if (request.queryName === "composer.image.stage") calls.push({ name: request.queryName, input: request.input });
       if (request.queryName === "capabilities.get") {
         return { ok: true, queryName: request.queryName, result: current.capabilityManifest } as never;
       }
@@ -187,7 +189,8 @@ function createFollowUpHarness(options?: { readonly degradedPrompt?: boolean }) 
   };
 }
 
-async function mountApp(client: StudioClientImpl) {
+async function mountApp(client: StudioClientImpl, preview = false) {
+  if (preview) window.history.replaceState(null, "", "/?preview=1");
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   __resetAppSettingsForTests(JSON.stringify({ language: "en", restoreLastSession: false, startupPage: "workbench" }));
@@ -197,10 +200,52 @@ async function mountApp(client: StudioClientImpl) {
   HTMLElement.prototype.scrollTo = vi.fn();
   render(<App client={client} />);
   await waitFor(() => expect(document.querySelector("#workbench")).not.toBeNull());
-  await screen.findByText("Initial task");
+  if (!preview) await screen.findByText("Initial task");
 }
 
 describe("queued follow-up timeline isolation", () => {
+  it.each([
+    { stageImages: true, preview: false },
+    { stageImages: false, preview: false },
+    { stageImages: false, preview: true },
+  ])("preserves three pathless screenshots (staging $stageImages, preview $preview)", async ({ stageImages, preview }) => {
+    const harness = createFollowUpHarness({ degradedPrompt: true, stageImages });
+    await mountApp(harness.client, preview);
+    const editor = document.querySelector<HTMLElement>('.chip-composer-editor[contenteditable="true"]')!;
+    editor.focus();
+    editor.textContent = "你看看";
+    fireEvent.input(editor);
+    const files = [1, 2, 3].map(n => new File([new Uint8Array(300 * 1024).fill(n)], "image.png", { type: "image/png" }));
+    fireEvent.paste(editor, { clipboardData: { files, getData: () => "" } });
+    await waitFor(() => expect(editor.querySelectorAll(".cm-chip-image")).toHaveLength(3));
+    if (!stageImages) {
+      for (const language of ["zh", "en", "zh"] as const) {
+        act(() => updateAppSettings({ language }));
+        await waitFor(() => expect(document.querySelector(".composer-error")?.textContent).toContain(
+          language === "zh" ? "升级 Runtime" : "Upgrade the Runtime",
+        ));
+        expect(document.querySelector(".composer-error")?.textContent).toMatch(/1\.18 MiB.*1 MiB/);
+      }
+      await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
+      expect(editor.textContent).toContain("你看看");
+      expect(editor.querySelectorAll(".cm-chip-image")).toHaveLength(3);
+      expect(harness.calls.some(call => ["composer.image.stage", "core.prompt"].includes(call.name))).toBe(false);
+      return;
+    }
+    await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
+    await waitFor(() => expect(harness.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
+    const chunks = harness.calls.filter(call => call.name === "composer.image.stage")
+      .map(call => call.input as QueryInput<"composer.image.stage">);
+    expect(chunks).toHaveLength(3);
+    const prompt = harness.calls.find(call => call.name === "core.prompt")!.input;
+    expect(prompt).toMatchObject({
+      text: expect.stringContaining("你看看"),
+      images: chunks.map(({ uploadId }) => ({ type: "stagedImage", mimeType: "image/png", uploadId })),
+    });
+    expect(JSON.stringify(prompt).length).toBeLessThan(1024);
+    expect(chunks.map(({ data }) => atob(data).charCodeAt(0))).toEqual([1, 2, 3]);
+  });
+
   it("queues Enter during streaming via core.followUp without rendering an optimistic user bubble until dequeued", async () => {
     const harness = createFollowUpHarness();
     await mountApp(harness.client);

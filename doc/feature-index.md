@@ -141,6 +141,7 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 
 | 功能 | 入口 | 命令 / query 与边界 |
 | --- | --- | --- |
+| 多图发送 / 图片大小提示 | `composer/{promptImages,importAttachment}.ts`、`workbench/WorkbenchCanvas.tsx`；Runtime `services/staged-prompt-images.ts`、`bridge-dispatcher.ts` | 小图随消息发送，大图经 `composer.image.stage` 分块暂存，执行命令时按原顺序取回。磁盘文件仍走路径引用。 |
 | Chat 类型切换、系统提示词与跨会话引用 | `conversation/ConversationEmpty.tsx`、`workbench/{WorkbenchCanvas,draftSession}`、`composer/{ChatSystemPromptControl,draftStore,sessionReference,SessionReferences}`、`preview/{fixtures,conversationFixtures}` | `session.create`、`history.locate`、`session.transcript.readPage` |
 | 对话窗 / 加载 / Store | `conversation/{ConversationPane.tsx,conversationSource.ts,conversationStore.ts,conversationEngine.ts,useConversation.ts}`、`packages/client/src/reducer.ts` | `conversation.open` 先订阅后打开，target watermark 去重；Store 限 2,000 items / 24 MiB（live block 256 KiB、tool output 64 KiB），`reducer.ts` 只推进 cursor 不存正文 |
 | 会话能力与旧端降级 | `client/{runtimeCapabilities,Runtime195Context}`、`workbench/{SessionCapabilitiesBar,Runtime195Surfaces}`、`preview/runtime195Preview.ts` | `composer.mentions.read`、`snapshot.sessionCapabilities`、`@int:` 与 `@mcp:` |

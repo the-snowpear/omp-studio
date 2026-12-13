@@ -44,6 +44,7 @@ import { readStudioTaskOptions } from "./task-options-service";
 import { readStudioAgentMessages } from "./agent-messages-service";
 import { StudioComposerMentions } from "./composer-mentions-service";
 import { StudioComposerAttachments } from "./composer-attachment-service";
+import { StagedPromptImages } from "./staged-prompt-images";
 
 type ShellRead = Extract<RuntimeViewOperation, { kind: "shell.view.read" }>;
 function shellKey(operation: Pick<ShellRead, "sessionId" | "sourceSessionId" | "agentId" | "toolCallId">): string {
@@ -69,6 +70,7 @@ export class StudioRuntimeViews {
 	#closeAttempt: AbortController | undefined;
 	#mentions: StudioComposerMentions | undefined;
 	#attachments: StudioComposerAttachments | undefined;
+	readonly promptImages = new StagedPromptImages();
 	// One open recorded command shares its journal load and native visualization across replay steps.
 	#recordedShell: { key: string; trace: Promise<ShellTrace | undefined> } | undefined;
 	constructor(
@@ -78,6 +80,7 @@ export class StudioRuntimeViews {
 	dispose(): void {
 		this.#mentions?.dispose();
 		this.#attachments?.dispose();
+		this.promptImages.clear();
 		this.cancelClose();
 		this.#recordedShell = undefined;
 	}
@@ -139,6 +142,8 @@ export class StudioRuntimeViews {
 		switch (operation.kind) {
 			case "composer.attachment.import":
 				return (this.#attachments ??= new StudioComposerAttachments(this.session)).import(operation);
+			case "composer.image.stage":
+				return this.promptImages.stage(operation);
 			case "composer.mentions.read":
 				return (this.#mentions ??= new StudioComposerMentions(this.session)).read(operation.query, operation.scope);
 			case "browser.relayHost.status":

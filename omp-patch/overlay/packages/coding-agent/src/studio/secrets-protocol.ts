@@ -54,7 +54,10 @@ export type SecretsOperation =
 			mode: "prompt" | "steer" | "followUp";
 			text: string;
 			richText: readonly StudioRichTextPart[];
-			images?: readonly { type: "image"; mimeType: string; data: string }[];
+			images?: readonly (
+				| { type: "image"; mimeType: string; data: string }
+				| import("./generated/contracts/commands").StagedPromptImage
+			)[];
 	  };
 export const SECRETS_KINDS = [
 	"secrets.session.list",

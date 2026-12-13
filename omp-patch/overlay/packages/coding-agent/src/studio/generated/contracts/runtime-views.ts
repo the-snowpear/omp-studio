@@ -153,8 +153,20 @@ export function isWorkbenchViewKind(kind: string): kind is WorkbenchViewKind {
 	return (WORKBENCH_VIEW_KINDS as readonly string[]).includes(kind);
 }
 
+/** One ordered Base64 fragment. Offsets count encoded characters. */
+export interface ComposerImageStage {
+	kind: "composer.image.stage";
+	sessionId: string;
+	uploadId: string;
+	offset: number;
+	data: string;
+	final: boolean;
+	abort?: boolean;
+}
+
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
+	| ComposerImageStage
 	| {
 			kind: "runtime.views.workbenchRead";
 			sessionId: string;
@@ -323,6 +335,9 @@ export interface RuntimeViewResultMap
 		path: string;
 		pending?: boolean;
 	};
+	"composer.image.stage": {
+		staged: boolean;
+	};
 	"composer.mentions.read": ComposerMentionResult;
 	"runtime.close.confirm": {
 		allowed: boolean;
@@ -386,6 +401,7 @@ export const RUNTIME_VIEW_KINDS = [
 	...PROMPT_HISTORY_QUERY_KINDS,
 	...MODEL_SERVICES_QUERY_KINDS,
 	"composer.attachment.import",
+	"composer.image.stage",
 	"composer.mentions.read",
 	"runtime.close.confirm",
 	"interaction.form.read",
