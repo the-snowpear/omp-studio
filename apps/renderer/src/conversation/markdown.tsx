@@ -18,6 +18,7 @@ import { SpillLink, hasStudioInternalScheme, isSpillUri, isStudioInternalUri, li
 import { FileLink, LocalFileImage } from "../files/fileLinks";
 import { parseFileReference } from "../files/fileTypes";
 import { NumericMarkdownTable } from "./NumericMarkdownTable";
+import { useStreamingInk } from "./streamingInk";
 import { SvgFigureImage } from "../graphics/SvgFigureImage";
 import { GraphicPreview } from "../graphics/GraphicPreview";
 import { graphicFormat } from "../graphics/graphic-types";
@@ -251,8 +252,10 @@ export const MarkdownText = memo(function MarkdownText({ text, streaming = false
     return next;
   }, [streaming, text]);
   const atomContext = useMemo(() => ({ ...(sessionId ? { sessionId } : {}), ...(atomReferences ? { references: atomReferences } : {}) }), [sessionId, atomReferences]);
+  const inkRoot = useRef<HTMLDivElement>(null);
+  useStreamingInk(inkRoot, streaming, text);
   return <AtomContext.Provider value={atomContext}><div className="ev-body">
-    <div className={`convo-md${streaming ? " is-streaming" : ""}`}>
+    <div ref={inkRoot} className={`convo-md${streaming ? " is-streaming" : ""}`}>
       <MarkdownBlockList blocks={parts.frozen} magic={magicKeywords} staticPreview={staticPreview} scope="frozen" />
       <MarkdownBlockList blocks={parts.pending} magic={magicKeywords} staticPreview={staticPreview} scope="pending" />
       {parts.tail.length > 0 ? <MarkdownBlock text={parts.tail} streaming={streaming} magic={magicKeywords} staticPreview={staticPreview} sourceOffset={sourceOffset} historical={historical} /> : null}

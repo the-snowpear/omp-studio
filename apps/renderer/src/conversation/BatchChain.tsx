@@ -620,6 +620,9 @@ export function BatchChain({
         {...(liveAgents === undefined ? {} : { liveAgents })}
         {...(onInspectSubagent === undefined ? {} : { onInspectSubagent })}
       />
+      {/* 摘要行的轨道常驻：单卡时 0fr，第二张卡进场那一帧才把摘要行挂进来并把轨道放开，
+          高度沿过渡长出来，首张卡不会被一行摘要瞬间顶下去。 */}
+      <div className="batch-sum-track">
       {single ? null : (
         <div className="batch-sum-line">
           <button
@@ -640,6 +643,7 @@ export function BatchChain({
           {summaryImages.length > 0 ? <ToolImageThumbs entries={summaryImages} variant="summary" /> : null}
         </div>
       )}
+      </div>
       <div className="batch-chain" id={bodyId}>
         {/* 仍在跑的链被手动收起时同步卸载全部卡片：链里的运行卡每帧都在发布，动画
             320ms 只是让看不见的重渲染多烧一段时间。轮次结束的整链折叠不在此列——那时

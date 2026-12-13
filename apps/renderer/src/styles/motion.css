@@ -440,7 +440,10 @@
 :root[data-perf-tier~="L1"] .skeleton {
   background: var(--surface-3) !important;
 }
-:root[data-perf-tier~="L1"] .skeleton::after {
+:root[data-perf-tier~="L1"] .skeleton::after,
+:root[data-perf-tier~="L1"] .archive-skeleton::after,
+:root[data-perf-tier~="L1"] .rs-skeleton::after,
+:root[data-perf-tier~="L1"] .al-skeleton .al-thumb::after {
   display: none !important;
 }
 
@@ -448,7 +451,9 @@
    happening. Hold a visible block instead of a frozen sliver. */
 :root[data-perf-tier~="L1"] .progress-fill::after,
 :root[data-perf-tier~="L1"] .tc-progress .jw-bar-track.indeterminate .jw-bar-fill,
-:root[data-perf-tier~="L1"] .mb-loadbar.is-loading::after {
+:root[data-perf-tier~="L1"] .mb-loadbar.is-loading::after,
+:root[data-perf-tier~="L1"] .stats-progress::after,
+:root[data-perf-tier~="L1"] .hjob-progress.is-sweep > i {
   animation: none !important;
 }
 :root[data-perf-tier~="L1"] .tc-progress .jw-bar-track.indeterminate .jw-bar-fill {
@@ -456,7 +461,9 @@
   width: 100% !important;
   opacity: 0.45;
 }
-:root[data-perf-tier~="L1"] .mb-loadbar.is-loading::after {
+:root[data-perf-tier~="L1"] .mb-loadbar.is-loading::after,
+:root[data-perf-tier~="L1"] .stats-progress::after,
+:root[data-perf-tier~="L1"] .hjob-progress.is-sweep > i {
   transform: none !important;
   width: 100% !important;
   opacity: 0.45;

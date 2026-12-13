@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useS
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { ActivityLine } from "./ActivityLine";
+import { LeavingSlot } from "./messageMotion";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { ConversationSkeleton } from "./ConversationSkeleton";
 import { ConversationMinimap } from "./ConversationMinimap";
@@ -347,7 +348,7 @@ export function ConversationPane({
   ) : showWelcome ? (
     <>
       {welcome}
-      {activity === undefined ? null : <ActivityLine {...activity} />}
+      <LeavingSlot key={switchKey} value={activity} className="msg-leaving">{(shown) => <ActivityLine {...shown} />}</LeavingSlot>
       {afterActivity}
     </>
   ) : (
@@ -419,7 +420,7 @@ export function ConversationPane({
       {state.hydrateStatus === "resyncing" ? (
         <div className="convo-notice info" role="status">{zh ? "正在同步" : "Syncing"}</div>
       ) : null}
-      {activity === undefined ? null : <ActivityLine {...activity} />}
+      <LeavingSlot key={switchKey} value={activity} className="msg-leaving">{(shown) => <ActivityLine {...shown} />}</LeavingSlot>
       {afterActivity}
     </>
   );

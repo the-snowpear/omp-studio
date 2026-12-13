@@ -2,7 +2,7 @@ import { useSecondaryOwner } from "../../conversationWorkspace/secondaryOwner";
 import { useOwnerState } from "../../conversationWorkspace/SessionSurface";
 import { secondaryRead } from "../../conversationWorkspace/projectReads";
 import { readWorkbench, supportsWorkbenchReads } from "../../workbenchRead";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import type { SettingsRegistryItem, SettingsRegistryResultMap, SettingsRegistryScope, SettingsRegistryValue } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../../AppSelect";
@@ -19,6 +19,9 @@ import { registryOptionLabel } from "./optionLabels";
 import { lazyPanel } from "../../DeferredPanel";
 const RegistryRuleControl = lazyPanel(() => import("./customControls").then(module => ({ default: module.RegistryRuleControl })));
 import type * as RegistryPreview from "./settingsRegistryPreview";
+import { FoldEditor, FoldToggle, InlineApplyInput, KeyChip, RowNote, useFoldEditor, valueSummary } from "./rowParts";
+import { groupRegistryRows, registryGroupLabel } from "./registryGroups";
+import { Icon } from "../../icons";
 import "../featureSettings.css";
 
 interface RegistryState {
@@ -132,7 +135,8 @@ export function useSettingsRegistry(): RegistryState {
 /** A missing capability keeps existing older-Runtime entrypoints rather than probing unknown operations. */
 export function SettingsRegistryPane({ group, inspectBackend, fallback, exclude = registryCustomSettingIds }: { group: ActiveSettingsGroup; inspectBackend?: "hindsight" | "mnemopi" | undefined; fallback?: ReactNode; exclude?: ReadonlySet<string> }) {
   const state = useSettingsRegistry();
-  const { t } = useI18n(), { preview, marks } = usePreviewMode();
+  const { t, resolvedLanguage } = useI18n(), { preview, marks } = usePreviewMode();
+  const zh = resolvedLanguage === "zh";
   const [scope, setScope] = useSettingsScope();
   const sharedScope = useHasSettingsScope();
   if (!state.modern) return <>{fallback}</>;
@@ -143,14 +147,26 @@ export function SettingsRegistryPane({ group, inspectBackend, fallback, exclude 
     const domain = item.id.split(".", 1)[0];
     return (domain !== "hindsight" && domain !== "mnemopi") || domain === backend || domain === inspectBackend;
   });
-  return <section className="feature-settings" aria-label={t("settings.registry.title")}>
-    {!sharedScope ? <label className="small muted">{t("settings.registry.scope")}<AppSelect className="select" aria-label={t("settings.registry.scope")} value={scope} onChange={event => setScope(event.target.value as SettingsRegistryScope)}><option value="global">{t("settings.registry.global")}</option><option value="session">{t("settings.registry.session")}</option></AppSelect></label> : null}
-    {preview && marks ? <span className="feature-eyebrow">{t("common.demo")}</span> : null}
-    {state.loading ? <p role="status">{t("settings.registry.loading")}</p> : null}
-    {rows.map(item => <RegistryRow key={item.id} item={item} scope={scope} state={state} />)}
+  const groups = groupRegistryRows(rows);
+  return <section className="feature-settings rs-pane" aria-label={t("settings.registry.title")}>
+    {!sharedScope || (preview && marks) ? <div className="rs-pane-head">
+      {!sharedScope ? <label className="small muted">{t("settings.registry.scope")}<AppSelect className="select" aria-label={t("settings.registry.scope")} value={scope} onChange={event => setScope(event.target.value as SettingsRegistryScope)}><option value="global">{t("settings.registry.global")}</option><option value="session">{t("settings.registry.session")}</option></AppSelect></label> : null}
+      {preview && marks ? <span className="feature-eyebrow">{t("common.demo")}</span> : null}
+    </div> : null}
+    {state.loading ? <RegistryLoading label={t("settings.registry.loading")} /> : null}
+    {groups.map(({ group, rows: list }, index) => <div className="rs-group" key={group || "other"} style={{ "--i": Math.min(index, 8) } as CSSProperties}>
+      {groups.length > 1 ? <h4 className="rs-group-head"><span>{registryGroupLabel(group, zh)}</span><span className="rs-group-count">{list.length}</span></h4> : null}
+      <div className="rs-list">{list.map(item => <RegistryRow key={item.id} item={item} scope={scope} state={state} />)}</div>
+    </div>)}
     {state.error ? <p className="feature-error" role="alert">{state.error}</p> : null}
-    {state.notice && (!preview || marks) ? <p role="status">{t(preview ? "settings.registry.demoSaved" : "settings.registry.saved")}</p> : null}
+    {state.notice && (!preview || marks) ? <p className="rs-saved" role="status"><Icon name="check" />{t(preview ? "settings.registry.demoSaved" : "settings.registry.saved")}</p> : null}
   </section>;
+}
+function RegistryLoading({ label }: { label: string }) {
+  return <div className="rs-loading" role="status" aria-label={label}>
+    <span className="rs-loading-label"><span className="rs-spinner" aria-hidden="true" />{label}</span>
+    {[0, 1, 2].map(index => <span key={index} className="rs-skeleton" aria-hidden="true" style={{ "--i": index } as CSSProperties}><i /><i /><i /></span>)}
+  </div>;
 }
 function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope: SettingsRegistryScope; state: RegistryState }) {
   const { t, resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
@@ -165,34 +181,50 @@ function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope
   const wrongScope = item.scopePolicy === "global_only" && scope === "session";
   const disabled = readOnly || wrongScope || state.busy || state.loading || !state.supports("settings.value.set");
   const save = async (next: SettingsRegistryValue) => { if (await state.save(item.id, next, scope) && item.secret) setDraft(""); };
+  const structured = ["array", "record", "json"].includes(item.type);
   const apply = () => {
     let next: SettingsRegistryValue = draft;
     try {
       if (item.type === "number") next = draft === "" ? null : Number(draft);
-      else if (["array", "record", "json"].includes(item.type)) next = JSON.parse(draft) as SettingsRegistryValue;
+      else if (structured) next = JSON.parse(draft) as SettingsRegistryValue;
     } catch { setJsonError(true); return; }
     setJsonError(false); void save(next);
   };
+  const revert = () => { setDraft(item.secret ? "" : serialized); setJsonError(false); };
+  const dirty = item.secret ? draft !== "" : draft !== serialized;
+  const fold = useFoldEditor(structured && !layered && dirty, structured && jsonError);
   const choices = item.values ?? item.options?.map(option => option.value) ?? [];
   const sessionOverride = item.source === "runtime" || item.editableLayers?.session != null;
   const globalOverride = item.editableLayers?.global != null || item.secret && item.source === "global";
   const canClear = !readOnly && !state.busy && !state.loading && state.supports("settings.override.clear");
-  return <div data-setting-id={item.id}><SettingRow label={copy.label} desc={copy.description} source={settingSourceBadge(item.source)} wide={layered || ["array", "record", "json"].includes(item.type)}>
+  const showEffective = !item.secret && JSON.stringify(item.effectiveValue) !== JSON.stringify(value);
+  const effective = format(item.effectiveValue);
+  const notes = showEffective || readOnly || wrongScope || item.warning || item.restartRequired || item.secret ? <>
+    {item.secret ? <RowNote tone={item.configured ? "accent" : "neutral"} icon={item.configured ? "lock" : "unlock"}>{t(item.configured ? "settings.registry.configured" : "settings.registry.notConfigured")}</RowNote> : null}
+    {showEffective ? <RowNote tone="info" icon="zap">{t("settings.registry.effective")}: <code>{effective.length > 80 ? `${effective.slice(0, 80)}…` : effective || "—"}</code></RowNote> : null}
+    {readOnly ? <RowNote icon="lock">{t("settings.registry.readOnly")}</RowNote> : null}
+    {wrongScope ? <RowNote tone="warn" icon="info">{t("settings.registry.globalOnly")}</RowNote> : null}
+    {item.restartRequired ? <RowNote tone="warn" icon="refresh">{t("settings.registry.restart")}</RowNote> : null}
+    {item.warning ? <RowNote tone="warn" icon="alert" role="note">{t("settings.registry.warning")} {item.warning}</RowNote> : null}
+  </> : null;
+  const meta = <>
+    <KeyChip id={item.id} zh={zh} />
+    {sessionOverride && item.scopePolicy === "session_or_global" ? <button type="button" className="rs-meta-action" disabled={!canClear} onClick={() => void state.clear(item.id, "session")}><Icon name="undo" />{t("settings.registry.clearSession")}</button> : null}
+    {scope === "global" && globalOverride ? <button type="button" className="rs-meta-action" disabled={!canClear} onClick={() => void state.clear(item.id, "global")}><Icon name="undo" />{t("settings.registry.clearGlobal")}</button> : null}
+  </>;
+  const jsonMessage = jsonError ? t("settings.registry.jsonError") : undefined;
+  return <div data-setting-id={item.id}><SettingRow className="rs-row" label={copy.label} desc={copy.description} source={settingSourceBadge(item.source)} wide={layered} meta={meta} notes={notes}
+    extra={structured && !layered ? <FoldEditor fold={fold} label={copy.label} value={draft} zh={zh} kind="json" disabled={disabled} dirty={dirty} canApply={dirty}
+      onChange={next => { setDraft(next); setJsonError(false); }} onApply={apply} onRevert={revert} applyLabel={t("settings.registry.apply")} error={jsonMessage} /> : undefined}>
     <div className="feature-control runtime-setting-control">
-      <code className="small muted">{item.id}</code>
-      {item.secret ? <><span className="small muted">{t(item.configured ? "settings.registry.configured" : "settings.registry.notConfigured")}</span><input className="input" type="password" autoComplete="new-password" aria-label={copy.label} value={draft} disabled={disabled} onChange={event => setDraft(event.target.value)} /><button className="btn small outline" disabled={disabled || !draft} onClick={apply}>{t("settings.registry.apply")}</button></>
+      {item.secret ? <InlineApplyInput secret label={copy.label} value={draft} onChange={setDraft} dirty={dirty} canApply={!!draft} disabled={disabled}
+        onApply={apply} onRevert={revert} applyLabel={t("settings.registry.apply")} placeholder={item.configured ? "••••••••" : undefined} />
         : layered ? <RegistryRuleControl item={item} scope={scope} disabled={disabled || !item.editableLayers} zh={zh} label={copy.label} save={next => void save(next)} />
         : item.type === "boolean" ? <Switch label={copy.label} checked={value === true} disabled={disabled} onChange={next => void save(next)} />
         : item.type === "enum" ? <AppSelect className="select" aria-label={copy.label} disabled={disabled} value={String(value ?? "")} onChange={event => void save(event.target.value)}>{choices.map(option => <option key={option} value={option}>{copy.options?.[option]?.[zh ? 0 : 1] ?? registryOptionLabel(option, resolvedLanguage, option, item.id)}</option>)}</AppSelect>
-        : <>{["array", "record", "json"].includes(item.type) ? <textarea className="input mono" rows={4} aria-label={copy.label} value={draft} disabled={disabled} onChange={event => { setDraft(event.target.value); setJsonError(false); }} /> : <input className="input" type={item.type === "number" ? "number" : "text"} aria-label={copy.label} disabled={disabled} value={draft} onChange={event => setDraft(event.target.value)} />}<button className="btn small outline" disabled={disabled} onClick={apply}>{t("settings.registry.apply")}</button></>}
-      {sessionOverride && item.scopePolicy === "session_or_global" ? <button className="btn small ghost" disabled={!canClear} onClick={() => void state.clear(item.id, "session")}>{t("settings.registry.clearSession")}</button> : null}
-      {scope === "global" && globalOverride ? <button className="btn small ghost" disabled={!canClear} onClick={() => void state.clear(item.id, "global")}>{t("settings.registry.clearGlobal")}</button> : null}
-      {!item.secret && JSON.stringify(item.effectiveValue) !== JSON.stringify(value) ? <span className="small muted">{t("settings.registry.effective")}: {format(item.effectiveValue)}</span> : null}
-      {readOnly ? <span className="small muted">{t("settings.registry.readOnly")}</span> : null}
-      {wrongScope ? <span className="small muted">{t("settings.registry.globalOnly")}</span> : null}
-      {item.warning ? <p role="note" className="small">{t("settings.registry.warning")} {item.warning}</p> : null}
-      {item.restartRequired ? <span className="small muted">{t("settings.registry.restart")}</span> : null}
-      {jsonError ? <span role="alert">{t("settings.registry.jsonError")}</span> : null}
+        : structured ? <FoldToggle fold={fold} summary={valueSummary(draft, "json", zh)} zh={zh} disabled={disabled} />
+        : <InlineApplyInput label={copy.label} type={item.type === "number" ? "number" : "text"} value={draft} onChange={setDraft} dirty={dirty} canApply={dirty} disabled={disabled}
+          onApply={apply} onRevert={revert} applyLabel={t("settings.registry.apply")} />}
     </div>
   </SettingRow></div>;
 }

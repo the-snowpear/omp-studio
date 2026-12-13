@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { ExtensionLayerEntry, ExtensionLayersReadResult } from "@omp-studio/studio-protocol";
-import { Icon } from "../icons";
+import { Icon, type IconName } from "../icons";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { usePreviewMode } from "../preview/PreviewContext";
@@ -19,7 +19,7 @@ type Scope = "global" | "project";
  * greyed out with the reason instead of a dead switch.
  */
 export function ExtensionLayersPane({ client, sessionId, visible }: { client: StudioClient; sessionId?: string | undefined; visible: boolean }) {
-  const { t } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const { preview, marks } = usePreviewMode();
   const runtime = useRuntime195();
   const supported = preview || runtime.has("extensions.layers.get");
@@ -75,42 +75,83 @@ export function ExtensionLayersPane({ client, sessionId, visible }: { client: St
 
   if (!supported) return <div className="ext-layers"><UpgradeNotice /></div>;
   const projectAvailable = data?.projectAvailable ?? true;
+  const zh = resolvedLanguage === "zh";
+  const all = data?.items ?? [];
+  const enabledCount = all.filter(item => item.enabled).length;
+  const lockedCount = all.filter(item => item.locked).length;
+  const groups = SOURCE_ORDER.map(source => ({ source, rows: items.filter(item => item.source === source) })).filter(group => group.rows.length > 0);
+  let order = 0;
 
   return <div className="ext-layers">
-    <div className="ext-layers-head">
-      <div className="seg" role="group" aria-label={t("r195.ext.scopeAria")}>
-        <button type="button" className={scope === "global" ? "active" : ""} aria-pressed={scope === "global"} onClick={() => setScope("global")}>{t("r195.ext.global")}</button>
+    <div className="ext-toolbar">
+      <div className="seg ext-scope" role="group" aria-label={t("r195.ext.scopeAria")}>
+        <button type="button" className={scope === "global" ? "active" : ""} aria-pressed={scope === "global"} onClick={() => setScope("global")}><Icon name="globe" extra="xs" />{t("r195.ext.global")}</button>
         <button type="button" className={scope === "project" ? "active" : ""} aria-pressed={scope === "project"} disabled={!projectAvailable}
-          data-tip={projectAvailable ? undefined : t("r195.ext.noProject")} onClick={() => setScope("project")}>{t("r195.ext.project")}</button>
+          data-tip={projectAvailable ? undefined : t("r195.ext.noProject")} onClick={() => setScope("project")}><Icon name="folder" extra="xs" />{t("r195.ext.project")}</button>
       </div>
-      <input className="input ext-layers-search" type="search" value={filter} onChange={event => setFilter(event.target.value)}
-        placeholder={t("r195.ext.search")} aria-label={t("r195.ext.search")} />
+      <label className="ext-search">
+        <Icon name="search" extra="sm" />
+        <input type="search" value={filter} onChange={event => setFilter(event.target.value)}
+          placeholder={t("r195.ext.search")} aria-label={t("r195.ext.search")} />
+      </label>
       <DemoMark marks={preview && marks} />
+      {data ? <div className="ext-stats" aria-live="polite">
+        <span className="cap-sum-stat"><Icon name="layers" extra="xs" /><strong>{all.length}</strong><span className="muted">{zh ? "项" : "total"}</span></span>
+        <span className="cap-sum-stat"><span className="dot green" /><strong>{enabledCount}</strong><span className="muted">{zh ? "已启用" : "enabled"}</span></span>
+        {lockedCount ? <span className="cap-sum-stat"><Icon name="lock" extra="xs" /><strong>{lockedCount}</strong><span className="muted">{zh ? "已锁定" : "locked"}</span></span> : null}
+      </div> : null}
     </div>
-    <p className="muted small ext-layers-hint">{scope === "global" ? t("r195.ext.globalHint") : t("r195.ext.projectHint")}</p>
+    <p className="ext-layers-hint" key={`${scope}-hint`}><Icon name="info" extra="xs" />{scope === "global" ? t("r195.ext.globalHint") : t("r195.ext.projectHint")}</p>
     {error ? <p className="r195-error" role="alert">{error}</p> : null}
-    {loading && !data ? <p className="r195-empty" role="status">{t("r195.common.loading")}</p> : null}
-    {data && items.length === 0 ? <p className="r195-empty">{filter ? t("r195.ext.noMatch") : t("r195.ext.empty")}</p> : null}
-    <ul className="ext-layers-list">
-      {items.map(item => {
-        const state = scope === "global" ? item.globalState : item.projectState;
-        return <li key={item.id} className={`ext-layer-row${item.locked ? " locked" : ""}`}>
-          <div className="ext-layer-main">
-            <div className="ext-layer-title">
-              <span className="ext-layer-name">{item.name}</span>
-              <span className={`r195-pill ${SOURCE_TONE[item.source]}`}>{t(`r195.ext.source.${item.source}`)}</span>
-              {state !== "default" ? <span className="ext-layer-state">{t(`r195.ext.state.${state}`)}</span> : null}
-            </div>
-            {item.description ? <p className="ext-layer-desc">{item.description}</p> : null}
-            {item.locked ? <p className="ext-layer-lock"><Icon name="lock" extra="xs" />{t(`r195.ext.lock.${item.lockReason ?? "policy-locked"}`)}</p> : null}
-          </div>
-          <span data-tip={item.locked ? t(`r195.ext.lock.${item.lockReason ?? "policy-locked"}`) : undefined}>
-            <Switch checked={item.enabled} disabled={item.locked || pending !== null || !runtime.has("extensions.layers.set")} label={t("r195.ext.toggle", { name: item.name })} onChange={next => void toggle(item, next)} />
-          </span>
-        </li>;
-      })}
-    </ul>
+    {loading && !data ? <div className="ext-empty" role="status"><span className="spinner" aria-hidden="true" /><span>{t("r195.common.loading")}</span></div> : null}
+    {data && items.length === 0 ? <div className="ext-empty">
+      <span className="ext-tile is-lg" data-source="none" aria-hidden="true"><Icon name={filter ? "search" : "puzzle"} /></span>
+      <strong>{filter ? t("r195.ext.noMatch") : t("r195.ext.empty")}</strong>
+      {filter ? <button type="button" className="btn small outline" onClick={() => setFilter("")}>{zh ? "清除搜索" : "Clear search"}</button> : null}
+    </div> : null}
+    <div className="ext-groups" key={`${scope}-groups`}>
+      {groups.map(group => <section className="ext-group" key={group.source} aria-label={t(`r195.ext.source.${group.source}`)}>
+        <header className="ext-group-head">
+          <span className="ext-group-title">{t(`r195.ext.source.${group.source}`)}</span>
+          <span className="ext-group-count">{group.rows.length}</span>
+          <span className="ext-group-rule" aria-hidden="true" />
+        </header>
+        <ul className="ext-layers-list">
+          {group.rows.map(item => {
+            const state = scope === "global" ? item.globalState : item.projectState;
+            const lockText = item.locked ? t(`r195.ext.lock.${item.lockReason ?? "policy-locked"}`) : "";
+            return <li key={item.id} className={`ext-layer-row${item.locked ? " locked" : ""}${item.enabled ? " is-on" : ""}${pending === item.id ? " is-pending" : ""}`}
+              style={{ "--i": Math.min(order++, 8) } as CSSProperties}>
+              <div className="ext-layer-summary">
+                <span className="ext-tile" data-source={item.source} aria-hidden="true"><Icon name={SOURCE_ICON[item.source]} extra="sm" /></span>
+                <div className="ext-layer-main">
+                  <div className="ext-layer-title">
+                    <span className="ext-layer-name">{item.name}</span>
+                    <span className={`r195-pill ${SOURCE_TONE[item.source]}`}>{t(`r195.ext.source.${item.source}`)}</span>
+                    {state !== "default" ? <span className="ext-layer-state" data-state={state}>{t(`r195.ext.state.${state}`)}</span> : null}
+                  </div>
+                  {item.description ? <p className="ext-layer-desc">{item.description}</p> : null}
+                </div>
+                <div className="ext-layer-actions">
+                  <span className="ext-layer-live" data-on={item.enabled ? "" : undefined}>
+                    {pending === item.id ? <span className="spinner" aria-hidden="true" /> : <i aria-hidden="true" />}
+                    {item.enabled ? (zh ? "生效中" : "Active") : (zh ? "未生效" : "Inactive")}
+                  </span>
+                  <span data-tip={lockText || undefined}>
+                    <Switch checked={item.enabled} disabled={item.locked || pending !== null || !runtime.has("extensions.layers.set")} label={t("r195.ext.toggle", { name: item.name })} onChange={next => void toggle(item, next)} />
+                  </span>
+                </div>
+              </div>
+              {item.locked ? <p className="ext-layer-lock"><Icon name="lock" extra="xs" /><span>{lockText}</span>{item.lockedByLayer ? <span className="ext-layer-lock-by">{LOCK_LAYER[item.lockedByLayer]?.[zh ? 0 : 1] ?? item.lockedByLayer}</span> : null}</p> : null}
+            </li>;
+          })}
+        </ul>
+      </section>)}
+    </div>
   </div>;
 }
 
+const SOURCE_ORDER: ExtensionLayerEntry["source"][] = ["builtin", "user", "project", "plugin"];
+const SOURCE_ICON: Record<ExtensionLayerEntry["source"], IconName> = { builtin: "shield", user: "user", project: "folder", plugin: "puzzle" };
+const LOCK_LAYER: Record<string, readonly [string, string]> = { global: ["来自全局层", "Global layer"], project: ["来自项目层", "Project layer"], env: ["来自环境变量", "Environment"], overlay: ["来自覆盖层", "Overlay"], policy: ["来自策略", "Policy"] };
 const SOURCE_TONE: Record<ExtensionLayerEntry["source"], string> = { builtin: "blue", user: "green", project: "purple", plugin: "amber" };

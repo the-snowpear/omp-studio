@@ -1,0 +1,302 @@
+/* Agent Hub · 后台任务: a job tree with connector lines, a status-coloured
+   stripe and light per row, a progress track for running jobs, and an
+   inspector that folds open under its row. */
+
+/* ---------- Toolbar: status tallies + the cancel rule ---------- */
+.hjob-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8) var(--sp-12);
+  margin-bottom: var(--sp-12);
+}
+.hjob-tallies { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); }
+.hjob-tally {
+  --tone: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  height: 26px;
+  padding: 0 var(--sp-10);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  animation: var(--motion-pop);
+}
+.hjob-tally b { font-weight: var(--fw-semibold); color: var(--text); font-variant-numeric: tabular-nums; }
+.hjob-tally.is-total { background: var(--surface-2); border-color: transparent; color: var(--text-3); }
+.hjob-tally.is-total b { font-size: var(--fs-13); }
+.hjob-tally[data-zero] { opacity: 0.55; }
+.hjob-tally-dot { width: 7px; height: 7px; border-radius: var(--r-full); background: var(--tone); }
+.hjob-tally[data-tone="running"] { --tone: var(--accent); }
+.hjob-tally[data-tone="done"] { --tone: var(--green); }
+.hjob-tally[data-tone="failed"] { --tone: var(--red); }
+.hjob-tally[data-tone="running"]:not([data-zero]) {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  box-shadow: 0 0 calc(12px * var(--lux-k)) calc(-4px * var(--lux-k))
+    color-mix(in srgb, var(--accent) calc(60% * var(--lux-k)), transparent);
+}
+.hjob-tally[data-tone="running"]:not([data-zero]) .hjob-tally-dot { animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite; }
+.hjob-tally[data-tone="failed"]:not([data-zero]) { border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+.hjob-note {
+  padding: var(--sp-4) var(--sp-10);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+/* ---------- Tree geometry ----------
+   Each row wrapper is indented by depth; lines live in the indent. An
+   elbow column sits under the parent's icon centre (--hjob-cx), so a
+   parent's stem drops straight into its children's elbows. */
+.hub-job-tree {
+  --hjob-indent: 36px;
+  --hjob-cx: 23px;
+  --hjob-cy: 23px;
+  --hjob-gap: var(--sp-8);
+  --hjob-line: var(--border-strong);
+}
+.hjob {
+  position: relative;
+  padding-left: calc(var(--depth, 0) * var(--hjob-indent));
+  padding-bottom: var(--hjob-gap);
+  animation: var(--motion-reveal);
+  animation-delay: calc(var(--i, 0) * var(--stagger));
+}
+.hjob-rails { position: absolute; inset: 0; pointer-events: none; }
+.hjob-rail,
+.hjob-elbow,
+.hjob-stem { position: absolute; display: block; }
+.hjob-rail {
+  top: 0;
+  bottom: 0;
+  left: calc(var(--lv) * var(--hjob-indent) + var(--hjob-cx));
+  width: 1px;
+  background: var(--hjob-line);
+}
+.hjob-elbow {
+  top: 0;
+  left: calc(var(--lv) * var(--hjob-indent) + var(--hjob-cx));
+  width: calc(var(--hjob-indent) - var(--hjob-cx) - 2px);
+  height: var(--hjob-cy);
+  border-left: 1px solid var(--hjob-line);
+  border-bottom: 1px solid var(--hjob-line);
+  border-bottom-left-radius: var(--r-8);
+}
+/* the dot where a line meets a card, tinted by the child's state */
+.hjob-elbow::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-full);
+  background: var(--hjob-dot, var(--hjob-line));
+}
+.hjob[data-tone="running"] { --hjob-dot: var(--accent); }
+.hjob[data-tone="done"] { --hjob-dot: var(--green); }
+.hjob[data-tone="failed"] { --hjob-dot: var(--red); }
+.hjob[data-tone="queued"] { --hjob-dot: var(--amber); }
+.hjob-stem {
+  bottom: 0;
+  height: var(--hjob-gap);
+  left: calc(var(--depth, 0) * var(--hjob-indent) + var(--hjob-cx));
+  width: 1px;
+  background: var(--hjob-line);
+}
+
+/* ---------- Row card ---------- */
+.hub-job-tree .hjob > .hub-job {
+  --tone: var(--text-faint);
+  position: relative;
+  align-items: flex-start;
+  margin-bottom: 0;
+  padding: var(--sp-10);
+  border-radius: var(--r-10);
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur) var(--ease-out),
+    translate var(--dur-fast) var(--ease-out);
+}
+.hub-job-tree .hub-job[data-tone="running"] { --tone: var(--accent); }
+.hub-job-tree .hub-job[data-tone="done"] { --tone: var(--green); }
+.hub-job-tree .hub-job[data-tone="failed"] { --tone: var(--red); }
+.hub-job-tree .hub-job[data-tone="queued"] { --tone: var(--amber); }
+/* status stripe */
+.hub-job-tree .hjob > .hub-job::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: var(--sp-10);
+  bottom: var(--sp-10);
+  width: 3px;
+  border-radius: 0 var(--r-full) var(--r-full) 0;
+  background: var(--tone);
+  opacity: 0.85;
+}
+.hub-job-tree .hub-job[data-tone="muted"]::before { opacity: 0.4; }
+.hub-job-tree .hjob > .hub-job:hover {
+  border-color: var(--border-strong);
+  translate: 0 -1px;
+  box-shadow: 0 6px 18px -14px var(--lux-shade),
+    0 0 calc(18px * var(--lux-k)) calc(-10px * var(--lux-k)) color-mix(in srgb, var(--tone) calc(50% * var(--lux-k)), transparent);
+}
+.hub-job-tree .hjob > .hub-job.selected {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  box-shadow: 0 0 0 3px var(--accent-softer),
+    0 10px 28px -18px color-mix(in srgb, var(--accent) calc(70% * var(--lux-k)), transparent);
+}
+.hub-job-tree .hjob > .hub-job:focus-visible {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-softer);
+}
+
+/* icon tile + status light */
+.hjob-ic { position: relative; margin-top: 0; }
+.hjob-light {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--r-full);
+  background: var(--tone);
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 calc(8px * var(--lux-k)) color-mix(in srgb, var(--tone) calc(80% * var(--lux-k)), transparent);
+}
+.hub-job.selected .hjob-light { border-color: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.hjob-ic[data-tone="muted"] .hjob-light { box-shadow: none; }
+.hjob-ic[data-tone="running"] .hjob-light::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background: var(--tone);
+  animation: omp-ping var(--loop-pulse) var(--ease-out) infinite;
+}
+.hjob-ic[data-tone="running"] {
+  box-shadow: 0 0 calc(14px * var(--lux-k)) calc(-4px * var(--lux-k))
+    color-mix(in srgb, var(--tone) calc(55% * var(--lux-k)), transparent);
+}
+
+/* body */
+.hub-job-tree .hub-job .jb-label { display: flex; flex-direction: column; gap: var(--sp-2); }
+.hjob-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  line-height: 1.4;
+}
+.hjob-title > .ellipsis { min-width: 0; }
+.hjob-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+  height: 18px;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-regular);
+}
+.hjob-caption { display: block; }
+.hub-job-tree .hub-job .jb-label .hub-job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-top: 0;
+}
+.hjob-sep { opacity: 0.5; }
+.hjob-dur { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.hjob-dur .ic { opacity: 0.7; }
+.hjob-stage { display: block; color: var(--text-2); }
+.hjob-progress {
+  position: relative;
+  display: block;
+  height: 3px;
+  margin: var(--sp-4) 0 var(--sp-2);
+  max-width: 420px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.hjob-progress > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 60%, transparent), var(--accent));
+  box-shadow: 0 0 calc(8px * var(--lux-k)) color-mix(in srgb, var(--accent) calc(70% * var(--lux-k)), transparent);
+  transition: width var(--dur-slow) var(--ease-out);
+}
+.hjob-progress.is-sweep > i {
+  width: 100%;
+  background: linear-gradient(90deg, transparent, var(--accent) 35%, var(--accent) 65%, transparent);
+  animation: omp-sweep var(--loop-drift) var(--ease-loop) infinite;
+}
+.hub-job-tree .hub-job .jb-label .hjob-out {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  margin-top: var(--sp-2);
+  padding: var(--sp-4) var(--sp-8);
+  border-radius: var(--r-6);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+.hjob-out .ic { flex: none; margin-top: 1px; }
+.hjob-out.is-ok { color: var(--green); background: var(--green-soft); }
+.hjob-out.is-err { color: var(--red); background: var(--red-soft); }
+.hjob[data-tone="muted"] .hjob-out.is-err { color: var(--text-3); background: var(--surface-2); }
+
+/* right side: state, cancel, chevron */
+.hjob-side {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex: none;
+  min-height: 24px;
+}
+.hjob-cancel { height: 24px; }
+.hjob-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-6);
+  color: var(--text-3);
+  transition: rotate var(--dur) var(--ease-out), color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.hub-job:hover .hjob-chev { color: var(--text); background: var(--surface-hover); }
+.hjob.is-open .hjob-chev { rotate: 180deg; color: var(--accent); }
+
+/* inspector fold: grows open from 0fr under its row */
+.hjob-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out);
+}
+@starting-style {
+  .hjob-fold { grid-template-rows: 0fr; opacity: 0.4; }
+}
+.hjob-fold-inner { min-height: 0; overflow: hidden; }
+.hjob-fold-inner > * { margin-top: var(--sp-6); }
+.hjob-fold-inner > * { animation: var(--motion-fade); animation-delay: var(--stagger); }
+
+@media (max-width: 760px) {
+  .hjob-toolbar { flex-direction: column; align-items: flex-start; }
+}

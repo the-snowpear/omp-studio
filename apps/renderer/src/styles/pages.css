@@ -1386,60 +1386,7 @@ img.profile-edit-avatar-img { display: block; }
 /* ---------- 诊断中心（页面本体见 styles/diagnostics.css） ---------- */
 .diag-section { margin-bottom: var(--sp-20); }
 .diag-section > h3 { font-size: var(--fs-14); font-weight: var(--fw-semibold); margin-bottom: var(--sp-8); display: flex; align-items: center; gap: var(--sp-8); }
-/* ---------- 统计页：整页内嵌原生面板 ----------
-   顶部标签栏以下的整块区域就是原生 `omp stats` 网页本身，不加工具条、不加外框、
-   不留内边距，避免和面板自己已有的头部（范围切换、Sync DB）重复一套控件。 */
-.page-body:has(.stats-page) {
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.stats-page { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-
-.stats-frame { position: relative; flex: 1 1 auto; min-height: 0; background: var(--surface); overflow: hidden; }
-.stats-frame-body { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
-
-/* 连接中 / 失败态：只在这两种情况下占用整块区域 */
-.stats-overlay {
-  position: absolute; inset: 0; z-index: 2;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-8);
-  background: var(--surface); text-align: center; padding: var(--sp-24);
-}
-.stats-overlay-title { font-size: var(--fs-13); font-weight: var(--fw-medium); color: var(--text); }
-.stats-overlay-detail { font-size: var(--fs-12); color: var(--text-3); max-width: 42ch; line-height: 1.6; }
-.stats-spinner {
-  width: 20px; height: 20px; border-radius: 50%;
-  border: 2px solid var(--border); border-top-color: var(--accent);
-  animation: omp-spin var(--loop-spin) linear infinite;
-}
-
-.stats-fallback {
-  flex: 1 1 auto; min-height: 0;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-8);
-  background: var(--surface); padding: var(--sp-24); text-align: center;
-}
-.stats-fallback-title { font-size: var(--fs-14); font-weight: var(--fw-semibold); color: var(--text); }
-.stats-fallback-detail { font-size: var(--fs-12); color: var(--text-3); max-width: 46ch; line-height: 1.6; }
-.stats-fallback-actions { display: flex; gap: var(--sp-8); margin-top: var(--sp-4); }
-
-/* 预览模式：不伪造内嵌，只给演示汇总 */
-.stats-demo-note { font-size: var(--fs-12); color: var(--text-3); line-height: 1.6; padding: var(--sp-16) var(--sp-24) 0; }
-.stats-demo {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px;
-  margin: var(--sp-12) var(--sp-24) var(--sp-24);
-  background: var(--border); border: 1px solid var(--border); border-radius: var(--r-10); overflow: hidden;
-}
-.stats-demo-cell { background: var(--surface); padding: var(--sp-12) var(--sp-14); display: flex; flex-direction: column; gap: 2px; }
-.stats-demo-cell .l { font-size: var(--fs-11); color: var(--text-3); }
-.stats-demo-cell .v { font-family: var(--font-mono); font-size: var(--fs-16); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
-@media (max-width: 640px) {
-  .stats-demo-note { padding-inline: var(--page-gutter); }
-  .stats-demo { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-inline: var(--page-gutter); }
-}
-@media (max-width: 360px) { .stats-demo, .page[data-page-size="narrow"] .stats-demo { grid-template-columns: 1fr; } }
-.page[data-page-size="narrow"] .stats-demo-note { padding-inline: var(--page-gutter); }
-.page[data-page-size="narrow"] .stats-demo { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-inline: var(--page-gutter); }
+/* 统计页样式已移至 src/statistics.css（随 StatisticsPage 一起加载）。 */
 .page[data-page-size="narrow"] .home-identity { --home-avatar-d: calc(var(--fs-22) * 1.35 + var(--sp-4) + var(--fs-14) * 1.35); }
 .page[data-page-size="narrow"] .home-identity-copy p { white-space: normal; overflow-wrap: anywhere; }
 .page[data-page-size="narrow"] .activity-row { min-width: 0; flex-wrap: wrap; }

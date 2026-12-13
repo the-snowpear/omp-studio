@@ -9,3 +9,7 @@ export const PREVIEW_SERVICES: StudioServiceRow[] = [
   { scope: "global", name: "prediction", instanceId: "preview-predict", state: "ready", startedAt: 1789000000000, restartCount: 0, outputBytes: 320, mode: "session" },
 ];
 export const PREVIEW_SERVICE_SPEC: StudioServiceSpec = { name: "web-dev", command: "npm run dev", cwd: ".", pty: true, mode: "session", restart: "no", ready: { log: "ready", timeoutMs: 30000 } };
+/** Extra rows shown only on the Services page, so its failed / exited states have something to draw. */
+export const PREVIEW_SERVICES_PAGE_EXTRA: StudioServiceRow[] = [
+  { scope: "project", name: "storybook", instanceId: "preview-storybook", state: "failed", startedAt: 1789000020000, exitedAt: 1789000032000, exitCode: 1, restartCount: 3, outputBytes: 18200, pid: 22410, mode: "persist" },
+];

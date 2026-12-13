@@ -13,6 +13,7 @@ import { createSettingsRegistryPreview } from "./registry/settingsRegistryPrevie
 import { settingsRegistryGroup } from "./registry/domainMapping";
 import { localizeRegistryItem, type RegistryLocaleCopy } from "./registry/localeOverrides";
 import { FEATURE_SETTINGS_BY_KEY } from "./registry/featureDefinitions";
+import { FeatureSettingsPane } from "./FeatureSettingsPane";
 import { RUNTIME_SETTING_LOCALES } from "./registry/runtimeSettingLocales";
 
 const kinds = ["settings.registry.read", "settings.value.set", "settings.override.clear"];
@@ -259,4 +260,43 @@ it("search catalogs and domain mapping cover every exposed descriptor including 
   }
   expect(catalog.find(entry => entry.id === "lsp.projectConfig")).toMatchObject({ group: "files", zh: "读取项目 LSP 配置", en: "Read project LSP configuration" });
   expect(catalog.find(entry => entry.id === "toolInterceptor.rules")).toMatchObject({ group: "permissions" });
+});
+
+it("keeps FeatureSettingsPane fold editors collapsed on initial mount and after row data loads", () => {
+  const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient;
+  const view = render(
+    <I18nProvider forcedLanguage="zh">
+      <PreviewModeProvider switchEnabled>
+        <FeatureSettingsPane
+          client={client}
+          visible
+          group="tasks"
+          keys={["task.agentPrewalkAuto"]}
+          external={{ rows: [], disabled: false, save: vi.fn(), clear: vi.fn() }}
+        />
+      </PreviewModeProvider>
+    </I18nProvider>,
+  );
+  const toggle = () => view.container.querySelector<HTMLButtonElement>(".rs-fold-toggle")!;
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
+
+  view.rerender(
+    <I18nProvider forcedLanguage="zh">
+      <PreviewModeProvider switchEnabled>
+        <FeatureSettingsPane
+          client={client}
+          visible
+          group="tasks"
+          keys={["task.agentPrewalkAuto"]}
+          external={{
+            rows: [{ key: "task.agentPrewalkAuto", value: { explore: true }, source: "global" }],
+            disabled: false,
+            save: vi.fn(),
+            clear: vi.fn(),
+          }}
+        />
+      </PreviewModeProvider>
+    </I18nProvider>,
+  );
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
 });
