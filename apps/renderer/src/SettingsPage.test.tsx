@@ -371,10 +371,13 @@ describe("Runtime settings and preview isolation", () => {
   it("keeps feature-setting previews local when navigating away and back", async () => {
     renderSettings({ preview: true });
     openTab("上下文与记忆");
-    fireEvent.click(await screen.findByRole("switch", { name: "空闲压缩" }));
+    const idle = await screen.findByRole("switch", { name: "空闲压缩" });
+    const next = idle.getAttribute("aria-checked") === "true" ? "false" : "true";
+    fireEvent.click(idle);
+    await waitFor(() => expect(idle.getAttribute("aria-checked")).toBe(next));
     openTab("常规与通知");
     openTab("上下文与记忆");
-    expect(screen.getByRole("switch", { name: "空闲压缩" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "空闲压缩" }).getAttribute("aria-checked")).toBe(next);
   });
 
   it("restores inherited idle recap in preview and remembers global changes behind the session override", async () => {

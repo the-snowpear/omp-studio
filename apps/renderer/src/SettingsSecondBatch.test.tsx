@@ -33,7 +33,7 @@ it("finds a new key and saves the chosen edit mode to user configuration", async
 
 it("shows only the selected memory backend in preview without writing real settings", async () => {
   const onSet = page(true);
-  fireEvent.click(screen.getByRole("tab", { name: "上下文与记忆" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "上下文与记忆" }));
   selectOption(await screen.findByRole("combobox", { name: "记忆后端" }), "Hindsight");
   expect(screen.getByRole("textbox", { name: "Hindsight 服务地址" })).toBeTruthy();
   expect((screen.getByLabelText("Hindsight API 令牌") as HTMLInputElement).disabled).toBe(true);
@@ -44,7 +44,7 @@ it("shows only the selected memory backend in preview without writing real setti
 
 it("does not offer a current-session override for the default of future sessions", async () => {
   page(true);
-  fireEvent.click(screen.getByRole("tab", { name: "任务与代理" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "任务与代理" }));
   selectOption(screen.getByRole("combobox", { name: "运行设置保存范围" }), "仅当前会话");
   expect((await screen.findByRole("switch", { name: "新会话默认进入 Plan" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByRole("switch", { name: "新会话默认进入 Plan" }).closest("[data-setting-id]")?.textContent).toContain("此设置只能保存到用户配置。");

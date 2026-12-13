@@ -269,7 +269,7 @@ it("keeps the preview card and its selection while translating it with marks off
     <PreviewDeck />
   </PreviewModeProvider></I18nProvider>;
   const { rerender } = render(view("zh"));
-  fireEvent.click(screen.getByRole("button", { name: "关闭计划" }));
+  fireEvent.click(await screen.findByRole("button", { name: "关闭计划" }));
   fireEvent.click(await screen.findByRole("button", { name: "下一个请求" }));
   fireEvent.click(screen.getByRole("button", { name: "下一个请求" }));
   const yes = await screen.findByRole("button", { name: "采用" });
