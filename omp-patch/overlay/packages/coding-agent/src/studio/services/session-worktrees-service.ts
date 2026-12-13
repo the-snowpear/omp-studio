@@ -1,8 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getAgentDir, withFileLock, logger } from "@oh-my-pi/pi-utils";
+import { getAgentDir, withFileLock, logger, pathIsWithinLexical } from "@oh-my-pi/pi-utils";
 import { loadSkills, type Skill } from "../../extensibility/skills";
 import { loadSlashCommands, type FileSlashCommand } from "../../extensibility/slash-commands";
 import type { AgentSession } from "../../session/agent-session";
@@ -20,12 +21,16 @@ import {
 	planWorktreeExit,
 	removeExitWorktrees,
 	runSessionWorktreeHook,
+	WorktreeHeadChangedError,
 	type WorktreeExitPlan,
 } from "../../session/session-worktree";
 import { cfgWorktreeOnStart, cfgWorktreeOnExit } from "../../task/settings";
 import type {
 	SessionWorktreeRow,
 	SessionWorktreeOperation,
+	SessionWorktreeResultMap,
+	WorktreeBase,
+	WorktreeCreateStatus,
 	WorktreeHookExecutionSummary,
 	WorktreeHookStatus,
 	WorktreeRefreshedItem,
@@ -40,7 +45,90 @@ import { SessionControlError } from "./session-control-service";
 interface OwnedWorktree {
 	id: string;
 	sessionId: string;
+	operationId?: string;
+	/** Repository-relative execution directory. Ownership and hooks always use the root. */
+	prefix?: string;
+	hook?: WorktreeHookExecutionSummary;
 	worktree: SessionWorktree;
+}
+type CreateOperation = Extract<SessionWorktreeOperation, { kind: "worktrees.session.create" }>;
+interface CreateTask {
+	sessionId: string;
+	cwd: string;
+	controller: AbortController;
+	status: WorktreeCreateStatus;
+	registrationError?: SessionControlError;
+}
+
+function baseChanged(): SessionControlError {
+	return new SessionControlError(
+		"COMMAND_BLOCKED",
+		runtimeText("基准分支已变化，请刷新后重新选择", "The base branch changed. Refresh and select it again."),
+	);
+}
+
+function checkRefName(name: string): void {
+	if (
+		name.startsWith("-") ||
+		name.endsWith(".") ||
+		name.includes("..") ||
+		name.includes("@{") ||
+		/[\u0000-\u0020\u007f-\u009f~^:?*[\\]/u.test(name) ||
+		name.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock"))
+	)
+		throw new SessionControlError("INVALID_ARGUMENT", runtimeText("分支名称无效。", "Invalid branch name."));
+}
+
+async function resolveBase(repository: VcsGitRepo, base: WorktreeBase, copy: boolean) {
+	let ref: string | undefined;
+	if (base.kind !== "head") {
+		if (copy)
+			throw new SessionControlError(
+				"INVALID_ARGUMENT",
+				runtimeText("仅从当前 HEAD 创建时可复制修改。", "Changes can only be copied from the current HEAD."),
+			);
+		checkRefName(base.name);
+		ref = `${base.kind === "local" ? "refs/heads" : "refs/remotes"}/${base.name}`;
+	}
+	const oid = await (ref ? repository.resolveRef(ref) : repository.headSha()).catch(error => {
+		if (vcs.isVcsError(error) && (error.code === "RefNotFound" || error.code === "ObjectNotFound")) return null;
+		throw error;
+	});
+	if (!oid || oid !== base.expectedOid.toLowerCase()) throw baseChanged();
+	return oid;
+}
+
+async function newBranch(repository: VcsGitRepo, rows: OwnedWorktree[], name?: string) {
+	if (name !== undefined) {
+		checkRefName(name);
+		if (name === "HEAD")
+			throw new SessionControlError("INVALID_ARGUMENT", runtimeText("分支名称无效。", "Invalid branch name."));
+	}
+	const stem = name ?? defaultSessionWorktreeBranch();
+	let branch = stem;
+	let suffix = 2;
+	while (rows.some(row => row.worktree.branch === branch) || (await repository.refExists(`refs/heads/${branch}`))) {
+		if (name !== undefined)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText(`分支 ${name} 已存在，请更换名称。`, `Branch ${name} already exists. Choose another name.`),
+			);
+		branch = `${stem}-${suffix++}`;
+	}
+	return branch;
+}
+
+function recoveredHook(owned: OwnedWorktree): WorktreeHookExecutionSummary {
+	if (owned.hook) return owned.hook;
+	return {
+		state: "warning",
+		startedAt: 0,
+		finishedAt: 0,
+		durationMs: 0,
+		warnings: [
+			runtimeText("初始化结果未知，请检查后手动继续。", "Initialization result unknown. Review before continuing."),
+		],
+	};
 }
 interface RefreshedItemKeyed {
 	key: string;
@@ -58,6 +146,20 @@ const executionDirectory = async (cwd: string): Promise<string | undefined> => {
 		return undefined;
 	}
 };
+async function targetDirectory(owned: OwnedWorktree): Promise<string> {
+	const root = owned.worktree.path;
+	const target = path.resolve(root, owned.prefix ?? "");
+	const directory = pathIsWithinLexical(root, target) ? await executionDirectory(target) : undefined;
+	if (!directory || !pathIsWithinLexical(root, directory) || (owned.prefix && !path.relative(root, directory)))
+		throw new SessionControlError(
+			"COMMAND_BLOCKED",
+			runtimeText(
+				`已保留工作树 ${root}，但项目目录不存在或超出工作树范围：${target}`,
+				`Worktree retained at ${root}, but the project directory is missing or outside the worktree: ${target}`,
+			),
+		);
+	return directory;
+}
 const equalPath = async (a: string, b: string): Promise<boolean> => {
 	try {
 		const [left, right] = await Promise.all([fs.realpath(a), fs.realpath(b)]);
@@ -189,6 +291,7 @@ export class StudioSessionWorktreesService {
 		| { owner: string; preview: WorktreeRemovalPreview; plan: WorktreeExitPlan[]; owned: OwnedWorktree }
 		| undefined;
 	#busy = false;
+	#createTask: CreateTask | undefined;
 	#disposed = false;
 	#startDecisionSession: string | undefined;
 	#hookStatus: WorktreeHookStatus = { state: "idle", warnings: [] };
@@ -214,6 +317,7 @@ export class StudioSessionWorktreesService {
 	}
 	dispose(): void {
 		this.#disposed = true;
+		this.#createTask?.controller.abort();
 		this.#pending = undefined;
 		this.#hookListeners.clear();
 	}
@@ -260,6 +364,8 @@ export class StudioSessionWorktreesService {
 					typeof row.id !== "string" ||
 					!/^[a-f0-9-]{36}$/u.test(row.id) ||
 					typeof row.sessionId !== "string" ||
+					(row.operationId !== undefined && typeof row.operationId !== "string") ||
+					(row.prefix !== undefined && (typeof row.prefix !== "string" || path.isAbsolute(row.prefix))) ||
 					!row.worktree
 				)
 					throw Error("Invalid managed worktree");
@@ -278,7 +384,11 @@ export class StudioSessionWorktreesService {
 	async #save(file: string, rows: OwnedWorktree[]): Promise<void> {
 		const temporary = file + "." + crypto.randomUUID() + ".partial";
 		try {
-			await fs.writeFile(temporary, JSON.stringify(rows), { flag: "wx", mode: 0o600 });
+			const data = JSON.stringify(rows);
+			// Never replace a readable registry with one that exceeds the loader's limit.
+			if (Buffer.byteLength(data) > 1048576)
+				throw Error(runtimeText("工作树登记文件已满。", "The managed worktree registry is full."));
+			await fs.writeFile(temporary, data, { flag: "wx", mode: 0o600 });
 			await fs.rename(temporary, file);
 		} finally {
 			await fs.unlink(temporary).catch(() => {});
@@ -292,7 +402,7 @@ export class StudioSessionWorktreesService {
 			backend: owned.worktree.ovnfs ? ("ovnfs" as const) : ("git" as const),
 			sourceDirectory: owned.worktree.sourceCwd,
 			sessionId: owned.sessionId,
-			current: await equalPath(owned.worktree.path, this.session.sessionManager.getCwd()),
+			current: await this.#current(owned),
 		};
 		try {
 			const stat = await fs.lstat(owned.worktree.path);
@@ -302,6 +412,13 @@ export class StudioSessionWorktreesService {
 		} catch (cause) {
 			return { ...base, dirty: false, hasCommits: true, detached: false, missing: true, reason: clean(cause) };
 		}
+	}
+	async #current(owned: OwnedWorktree): Promise<boolean> {
+		const cwd = this.session.sessionManager.getCwd();
+		if (await equalPath(owned.worktree.path, cwd)) return true;
+		if (!owned.prefix) return false;
+		const directory = await targetDirectory(owned).catch(() => undefined);
+		return directory !== undefined && equalPath(directory, cwd);
 	}
 	async #leases(owned: OwnedWorktree): Promise<() => void> {
 		const repository = vcs.git(owned.worktree.sourceCwd);
@@ -313,8 +430,12 @@ export class StudioSessionWorktreesService {
 				).some(Boolean))
 		)
 			throw Error("Worktree is no longer registered in its source repository");
-		const sessions = await SessionManager.list(owned.worktree.path),
-			releases: Array<() => void> = [];
+		const sessions = await SessionManager.list(owned.worktree.path);
+		if (owned.prefix) {
+			const directory = await targetDirectory(owned).catch(() => undefined);
+			if (directory && directory !== owned.worktree.path) sessions.push(...(await SessionManager.list(directory)));
+		}
+		const releases: Array<() => void> = [];
 		try {
 			for (const session of sessions) {
 				const release = new FileSessionStorage().claimSession(session.id, session.path);
@@ -329,7 +450,254 @@ export class StudioSessionWorktreesService {
 			throw cause;
 		}
 	}
+	async #createStatus(sessionId: string, operationId: string): Promise<WorktreeCreateStatus> {
+		const unknown = { operationId, phase: "unknown" } as const;
+		const task = this.#createTask;
+		if (task?.sessionId === sessionId)
+			return task.status.operationId === operationId ? structuredClone(task.status) : unknown;
+		// A restarted runtime has no active task. Never schedule work from a read.
+		const rows = await this.#load(await this.#registry());
+		if (this.#disposed || this.session.sessionManager.getSessionId() !== sessionId) return unknown;
+		if (this.#createTask !== task) return this.#createStatus(sessionId, operationId);
+		const owned = rows.find(row => row.sessionId === sessionId && row.operationId === operationId);
+		if (!owned) return unknown;
+		return {
+			operationId,
+			phase: "created",
+			branch: owned.worktree.branch,
+			worktreeId: owned.id,
+			hook: recoveredHook(owned),
+		};
+	}
+	#checkpoint(task: CreateTask): void {
+		this.#check(task.sessionId);
+		if (this.session.sessionManager.getCwd() !== task.cwd)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("项目目录已变化。", "The project directory changed."),
+			);
+		if (task.controller.signal.aborted)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("工作树创建已取消。", "Worktree creation cancelled."),
+			);
+	}
+	async #initialize(task: CreateTask, owned: OwnedWorktree): Promise<WorktreeHookExecutionSummary> {
+		const { worktree } = owned;
+		const startedAt = Date.now();
+		task.status.phase = "running-hook";
+		this.#setHookStatus({
+			state: "running",
+			worktreeId: owned.id,
+			branch: worktree.branch,
+			worktreePath: worktree.path,
+			startedAt,
+			warnings: [],
+		});
+		const beforeSkills = snapshotSessionSkills(this.session);
+		const beforeCommands = snapshotSessionCommands(this.session);
+		const session = this.session;
+		this.#checkpoint(task);
+		const warnings = await runSessionWorktreeHook(worktree, {
+			get isDisposed() {
+				return (
+					session.isDisposed ||
+					task.controller.signal.aborted ||
+					session.sessionManager.getSessionId() !== task.sessionId ||
+					session.sessionManager.getCwd() !== task.cwd
+				);
+			},
+			refreshSkillsAndCommands() {
+				task.status.phase = "refreshing";
+				return session.refreshSkillsAndCommands();
+			},
+		});
+		this.#checkpoint(task);
+		task.status.phase = "refreshing";
+		const loaded = await snapshotProjectDirItems(session, worktree.path, "worktree");
+		this.#checkpoint(task);
+		const skills = diffRefreshedItems(beforeSkills, [...snapshotSessionSkills(session), ...loaded.skills]);
+		const commands = diffRefreshedItems(beforeCommands, [...snapshotSessionCommands(session), ...loaded.commands]);
+		const refreshed: WorktreeRefreshedSummary = {
+			skillsCount: loaded.skills.length,
+			commandsCount: loaded.commands.length,
+			addedSkills: skills.added,
+			addedCommands: commands.added,
+			removedSkills: skills.removed,
+			removedCommands: commands.removed,
+		};
+		const finishedAt = Date.now();
+		return {
+			state: warnings.length ? "warning" : "succeeded",
+			startedAt,
+			finishedAt,
+			durationMs: finishedAt - startedAt,
+			warnings,
+			refreshed,
+		};
+	}
+	async #createLocked(
+		operation: CreateOperation,
+		task: CreateTask,
+		file: string,
+	): Promise<SessionWorktreeResultMap["worktrees.session.create"]> {
+		this.#checkpoint(task);
+		const rows = await this.#load(file);
+		this.#checkpoint(task);
+		const { sessionId, operationId, keepChanges = false, base } = operation;
+		const { status } = task;
+		const existing = operationId && rows.find(row => row.sessionId === sessionId && row.operationId === operationId);
+		if (existing) {
+			status.worktreeId = existing.id;
+			status.branch = existing.worktree.branch;
+			status.hook = recoveredHook(existing);
+			const worktree = await this.#row(existing);
+			if (worktree.missing)
+				throw new SessionControlError(
+					"COMMAND_BLOCKED",
+					worktree.reason ?? runtimeText("工作树不可用。", "Worktree unavailable."),
+				);
+			return { worktree, cwd: await targetDirectory(existing), hook: status.hook };
+		}
+		const { cwd } = task;
+		if (rows.length >= 1000)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("已达到受管工作树数量上限。", "Managed worktree limit reached."),
+			);
+		const repository = vcs.git(cwd);
+		if (!repository) throw baseChanged();
+		const prefix = repository.prefixOf(cwd);
+		if (prefix == null)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("找不到项目目录。", "Project directory unavailable."),
+			);
+		const eligible = !operation.freshOnly || (await canAutoCreateWorktree(cwd, this.session.settings));
+		const branch = await newBranch(repository, rows, operation.branch);
+		const baseCommit = base ? await resolveBase(repository, base, keepChanges) : undefined;
+		this.#checkpoint(task);
+		if (
+			operation.freshOnly &&
+			(!eligible || this.#startDecisionSession === sessionId || this.session.messages.length)
+		)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText(
+					"当前会话已不再满足自动创建工作树的条件。",
+					"The session is no longer eligible for an automatic worktree",
+				),
+			);
+		if (this.session.isStreaming || this.session.isCompacting)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("请等待当前会话空闲。", "Wait until the current session is idle"),
+			);
+		status.branch = branch;
+		status.phase = "checking-out";
+		const worktree = await createSessionWorktree(cwd, this.session.settings, branch, { keepChanges, baseCommit });
+		// Native checkout cannot be interrupted. Register first, even on cancellation or session change.
+		const owned: OwnedWorktree = {
+			id: crypto.randomUUID(),
+			sessionId,
+			operationId,
+			prefix: prefix && prefix !== "." ? prefix : undefined,
+			worktree,
+		};
+		rows.unshift(owned);
+		try {
+			await this.#save(file, rows);
+			status.worktreeId = owned.id;
+			this.#checkpoint(task);
+			const hook = await this.#initialize(task, owned);
+			status.hook = hook;
+			this.#setHookStatus({ ...this.#hookStatus, ...hook });
+			if (operationId) {
+				owned.hook = hook;
+				await this.#save(file, rows);
+			}
+			this.#checkpoint(task);
+			const row = await this.#row(owned);
+			if (row.missing) throw Error(row.reason ?? runtimeText("工作树不可用。", "Worktree unavailable."));
+			return { worktree: row, cwd: await targetDirectory(owned), hook };
+		} catch (cause) {
+			if (cause instanceof SessionControlError) throw cause;
+			const error = new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText(
+					`已创建分支 ${branch} 和工作树 ${worktree.path}，请检查后再继续：${clean(cause)}`,
+					`Branch ${branch} and worktree ${worktree.path} were created. Review before continuing: ${clean(cause)}`,
+				),
+			);
+			if (!status.worktreeId) task.registrationError = error;
+			throw error;
+		}
+	}
+	async #create(operation: CreateOperation) {
+		const { sessionId, operationId = crypto.randomUUID() } = operation;
+		const previous = this.#createTask;
+		if (
+			previous?.sessionId === sessionId &&
+			previous.status.operationId === operationId &&
+			previous.registrationError
+		)
+			throw previous.registrationError;
+		const task: CreateTask = {
+			sessionId,
+			cwd: this.session.sessionManager.getCwd(),
+			controller: new AbortController(),
+			status: { operationId, phase: "preparing", startedAt: Date.now() },
+		};
+		this.#createTask = task;
+		try {
+			const file = await this.#registry();
+			this.#checkpoint(task);
+			await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+			const result = await withFileLock(file + ".lock", () => this.#createLocked(operation, task, file), {
+				signal: task.controller.signal,
+			});
+			this.#checkpoint(task);
+			task.status.phase = "created";
+			if (operation.freshOnly) this.#startDecisionSession = sessionId;
+			return result;
+		} catch (cause) {
+			task.status.phase = task.controller.signal.aborted ? "cancelled" : "failed";
+			if (this.#hookStatus.state === "running") {
+				const finishedAt = Date.now();
+				this.#setHookStatus({
+					...this.#hookStatus,
+					state: "failed",
+					finishedAt,
+					durationMs: finishedAt - (this.#hookStatus.startedAt ?? finishedAt),
+					warnings: [clean(cause)],
+				});
+			}
+			if (cause instanceof WorktreeHeadChangedError) throw baseChanged();
+			if (!(cause instanceof SessionControlError)) this.#checkpoint(task);
+			throw cause;
+		}
+	}
 	async execute(operation: SessionWorktreeOperation): Promise<unknown> {
+		if (
+			operation.kind === "worktrees.session.create.status" ||
+			operation.kind === "worktrees.session.create.cancel"
+		) {
+			const { sessionId, operationId } = operation;
+			const current = !this.#disposed && sessionId === this.session.sessionManager.getSessionId();
+			if (operation.kind === "worktrees.session.create.status")
+				return current ? this.#createStatus(sessionId, operationId) : { operationId, phase: "unknown" };
+			const task = this.#createTask;
+			if (
+				!current ||
+				!task ||
+				task.sessionId !== sessionId ||
+				task.status.operationId !== operationId ||
+				!["preparing", "checking-out", "running-hook", "refreshing"].includes(task.status.phase)
+			)
+				return { cancelled: false };
+			task.controller.abort();
+			return { cancelled: true };
+		}
 		this.#check(operation.sessionId);
 		if (operation.kind === "worktrees.session.hookStatus") return this.hookStatus();
 		if (operation.kind === "worktrees.session.resume.list" || operation.kind === "worktrees.session.resume.prepare") {
@@ -412,8 +780,6 @@ export class StudioSessionWorktreesService {
 			this.#startDecisionSession = operation.sessionId;
 			return { continued: true };
 		}
-		const file = await this.#registry();
-		await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
 		if (operation.kind === "worktrees.session.startPolicy") {
 			const eligible =
 				this.#startDecisionSession !== operation.sessionId &&
@@ -428,7 +794,7 @@ export class StudioSessionWorktreesService {
 			};
 		}
 		if (operation.kind === "worktrees.session.list") {
-			const rows = await this.#load(file);
+			const rows = await this.#load(await this.#registry());
 			return {
 				worktrees: await Promise.all(rows.slice(0, 100).map(row => this.#row(row))),
 				truncated: rows.length > 100,
@@ -437,72 +803,12 @@ export class StudioSessionWorktreesService {
 		if (this.#busy) throw new SessionControlError("COMMAND_BLOCKED", "A worktree operation is already running");
 		this.#busy = true;
 		try {
+			if (operation.kind === "worktrees.session.create") return await this.#create(operation);
+			const file = await this.#registry();
+			await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
 			return await withFileLock(file + ".lock", async () => {
 				const rows = await this.#load(file);
 				this.#check(operation.sessionId);
-				if (operation.kind === "worktrees.session.create") {
-					if (
-						operation.freshOnly &&
-						(this.session.messages.length || !(await canAutoCreateWorktree(this.session.sessionManager.getCwd())))
-					)
-						throw new SessionControlError(
-							"COMMAND_BLOCKED",
-							"The session is no longer eligible for an automatic worktree",
-						);
-					if (this.session.isStreaming || this.session.isCompacting)
-						throw new SessionControlError("COMMAND_BLOCKED", "Wait until the current session is idle");
-					if (rows.length >= 1000) throw Error("Managed worktree limit reached");
-					const worktree = await createSessionWorktree(
-						this.session.sessionManager.getCwd(),
-						this.session.settings,
-						operation.branch ?? defaultSessionWorktreeBranch(),
-						{ keepChanges: operation.keepChanges ?? false },
-					);
-					const owned = { id: crypto.randomUUID(), sessionId: operation.sessionId, worktree };
-					rows.unshift(owned);
-					await this.#save(file, rows);
-					const startedAt = Date.now();
-					this.#setHookStatus({
-						state: "running",
-						worktreeId: owned.id,
-						branch: worktree.branch,
-						worktreePath: worktree.path,
-						startedAt,
-						warnings: [],
-					});
-					const beforeSkills = snapshotSessionSkills(this.session);
-					const beforeCommands = snapshotSessionCommands(this.session);
-					const warnings = await runSessionWorktreeHook(worktree, this.session);
-					const loaded = await snapshotProjectDirItems(this.session, worktree.path, "worktree");
-					const skillChanges = diffRefreshedItems(beforeSkills, [
-						...snapshotSessionSkills(this.session),
-						...loaded.skills,
-					]);
-					const commandChanges = diffRefreshedItems(beforeCommands, [
-						...snapshotSessionCommands(this.session),
-						...loaded.commands,
-					]);
-					const refreshed: WorktreeRefreshedSummary = {
-						skillsCount: loaded.skills.length,
-						commandsCount: loaded.commands.length,
-						addedSkills: skillChanges.added,
-						addedCommands: commandChanges.added,
-						removedSkills: skillChanges.removed,
-						removedCommands: commandChanges.removed,
-					};
-					const finishedAt = Date.now();
-					const hook: WorktreeHookExecutionSummary = {
-						state: warnings.length ? "warning" : "succeeded",
-						startedAt,
-						finishedAt,
-						durationMs: finishedAt - startedAt,
-						warnings,
-						refreshed,
-					};
-					this.#setHookStatus({ ...this.#hookStatus, ...hook });
-					if (operation.freshOnly) this.#startDecisionSession = operation.sessionId;
-					return { worktree: await this.#row(owned), cwd: worktree.path, hook };
-				}
 				if (operation.kind === "worktrees.session.remove.apply") {
 					const pending = this.#pending;
 					this.#pending = undefined;
@@ -531,7 +837,7 @@ export class StudioSessionWorktreesService {
 				if (!owned) throw Error("Unknown managed worktree");
 				const row = await this.#row(owned);
 				if (row.missing) throw Error(row.reason ?? "Worktree unavailable");
-				if (operation.kind === "worktrees.session.open") return { cwd: owned.worktree.path };
+				if (operation.kind === "worktrees.session.open") return { cwd: await targetDirectory(owned) };
 				if (row.current || row.dirty || row.detached)
 					throw new SessionControlError(
 						"COMMAND_BLOCKED",
@@ -571,7 +877,7 @@ export class StudioSessionWorktreesService {
 		await withFileLock(file + ".lock", async () => {
 			const rows = await this.#load(file);
 			for (const owned of rows) {
-				if (!(await equalPath(owned.worktree.path, this.session.sessionManager.getCwd()))) continue;
+				if (!(await this.#current(owned))) continue;
 				try {
 					const release = await this.#leases(owned);
 					try {

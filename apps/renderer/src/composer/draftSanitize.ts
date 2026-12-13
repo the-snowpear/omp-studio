@@ -121,9 +121,10 @@ export function hasPersistableDraft(snapshot: ComposerSnapshot | undefined): boo
   return snapshot !== undefined && !snapshotIsEmpty(sanitizeDraftSnapshot(snapshot));
 }
 
-/** A new Chat may have useful settings before the user types a message. */
-export function hasDraftChatSettings(record: Pick<ComposerDraftRecord, "kind" | "chatSystemPrompt">): boolean {
-  return record.kind === "new-chat" && record.chatSystemPrompt !== undefined && record.chatSystemPrompt.mode !== "default";
+/** A draft can carry an explicit launch choice or Chat prompt before the first keystroke. */
+export function hasDraftChatSettings(record: Pick<ComposerDraftRecord, "kind" | "chatSystemPrompt" | "preset">): boolean {
+  return record.kind === "new-chat" && (record.preset?.worktree !== undefined
+    || (record.chatSystemPrompt !== undefined && record.chatSystemPrompt.mode !== "default"));
 }
 
 export function draftTitlePreview(text: string): string | undefined {

@@ -6,7 +6,7 @@ import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import "./pasteMenu.css";
 
-type Action = "clear" | "interrupt";
+type Action = "clear" | "interrupt" | "worktree";
 
 export function useInputConfirmation(owner: string | undefined) {
   const document = useSurfaceDocument();
@@ -92,10 +92,10 @@ export function useInputConfirmation(owner: string | undefined) {
     }
   };
 
-  const title = pending === "clear"
+  const title = pending === "worktree" ? (zh ? "需要先准备工作树" : "Prepare the worktree first?") : pending === "clear"
     ? (zh ? "清空当前草稿？" : "Clear the current draft?")
     : (zh ? "停止当前任务？" : "Stop the current turn?");
-  const body = pending === "clear"
+  const body = pending === "worktree" ? (zh ? "此输入需要绑定会话。继续将创建工作树，不会发送草稿。" : "This input needs a session. Continuing creates the worktree without sending your draft.") : pending === "clear"
     ? (zh ? "将移除输入框中的文字和附件。" : "The text and attachments in the input will be removed.")
     : (zh ? "将中断主代理正在执行的任务。" : "The main agent's current turn will be interrupted.");
 
@@ -116,7 +116,7 @@ export function useInputConfirmation(owner: string | undefined) {
         onMouseDown={event => event.stopPropagation()}
       >
         <div className="modal-head" id={titleId}>
-          <Icon name={pending === "clear" ? "trash" : "stop"} extra="sm" />
+          <Icon name={pending === "worktree" ? "branch" : pending === "clear" ? "trash" : "stop"} extra="sm" />
           <span>{title}</span>
         </div>
         <div className="modal-body" id={bodyId}>{body}</div>
@@ -124,8 +124,8 @@ export function useInputConfirmation(owner: string | undefined) {
           <button type="button" autoFocus data-initial-focus="" className="btn outline" onClick={() => finish(false)}>
             {zh ? "取消" : "Cancel"}
           </button>
-          <button type="button" className="btn danger" onClick={() => finish(true)}>
-            {pending === "clear" ? (zh ? "清空草稿" : "Clear draft") : (zh ? "停止任务" : "Stop turn")}
+          <button type="button" className={pending === "worktree" ? "btn primary" : "btn danger"} onClick={() => finish(true)}>
+            {pending === "worktree" ? (zh ? "准备工作树" : "Prepare worktree") : pending === "clear" ? (zh ? "清空草稿" : "Clear draft") : (zh ? "停止任务" : "Stop turn")}
           </button>
         </div>
       </section>

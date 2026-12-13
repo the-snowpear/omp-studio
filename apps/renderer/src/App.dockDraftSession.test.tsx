@@ -544,6 +544,46 @@ describe("Composer draft persistence through desktop restart", () => {
     expect(screen.queryByRole("dialog", { name: "New session workspace" })).toBeNull();
   });
 
+  it.each(["open", "cancel", "retry", "fallback"])("honors a restored worktree choice before first submission (%s)", async action => {
+    setupDomEnv();
+    const h = freshDraftHost();
+    const checkout = Promise.withResolvers<void>();
+    h.enableWorktreeStart("off", checkout.promise);
+    const draftId = crypto.randomUUID();
+    const base = { kind: "head" as const, expectedOid: "a".repeat(40) };
+    const text = "Only run in my checkout";
+    const book = sessionComposerDraftBook(null, false);
+    book.set(draftId, snapshotFromText(text), { kind: "new-chat", workspaceId: h.workspaceId,
+      preset: { worktree: { mode: "create", base, keepChanges: true, branch: "wt/example" } } });
+    await book.flush();
+    seedDraftWindow(h.workspaceId, draftId, text);
+    const editor = await mountDraft(h);
+    await waitFor(() => expect(editor.textContent).toBe(text));
+    expect(h.calls.some(call => call.name === "session.create")).toBe(false);
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(h.calls.find(call => call.name === "worktrees.session.create")?.input).toMatchObject({ base, keepChanges: true, branch: "wt/example", freshOnly: true }));
+    expect(h.calls.some(call => call.name === "core.prompt")).toBe(false);
+    if (action === "cancel" || action === "fallback") {
+      if (action === "fallback") {
+        fireEvent.click(await screen.findByRole("button", { name: "Continue without worktree" }));
+        fireEvent.click(screen.getByRole("button", { name: "Confirm and continue here" }));
+      } else fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(h.calls.find(call => call.name === "worktrees.session.create.cancel")?.input.operationId).toBe(h.calls.find(call => call.name === "worktrees.session.create")?.input.operationId));
+    }
+    if (action === "retry") h.failNextCommand("workspace.open");
+    await act(async () => checkout.resolve());
+    if (action === "cancel") {
+      await waitFor(() => expect(activeEditor().textContent).toBe(text));
+      expect(h.calls.filter(call => ["core.prompt", "workspace.open"].includes(call.name))).toEqual([]);
+      expect(document.querySelector(".worktree-launch-card")).toBeNull();
+      return;
+    }
+    if (action === "retry") fireEvent.click(await screen.findByRole("button", { name: /Retry opening/ }));
+    await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
+    expect(h.calls.find(call => call.name === "core.prompt")?.activeSessionId).toBe(action === "fallback" ? "chosen-session-1" : "chosen-session-2");
+    expect(h.calls.filter(call => call.name === "worktrees.session.create")).toHaveLength(1);
+  });
+
   it("keeps a newer editor draft when an earlier prepared prompt fails", async () => {
     setupDomEnv();
     const pending = Promise.withResolvers<void>();

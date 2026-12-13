@@ -1,5 +1,5 @@
 import type { DockPinMode, DockRect, DockScope } from "../dock/types";
-import type { ApprovalMode, ChatSystemPromptConfig, SessionKind, SessionThinkingSelector } from "@omp-studio/studio-protocol";
+import type { ApprovalMode, ChatSystemPromptConfig, SessionKind, SessionThinkingSelector, WorktreeBase } from "@omp-studio/studio-protocol";
 import type { ConversationSnapLayout, SnapTemplate } from "./snap";
 export type WorkspaceRoute = "home" | "workbench" | "canvas" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
 export type ConversationRef = {
@@ -21,7 +21,14 @@ export type DraftSessionPreset = {
   model?: { selector: string; roleId: string | null };
   thinking?: SessionThinkingSelector;
   approvalMode?: ApprovalMode;
+  /** Omitted inherits the start policy. Explicit choices belong only to this draft's project. */
+  worktree?: { mode: "current" } | { mode: "create"; base: WorktreeBase; keepChanges: boolean; branch?: string };
 };
+export function withoutDraftWorktree(preset: DraftSessionPreset | undefined): DraftSessionPreset | undefined {
+  if (!preset?.worktree) return preset;
+  const { worktree: _worktree, ...rest } = preset;
+  return Object.keys(rest).length ? rest : undefined;
+}
 export const isUnboundDraftRef = (ref: ConversationRef | undefined): boolean =>
   ref !== undefined && ref.sessionId === undefined && ref.historyId === undefined;
 export const isDraftInteractiveReady = (document: ConversationDocument | undefined, preview: boolean, hasWorkspaces: boolean): boolean =>

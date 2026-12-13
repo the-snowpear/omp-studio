@@ -85,6 +85,7 @@ export interface SessionRewindPreview extends SessionRewindTargetOptions {
 export const WORKBENCH_VIEW_KINDS = [
   "runtime.settings.get", "settings.registry.read", "accounts.status", "accounts.status.details",
   "session.speed.get", "session.warming.get", "models.presets.list", "search.credentials.list",
+  "worktrees.session.create.status",
 ] as const;
 export type WorkbenchViewKind = typeof WORKBENCH_VIEW_KINDS[number];
 export type WorkbenchView = Extract<WorkbenchOperation | CoreOperation, { kind: WorkbenchViewKind }>;

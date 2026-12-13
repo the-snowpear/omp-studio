@@ -83,6 +83,28 @@ export interface WorktreeHookStatus {
 	refreshed?: WorktreeRefreshedSummary;
 }
 
+export type WorktreeBase =
+	| {
+			kind: "head";
+			expectedOid: string;
+	  }
+	| {
+			kind: "local" | "remote";
+			name: string;
+			expectedOid: string;
+	  };
+
+export interface WorktreeCreateStatus {
+	operationId: string;
+	phase: "unknown" | "preparing" | "checking-out" | "running-hook" | "refreshing" | "created" | "cancelled" | "failed";
+	startedAt?: number;
+	branch?: string;
+	worktreeId?: string;
+	completed?: number;
+	total?: number;
+	hook?: WorktreeHookExecutionSummary;
+}
+
 export type SessionWorktreeOperation =
 	| {
 			kind: "worktrees.session.resume.list";
@@ -119,6 +141,18 @@ export type SessionWorktreeOperation =
 			branch?: string;
 			keepChanges?: boolean;
 			freshOnly?: boolean;
+			base?: WorktreeBase;
+			operationId?: string;
+	  }
+	| {
+			kind: "worktrees.session.create.status";
+			sessionId: string;
+			operationId: string;
+	  }
+	| {
+			kind: "worktrees.session.create.cancel";
+			sessionId: string;
+			operationId: string;
 	  }
 	| {
 			kind: "worktrees.session.open";
@@ -158,6 +192,10 @@ export interface SessionWorktreeResultMap {
 		cwd?: string;
 		hook?: WorktreeHookExecutionSummary;
 	};
+	"worktrees.session.create.status": WorktreeCreateStatus;
+	"worktrees.session.create.cancel": {
+		cancelled: boolean;
+	};
 	"worktrees.session.open": {
 		workspaceId?: string;
 		cwd?: string;
@@ -177,6 +215,8 @@ export const SESSION_WORKTREE_KINDS = [
 	"worktrees.session.startPolicy",
 	"worktrees.session.continueHere",
 	"worktrees.session.create",
+	"worktrees.session.create.status",
+	"worktrees.session.create.cancel",
 	"worktrees.session.open",
 	"worktrees.session.remove.prepare",
 	"worktrees.session.remove.apply",

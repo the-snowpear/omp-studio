@@ -257,6 +257,8 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
  "worktrees.session.resume.prepare": false,
  "worktrees.session.startPolicy": false,
  "worktrees.session.create": true,
+ "worktrees.session.create.status": false,
+ "worktrees.session.create.cancel": false,
  "worktrees.session.continueHere": true,
  "worktrees.session.open": true,
  "worktrees.session.remove.prepare": false,

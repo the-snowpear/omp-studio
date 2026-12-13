@@ -515,6 +515,13 @@ export class ConversationWorkspaceStore {
     if (!current || !documentPatchChanged(current, patch)) return;
     this.batch(() => {
       const next = { ...current, ...patch };
+      // Reassigning a draft is distinct from selecting another document in the same view.
+      const { ref } = current;
+      if (patch.ref && ref.draftId && !ref.sessionId && !ref.historyId && (ref.targetId !== next.ref.targetId
+        || (ref.workspaceId !== undefined && ref.workspaceId !== next.ref.workspaceId)
+        || (ref.sessionKind !== "chat" && next.ref.sessionKind === "chat") || next.ref.sessionId || next.ref.historyId)) {
+        sessionComposerDraftBook(ref.targetId, this.demo).clearWorktreeIntent(ref.draftId === "initial" ? id : ref.draftId);
+      }
       // A first submission can adopt a newly created worktree. Its in-flight
       // prompt still belongs to this draft, including the original dispatcher.
       const adoptingDraft = current.ref.draftId && !current.ref.sessionId && patch.ref?.sessionId && current.ref.draftId === patch.ref.draftId;

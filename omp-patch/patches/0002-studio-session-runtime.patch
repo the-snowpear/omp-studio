@@ -4787,6 +4787,44 @@ index 07f0227d1b..e5cd21b47f 100644
  			const placed = await placeSession(
  				() => SessionManager.forkFrom(stagedFile, cwd, sessionDir, undefined, { trigger: "transfer" }),
  				arrival,
+diff --git a/packages/coding-agent/src/session/session-worktree.ts b/packages/coding-agent/src/session/session-worktree.ts
+index 3f1522cc7b..36b8e9c0c1 100644
+--- a/packages/coding-agent/src/session/session-worktree.ts
++++ b/packages/coding-agent/src/session/session-worktree.ts
+@@ -139,6 +139,9 @@ export async function runSessionWorktreeHook(
+ 	return sanitizeDisplayWarnings(warnings.map(warning => `Worktree created, but ${warning}`));
+ }
+ 
++/** A pinned copy must not pick up uncommitted changes from a different HEAD. */
++export class WorktreeHeadChangedError extends Error {}
++
+ /**
+  * Create the worktree for `/wt`: an ovnfs checkout when `isolation.backend` is
+  * auto and ovnfs is found, else a linked git worktree. Throws with a
+@@ -150,7 +153,7 @@ export async function createSessionWorktree(
+ 	cwd: string,
+ 	settings: Settings,
+ 	branch: string,
+-	options: { keepChanges?: boolean; session?: string } = {},
++	options: { keepChanges?: boolean; session?: string; baseCommit?: string } = {},
+ ): Promise<SessionWorktree> {
+ 	const keepChanges = options.keepChanges ?? true;
+ 	try {
+@@ -169,10 +172,13 @@ export async function createSessionWorktree(
+ 	if (await repository.refExists(branchRef)) {
+ 		throw new Error(`Branch '${branch}' already exists; pick another name.`);
+ 	}
+-	const baseCommit = await repository.headSha();
++	const baseCommit = options.baseCommit ?? (await repository.headSha());
+ 	if (!baseCommit) {
+ 		throw new Error(`Cannot create a worktree: ${cwd} has no commits.`);
+ 	}
++	if (keepChanges && options.baseCommit !== undefined && (await repository.headSha()) !== baseCommit) {
++		throw new WorktreeHeadChangedError("HEAD changed before copying uncommitted changes.");
++	}
+ 	return creationBackend(settings).create({
+ 		repository,
+ 		settings,
 diff --git a/packages/coding-agent/src/session/turn-recovery.ts b/packages/coding-agent/src/session/turn-recovery.ts
 index b8948fee4e..764305e058 100644
 --- a/packages/coding-agent/src/session/turn-recovery.ts

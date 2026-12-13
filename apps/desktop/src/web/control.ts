@@ -101,6 +101,7 @@ const VIEW_OPERATIONS = new Set([
   "session.portability.status",
   "maintenance.compression.status",
   "worktrees.session.list",
+  "worktrees.session.create.status",
   "worktrees.session.startPolicy",
   "worktrees.session.resume.list",
   "mode.plan.review.details",

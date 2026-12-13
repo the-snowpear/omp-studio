@@ -1,4 +1,4 @@
-import { type SessionWorktreeRow, type SessionResumePreparation } from "@omp-studio/studio-protocol";
+import type { SessionWorktreeResultMap, SessionResumePreparation } from "@omp-studio/studio-protocol";
 import { type PortableExport, type SessionPortabilityStatus } from "@omp-studio/studio-protocol";
 import { type SessionExportResult, type SessionExportStatus } from "@omp-studio/studio-protocol";
 import { type MediaDetail, isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, isUpgradeOperationKind, UPGRADE_OPERATION_KINDS } from "@omp-studio/studio-protocol";
@@ -761,10 +761,12 @@ export function createDesktopSemanticCommands(options: {
         return { snapshot: latest, result: { ...result, ...(workspace ? { workspaceId: workspace.workspaceId, threadId: threadIdFor(result.targetSessionId) } : { requiresWorkspaceSelection: true }) } };
       }
       if (operation.kind === "worktrees.session.create" || operation.kind === "worktrees.session.open") {
-        const result = receipt.result as { cwd?: string; worktree?: SessionWorktreeRow };
-        if (!result.cwd || !options.registerImportedWorkspace) throw new StudioHostError("INTERNAL_ERROR", "Worktree registration unavailable");
-        const workspaceId = await options.registerImportedWorkspace(result.cwd);
-        return { snapshot: latest, result: { ...(result.worktree ? { worktree: result.worktree } : {}), workspaceId } };
+        const { cwd } = receipt.result as SessionWorktreeResultMap["worktrees.session.create" | "worktrees.session.open"];
+        if (!cwd || !options.registerImportedWorkspace) throw new StudioHostError("INTERNAL_ERROR", "Worktree registration unavailable");
+        const workspaceId = await options.registerImportedWorkspace(cwd);
+        if (operation.kind === "worktrees.session.open") return { snapshot: latest, result: { workspaceId } };
+        const { worktree, hook } = receipt.result as SessionWorktreeResultMap["worktrees.session.create"];
+        return { snapshot: latest, result: { worktree, workspaceId, ...(hook === undefined ? {} : { hook }) } };
       }
       if (operation.kind === "session.portability.import") {
         const imported = receipt.result as { sessionId: string; mode: "created" | "forked"; cwd?: string };

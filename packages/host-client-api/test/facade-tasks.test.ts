@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import { test } from "node:test";
 import type {
   ClientCommandRequest,
@@ -365,6 +366,69 @@ test("request and perf reads return only to their caller and reject unadvertised
     assert.deepEqual(await facade.query(performance), {ok:true,queryName:"diagnostics.perf.read",result:perf});
     assert.deepEqual(calls,[{kind:stream.queryName,...stream.input},{kind:performance.queryName,...performance.input}]);
     assert.equal(events.length,0);
+  } finally { await facade.close(); }
+});
+
+test("tracked worktree creation requires Runtime support while legacy creation remains available", async () => {
+  const sessionId = snapshot.sessionId;
+  const operationId = "16108f65-a1be-4db0-86bd-51bb84fc1332";
+  const base = { kind: "local", name: "develop", expectedOid: "a".repeat(40) } as const;
+  const calls: unknown[] = [];
+  const events: ClientEvent[] = [];
+  const status = { operationId, phase: "checking-out" };
+  const checkout = new EventEmitter();
+  const session = {
+    readRuntimeView: async (operation: RuntimeViewOperation) => { calls.push(operation); return status; },
+    onConversationEvent: () => () => {}, onConversationResync: () => () => {},
+  } as unknown as StudioRuntimeSessionController;
+  const capabilities = ["worktrees.session.create", "runtime.views.workbenchRead"];
+  const facade = makeFacade({
+    capabilityManifest: () => ({ profile: "limited", generatedAt: "2026-12-12T00:00:00Z", hash: "worktrees",
+      capabilities: capabilities.map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })) }),
+    runtime: { hello: () => ({ runtimeId: "runtime", runtimeEpoch: 3, classification: "managed" }), snapshot: () => snapshot, currentSession: () => session },
+    commands: { resume: () => snapshot, drop: () => snapshot, respond: () => snapshot, invoke: async operation => {
+      calls.push(operation);
+      if (operation.kind === "worktrees.session.create.cancel") {
+        return { snapshot, result: { cancelled: checkout.emit(operation.operationId) } };
+      }
+      if (operation.kind === "worktrees.session.create" && operation.operationId) {
+        await once(checkout, operation.operationId);
+        throw new StudioHostError("COMMAND_BLOCKED", "Creation cancelled");
+      }
+      return snapshot;
+    } },
+  });
+  const create = (key: string, options: { operationId?: string; base?: typeof base }) => facade.command({
+    commandName: "worktrees.session.create", input: { sessionId, ...options }, requestId: key as CommandRequestId, idempotencyKey: key as IdempotencyKey,
+  });
+  const query = { queryName: "worktrees.session.create.status", input: { sessionId, operationId } } as const;
+  const cancel = (key: string) => facade.command({
+    commandName: "worktrees.session.create.cancel", input: query.input, requestId: key as CommandRequestId, idempotencyKey: key as IdempotencyKey,
+  });
+  try {
+    facade.subscribe({ scope: "all" }, event => events.push(event));
+    await assert.rejects(create("base-only", { base }), { code: "CAPABILITY_UNAVAILABLE" });
+    await assert.rejects(create("tracked", { operationId }), { code: "CAPABILITY_UNAVAILABLE" });
+    await assert.rejects(cancel("unsupported"), { code: "CAPABILITY_UNAVAILABLE" });
+    const unavailable = await facade.query(query);
+    assert.ok(!unavailable.ok && unavailable.error.code === "CAPABILITY_UNAVAILABLE");
+    assert.deepEqual(calls, []);
+    await create("legacy", {});
+    await waitForReceipt(events, "legacy" as CommandRequestId);
+    capabilities.push("worktrees.session.create.status", "worktrees.session.create.cancel");
+    await create("selected", { base, operationId });
+    assert.deepEqual(await facade.query(query), { ok: true, queryName: query.queryName, result: status });
+    await cancel("cancel");
+    const cancellation = await waitForReceipt(events, "cancel" as CommandRequestId);
+    assert.equal(cancellation.status, "completed");
+    assert.deepEqual(cancellation.result, { snapshot, result: { cancelled: true } });
+    assert.equal((await waitForReceipt(events, "selected" as CommandRequestId)).status, "failed");
+    assert.deepEqual(calls, [
+      { kind: "worktrees.session.create", sessionId },
+      { kind: "worktrees.session.create", sessionId, base, operationId },
+      { kind: "runtime.views.workbenchRead", sessionId, read: { kind: query.queryName, sessionId, operationId } },
+      { kind: "worktrees.session.create.cancel", sessionId, operationId },
+    ]);
   } finally { await facade.close(); }
 });
 

@@ -119,6 +119,7 @@ export const SEAM_GROUPS = Object.freeze([
 			"packages/ai/test/anthropic-server-compaction.test.ts",
 			"packages/ai/src/providers/openai-responses.ts",
 			"packages/coding-agent/src/session/session-manager.ts",
+			"packages/coding-agent/src/session/session-worktree.ts",
 			"packages/coding-agent/src/session/session-db-purge.ts",
 			"packages/coding-agent/src/session/history-storage.ts",
 			"packages/coding-agent/src/session/session-transfer.ts",

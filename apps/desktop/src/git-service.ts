@@ -784,17 +784,21 @@ export class DesktopGitService implements HostGitService {
       if (!line) continue;
       const [full = "", name = "", headOid = "", upstream = "", track = "", head = ""] = line.split("\0");
       if (!name || full.endsWith("/HEAD")) continue;
+      const remote = full.startsWith("refs/remotes/");
+      const refName = full.slice(remote ? "refs/remotes/".length : "refs/heads/".length);
+      const checkedOutWorktreeId = remote ? undefined : worktreeByBranch.get(refName);
       const ahead = /ahead (\d+)/u.exec(track)?.[1];
       const behind = /behind (\d+)/u.exec(track)?.[1];
       branches.push({
         name,
-        remote: full.startsWith("refs/remotes/"),
+        ...(refName !== name ? { refName } : {}),
+        remote,
         current: head === "*",
         headOid,
         ...(upstream ? { upstream } : {}),
         ahead: ahead === undefined ? 0 : Number(ahead),
         behind: behind === undefined ? 0 : Number(behind),
-        ...(worktreeByBranch.get(name) === undefined ? {} : { checkedOutWorktreeId: worktreeByBranch.get(name)! }),
+        ...(checkedOutWorktreeId === undefined ? {} : { checkedOutWorktreeId }),
       });
     }
     return { workspaceId: input.workspaceId, branches };

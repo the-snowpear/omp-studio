@@ -112,6 +112,14 @@ test("paired devices survive Host restart, transfer control and revoke a live co
     commandName: "session.resume", input: { threadId: "existing-thread", model: "different-model" },
   })).status, 409);
   assert.equal(commands, 2);
+  const input = { sessionId: "active", operationId: "16108f65-a1be-4db0-86bd-51bb84fc1332" };
+  assert.equal((await post(first, "/api/v1/command", {
+    commandName: "worktrees.session.create.status", input,
+  })).status, 202);
+  assert.equal((await post(first, "/api/v1/command", {
+    commandName: "worktrees.session.create.cancel", input,
+  })).status, 409);
+  assert.equal(commands, 3);
   const socket = new WebSocket(
     `${server.origin.replace("http:", "ws:")}/api/web/events`,
     { headers: { Cookie: first.Cookie, Origin: server.origin } },

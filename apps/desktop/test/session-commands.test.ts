@@ -467,6 +467,66 @@ test("session.archive skips the grace for a dormant Studio-origin session", asyn
 });
 
 
+test("worktree creation registers the target subdirectory and returns the hook warning without private cwd", async () => {
+  let snapshot = { sessionId: "active", runtimeEpoch: 1, stateVersion: 1 };
+  const worktree = { id: randomUUID(), sessionId: "active", branch: "new-task", directory: "tree", current: false,
+    dirty: false, hasCommits: false, detached: false, missing: false };
+  const hook = { state: "warning", startedAt: 10, finishedAt: 30, durationMs: 20, warnings: ["setup skipped"] };
+  const requests: StudioRequest[] = [];
+  const session = { hello: () => ({}), controller: {
+    publication: () => ({ snapshot }),
+    invoke: async (request: StudioRequest) => {
+      requests.push(request);
+      snapshot = { ...snapshot, stateVersion: 2 };
+      return { status: "completed", result: { cwd: "C:/tree/app", worktree, hook } };
+    },
+  } } as unknown as DesktopRuntimeSession;
+  const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session },
+    registerImportedWorkspace: async cwd => { assert.equal(cwd, "C:/tree/app"); return "registered"; } });
+  const create = { kind: "worktrees.session.create", sessionId: "active", operationId: randomUUID(), branch: "new-task",
+    base: { kind: "remote", name: "origin/develop", expectedOid: "a".repeat(40) }, freshOnly: true } as const;
+  const receipt = await commands.invoke!(create, "create-tree" as CommandRequestId);
+  assert.deepEqual(requests[0]?.operation, create);
+  assert.deepEqual(receipt, { snapshot, result: { worktree, workspaceId: "registered", hook } });
+});
+
+test("failed worktree registration can be retried by opening the created tree without another create", async () => {
+  const snapshot = { sessionId: "active", runtimeEpoch: 1, stateVersion: 1 };
+  const identity = { sessionId: snapshot.sessionId, operationId: randomUUID() };
+  const worktreeId = randomUUID();
+  const requests: StudioRequest[] = [];
+  const session = { hello: () => ({}), controller: {
+    publication: () => ({ snapshot }),
+    invoke: async (request: StudioRequest) => {
+      requests.push(request);
+      const { operation } = request;
+      if (operation.kind === "worktrees.session.create.status") {
+        return { status: "completed", result: { operationId: identity.operationId, phase: "created", worktreeId } };
+      }
+      if (operation.kind === "worktrees.session.open") {
+        assert.equal(operation.id, worktreeId);
+        return { status: "completed", result: { cwd: "C:/tree" } };
+      }
+      return { status: "completed", result: { cwd: "C:/tree", worktree: { id: worktreeId } } };
+    },
+  } } as unknown as DesktopRuntimeSession;
+  const registrations: string[] = [];
+  const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session },
+    registerImportedWorkspace: async cwd => {
+      registrations.push(cwd);
+      if (registrations.length === 1) throw new Error("Registry temporarily unavailable");
+      return "recovered";
+    } });
+  await assert.rejects(async () => commands.invoke!({ kind: "worktrees.session.create", ...identity }, "create" as CommandRequestId), /Registry temporarily unavailable/);
+  const status = await commands.invoke!({ kind: "worktrees.session.create.status", ...identity }, "status" as CommandRequestId);
+  assert.deepEqual(status, { snapshot, result: { operationId: identity.operationId, phase: "created", worktreeId } });
+  const { result } = status as { result: { worktreeId: string } };
+  const reopened = await commands.invoke!({ kind: "worktrees.session.open", sessionId: snapshot.sessionId, id: result.worktreeId }, "open" as CommandRequestId);
+  assert.deepEqual(reopened, { snapshot, result: { workspaceId: "recovered" } });
+  assert.deepEqual(registrations, ["C:/tree", "C:/tree"]);
+  assert.deepEqual(requests.map(request => request.requestId), ["create", "status", "open"]);
+});
+
 test("resume preparation registers execution cwd only, and failed restore retains the original Worker binding", async () => {
   const snapshot = { sessionId: "active", runtimeId: "worker", runtimeEpoch: 1, stateVersion: 1, isStreaming: false };
   const prepared = { targetSessionId: "saved", requestedSessionId: "source", recordedCwd: "C:/removed", cwd: "C:/removed", executionCwd: "C:/chosen", requiresWorkspaceSelection: false };

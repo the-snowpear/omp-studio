@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { ConversationWorkspaceStore, WORKSPACE_STORAGE_KEY } from "./store";
 import { conversationDockScope } from "./model";
+import { sessionComposerDraftBook } from "../composer/draftStore";
+import { snapshotFromText } from "../composer/serialize";
 import { DockStore } from "../dock/store";
 import { locatePanel } from "../dock/model";
 import { PanelHosts } from "../dock/hosts";
@@ -9,6 +11,23 @@ import { createArchiveConfirmationFixture } from "../test/archiveConfirmationFix
 const a = { targetId: null, workspaceId: "a", sessionId: "chat-a" };
 const b = { targetId: "ssh-b", workspaceId: "b", sessionId: "chat-b" };
 describe("conversation workspace", () => {
+  it.each([{ targetId: "ssh-b" }, { workspaceId: "b" }, { sessionKind: "chat" }, { sessionId: "bound" }] as const)(
+    "keeps intent through view changes but clears it when the same draft is reassigned: %o", patch => {
+      const store = new ConversationWorkspaceStore(null, true);
+      const ref = { targetId: null, workspaceId: "a", draftId: "worktree-choice" };
+      const view = store.open(ref), doc = store.documentFor(view)!;
+      const book = sessionComposerDraftBook(null, true);
+      try {
+        book.set(ref.draftId, snapshotFromText("unsent"), { kind: "new-chat", workspaceId: "a", preset: { thinking: "high", worktree: { mode: "current" } } });
+        store.open(b); store.open(ref); store.float(view);
+        store.updateDocument(doc.id, { title: "新对话" });
+        expect(book.getRecord(ref.draftId)?.preset?.worktree).toEqual({ mode: "current" });
+        store.updateDocument(doc.id, { ref: { ...doc.ref, ...patch } });
+        expect(book.getRecord(ref.draftId)?.preset).toEqual({ thinking: "high" });
+        expect(book.get(ref.draftId)?.text).toBe("unsent");
+      } finally { book.deleteDraft(ref.draftId); }
+    },
+  );
   it("rejects directory and branch opens while archiving and closes a late binding on receipt", async () => {
     const fixture = createArchiveConfirmationFixture({ contexts: true });
     const client = fixture.createClient();

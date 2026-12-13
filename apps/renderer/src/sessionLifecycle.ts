@@ -24,8 +24,8 @@ export const NEW_CONVERSATION_UNAVAILABLE_REASON =
   "Host does not provide session.create, so a new Runtime session cannot be created.";
 
 export type NewSessionWaitResult =
-  | { readonly ok: true; readonly sessionId?: SessionId }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: true; readonly sessionId?: SessionId; readonly worktreeWorkspaceId?: string }
+  | { readonly ok: false; readonly error: string; readonly cancelled?: boolean };
 
 export function isNewConversationAvailable(): true {
   return true;
