@@ -106,10 +106,10 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
   let bootstrapManifestStale = false, capabilitiesGeneration = 0;
   const invalidateCapabilities = () => { capabilities = undefined; capabilitiesRead = undefined; bootstrapManifestStale = true; capabilitiesGeneration++; };
   const adoptBootstrapManifest = (manifest: ClientBootstrap["capabilityManifest"]) => { capabilities = manifest; bootstrapManifestStale = false; capabilitiesGeneration++; };
-  const selectRootProject = (workspaceId: import("@omp-studio/client-contract").WorkspaceId | undefined) => {
-    if (!allowRootProject || owned || closed || !workspaceId || !value?.openContext || project?.workspaceId === workspaceId) return false;
+  const selectProject = (workspaceId: WorkspaceId | undefined, target: StudioClient | undefined = owned ? undefined : value) => {
+    if (!allowRootProject || closed || !workspaceId || !target?.openContext || project?.workspaceId === workspaceId) return false;
     releaseProject?.();
-    const shared = acquireProjectReads(value, workspaceId);
+    const shared = acquireProjectReads(target, workspaceId);
     project = shared.reads; releaseProject = shared.release; bindProjectReads(client, project);
     requestAnimationFrame(() => { if (!closed) project?.warm(selectedSession); });
     return true;
@@ -143,7 +143,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
       if (!bootstrapManifestStale) capabilities = result.capabilityManifest;
       selectedSession = result.selected?.sessionId;
       selectedThread = result.selected?.threadId;
-      const projectChanged = selectRootProject(result.selected?.workspaceId);
+      const projectChanged = selectProject(result.selected?.workspaceId);
       if (!result.selected?.sessionId) releaseBody();
       if (!projectChanged && !waitForBody && project) requestAnimationFrame(() => { if (!closed) project?.warm(selectedSession); });
       return result;
@@ -212,7 +212,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
         }
         finally { if (foreground) foreground.foreground--; }
       });
-      if (name === "projects.list") selectRootProject((result as import("@omp-studio/client-contract").WorkspaceListReadModel).activeWorkspaceId);
+      if (name === "projects.list") selectProject((result as import("@omp-studio/client-contract").WorkspaceListReadModel).activeWorkspaceId);
       return result;
     }),
     command: async (name, input, options) => {
@@ -239,6 +239,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
     resync: async () => {
       const target = await ready(), generation = capabilitiesGeneration;
       const result = await target.bootstrap();
+      selectProject(result.selected?.workspaceId, project?.owner.target ?? target);
       if (generation === capabilitiesGeneration) adoptBootstrapManifest(result.capabilityManifest);
       initializations.set(target, Promise.resolve(result));
       return result;

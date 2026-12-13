@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 新建会话时，首条消息会等待工作树选择完成，并在选定的工作区发送一次。
+  Wait for the worktree choice before sending the first message once in the selected workspace.
 - 跨项目移动后保留原窗口的会话与草稿。浏览其他项目的历史时，最近会话、时间线及恢复操作按各自项目区分。
   Keep the original window and draft when moving a session. Keep recent sessions, timelines and restore actions scoped to the correct project.
 - 分支图可识别以父会话 ID 记录的 CLI 分叉，其他会话独有的消息可打开所属会话。Wayland 上不再错误显示窗口已置顶。

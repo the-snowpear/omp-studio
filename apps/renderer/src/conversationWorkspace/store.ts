@@ -515,7 +515,10 @@ export class ConversationWorkspaceStore {
     if (!current || !documentPatchChanged(current, patch)) return;
     this.batch(() => {
       const next = { ...current, ...patch };
-      if (patch.ref && current.ref.sessionKind === patch.ref.sessionKind && current.initialWorkspaceId === undefined && current.ref.workspaceId !== undefined && current.ref.workspaceId !== patch.ref.workspaceId) {
+      // A first submission can adopt a newly created worktree. Its in-flight
+      // prompt still belongs to this draft, including the original dispatcher.
+      const adoptingDraft = current.ref.draftId && !current.ref.sessionId && patch.ref?.sessionId && current.ref.draftId === patch.ref.draftId;
+      if (!adoptingDraft && patch.ref && current.ref.sessionKind === patch.ref.sessionKind && current.initialWorkspaceId === undefined && current.ref.workspaceId !== undefined && current.ref.workspaceId !== patch.ref.workspaceId) {
         next.initialWorkspaceId = current.ref.workspaceId;
       }
       const view = this.state.views.find(view => view.documentId === id);

@@ -1279,6 +1279,9 @@ function reduceRuntimeChanged(state: ClientState, event: Extract<ClientEvent, { 
       "runtime changed; outcome unknown",
       event.occurredAt,
       (command) => preserveHostOwnedCommand(command)
+        // A fresh checkout starts a new worker. Its connecting event can
+        // temporarily clear the prior worker's identity before the receipt.
+        || (connection.status === "connecting" && command.commandName === "session.create")
         || (identityChanged && !lost && connection.status === "connected"
           && (command.commandName === "session.resume" || command.commandName === "session.create")),
     );

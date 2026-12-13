@@ -57,7 +57,7 @@ import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import { buildRemoteHostBadge } from "../workspaces/remoteHostBadge";
 import { AppSelect } from "../AppSelect";
 import { PlanExecutionPicker, useNativePlanReview } from "../deck/PlanExecutionPicker";
-import { WorktreeLaunchGate } from "../workspaces/SessionWorktreesPane";
+import { WorktreeLaunchGate, type DraftWorktreeChoice } from "../workspaces/SessionWorktreesPane";
 import { BrowserPane } from "../browser/BrowserPane";
 import { BrowserDockInstances } from "../browser/BrowserDockInstances";
 import { ComputerLinkProvider } from "../computer/links";
@@ -280,7 +280,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenRecentIds, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftWorktree, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenRecentIds, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   sessionKind?: SessionKind;
   chatSystemPrompt?: ChatSystemPromptConfig | undefined;
   onChangeSessionKind?: (kind: SessionKind) => void;
@@ -304,6 +304,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   waitForNewSession?: () => Promise<NewSessionWaitResult>;
   /** Start session.create when sending from an empty workbench with no live session. */
   ensureNewSession?: (preset?: DraftSessionPreset) => void;
+  draftWorktree?: DraftWorktreeChoice | undefined;
   draftPresetEditable?: boolean;
   draftPreset?: DraftSessionPreset;
   onDraftPresetChange?: (preset: DraftSessionPreset) => void;
@@ -2995,7 +2996,11 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           </form>
         </section>
       </div> : null}
-      {!pureChat ? <WorktreeLaunchGate key={owner + ":WorktreeLaunchGate"} client={client} context={{ sessionId: snapshot?.sessionId, available: hostWritable && runtimeConnected && executionMatches && !connection?.resyncRequired, capabilities }} visible={state.route === "workbench" && hostWritable} onGateChange={changeWorktreeGate} onOpenWorkspace={onOpenWorktree} /> : null}
+      {!pureChat ? <WorktreeLaunchGate key={owner + ":WorktreeLaunchGate"} client={client} visible={state.route === "workbench" && hostWritable} onGateChange={changeWorktreeGate}
+        {...(draftWorktree ?? {
+          context: { sessionId: snapshot?.sessionId, available: hostWritable && runtimeConnected && executionMatches && !connection?.resyncRequired, capabilities },
+          onOpenWorkspace: onOpenWorktree,
+        })} /> : null}
       <div className={`workbench${!mdi && sideOpen ? " split-right" : ""}`} id="workbench">
         <div ref={setReadingColumn} className={`convo-wrap${surfaceWelcome ? " is-empty" : ""}`} inert={contentLoading} onBlurCapture={event => {
           if (contentLoading && event.relatedTarget === null && event.target.id === "composerInput") editorBlurredByLoading.current = event.target;

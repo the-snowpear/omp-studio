@@ -40,6 +40,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
     ...["session.model.set", "mode.plan.enter", "mode.vibe.enter", "goal.create"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
   ] };
   let fresh = 0;
+  let worktreePolicy: "ask" | "create" | undefined;
   function transport(scope?: ClientContextScope): ClientTransport {
     let current: ClientBootstrap = scope ? (() => {
       const { snapshot, stateVersion, cursor, residents, ...base } = fixture;
@@ -50,6 +51,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
     let cursor = 0;
     let streamSeq = 0;
     const messages: ConversationMessageItem[] = [];
+    let worktreeDecision: string | undefined;
     const listeners = new Set<(event: ClientEvent) => void>();
     const emit = (event: object) => {
       const value = { ...event, authorityEpoch: fixture.authority.authorityEpoch, cursor: String(++cursor), occurredAt: new Date().toISOString() } as ClientEvent;
@@ -132,6 +134,18 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
         let result: unknown = request.commandName === "session.create" || request.commandName === "session.resume" || request.commandName === "session.model.set"
           ? publishModel((request.input as { model?: string; selector?: string }).model ?? (request.input as { selector?: string }).selector, atomicPreset ? request.input as CommandInput<"session.create"> : undefined)
           : {};
+        if (request.commandName === "worktrees.session.continueHere") worktreeDecision = current.snapshot?.sessionId;
+        if (request.commandName === "worktrees.session.startPolicy") {
+          result = { result: { eligible: workspaces.activeWorkspaceId === workspaceId && worktreeDecision !== current.snapshot?.sessionId, policy: worktreePolicy } };
+        }
+        if (request.commandName === "worktrees.session.create") result = { result: { workspaceId: "isolated" } };
+        if (request.commandName === "workspace.open" && worktreePolicy) {
+          const isolated = "isolated" as typeof workspaceId;
+          workspaces = { activeWorkspaceId: isolated, workspaces: [{ workspaceId: isolated, name: "Worktree", active: true, lastOpenedAt: "2026-12-01T00:00:00.000Z" }] };
+          result = workspaces;
+          const { snapshot: _, ...cold } = current;
+          current = { ...cold, selected: { workspaceId: isolated } };
+        }
         if (request.commandName === "session.thinking.set" || request.commandName === "permissions.mode.set") {
           const snapshot = current.snapshot!;
           const active = {
@@ -187,6 +201,10 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
   clients.push(client);
   return {
     client, calls, workspaceId, secretPasteSessions, secretMetaReads,
+    enableWorktreeStart(policy: "ask" | "create") {
+      worktreePolicy = policy;
+      manifest.capabilities.push({ id: "worktrees.session.startPolicy", grade: "stable", version: 1, evidence: "test" });
+    },
     setNamedSecrets: (ids: readonly string[]) => { namedSecrets = ids; },
     delayContext: (pending: Promise<void>) => { contextReady = pending; },
     delayBootstrap: (pending: Promise<void>) => { bootstrapReady = pending; },

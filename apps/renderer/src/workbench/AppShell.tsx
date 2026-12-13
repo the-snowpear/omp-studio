@@ -4,7 +4,7 @@ import { revealWorkspaceFile } from "../fileBrowser/fileBrowserLinks";
 import { Runtime195Provider } from "../client/Runtime195Context";
 import { useRuntime195Value } from "./Runtime195Surfaces";
 import { useSessionLifetime, useOwnerRef, useOwnerState } from "../conversationWorkspace/SessionSurface";
-import { openReadyConversation } from "../conversationWorkspace/client";
+import { openReadyConversation, resyncConversationClient } from "../conversationWorkspace/client";
 import { pickProject as chooseHostProject } from "../web/chooseProject";
 import { useWorkspaceFileActions } from "../files/useWorkspaceFileActions";
 import { ConversationTitleSurface, SharedSurface, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
@@ -127,6 +127,7 @@ import { AppSidebar, SidebarFilesPanels } from "../sidebar/AppSidebar";
 import type { SidebarHistoryTargets } from "../sidebar/TargetProjectHistory";
 import { AppTopbar } from "./AppTopbar";
 import { WorkbenchCanvas } from "./WorkbenchCanvas";
+import type { DraftWorktreeChoice } from "../workspaces/SessionWorktreesPane";
 import { clampBottomHeight } from "./BottomPanelChrome";
 import { useSessionRename } from "../history/useSessionRename";
 import { bestSessionHistoryEntry, sessionHistoryEntryWithPatch, type SessionHistoryMetadataPatch } from "./historyMetadataSync";
@@ -588,6 +589,9 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const [sessionActionError, setSessionActionError] = useOwnerState<string | undefined>(scope, undefined);
   /** 后台 session.create 进行中：欢迎区先出现，composer 可输入；发送时再等这条 Promise。 */
   const [creatingSession, setCreatingSession] = useOwnerState(scope, false);
+  const [draftWorktree, setDraftWorktree] = useOwnerState<DraftWorktreeChoice>(scope);
+  const releaseWorktree = useOwnerRef<(() => void) | undefined>(scope, undefined);
+  useLayoutEffect(() => () => releaseWorktree.current?.(), [scope]);
   const provisionalStore = archiveStore.provisional;
   const provisionalThreadsBySession = useSyncExternalStore(provisionalStore.subscribe, provisionalStore.getSnapshot);
   const setProvisionalThreadsBySession = provisionalStore.setCache;
@@ -2197,20 +2201,20 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     () => sessionCreateWaitRef.current ?? Promise.resolve({ ok: true } as const),
     [scope],
   );
-  const runSessionCreate = useCallback((work: () => Promise<OperatorStateSnapshot | void>) => {
+  const runSessionCreate = useCallback((work: () => Promise<(OperatorStateSnapshot & { worktreeWorkspaceId?: WorkspaceId }) | void>) => {
     if (sessionCreateWaitRef.current) return;
     setCreatingSession(true);
     const creatingScope = dockSelectionRef.current;
     const previousSessionId = client.getState?.()?.entities.snapshot?.sessionId;
-    const adoptCreated = (sessionId: string) => {
+    const adoptCreated = (sessionId: string, workspaceId = creatingScope.project) => {
       if (!sessionCurrent()) return;
-      adoptDraftSession({ sessionId, workspaceId: creatingScope.project, fromScope: creatingScope });
+      adoptDraftSession({ sessionId, workspaceId, fromScope: creatingScope });
     };
     const pending = work()
       .then((created): NewSessionWaitResult => {
         if (!sessionCurrent()) return { ok: false, error: "Conversation owner released" };
         if (created?.sessionId) {
-          adoptCreated(created.sessionId);
+          adoptCreated(created.sessionId, created.worktreeWorkspaceId);
         }
         return { ok: true, ...(created?.sessionId === undefined ? {} : { sessionId: created.sessionId as SessionId }) };
       })
@@ -2235,18 +2239,45 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const ensureNewSession = useCallback((preset = draftPreset) => {
     if (previewMode.preview || sessionCreateWaitRef.current) return;
     runSessionCreate(() => workspaceActionQueue.enqueue(async () => {
-      const handle = await sessionWait(() => client.command("session.create", draftSessionInput(preset, mdi?.document.ref)));
-      const created = await sessionWait(() => waitReceipt<OperatorStateSnapshot>(client, handle.requestId));
+      const create = async () => {
+        const handle = await sessionWait(() => client.command("session.create", draftSessionInput(preset, mdi?.document.ref)));
+        return sessionWait(() => waitReceipt<OperatorStateSnapshot>(client, handle.requestId));
+      };
+      let created = await create();
+      let worktreeWorkspaceId: WorkspaceId | undefined;
+      // A cold draft has no capabilities until session.create. Keep its first
+      // submission pending until the same document owns the chosen checkout.
+      const capabilities = pureChat ? undefined : await sessionWait(() => client.query("capabilities.get", {}));
+      if (capabilities?.capabilities.some(row => row.id === "worktrees.session.startPolicy" && row.grade !== "unavailable")) {
+        const choice = Promise.withResolvers<void>();
+        releaseWorktree.current = choice.resolve;
+        setDraftWorktree({
+          context: { available: true, sessionId: created.sessionId, capabilities },
+          onResolved: choice.resolve,
+          onOpenWorkspace: async id => {
+            const workspaceId = id as WorkspaceId;
+            const opened = await sessionWait(() => client.command("workspace.open", { workspaceId }));
+            const projects = await sessionWait(() => waitReceipt<WorkspaceListReadModel>(client, opened.requestId));
+            // Adopt the destination cursor after workspace.open detaches the old worker.
+            await sessionWait(() => resyncConversationClient(client));
+            created = await create();
+            worktreeWorkspaceId = workspaceId;
+            onWorkspacesChange(projects);
+          },
+        });
+        try { await sessionWait(() => choice.promise); }
+        finally { releaseWorktree.current = undefined; setDraftWorktree(undefined); }
+      }
       try {
         await sessionWait(() => applyDraftPreset(client, created, preset, zhRef.current, sessionCurrent));
       } catch (error) {
         const message = hostErrorMessage(error, zhRef.current ? "应用会话预设失败" : "Failed to apply session preferences");
         throw Object.assign(new Error(message), { createdSessionId: created.sessionId });
       }
-      refreshSessionTitles();
-      return created;
+      refreshSessionTitles(worktreeWorkspaceId);
+      return worktreeWorkspaceId ? { ...created, worktreeWorkspaceId } : created;
     }));
-  }, [client, draftPreset, mdi?.document.ref, previewMode.preview, runSessionCreate, refreshSessionTitles, workspaceActionQueue]);
+  }, [client, draftPreset, mdi?.document.ref, previewMode.preview, pureChat, runSessionCreate, refreshSessionTitles, workspaceActionQueue, onWorkspacesChange, setDraftWorktree]);
 
   const retryDraftPreset = useCallback(async (sessionId: string) => {
     if (previewMode.preview || !draftPreset || mdi?.document.ref.sessionId !== sessionId) return;
@@ -4189,6 +4220,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             </div>
           )}
           <WorkbenchCanvas
+            draftWorktree={draftWorktree}
             sessionKind={pureChat ? "chat" : "agent"}
             chatAvailable={chatAvailable}
             chatSystemPrompt={mdi?.document.ref.chatSystemPrompt ?? snapshot?.chatSystemPrompt}

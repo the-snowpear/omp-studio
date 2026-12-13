@@ -616,7 +616,7 @@ test("session.resume survives its expected connected epoch change until the comp
   assert.equal(state.commands[REQ_1]?.status, "completed");
 });
 
-test("session.create survives the fresh Runtime epoch change until completion", () => {
+test("session.create survives the connecting interval when opening a fresh worktree", () => {
   let state = bootedState();
   state = issue(state, "session.create", REQ_1);
   const createAccepted = accepted(REQ_1, 11);
@@ -628,7 +628,12 @@ test("session.create survives the fresh Runtime epoch change until completion", 
   });
   state = reduceClientState(state, {
     type: "event",
-    event: runtimeChanged(12, {
+    event: runtimeChanged(12, { status: "connecting", classification: "unavailable" }),
+  });
+  assert.equal(state.commands[REQ_1]?.status, "accepted");
+  state = reduceClientState(state, {
+    type: "event",
+    event: runtimeChanged(13, {
       status: "connected",
       classification: "managed",
       runtimeId: "rt-fresh" as RuntimeId,
@@ -636,7 +641,7 @@ test("session.create survives the fresh Runtime epoch change until completion", 
     }),
   });
   assert.equal(state.commands[REQ_1]?.status, "accepted");
-  const createCompleted = completedReceipt(REQ_1, 13, { runtimeEpoch: 2 as RuntimeEpoch });
+  const createCompleted = completedReceipt(REQ_1, 14, { runtimeEpoch: 2 as RuntimeEpoch });
   assert.equal(createCompleted.kind, "command.receipt");
   if (createCompleted.kind !== "command.receipt" || createCompleted.receipt.status !== "completed") return;
   state = reduceClientState(state, {

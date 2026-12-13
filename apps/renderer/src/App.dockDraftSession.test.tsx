@@ -525,6 +525,25 @@ describe("Composer draft persistence through desktop restart", () => {
     }
   });
 
+  it.each(["stay", "open", "automatic"])("holds the first prompt until the worktree choice is settled (%s)", async action => {
+    setupDomEnv();
+    const h = freshDraftHost();
+    h.enableWorktreeStart(action === "automatic" ? "create" : "ask");
+    seedDraftWindow(h.workspaceId, "initial", "New conversation");
+    const editor = await mountDraft(h);
+    typeDraft(editor, "Inspect the selected workspace");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    if (action !== "automatic") {
+      const choice = await screen.findByRole("dialog", { name: "New session workspace" });
+      expect(h.calls.some(call => call.name === "core.prompt")).toBe(false);
+      fireEvent.click(within(choice).getByRole("button", { name: action === "stay" ? "Stay in this workspace" : "Create and open" }));
+    }
+    await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1), { timeout: 5000 });
+    expect(h.calls.find(call => call.name === "core.prompt")?.activeSessionId).toBe(action === "stay" ? "chosen-session-1" : "chosen-session-2");
+    expect(h.calls.filter(call => call.name === "worktrees.session.create")).toHaveLength(action === "stay" ? 0 : 1);
+    expect(screen.queryByRole("dialog", { name: "New session workspace" })).toBeNull();
+  });
+
   it("keeps a newer editor draft when an earlier prepared prompt fails", async () => {
     setupDomEnv();
     const pending = Promise.withResolvers<void>();
