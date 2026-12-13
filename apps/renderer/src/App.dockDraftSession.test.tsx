@@ -77,7 +77,7 @@ function seedDraftWindow(workspaceId: WorkspaceId, draftId: string, title: strin
   windows.flush();
 }
 
-function lifecycleHost(archived = false, capabilities: typeof contractFixtures.bootstrap.capabilityManifest.capabilities = [], promptReply?: Promise<void>) {
+function lifecycleHost(archived = false, capabilities: typeof contractFixtures.bootstrap.capabilityManifest.capabilities = [], promptReply?: Promise<void> | "streaming") {
   const base = structuredClone(contractFixtures.bootstrap);
   const { snapshot: _snapshot, ...coldBootstrap } = base;
   const manifest = { ...base.capabilityManifest, capabilities: [...base.capabilityManifest.capabilities, ...capabilities] };
@@ -123,11 +123,28 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
         }
         if (request.queryName === "session.transcript.readPage") response.result = { ...response.result, sessionId: scope?.sessionId, items: [] };
         if (request.queryName === "conversation.open") response.result = { ...response.result,
+          target: { kind: "session", sessionId: scope?.sessionId, conversationSessionId: scope?.sessionId },
           page: { ...response.result.page, sessionId: scope?.sessionId, items: [] }, live: { status: "complete", watermark: 0, events: [] } };
         return response;
       },
       command: async request => {
         commands.push({ name: request.commandName, input: request.input });
+        if (request.commandName === "core.prompt" && promptReply === "streaming") {
+          const accepted = { commandName: request.commandName, requestId: request.requestId, status: "accepted" as const, acceptedAt: new Date().toISOString() };
+          const sessionId = scope!.sessionId!;
+          const createdAt = accepted.acceptedAt;
+          const emit = (event: object) => {
+            const value = { ...event, authorityEpoch: base.authority.authorityEpoch, cursor: String(++cursor), occurredAt: createdAt } as ClientEvent;
+            for (const listener of listeners) listener(value);
+          };
+          emit({ kind: "command.accepted", accepted });
+          emit({ kind: "conversation.changed", sessionId, eventSeq: 1, streamSeq: 1, update: {
+            kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "sent",
+            item: { kind: "message", role: "user", itemId: "sent", parentId: null, createdAt, content: [{ type: "text", text: (request.input as { text: string }).text }] },
+          } });
+          // The user item is durable but core.prompt has not finished the assistant turn.
+          return accepted;
+        }
         if (request.commandName === "core.prompt" && promptReply) await promptReply;
         const threadId = (request.input as { threadId?: string }).threadId;
         if (request.commandName === "session.archive") archivedThreads.add(threadId!);
@@ -729,6 +746,24 @@ describe("Composer draft persistence through desktop restart", () => {
     act(() => window.dispatchEvent(new Event("pagehide")));
     const saved = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY)!);
     expect(saved.documents.find((doc: { ref: ClientContextScope }) => doc.ref.sessionId === row.sessionId)?.ref.workspaceId).toBe(destination);
+  });
+
+  it("does not offer a delivered prompt again when reopening during the assistant turn", async () => {
+    setupDomEnv();
+    const h = lifecycleHost(false, [], "streaming");
+    const row = h.entries[0]!;
+    const windows = new ConversationWorkspaceStore(localStorage, false, true);
+    windows.open({ targetId: null, workspaceId: h.workspaceId, sessionId: row.sessionId, threadId: row.threadId, historyId: row.historyId }, "current", undefined, row.title);
+    windows.flush();
+    const editor = await mountDraft(h);
+    typeDraft(editor, "Delivered message");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(document.querySelector('[data-item-id="sent"]')).not.toBeNull(), { timeout: 5000 });
+    typeDraft(editor, "Next draft");
+    await restartDrafts();
+    const restored = await mountDraft(lifecycleHost());
+    await waitFor(() => expect(restored.textContent).toBe("Next draft"));
+    expect(screen.queryByText("Previous message unconfirmed")).toBeNull();
   });
 
   it("keeps an unconfirmed send and the next draft across reopening the conversation", async () => {

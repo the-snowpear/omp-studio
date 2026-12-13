@@ -2081,6 +2081,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     };
     let awaitingReceipt = false;
     let recoveryRequestId: CommandRequestId | undefined;
+    let userMessageCommitted = false;
+    let stopWatchingMessage: Unsubscribe | undefined;
     let handled = false;
     let retryPayload = payload;
     let pendingMessage: PendingUser | undefined;
@@ -2093,6 +2095,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     });
     const restoreClearedDraft = (createdSessionId?: string) => {
       cancelLaunch();
+      if (userMessageCommitted) return;
       // A failed legacy preset can adopt the session without returning its ID. The draft owner still identifies its editor.
       const sameUnboundOwner = targetSessionId === undefined && createdSessionId === undefined && persistenceOwner !== undefined;
       if (options?.clearComposer && sessionCurrent() && persistenceOwnerRef.current === persistenceOwner
@@ -2102,6 +2105,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       }
     };
     const failPending = (error: string) => {
+      if (userMessageCommitted) return;
       if (pendingMessage) {
         const failed: PendingUser = { ...pendingMessage, status: "failed", error, draft: retryPayload.text, doc: retryPayload.doc };
         // Draft adoption may already have reattached this row to a new engine, even if applying its preset failed.
@@ -2239,9 +2243,26 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       const handle = await sessionWait(() => submitPromptWithImages(client, outbound, () => {
         checkTarget();
         return uploadSession(targetSessionId ?? readySessionId);
-      }, zh, input => recoveryRequestId
-        ? client.command(commandName, input, { requestId: recoveryRequestId })
-        : client.command(commandName, input)));
+      }, zh, input => {
+        const requestId = recoveryRequestId;
+        if (!requestId) return client.command(commandName, input);
+        if (commandName === "core.prompt" && targetSessionId && pendingMessage) {
+          // core.prompt can outlive the view for the entire assistant turn. Listen
+          // before dispatch: the committed user item can beat the command handle.
+          const knownIds = pendingMessage.knownItemIds;
+          stopWatchingMessage = client.subscribe({ scope: "all" }, event => {
+            if (event.kind !== "conversation.changed" || event.sessionId !== targetSessionId) return;
+            const { update } = event;
+            if (update.kind !== "conversation.message.completed" || update.item.role !== "user" || knownIds.includes(update.messageId)) return;
+            const status = client.getState?.().commands[requestId]?.status;
+            if (status !== "accepted" && status !== "interaction_required") return;
+            userMessageCommitted = true;
+            stopWatchingMessage?.();
+            draftBook.deleteDraft(requestId);
+          });
+        }
+        return client.command(commandName, input, { requestId });
+      }));
       const boundSessionId = (readySessionId ?? targetSessionId ?? client.getState?.()?.entities.snapshot?.sessionId) as SessionId | undefined;
       if (boundSessionId !== undefined) rememberSubmittedPrompt(boundSessionId);
       if (optimisticRequestId !== undefined) {
@@ -2266,7 +2287,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         promptUnsub.current?.();
         promptUnsub.current = undefined;
         if (receipt.phase === "completed") {
-          if (recoveryRequestId) draftBook.deleteDraft(recoveryRequestId);
+          if (recoveryRequestId && !userMessageCommitted) draftBook.deleteDraft(recoveryRequestId);
           settlePendingDraft();
           const terminal = selectComposerTerminal(commands, handle.requestId);
           const result = terminal?.status === "completed" ? terminal.result : undefined;
@@ -2285,11 +2306,15 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         if (!recoveryRequestId || receipt.phase !== "outcome_unknown") restoreClearedDraft(boundSessionId);
         settlePendingDraft();
         failPending(message);
-        if (!pendingMessage) setComposerError(message);
+        if (!pendingMessage || userMessageCommitted) setComposerError(message);
       };
-      promptUnsub.current = client.onState
+      const stopWatchingReceipt = client.onState
         ? client.onState(() => watchReceipt())
         : client.subscribe({ scope: "command", requestId: handle.requestId }, () => watchReceipt());
+      promptUnsub.current = () => {
+        stopWatchingMessage?.();
+        stopWatchingReceipt();
+      };
       watchReceipt();
       if (!preview) onSessionTitleMaybeChanged?.();
       return true;
@@ -2304,6 +2329,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     } finally {
       if (!pendingMessage) cancelLaunch();
       if (!awaitingReceipt) {
+        stopWatchingMessage?.();
         if (!handled) restoreClearedDraft(readySessionId);
         settlePendingDraft();
       }
