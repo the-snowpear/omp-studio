@@ -11,6 +11,7 @@ import type {
 } from "@omp-studio/client-contract";
 import type { StudioSlashCommand } from "./composer/commands";
 import { CapabilitiesPage, setCapIntent } from "./CapabilitiesPage";
+import { getAppSettings, updateAppSettings } from "./settings/appSettings";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
@@ -298,7 +299,7 @@ describe("CapabilitiesPage", () => {
     expect(within(other).getByRole<HTMLButtonElement>("button", { name: "打开来源目录：audit" }).disabled).toBe(true);
   });
 
-  it("preserves the learned badge and relocalizes plugin and managed sources without rereading inventory", async () => {
+  it("preserves the learned badge and relocalizes plugin and managed sources while refreshing inventory", async () => {
     const path = "/home/x/.omp/agent/managed-skills/remember/SKILL.md";
     const claudePluginPath = "/home/x/.claude/plugins/market/skills/deploy/SKILL.md";
     const client = fakeClient({
@@ -333,7 +334,44 @@ describe("CapabilitiesPage", () => {
     rerender(page("zh"));
     expect(row.getByText("托管")).toBeTruthy();
     expect(claudeRow.getByText("Claude 插件")).toBeTruthy();
-    expect(client.query.mock.calls.filter(([kind]) => kind === "skills.get")).toHaveLength(1);
+    expect(client.query.mock.calls.filter(([kind]) => kind === "skills.get")).toHaveLength(3);
+    expect(client.query).not.toHaveBeenCalledWith("mcp.get", {});
+  });
+
+  it("waits for Main before caching localized Host reasons across zh → en → zh", async () => {
+    const client = fakeClient();
+    const previous = getAppSettings().language;
+    const original = globalThis.ompStudioChrome;
+    let host = "zh", finishEnglish!: () => void;
+    const english = new Promise<void>(resolve => { finishEnglish = resolve; });
+    const setLanguage = vi.fn(async (locale: string) => {
+      if (locale === "en") await english;
+      host = locale;
+    });
+    globalThis.ompStudioChrome = { ...original, setLanguage } as typeof original;
+    client.query.mockImplementation(async () => ({
+      skills: [], plugins: [], warnings: [], generatedAt: T0,
+      unavailableReason: host === "zh" ? "技能目录不可用" : "Skill directory unavailable",
+    }));
+    try {
+      localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+      updateAppSettings({ language: "zh" });
+      render(<I18nProvider><PreviewModeProvider switchEnabled><CapabilitiesPage client={client} /></PreviewModeProvider></I18nProvider>);
+      expect(await screen.findByText("技能目录不可用")).toBeTruthy();
+      act(() => updateAppSettings({ language: "en" }));
+      expect(setLanguage).toHaveBeenLastCalledWith("en");
+      expect(client.query).toHaveBeenCalledTimes(1);
+      finishEnglish();
+      expect(await screen.findByText("Skill directory unavailable")).toBeTruthy();
+      act(() => updateAppSettings({ language: "zh" }));
+      expect(await screen.findByText("技能目录不可用")).toBeTruthy();
+      expect(client.query).toHaveBeenCalledTimes(3);
+    } finally {
+      finishEnglish();
+      cleanup();
+      globalThis.ompStudioChrome = original;
+      updateAppSettings({ language: previous });
+    }
   });
 
   it("merges Windows case-insensitive and macOS /private paths and stays compatible with older Hosts without fileId", async () => {

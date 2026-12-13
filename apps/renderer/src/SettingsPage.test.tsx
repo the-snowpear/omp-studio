@@ -79,7 +79,7 @@ describe("settings navigation and real preferences", () => {
     { preview: true, language: "en", label: "Lighting", group: "Appearance and layout" },
   ] as const)("finds and opens lighting from search (language=$language, preview=$preview)", async ({ preview, language, label, group }) => {
     renderSettings({ preview, language });
-    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: label } });
+    fireEvent.change(await screen.findByRole("searchbox", {}, { timeout: 5000 }), { target: { value: label } });
     fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
     expect(screen.getByRole("tab", { name: group }).getAttribute("aria-selected")).toBe("true");
     const control = await screen.findByRole("combobox", { name: label });

@@ -260,12 +260,11 @@ export function CapabilitiesPage({
   const canReadLearned = runtimeAvailable && supports("skills.managed.list");
   const canForget = preview || (runtimeAvailable && !!sessionId && supports("skills.managed.delete"));
   const [tab, setTab] = useState<CapTab>("skills");
-  const scope = { workspaceId, sessionId, locale: resolvedLanguage };
-  const skillSource = secondaryRead(client, "skills.get", scope, {});
-  const mcpSource = secondaryRead(client, "mcp.get", scope, {});
+  const { skillSource, mcpSource } = useMemo(() => {
+    const scope = { workspaceId, sessionId, locale: resolvedLanguage };
+    return { skillSource: secondaryRead(client, "skills.get", scope, {}), mcpSource: secondaryRead(client, "mcp.get", scope, {}) };
+  }, [client, workspaceId, sessionId, resolvedLanguage]);
   const owner = useSecondaryOwner(client, workspaceId, sessionId, preview);
-  const currentSkills = useRef(skillSource);
-  currentSkills.current = skillSource;
   const [skillRead, setSkillRead] = useOwnerState<{
     client: StudioClient;
     inventory: ExtensibilityReadModel;
@@ -356,7 +355,7 @@ export function CapabilitiesPage({
         return;
       }
       if (tab !== "skills" && tab !== "plugins") return;
-      const inventory = await currentSkills.current.refresh();
+      const inventory = await skillSource.refresh();
       if (epoch !== refreshEpoch.current) return;
       setSkillRead({ client, inventory });
       setLoadError(inventory.unavailableReason ?? null);
@@ -368,7 +367,7 @@ export function CapabilitiesPage({
       if (epoch === refreshEpoch.current) setLoadError(hostErrorMessage(error, "") ||
         { key: tab === "mcp" ? "capabilities.mcpReadFailed" : "skills.readFailed" });
     }
-  }, [client, preview, workspaceId, sessionId, tab, activeManifest, owner, tab === "skills" ? undefined : resolvedLanguage]);
+  }, [client, preview, sessionId, tab, activeManifest, owner, skillSource, mcpSource]);
 
   useEffect(() => {
     if (preview || tab !== "skills" || skillsView !== "learned" || !inventory) return;

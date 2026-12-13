@@ -1,7 +1,7 @@
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { Locale } from "../i18n/types";
-import { activeLanguage } from "../i18n";
+import { activeLanguage, pendingDesktopLanguage } from "../i18n";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { estimateValueBytes } from "../valueBytes";
 
@@ -149,7 +149,16 @@ export function secondaryRead<K extends SecondaryName>(client: StudioClient, nam
   const key = { ...scope, key: ["secondary", input, scope.key] };
   type Display = { data: QueryResult<K>; prefetchedUntil: number };
   const cached = () => getConnectionCached<Display>(client, name, key);
+  const invalidate = () => {
+    const owner = cacheOwner(client);
+    if (!owner) return;
+    const slot = connectionKey(owner, client, name, key);
+    owner.metadata.delete(slot);
+    owner.pending.delete(slot);
+  };
   const refresh = async (prefetch = false) => {
+    const sync = pendingDesktopLanguage(scope.locale);
+    if (sync) await sync;
     const hit = cached();
     if (!prefetch && hit && hit.prefetchedUntil > Date.now()) {
       hit.prefetchedUntil = 0;
@@ -162,7 +171,7 @@ export function secondaryRead<K extends SecondaryName>(client: StudioClient, nam
     if (!prefetch) result.prefetchedUntil = 0;
     return result.data;
   };
-  return { peek: () => cached()?.data, refresh, preload: () => { void refresh(true).catch(() => {}); } };
+  return { peek: () => cached()?.data, invalidate, refresh, preload: () => { void refresh(true).catch(() => {}); } };
 }
 
 /** Pointer intent only. Aborting drops queued work and prevents late cache writes. */

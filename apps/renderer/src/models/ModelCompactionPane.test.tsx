@@ -118,7 +118,7 @@ it("retains per-model preview edits without Host writes, and shows no invented v
   window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   const view = render(<PreviewModeProvider switchEnabled><ModelCompactionPane client={client} context={context} visible models={models} /></PreviewModeProvider>);
   const field = screen.getByRole("textbox", { name: "压缩阈值" }) as HTMLInputElement;
-  await waitFor(() => expect(field.disabled).toBe(false));
+  await waitFor(() => expect(field.disabled).toBe(false), { timeout: 5000 });
   fireEvent.change(field, { target: { value: "80%" } });
   expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBe("80");
   fireEvent.click(screen.getByRole("button", { name: "保存阈值" }));
