@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { StudioJobAgentLink, StudioJobSnapshot, StudioServiceRow } from "@omp-studio/studio-protocol";
+import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import {
   PREVIEW_BACKGROUND_JOB_AGENTS,
@@ -17,6 +18,8 @@ export type BackgroundTasksOptions = {
   scopeKey: string;
   mainAgentId?: string | undefined;
   jobs: readonly StudioJobSnapshot[];
+  previewJobs?: readonly StudioJobSnapshot[];
+  onJobResult?: (job: StudioJobSnapshot, error?: string) => void;
   jobAgents?: readonly StudioJobAgentLink[] | undefined;
   jobsReady: boolean;
   available: boolean;
@@ -74,10 +77,10 @@ type TaskScope = {
   flight: Promise<void> | undefined;
 };
 
-function createScope(preview: boolean): TaskScope {
+function createScope(preview: boolean, previewJobs: readonly StudioJobSnapshot[] = PREVIEW_BACKGROUND_JOBS): TaskScope {
   return {
     services: preview ? PREVIEW_BACKGROUND_SERVICES : [],
-    previewJobs: preview ? PREVIEW_BACKGROUND_JOBS : [],
+    previewJobs: preview ? previewJobs : [],
     rows: [],
     servicesState: preview ? "ready" : "loading",
     servicesError: "",
@@ -106,12 +109,14 @@ export function useBackgroundTasks(options: BackgroundTasksOptions) {
     client, sessionId, scopeKey, mainAgentId, jobs, jobAgents, jobsReady, available,
     canListServices, canStopServices, canCancelJobs, active, expanded, preview,
   } = options;
+  const { resolvedLanguage } = useI18n();
   const document = options.document ?? globalThis.document;
   const [, redraw] = useReducer((revision: number) => revision + 1, 0);
   // This local controller gives callbacks a synchronous pending/read fence without
   // an app-wide cache. Snapshot object churn never replaces it or the poller.
   const owner = preview ? PREVIEW_BACKGROUND_MAIN_AGENT_ID : mainAgentId;
-  const scope = useMemo(() => createScope(preview), [client, sessionId, scopeKey, preview, owner]);
+  const { previewJobs, onJobResult } = options;
+  const scope = useMemo(() => createScope(preview, previewJobs), [client, sessionId, scopeKey, preview, owner, previewJobs]);
   const rows = useMemo(() => buildBackgroundTasks(
     mainConversationJobs(preview ? scope.previewJobs : jobsReady ? jobs : [], owner),
     mainConversationServices(scope.services, owner, sessionId),
@@ -274,6 +279,7 @@ export function useBackgroundTasks(options: BackgroundTasksOptions) {
         // Runtime owns the confirmation chain. Even a completed receipt can mean
         // cancellation_requested; only a later terminal snapshot settles the row.
         await waitReceipt(client!, handle.requestId);
+        if (scope.mounted) onJobResult?.(current.job);
       } else {
         const result = await invokeServiceCommand(client, "services.stop", {
           name: current.service.name,
@@ -292,10 +298,12 @@ export function useBackgroundTasks(options: BackgroundTasksOptions) {
     } catch (cause) {
       if (!scope.mounted) return;
       scope.pending = new Set([...scope.pending].filter((key) => key !== current.key));
-      scope.actionErrors = new Map(scope.actionErrors).set(current.key, hostErrorMessage(cause, "Cannot stop task"));
+      const error = hostErrorMessage(cause, resolvedLanguage === "zh" ? "无法停止任务" : "Cannot stop task");
+      scope.actionErrors = new Map(scope.actionErrors).set(current.key, error);
+      if (current.job) onJobResult?.(current.job, error);
       redraw();
     }
-  }, [scope, canStop, preview, client, document]);
+  }, [scope, canStop, preview, client, document, onJobResult, resolvedLanguage]);
 
   return {
     rows,

@@ -24,7 +24,7 @@ import { Runtime195Provider } from "../client/Runtime195Context";
 import { BranchMapDialog } from "../conversation/rewind/BranchMapDialog";
 import { PerfDiagnosticsPane } from "../diagnostics/PerfDiagnosticsPane";
 import { R195Dialog } from "../client/R195Dialog";
-import { ConversationLiveStrips, ConversationTans, usePreviewTans, useRuntime195Value, useTanActions } from "./Runtime195Surfaces";
+import { ConversationRequestStall, ConversationTans, usePreviewTans, useRuntime195Value, useTanActions } from "./Runtime195Surfaces";
 import { PREVIEW_195_THREAD } from "../preview/runtime195Preview";
 import { MoveSessionDialog } from "../conversation/MoveSessionDialog";
 import { LocalHandoffDialog } from "../conversation/LocalHandoffDialog";
@@ -749,6 +749,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (preview || !loopHoldSession || !loopHoldSupported || !runtimeConnected || !snapshot?.loop) return;
     return () => { void client.query("loop.draftHold", { sessionId: loopHoldSession, holding: false }).catch(() => undefined); };
   }, [client, preview, runtimeConnected, loopHoldSession, loopHoldSupported, Boolean(snapshot?.loop)]);
+  const [jobStripHost, setJobStripHost] = useState<HTMLDivElement | null>(null);
   const previewTanStore = usePreviewTans(preview && previewThreadId === PREVIEW_195_THREAD);
   const tanOwner = !preview && runtimeConnected && runtime195.has("tan.live") ? snapshot?.sessionId : undefined;
   const [restoredTans, setRestoredTans] = useState<{ owner: string; items: Record<string, TanSessionView> }>();
@@ -2816,13 +2817,13 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
             {...(preview && previewThreadId === "t15" ? { supplement: <ContentGallerySamples /> } : Object.keys(liveTans).length > 0 ? {
               supplement: <ConversationTans tans={liveTans} actions={tanActions} demo={preview} marks={marks} disabledReason={tanDisabledReason} />,
             } : {})}
-            afterActivity={<ConversationLiveStrips client={client} snapshot={snapshot} sessionId={snapshot?.sessionId} preview={preview} marks={marks}
-              previewThreadId={previewThreadId} available={runtimeConnected && executionMatches && !connection?.resyncRequired}
-              canCancelJobs={can("job.cancel")} canRetry={runtime195.has("diagnostics.request.read")}
-              onFocusJobs={() => dock.store.dispatch({ type: "open", panel: "jobs" })}
-              onInspectJob={() => dock.store.dispatch({ type: "open", panel: "jobs" })}
-              onOpenRequestDebug={() => dock.store.dispatch({ type: "open", panel: "request-debug" })}
-              onStatus={setStatusToast} />}
+            afterActivity={<>
+              {(!preview || previewThreadId === PREVIEW_195_THREAD) && <div ref={setJobStripHost} style={{ display: "contents" }} />}
+              <ConversationRequestStall client={client} snapshot={snapshot} sessionId={snapshot?.sessionId} preview={preview} marks={marks}
+                previewThreadId={previewThreadId} available={runtimeConnected && executionMatches && !connection?.resyncRequired}
+                canRetry={runtime195.has("diagnostics.request.read")}
+                onOpenRequestDebug={() => dock.store.dispatch({ type: "open", panel: "request-debug" })} />
+            </>}
             {...(preview && previewThreadId !== undefined ? { previewThreadId } : {})}
             runtimeTools={{ client, actions: client, sessionId: snapshot?.sessionId, enabled: preview || runtimeConnected && executionMatches && can("shell.view.read") }}
             snapshot={convo}
@@ -3679,7 +3680,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         onMain={goMainAgent} onOpenRoster={openRosterAgent} links={agentDeckLinks}
         commandContext={{ client, capabilities, preview, viewingLive: preview || agentRosterSource === "live", online: runtimeConnected && !connection?.resyncRequired, sessionId: snapshot?.sessionId }} />
       <ChangesDockMeter rows={convo.rows} />
-      <BackgroundTasksDock client={client} snapshot={snapshot} sessionId={selectedSessionId ?? snapshot?.sessionId}
+      <BackgroundTasksDock stripHost={jobStripHost} onStatus={setStatusToast} client={client} snapshot={snapshot} sessionId={selectedSessionId ?? snapshot?.sessionId}
         workspaceName={activeWorkspace?.name}
         scopeKey={`${executionTarget.id ?? "local"}:${workspaceId ?? ""}:${selectedSessionId ?? snapshot?.sessionId ?? ""}:${connection?.runtimeEpoch ?? ""}:${preview ? previewThreadId ?? "preview" : "real"}`}
         available={runtimeConnected && executionMatches && !connection?.resyncRequired && !sessionCreating}

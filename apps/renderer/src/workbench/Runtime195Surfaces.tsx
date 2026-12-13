@@ -5,17 +5,16 @@
  */
 import { useCallback, useMemo, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
-import type { OperatorStateSnapshot, StudioJobSnapshot, TanSessionView } from "@omp-studio/studio-protocol";
-import { hostErrorMessage, waitReceipt } from "../hostError";
+import type { OperatorStateSnapshot, TanSessionView } from "@omp-studio/studio-protocol";
+import { waitReceipt } from "../hostError";
 import { useI18n } from "../i18n";
 import { resolveRuntimeCapabilities, type RuntimeCapabilities } from "../client/runtimeCapabilities";
 import type { CapabilityManifest } from "@omp-studio/studio-protocol";
 import { useNow } from "../client/useNow";
-import { ConversationBackgroundJobStrip, runningJobs } from "../conversation/ConversationBackgroundJobStrip";
 import { RequestStallDetails } from "../conversation/RequestStallDetails";
 import { TanCard, type TanActions } from "../tan/TanCard";
 import { useTanActions } from "../tan/useTanActions";
-import { PREVIEW_195_THREAD, previewBackgroundJobs, previewRequestStall, previewTans } from "../preview/runtime195Preview";
+import { PREVIEW_195_THREAD, previewRequestStall, previewTans } from "../preview/runtime195Preview";
 
 export function useRuntime195Value({ upstreamVersion, runtimeVersion, manifest, preview }: {
   upstreamVersion: string | undefined;
@@ -45,8 +44,8 @@ export function usePreviewTans(active: boolean): { tans: Record<string, TanSessi
   return { tans: active ? tans : {}, actions };
 }
 
-/** Background job strip and request-stall card, rendered under the activity line. */
-export function ConversationLiveStrips({ client, snapshot, sessionId, preview, marks, previewThreadId, available, canCancelJobs, canRetry, onFocusJobs, onInspectJob, onOpenRequestDebug, onStatus }: {
+/** The request-stall card shares the activity area with the background tasks dock. */
+export function ConversationRequestStall({ client, snapshot, sessionId, preview, marks, previewThreadId, available, canRetry, onOpenRequestDebug }: {
   client: StudioClient;
   snapshot: OperatorStateSnapshot | undefined;
   sessionId: string | undefined;
@@ -54,47 +53,25 @@ export function ConversationLiveStrips({ client, snapshot, sessionId, preview, m
   marks: boolean;
   previewThreadId: string | undefined;
   available: boolean;
-  canCancelJobs: boolean;
   canRetry: boolean;
-  onFocusJobs: (jobId?: string) => void;
-  onInspectJob: (jobId: string) => void;
   onOpenRequestDebug: () => void;
-  onStatus: (message: string) => void;
 }) {
   const { t } = useI18n();
   const demo = preview && previewThreadId === PREVIEW_195_THREAD;
   const [demoStallDismissed, setDemoStallDismissed] = useState(false);
-  const [demoCancelled, setDemoCancelled] = useState<ReadonlySet<string>>(new Set());
   const [demoStart] = useState(() => Date.now());
-  const jobs: readonly StudioJobSnapshot[] | undefined = preview ? (demo ? previewBackgroundJobs(demoStart).filter(job => !demoCancelled.has(job.jobId)) : undefined) : snapshot?.jobs;
   const stall = preview ? (demo && !demoStallDismissed ? previewRequestStall(demoStart) : undefined) : snapshot?.requestStall;
-  const now = useNow(runningJobs(jobs).length > 0 || stall !== undefined);
-  if (!jobs?.length && !stall) return null;
-  return (
-    <>
-      <ConversationBackgroundJobStrip jobs={jobs} now={now}
-        canCancel={preview || (available && canCancelJobs)}
-        cancelReason={available ? t("r195.common.unknown") : t("common.unavailable")}
-        onFocus={onFocusJobs} onInspect={onInspectJob}
-        onCancel={job => {
-          if (preview) { setDemoCancelled(current => new Set([...current, job.jobId])); return; }
-          void client.command("job.cancel", { jobId: job.jobId, expectedGeneration: job.generation })
-            .then(handle => waitReceipt(client, handle.requestId))
-            .then(() => onStatus(t("r195.jobs.cancelSent", { name: job.label })), cause => onStatus(hostErrorMessage(cause, t("r195.jobs.cancel"))));
-        }} />
-      {stall ? (
-        <RequestStallDetails stall={stall} now={now} demo={demo} marks={marks}
-          canRetry={preview || (available && canRetry && sessionId !== undefined)}
-          retryReason={t("r195.stall.retryUnavailable")}
-          onOpenDebug={onOpenRequestDebug}
-          onAbortAndRetry={async () => {
-            if (preview) { setDemoStallDismissed(true); return; }
-            const handle = await client.command("diagnostics.request.abortAndRetry", { sessionId: sessionId!, ...(stall.agentId ? { agentId: stall.agentId } : {}) });
-            await waitReceipt(client, handle.requestId, 30_000);
-          }} />
-      ) : null}
-    </>
-  );
+  const now = useNow(stall !== undefined);
+  if (!stall) return null;
+  return <RequestStallDetails stall={stall} now={now} demo={demo} marks={marks}
+    canRetry={preview || (available && canRetry && sessionId !== undefined)}
+    retryReason={t("r195.stall.retryUnavailable")}
+    onOpenDebug={onOpenRequestDebug}
+    onAbortAndRetry={async () => {
+      if (preview) { setDemoStallDismissed(true); return; }
+      const handle = await client.command("diagnostics.request.abortAndRetry", { sessionId: sessionId!, ...(stall.agentId ? { agentId: stall.agentId } : {}) });
+      await waitReceipt(client, handle.requestId, 30_000);
+    }} />;
 }
 
 /** /tan cards for the conversation; each can pop out to a `tan-view:` Dock window. */

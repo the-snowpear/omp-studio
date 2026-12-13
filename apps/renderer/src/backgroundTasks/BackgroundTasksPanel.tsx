@@ -119,6 +119,7 @@ export function BackgroundTasksPanel(props: BackgroundTasksPanelProps) {
     if (intent.key && !row) return;
     appliedIntent.current = intent.serial;
     if (row) { selectedCache.current = row; setSelectedKey(row.key); if (!row.active) setRecentOpen(true); }
+    else setSelectedKey(null);
   }, [intent, source.rows, card]);
   useLayoutEffect(() => {
     if (listHidden || !restoreFocus.current) return;

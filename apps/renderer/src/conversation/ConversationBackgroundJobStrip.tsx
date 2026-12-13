@@ -62,8 +62,8 @@ export function ConversationBackgroundJobStrip({ jobs, now, canCancel, cancelRea
             }}>
             <span className="cbj-glyph" aria-hidden="true" />
             <span className="cbj-name">{job.label}</span>
-            {job.programChain?.length ? <span className="cbj-line r195-mono" data-tip={job.activeStep?.command}>{summarizeChain(job.programChain, 3)}{job.activeStep ? <span className="cbj-active"> · {job.activeStep.program}</span> : null}</span>
-              : job.latestLine ? <span className="cbj-line r195-mono">{job.latestLine}</span> : <span className="cbj-line muted">{job.status === "queued" ? t("r195.jobs.queued") : t("r195.jobs.noOutput")}</span>}
+            {job.latestLine ? <span className="cbj-line r195-mono">{job.latestLine}</span> : job.programChain?.length ? <span className="cbj-line r195-mono" data-tip={job.activeStep?.command}>{summarizeChain(job.programChain, 3)}{job.activeStep ? <span className="cbj-active"> · {job.activeStep.program}</span> : null}</span>
+              : <span className="cbj-line muted">{job.status === "queued" ? t("r195.jobs.queued") : t("r195.jobs.noOutput")}</span>}
             {typeof job.completionPercent === "number" ? <span className="cbj-pct">{Math.round(job.completionPercent)}%</span> : null}
             {elapsed ? <span className="cbj-elapsed">{elapsed}</span> : null}
           </button>

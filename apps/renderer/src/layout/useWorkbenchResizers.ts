@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { motionReduced } from "../motion";
 import { useDockEngine } from "../dock/DockContext";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { CONVERSATION_MIN_WIDTH, panelSize, SIDE_PANEL_LIMITS } from "./workbenchLayout";
@@ -27,6 +28,21 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
     if (area !== root) observer?.observe(area);
     return () => observer?.disconnect();
   }, [panelHandle, sideOpen, panelWidth]);
+  // Sliding the right panel changes slot positions without resizing them. Fixed dock
+  // bodies must follow the margin transition, including its final resting frame.
+  useLayoutEffect(() => {
+    const panel = panelHandle?.closest<HTMLElement>(".side-panel");
+    if (!panel || !sideOpen) return;
+    const win = panel.ownerDocument.defaultView!;
+    const follow = () => {
+      dock.hosts.flush();
+      if (!motionReduced() && panel.getAnimations?.().some(animation =>
+        "transitionProperty" in animation && animation.transitionProperty === "margin-right" && animation.playState === "running"
+      )) frame = win.requestAnimationFrame(follow);
+    };
+    let frame = win.requestAnimationFrame(follow);
+    return () => win.cancelAnimationFrame(frame);
+  }, [panelHandle, sideOpen, dock.hosts]);
   // 右侧面板拖拽调宽：照左栏 sidebar-resizer 的模式，pointer capture 期间直接写
   // 元素宽度与 --panel-w（收起动画的 margin 偏移量依赖该变量），松手后提交 state。
   // 上限取当前工具区的可用宽度，给主对话保留最小阅读宽度。
