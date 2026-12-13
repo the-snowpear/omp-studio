@@ -7,13 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.17] - 2026-12-13
+
 ### Added
 
+- 本机可发起不使用工具的纯对话，并可将其分叉到项目。桌面工作台支持打开 SSH 和 WSL 项目。
+  Start tool-free local chats and fork them into a project. Open SSH and WSL projects from the desktop workbench.
+- 分支图支持对比同项目的会话路径。可用 `/move` 或 `/cd` 移动当前会话。
+  Compare session paths within a project in the branch map. Move the current session with `/move` or `/cd`.
+- 归档会话时可继续浏览其他对话，完成后可从提示中撤销归档。
+  Continue browsing other conversations during archiving and undo a completed archive from the notification.
 - 侧栏把分叉出的对话收在来源会话下，用连线标出来路，可整支折叠；分叉行的右键菜单可把它移出所在分支，之后也能移回。
   Nest forked conversations under their source in the sidebar with connector lines and collapsible families; a fork's context menu moves it out of its family and back again.
 
+### Changed
+
+- 内置 Runtime 更新至 `19.5.0-studio.13`。桌面端可在后台下载更新，准备好后由用户确认重启。
+  Bundle Runtime `19.5.0-studio.13`. The desktop app can download updates in the background and waits for confirmation to restart.
+- 「下一条消息建议」默认关闭。开启后会调用模型并产生额外用量。已有明确设置保持不变。
+  Next-message suggestions are off by default. Enabling them can incur extra model usage. Existing explicit preferences are preserved.
+
 ### Fixed
 
+- 跨项目移动后保留原窗口的会话与草稿。浏览其他项目的历史时，最近会话、时间线及恢复操作按各自项目区分。
+  Keep the original window and draft when moving a session. Keep recent sessions, timelines and restore actions scoped to the correct project.
+- 分支图可识别以父会话 ID 记录的 CLI 分叉，其他会话独有的消息可打开所属会话。Wayland 上不再错误显示窗口已置顶。
+  Recognize CLI forks linked by parent ID and open the owning session for messages unique to another branch. Show the actual window pin state on Wayland.
 - 后台活动中可忽略某次服务失败。重启后该提醒保持隐藏，服务历史和日志仍可查看。同一次失败只计数一次，已结束任务的时长不再增长。（#106）
   Dismiss a failed service run in the Activity Center across restarts while keeping its history and logs. Count each failure once and freeze elapsed time when a task ends. (#106)
 
@@ -918,7 +937,8 @@ Agent 改代码改嗨了、或者聊到第五轮发现方向歪了，以前想�
 
 - 初始正式版本发布，提供 OMP Studio 桌面工作台、Session 管理、审批模式与工具链集成。
 
-[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.16...HEAD
+[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.17...HEAD
+[0.2.17]: https://github.com/the-snowpear/omp-studio/compare/v0.2.16...v0.2.17
 [0.2.16]: https://github.com/the-snowpear/omp-studio/compare/v0.2.15...v0.2.16
 [0.2.15]: https://github.com/the-snowpear/omp-studio/compare/v0.2.14...v0.2.15
 [0.2.10]: https://github.com/the-snowpear/omp-studio/compare/v0.2.9...v0.2.10
