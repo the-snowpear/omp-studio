@@ -1,7 +1,7 @@
-import type { SkillshareResultMap } from "@omp-studio/studio-protocol";
+import type { SkillshareHit, SkillshareResultMap } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
 
-function buildHit(zh: boolean) {
+function buildHit(zh: boolean): SkillshareHit {
   return {
     package: "@studio/service-review",
     description: zh
