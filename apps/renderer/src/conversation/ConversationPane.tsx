@@ -492,6 +492,7 @@ export function ConversationPane({
         scrollerRef={scrollerRef}
         preview={demo}
         busy={visualStreaming}
+        follow={scroll.follow}
         onNavigateStart={scroll.detachFromLatest}
         onJumpToLatest={scroll.jumpToLatest}
       />

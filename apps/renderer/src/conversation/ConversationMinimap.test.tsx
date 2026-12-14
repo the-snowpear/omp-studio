@@ -7,6 +7,7 @@ import {
   activeMarkId,
   ConversationMinimap,
   deriveMinimapMarks,
+  MEASURE_INTERVAL_STREAMING_MS,
   pickNextMark,
   scrollOffsetToCenter,
   spaceMinimapMarks,
@@ -209,7 +210,11 @@ describe("pickNextMark", () => {
 });
 
 /** 挂载 minimap + 可滚动宿主；jsdom 布局为零，须在重渲染前手工注入几何。 */
-function Harness({ rows }: { rows: readonly TimelineRow[] }) {
+function Harness({ rows, mounted = rows, follow = true }: {
+  rows: readonly TimelineRow[];
+  mounted?: readonly TimelineRow[];
+  follow?: boolean;
+}) {
   const scrollerRef = useRef<HTMLElement | null>(null);
   return (
     <div>
@@ -220,13 +225,13 @@ function Harness({ rows }: { rows: readonly TimelineRow[] }) {
         }}
       >
         <div className="convo-doc">
-          {rows.map((row) => {
+          {mounted.map((row) => {
             const itemId = timelineRowKey(row);
             return <div key={itemId} data-item-id={itemId} className="ev" />;
           })}
         </div>
       </div>
-      <ConversationMinimap rows={rows} scrollerRef={scrollerRef} />
+      <ConversationMinimap rows={rows} scrollerRef={scrollerRef} follow={follow} />
     </div>
   );
 }
@@ -410,6 +415,49 @@ describe("ConversationMinimap 组件", () => {
 
     pointer(viewport, "pointerup", 425);
     expect(viewport.style.display).not.toBe("none");
+  });
+
+  it.each(["停止输出", "脱离跟随"])("贴底流式增长时保留圆点与历史跳转位置，%s后重新定位", async (release) => {
+    vi.useFakeTimers();
+    try {
+      const history: TimelineRow[] = Array.from({ length: 9 }, (_, i) => ({
+        type: "user", itemId: `u${i}`, createdAt: "t", text: "问题",
+      }));
+      const tail: TimelineRow = { type: "assistant", itemId: "a", createdAt: "t", status: "streaming", segments: [] };
+      const rows = [...history, tail];
+      const view = render(<Harness rows={rows} />);
+      const geometry = { scrollHeight: 1000, clientHeight: 200, rowHeight: 100 };
+      injectGeometry(view.container, geometry);
+      await paintMinimap();
+      const scroller = screen.getByTestId("scroller");
+      const positions = () => Array.from(view.container.querySelectorAll<HTMLElement>(".mm-mark"), el => el.style.top);
+      const initial = positions();
+      expect(initial).toHaveLength(rows.length);
+
+      // 贴底时虚拟列表只剩不断增高的助手行。
+      view.rerender(<Harness rows={rows} mounted={[tail]} />);
+      const last = scroller.querySelector<HTMLElement>('[data-item-id="a"]')!;
+      last.getBoundingClientRect = () => ({ top: 900 - scroller.scrollTop, height: geometry.scrollHeight - 900 } as DOMRect);
+      for (const height of [3000, 7000]) {
+        geometry.scrollHeight = height;
+        scroller.scrollTop = height - geometry.clientHeight;
+        fireEvent.scroll(scroller);
+        act(() => { vi.advanceTimersByTime(MEASURE_INTERVAL_STREAMING_MS + 50); });
+        expect(positions()).toEqual(initial);
+        expect(screen.getByRole("scrollbar").getAttribute("aria-valuenow")).toBe(String(scroller.scrollTop));
+      }
+      const scrollTo = stubScrollerScroll();
+      fireEvent.click(view.container.querySelector('[data-mark-id="u4"]')!);
+      expect(scrollTo).toHaveBeenCalledWith({ behavior: "smooth", top: 350 });
+
+      const stopped = release === "停止输出";
+      const next = stopped ? [...history, { ...tail, status: "completed" as const }] : rows;
+      view.rerender(<Harness rows={next} mounted={[tail]} follow={stopped} />);
+      act(() => { vi.advanceTimersByTime(MEASURE_INTERVAL_STREAMING_MS + 50); });
+      expect(positions()).not.toEqual(initial);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("连续高度变化只合成一次尾随重测", async () => {
