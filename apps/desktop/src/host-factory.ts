@@ -32,6 +32,7 @@
  * surface; native values stay inside this module and the composition.
  */
 
+import { windowsJobs } from "./platform/windows-process.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, open, readFile, rm, unlink, writeFile, type FileHandle } from "node:fs/promises";
@@ -759,6 +760,9 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     authorityLockServices: createProductionAuthorityLockServices(),
     resolver: {
       probe: createProcessProbe({
+        ...(windowsJobs && { containment: windowsJobs }),
+        onLaunch: ({ kind, queueMs, createMs }) => hostLog.write("info", "runtime.create",
+          `kind=${kind} queueMs=${queueMs.toFixed(2)} createMs=${createMs.toFixed(2)}`),
         onOutput: (stream, text) => {
           for (const line of text.split(/\r?\n/u)) {
             if (line.trim().length > 0) hostLog.write("info", `runtime.probe.${stream}`, line);

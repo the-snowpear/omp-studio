@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientEvent, ConversationTranscriptReadPage, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
-import { acquireProjectReads, bindProjectReads, DisplayCache, getConnectionCached, invalidateProjectHistoryReads, prefetchConversationPage, readConnectionCached, secondaryRead, WARM_SESSION_BUDGET } from "./projectReads";
+import { onAuthorityReset, acquireProjectReads, bindProjectReads, DisplayCache, getConnectionCached, invalidateProjectHistoryReads, prefetchConversationPage, readConnectionCached, secondaryRead, WARM_SESSION_BUDGET } from "./projectReads";
 
 afterEach(() => vi.useRealTimers());
 
@@ -29,6 +29,25 @@ it("shares display DTOs across temporary clients while isolating workspace, sess
     expect(getConnectionCached(first, "session.agents.list", scope)).toBeUndefined();
     expect(getConnectionCached(first, "session.titles.inspect", scope)).toBeUndefined();
   } finally { a.release(); b.release(); other.release(); await vi.runAllTimersAsync(); }
+});
+
+it("releases content identities once per restored authority, including a same-epoch reconnect", async () => {
+  vi.useFakeTimers();
+  let publish!: (state: unknown) => void;
+  const connection = { phase: "bootstrapped", resyncRequired: false, authorityEpoch: 2 };
+  const root = { subscribe: () => () => {}, getState: () => ({ connection }),
+    onState: (listener: typeof publish) => { publish = listener; return () => {}; } } as unknown as StudioClient;
+  const first = acquireProjectReads(root, "one" as WorkspaceId), child = {} as StudioClient;
+  bindProjectReads(child, first.reads);
+  const listener = vi.fn();
+  const off = onAuthorityReset(child, listener);
+  publish({ connection: { ...connection, resyncRequired: true } });
+  publish({ connection });
+  publish({ connection: { ...connection, authorityEpoch: 3 } });
+  first.reads.observe({ kind: "runtime.changed", authorityEpoch: 3 } as ClientEvent);
+  expect(listener.mock.calls.map(([row]) => [row.reason, row.authorityEpoch])).toEqual([["reconnected", 2], ["epoch", 3]]);
+  off(); first.release();
+  await vi.runAllTimersAsync();
 });
 
 it("pointer prefetch skips cached or foreground work, cancels queued work and discards late results", async () => {

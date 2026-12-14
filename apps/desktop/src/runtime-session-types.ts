@@ -48,11 +48,11 @@ export interface DesktopRuntimeSessionPortOptions {
   readonly socketDirectory?: (profileDirectory: string) => Promise<string>;
   /** Injectable socket connector (tests); defaults to `node:net` createConnection. */
   readonly connectSocket?: (endpoint: string) => Socket;
-  /** Injectable process spawner (tests); defaults to `node:child_process` spawn. */
+  /** Injectable process spawner (tests); production uses the managed launch queue. */
   readonly spawnProcess?: typeof spawn;
   /** Host-owned diagnostic log; omitted in tests that do not care about files. */
   readonly log?: HostLog;
-  /** Process containment; defaults to a plain kill-based fallback (no Job Object in P1). */
+  /** Process containment; defaults to a Windows Job or POSIX process group. */
   readonly containment?: RuntimeContainmentPort;
   /** Studio protocol versions the Host supports; defaults to the protocol default. */
   readonly supportedProtocolVersions?: readonly number[];

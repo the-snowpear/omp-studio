@@ -184,3 +184,40 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
     }
   });
 });
+
+test("the private Host exits if its desktop dies without detaching", { timeout: 60_000 }, async t => {
+  const profile = await mkdtemp(join(tmpdir(), "omp-private-owner-"));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const entry = fileURLToPath(new URL("../src/web/main.js", import.meta.url));
+  const module = new URL("../src/web/client.js", import.meta.url).href;
+  const script = `
+    import { createSharedDesktopHostFactory } from ${JSON.stringify(module)};
+    const factory = createSharedDesktopHostFactory({ entry: ${JSON.stringify(entry)}, executable: process.execPath,
+      rendererDirectory: ${JSON.stringify(profile)}, port: 0 });
+    await factory.create();
+    console.log((await factory.connection()).pid);
+  `;
+  const owner = spawn(process.execPath, ["--input-type=module", "-e", script], {
+    windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, APPDATA: profile,
+      LOCALAPPDATA: profile, HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: profile, OMP_AGENT_DIR: join(profile, "agent"),
+      OMP_STUDIO_HOST_MODE: "exclusive" },
+  });
+  const lines = createInterface({ input: owner.stdout });
+  let stderr = "";
+  owner.stderr.on("data", chunk => { stderr += String(chunk); });
+  try {
+    const { value } = await lines[Symbol.asyncIterator]().next();
+    const pid = Number(value);
+    assert.ok(pid > 0, stderr);
+    const { watchProcess, waitForHostExit } = await import("../src/web/process-lifetime.js");
+    const watch = watchProcess(pid);
+    assert.ok(watch.alive());
+    const closed = new Promise(done => owner.once("exit", done));
+    owner.kill("SIGKILL");
+    await closed;
+    await waitForHostExit(pid, watch);
+  } finally {
+    lines.close();
+    if (owner.exitCode === null && owner.signalCode === null) owner.kill();
+  }
+});

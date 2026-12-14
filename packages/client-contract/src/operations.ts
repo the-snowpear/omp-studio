@@ -697,7 +697,12 @@ export interface OutboxEntry {
   readonly phase: "queued" | "preparing" | "worktree" | "launch" | "cancelled" | "approval" | "paused" | "dispatching" | "submitted" | "failed" | "unknown" | "removed";
   readonly error?: string;
 }
-export type OutboxControl = { readonly id: string; readonly action: "remove" | "resume" | WorktreeLaunchAction | "createWorktree" | "steer" };
+export interface OutboxControl {
+  readonly id: string;
+  readonly action: "cancel" | "remove" | "resume" | WorktreeLaunchAction | "createWorktree" | "steer";
+  /** Identifies a submit still in transit when its cancellation reaches the Host first. */
+  readonly target?: Pick<ConversationSubmission, "workspaceId" | "sessionId" | "draftId">;
+}
 interface CoreCommandInputMap {
   "conversation.submit": ConversationSubmission;
   "conversation.outbox.control": OutboxControl;

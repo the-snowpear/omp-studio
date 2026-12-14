@@ -23,7 +23,7 @@ export type HostCall = {
 
 export async function serveLocalChannel(
   directory: string,
-  onClient: (peer: RemotePeer) => (call: HostCall) => Promise<unknown>,
+  onClient: (peer: RemotePeer) => (call: HostCall, signal?: AbortSignal) => Promise<unknown>,
 ) {
   const privateDirectory = join(directory, "web");
   await secureRemoteDirectory(privateDirectory);
@@ -39,14 +39,14 @@ export async function serveLocalChannel(
   const server = createServer((socket) => {
     const peer = new RemotePeer(socket, socket);
     peers.add(peer);
-    let handle: ((call: HostCall) => Promise<unknown>) | undefined;
+    let handle: ((call: HostCall, signal?: AbortSignal) => Promise<unknown>) | undefined;
     const timer = setTimeout(() => peer.close(), 5000);
     timer.unref();
     peer.onClose(() => {
       clearTimeout(timer);
       peers.delete(peer);
     });
-    peer.handle(async (method, input) => {
+    peer.handle(async (method, input, signal) => {
       if (!handle) {
         const supplied =
           typeof input === "object" && input !== null && "token" in input
@@ -71,7 +71,7 @@ export async function serveLocalChannel(
         typeof input.action !== "string"
       )
         throw new Error("Invalid Host request");
-      return handle(input as HostCall);
+      return handle(input as HostCall, signal);
     });
   });
   await new Promise<void>((done, reject) => {

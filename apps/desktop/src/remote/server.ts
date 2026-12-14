@@ -82,7 +82,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
         host.replaceMemoryCredentials?.([]);
       }
     });
-    peer.handle(async (method, input) => {
+    peer.handle(async (method, input, signal) => {
       if (stopping) throw new Error("Remote Host is shutting down");
       if (!authenticated) {
         const supplied = input && typeof input === "object" && "token" in input ? input.token : undefined;
@@ -161,7 +161,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
         case "bootstrap":
           await transport.query({ queryName: "projects.list", input: {} });
           return transport.bootstrap();
-        case "query": return transport.query(parseClientQueryRequest(payload));
+        case "query": return transport.query(parseClientQueryRequest(payload), signal);
         case "command":
           pendingWrites++;
           try { return await transport.command(parseClientCommandRequest(payload)); }

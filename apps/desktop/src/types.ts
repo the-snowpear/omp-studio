@@ -33,6 +33,7 @@ export type DesktopRuntimeStatus = "ready" | "read-only";
  * it is invoked only on app quit, never on renderer reload.
  */
 export interface DesktopHostComposition {
+  readonly authority?: import("@omp-studio/client-contract").PublicAuthorityIdentity;
   openView?(): Promise<ClientTransport>;
   /** Facade session serving the renderer's client identity. */
   readonly facade: ClientTransport & { readonly hasPendingCommands: boolean };

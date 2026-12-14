@@ -703,6 +703,7 @@ export interface HostGitHubService {
 export interface HostUsageService {
   /** Background refresh, never invoked by a snapshot read. */
   sync?(): Promise<void>;
+  dispose?(): Promise<void>;
   get(): TokenUsageReadModel | Promise<TokenUsageReadModel>;
   openDashboard(): ConfigWriteResult | Promise<ConfigWriteResult>;
   /**

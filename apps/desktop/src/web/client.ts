@@ -25,7 +25,7 @@ import type { ControlState } from "./control.js";
 import { resolveDesktopHostMode } from "./host-mode.js";
 import type { SharedHostDesktopHooks } from "./daemon.js";
 import type { MemoryCredentialEntry } from "../memory-credentials.js";
-import { waitForHostExit } from "./process-lifetime.js";
+import { waitForHostExit, watchProcess } from "./process-lifetime.js";
 
 export interface SharedHostLaunch {
   desktopPid?: number;
@@ -117,7 +117,8 @@ export class SharedHostConnection {
   control: ControlState = { version: "" };
   id = "";
   pid = 0;
-  authorityEpoch = "";
+  authorityEpoch = 0;
+  instanceId = "";
   readonly #listeners = new Set<(event: any) => void>();
   constructor(readonly peer: RemotePeer) {
     peer.onEvent((event) => {
@@ -127,12 +128,13 @@ export class SharedHostConnection {
     });
   }
   async initialize(takeIfFree = false): Promise<void> {
-    const identity = await this.call<{ id: string; control: ControlState; pid: number; authorityEpoch: string }>(
+    const identity = await this.call<{ id: string; control: ControlState; pid: number; instanceId: string; authorityEpoch: number }>(
       "identity",
     );
     this.id = identity.id;
     this.pid = identity.pid;
     this.authorityEpoch = identity.authorityEpoch;
+    this.instanceId = identity.instanceId;
     this.control = identity.control;
     if (takeIfFree) await this.takeControlIfFree();
   }
@@ -147,6 +149,7 @@ export class SharedHostConnection {
     action: string,
     input?: unknown,
     contextId?: string,
+    signal?: AbortSignal,
   ): Promise<T> {
     return this.peer.request<T>(
       "host.call",
@@ -157,6 +160,7 @@ export class SharedHostConnection {
         version: this.control.version,
       } satisfies HostCall,
       240_000,
+      signal,
     );
   }
   onEvent(listener: (event: any) => void): () => void {
@@ -174,6 +178,7 @@ export class SharedHostConnection {
   }
   transport(contextId?: string): ClientTransport {
     const listeners = new Set<(event: ClientEvent) => void>();
+    const lifetime = new AbortController();
     const off = this.onEvent((event) => {
       if (event.kind === "host.event" && event.contextId === (contextId ?? ""))
         for (const listener of listeners) listener(event.event);
@@ -183,6 +188,7 @@ export class SharedHostConnection {
       (subscribed ??= this.call("subscribe", undefined, contextId));
     return {
       supportsContexts: true,
+      onConnectionChange: listener => this.peer.onClose(() => listener(false)),
       openContext: async (scope) => {
         const result = await this.call<{ contextId: string }>(
           "context.open",
@@ -194,7 +200,7 @@ export class SharedHostConnection {
         await subscribe();
         return this.call("bootstrap", undefined, contextId);
       },
-      query: (request) => this.call("query", request, contextId),
+      query: (request, signal) => this.call("query", request, contextId, signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal),
       command: (request) => this.call("command", request, contextId),
       subscribe: (scope, listener) => {
         const selected = (event: ClientEvent) => {
@@ -207,6 +213,7 @@ export class SharedHostConnection {
         };
       },
       close: async () => {
+        lifetime.abort();
         off();
         listeners.clear();
         if (contextId) await this.call("context.close", undefined, contextId);
@@ -320,17 +327,18 @@ export function createSharedDesktopHostFactory(
     snapshot = await client.call("status", { waitForRuntime });
   };
   async function drain(client: SharedHostConnection, action: "desktop.detach" | "shutdown", update = false) {
+    const watch = watchProcess(client.pid);
     retiring = true;
     try {
       const result = await client.call<{ stopping: boolean }>(action, { update });
       if (result.stopping) {
-        await waitForHostExit(client.pid);
+        await waitForHostExit(client.pid, watch);
       }
       await client.close();
     } catch (error) {
       retiring = false;
       throw error;
-    }
+    } finally { watch.close(); }
   }
   const stop = async (onShutdownStarted?: () => void) => {
     const client = await connection();

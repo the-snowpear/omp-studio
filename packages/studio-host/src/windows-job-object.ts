@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { ChildProcess } from "node:child_process";
 import type { RuntimeContainmentPort } from "./runtime-process-port.js";
 
@@ -6,6 +7,7 @@ export interface WindowsJobObjectApi<THandle = unknown> {
   assign(handle: THandle, processId: number): Promise<void> | void;
   terminate(handle: THandle): Promise<void> | void;
   close(handle: THandle): Promise<void> | void;
+  active?(handle: THandle): number;
 }
 
 /** Testable Win32 Job Object lifecycle adapter; the native provider stays composition-owned. */
@@ -43,6 +45,16 @@ export class WindowsJobObjectContainment<THandle = unknown> implements RuntimeCo
     const handle = this.#handles.get(process);
     if (handle === undefined) return;
     this.#handles.delete(process);
-    await this.api.close(handle);
+    try {
+      // The leader may already have exited, leaving descendant file handles.
+      if (this.api.active?.(handle)) {
+        await this.api.terminate(handle);
+        const deadline = performance.now() + 5_000;
+        while (this.api.active(handle)) {
+          if (performance.now() >= deadline) throw new Error("Runtime process tree did not exit");
+          await delay(20);
+        }
+      }
+    } finally { await this.api.close(handle); }
   }
 }

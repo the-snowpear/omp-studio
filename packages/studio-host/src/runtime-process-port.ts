@@ -1,5 +1,6 @@
-import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import type { spawn, ChildProcess, SpawnOptions } from "node:child_process";
 import type { SessionBinding } from "@omp-studio/studio-protocol";
+import { managedLaunches, type LaunchObservation } from "./managed-launch.js";
 import type { RuntimeProcessPort } from "./runtime-actor.js";
 
 export interface RuntimeProcessExit {
@@ -27,6 +28,8 @@ export interface NodeRuntimeProcessPortOptions {
   forceStopTimeoutMs?: number;
   readyTimeoutMs?: number;
   spawnProcess?: typeof spawn;
+  onChild?(child: ChildProcess): void;
+  onLaunch?(sample: LaunchObservation): void;
 }
 
 export class NodeRuntimeProcessPort implements RuntimeProcessPort {
@@ -42,15 +45,17 @@ export class NodeRuntimeProcessPort implements RuntimeProcessPort {
     }
   }
 
-  async start(binding: SessionBinding): Promise<void> {
+  async start(binding: SessionBinding, signal?: AbortSignal): Promise<void> {
     if (this.#process !== undefined) throw new Error("Runtime process is already active");
-    const spawnProcess = this.options.spawnProcess ?? spawn;
-    const child = spawnProcess(this.options.executable, [...this.options.args(binding)], {
+    const args = [...this.options.args(binding)];
+    const spawnProcess = this.options.spawnProcess ?? await managedLaunches.reserve("session", signal, this.options.onLaunch);
+    const child = spawnProcess(this.options.executable, args, {
       ...this.options.spawnOptions,
       cwd: this.options.cwd,
       env: this.options.env ?? process.env,
       windowsHide: this.options.spawnOptions?.windowsHide ?? true,
     });
+    this.options.onChild?.(child);
     this.#process = child;
     this.#ready = false;
     let exitResult: RuntimeProcessExit | undefined;
@@ -58,13 +63,13 @@ export class NodeRuntimeProcessPort implements RuntimeProcessPort {
     this.#exitPromise = exit.promise;
     child.once("exit", (code, signal) => {
       exitResult = { code, signal };
-      exit.resolve(exitResult);
+      const result = exitResult;
+      void Promise.resolve(this.options.containment.release?.(child)).then(() => exit.resolve(result), exit.reject);
       if (this.#process === child) this.#process = undefined;
       if (this.#ready) {
         this.#ready = false;
         for (const listener of this.#exitListeners) listener();
       }
-      void this.options.containment.release?.(child);
     });
 
     const spawned = deferred<void>();
@@ -74,11 +79,13 @@ export class NodeRuntimeProcessPort implements RuntimeProcessPort {
       // A failed OS spawn has no process to contain and emits no exit event.
       if (child.pid === undefined && this.#process === child) {
         this.#process = undefined;
+        this.#exitPromise = undefined;
       }
     });
     try {
       await Promise.race([spawned.promise, exit.promise.then((result) => Promise.reject(processExitError(result)))]);
       await this.options.containment.attach?.(child);
+      signal?.throwIfAborted();
       if (this.options.waitUntilReady !== undefined) {
         await Promise.race([
           withTimeout(
@@ -114,7 +121,8 @@ export class NodeRuntimeProcessPort implements RuntimeProcessPort {
   async stop(): Promise<void> {
     const child = this.#process;
     const exit = this.#exitPromise;
-    if (child === undefined || exit === undefined) return;
+    if (exit === undefined) return;
+    if (!child) { await exit; return; }
     if (this.options.requestGracefulShutdown !== undefined && this.#binding !== undefined) {
       try {
         await withTimeout(

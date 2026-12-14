@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { managedLaunches } from "./managed-launch.js";
+import type { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 import { parseSessionTelemetrySnapshot, type SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
@@ -96,7 +97,7 @@ export function createNodeSessionTelemetryProbe(
   const maxStdoutBytes = options.maxStdoutBytes ?? DEFAULT_MAX_STDOUT_BYTES;
   const maxStderrBytes = options.maxStderrBytes ?? DEFAULT_MAX_STDERR_BYTES;
   const now = options.now ?? (() => Date.now());
-  const spawnProcess = options.spawnProcess ?? spawn;
+  const lifetime = new AbortController();
   const children = new Set<ReturnType<SpawnFunction>>();
   const killTimers = new Map<ReturnType<SpawnFunction>, ReturnType<typeof setTimeout>>();
   let disposed = false;
@@ -138,6 +139,8 @@ export function createNodeSessionTelemetryProbe(
     const failure: { reason: NonNullable<SessionTelemetryProbeDiagnostic["reason"]>; exitCode?: number } = {
       reason: "malformed-output",
     };
+    const signal = input.signal ? AbortSignal.any([lifetime.signal, input.signal]) : lifetime.signal;
+    const spawnProcess = options.spawnProcess ?? await managedLaunches.reserve("statistics", signal);
     const child = spawnProcess(
       executable,
       [PROBE_ARG],
@@ -161,7 +164,8 @@ export function createNodeSessionTelemetryProbe(
     let cancelled = input.signal?.aborted === true;
     const abort = () => { cancelled = true; failure.reason = "cancelled"; terminateChild(child); };
     input.signal?.addEventListener("abort", abort, { once: true });
-    if (child.stdin === null || child.stdout === null || child.stderr === null) {
+    const { stdin, stdout, stderr } = child;
+    if (stdin === null || stdout === null || stderr === null) {
       terminateChild(child);
       await closed;
       input.signal?.removeEventListener("abort", abort);
@@ -195,7 +199,7 @@ export function createNodeSessionTelemetryProbe(
         failure.reason = "spawn-error";
         finish({ ok: false, reason: "UNAVAILABLE" });
       });
-      child.stdout.on("data", (chunk: Buffer) => {
+      stdout.on("data", (chunk: Buffer) => {
         stdoutBytes += chunk.byteLength;
         if (stdoutBytes > maxStdoutBytes) {
           overflowed = true;
@@ -205,7 +209,7 @@ export function createNodeSessionTelemetryProbe(
         }
         stdoutChunks.push(chunk);
       });
-      child.stderr.on("data", (chunk: Buffer) => {
+      stderr.on("data", (chunk: Buffer) => {
         stderrBytes += chunk.byteLength;
         if (stderrBytes > maxStderrBytes) {
           overflowed = true;
@@ -259,8 +263,8 @@ export function createNodeSessionTelemetryProbe(
           finish({ ok: false, reason: "UNAVAILABLE" });
         }
       });
-      child.stdin.on("error", () => {});
-      child.stdin.end(
+      stdin.on("error", () => {});
+      stdin.end(
         JSON.stringify({
           schemaVersion: 1,
           requestId,
@@ -299,15 +303,21 @@ export function createNodeSessionTelemetryProbe(
       emitDiagnostic({ result: "unavailable", reason: "no-executable", durationMs: 0 });
       return { ok: false, reason: "UNAVAILABLE" };
     }
-    const { diagnostic, ...outcome } = await spawnOnce(input, executable);
-    emitDiagnostic(diagnostic);
-    return outcome;
+    try {
+      const { diagnostic, ...outcome } = await spawnOnce(input, executable);
+      emitDiagnostic(diagnostic);
+      return outcome;
+    } catch {
+      emitDiagnostic({ result: "unavailable", reason: disposed || input.signal?.aborted ? "cancelled" : "spawn-error", durationMs: 0 });
+      return { ok: false, reason: "UNAVAILABLE" };
+    }
   };
 
   return {
     run,
     dispose(): void {
       disposed = true;
+      lifetime.abort();
       for (const child of children) terminateChild(child);
     },
   };

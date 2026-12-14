@@ -66,7 +66,7 @@ export class HistoryFacade {
     return COMMAND_NAMES.has(name);
   }
 
-  async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
+  async query(request: ClientQueryRequest, signal?: AbortSignal): Promise<ClientQueryResponse | undefined> {
     switch (request.queryName) {
       case "history.locate": {
         const { sessionId, workspaceId } = request.input as ClientQueryRequest<"history.locate">["input"];
@@ -133,7 +133,7 @@ export class HistoryFacade {
       }
       case "session.transcript.readPage": {
         const archiveRequest = request as ClientQueryRequest<"session.transcript.readPage">;
-        const result = await this.#queryArchiveTranscript(archiveRequest.input);
+        const result = await this.#queryArchiveTranscript(archiveRequest.input, signal);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "session.transcript.prefetch": {
@@ -356,13 +356,14 @@ export class HistoryFacade {
     readonly agentId?: string;
     readonly cursor?: OpaqueCursor;
     readonly limit?: number;
-  }): Promise<ConversationTranscriptReadPage> {
+  }, signal?: AbortSignal): Promise<ConversationTranscriptReadPage> {
     const archive = this.#context.options.archive;
     if (archive === undefined) {
       throw unavailableError("session.transcript.readPage is not available");
     }
     try {
-      return await archive.readPage(input, this.#context.readLifetime.signal);
+      const lifetime = this.#context.readLifetime.signal;
+      return await archive.readPage(input, signal ? AbortSignal.any([signal, lifetime]) : lifetime);
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       if (code === "SESSION_NOT_FOUND" || code === "AGENT_NOT_FOUND") {

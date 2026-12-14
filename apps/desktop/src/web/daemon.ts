@@ -21,7 +21,7 @@ import { TransientMemoryCredentials } from "../memory-credentials.js";
 import { desktopConversationViews } from "../desktop-performance.js";
 import { createStartupProgress } from "../startup-progress.js";
 import { windowsPrivateWorkingSets } from "../platform/windows-process-memory.js";
-import { processAlive } from "./process-lifetime.js";
+import { watchProcess } from "./process-lifetime.js";
 import { readListenerConfig } from "./host-mode.js";
 
 export type SharedHostDesktopHooks = Pick<ProductionHostOptions,
@@ -39,7 +39,7 @@ export async function startSharedHost(
   },
 ) {
   let desktop: RemotePeer | undefined;
-  const authorityEpoch = randomUUID();
+  const instanceId = randomUUID();
   const control = new HostControl();
   const syncedCredentials = options.desktopHooks?.memoryCredentials ? undefined : new TransientMemoryCredentials();
   syncedCredentials?.replace([]);
@@ -167,7 +167,7 @@ export async function startSharedHost(
       input,
       contextId,
       version,
-    }: HostCall): Promise<unknown> => {
+    }: HostCall, signal?: AbortSignal): Promise<unknown> => {
       if (stopping) throw new Error(desktopText("Host 正在停止", "Host is stopping"));
       const target = async () => {
         const transport = contextId
@@ -224,7 +224,7 @@ export async function startSharedHost(
             id,
             control: control.state,
             bundleVersion: options.bundleVersion,
-            pid: process.pid, authorityEpoch,
+            pid: process.pid, instanceId, authorityEpoch: composition.authority!.authorityEpoch,
             shared: Boolean(local),
           };
         case "control.take":
@@ -251,7 +251,7 @@ export async function startSharedHost(
         case "bootstrap":
           return (await target()).bootstrap();
         case "query":
-          return (await target()).query(input);
+          return (await target()).query(input, signal);
         case "subscribe": {
           const key = contextId ?? "";
           subscriptions.get(key)?.();
@@ -403,10 +403,10 @@ export async function startSharedHost(
     await composition.shutdown();
     throw error;
   });
-  const owner = options.desktopPid;
+  const owner = options.desktopPid ? watchProcess(options.desktopPid) : undefined;
   const watch = owner ? setInterval(() => {
-    if (local) clearInterval(watch);
-    else if (!promoting && !processAlive(owner)) void close();
+    if (local) { owner.close(); clearInterval(watch); }
+    else if (!promoting && !owner.alive()) void close();
   }, 1000).unref() : undefined;
   async function prepareStop(input?: { force?: boolean; update?: boolean }, onShutdownStarted?: () => void) {
     if (!input?.force && (factory.updateRestartBlocker() || composition.isBusy() || terminals.busy || changingListener || promoting))
@@ -425,6 +425,7 @@ export async function startSharedHost(
   function close(): Promise<void> {
     stopping = true;
     clearInterval(watch);
+    owner?.close();
     closing ??= (async () => {
       await promoting?.catch(() => {});
       await lan?.close();

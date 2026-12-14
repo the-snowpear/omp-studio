@@ -12,6 +12,7 @@ type Job = {
   input: ConversationSubmission;
   prompt: PromptTextInput;
   entry: OutboxEntry;
+  readonly cancellation: AbortController;
 };
 type Lane = {
   jobs: Job[];
@@ -20,7 +21,6 @@ type Lane = {
   busy: boolean;
   paused: boolean;
   launch?: DraftWorktreeChoice;
-  launchController?: AbortController;
   wake?: () => void;
   steer?: boolean;
 };
@@ -52,7 +52,8 @@ async function command<K extends CommandName>(client: StudioClientImpl, name: K,
 
 /** One scheduler per Host. Only its private projections may start or resume a turn. */
 export class ConversationCoordinator {
-  readonly #open: (scope: ClientContextScope) => Promise<ClientTransport>;
+  readonly supportsCancel = true;
+  readonly #open: (scope: ClientContextScope, signal: AbortSignal) => Promise<ClientTransport>;
   readonly #lanes = new Map<string, Lane>();
   readonly #entries = new Map<string, OutboxEntry>();
   readonly #bindings = new Map<string, ClientContextScope>();
@@ -60,7 +61,7 @@ export class ConversationCoordinator {
   readonly #listeners = new Set<(entry: OutboxEntry) => void>();
   readonly #clients = new Set<StudioClientImpl>();
   #closed = false;
-  constructor(open: (scope: ClientContextScope) => Promise<ClientTransport>) { this.#open = open; }
+  constructor(open: (scope: ClientContextScope, signal: AbortSignal) => Promise<ClientTransport>) { this.#open = open; }
 
   subscribe(listener: (entry: OutboxEntry) => void) {
     this.#listeners.add(listener);
@@ -106,7 +107,7 @@ export class ConversationCoordinator {
     });
     for (const image of prompt.images ?? []) if (image.type === "stagedImage") this.#dropUpload(image.uploadId);
     const entry: OutboxEntry = { id, workspaceId: lane.workspaceId, ...(draftId && { draftId }), ...(lane.sessionId && { sessionId: lane.sessionId }), phase: lane.paused ? "paused" : "queued" };
-    const job: Job = { owner, input, entry, prompt: { text: prompt.text, ...(prompt.richText && { richText: prompt.richText }), ...(images && { images }) } };
+    const job: Job = { owner, input, entry, cancellation: new AbortController(), prompt: { text: prompt.text, ...(prompt.richText && { richText: prompt.richText }), ...(images && { images }) } };
     lane.jobs.push(job);
     this.#lanes.set(key, lane);
     this.#publish(job, lane, entry.phase);
@@ -118,6 +119,7 @@ export class ConversationCoordinator {
     return JSON.stringify([workspaceId, sessionId ? "session" : "draft", sessionId ?? draftId]);
   }
   #publish(job: Job, lane: Lane, phase: OutboxEntry["phase"], error?: string) {
+    if (job.entry.phase === "cancelled") return;
     const { error: _, launch: _previous, ...entry } = job.entry;
     const choice = lane.launch;
     const launch = phase === "launch" && choice && "state" in choice ? {
@@ -141,12 +143,34 @@ export class ConversationCoordinator {
     }
   }
 
-  control(owner: object, { id, action }: OutboxControl) {
+  control(owner: object, { id, action, target }: OutboxControl) {
     const entry = this.#entries.get(id);
+    if (!entry && action === "cancel" && id && target?.workspaceId && (target.sessionId || target.draftId)) {
+      // A priority cancel can overtake a fragmented submit. Remember the
+      // decision before acknowledging it so that a late submit is harmless.
+      const cancelled: OutboxEntry = { id, phase: "cancelled", workspaceId: target.workspaceId,
+        ...(target.draftId && { draftId: target.draftId }), ...(target.sessionId && { sessionId: target.sessionId }) };
+      this.#entries.set(id, cancelled);
+      for (const listener of this.#listeners) listener(cancelled);
+      return cancelled;
+    }
     if (!entry) throw new Error(desktopText("待发消息已不存在", "Outbox item no longer exists"));
     const lane = [...this.#lanes.values()].find(row => row.jobs.some(job => job.entry.id === id));
     const job = lane?.jobs.find(item => item.entry.id === id);
     if (!lane || !job) return entry;
+    if (action === "cancel") {
+      if (entry.phase === "dispatching" || entry.phase === "unknown") return entry;
+      const head = lane.jobs[0] === job;
+      lane.jobs.splice(lane.jobs.indexOf(job), 1);
+      this.#publish(job, lane, "cancelled");
+      job.cancellation.abort();
+      if (head) {
+        lane.wake?.();
+        if (lane.jobs.length) this.#pause(lane);
+      }
+      this.#prune(lane);
+      return job.entry;
+    }
     if (lane.launch && lane.jobs[0] === job) {
       const choice = lane.launch;
       const callback = "onChoice" in choice
@@ -197,6 +221,7 @@ export class ConversationCoordinator {
     lane.busy = true;
     const job = lane.jobs[0]!;
     void this.#execute(lane, job).catch(error => {
+      if (job.cancellation.signal.aborted) return;
       if (error instanceof WorktreeCancelled) {
         this.#publish(job, lane, "cancelled", error.message || undefined);
         lane.jobs.shift();
@@ -215,14 +240,13 @@ export class ConversationCoordinator {
   async #prepareDraft(client: StudioClientImpl, lane: Lane, job: Job) {
     const create = () => command(client, "session.create", job.input.create ?? {});
     if (job.input.create?.sessionKind === "chat") return create();
-    const controller = new AbortController();
-    lane.launchController = controller;
+    const { signal } = job.cancellation;
     let retained = false;
     try {
       return await launchDraftWorktree({
         client, create, intent: job.input.worktree, sourceId: lane.workspaceId, project: undefined,
         zh: () => getDesktopLanguage() === "zh",
-        current: () => !this.#closed, signal: controller.signal,
+        current: () => !this.#closed && !signal.aborted, signal,
         retained: () => { retained = true; },
         invoke: async <K extends keyof SessionWorktreeResultMap>(name: K, input: CommandInput<K>) =>
           (await command(client, name, input)).result as SessionWorktreeResultMap[K],
@@ -248,27 +272,31 @@ export class ConversationCoordinator {
       }
       throw error;
     } finally {
-      delete lane.launchController;
       delete lane.launch;
     }
   }
 
   async #execute(lane: Lane, job: Job) {
+    const { signal } = job.cancellation;
+    const active = () => !this.#closed && !signal.aborted && lane.jobs[0] === job;
     this.#publish(job, lane, "preparing");
-    const client = new StudioClientImpl(await this.#open({ workspaceId: lane.workspaceId, ...(lane.sessionId && { sessionId: lane.sessionId }) }));
+    if (!active()) return;
+    const client = new StudioClientImpl(await this.#open({ workspaceId: lane.workspaceId, ...(lane.sessionId && { sessionId: lane.sessionId }) }, signal));
     this.#clients.add(client);
     try {
+      if (!active()) return;
       const boot = await client.bootstrap();
-      if (lane.paused || this.#closed) return;
+      if (lane.paused || !active()) return;
       if (!lane.sessionId) {
         const created = await this.#prepareDraft(client, lane, job);
+        if (!active()) return;
         if ("worktreeWorkspaceId" in created && created.worktreeWorkspaceId) lane.workspaceId = created.worktreeWorkspaceId as WorkspaceId;
         lane.sessionId = created.sessionId as SessionId;
       } else if (boot.snapshot?.sessionId !== lane.sessionId) {
         const resumed = await command(client, "session.resume", { threadId: job.input.threadId ?? threadIdFor(lane.sessionId) });
         if (resumed.sessionId !== lane.sessionId) throw new Error(desktopText("会话已变更，发送已暂停", "Session changed. Sending paused."));
       }
-      if (this.#closed) return;
+      if (!active()) return;
       const sessionId = lane.sessionId;
       this.#lanes.set(this.#key(lane.workspaceId, sessionId), lane);
       if (job.input.draftId) {
@@ -277,14 +305,14 @@ export class ConversationCoordinator {
         if (this.#bindings.size > 512) this.#bindings.delete(this.#bindings.keys().next().value!);
       }
       for (const item of lane.jobs) this.#publish(item, lane, lane.paused ? "paused" : item === job ? "preparing" : item.entry.phase);
-      if (lane.paused || this.#closed) return;
+      if (lane.paused || !active()) return;
       const manifest = await client.query("capabilities.get", {});
       const supports = (id: string) => manifest.capabilities.some(row => row.id === id && row.grade !== "unavailable");
       if (!supports("turn.submit")) throw new Error(desktopText("请升级 Runtime 后重试", "Upgrade the Runtime and retry."));
       if (job.input.literal && !manifest.capabilities.some(row => row.id === "turn.submit" && row.version >= 2)) {
         throw new Error(desktopText("请升级 Runtime 后再作为正文发送。消息已保留。", "Upgrade the Runtime to send as text. Your message is saved."));
       }
-      if (lane.paused || this.#closed) return;
+      if (lane.paused || !active()) return;
       await new Promise<void>(resolve => {
         const check = () => {
           const { entities, interaction } = client.getState();
@@ -292,7 +320,7 @@ export class ConversationCoordinator {
             this.#publish(job, lane, "approval");
             this.#pause(lane);
           }
-          if (!lane.paused && !this.#closed && (entities.snapshot?.isStreaming || entities.snapshot?.isCompacting)) {
+          if (!lane.paused && active() && (entities.snapshot?.isStreaming || entities.snapshot?.isCompacting)) {
             if (job.entry.phase !== "queued") this.#publish(job, lane, "queued");
             return;
           }
@@ -304,11 +332,11 @@ export class ConversationCoordinator {
         lane.wake = () => { off(); delete lane.wake; resolve(); };
         check();
       });
-      if (lane.paused || this.#closed || lane.jobs[0] !== job) return;
+      if (lane.paused || !active()) return;
       this.#publish(job, lane, "preparing");
-      const target = () => client.getState().entities.snapshot?.sessionId as string | undefined;
+      const target = () => active() ? client.getState().entities.snapshot?.sessionId : undefined;
       await submitPromptWithImages(client, job.prompt, target, getDesktopLanguage() === "zh", async prompt => {
-        if (lane.paused || this.#closed) return;
+        if (lane.paused || !active()) return;
         if (target() !== sessionId) throw new Error(desktopText("会话已变更", "Session changed"));
         this.#publish(job, lane, "dispatching");
         const requestId = createBrowserClockAndIds().newRequestId();
@@ -338,7 +366,10 @@ export class ConversationCoordinator {
 
   async close() {
     this.#closed = true;
-    for (const lane of new Set(this.#lanes.values())) { lane.launchController?.abort(); lane.wake?.(); }
+    for (const lane of new Set(this.#lanes.values())) {
+      for (const job of lane.jobs) if (job.entry.phase !== "dispatching") job.cancellation.abort();
+      lane.wake?.();
+    }
     for (const id of this.#uploads.keys()) this.#dropUpload(id);
     await Promise.allSettled([...this.#clients].map(client => client.close()));
     this.#listeners.clear();
