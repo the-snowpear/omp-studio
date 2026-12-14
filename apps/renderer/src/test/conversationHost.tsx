@@ -16,7 +16,7 @@ export async function closeConversationTestClients() {
 }
 
 export function host(createReady?: Promise<void>, atomicPreset = true, coldManifest?: OperatorCommandManifest, options?: { legacy?: boolean; planModel?: string }) {
-  const fixture = { ...structuredClone(contractFixtures.bootstrap), ...(!options?.legacy && { conversationSubmit: true as const }) };
+  const fixture = { ...structuredClone(contractFixtures.bootstrap), ...(!options?.legacy && { conversationSubmit: true as const, worktreeLaunch: true as const }) };
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
   const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
   const secretPasteSessions: string[] = [];
@@ -41,7 +41,8 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
     ...["session.model.set", "mode.plan.enter", "mode.vibe.enter", "goal.create"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
   ] };
   let fresh = 0;
-  let worktreePolicy: "ask" | "create" | undefined;
+  let worktreePolicy: "off" | "ask" | "create" | undefined;
+  let checkoutReady: Promise<void> | undefined;
   function transport(scope?: ClientContextScope): ClientTransport {
     let current: ClientBootstrap = scope ? (() => {
       const { snapshot, stateVersion, cursor, residents, ...base } = fixture;
@@ -125,14 +126,45 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
         calls.push({ name: request.commandName, input: request.input, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}), ...(current.snapshot ? { activeSessionId: current.snapshot.sessionId } : {}) });
         if (request.commandName === "session.create") await createReady;
         if (request.commandName === "conversation.submit") {
-          const { id, workspaceId, draftId, sessionId } = request.input as CommandInput<"conversation.submit">;
+          const { id, workspaceId, draftId, sessionId, worktree } = request.input as CommandInput<"conversation.submit">;
           const entry = { id, workspaceId, draftId, sessionId, phase: "queued" };
           emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName, status: "completed", result: entry, observedAt: new Date().toISOString() } });
+          if (worktree?.mode === "create" && checkoutReady) {
+            const state = { startedAt: Date.now(), base: worktree.base, sourceBranch: "main", phase: "checking-out", phases: ["preparing", "checking-out"] };
+            const publish = (patch: object) => emit({ kind: "conversation.outbox.changed", entry: { ...entry, ...patch } });
+            publish({ phase: "launch", launch: { state, actions: ["cancelWorktree", "continueHere"] } });
+            void checkoutReady.then(() => {
+              const command = calls.find(row => row.name === "conversation.outbox.control" && row.input.id === id);
+              if (command?.input.action === "cancelWorktree") return publish({ phase: "cancelled" });
+              if (failCommand === "worktrees.session.create") {
+                failCommand = undefined;
+                return publish({ phase: "failed", error: "The base branch changed." });
+              }
+              if (failCommand === "workspace.open") {
+                failCommand = undefined;
+                publish({ phase: "launch", launch: { state: { ...state, phase: "failed" }, actions: ["retryOpening"] } });
+                return;
+              }
+              publish({ phase: "submitted", sessionId: command?.input.action === "continueHere" ? "chosen-session-1" : "chosen-session-2" });
+            });
+            return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
+          }
           const fail = failCommand === request.commandName;
           if (fail) failCommand = undefined;
           void Promise.resolve(createReady).then(() => emit({ kind: "conversation.outbox.changed", entry: { ...entry,
             sessionId: sessionId ?? "chosen-session-1", phase: fail ? "failed" : worktreePolicy === "ask" ? "worktree" : "submitted", ...(fail && { error: "Could not apply preference" }) } }));
           return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
+        }
+        if (request.commandName === "conversation.outbox.control") {
+          const { id, action } = request.input as CommandInput<"conversation.outbox.control">;
+          if (action === "remove") {
+            const removed = { id, workspaceId, phase: "removed" };
+            emit({ kind: "conversation.outbox.changed", entry: removed });
+            emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName,
+              status: "completed", result: removed, observedAt: new Date().toISOString() } });
+            return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
+          }
+          if (action === "retryOpening") emit({ kind: "conversation.outbox.changed", entry: { id, workspaceId, phase: "submitted", sessionId: "chosen-session-2" } });
         }
         if (["mode.vibe.enter", "mode.plan.enter", "goal.create"].includes(request.commandName)) {
           await beforeModeReceipt?.(id => { publishModel(selector, undefined, id); });
@@ -149,7 +181,11 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
         if (request.commandName === "worktrees.session.startPolicy") {
           result = { result: { eligible: workspaces.activeWorkspaceId === workspaceId && worktreeDecision !== current.snapshot?.sessionId, policy: worktreePolicy } };
         }
-        if (request.commandName === "worktrees.session.create") result = { result: { workspaceId: "isolated" } };
+        if (request.commandName === "worktrees.session.create") {
+          await checkoutReady;
+          result = { result: { workspaceId: "isolated", worktree: { id: "wt", directory: "~/wt", branch: "wt/example" } } };
+        }
+        if (request.commandName === "worktrees.session.create.status") result = { result: { ...request.input, phase: "checking-out" } };
         if (request.commandName === "workspace.open" && worktreePolicy) {
           const isolated = "isolated" as typeof workspaceId;
           workspaces = { activeWorkspaceId: isolated, workspaces: [{ workspaceId: isolated, name: "Worktree", active: true, lastOpenedAt: "2026-12-01T00:00:00.000Z" }] };
@@ -212,9 +248,12 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
   clients.push(client);
   return {
     client, calls, workspaceId, secretPasteSessions, secretMetaReads,
-    enableWorktreeStart(policy: "ask" | "create") {
+    enableWorktreeStart(policy: "off" | "ask" | "create", pending?: Promise<void>) {
       worktreePolicy = policy;
-      manifest.capabilities.push({ id: "worktrees.session.startPolicy", grade: "stable", version: 1, evidence: "test" });
+      checkoutReady = pending;
+      for (const id of ["worktrees.session.startPolicy", "worktrees.session.create", "worktrees.session.create.status", "worktrees.session.create.cancel"]) {
+        manifest.capabilities.push({ id, grade: "stable", version: 1, evidence: "test" });
+      }
     },
     setNamedSecrets: (ids: readonly string[]) => { namedSecrets = ids; },
     delayContext: (pending: Promise<void>) => { contextReady = pending; },

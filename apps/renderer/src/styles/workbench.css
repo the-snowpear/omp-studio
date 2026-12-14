@@ -5509,7 +5509,58 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .ctx-git-switch .icon:last-child { width: 11px; height: 11px; color: var(--text-faint); }
 .ctx-git-switch:disabled { cursor: default; }
 .ctx-git-switch:disabled:hover { color: var(--text-2); background: transparent; }
+.ctx-branch-backdrop { z-index: var(--z-menu); }
+.ctx-branch-menu {
+  position: fixed;
+  z-index: var(--z-menu);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: min(320px, 100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  transform-origin: bottom left;
+}
+.ctx-branch-menu > * { flex: none; }
+.ctx-branch-menu .ctx-project-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(246px, 38vh, calc(var(--branch-list-space) + 2 * var(--sp-6)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* On short surfaces let the menu scroll as a whole rather than collapse a list to zero. */
+.ctx-branch-menu[data-short] .ctx-project-list { flex: none; max-height: none; overflow: visible; }
 .ctx-branch-menu .ctx-project-list .menu-item { font-size: var(--fs-12); }
+.ctx-branch-menu .menu-item:focus-visible { outline-offset: -2px; }
+.ctx-branch-menu .menu-item > :is(.icon, .hint) { flex: none; }
+.ctx-branch-menu .menu-item[aria-current] > .icon:first-child { color: var(--glyph-accent); }
+.ctx-worktree-row { display: flex; align-items: center; gap: var(--sp-2); min-height: 34px; }
+.ctx-worktree-row .menu-item { flex: 1; min-width: 0; }
+.ctx-worktree-row .switch { margin-left: auto; cursor: inherit; }
+.ctx-worktree-row .icon-btn { width: 34px; height: 34px; border-radius: var(--r-4); }
+.ctx-worktree-row .icon-btn[aria-expanded="true"] { background: var(--surface-hover); color: var(--text); }
+.ctx-worktree-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 0;
+  width: min(280px, 100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  padding: var(--sp-12) var(--sp-14);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.ctx-worktree-popup strong { font-weight: var(--fw-semibold); }
+.ctx-worktree-copy { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); min-height: 34px; margin-block: var(--sp-4); }
+.ctx-worktree-popup p { color: var(--text-2); }
+.ctx-git-switch .ctx-worktree-badge { flex: 0 0 auto; max-width: 65%; color: var(--glyph-accent); }
+.ctx-branch-wrap:has(.ctx-worktree-badge) { flex-grow: 2; }
 .ctx-notice-ok { color: var(--green); }
 .ctx-notice-error { color: var(--red); }
 .ctx-git-summary {
@@ -5534,9 +5585,11 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .create-project-backdrop {
   align-items: center;
   padding: var(--sp-24);
-  background: color-mix(in srgb, var(--bg) 34%, rgba(15, 17, 26, 0.72));
 }
+.create-project-backdrop,
+dialog.create-branch-modal::backdrop { background: color-mix(in srgb, var(--bg) 34%, rgba(15, 17, 26, 0.72)); }
 .create-branch-modal { width: min(480px, calc(100vw - 48px)); }
+dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto; width: min(480px, 100vw - 48px); }
 .create-branch-sub {
   margin: var(--sp-8) 0 0;
   color: var(--text-3);

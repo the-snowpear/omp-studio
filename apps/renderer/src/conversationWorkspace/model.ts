@@ -21,7 +21,14 @@ export type DraftSessionPreset = {
   model?: { selector: string; roleId: string | null };
   thinking?: SessionThinkingSelector;
   approvalMode?: ApprovalMode;
+  /** Omitted inherits the start policy. Explicit choices belong only to this draft's project. */
+  worktree?: import("@omp-studio/client-contract").DraftWorktreeIntent;
 };
+export function withoutDraftWorktree(preset: DraftSessionPreset | undefined): DraftSessionPreset | undefined {
+  if (!preset?.worktree) return preset;
+  const { worktree: _worktree, ...rest } = preset;
+  return Object.keys(rest).length ? rest : undefined;
+}
 export const isUnboundDraftRef = (ref: ConversationRef | undefined): boolean =>
   ref !== undefined && ref.sessionId === undefined && ref.historyId === undefined;
 export const isDraftInteractiveReady = (document: ConversationDocument | undefined, preview: boolean, hasWorkspaces: boolean): boolean =>

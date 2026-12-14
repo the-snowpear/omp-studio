@@ -78,6 +78,8 @@ export interface GitDiffReadModel {
 
 export interface GitBranchRecord {
   readonly name: string;
+  /** Namespace-relative branch name when Git disambiguates the display name. */
+  readonly refName?: string;
   readonly remote: boolean;
   readonly current: boolean;
   readonly headOid: string;

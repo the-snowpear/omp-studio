@@ -613,6 +613,8 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"session.compaction.enqueue",
 	"session.compaction.cancel",
 	"session.compaction.status",
+	"worktrees.session.create.status",
+	"worktrees.session.create.cancel",
 	"preferences.native.get",
 	...FEATURE_SETTINGS_READ_KINDS,
 	"session.portability.status",

@@ -275,6 +275,7 @@ const BRANCH_LEAVES = [
 ];
 
 const QUERY_INPUTS = {
+  "worktrees.session.create.status": { sessionId: SESSION_ID, operationId: "00000000-0000-4000-8000-000000000001" },
   "extensions.layers.get": { sessionId: SESSION_ID },
   "secrets.session.list": { sessionId: SESSION_ID },
   "session.handoff.local.prepare": { sessionId: SESSION_ID },
@@ -438,6 +439,7 @@ const QUERY_INPUTS = {
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
+  "worktrees.session.create.status": { ok: true, queryName: "worktrees.session.create.status", result: { operationId: "00000000-0000-4000-8000-000000000001", phase: "checking-out" } },
   "extensions.layers.get": { ok: true, queryName: "extensions.layers.get", result: {
     activeScope: "project", projectAvailable: true,
     items: [{ id: "fixture-extension", name: "Example extension", source: "project", enabled: true, locked: false, globalState: "default", projectState: "enabled" }],

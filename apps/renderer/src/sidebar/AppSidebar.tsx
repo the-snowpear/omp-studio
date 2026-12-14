@@ -148,7 +148,8 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
   const { items: deliveries } = useOutbox(client, executionTarget.id, preview);
   const attention = (sessionId?: string, draftId?: string) => deliveries.find(({ entry }) =>
     (sessionId ? entry.sessionId === sessionId : draftId && entry.draftId === draftId)
-    && ["worktree", "approval", "failed", "unknown", "paused"].includes(entry.phase))?.entry.phase;
+    && (["worktree", "approval", "failed", "unknown", "paused"].includes(entry.phase)
+      || entry.launch?.state.phase === "warning" || entry.launch?.state.phase === "failed"))?.entry.phase;
   const draftBook = sessionComposerDraftBook(executionTarget.id, preview);
   const draftPresence = useSyncExternalStore(draftBook.subscribePresence, draftBook.getPresenceSnapshot);
   const newChats = useSyncExternalStore(draftBook.subscribeNewChats, draftBook.getNewChatsSnapshot);
@@ -383,7 +384,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
   const residentRows = residentRowsOf(residentModel);
   const hasResidentModel = residentModel !== undefined && residentModel !== null;
   const threadWaitForSession = (sessionId: SessionId | undefined, persistedWaitingForApproval?: boolean) =>
-    ["worktree", "approval", "paused"].includes(attention(sessionId) ?? "") ? "approval" as const : waitKindFromLive({
+    ["worktree", "launch", "approval", "paused"].includes(attention(sessionId) ?? "") ? "approval" as const : waitKindFromLive({
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(hasResidentModel ? { residents: residentRows } : {}),
     pending: pendingInteraction,

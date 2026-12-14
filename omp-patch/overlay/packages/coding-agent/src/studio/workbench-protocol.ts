@@ -165,6 +165,8 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"session.portability.status",
 	"maintenance.compression.status",
 	"worktrees.session.list",
+	"worktrees.session.create.status",
+	"worktrees.session.create.cancel",
 	"worktrees.session.startPolicy",
 	"worktrees.session.resume.list",
 	"mode.plan.review.details",

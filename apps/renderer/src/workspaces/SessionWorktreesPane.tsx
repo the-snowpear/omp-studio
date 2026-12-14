@@ -12,7 +12,7 @@ import { useSurfaceDocument } from "../dock/SurfaceContext";
 import "./sessionWorktrees.css";
 import { WorktreeHookProgress } from "./WorktreeHookProgress";
 
-async function invoke<K extends keyof SessionWorktreeResultMap>(client: StudioClient, kind: K, input: CommandInput<K>): Promise<SessionWorktreeResultMap[K]> {
+export async function invoke<K extends keyof SessionWorktreeResultMap>(client: StudioClient, kind: K, input: CommandInput<K>): Promise<SessionWorktreeResultMap[K]> {
   const handle = await client.command(kind, input);
   return (await waitReceipt<{ result: SessionWorktreeResultMap[K] }>(client, handle.requestId, 120000)).result;
 }
@@ -35,14 +35,9 @@ async function openWorkspace(client: StudioClient, workspaceId: string, fresh: b
   if (fresh) { const created = await client.command("session.create", {}); await waitReceipt(client, created.requestId, 60000); }
 }
 
-/** The Runtime independently fences the first prompt until this choice has been resolved. */
-export interface DraftWorktreeChoice {
-  context: NonNullable<FeatureSettingsProps["context"]>;
-  onOpenWorkspace(workspaceId: string): Promise<void>;
-  onResolved(): void;
-}
-
-export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(blocked: boolean): void; onOpenWorkspace?: ((workspaceId: string) => Promise<void>) | undefined; onResolved?: () => void }) {
+/** Drafts hold their own first-send fence across workspace and worker changes. */
+export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(blocked: boolean): void; onOpenWorkspace?: ((workspaceId: string) => Promise<void>) | undefined; onChoice?: ((value: "create" | "current") => void) | undefined }) {
+  const doc = useSurfaceDocument();
   const { preview } = usePreviewMode(), { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const [phase, setPhase] = useState<"idle" | "checking" | "ask" | "creating" | "continuing" | "failed">("idle"), [error, setError] = useState("");
   const [dismissed, setDismissed] = useState(false);
@@ -59,9 +54,9 @@ export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(
   const finish = useCallback(() => {
     setPhase("idle");
     gate(false);
-    props.onResolved?.();
-  }, [gate, props.onResolved]);
+  }, [gate]);
   const create = useCallback(async (current: number) => {
+    if (props.onChoice) return props.onChoice("create");
     const sessionId = currentSessionId(props.client, props.context?.sessionId);
     if (!props.client || !sessionId || lock.current) return;
     lock.current = true; setPhase("creating"); setError("");
@@ -86,8 +81,9 @@ export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(
       if (epoch.current === current) finish();
     } catch (cause) { if (epoch.current === current) { setPhase("failed"); setError(hostErrorMessage(cause, "Worktree creation failed")); } }
     finally { if (epoch.current === current) lock.current = false; }
-  }, [props.client, props.context?.sessionId, finish]);
+  }, [props.client, props.context?.sessionId, props.onChoice, finish]);
   useLayoutEffect(() => {
+    if (props.onChoice) { setPhase("ask"); gate(true); return; }
     const activeSessionId = props.context?.sessionId;
     const operationSessionId = currentSessionId(props.client, activeSessionId);
     if (operationSessionId && movingSession.current === operationSessionId) return;
@@ -112,15 +108,16 @@ export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(
       setPhase("failed"); setError(message);
     });
     return () => { if (!operationSessionId || movingSession.current !== operationSessionId) { epoch.current++; gate(false); } };
-  }, [enabled, props.context?.sessionId, props.client, create, gate, finish, policyRetry]);
+  }, [enabled, props.context?.sessionId, props.onChoice, props.client, create, gate, finish, policyRetry]);
   useEffect(() => () => { epoch.current++; gate(false); }, [gate]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") setDismissed(true); };
     if (phase === "idle" || phase === "checking" || dismissed) return;
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [phase, dismissed]);
+    doc.defaultView?.addEventListener("keydown", close);
+    return () => doc.defaultView?.removeEventListener("keydown", close);
+  }, [doc, phase, dismissed]);
   async function continueHere() {
+    if (props.onChoice) return props.onChoice("current");
     if (lock.current) return;
     const sessionId = currentSessionId(props.client, props.context?.sessionId);
     if (!props.client || !sessionId) { setPhase("idle"); gate(false); return; }
@@ -142,7 +139,7 @@ export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(
     <h2>{zh ? "为这次任务创建 Worktree" : "Create a worktree for this task"}</h2><p>{zh ? "从当前 HEAD 创建独立分支。原工作区的未提交修改保持原样，新会话在独立目录中运行。" : "Create a branch from HEAD. Uncommitted source changes stay in place; the new session runs in its own directory."}</p>
     {phase === "creating" || phase === "continuing" ? <p role="status"><progress /> {phase === "creating" ? zh ? "正在准备分支与新会话…" : "Preparing the branch and session…" : zh ? "正在确认当前工作区…" : "Confirming the current workspace…"}</p> : <div className="feature-actions"><button type="button" className="btn primary" onClick={() => void create(epoch.current)}>{retryCreatedWorktree ? zh ? "重试打开已创建的 Worktree" : "Retry opening the worktree" : zh ? "创建并进入" : "Create and open"}</button><button type="button" className="btn outline" onClick={() => void continueHere()}>{zh ? "留在当前工作区" : "Stay in this workspace"}</button></div>}
     {error ? <p role="alert" className="feature-error">{error}</p> : null}
-  </section></div>, document.body);
+  </section></div>, doc.body);
 }
 
 export function SessionWorktreesPane(props: FeatureSettingsProps & { launcher?: boolean; launcherLabel?: string; onOpenWorkspace?: ((workspaceId: string) => Promise<void>) | undefined }) {

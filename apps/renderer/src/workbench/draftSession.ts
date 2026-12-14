@@ -5,6 +5,7 @@ import { waitReceipt } from "../hostError";
 
 export const DRAFT_PRESET_MEMORY_KEY = "draft-preset";
 
+/** Project only Runtime settings: the draft's worktree choice is consumed by the launch gate. */
 export function draftSessionInput(preset: DraftSessionPreset | undefined, ref?: ConversationRef): CommandInput<"session.create"> {
   const modelOptions = {
     ...(preset?.model ? { model: preset.model.selector } : {}),

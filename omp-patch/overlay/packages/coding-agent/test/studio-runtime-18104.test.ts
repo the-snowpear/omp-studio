@@ -1,11 +1,16 @@
-import { expect, test, mock } from "bun:test";
+import { expect, test, mock, setSystemTime, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { TempDir, getAgentDir, setAgentDir, setWorktreesDir } from "@oh-my-pi/pi-utils";
 import { readArchiveEntries } from "@oh-my-pi/pi-utils/ar";
 import { Settings } from "../src/config/settings";
-import { cfgTaskAgentAccountPools, cfgWorktreeOnStart } from "../src/task/settings";
+import { cfgTaskAgentAccountPools, cfgWorktreeClone, cfgWorktreeOnStart } from "../src/task/settings";
+import {
+	createSessionWorktree,
+	defaultSessionWorktreeBranch,
+	WorktreeHeadChangedError,
+} from "../src/session/session-worktree";
 import { cfgComposerPredictions } from "../src/modes/settings";
 import { cfgRetryFallbackOn } from "../src/session/settings";
 import { SessionManager } from "../src/session/session-manager";
@@ -19,7 +24,14 @@ import { StudioMediaFiles } from "../src/studio/services/media-files";
 import { StudioMessagePrediction } from "../src/studio/services/message-prediction";
 import { StudioSessionCompressionService } from "../src/studio/services/session-compression-service";
 import type { PortableExport, SessionImportPreview } from "../src/studio/session-portability-protocol";
-import type { SessionWorktreeRow, WorktreeRemovalPreview } from "../src/studio/session-worktrees-protocol";
+import { validateSessionWorktreeOperation } from "../src/studio/session-worktrees-protocol";
+import type {
+	SessionWorktreeOperation,
+	SessionWorktreeResultMap,
+	SessionWorktreeRow,
+	WorktreeCreateStatus,
+	WorktreeRemovalPreview,
+} from "../src/studio/session-worktrees-protocol";
 import type { AgentSessionEvent } from "../src/session/agent-session-events";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { makeAssistantMessage } from "./session-manager/helpers";
@@ -159,6 +171,342 @@ test("session archives import as forks without overwriting the source, and anony
 	}
 });
 
+function git(cwd: string, ...args: string[]): string {
+	const result = Bun.spawnSync(["git", "-c", "user.name=Studio Test", "-c", "user.email=test@example.test", ...args], {
+		cwd,
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	if (result.exitCode) throw Error(result.stderr.toString());
+	return result.stdout.toString().trim();
+}
+
+type CreateInput = Omit<Extract<SessionWorktreeOperation, { kind: "worktrees.session.create" }>, "kind" | "sessionId">;
+
+async function launchFixture() {
+	const temp = TempDir.createSync("@studio-worktree-launch-");
+	const originalAgentDir = getAgentDir();
+	const originalEnv = process.env.PI_CODING_AGENT_DIR;
+	const originalWorktrees = process.env.OMP_WORKTREE_DIR;
+	const repo = temp.join("repo");
+	const project = path.join(repo, "project");
+	await fs.mkdir(project, { recursive: true });
+	git(repo, "init", "-q", "-b", "main");
+	git(repo, "config", "core.autocrlf", "false");
+	git(repo, "config", "core.hooksPath", temp.join("hooks"));
+	await Bun.write(path.join(project, "file.txt"), "A\n");
+	await Bun.write(path.join(repo, ".gitignore"), "ignored.txt\n");
+	git(repo, "add", ".");
+	git(repo, "commit", "-qm", "A");
+	const a = git(repo, "rev-parse", "HEAD");
+	git(repo, "switch", "-qc", "develop");
+	await Bun.write(path.join(project, "file.txt"), "B\n");
+	git(repo, "commit", "-qam", "B");
+	const b = git(repo, "rev-parse", "HEAD");
+	git(repo, "update-ref", "refs/remotes/origin/develop", b);
+	git(repo, "switch", "-q", "main");
+	git(repo, "worktree", "add", "-q", temp.join("occupied"), "develop");
+	const settings = Settings.isolated({ "isolation.backend": "rcopy", "worktree.cleanSource": true });
+	const sessionId = crypto.randomUUID();
+	const session = {
+		sessionId,
+		sessionManager: { getSessionId: () => sessionId, getCwd: () => project },
+		settings,
+		messages: [],
+		refreshSkillsAndCommands: mock(async () => {}),
+	} as unknown as AgentSession;
+	const service = new StudioSessionWorktreesService(session);
+	setAgentDir(temp.join("agent"));
+	delete process.env.OMP_WORKTREE_DIR;
+	setWorktreesDir(temp.join("worktrees"));
+	const create = (input: CreateInput, runtime = service) =>
+		runtime.execute({
+			kind: "worktrees.session.create",
+			sessionId,
+			...input,
+		}) as Promise<SessionWorktreeResultMap["worktrees.session.create"]>;
+	const status = (operationId: string, runtime = service) =>
+		runtime.execute({
+			kind: "worktrees.session.create.status",
+			sessionId,
+			operationId,
+		}) as Promise<WorktreeCreateStatus>;
+	const cancel = (operationId: string) =>
+		service.execute({ kind: "worktrees.session.create.cancel", sessionId, operationId });
+	return {
+		repo,
+		project,
+		temp,
+		a,
+		b,
+		settings,
+		sessionId,
+		session,
+		service,
+		create,
+		status,
+		cancel,
+		async [Symbol.asyncDispose]() {
+			service.dispose();
+			setWorktreesDir(undefined);
+			if (originalWorktrees === undefined) delete process.env.OMP_WORKTREE_DIR;
+			else process.env.OMP_WORKTREE_DIR = originalWorktrees;
+			setAgentDir(originalAgentDir);
+			if (originalEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			await temp.remove();
+		},
+	};
+}
+
+test("pinned remote and occupied local bases preserve the source and restore the matching subdirectory", async () => {
+	await using f = await launchFixture();
+	const { repo, project, a, b, settings, sessionId, service, create, status } = f;
+	const base = { kind: "remote", name: "origin/develop", expectedOid: b } as const;
+	const operationId = crypto.randomUUID();
+	// Force the same short name to resolve to A if the namespace is lost.
+	git(repo, "branch", "origin/develop", a);
+	await Bun.write(path.join(project, "file.txt"), "staged\n");
+	git(repo, "add", ".");
+	await Bun.write(path.join(project, "file.txt"), "unstaged\n");
+	await Bun.write(path.join(repo, "untracked.txt"), "new\n");
+	await Bun.write(path.join(repo, "ignored.txt"), "ignored\n");
+	const source = () => [
+		git(repo, "branch", "--show-current"),
+		git(repo, "rev-parse", "HEAD"),
+		git(repo, "diff", "--cached"),
+		git(repo, "diff"),
+		git(repo, "status", "--porcelain"),
+	];
+	const before = source();
+	const remote = await create({ base, operationId, freshOnly: true });
+	const root = remote.worktree.directory;
+	expect(remote.cwd).toBe(path.join(root, "project"));
+	expect(git(root, "rev-parse", "HEAD")).toBe(b);
+	expect(git(root, "branch", "--show-current")).toBe(remote.worktree.branch);
+	expect(await Bun.file(path.join(root, "project", "file.txt")).text()).toBe("B\n");
+	expect(await Bun.file(path.join(root, "untracked.txt")).exists()).toBe(false);
+	expect(await service.execute({ kind: "worktrees.session.open", sessionId, id: remote.worktree.id })).toEqual({
+		cwd: remote.cwd,
+	});
+	expect(await status(operationId)).toMatchObject({
+		phase: "created",
+		worktreeId: remote.worktree.id,
+		hook: remote.hook,
+	});
+	expect(await f.cancel(operationId)).toEqual({ cancelled: false });
+	const inventory = () => [git(repo, "worktree", "list", "--porcelain"), git(repo, "branch", "--list")];
+	const recorded = inventory();
+	git(repo, "update-ref", "refs/remotes/origin/develop", a);
+	const recovered = new StudioSessionWorktreesService(f.session);
+	try {
+		expect(await status(operationId, recovered)).toMatchObject({ phase: "created", hook: remote.hook });
+		expect(await create({ base, operationId, freshOnly: true }, recovered)).toEqual(remote);
+		expect(f.session.refreshSkillsAndCommands).toHaveBeenCalledTimes(1);
+	} finally {
+		recovered.dispose();
+	}
+	const staleId = crypto.randomUUID();
+	await expect(create({ base, operationId: staleId })).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	expect(await status(staleId)).toMatchObject({ phase: "failed" });
+	git(repo, "update-ref", "-d", "refs/remotes/origin/develop");
+	await expect(create({ base })).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	await expect(create({ branch: remote.worktree.branch })).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	await expect(
+		create({ base: { kind: "local", name: "develop", expectedOid: b }, keepChanges: true }),
+	).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+	expect(inventory()).toEqual(recorded);
+	cfgWorktreeClone.override(settings, false);
+	const named = { branch: "wt/保留", base: { kind: "local", name: "develop", expectedOid: b } } as const;
+	validateSessionWorktreeOperation({ kind: "worktrees.session.create", sessionId, ...named });
+	const local = await create(named);
+	expect(git(local.worktree.directory, "branch", "--show-current")).toBe(named.branch);
+	expect(git(local.worktree.directory, "rev-parse", "HEAD")).toBe(b);
+	expect(await Bun.file(path.join(local.worktree.directory, "ignored.txt")).exists()).toBe(false);
+	cfgWorktreeClone.override(settings, true);
+	const copy = await create({ base: { kind: "head", expectedOid: a }, keepChanges: true });
+	expect(git(copy.worktree.directory, "rev-parse", "HEAD")).toBe(a);
+	expect(await Bun.file(path.join(copy.worktree.directory, "project", "file.txt")).text()).toBe("unstaged\n");
+	expect(await Bun.file(path.join(copy.worktree.directory, "untracked.txt")).text()).toBe("new\n");
+	expect(source()).toEqual(before);
+	expect(await Bun.file(path.join(repo, "untracked.txt")).text()).toBe("new\n");
+	expect(await Bun.file(path.join(repo, "ignored.txt")).text()).toBe("ignored\n");
+}, 20000);
+
+test("automatic names pick the first free suffix and explicit names are never rewritten", async () => {
+	await using f = await launchFixture();
+	const now = new Date(2026, 3, 5, 6, 7, 8);
+	const stem = defaultSessionWorktreeBranch(now);
+	git(f.repo, "branch", stem);
+	git(f.repo, "branch", `${stem}-3`);
+	setSystemTime(now);
+	try {
+		expect((await f.create({})).worktree.branch).toBe(`${stem}-2`);
+		await expect(f.create({ branch: stem })).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+		expect((await f.create({})).worktree.branch).toBe(`${stem}-4`);
+	} finally {
+		setSystemTime();
+	}
+});
+
+test("registry failure reports the retained checkout and does not repeat a completed native creation", async () => {
+	await using f = await launchFixture();
+	const operationId = crypto.randomUUID();
+	const root = await fs.realpath(f.repo);
+	const key = createHash("sha256")
+		.update(process.platform === "win32" ? root.toLowerCase() : root)
+		.digest("hex");
+	const registry = path.join(getAgentDir(), "studio", "worktrees", `${key}.json`);
+	// Block only the atomic rename, after the locked lookup has succeeded.
+	const flush = vi.spyOn(f.settings, "flush").mockImplementationOnce(async () => {
+		await fs.mkdir(registry);
+	});
+	try {
+		await expect(f.create({ operationId, branch: "wt/retained" })).rejects.toMatchObject({
+			code: "COMMAND_BLOCKED",
+			message: expect.stringContaining("wt/retained"),
+		});
+	} finally {
+		flush.mockRestore();
+		await fs.rmdir(registry);
+	}
+	const after = git(f.repo, "worktree", "list", "--porcelain");
+	expect(after).toContain("refs/heads/wt/retained");
+	expect(await f.status(operationId)).toMatchObject({ phase: "failed", branch: "wt/retained" });
+	await expect(f.create({ operationId })).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	expect(git(f.repo, "worktree", "list", "--porcelain")).toBe(after);
+});
+
+test("subdirectory missing on the selected base leaves a manageable root without opening it as the project", async () => {
+	await using f = await launchFixture();
+	const { repo, sessionId, service, status } = f;
+	const operationId = crypto.randomUUID();
+	const projectTree = git(repo, "rev-parse", "HEAD:project");
+	const other = git(repo, "commit-tree", projectTree, "-m", "no project directory");
+	git(repo, "branch", "other", other);
+	const request = { operationId, base: { kind: "local", name: "other", expectedOid: other } } as const;
+	await expect(f.create(request)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	const failed = await status(operationId);
+	expect(failed.phase).toBe("failed");
+	const { worktrees } = (await service.execute({ kind: "worktrees.session.list", sessionId })) as {
+		worktrees: SessionWorktreeRow[];
+	};
+	expect(worktrees).toMatchObject([{ id: failed.worktreeId, missing: false }]);
+	const row = worktrees[0]!;
+	await expect(service.execute({ kind: "worktrees.session.open", sessionId, id: row.id })).rejects.toMatchObject({
+		code: "COMMAND_BLOCKED",
+	});
+	await fs.symlink(f.project, path.join(row.directory, "project"), process.platform === "win32" ? "junction" : "dir");
+	await expect(f.create(request)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	expect(git(row.directory, "rev-parse", "HEAD")).toBe(other);
+});
+
+test("cancellation before checkout creates nothing; in-flight checkout is registered without starting the hook", async () => {
+	await using f = await launchFixture();
+	const { repo, create, service, status, sessionId, cancel } = f;
+	const initial = git(repo, "worktree", "list", "--porcelain");
+	const early = crypto.randomUUID();
+	const pending = create({ operationId: early });
+	const preparing = status(early);
+	const accepted = cancel(early);
+	await expect(pending).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	expect(await preparing).toMatchObject({ phase: "preparing" });
+	expect(await accepted).toEqual({ cancelled: true });
+	expect(await status(early)).toMatchObject({ phase: "cancelled" });
+	expect(git(repo, "worktree", "list", "--porcelain")).toBe(initial);
+	const operationId = crypto.randomUUID();
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const flush = vi.spyOn(f.settings, "flush").mockImplementationOnce(async () => {
+		entered.resolve();
+		await release.promise;
+	});
+	const checkout = create({ operationId, branch: "wt/cancelled" });
+	try {
+		await Promise.race([entered.promise, checkout]);
+		expect(await status(operationId)).toMatchObject({ phase: "checking-out", branch: "wt/cancelled" });
+		expect(await status(early)).toEqual({ operationId: early, phase: "unknown" });
+		expect(await cancel(early)).toEqual({ cancelled: false });
+		expect(
+			await service.execute({ kind: "worktrees.session.create.cancel", sessionId: "another", operationId }),
+		).toEqual({ cancelled: false });
+		expect(await cancel(operationId)).toEqual({ cancelled: true });
+	} finally {
+		release.resolve();
+		flush.mockRestore();
+	}
+	await expect(checkout).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	const stopped = await status(operationId);
+	expect(stopped).toMatchObject({ phase: "cancelled", worktreeId: expect.any(String) });
+	expect(f.session.refreshSkillsAndCommands).not.toHaveBeenCalled();
+	const recovered = new StudioSessionWorktreesService(f.session);
+	try {
+		expect(await status(operationId, recovered)).toMatchObject({
+			phase: "created",
+			worktreeId: stopped.worktreeId,
+			hook: { state: "warning" },
+		});
+		expect(await recovered.execute({ kind: "worktrees.session.list", sessionId })).toMatchObject({
+			worktrees: [{ id: stopped.worktreeId, branch: "wt/cancelled" }],
+		});
+		expect(await status(early, recovered)).toEqual({ operationId: early, phase: "unknown" });
+	} finally {
+		recovered.dispose();
+	}
+});
+
+test("cancellation during initialization waits for the active rescan and keeps the worktree", async () => {
+	await using f = await launchFixture();
+	const operationId = crypto.randomUUID();
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	f.session.refreshSkillsAndCommands = async () => {
+		started.resolve();
+		await release.promise;
+	};
+	let hookPhase: Promise<WorktreeCreateStatus> | undefined;
+	const unsubscribe = f.service.onHookStatusChange(event => {
+		if (event.state === "running") hookPhase = f.status(operationId);
+	});
+	const pending = f.create({ operationId });
+	try {
+		await Promise.race([started.promise, pending]);
+		expect(await hookPhase).toMatchObject({ phase: "running-hook", worktreeId: expect.any(String) });
+		expect(await f.cancel(operationId)).toEqual({ cancelled: true });
+		expect(await f.status(operationId)).toMatchObject({ phase: "refreshing" });
+	} finally {
+		release.resolve();
+		unsubscribe();
+	}
+	await expect(pending).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	const result = await f.status(operationId);
+	expect(result.phase).toBe("cancelled");
+	expect(f.service.hookStatus().state).not.toBe("running");
+	const opened = (await f.service.execute({
+		kind: "worktrees.session.open",
+		sessionId: f.sessionId,
+		id: result.worktreeId!,
+	})) as { cwd: string };
+	expect(git(opened.cwd, "rev-parse", "HEAD")).toBe(f.a);
+});
+
+test("a pinned copy checks HEAD again at the native boundary and a failed hook is not replayed", async () => {
+	await using f = await launchFixture();
+	const { repo, settings, b, create, status, temp } = f;
+	await expect(
+		createSessionWorktree(repo, settings, "wt/stale-copy", { baseCommit: b, keepChanges: true }),
+	).rejects.toBeInstanceOf(WorktreeHeadChangedError);
+	expect(git(repo, "branch", "--list", "wt/stale-copy")).toBe("");
+	const hook = temp.join("hooks", "post-checkout");
+	await Bun.write(hook, "#!/bin/sh\necho setup >> hook-log\nexit 1\n");
+	await fs.chmod(hook, 0o755);
+	const operationId = crypto.randomUUID();
+	const result = await create({ operationId });
+	expect(result.hook?.state).toBe("warning");
+	expect(await status(operationId)).toMatchObject({ phase: "created", hook: result.hook });
+	expect(await create({ operationId })).toEqual(result);
+	expect(await Bun.file(path.join(result.worktree.directory, "hook-log")).text()).toBe("setup\n");
+});
+
 test("worktree removal preserves files changed after review and startup policy fences the first prompt", async () => {
 	const temp = TempDir.createSync("@studio-worktrees-"),
 		originalAgentDir = getAgentDir(),
@@ -166,13 +514,6 @@ test("worktree removal preserves files changed after review and startup policy f
 		originalWorktrees = process.env.OMP_WORKTREE_DIR;
 	let manager: SessionManager | undefined;
 	let service: StudioSessionWorktreesService | undefined;
-	const git = (cwd: string, ...args: string[]) => {
-		const result = Bun.spawnSync(
-			["git", "-c", "user.name=Studio Test", "-c", "user.email=test@example.test", ...args],
-			{ cwd, stdout: "pipe", stderr: "pipe" },
-		);
-		if (result.exitCode) throw Error(result.stderr.toString());
-	};
 	try {
 		setAgentDir(temp.join("agent"));
 		// Runner temp roots can be aliases (/var on macOS or a Windows short path).

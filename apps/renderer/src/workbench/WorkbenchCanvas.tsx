@@ -17,6 +17,7 @@ import { armComposerLaunch } from "../conversation/messageMotion";
 import { DisassemblerDock } from "../capabilities/DisassemblerPane";
 import { useWorkbenchResizers } from "../layout/useWorkbenchResizers";
 import { useWorkbenchBranches } from "../git/useWorkbenchBranches";
+import { WorkbenchBranchMenu } from "../git/WorkbenchBranchMenu";
 import { FileDockInstances } from "../files/FileDockInstances";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
 import { TanDockInstances } from "../tan/TanDockInstances";
@@ -59,7 +60,11 @@ import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import { buildRemoteHostBadge } from "../workspaces/remoteHostBadge";
 import { AppSelect } from "../AppSelect";
 import { PlanExecutionPicker, useNativePlanReview } from "../deck/PlanExecutionPicker";
-import { WorktreeLaunchGate, type DraftWorktreeChoice } from "../workspaces/SessionWorktreesPane";
+import { WorktreeLaunchGate } from "../workspaces/SessionWorktreesPane";
+import { WorktreeLaunchCard } from "../workspaces/WorktreeLaunchCard";
+import { worktreeCardProps, type DraftWorktreeChoice } from "../workspaces/draftWorktreeLaunch";
+import { PreviewWorktreeLaunch } from "../preview/PreviewWorktreeLaunch";
+import { LeavingSlot } from "../conversation/messageMotion";
 import { BrowserPane } from "../browser/BrowserPane";
 import { BrowserDockInstances } from "../browser/BrowserDockInstances";
 import { ComputerLinkProvider } from "../computer/links";
@@ -461,7 +466,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   /** 已扫过技能名的 user 行 itemId（按会话重置，跟着可见窗口裁剪）。 */
   const usedSkillScanRef = useOwnerRef<{ identityKey: string; itemIds: Set<string> }>(scope, { identityKey: "", itemIds: new Set() });
   const lastStatusToast = useOwnerRef<{ family: "fast-tier" | "prewalk-noop"; at: number } | undefined>(scope, undefined);
-  const [composerSubmitted, setComposerSubmitted] = useOwnerState(scope, false);
+  const [submittedLocally, setComposerSubmitted] = useOwnerState(scope, false);
   const [composerExpanded, setComposerExpanded] = useOwnerState(scope, true);
   const [modeCapsulesPresent, setModeCapsulesPresent] = useState(false);
   const composerInputRef = composerRef;
@@ -814,7 +819,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     ...(previewThreadId === undefined ? {} : { previewThreadId }),
   });
   const cachedBodyReady = selectedSessionId !== undefined && convo.state.identity?.sessionId === selectedSessionId && convo.rows.length > 0;
-  const contentLoading = state.loading && !draftInteractiveReady && !cachedBodyReady;
+  const preparationCard = draftWorktree && "state" in draftWorktree ? draftWorktree : undefined;
+  const contentLoading = state.loading && !draftInteractiveReady && !cachedBodyReady && !preparationCard;
   const [compactReloadHold, setCompactReloadHold] = useOwnerState(scope, false);
   const compactingNow = compactPending === true || snapshot?.isCompacting === true || compactReloadHold;
   const wasCompactPending = useOwnerRef(scope, false);
@@ -921,6 +927,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
      已开始的对话整条不显示（项目与分支在顶栏里）。 */
   // A fresh draft of either kind keeps the right-hand tools out of the way until
   // the first message goes out, so Agent and Chat drafts share one layout.
+  const { outbox, items: allDeliveries } = useOutbox(client, executionTarget.id, preview);
+  // A draft reopened while the Host prepares it still owns the original target.
+  const composerSubmitted = submittedLocally || (!selectedSessionId && allDeliveries.some(({ entry }) =>
+    entry.draftId === (composerDraftOwner ?? mdi?.document.id ?? owner)));
   const freshDraft = isNewConversation && !composerSubmitted;
   const showContextStrip = !pureChat && freshDraft;
   const draftKindEditable = isNewConversation && selectedSessionId === undefined && !composerSubmitted && !sessionCreating && !sending;
@@ -966,8 +976,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const gitWorkspaceId = preview || pureChat ? undefined : agentWorkspaceId as WorkspaceId | undefined;
   const gitContext = useGitContext(client, showContextStrip ? gitWorkspaceId : undefined);
   const environmentOpened = usePanelOpened("environment");
-  const [contextBranchMenuOpen, setContextBranchMenuOpen] = useOwnerState(scope, false);
-  const realGit = useGitRepository(client, environmentOpened || contextBranchMenuOpen || gitContext.failed ? gitWorkspaceId : undefined);
+  const [branchMenuWorkspace, requestBranchDetails] = useOwnerState<WorkspaceId>(scope);
+  const realGit = useGitRepository(client, environmentOpened || branchMenuWorkspace === gitWorkspaceId || gitContext.failed ? gitWorkspaceId : undefined);
   const contextHead = gitContext.head ?? (gitContext.failed ? realGit.repository : undefined);
   const contextStats = gitContext.stats ?? (gitContext.failed ? realGit.repository : undefined);
   const activePreviewProject = preview ? findPreviewProject(previewProjectId ?? "", zh) : undefined;
@@ -1236,10 +1246,14 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const draftsHydrated = useSyncExternalStore(draftBook.subscribePresence, () => draftBook.hydrated);
   const persistenceOwner = composerDraftOwner ?? (preview ? previewThreadId : composerOwner ?? mdi?.document.id);
   const outboxDraftId = persistenceOwner ?? mdi?.document.id ?? owner;
-  const { outbox, items: allDeliveries } = useOutbox(client, executionTarget.id, preview);
   const deliveries = allDeliveries.filter(({ entry }) => entry.sessionId && composerOwner
     ? entry.sessionId === composerOwner : entry.draftId === outboxDraftId);
   const turn = useTurnSettings(executionTarget.id, selectedSessionId ?? composerOwner, outboxDraftId, draftPreset, composerOwner === snapshot?.sessionId ? snapshot?.activeMode : undefined);
+  const launching = deliveries.find(item => item.entry.launch)?.entry;
+  const launchCard = launching?.launch ? worktreeCardProps(launching.launch, action => {
+    void outbox.control(launching.id, action).catch(cause =>
+      setComposerError(hostErrorMessage(cause, zh ? "工作树操作失败" : "Worktree action failed")));
+  }, contextProjectName) : preparationCard;
   const chooseIntent = (mode: TurnPreferences["mode"]) => {
     turn.setIntent(mode);
     setComposerExpanded(true);
@@ -1300,7 +1314,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const snapshotIsViewedSession = preview || composerOwnsLiveSnapshot(composerTarget);
   const executionMatches = snapshotIsViewedSession;
   const [worktreePending, setWorktreeGated] = useOwnerState(scope, false);
-  const worktreeGated = !pureChat && worktreePending;
+  const worktreeGated = !pureChat && (worktreePending || !!preparationCard && preparationCard.state.phase !== "ready");
   const worktreeWait = useOwnerRef<{ promise: Promise<void>; resolve(): void } | undefined>(scope, undefined);
   useLayoutEffect(() => () => { worktreeWait.current?.resolve(); worktreeWait.current = undefined; }, [scope]);
   const changeWorktreeGate = useCallback((blocked: boolean) => {
@@ -1576,7 +1590,12 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       document.getElementById("composerInput")?.scrollTo({ top: 0 });
     }
   }, [composerExpanded, composerRunning]);
-  const { branchListState, branchSwitchName, branchNotice, pendingBranchAction, createBranchOpen, setCreateBranchOpen, createBranchName, setCreateBranchName, createBranchBusy, createBranchError, switchBlock, switchCommitMessage, setSwitchCommitMessage, switchCommitBusy, switchCommitError, loadBranches, openCreateBranch, localBranches, remoteBranches, branchActionDeferred, requestBranchSwitch, createBranch, cancelSwitchBlock, submitSwitchCommit } = useWorkbenchBranches({ client, gitWorkspaceId, realGit, contextBranchMenuOpen, setContextBranchMenuOpen, preview, running, interactionPending: pendingInteraction !== null });
+  const branchScope = useMemo(() => ({}), [scope, gitScope, previewCreatedProject?.id, previewThreadId, pureChat]);
+  const [previewWorktreeIntent, setPreviewWorktreeIntent] = useOwnerState<DraftSessionPreset["worktree"]>(branchScope, undefined);
+  const workbenchBranches = useWorkbenchBranches({ client, gitWorkspaceId, realGit, preview, running, interactionPending: pendingInteraction !== null,
+    sessionId: snapshot?.sessionId, scope: branchScope, visible: showContextStrip && workbenchVisible && (mdi?.active ?? true) });
+  const { contextBranchMenuOpen, setContextBranchMenuOpen, branchNotice, switchBlock, switchCommitMessage, setSwitchCommitMessage,
+    switchCommitBusy, switchCommitError, cancelSwitchBlock, submitSwitchCommit } = workbenchBranches;
   // Approval mode pill (plan §5.5): preview is local chrome (same as the
   // mode picker). Live matching session is a read-only view of the Runtime
   // snapshot — never optimistic. History threads that are not the live
@@ -1899,11 +1918,19 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     return sessionCurrent() && (!expected || expected === live) ? live : undefined;
   };
   const differentLiveSession = (id: string | undefined) => id !== undefined && client.getState !== undefined && client.getState()?.entities.snapshot?.sessionId !== id;
-  const prepareComposerSession = async (signal: AbortSignal): Promise<string> => {
+  const prepareComposerSession = async (signal: AbortSignal, beforeSend = false): Promise<string> => {
     const expected = selectedTargetRef.current;
     signal.throwIfAborted();
     let readySessionId: SessionId | undefined;
     if (expected.selectedSessionId === undefined) {
+      if (beforeSend && draftPreset?.worktree?.mode === "create" && !sessionCreating) {
+        const allowed = await sessionWait(() => inputConfirmation.request("worktree", "confirm"));
+        signal.throwIfAborted();
+        if (!allowed) throw new DOMException(zhRef.current ? "已取消准备工作树" : "Worktree preparation cancelled", "AbortError");
+      }
+      if (outbox.read().some(item => item.entry.draftId === outboxDraftId)) {
+        throw new Error(zhRef.current ? "首条消息正在准备会话，请稍后重试此操作。" : "The first message is setting up this conversation. Retry this action shortly.");
+      }
       if (!snapshot || draftPresetEditable) ensureNewSession?.(draftPreset);
       const ready = await sessionWait(() => waitForNewSession?.());
       signal.throwIfAborted();
@@ -1927,7 +1954,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   };
   const prepareDictationSession = (signal: AbortSignal): Promise<string> => {
     if (executionTarget.id) return Promise.reject(new Error(zhRef.current ? "远程工作区暂不支持本机听写" : "Local dictation is unavailable for remote workspaces"));
-    return prepareComposerSession(signal);
+    return prepareComposerSession(signal, true);
   };
   const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly clearComposer?: boolean }): Promise<boolean> => {
     const warning = imageWarningFor(payload);
@@ -1968,7 +1995,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       setComposerError(zh ? "连接已断开。请重连后发送，草稿已保留。" : "Reconnect to send. Your draft is saved.");
       return false;
     }
-    if (state.bootstrap && !state.bootstrap.conversationSubmit) {
+    const worktree = !pureChat && !preview && !selectedSessionId && !composerOwner ? draftPreset?.worktree : undefined;
+    if (state.bootstrap && (!state.bootstrap.conversationSubmit || (worktree && !state.bootstrap.worktreeLaunch))) {
       setComposerError(zh ? "请升级 Host 后发送。草稿已保留。" : "Upgrade the Host to send. Draft preserved.");
       return false;
     }
@@ -1977,7 +2005,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     const preferences = turn.freeze(intent);
     const title = provisionalThreadTitle(body.text);
     const input = {
-      id, workspaceId: welcomeWorkspaceId as WorkspaceId, prompt, preferences,
+      id, workspaceId: welcomeWorkspaceId as WorkspaceId, prompt, preferences, ...(worktree && { worktree }),
       ...(sessionId ? { sessionId, ...(selectedThreadId && { threadId: selectedThreadId as ThreadId }) }
         : { draftId: outboxDraftId, create: draftSessionInput(draftPreset, mdi?.document.ref) }),
     };
@@ -1993,6 +2021,20 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     convoRef.current.trackPending(pending);
     setPendingRows(rows => [...rows, pending]);
     outbox.submit(client, input, payload, draftBook, entry => {
+      if (entry.phase === "cancelled") {
+        setPendingRows(rows => rows.filter(row => row.requestId !== id));
+        if (!sessionCurrent()) return;
+        convoRef.current.dropPending(id);
+        setComposerSubmitted(false);
+        setSubmittedPrompt(undefined);
+        if (snapshotIsEmpty(takeComposerSnapshot())) {
+          replaceDraft(payload);
+          if (preferences.mode) turn.setIntent(current => current ?? preferences.mode);
+          draftBook.deleteDraft(id);
+        }
+        if (entry.error) setStatusToast(entry.error);
+        return;
+      }
       if (!entry.sessionId) return;
       const bound = entry.sessionId;
       if (!sessionId) {
@@ -2000,6 +2042,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         const document = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
         if (mdi && document && !document.ref.sessionId && document.ref.draftId === mdi.document.ref.draftId) {
           draftBook.bindSession(outboxDraftId, bound);
+          draftBook.attachWorkspace(outboxDraftId, entry.workspaceId);
           mdi.store.updateDocument(document.id, { ref: { ...document.ref, sessionId: bound, workspaceId: entry.workspaceId } });
         }
       }
@@ -2105,7 +2148,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         ensureNewSession?.(draftPreset);
         const ready = await sessionWait(() => waitForNewSession?.());
         if (ready?.ok === false) {
-          setComposerError(ready.error);
+          if (!ready.cancelled) setComposerError(ready.error);
           return;
         }
       } else if (!preview && selectedSessionId !== undefined && retryDraftPreset) {
@@ -2632,8 +2675,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           </form>
         </section>
       </div> : null}
-      {!pureChat ? <WorktreeLaunchGate key={owner + ":WorktreeLaunchGate"} client={client} visible={state.route === "workbench" && hostWritable} onGateChange={changeWorktreeGate}
-        {...(draftWorktree ?? {
+      {!pureChat && !launchCard && (draftWorktree || !unboundDraft && !sessionCreating && deliveries.length === 0) ? <WorktreeLaunchGate key={owner + ":WorktreeLaunchGate"} client={client} visible={state.route === "workbench" && hostWritable} onGateChange={changeWorktreeGate}
+        {...(draftWorktree && "onChoice" in draftWorktree ? draftWorktree : {
           context: { sessionId: snapshot?.sessionId, available: hostWritable && runtimeConnected && executionMatches && !connection?.resyncRequired, capabilities },
           onOpenWorkspace: onOpenWorktree,
         })} /> : null}
@@ -2658,6 +2701,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
               supplement: <ConversationTans tans={liveTans} actions={tanActions} demo={preview} marks={marks} disabledReason={tanDisabledReason} />,
             } : {})}
             afterActivity={<>
+              <LeavingSlot value={launchCard} className="msg-leaving">{props => <WorktreeLaunchCard {...props} />}</LeavingSlot>
+              {preview && previewWorktreeIntent?.mode === "create" && <PreviewWorktreeLaunch intent={previewWorktreeIntent} />}
               {(!preview || previewThreadId === PREVIEW_195_THREAD) && <div ref={setJobStripHost} style={{ display: "contents" }} />}
               <ConversationRequestStall client={client} snapshot={snapshot} sessionId={snapshot?.sessionId} preview={preview} marks={marks}
                 previewThreadId={previewThreadId} available={runtimeConnected && executionMatches && !connection?.resyncRequired}
@@ -2689,7 +2734,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             {...(preview || retryTurnDisabledReason === undefined ? {} : { retryTurnDisabledReason })}
             onInspectSubagent={openAgentDetail}
             liveAgents={dockAgents}
-            {...(activity === undefined ? {} : { activity })}
+            {...(activity === undefined || launchCard ? {} : { activity })}
             {...(showWelcome && !composerSubmitted && convo.state.pendingUsers.length === 0 ? { forceWelcome: true } : {})}
             {...(showWelcome ? {
               welcome: (
@@ -2792,49 +2837,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
               onCreateLocal={(name) => { void sessionAction(() => createLocalProject(name)); }}
               onCreatedRemote={handleCreatedRemote}
             />
-            {createBranchOpen ? (
-              <div className="modal-backdrop create-project-backdrop" role="presentation" onMouseDown={() => { if (!createBranchBusy) setCreateBranchOpen(false); }}>
-                <section className="modal create-project-modal create-branch-modal" role="dialog" aria-modal="true" aria-labelledby="createBranchTitle" onMouseDown={(event) => event.stopPropagation()}>
-                  <div className="create-project-head">
-                    <div>
-                      <span className="create-project-kicker">NEW BRANCH</span>
-                      <h2 id="createBranchTitle">{t("shell.createBranchTitle")}</h2>
-                      <p className="create-branch-sub">{t("shell.createBranchSub")}</p>
-                    </div>
-                    <button type="button" className="icon-btn" aria-label={t("common.close")} disabled={createBranchBusy} onClick={() => setCreateBranchOpen(false)}><Icon name="x" /></button>
-                  </div>
-                  <div className="create-project-body">
-                    <label className="create-project-name">
-                      <span className="sr-only">{t("shell.branch")}</span>
-                      <Icon name="branch" />
-                      <input
-                        autoFocus
-                        value={createBranchName}
-                        placeholder={t("shell.branchNamePlaceholder")}
-                        maxLength={120}
-                        aria-describedby="createBranchHint"
-                        onChange={(event) => setCreateBranchName(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-                          if (!createBranchBusy && createBranchName.trim()) {
-                            event.preventDefault();
-                            void sessionAction(() => createBranch());
-                          }
-                        }}
-                      />
-                    </label>
-                    <p className="create-branch-hint" id="createBranchHint">{t("shell.createBranchHint")}</p>
-                    {createBranchError ? <div className="create-project-error" role="alert"><Icon name="alert" extra="sm" />{createBranchError}</div> : null}
-                  </div>
-                  <div className="create-project-foot">
-                    <button type="button" className="btn outline" disabled={createBranchBusy} onClick={() => setCreateBranchOpen(false)}>{t("common.cancel")}</button>
-                    <button type="button" className="btn primary" disabled={!createBranchName.trim() || createBranchBusy} onClick={() => void sessionAction(() => createBranch())}>
-                      {createBranchBusy ? <><span className="spinner" aria-hidden="true" />{t("shell.creating")}</> : t("shell.createAndSwitch")}
-                    </button>
-                  </div>
-                </section>
-              </div>
-            ) : null}
             {switchBlock ? (
               <div className="modal-backdrop create-project-backdrop" role="presentation" onMouseDown={() => { if (!switchCommitBusy) cancelSwitchBlock(); }}>
                 <section className="modal create-project-modal create-branch-modal switch-block-modal" role="dialog" aria-modal="true" aria-labelledby="switchBlockTitle" onMouseDown={(event) => event.stopPropagation()}>
@@ -2920,6 +2922,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 if (result?.phase === "removed") {
                   convo.dropPending(id);
                   setPendingRows(rows => rows.filter(row => row.requestId !== id));
+                  if (!result.sessionId) {
+                    setComposerSubmitted(false);
+                    setSubmittedPrompt(undefined);
+                  }
                 }
                 return result?.phase === "removed";
               } catch (cause) { setComposerError(hostErrorMessage(cause, zh ? "队列操作失败" : "Outbox action failed")); return false; }
@@ -3076,112 +3082,24 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   </>
                 ) : null}
               </span>
-              <span className="ctx-branch-wrap">
-                {preview || gitWorkspaceId === undefined ? (
-                  <span className="ctx-item muted" data-tip={t("contextBar.branch")}>
-                    <Icon name="branch" extra="sm" />
-                    <span className="ellipsis">{preview ? (previewCreatedProject ? "main" : activePreviewProject?.branch ?? "—") : "—"}</span>
-                  </span>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="ctx-item ctx-git-switch"
-                      aria-haspopup="menu"
-                      aria-expanded={contextBranchMenuOpen}
-                      disabled={branchSwitchName !== undefined}
-                      data-tip={branchSwitchName !== undefined
-                        ? t("git.switching")
-                        : pendingBranchAction !== undefined
-                          ? t("git.queued")
-                          : contextHead?.isRepository
-                            ? t("contextBar.branch")
-                            : t("contextBar.nonGit")}
-                      onClick={() => setContextBranchMenuOpen((open) => { setContextProjectMenuOpen(false); return !open; })}
-                    >
-                      <Icon name="branch" extra="sm" />
-                      {!contextHead && !gitContext.failed ? (
-                        <span>…</span>
-                      ) : contextHead?.isRepository ? (
-                        <span className="ellipsis">{contextHead.branch ?? (contextHead.detached ? "detached HEAD" : "—")}</span>
-                      ) : realGit.error ? (
-                        <span>{t("git.gitUnavailable")}</span>
-                      ) : (
-                        <span>{t("git.notGitRepo")}</span>
-                      )}
-                      <Icon name="chevron-d" extra="sm" />
-                    </button>
-                    {contextBranchMenuOpen ? (
-                      <>
-                        <button className="ctx-project-backdrop" aria-label={t("contextBar.closeBranchMenu")} onClick={() => setContextBranchMenuOpen(false)} />
-                        <div className="menu ctx-project-menu ctx-branch-menu" role="menu" aria-label={t("git.switchBranch")}>
-                          <div className="menu-label">{t("git.switchBranch")}</div>
-                          <div className="ctx-project-list">
-                            {contextHead === undefined ? (
-                              <div className="ctx-project-empty">{realGit.loading ? t("git.readingGitStatus") : "—"}</div>
-                            ) : !contextHead.isRepository ? (
-                              <div className="ctx-project-empty">{contextHead.unavailableReason ?? realGit.error ?? t("git.notGitRepo")}</div>
-                            ) : branchListState.status === "loading" || branchListState.status === "idle" ? (
-                              <div className="ctx-project-empty">{t("git.readingBranches")}</div>
-                            ) : branchListState.status === "error" ? (
-                              <div className="ctx-project-empty">
-                                <p>{branchListState.error}</p>
-                                <button className="btn small outline" onClick={() => void sessionAction(() => loadBranches())}>{t("common.retry")}</button>
-                              </div>
-                            ) : localBranches.length === 0 ? (
-                              <div className="ctx-project-empty">{t("git.noLocalBranches")}</div>
-                            ) : localBranches.map((branch) => {
-                              const queuedHere = pendingBranchAction?.kind === "switch" && pendingBranchAction.name === branch.name;
-                              return (
-                              <MenuItem
-                                key={branch.name}
-                                icon="branch"
-                                current={branch.current}
-                                disabled={branch.current || branchSwitchName !== undefined || branch.checkedOutWorktreeId !== undefined}
-                                {...(branch.current
-                                  ? { title: t("common.current") }
-                                  : branch.checkedOutWorktreeId !== undefined
-                                    ? { title: t("git.otherWorktree") }
-                                    : queuedHere
-                                      ? { title: t("git.queued") }
-                                      : branchActionDeferred
-                                        ? { title: t("git.switchAfterTurn") }
-                                        : {})}
-                                {...(queuedHere
-                                  ? { hint: t("git.waitingTurnEnd") }
-                                  : branchSwitchName === branch.name
-                                    ? { hint: t("git.switching") }
-                                    : branch.current
-                                      ? { hint: t("common.current") }
-                                      : branch.ahead || branch.behind
-                                        ? { hint: `↑${branch.ahead} ↓${branch.behind}` }
-                                        : {})}
-                                onClick={() => requestBranchSwitch(branch.name)}
-                              >{branch.name}</MenuItem>
-                              );
-                            })}
-                          </div>
-                          {remoteBranches.length > 0 ? (
-                            <>
-                              <div className="menu-sep" />
-                              <div className="menu-label">{t("git.remoteBranches")}</div>
-                              <div className="ctx-project-list">
-                                {remoteBranches.slice(0, 15).map((branch) => (
-                                  <MenuItem key={branch.name} icon="branch" disabled title={t("git.needLocalBranch")}>{branch.name}</MenuItem>
-                                ))}
-                                {remoteBranches.length > 15 ? <div className="ctx-project-empty">{t("git.moreRemoteBranches", { count: remoteBranches.length - 15 })}</div> : null}
-                              </div>
-                            </>
-                          ) : null}
-                          <div className="menu-sep" />
-                          <MenuItem icon="plus" disabled={branchSwitchName !== undefined} onClick={openCreateBranch}>{t("git.newBranchEllipsis")}</MenuItem>
-                          <MenuItem icon="columns" onClick={() => { setContextBranchMenuOpen(false); onOpenGit(); }}>{t("git.branchManagement")}</MenuItem>
-                        </div>
-                      </>
-                    ) : null}
-                  </>
-                )}
-              </span>
+              <WorkbenchBranchMenu
+                key={previewCreatedProject?.id ?? gitScope}
+                branches={workbenchBranches}
+                git={realGit}
+                contextHead={contextHead}
+                previewBranch={preview ? (previewCreatedProject ? "main" : activePreviewProject?.branch) : undefined}
+                hasProject={preview ? Boolean(previewCreatedProject || activePreviewProject) : gitWorkspaceId !== undefined}
+                intent={preview ? previewWorktreeIntent : draftPreset?.worktree}
+                onIntentChange={preview ? setPreviewWorktreeIntent : unboundDraft && onDraftPresetChange
+                  ? worktree => onDraftPresetChange({ ...draftPreset, worktree }) : undefined}
+                offline={!preview && (targetOffline || knownRuntimeLoss || connection?.phase === "closed" || !!connection?.resyncRequired)}
+                starting={!!sessionCreating || sending || worktreeGated}
+                onOpen={() => {
+                  setContextProjectMenuOpen(false);
+                  if (gitWorkspaceId) requestBranchDetails(gitWorkspaceId);
+                }}
+                onOpenGit={onOpenGit}
+              />
               <ExecutionTargetPicker onOpen={() => { setContextProjectMenuOpen(false); setContextBranchMenuOpen(false); }} otherMenuOpen={contextProjectMenuOpen || contextBranchMenuOpen} />
               {branchNotice ? (
                 <span className={`ctx-item ctx-notice-${branchNotice.tone}`} role="status">
@@ -3246,7 +3164,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 } : {})}
                 secrets={secrets}
                 {...(!pureChat || composerOwner ? {
-                  prepareSecrets: async (signal = new AbortController().signal) => ({ client, sessionId: await sessionWait(() => prepareComposerSession(signal)) }),
+                  prepareSecrets: async (signal = new AbortController().signal) => ({ client, sessionId: await sessionWait(() => prepareComposerSession(signal, true)) }),
                 } : {})}
                 prediction={{client,sessionId:snapshot?.sessionId,available:runtimeConnected&&executionMatches&&can("prediction.prepare"),nextMessageAvailable:can("composer.predictions")}}
                 ref={composerInputRef}
@@ -3451,7 +3369,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   draftPreset={turn.manual}
                   onDraftPresetChange={preset => {
                     turn.change(preset);
-                    if (draftPresetEditable) onDraftPresetChange?.({ ...preset, ...(draftPreset?.approvalMode && { approvalMode: draftPreset.approvalMode }) });
+                    if (draftPresetEditable) onDraftPresetChange?.({ ...preset,
+                      ...(draftPreset?.approvalMode && { approvalMode: draftPreset.approvalMode }),
+                      ...(draftPreset?.worktree && { worktree: draftPreset.worktree }) });
                   }}
                   planSelected={turn.planSelected}
                   onPlanModel={turn.receivePlan}

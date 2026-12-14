@@ -2,25 +2,49 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { StudioClient, WorkspaceId, GitBranchRecord, GitOperationResult } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { useConversationDom } from "../conversationWorkspace/Context";
+import { secondaryRead } from "../conversationWorkspace/projectReads";
 import { hostErrorMessage, waitReceipt } from "../hostError";
-import type { useGitRepository } from "./useGitRepository";
+import type { RepositoryHook } from "./useGitRepository";
 import { switchBlockedFilesOf, type SwitchBlockedFile } from "./branchSwitchErrors";
 
-export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, contextBranchMenuOpen, setContextBranchMenuOpen, preview, running, interactionPending }: {
+export interface BranchMenuControls {
   contextBranchMenuOpen: boolean;
-  setContextBranchMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  client: StudioClient; gitWorkspaceId: WorkspaceId | undefined; realGit: ReturnType<typeof useGitRepository>; preview: boolean; running: boolean; interactionPending: boolean }) {
+  setContextBranchMenuOpen(open: boolean): void;
+  branchListState: { status: "idle" | "loading" | "ready" | "error"; error?: string };
+  localBranches: readonly GitBranchRecord[];
+  remoteBranches: readonly GitBranchRecord[];
+  branchSwitchName: string | undefined;
+  pendingBranchAction: { kind: "switch" | "create"; name: string } | undefined;
+  branchActionDeferred: boolean;
+  inheritedCreate: boolean;
+  loadBranches(): Promise<void>;
+  requestBranchSwitch(name: string): void;
+  openCreateBranch(mode: "worktree" | "checkout", name?: string): void;
+  createBranchOpen: false | "worktree" | "checkout";
+  setCreateBranchOpen(open: false): void;
+  createBranchName: string;
+  setCreateBranchName(name: string): void;
+  createBranchBusy: boolean;
+  createBranchError: string | undefined;
+  createBranch(): Promise<void>;
+}
+
+export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, preview, running, interactionPending, sessionId, scope, visible }: {
+  client: StudioClient; gitWorkspaceId: WorkspaceId | undefined; realGit: RepositoryHook;
+  preview: boolean; running: boolean; interactionPending: boolean; sessionId: string | undefined; scope: object; visible: boolean;
+}) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const zhRef = useRef(zh);
   zhRef.current = zh;
   const { window } = useConversationDom();
+  const [contextBranchMenuOpen, setContextBranchMenuOpen] = useState(false);
   const [rawBranchListState, setRawBranchListState] = useState<{ workspaceId?: WorkspaceId | undefined; status: "idle" | "loading" | "ready" | "error"; branches: ReadonlyArray<GitBranchRecord>; error?: string }>({ status: "idle", branches: [] });
   const [rawBranchSwitch, setRawBranchSwitch] = useState<{ workspaceId: WorkspaceId; name: string } | undefined>(undefined);
   const [branchNotice, setBranchNotice] = useState<{ tone: "ok" | "error"; text: string } | undefined>(undefined);
   // 流式对话（或有 pending interaction）期间请求的分支操作先排队，本轮结束后由 effect 执行。
   const [rawPendingBranchAction, setRawPendingBranchAction] = useState<{ workspaceId: WorkspaceId; kind: "switch" | "create"; name: string } | undefined>(undefined);
-  const [createBranchOpen, setCreateBranchOpen] = useState(false);
+  const [createBranchOpen, setCreateBranchOpen] = useState<false | "worktree" | "checkout">(false);
   const [createBranchName, setCreateBranchName] = useState("");
   const [createBranchBusy, setCreateBranchBusy] = useState(false);
   const [createBranchError, setCreateBranchError] = useState<string | undefined>(undefined);
@@ -31,6 +55,17 @@ export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, contextB
   const [switchCommitError, setSwitchCommitError] = useState<string | undefined>(undefined);
   const loadGeneration = useRef(0);
   const actionGeneration = useRef(0);
+
+  // A cold draft has no Runtime. Only consult display data already read by Settings.
+  const inheritedCreate = useMemo(() => {
+    if (preview || !gitWorkspaceId || !sessionId || !visible) return false;
+    const key = { workspaceId: gitWorkspaceId, sessionId, locale: resolvedLanguage };
+    // Policy values are language-independent even when the registry labels aren't.
+    const settings = secondaryRead(client, "settings.registry.read", key, { sessionId }).peek()
+      ?? secondaryRead(client, "settings.registry.read", { ...key, locale: resolvedLanguage === "en" ? "zh" : "en" }, { sessionId }).peek();
+    const row = settings?.items.find(item => item.id === "worktree.onStart");
+    return (row?.source === "runtime" ? row.editableLayers?.global : row?.effectiveValue) === "create";
+  }, [client, gitWorkspaceId, preview, resolvedLanguage, sessionId, visible, contextBranchMenuOpen]);
 
   const branchListState = useMemo<{ status: "idle" | "loading" | "ready" | "error"; branches: ReadonlyArray<GitBranchRecord>; error?: string }>(
     () => (gitWorkspaceId !== undefined && rawBranchListState.workspaceId === gitWorkspaceId
@@ -76,10 +111,16 @@ export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, contextB
     setSwitchCommitBusy(false);
     setSwitchCommitError(undefined);
     return () => { loadGeneration.current++; actionGeneration.current++; };
-  }, [client, gitWorkspaceId]);
+  }, [client, gitWorkspaceId, scope]);
+
+  useLayoutEffect(() => {
+    if (visible) return;
+    setContextBranchMenuOpen(false);
+    setCreateBranchOpen(false);
+  }, [visible]);
 
   const loadBranches = useCallback(async () => {
-    if (gitWorkspaceId === undefined) return;
+    if (preview || gitWorkspaceId === undefined) return;
     const targetWorkspaceId = gitWorkspaceId;
     const generation = ++loadGeneration.current;
     setRawBranchListState({ workspaceId: targetWorkspaceId, status: "loading", branches: [] });
@@ -91,17 +132,17 @@ export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, contextB
       if (generation !== loadGeneration.current) return;
       setRawBranchListState({ workspaceId: targetWorkspaceId, status: "error", branches: [], error: hostErrorMessage(cause, zhRef.current ? "无法读取分支列表" : "Cannot load branch list") });
     }
-  }, [client, gitWorkspaceId]);
-  const openCreateBranch = () => {
+  }, [client, gitWorkspaceId, preview]);
+  const openCreateBranch = (mode: "worktree" | "checkout", initialName = "") => {
     setContextBranchMenuOpen(false);
-    setCreateBranchName("");
+    setCreateBranchName(initialName);
     setCreateBranchError(undefined);
-    setCreateBranchOpen(true);
+    setCreateBranchOpen(mode);
   };
+  // Reopening after a stale-base error must allow selecting the new commit.
   useEffect(() => {
-    if (!contextBranchMenuOpen || preview || gitWorkspaceId === undefined) return;
-    if (branchListState.status === "idle") void loadBranches();
-  }, [branchListState.status, contextBranchMenuOpen, gitWorkspaceId, loadBranches, preview]);
+    if (visible && contextBranchMenuOpen && realGit.repository?.isRepository) void loadBranches();
+  }, [contextBranchMenuOpen, loadBranches, visible, realGit.repository?.isRepository, realGit.repository?.headOid, realGit.repository?.branch]);
   useEffect(() => {
     if (branchNotice === undefined) return;
     const timer = window.setTimeout(() => setBranchNotice(undefined), 4_000);
@@ -268,5 +309,5 @@ export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, contextB
       if (generation === actionGeneration.current) setSwitchCommitBusy(false);
     }
   };
-  return { branchListState, branchSwitchName, branchNotice, pendingBranchAction, createBranchOpen, setCreateBranchOpen, createBranchName, setCreateBranchName, createBranchBusy, createBranchError, switchBlock, switchCommitMessage, setSwitchCommitMessage, switchCommitBusy, switchCommitError, loadBranches, openCreateBranch, localBranches, remoteBranches, branchActionDeferred, requestBranchSwitch, createBranch, cancelSwitchBlock, submitSwitchCommit };
+  return { contextBranchMenuOpen, setContextBranchMenuOpen, branchListState, branchSwitchName, branchNotice, pendingBranchAction, createBranchOpen, setCreateBranchOpen, createBranchName, setCreateBranchName, createBranchBusy, createBranchError, switchBlock, switchCommitMessage, setSwitchCommitMessage, switchCommitBusy, switchCommitError, loadBranches, openCreateBranch, localBranches, remoteBranches, branchActionDeferred, requestBranchSwitch, createBranch, cancelSwitchBlock, submitSwitchCommit, inheritedCreate };
 }

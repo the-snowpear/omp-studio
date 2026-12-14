@@ -134,6 +134,7 @@ export const WORKBENCH_VIEW_KINDS = [
 	"session.warming.get",
 	"models.presets.list",
 	"search.credentials.list",
+	"worktrees.session.create.status",
 ] as const;
 
 export type WorkbenchViewKind = (typeof WORKBENCH_VIEW_KINDS)[number];

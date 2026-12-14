@@ -55,6 +55,8 @@ const OPTIONAL_OPERATION_CAPABILITIES: Readonly<Partial<Record<QueryName | Comma
   "extensions.layers.get": "extensions.layers.get",
   "extensions.layers.set": "extensions.layers.set",
   "session.move": "session.move",
+  "worktrees.session.create.status": "worktrees.session.create.status",
+  "worktrees.session.create.cancel": "worktrees.session.create.cancel",
   "session.execute": "session.execute",
   "secrets.session.list": "secrets.session.list",
   "secrets.session.remove": "secrets.session.remove",
@@ -76,6 +78,9 @@ const OPTIONAL_OPERATION_CAPABILITIES: Readonly<Partial<Record<QueryName | Comma
 const REWIND_OPTIONS = ["granularity", "blockIndex", "toolCallId", "stopInFlight", "summarizeBranch", "summaryInstructions", "reopenAsk"] as const satisfies readonly (keyof SessionRewindTargetOptions)[];
 
 function optionalCapabilityFor(name: QueryName | CommandName, input: object): string | undefined {
+  if (name === "worktrees.session.create" && ("base" in input || "operationId" in input)) {
+    return "worktrees.session.create.status";
+  }
   if ((name === "session.rewind.preview" || name === "session.rewind.execute") && REWIND_OPTIONS.some(key => key in input)) {
     return "session.rewind.fineGrained";
   }

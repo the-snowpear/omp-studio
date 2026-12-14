@@ -651,7 +651,32 @@ export interface TurnPreferences {
   readonly thinking?: string;
   readonly manual?: boolean;
 }
+export type DraftWorktreeIntent =
+  | { mode: "current" }
+  | { mode: "create"; base: import("@omp-studio/studio-protocol").WorktreeBase; keepChanges: boolean; branch?: string };
+export interface WorktreeLaunchState {
+  phase: import("@omp-studio/studio-protocol").WorktreeCreateStatus["phase"] | "registering" | "opening-session" | "ready" | "cancelling" | "warning";
+  startedAt: number;
+  phases: readonly WorktreeLaunchState["phase"][];
+  base?: import("@omp-studio/studio-protocol").WorktreeBase;
+  sourceBranch?: string;
+  project?: string;
+  branch?: string;
+  directory?: string;
+  keepChanges?: boolean;
+  completed?: number;
+  total?: number;
+  hook?: import("@omp-studio/studio-protocol").WorktreeCreateStatus["hook"];
+  error?: string;
+}
+export type WorktreeLaunchAction = "cancelWorktree" | "continueHere" | "retryOpening" | "proceed";
+export interface OutboxWorktreeLaunch {
+  readonly state: WorktreeLaunchState;
+  readonly actions: readonly WorktreeLaunchAction[];
+}
+
 export interface ConversationSubmission {
+  readonly worktree?: DraftWorktreeIntent;
   readonly id: string;
   readonly draftId?: string;
   readonly sessionId?: SessionId;
@@ -662,14 +687,15 @@ export interface ConversationSubmission {
   readonly preferences: TurnPreferences;
 }
 export interface OutboxEntry {
+  readonly launch?: OutboxWorktreeLaunch;
   readonly id: string;
   readonly draftId?: string;
   readonly sessionId?: SessionId;
   readonly workspaceId: WorkspaceId;
-  readonly phase: "queued" | "preparing" | "worktree" | "approval" | "paused" | "dispatching" | "submitted" | "failed" | "unknown" | "removed";
+  readonly phase: "queued" | "preparing" | "worktree" | "launch" | "cancelled" | "approval" | "paused" | "dispatching" | "submitted" | "failed" | "unknown" | "removed";
   readonly error?: string;
 }
-export type OutboxControl = { readonly id: string; readonly action: "remove" | "resume" | "continueHere" | "createWorktree" | "steer" };
+export type OutboxControl = { readonly id: string; readonly action: "remove" | "resume" | WorktreeLaunchAction | "createWorktree" | "steer" };
 interface CoreCommandInputMap {
   "conversation.submit": ConversationSubmission;
   "conversation.outbox.control": OutboxControl;

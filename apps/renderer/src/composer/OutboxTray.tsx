@@ -20,8 +20,8 @@ export function OutboxTray({ items, onControl, onEdit, hasDraft, canSteer }: {
     const timer = setTimeout(() => setDelayed(first.id), 400);
     return () => clearTimeout(timer);
   }, [first?.id]);
-  if (!first) return null;
-  const preparing = ["preparing", "queued", "dispatching"].includes(first.phase);
+  if (!first || first.launch && items.length === 1) return null;
+  const preparing = ["preparing", "queued", "dispatching", "launch"].includes(first.phase);
   if (preparing && items.length === 1 && delayed !== first.id) return null;
   const label = first.phase === "worktree" ? (zh ? "选择工作树" : "Choose worktree")
     : first.phase === "approval" ? (zh ? "等待确认" : "Awaiting approval")
@@ -32,7 +32,7 @@ export function OutboxTray({ items, onControl, onEdit, hasDraft, canSteer }: {
     headline: { text: first.error || label, tone: preparing ? "plain" : "warn" } }}>
     <div className="prompt-recovery">
       {items.map(({ entry, snapshot, local }, index) => {
-        const removable = !["preparing", "dispatching"].includes(entry.phase) && (!local || entry.phase === "failed");
+        const removable = !["preparing", "dispatching", "launch", "worktree"].includes(entry.phase) && (!local || entry.phase === "failed");
         return <div key={entry.id} className="prompt-recovery-row">
           <div className="prompt-recovery-text">{entry.error || snapshot?.text || label}</div>
           <div className="prompt-recovery-actions">

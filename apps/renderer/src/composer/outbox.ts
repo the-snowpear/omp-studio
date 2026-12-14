@@ -34,6 +34,13 @@ class Outbox {
   }
   #receive = (entry: OutboxEntry) => {
     const item = this.#items.get(entry.id);
+    if (entry.phase === "cancelled") {
+      if (!item) return;
+      this.#items.delete(entry.id);
+      item.bound?.(entry);
+      this.#publish();
+      return;
+    }
     if (item?.book && item.snapshot && entry.sessionId && entry.sessionId !== item.entry.sessionId && entry.phase !== "worktree") {
       item.book.set(entry.id, item.snapshot, { kind: "pending-prompt", promptSessionId: entry.sessionId,
         promptDraftId: entry.draftId, workspaceId: entry.workspaceId });
@@ -105,6 +112,9 @@ class Outbox {
         if (blocked) throw new Error(zh ? "前一条消息尚未确认，请手动恢复。" : "The previous message is unconfirmed. Restore manually.");
         const target = await this.connect(client);
         if (!target) throw new Error(zh ? "请升级 Host 后发送。消息已保留。" : "Upgrade the Host to send. Your message is saved.");
+        if (input.worktree && !(await initializeConversationClient(target)).worktreeLaunch) {
+          throw new Error(zh ? "请升级 Host 后再使用工作树选项。" : "Upgrade the Host to use worktree options.");
+        }
         await book.flush();
         const receipt = await submitPromptWithImages(target, input.prompt, () => scope, zh, async prompt => {
           const handle = await target.command("conversation.submit", { ...input, prompt });

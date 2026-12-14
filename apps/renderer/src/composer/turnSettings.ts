@@ -22,7 +22,7 @@ export function useTurnSettings(target: string | null, sessionId: string | undef
   const owner = key(sessionId ?? draftId);
   const [manual, setManual] = useTargetMemory<DraftSessionPreset>(owner, () => {
     const stored = read(owner);
-    return stored.model || stored.thinking ? stored : initial ?? {};
+    return stored.model || stored.thinking ? stored : { ...(initial?.model && { model: initial.model }), ...(initial?.thinking && { thinking: initial.thinking }) };
   });
   // A first keystroke can give the initial draft a durable id before the Host binds it.
   useLayoutEffect(() => {
@@ -32,7 +32,7 @@ export function useTurnSettings(target: string | null, sessionId: string | undef
   const plan = useRef<DraftSessionPreset | undefined>(undefined);
   const receivePlan = useCallback((value: DraftSessionPreset | undefined) => { plan.current = value; }, []);
   function change(preset: DraftSessionPreset) {
-    const { approvalMode: _, ...model } = preset;
+    const { approvalMode: _, worktree: _worktree, ...model } = preset;
     save(owner, model);
     setManual(model);
   }

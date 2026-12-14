@@ -232,6 +232,7 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [...E
  "agent.model.inspect",
  "session.restore.inspect",
  "session.queue.get", "session.compaction.enqueue", "session.compaction.cancel", "session.compaction.status",
+ "worktrees.session.create.status", "worktrees.session.create.cancel",
 "preferences.native.get", ...FEATURE_SETTINGS_READ_KINDS, "session.portability.status", "maintenance.compression.status", "worktrees.session.list", "worktrees.session.startPolicy", "worktrees.session.resume.list", "mode.plan.review.details",
 "ratchet.list", "ratchet.read", "ratchet.stop",
 "computer.status", "computer.capture", "computer.stop", "computer.observe.release",
