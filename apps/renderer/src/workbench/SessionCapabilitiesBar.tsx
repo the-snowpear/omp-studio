@@ -4,6 +4,8 @@ import type { SessionEnabledCapabilities } from "@omp-studio/studio-protocol";
 import { Icon, type IconName } from "../icons";
 import { useI18n } from "../i18n";
 import { MenuItem } from "../menus";
+import { MOTION_MS } from "../motion";
+import { useRegionPresence } from "../pageTransition";
 import "../client/runtime195.css";
 import "./sessionCapabilitiesBar.css";
 
@@ -27,6 +29,10 @@ interface Entry {
  * (`snapshot.sessionCapabilities`), as one pill, or a stacked pill with a menu
  * when there is more than one. Pressing an entry focuses its Dock panel; it
  * never opens a new one.
+ *
+ * The slot opens and closes its width (sessionCapabilitiesBar.css), so the
+ * topbar slides aside rather than jumping when a session with different
+ * capabilities comes into view; the last pill stays for the close.
  */
 export function SessionCapabilitiesBar({ capabilities, browserFallback, onFocus }: {
   capabilities: SessionEnabledCapabilities | undefined;
@@ -78,27 +84,38 @@ export function SessionCapabilitiesBar({ capabilities, browserFallback, onFocus 
       live: integration.status === "connected",
     });
   }
-  if (entries.length === 0) return null;
+  const present = entries.length > 0;
+  const held = useRef(entries);
+  if (present) held.current = entries;
+  const phase = useRegionPresence(present, MOTION_MS.slower);
+  if (!present && phase !== "leave") return null;
+  const shown = present ? entries : held.current;
+  const slot = {
+    className: "tb-caps",
+    ref: root,
+    ...(phase === "enter" ? { "data-entering": "" } : {}),
+    ...(present ? {} : { "data-leaving": "", "aria-hidden": true }),
+  };
 
-  if (entries.length === 1) {
-    const entry = entries[0]!;
+  if (shown.length === 1) {
+    const entry = shown[0]!;
     return (
-      <div className="tb-caps" ref={root}>
+      <div {...slot}>
         <button type="button" className={`tb-caps-pill tone-${entry.tone}`} data-tip={`${entry.label} · ${entry.detail}`}
           aria-label={t("r195.caps.focus", { name: entry.label })} onClick={() => onFocus(entry.target)}>
           <Icon name={entry.icon} extra="sm" />
-          {entry.live ? <span className="tb-caps-dot" aria-hidden="true" /> : null}
+          <span className="tb-caps-dot" data-live={entry.live || undefined} aria-hidden="true" />
           <span className="tb-caps-label">{entry.label}</span>
         </button>
       </div>
     );
   }
 
-  const icons = entries.slice(0, 3);
+  const icons = shown.slice(0, 3);
   return (
-    <div className="tb-caps" ref={root}>
+    <div {...slot}>
       <button type="button" className={`tb-caps-pill stacked${open ? " open" : ""}`} aria-haspopup="menu" aria-expanded={open}
-        data-tip={t("r195.caps.combinedTip", { count: entries.length })} aria-label={t("r195.caps.combinedTip", { count: entries.length })}
+        data-tip={t("r195.caps.combinedTip", { count: shown.length })} aria-label={t("r195.caps.combinedTip", { count: shown.length })}
         onClick={event => {
           const box = event.currentTarget.getBoundingClientRect(), view = event.currentTarget.ownerDocument.defaultView;
           setAnchor({ top: box.bottom + 4, right: (view?.innerWidth ?? box.right) - box.right });
@@ -107,14 +124,14 @@ export function SessionCapabilitiesBar({ capabilities, browserFallback, onFocus 
         <span className="tb-caps-stack" aria-hidden="true">
           {icons.map(entry => <span key={entry.key} className={`tb-caps-chip tone-${entry.tone}`}><Icon name={entry.icon} extra="xs" /></span>)}
         </span>
-        {entries.some(entry => entry.live) ? <span className="tb-caps-dot" aria-hidden="true" /> : null}
-        <span className="tb-caps-label">{t("r195.caps.count", { count: entries.length })}</span>
+        <span className="tb-caps-dot" data-live={shown.some(entry => entry.live) || undefined} aria-hidden="true" />
+        <span className="tb-caps-label">{t("r195.caps.count", { count: shown.length })}</span>
         <Icon name="chevron-d" extra="xs" />
       </button>
       {open && anchor && root.current ? createPortal(
         <div ref={menu} className="menu tb-caps-menu" role="menu" aria-label={t("r195.caps.menuTitle")} style={{ position: "fixed", top: anchor.top, right: anchor.right }}>
           <div className="menu-label">{t("r195.caps.menuTitle")}</div>
-          {entries.map(entry => (
+          {shown.map(entry => (
             <MenuItem key={entry.key} icon={entry.icon} hint={entry.detail} onClick={() => { setOpen(false); onFocus(entry.target); }}>
               <span className={`tb-caps-menu-name tone-${entry.tone}`}>{entry.label}</span>
             </MenuItem>

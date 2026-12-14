@@ -89,6 +89,7 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
   color: var(--text-3);
   border-radius: var(--r-4);
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .dock-icon-button:hover,
 .dock-icon-button.is-active { color: var(--text); background: var(--surface-hover); }

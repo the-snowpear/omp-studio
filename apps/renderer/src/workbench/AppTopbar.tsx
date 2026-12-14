@@ -17,7 +17,7 @@ import { SessionCapabilitiesBar } from "./SessionCapabilitiesBar";
 import { previewSessionCapabilities } from "../preview/runtime195Preview";
 import { TokenUsagePanel } from "../usage/TokenUsagePanel";
 import { setCapIntent, setSettingsIntent } from "../pageIntents";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConversationWidthMenu } from "../settings/ConversationWidthSettings";
 import { useCompactTopbar } from "../layout/useCompactTopbar";
@@ -28,6 +28,8 @@ import { MenuItem } from "../menus";
 import { CopySessionMenuItem } from "../composer/SessionReferences";
 import { useI18n } from "../i18n";
 import { useViewedSessionTelemetry, type ViewedSessionTelemetryState } from "../telemetry/useViewedSessionTelemetry";
+import { useHeldThroughGap } from "../telemetry/useHeldThroughGap";
+import { RollingText } from "../RollingText";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { getPreviewProjects, findPreviewProject, findPreviewThread } from "../preview/fixtures";
 import { previewChatInspector } from "../preview/chatModePreview";
@@ -54,12 +56,20 @@ function tokenUsageTip(telemetry: SessionTelemetrySnapshot | null): string {
   return `Token ↑${formatTelemetryTokens(t.input)} ↓${formatTelemetryTokens(t.output)} · ${formatTelemetryTokens(t.cacheRead + t.cacheWrite)} cache`;
 }
 
+/** A token count that rolls to its next value; "—" while there is none. */
+function TokenReadout({ value }: { value: number | undefined }) {
+  return <RollingText text={value === undefined ? "—" : formatTelemetryTokens(value)} order={value} />;
+}
+
 function RealTokenTrigger({ telemetry }: { telemetry: SessionTelemetrySnapshot | null }) {
-  const compact = <span className="t-tok-icon" data-tip={tokenUsageTip(telemetry)}><Icon name="chart" /></span>;
-  if (telemetry === null) {
-    return <>{compact}<span className="t-item"><Icon name="arrow-u" extra="sm" /><b>—</b></span><span className="t-item"><Icon name="arrow-d" extra="sm" /><b>—</b></span><span className="t-sep" aria-hidden="true" /><span className="t-item"><b>—</b>&nbsp;cache</span></>;
-  }
-  return <>{compact}<span className="t-item"><Icon name="arrow-u" extra="sm" /><b>{formatTelemetryTokens(telemetry.tokens.input)}</b></span><span className="t-item"><Icon name="arrow-d" extra="sm" /><b>{formatTelemetryTokens(telemetry.tokens.output)}</b></span><span className="t-sep" aria-hidden="true" /><span className="t-item"><b>{formatTelemetryTokens(telemetry.tokens.cacheRead + telemetry.tokens.cacheWrite)}</b>&nbsp;cache</span></>;
+  const tokens = telemetry?.tokens;
+  return <>
+    <span className="t-tok-icon" data-tip={tokenUsageTip(telemetry)}><Icon name="chart" /></span>
+    <span className="t-item"><Icon name="arrow-u" extra="sm" /><b><TokenReadout value={tokens?.input} /></b></span>
+    <span className="t-item"><Icon name="arrow-d" extra="sm" /><b><TokenReadout value={tokens?.output} /></b></span>
+    <span className="t-sep" aria-hidden="true" />
+    <span className="t-item"><b><TokenReadout value={tokens && tokens.cacheRead + tokens.cacheWrite} /></b>&nbsp;cache</span>
+  </>;
 }
 
 function formatTelemetryExact(value: number): string {
@@ -68,7 +78,18 @@ function formatTelemetryExact(value: number): string {
 
 function RealContextTrigger({ telemetry }: { telemetry: Pick<SessionTelemetrySnapshot, "context"> | null }) {
   const percent = telemetry?.context?.percent;
-  return <><span className="ctx-ring" style={{ ["--p" as string]: percent ?? 0 }} aria-hidden="true" data-tip={percent === undefined ? "Context" : `Context ${Math.round(percent)}%`} /><span className="t-item"><b>{percent === undefined ? "—" : `${Math.round(percent)}%`}</b></span></>;
+  return <>
+    <span className="ctx-ring" style={{ ["--ctx-p" as string]: percent ?? 0 }} aria-hidden="true" data-tip={percent === undefined ? "Context" : `Context ${Math.round(percent)}%`} />
+    <span className="t-item"><b><RollingText text={percent === undefined ? "—" : `${Math.round(percent)}%`} order={percent} /></b></span>
+  </>;
+}
+
+/** The theme glyph turns in when the theme changes (motion.css `.turn-in`), not when the bar first paints. */
+function ThemeGlyph({ theme }: { theme: string }) {
+  const initial = useRef(theme);
+  const turned = useRef(false);
+  if (theme !== initial.current) turned.current = true;
+  return <Icon key={theme} name={theme === "dark" ? "moon" : "light"} {...(turned.current ? { extra: "turn-in" } : {})} />;
 }
 
 function RealContextPanel({ telemetry, view }: { telemetry: Pick<SessionTelemetrySnapshot, "context" | "unavailableReason"> | null; view: ViewedSessionTelemetryState | undefined }) {
@@ -229,6 +250,8 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     ? previewChatInspector(chrome.previewThreadId, conversation?.document.ref.chatSystemPrompt, zh).telemetry : undefined,
   [preview, chrome.pureChat, chrome.previewThreadId, conversation?.document.ref.chatSystemPrompt, zh]);
   const contextTelemetry = chatPreview ?? telemetry;
+  const readouts = useHeldThroughGap(contextTelemetry);
+  const compactPending = chrome.compactPending === true || liveSnapshot?.isCompacting === true;
   const contextPanel = <>
     {preview && !chrome.pureChat ? <PreviewContextPanel /> : <RealContextPanel telemetry={contextTelemetry} view={viewedTelemetry} />}
     <footer className="telemetry-footer"><button type="button" onClick={() => run(() => { setSlashUiIntent("context-viewer", window); onRoute("workbench"); })}><Icon name="layers" extra="sm" /><span>{t("palette.openContext")}</span><Icon name="arrow-r" extra="sm" /></button></footer>
@@ -490,7 +513,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
               </>}
             </div>, document.body) : null}
         </div>
-        <div className="telemetry">
+        <div className="telemetry" data-stale={readouts.stale || undefined}>
           <AnnotationButton iconOnly />
           <AnchoredPop
             id="tokens"
@@ -503,7 +526,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
             popoverClassName="telemetry-pop tok-pop"
             panel={<TokenUsagePanel telemetry={telemetry} previewTelemetry={chatPreview} view={viewedTelemetry} onClose={() => setOpenMenu(null)} onOpenCounter={openTokenCounter} />}
           >
-            {preview && !chatPreview ? <PreviewTokenTrigger /> : <RealTokenTrigger telemetry={chatPreview ?? telemetry} />}
+            {preview && !chatPreview ? <PreviewTokenTrigger /> : <RealTokenTrigger telemetry={readouts.value} />}
           </AnchoredPop>
           <span className="t-sep" aria-hidden="true" />
           <AnchoredPop
@@ -517,32 +540,27 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
             popoverClassName="telemetry-pop ctx-pop"
             panel={contextPanel}
           >
-            {preview && !chrome.pureChat ? <PreviewContextTrigger /> : <RealContextTrigger telemetry={contextTelemetry} />}
+            {preview && !chrome.pureChat ? <PreviewContextTrigger /> : <RealContextTrigger telemetry={readouts.value} />}
           </AnchoredPop>
           <span className="t-sep" aria-hidden="true" />
-          {chrome.compactPending === true || liveSnapshot?.isCompacting === true ? (
-            <button
-              className="tb-compact is-pending"
-              disabled={!sessionLive}
-              data-tip={!sessionLive ? sessionActionReason : t("common.cancel")}
-              aria-label={t("common.cancel")}
-              onClick={() => run(chrome.onCancelCompact)}
-            >
-              <Icon name="x" extra="sm" />
-              <span className="tb-compact-label">{t("common.cancel")}</span>
-            </button>
-          ) : (
-            <button
-              className="tb-compact"
-              disabled={!sessionLive}
-              data-tip={!sessionLive ? sessionActionReason : t("shell.tipCompactThread")}
-              aria-label={t("shell.compactThread")}
-              onClick={() => run(chrome.onCompactThread)}
-            >
-              <Icon name="minimize" extra="sm" />
-              <span className="tb-compact-label">Compact</span>
-            </button>
-          )}
+          <button
+            className={`tb-compact${compactPending ? " is-pending" : ""}`}
+            disabled={!sessionLive}
+            data-tip={!sessionLive ? sessionActionReason : compactPending ? t("common.cancel") : t("shell.tipCompactThread")}
+            aria-label={compactPending ? t("common.cancel") : t("shell.compactThread")}
+            onClick={() => run(compactPending ? chrome.onCancelCompact : chrome.onCompactThread)}
+          >
+            <span className="face-stack">
+              <span className="tb-compact-face" data-face={compactPending ? "previous" : undefined} aria-hidden={compactPending || undefined}>
+                <Icon name="minimize" extra="sm" />
+                <span className="tb-compact-label">Compact</span>
+              </span>
+              <span className="tb-compact-face" data-face={compactPending ? undefined : "next"} aria-hidden={!compactPending || undefined}>
+                <Icon name="x" extra="sm" />
+                <span className="tb-compact-label">{t("common.cancel")}</span>
+              </span>
+            </span>
+          </button>
         </div>
         <DockRailToggle />
         <SessionCapabilitiesBar
@@ -557,7 +575,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
         />
         <button className={`icon-btn${sideOpen ? " active" : ""}`} data-tip={t("menu.rightPanel")} aria-controls="sidePanel" data-dock-entry="right" aria-expanded={sideOpen} onClick={onToggleSide}><Icon name="panel" /></button>
         <button className="icon-btn" data-tip={t("shell.theme")} onClick={chrome.onToggleTheme} aria-label={t("shell.theme")}>
-          <Icon name={chrome.theme === "dark" ? "moon" : "light"} />
+          <ThemeGlyph theme={chrome.theme} />
         </button>
         <button className="icon-btn" data-tip={t("nav.home")} onClick={() => onRoute("home")}><Icon name="home" /></button>
       </div>
