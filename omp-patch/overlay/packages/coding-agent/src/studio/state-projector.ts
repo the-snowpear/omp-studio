@@ -733,7 +733,6 @@ export class StudioStateProjector {
 			this.#speedSession = session;
 			this.#speedSessionId = sessionId;
 			this.#speedTokenizer = undefined;
-			const manager = this.#runtime.sessionManager;
 			this.#generationSpeed = new StudioGenerationSpeedCollector(
 				buildGenerationSpeedTelemetry(sessionId, session.messages, branch),
 				text => {
@@ -743,7 +742,8 @@ export class StudioStateProjector {
 					}
 					return this.#speedTokenizer.tokenizer.countTokens(text);
 				},
-				trace => manager.appendCustomEntry?.(GENERATION_SPEED_ENTRY, { sessionId, trace }),
+				// Worker revival replaces the manager behind the same session slot and id.
+				trace => session.sessionManager?.appendCustomEntry?.(GENERATION_SPEED_ENTRY, { sessionId, trace }),
 			);
 		} else if (branch !== this.#speedBranch) {
 			// Normal appends grow the same read-only view; navigation/rebuild replaces it.
