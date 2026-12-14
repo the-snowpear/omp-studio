@@ -984,6 +984,7 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
   if (draft && !draft.name) return { kind: "blocked", reason: zh ? "请选择指令。" : "Choose a command." };
   const resolve = (name: string) => {
     const row = lookupSlashCommand(name, catalog, zh);
+    if (row?.availability === "disabled") return row;
     if (row?.availability === "available" && !(draftCanStart === false && isSessionModeCommand(row))) return row;
     // In a cold draft, keep a known but unavailable command out of the prompt.
     if (draftCanStart === undefined) return;
@@ -1006,7 +1007,10 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
       : (zh ? "未找到指令 " + id : "Unknown command " + id) };
   }
   if (command && draft) {
-    if (command.availability === "disabled") return { kind: "execute", command, args: draft.args };
+    if (command.availability === "disabled") return {
+      kind: "blocked",
+      reason: command.disabledReason ?? (zh ? `/${draft.name} 在当前会话中不可用。` : `/${draft.name} is unavailable in this session.`),
+    };
     const problem = argumentProblem(command, draft.args, zh);
     if (problem) return { kind: "blocked", reason: problem };
     const references = peeled.snapshot.doc.nodes.filter(node => node.type === "chip");

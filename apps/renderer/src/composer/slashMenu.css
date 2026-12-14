@@ -20,6 +20,7 @@
 }
 .cm-slash-hint > span, .cm-arguments-actions > span { min-width: 0; overflow-wrap: anywhere; }
 .cm-slash-hint button { flex-shrink: 0; color: var(--accent); }
+.cm-slash-hint.composer-error { margin: 0; color: var(--red); }
 .cm-arguments.cm-command { padding: var(--sp-12); }
 .cm-arguments .cm-mention-head { gap: var(--sp-8); padding: 0; }
 .cm-arguments .cm-command-id { color: var(--accent); }

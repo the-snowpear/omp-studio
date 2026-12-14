@@ -3,7 +3,8 @@ import { useI18n } from "../i18n";
 import { CommandMenu } from "./CommandMenu";
 import { CommandArguments } from "./CommandArguments";
 import { filterSlashCommands, lookupSlashCommand, typedSlashSource, withSkillPicker, type StudioSlashCommand } from "./commands";
-import { acceptsParameters, parseSlashDraft } from "./slashDraft";
+import { acceptsParameters, argumentProblem, parseSlashDraft } from "./slashDraft";
+import { inputMode } from "./inputMode";
 import { insertPlainText, lineSlashAtCaret, placeCaretAtEnd } from "./editorDom";
 import { editableText, skillAtCaret } from "./skillEditor";
 import type { ComposerSnapshot } from "./types";
@@ -13,6 +14,7 @@ type Options = {
   editor: RefObject<HTMLElement | null>;
   catalog: readonly StudioSlashCommand[] | undefined;
   skills: boolean;
+  sessionKind: "agent" | "chat";
   composing: RefObject<boolean>;
   mention: boolean;
   run: ((item: StudioSlashCommand, args: string) => void | boolean | Promise<boolean>) | undefined;
@@ -20,6 +22,8 @@ type Options = {
   refresh: () => void;
   insertMode: (name: string) => void;
   sendText: (() => void) | undefined;
+  issue: string | undefined;
+  catalogPending: boolean;
 };
 
 function paint(range: Range, name: string) {
@@ -36,10 +40,13 @@ function paint(range: Range, name: string) {
 }
 
 /** Menus can operate on an independent selection. Only a leading authored token owns a send. */
-export function useSlashMenu({ editor, catalog, skills, composing, mention, run, emit, refresh, insertMode, sendText }: Options) {
+export function useSlashMenu({
+  editor, catalog, skills, sessionKind, composing, mention, run, emit, refresh, insertMode, sendText, issue, catalogPending,
+}: Options) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [source, setSource] = useState("");
+  const [literal, setLiteral] = useState(false);
   const [inline, setInline] = useState<string>();
   const [detached, setDetached] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -48,11 +55,12 @@ export function useSlashMenu({ editor, catalog, skills, composing, mention, run,
   const revision = useRef(0);
   const pending = useRef(false);
   const hasPrefix = useRef(false);
+  const localInput = useRef(false);
   const menu = useMemo(() => skills ? withSkillPicker(catalog, zh) : catalog, [skills, catalog, zh]);
-  const draft = useMemo(() => parseSlashDraft(source, menu), [source, menu]);
+  const draft = useMemo(() => literal ? null : parseSlashDraft(source, menu), [source, menu, literal]);
   const command = draft?.name ? lookupSlashCommand(draft.name, catalog, zh) : undefined;
   const query = detached ? "" : draft?.completing ? draft.name : !draft ? inline : undefined;
-  const open = query !== undefined && !mention && !dismissed && !panel && catalog?.length !== 0;
+  const open = query !== undefined && !mention && !dismissed && !panel && !literal && (!issue || detached) && catalog?.length !== 0;
   const items = useMemo(() => open ? filterSlashCommands(query, menu, zh) : [], [open, query, menu, zh]);
   const active = items[selection.index];
   const livePanelCommand = panel && lookupSlashCommand(panel.command.name, catalog, zh);
@@ -63,6 +71,7 @@ export function useSlashMenu({ editor, catalog, skills, composing, mention, run,
     pending.current = false;
     setPanel(undefined);
     setSource("");
+    setLiteral(false);
     setInline(undefined);
     hasPrefix.current = false;
     close();
@@ -72,8 +81,13 @@ export function useSlashMenu({ editor, catalog, skills, composing, mention, run,
     if (composing.current) return;
     const typed = typedSlashSource(snapshot.doc);
     const leading = typed.trimStart().startsWith("/");
+    localInput.current = !!inputMode(snapshot.text, sessionKind);
+    setLiteral(!!snapshot.doc.literal);
     setSource(leading ? typed : "");
-    if (leading && !hasPrefix.current) setDismissed(!interactive);
+    // Escape dismisses the current completion, not the next command pasted over it.
+    const replaced = typed !== source && (typed.trim() === "/" ||
+      !draft?.completing || (!typed.startsWith(source) && !source.startsWith(typed)));
+    if (leading && (!hasPrefix.current || replaced)) setDismissed(!interactive);
     hasPrefix.current = leading;
     if (panel) setPanel(undefined);
     if (detached) setDetached(false);
@@ -81,7 +95,7 @@ export function useSlashMenu({ editor, catalog, skills, composing, mention, run,
   }
   function updateCaret() {
     const root = editor.current;
-    const token = root && !hasPrefix.current ? lineSlashAtCaret(root) : null;
+    const token = root && !hasPrefix.current && !localInput.current ? lineSlashAtCaret(root) : null;
     const name = token && !token.hasSpace ? token.name : undefined;
     if (name !== undefined && name !== inline) setDismissed(false);
     setInline(name);
@@ -94,13 +108,13 @@ export function useSlashMenu({ editor, catalog, skills, composing, mention, run,
     if (!snapshot.text && !snapshot.doc.nodes.some(node => node.type === "chip" && node.chip.kind !== "mode")) {
       insertPlainText(root, "/");
       emit();
-    } else setDetached(!draft?.completing);
+    } else setDetached(!!issue || !draft?.completing);
   }
   useLayoutEffect(() => { select({ index: 0, explicit: false }); }, [query, detached]);
   useLayoutEffect(() => {
     const root = editor.current;
     if (!root || composing.current) return;
-    if (skills && mention) {
+    if (skills && mention && !literal) {
       const skill = skillAtCaret(root);
       if (skill) return paint(skill.range, "omp-skill");
     }
@@ -192,7 +206,8 @@ export function useSlashMenu({ editor, catalog, skills, composing, mention, run,
     }
     if (independent && acceptsParameters(item)) {
       if (range) replace(root, range, "");
-      setPanel({ command: item, caret: root.ownerDocument.getSelection()?.getRangeAt(0).cloneRange() });
+      const sel = root.ownerDocument.getSelection();
+      setPanel({ command: item, caret: sel?.rangeCount ? sel.getRangeAt(0).cloneRange() : undefined });
       return;
     }
     if (!run) return;
@@ -227,7 +242,7 @@ export function useSlashMenu({ editor, catalog, skills, composing, mention, run,
       return true;
     }
     if (event.key === "Tab" && active) {
-      accept(active, !detached && !!draft);
+      accept(active, !detached);
       return true;
     }
     if (event.key !== "Enter") return false;
@@ -237,19 +252,41 @@ export function useSlashMenu({ editor, catalog, skills, composing, mention, run,
     }
     if (!draft) { close(); return false; }
     if (!draft.name) return true;
-    if (command || !active || ![active.name, ...active.aliases].some(name => name.startsWith(draft.name))) return false;
+    if (command || !active || ![active.name, ...active.aliases].some(name => name.startsWith(draft.name))) {
+      close();
+      return false;
+    }
     accept(active, true);
     return true;
   }
-  const id = "/" + command?.name;
-  const hint = command?.availability === "disabled" ? command.disabledReason :
-    command?.select === "native-ui" && !draft?.args ? (zh ? "回车打开 " : "Enter to open ") + id :
-    command?.select === "chip" && !draft?.args ? (zh ? "回车选择 " : "Enter to select ") + id :
-    (zh ? "回车执行 " : "Enter to run ") + id;
+  function actionHint() {
+    if (issue) return issue;
+    if (!command) {
+      if (catalogPending) return zh ? "正在读取指令目录…" : "Loading commands…";
+      if (open && items.length) return zh ? "回车补全" : "Enter to complete";
+      return "";
+    }
+    if (command.availability === "disabled") {
+      return open ? "" : command.disabledReason ?? (zh ? "此指令暂不可用" : "Command unavailable");
+    }
+    const id = "/" + command.name;
+    const problem = argumentProblem(command, draft?.args ?? "", zh);
+    if (problem) return command.hint ?? (zh ? "检查指令参数" : "Check the arguments");
+    if (command.select === "native-ui" && !draft?.args) return (zh ? "回车打开 " : "Enter to open ") + id;
+    if (command.select === "chip" && !draft?.args) return (zh ? "回车选择 " : "Enter to select ") + id;
+    return (zh ? "回车执行 " : "Enter to run ") + id;
+  }
   return {
     open: open || !!panel, sync, updateCaret, reset, close, toolbar, key,
-    hint: draft?.name && !panel && (command || sendText) ? <div className="cm-slash-hint">
-      <span role="status">{command ? hint : open && items.length ? (zh ? "回车补全" : "Enter to complete") : (zh ? "未匹配指令" : "No matching command")}</span>
+    hint: literal ? <div className="cm-slash-hint">
+      <span role="status">{zh ? "回车作为正文发送" : "Enter to send as text"}</span>
+      <button type="button" className="btn small ghost" onClick={() => {
+        editor.current?.removeAttribute("data-literal");
+        emit();
+        editor.current?.focus();
+      }}>{zh ? "识别为指令" : "Use as command"}</button>
+    </div> : draft?.name && !panel && (command || sendText || issue) ? <div className={issue ? "cm-slash-hint composer-error" : "cm-slash-hint"}>
+      <span role={issue ? "alert" : "status"}>{actionHint()}</span>
       {sendText && <button type="button" className="btn small ghost" onClick={sendText}>{zh ? "作为正文发送" : "Send as text"}</button>}
     </div> : null,
     popup: panel ? <CommandArguments command={livePanelCommand ?? panel.command} onCancel={finishPanel} onRun={async args => {

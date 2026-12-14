@@ -31,7 +31,7 @@ type CommandRequest = ClientCommandRequest<CommandName>;
 type EntryPoint = "Composer" | "CapabilitiesPage";
 const NOTES = "Keep the selected change; do not include unrelated edits.";
 
-function createHarness() {
+function createHarness(literalPrompt = false) {
   const fixture = structuredClone(contractFixtures.bootstrap);
   const snapshot = fixture.snapshot!;
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
@@ -48,6 +48,7 @@ function createHarness() {
     ...fixture.capabilityManifest,
     capabilities: [
       ...fixture.capabilityManifest.capabilities,
+      ...(literalPrompt ? [{ id: "turn.submit", grade: "stable" as const, version: 2, evidence: "literal-turn" }] : []),
       ...["operator.invoke", "core.abort", "commit.draft.prepare", "commit.draft.read", "commit.draft.select", "commit.draft.preview", "commit.draft.execute", "resource.local.list", "resource.local.open"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "slash-regression" })),
     ],
   };
@@ -78,6 +79,7 @@ function createHarness() {
     const name = request.queryName;
     let result: unknown;
     if (name === "commands.getManifest") result = commandManifest;
+    else if (name === "conversation.outbox.get") result = [];
     else if (name === "capabilities.get") result = capabilities;
     else if (name === "conversation.open" && conversation) result = conversation;
     else if (name === "projects.list") result = { activeWorkspaceId: workspaceId, workspaces: [{ workspaceId, name: "Slash workspace", lastOpenedAt: "2026-12-01T00:00:00.000Z", active: true }] };
@@ -91,13 +93,16 @@ function createHarness() {
     return { ok: true, queryName: name, result } as never;
   });
   const transport: ClientTransport = {
-    bootstrap: async () => ({ ...fixture, capabilityManifest: capabilities, cursor: "0" as never, selected: { ...fixture.selected, workspaceId }, residents: { ...fixture.residents!, residents: [] } }),
+    bootstrap: async () => ({ ...fixture, ...(literalPrompt && { literalPrompt: true as const, conversationSubmit: true as const }),
+      capabilityManifest: capabilities, cursor: "0" as never, selected: { ...fixture.selected, workspaceId }, residents: { ...fixture.residents!, residents: [] } }),
     query,
     command: async request => {
       calls.push(request);
       if (request.commandName !== "operator.invoke") {
         const input = request.input as Record<string, unknown>;
-        const result = request.commandName === "resource.local.list"
+        const result = request.commandName === "conversation.submit"
+          ? { id: input.id, workspaceId, sessionId: snapshot.sessionId, phase: "submitted" }
+          : request.commandName === "resource.local.list"
           ? { result: { files: [{ name: "first.md", uri: "local://first.md", bytes: 20, modifiedAt: 1 }, { name: "notes.md", uri: "local://notes.md", bytes: 20, modifiedAt: 1 }], truncated: false } }
           : request.commandName === "resource.local.open"
             ? { result: { uri: input.uri, version: "1".repeat(64), text: `Native file: ${input.uri}` } }
@@ -283,6 +288,36 @@ it.each(["Composer", "CapabilitiesPage"] as const)("opens the handed-off /commit
   expect(harness.query.mock.calls.some(([request]) => request.queryName === "commit.draft.prepare")).toBe(false);
   expect(harness.calls.some(request => request.commandName === "commit.draft.execute" || request.commandName === "core.prompt")).toBe(false);
   expect(harness.invokes("commit")).toHaveLength(1);
+});
+
+it("sends an explicitly quoted command once through the outbox without invoking it", async () => {
+  const harness = createHarness(true);
+  await mountApp(harness);
+  const editor = document.querySelector<HTMLElement>("#composerInput")!;
+  const text = "/compact decisions\nand examples";
+  editor.textContent = text;
+  fireEvent.input(editor);
+  fireEvent.click(screen.getByRole("button", { name: "Send as text" }));
+  await waitFor(() => expect(harness.calls.filter(call => call.commandName === "conversation.submit")).toHaveLength(1));
+  expect(harness.calls.find(call => call.commandName === "conversation.submit")?.input)
+    .toMatchObject({ literal: true, prompt: { text } });
+  expect(harness.invokes("compact")).toHaveLength(0);
+});
+
+it("keeps mistyped commands in the editor and requires explicit literal support before sending", async () => {
+  const harness = createHarness();
+  await mountApp(harness);
+  await executeFrom("Composer", "comapct", "my notes");
+  expect(await screen.findByText("Unknown command /comapct")).toBeTruthy();
+  const editor = document.querySelector<HTMLElement>("#composerInput")!;
+  const text = editor.textContent;
+  fireEvent.click(screen.getByRole("button", { name: "Send as text" }));
+  await screen.findByText(/Upgrade the Host/);
+  expect(editor.textContent).toBe(text);
+  expect(harness.calls.some(call => ["operator.invoke", "core.prompt", "conversation.submit"].includes(call.commandName))).toBe(false);
+  editor.textContent = "Updated";
+  fireEvent.input(editor);
+  expect(screen.queryByText("Unknown command /comapct")).toBeNull();
 });
 
 it("opens /local notes.md in the native file window rather than invoking a Runtime slash or selecting the first file", async () => {

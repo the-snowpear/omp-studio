@@ -10,7 +10,7 @@ import {
   resolveSlashExecute,
   visibleSlashCatalog,
 } from "./commands";
-import { snapshotFromText } from "./serialize";
+import { snapshotFromDoc, snapshotFromText } from "./serialize";
 
 function entry(overrides: Partial<OperatorCommandManifestEntry> = {}): OperatorCommandManifestEntry {
   return {
@@ -41,6 +41,17 @@ function manifest(commands: OperatorCommandManifestEntry[]): OperatorCommandMani
 }
 
 describe("mergeSlashCatalogWithManifest", () => {
+  it("protects unsupported attachments while keeping an image in a queue follow-up", () => {
+    const withImage = (command: string) => snapshotFromDoc({ nodes: [
+      { type: "text", value: "/" + command + " inspect " },
+      { type: "chip", chip: { kind: "image", label: "1", id: "picture", image: { type: "image", mimeType: "image/png", data: "YWJj" } } },
+    ] });
+    expect(planComposerSend(withImage("compact"), undefined, false).kind).toBe("blocked");
+    expect(planComposerSend(withImage("queue"), undefined, false)).toMatchObject({
+      kind: "follow-up", snapshot: { images: [{ data: "YWJj" }] },
+    });
+  });
+
   it("keeps the complete guided objective on the typed route even with a terminal manifest entry", () => {
     const catalog = composerSlashCatalog(manifest([entry({ id: "builtin.guided-goal", name: "guided-goal",
       presentation: "terminal", argumentSchema: { type: "string", hint: "[rough objective]" } })]), true);

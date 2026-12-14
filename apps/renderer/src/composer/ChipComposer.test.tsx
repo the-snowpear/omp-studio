@@ -795,6 +795,50 @@ describe("ChipComposer", () => {
     expect(ref.current!.getSnapshot().text).toBe("/clear keep");
   });
 
+  it("leaves attached files in the draft and retains arguments while a rejected command is corrected", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    const run = vi.fn(async (_item: unknown, args: string) => args === "second");
+    render(<ChipComposer ref={ref} onRunCommand={run} />);
+    act(() => ref.current!.insertChip({ kind: "file", path: "notes.md", label: "notes.md" }));
+    const initial = ref.current!.getSnapshot();
+    act(() => ref.current!.openCommandMenu());
+    fireEvent.mouseDown(screen.getByRole("option", { name: /\/compact/ }));
+    const args = screen.getByRole("textbox", { name: "指令参数" }) as HTMLTextAreaElement;
+    fireEvent.change(args, { target: { value: "first" } });
+    await act(async () => { fireEvent.keyDown(args, { key: "Enter" }); });
+    expect(args.value).toBe("first");
+    expect(ref.current!.getSnapshot()).toEqual(initial);
+    fireEvent.change(args, { target: { value: "second" } });
+    await act(async () => { fireEvent.keyDown(args, { key: "Enter" }); });
+    expect(screen.queryByRole("textbox", { name: "指令参数" })).toBeNull();
+    expect(ref.current!.getSnapshot()).toEqual(initial);
+  });
+
+  it.each(["! echo /clear", "$ print /clear", "? explain /clear", "/usr/local/bin"])(
+    "does not hijack slash text in another input mode or path: %s", text => {
+      const run = vi.fn();
+      render(<ChipComposer onRunCommand={run} />);
+      const editor = editorOf();
+      editor.focus();
+      typeText(editor, text);
+      expect(screen.queryByRole("listbox", { name: "指令" })).toBeNull();
+      fireEvent.keyDown(editor, { key: "Enter" });
+      expect(run).not.toHaveBeenCalled();
+    });
+
+  it("reopens completion when replacing an earlier completed command", () => {
+    render(<ChipComposer />);
+    const editor = editorOf();
+    editor.focus();
+    typeText(editor, "/guid");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(editor.textContent).toBe("/guided-goal ");
+    editor.textContent = "";
+    typeText(editor, "/compac");
+    fireEvent.keyDown(editor, { key: "Tab" });
+    expect(editor.textContent).toBe("/compact ");
+  });
+
   it("still consumes a typed /model line after it runs", () => {
     const ref = createRef<ChipComposerHandle>();
     const onRunCommand = vi.fn();

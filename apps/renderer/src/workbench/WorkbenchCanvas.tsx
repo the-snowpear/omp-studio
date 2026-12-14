@@ -462,6 +462,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const agentDockLayout = useAgentDockLayout();
   const { bottomResizing, panelResizerRef, onPanelResizePointerDown, onPanelResizeKeyDown, onBottomResizePointerDown, onBottomResizeKeyDown } = useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomHeight, onResizeBottom });
   const [composerError, setComposerError] = useOwnerState<string | undefined>(scope, undefined);
+  const [rejectedSlash, setRejectedSlash] = useOwnerState<ComposerSnapshot | undefined>(scope, undefined);
   const [statusToast, setStatusToast] = useOwnerState<string | null>(scope, null);
   const toastedStatusIds = useOwnerRef(scope, new Set<string>());
   /** 已扫过技能名的 user 行 itemId（按会话重置，跟着可见窗口裁剪）。 */
@@ -1641,6 +1642,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const promptChannelReady = hostWritable && !targetOffline && !worktreeGated && !needsAgentWorkspace && !busy;
   const promptEnabled = textReady && (!pendingInteraction || composerRunning);
   const slashExecuteReady = composerSlashExecute(draft, slashCatalog, zh, draftCanStart) !== undefined;
+  const rejected = rejectedSlash && planComposerSend(rejectedSlash, slashCatalog, zh, draftCanStart);
+  const slashIssue = rejected?.kind === "blocked" ? rejected.reason : undefined;
   const testRerunDisabled = !promptChannelReady || running || pendingInteraction !== null;
   const testRerunTitle = running
     ? (zh ? "进行中" : "In progress")
@@ -1960,7 +1963,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (warning) { setComposerError(warning); return false; }
     const plan = options?.literal ? { kind: "prompt" as const, snapshot: payload }
       : planComposerSend(payload, slashCatalog, zh, draftCanStart);
-    if (plan.kind === "blocked") { setComposerError(plan.reason); return false; }
+    if (plan.kind === "blocked") { setRejectedSlash(payload); return false; }
     if (plan.kind === "execute") {
       if (plan.command.availability === "disabled") return unavailableSlash(plan.command);
       if (isSessionModeCommand(plan.command) && !plan.args.trim()) {
@@ -2125,7 +2128,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     const input = inputMode(payload.text, sessionKind);
     if (input && input.kind !== "btw") return executeDraft(payload, input);
     const plan = planComposerSend(payload, slashCatalog, zh, draftCanStart);
-    if (plan.kind === "blocked") { setComposerError(plan.reason); return; }
+    if (plan.kind === "blocked") { setRejectedSlash(payload); return; }
     const slash = plan.kind === "execute" ? plan : undefined;
     const address = !pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
     if (address) {
@@ -3210,10 +3213,13 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 {...(can("prediction.prepare") ? {} : { predict: predictDraft })}
                 slashCatalog={slashCatalog}
                 onRunCommand={runSlashCommand}
+                slashIssue={slashIssue}
+                catalogPending={!preview && !unboundDraft && !commandManifest}
                 {...(queueEdit === undefined && !pendingInteraction && {
                   onSubmitAsText: () => void sessionAction(() => sendPrompt(true)),
                 })}
                 onChange={(next) => {
+                  if (rejectedSlash) setRejectedSlash(undefined);
                   // Draft ownership follows the same truth as the queue: on a
                   // fresh-draft surface whose session is still being created the
                   // snapshot's session must not receive this draft.

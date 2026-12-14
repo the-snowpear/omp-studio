@@ -162,6 +162,8 @@ type Props = {
   onDraftSkillsChange?: (names: ReadonlySet<string>) => void;
   /** Explicit slash catalog. Omitted callers keep the static builtin fallback. */
   slashCatalog?: readonly StudioSlashCommand[];
+  slashIssue?: string | undefined;
+  catalogPending?: boolean;
   onRunCommand?: (command: StudioSlashCommand, args: string) => void | boolean | Promise<boolean>;
   onSubmitAsText?: () => void;
   onChange?: (snapshot: ComposerSnapshot) => void;
@@ -301,6 +303,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     loadSkills,
     onDraftSkillsChange,
     slashCatalog,
+    slashIssue,
+    catalogPending = false,
     onRunCommand,
     onSubmitAsText,
     onChange,
@@ -486,9 +490,9 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   }, [mention, results, runtime195.runtime195, zh, sessionKind, skills.items]);
   const [activeIndex, setActiveIndex] = useState(0);
   const slashMenu = useSlashMenu({
-    editor: editorRef, catalog: slashCatalog, skills: !!skillLoader, composing: composingRef, mention: !!mention,
+    editor: editorRef, catalog: slashCatalog, skills: !!skillLoader, sessionKind, composing: composingRef, mention: !!mention,
     emit: () => emit(), refresh: () => refreshMention(true), insertMode: name => insertModeChip(name),
-    run: onRunCommand, sendText: disabled ? undefined : onSubmitAsText,
+    run: onRunCommand, sendText: disabled ? undefined : onSubmitAsText, issue: slashIssue, catalogPending,
   });
   const commandOpen = slashMenu.open;
 

@@ -1,7 +1,6 @@
+import { useLayoutEffect, useRef } from "react";
 import { SLASH_GROUP_KEY, SLASH_GROUP_LABEL, type SlashGroup, type StudioSlashCommand } from "./commands";
 import { useI18n } from "../i18n";
-
-import { useLayoutEffect, useRef } from "react";
 
 export function CommandMenu({
   query,
