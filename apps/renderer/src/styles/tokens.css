@@ -320,6 +320,25 @@
   --diff-del-gutter: rgba(192, 39, 44, 0.18);
 
   --code-bg: #f4f4f7;
+  --syn-keyword: #6b37ad;
+  --syn-operator: #744a86;
+  --syn-punctuation: #545969;
+  --syn-string: #166547;
+  --syn-escape: #8b4c16;
+  --syn-regexp: #914065;
+  --syn-number: #12579a;
+  --syn-literal: #724299;
+  --syn-comment: #606777;
+  --syn-type: #0c666e;
+  --syn-function: #7a4a13;
+  --syn-variable: #254f7c;
+  --syn-parameter: #824321;
+  --syn-property: #075876;
+  --syn-tag: #823258;
+  --syn-attribute: #6a4c1d;
+  --syn-builtin: #4e48a6;
+  --syn-meta: #6c4d82;
+  --syn-invalid: #a12c38;
   --code-chip-bg: rgba(110, 86, 207, 0.09);
   --code-chip-text: #5a45b8;
 
@@ -481,6 +500,25 @@
   --diff-del-gutter: rgba(240, 101, 104, 0.26);
 
   --code-bg: #141519;
+  --syn-keyword: #c7a4ff;
+  --syn-operator: #c6a0da;
+  --syn-punctuation: #b7bbca;
+  --syn-string: #9bd3a9;
+  --syn-escape: #ffbb80;
+  --syn-regexp: #f2a2be;
+  --syn-number: #8ac9ff;
+  --syn-literal: #dfadf2;
+  --syn-comment: #999faf;
+  --syn-type: #76d4cf;
+  --syn-function: #ecc07d;
+  --syn-variable: #aad3f5;
+  --syn-parameter: #ebb79c;
+  --syn-property: #8ccde7;
+  --syn-tag: #f0a4bd;
+  --syn-attribute: #efc47f;
+  --syn-builtin: #b8b4ff;
+  --syn-meta: #d7b8ec;
+  --syn-invalid: #ff9094;
   --code-chip-bg: rgba(158, 140, 252, 0.14);
   --code-chip-text: #b3a5fd;
 

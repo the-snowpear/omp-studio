@@ -35,6 +35,17 @@ function packagedCspPlugin() {
 export default defineConfig({
   plugins: [react(), packagedCspPlugin(), graphicVendorPlugin(), fileViewerVendorPlugin(), vendorPrimitivesPlugin()],
   base: "./",
+  worker: {
+    format: "es",
+    rollupOptions: {
+      output: {
+        onlyExplicitManualChunks: true,
+        manualChunks(id) {
+          if (/node_modules\/(?:@shikijs\/(?!langs\/)|shiki\/|oniguruma-to-es\/|regex(?:-recursion)?\/)/.test(id.replaceAll("\\", "/"))) return "shiki-core";
+        },
+      },
+    },
+  },
   resolve: {
     alias: [
       { find: "@oh-my-pi/pi-tui/html-form/data", replacement: fileURLToPath(new URL("../../omp-patch/vendor/oh-my-pi/packages/coding-agent/src/tools/html-form/data.ts", import.meta.url)) },

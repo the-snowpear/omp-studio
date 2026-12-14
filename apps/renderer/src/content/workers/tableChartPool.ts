@@ -3,7 +3,7 @@ import type { NumericTableData } from "../../graphics/native-table-chart";
 import { registerRendererResource } from "../../rendererResources";
 
 export interface TableFigure { svg: string; alt: string }
-type Receive = (figure: TableFigure) => void;
+type Receive = (figure?: TableFigure) => void;
 interface Job { key: string; data: NumericTableData; listeners: Set<Receive> }
 
 /** One parser for all visible tables. It owns no GPU resources. */
@@ -19,7 +19,7 @@ export class TableChartPool {
     const cached = this.cache.get(key);
     if (cached) { receive(cached); return () => {}; }
     const job = this.pending.get(key) ?? { key, data, listeners: new Set<Receive>() };
-    if (!this.pending.has(key) && this.pending.size >= 32) return () => {};
+    if (!this.pending.has(key) && this.pending.size >= 32) { receive(); return () => {}; }
     job.listeners.add(receive);
     this.pending.set(key, job);
     this.pump();
@@ -63,8 +63,8 @@ export class TableChartPool {
       this.pending.delete(job.key);
       if (figure) {
         this.cache.put(job.key, figure, renderBytes(figure.svg) + renderBytes(figure.alt));
-        for (const notify of job.listeners) notify(figure);
       }
+      for (const notify of job.listeners) notify(figure);
       this.pump();
     };
     try {

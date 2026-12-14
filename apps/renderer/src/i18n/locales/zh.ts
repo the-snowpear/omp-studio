@@ -4,6 +4,11 @@ type DeepString<T> = { readonly [K in keyof T]: T[K] extends string ? string : D
 const zhRaw = {
   chatComposer: chatComposerZh,
   content: {
+    wrap: "自动折行", noWrap: "关闭自动折行", fold: "收起代码", unfold: "展开全部 {count} 行",
+    copyCode: "复制代码", copyCommand: "复制命令", copyFailed: "复制失败", streaming: "流式输出中",
+    copyMarkdown: "复制 Markdown 表格", copyTsv: "复制制表符分隔的数据", preview: "查看预览",
+    svgTitle: "SVG 图形", chartTitle: "表格图表", saveSvg: "下载 SVG", savePng: "导出 PNG", exportFailed: "导出失败",
+    canvas: { theme: "跟随主题", light: "浅色画布", grid: "棋盘格画布" },
     copyTex: "复制公式源码", copied: "已复制", incomplete: "内容不完整", unavailable: "当前连接无法打开此资源",
     footnotes: "脚注", backref: "返回脚注 {number} 的第 {index} 处引用",
     alert: { note: "说明", tip: "提示", important: "重要", warning: "警告", caution: "注意" },

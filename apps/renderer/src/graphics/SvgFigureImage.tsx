@@ -22,7 +22,7 @@ function externalCssUrl(value: string): boolean {
     (match) => !match[2]?.trim().startsWith("#"),
   );
 }
-export function validateSvgFigure(source: string): void {
+export function validateSvgFigure(source: string): Element {
   if (source.length > 800000)
     throw new Error("SVG exceeds the 800 kB display limit");
   if (/<!DOCTYPE|<!ENTITY/i.test(source))
@@ -43,6 +43,7 @@ export function validateSvgFigure(source: string): void {
         "embed",
         "audio",
         "video",
+        "animate", "animatetransform", "animatemotion", "set", "discard",
       ].includes(node.localName.toLowerCase())
     )
       throw new Error("Executable SVG elements are disabled");
@@ -51,13 +52,14 @@ export function validateSvgFigure(source: string): void {
         value = attribute.value.trim();
       if (key.startsWith("on"))
         throw new Error("SVG event handlers are disabled");
+      if (key === "base" || key === "srcset") throw new Error("SVG external resources are not loaded");
       if ((key === "href" || key === "src") && value && !value.startsWith("#"))
         throw new Error("SVG external resources are not loaded");
       if (externalCssUrl(value))
         throw new Error("SVG external resources are not loaded");
     }
     if (
-      node.localName === "style" &&
+      node.localName.toLowerCase() === "style" &&
       (/@import/i.test(node.textContent ?? "") ||
         externalCssUrl(node.textContent ?? ""))
     )
@@ -72,10 +74,20 @@ export function validateSvgFigure(source: string): void {
     )
       throw new Error("SVG exceeds the 4,096 px image limit");
   }
+  return root;
 }
+
+export function preparedFigure(source: string, doc: Document): Element {
+  const style = (doc.defaultView ?? window).getComputedStyle(doc.documentElement);
+  const palette = Object.fromEntries(Object.entries(TOKENS).map(([key, name]) =>
+    [key, style.getPropertyValue("--" + name).trim() || (key === "fg" ? "#24272f" : "currentColor")]));
+  const prepared = prepareSvg(source, palette);
+  return validateSvgFigure(prepared);
+}
+
 const themeWatchers = new WeakMap<Document, { observer: MutationObserver; listeners: Set<() => void> }>();
 
-function subscribeSvgTheme(doc: Document, listener: () => void): () => void {
+export function subscribeSvgTheme(doc: Document, listener: () => void): () => void {
   const ObserverCtor = doc.defaultView?.MutationObserver ?? globalThis.MutationObserver;
   if (typeof ObserverCtor === "undefined" || !doc.documentElement) return () => {};
   let entry = themeWatchers.get(doc);
@@ -133,20 +145,9 @@ export function SvgFigureImage({
       try {
         const complete = streaming ? closePartialSvg(source) : source;
         if (!complete) return;
-        validateSvgFigure(complete);
         const doc = hostRef.current?.ownerDocument ?? document;
-        const win = doc.defaultView ?? window;
-        const style = win.getComputedStyle(doc.documentElement),
-          palette = Object.fromEntries(
-            Object.entries(TOKENS).map(([key, value]) => [
-              key,
-              style.getPropertyValue("--" + value).trim(),
-            ]),
-          );
-        const prepared = prepareSvg(complete, palette),
-          next = URL.createObjectURL(
-            new Blob([prepared], { type: "image/svg+xml" }),
-          );
+        const svg = new XMLSerializer().serializeToString(preparedFigure(complete, doc));
+        const next = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
         if (last.current) URL.revokeObjectURL(last.current);
         last.current = next;
         setUrl(next);
@@ -180,7 +181,7 @@ export function SvgFigureImage({
     },
     [],
   );
-  return error ? (
+  return error ? onFailure ? null : (
     <p role="alert" className="graphic-failure">
       {error}
     </p>

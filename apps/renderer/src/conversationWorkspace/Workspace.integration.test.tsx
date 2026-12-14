@@ -1441,12 +1441,13 @@ describe("conversation windows", () => {
     expect(frontEditor()).toBe(editor);
     expect(windowTabs()).toHaveLength(3);
     fireEvent.click(within(windows()[0]!).getByRole("button", { name: "Close conversation view" }));
+    const maximizedTab = () => within(document.querySelector<HTMLElement>(".cw-tab.is-maximized")!);
     for (const language of ["zh", "en", "zh"] as const) {
       await act(async () => { updateAppSettings({ language }); });
-      expect(screen.getByRole("button", { name: language === "zh" ? "还原浮窗" : "Restore window" })).toBeDefined();
+      expect(maximizedTab().getByRole("button", { name: language === "zh" ? "还原浮窗" : "Restore window" })).toBeDefined();
       expect(frontEditor()).toBe(editor);
     }
-    fireEvent.click(screen.getByRole("button", { name: "还原浮窗" }));
+    fireEvent.click(maximizedTab().getByRole("button", { name: "还原浮窗" }));
     expect(frontEditor()).toBe(first);
     expect(rect(windows()[0]!)).toEqual(before);
     expect(windows()[0]!.contains(editor)).toBe(true);

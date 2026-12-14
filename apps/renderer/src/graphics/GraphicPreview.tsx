@@ -1,5 +1,5 @@
 import { SvgFigureImage } from "./SvgFigureImage";
-import { graphicLeasePool } from "./graphic-pool";
+import { graphicLeasePool, graphicParsePool } from "./graphic-pool";
 import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { GRAPHIC_MAX_BYTES, type GraphicResult } from "./graphic-types";
 import { useI18n } from "../i18n";
@@ -25,10 +25,14 @@ export function GraphicPreview({
   name,
   src,
   text,
+  onFailure,
+  onSource,
 }: {
   name: string;
   src?: string;
   text?: string;
+  onFailure?: (reason: string) => void;
+  onSource?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const failure = useRef<(reason: string) => void>(() => {});
@@ -38,6 +42,7 @@ export function GraphicPreview({
   const [result, setResult] = useState<GraphicResult>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => { if (error) onFailure?.(error); }, [error, onFailure]);
   const [poster, setPoster] = useState<string>();
   const posterUrl = useRef<string | undefined>(undefined);
   const capturePoster = useCallback((blob: Blob) => {
@@ -74,7 +79,9 @@ export function GraphicPreview({
     let worker: Worker | undefined;
     let cached: GraphicResultLease | undefined;
     let cancelCommit = () => {};
-    let releaseSlot = () => {};
+    let releaseParser = () => {};
+    let releaseGpu = () => {};
+    const releaseSlot = () => { releaseParser(); releaseGpu(); };
     setBusy(true);
     setError("");
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -99,26 +106,34 @@ export function GraphicPreview({
     };
     failure.current = fail;
     const commit = (nextResult: GraphicResult) => {
-      if (isStatic2DGraphic(nextResult)) releaseSlot();
+      releaseParser();
       const target = host.current;
       if (!target) {
         release(nextResult);
         return;
       }
       current = nextResult;
-      cancelCommit = afterPreviewScroll(target, () => {
-        if (!active) return;
-        cached = graphicResultCache.store(name, text ?? src ?? "", nextResult);
-        current = undefined;
-        setResult(cached.result); setBusy(false);
-      });
+      const show = () => {
+        // Visibility already waited for the scroll to settle. A warm scene
+        // only needs its GPU lease before replacing the retained poster.
+        if (cached) { setResult(cached.result); setBusy(false); return; }
+        cancelCommit = afterPreviewScroll(target, () => {
+          if (!active) return;
+          cached ??= graphicResultCache.store(name, text ?? src ?? "", nextResult);
+          current = undefined;
+          setResult(cached.result); setBusy(false);
+        });
+      };
+      if (isStatic2DGraphic(nextResult)) show();
+      else {
+        try { releaseGpu = graphicLeasePool.request(show); }
+        catch (cause) { fail(String(cause)); }
+      }
     };
     const startWorker = () => {
       cached = graphicResultCache.read(name, text ?? src ?? "");
       if (cached) {
-        if (isStatic2DGraphic(cached.result)) releaseSlot();
-        setResult(cached.result);
-        setBusy(false);
+        commit(cached.result);
         return;
       }
       worker = new Worker(new URL("./graphic.worker.ts", import.meta.url), {
@@ -198,14 +213,14 @@ export function GraphicPreview({
       });
     };
     try {
-      releaseSlot = graphicLeasePool.request(() => {
+      releaseParser = graphicParsePool.request(() => {
         try {
           startWorker();
         } catch (cause) {
           fail(String(cause));
         }
       });
-      if (abort.signal.aborted) releaseSlot();
+      if (abort.signal.aborted) releaseParser();
     } catch (cause) {
       fail(String(cause));
     }
@@ -227,6 +242,7 @@ export function GraphicPreview({
     <div className="graphic-preview" ref={host}>
       <div className="graphic-controls">
         <span>{name}</span>
+        {onSource && <button type="button" className="btn small ghost" onClick={onSource}>{zh ? "查看源码" : "View source"}</button>}
         <button
           type="button"
           className="btn small outline"
@@ -244,7 +260,7 @@ export function GraphicPreview({
       {!collapsed ? <div className="graphic-view">
       {poster && !result ? <img className="graphic-poster" src={poster} alt={name} decoding="async" /> : null}
       {busy && !poster ? <p role="status">{zh ? "正在准备预览…" : "Preparing preview…"}</p> : null}
-      {error ? <div role="alert" className="graphic-failure"><strong>{zh ? "无法显示此图形" : "This graphic could not be displayed"}</strong><p>{error}</p></div> : null}
+      {error && !onFailure ? <div role="alert" className="graphic-failure"><strong>{zh ? "无法显示此图形" : "This graphic could not be displayed"}</strong><p>{error}</p></div> : null}
       {visible && !collapsed && result?.kind === "scene" ? (
         <Suspense fallback={<p>{zh ? "加载预览…" : "Loading preview…"}</p>}>
           <GraphicScene data={result} onFailure={renderFailure} onPoster={capturePoster} />

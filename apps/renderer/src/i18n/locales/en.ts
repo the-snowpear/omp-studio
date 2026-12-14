@@ -4,6 +4,11 @@ import type { LocaleDictionary } from "./zh";
 export const en: LocaleDictionary = {
   chatComposer: chatComposerEn,
   content: {
+    wrap: "Wrap lines", noWrap: "Turn off wrapping", fold: "Collapse code", unfold: "Show all {count} lines",
+    copyCode: "Copy code", copyCommand: "Copy command", copyFailed: "Copy failed", streaming: "Streaming",
+    copyMarkdown: "Copy Markdown table", copyTsv: "Copy tab-separated data", preview: "Preview",
+    svgTitle: "SVG figure", chartTitle: "Table chart", saveSvg: "Download SVG", savePng: "Export PNG", exportFailed: "Export failed",
+    canvas: { theme: "Follow theme", light: "Light canvas", grid: "Checkerboard canvas" },
     copyTex: "Copy LaTeX", copied: "Copied", incomplete: "Content incomplete", unavailable: "This resource cannot be opened on the current connection",
     footnotes: "Footnotes", backref: "Back to footnote {number}, reference {index}",
     alert: { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" },

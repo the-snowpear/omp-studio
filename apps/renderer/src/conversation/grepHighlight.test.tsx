@@ -1,6 +1,6 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { preloadSyncHighlight } from "../highlight/toolCodeHighlight";
+import { installHighlightWorker } from "../test/highlightWorker";
 import { getNativeToolGallery } from "../preview/nativeToolGallery";
 import type { ToolView } from "./conversationViewModel";
 import { findGrepMatches, type GrepMatchRequest } from "./grepMatches";
@@ -22,7 +22,7 @@ const grep = (args: NonNullable<ToolView["arguments"]>, data: NonNullable<ToolVi
 const markedText = (container: HTMLElement) => [...container.querySelectorAll("mark.grep-match")].map((mark) => mark.textContent).join("");
 
 describe("Grep result highlighting", () => {
-  beforeAll(preloadSyncHighlight);
+  beforeAll(installHighlightWorker);
   beforeEach(() => vi.stubGlobal("Worker", MatchWorker));
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -31,8 +31,8 @@ describe("Grep result highlighting", () => {
     const view = render(<ToolBody tool={grep({ pattern: "const result = 7" }, { matches: [{ file: "a.ts", line: 2, text }] })} />);
     await waitFor(() => expect(markedText(view.container)).toBe("const result = 7"));
     expect(view.container.querySelector(".m-text")?.textContent).toBe(text);
-    expect(view.container.querySelector(".hljs-keyword mark")?.textContent).toBe("const");
-    expect(view.container.querySelector(".hljs-number mark")?.textContent).toBe("7");
+    await waitFor(() => expect(view.container.querySelector(".syn-keyword mark")?.textContent).toBe("const"));
+    expect(view.container.querySelector(".syn-number mark")?.textContent).toBe("7");
   });
 
   it("highlights native display content with regex and case options, excluding headers and gutters", async () => {

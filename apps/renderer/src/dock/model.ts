@@ -849,7 +849,12 @@ export function normalizeLayout(value: unknown): DockLayout {
   }
   for (const [id, value] of Object.entries(record(raw.diagramViews))) {
     const descriptor = record(value);
-    if (isDiagramPanelId(id) && typeof descriptor.code === "string") layout.diagramViews[id] = { code: descriptor.code };
+    if (isDiagramPanelId(id) && typeof descriptor.code === "string") {
+      const { kind, title } = descriptor;
+      layout.diagramViews[id] = { code: descriptor.code,
+        ...((kind === "svg" || kind === "chart" || kind === "mermaid") && { kind }),
+        ...(typeof title === "string" && { title }) };
+    }
   }
   for (const [id, value] of Object.entries(record(raw.tanViews))) {
     const descriptor = record(value);

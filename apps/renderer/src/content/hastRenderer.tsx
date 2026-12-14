@@ -2,7 +2,7 @@ import { createElement, Fragment, memo, useContext, type ReactNode } from "react
 import type { Element, Root, RootContent } from "hast";
 import { BrowserLink } from "../browser/browserLinks";
 import { ExtensionAwareLink } from "../conversation/ExtensionLinks";
-import { NumericMarkdownTable } from "../conversation/NumericMarkdownTable";
+import { TableBlockView } from "./blocks/TableBlockView";
 import { FileLink } from "../files/fileLinks";
 import { parseFileReference } from "../files/fileTypes";
 import { useI18n } from "../i18n";
@@ -85,7 +85,9 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
     const atomic = (child: ReactNode) => location || selection
       ? createElement(tag === "pre" || tag === "table" ? "div" : "span", { key, ...location, ...selection, ...(selection && { "data-md-atomic": "" }) }, child)
       : <Fragment key={key}>{child}</Fragment>;
-    const children = () => node.children.map((child, index) => render(child, index, linked || tag === "a"));
+    const tableStructure = tag === "table" || tag === "thead" || tag === "tbody" || tag === "tr";
+    const children = () => node.children.map((child, index) => tableStructure && child.type === "text" && !child.value.trim()
+      ? null : render(child, index, linked || tag === "a"));
     if (inline && tag === "p") return <Fragment key={key}>{children()}</Fragment>;
     switch (tag) {
       case "omp-token":
@@ -119,7 +121,7 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
       }
       case "table": {
         const body = children();
-        const table = policy.interactive ? <NumericMarkdownTable node={node} streaming={streaming}>{body}</NumericMarkdownTable>
+        const table = policy.interactive ? <TableBlockView node={node} source={display.slice(node.position?.start.offset, node.position?.end.offset)} streaming={streaming}>{body}</TableBlockView>
           : <div className="md-table-wrap"><table>{body}</table></div>;
         return location ? <div key={key} {...location}>{table}</div> : <Fragment key={key}>{table}</Fragment>;
       }

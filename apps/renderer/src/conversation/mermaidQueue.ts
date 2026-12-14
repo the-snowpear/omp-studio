@@ -1,9 +1,15 @@
 import { RenderCache, renderBytes } from "./renderCache";
 import { isZh } from "../i18n";
 
-export const MERMAID_CONFIG = Object.freeze({ startOnLoad: false, securityLevel: "strict" as const, theme: "default" as const });
+export const MERMAID_CONFIG = Object.freeze({
+  startOnLoad: false, securityLevel: "strict" as const, htmlLabels: false, flowchart: { htmlLabels: false },
+  theme: "default" as "default" | "dark",
+});
 export type MermaidConfig = typeof MERMAID_CONFIG;
 export function mermaidBudget(code: string, zh = isZh()): { allowed: boolean; score: number; reason?: string } {
+  if (/(?:@\s*import|<\s*(?:img|image|foreignobject)\b|(?:img|image|src)\s*:\s*["']?(?:https?:|\/\/)|url\s*\(\s*["']?(?:https?:|\/\/))/i.test(code)) {
+    return { allowed: false, score: 0, reason: zh ? "图表包含外部资源，已保留源码" : "External diagram resources disabled; source retained" };
+  }
   if (code.length > 20_000) return { allowed: false, score: 0, reason: zh ? "图表过大，已保留源码" : "Diagram is too large; source preserved" };
   const lines = code.split("\n").length;
   // A cheap heuristic (lines + edge features + node features), not a parser

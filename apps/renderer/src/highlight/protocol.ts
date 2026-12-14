@@ -1,3 +1,5 @@
+import { semanticClasses } from "./ompSemanticTheme";
+
 export const HIGHLIGHT_MAX_UNITS = 96 * 1024;
 export const TOKEN_MAX_NODES = 40_000;
 export const TOKEN_MAX_DEPTH = 64;
@@ -7,11 +9,7 @@ export type HighlightRequest = { version: 1; jobId: number; language: string; co
 export type HighlightResponse = { version: 1; jobId: number; ok: true; tokens: HighlightToken[] }
   | { version: 1; jobId: number; ok: false; reason: string };
 
-const scopes = "keyword built_in type literal number operator punctuation property regexp string char escape subst symbol variable template-variable link selector-tag selector-id selector-class selector-attr selector-pseudo meta meta-keyword meta-string title params bullet code emphasis strong formula section name attr attribute tag template-tag deletion addition comment quote doctag".split(" ");
-const classes = new Set([...scopes.map((scope) => `hljs-${scope}`),
-  "class_", "function_", "inherited__", "invoke__", "constant_", "language_", "escape_", "prompt_", "keyword_", "string_",
-  // Embedded sublanguages emitted by the common grammar collection.
-  ..."bash c cpp csharp css diff go graphql ini java javascript json kotlin less lua makefile markdown objectivec perl php php-template plaintext python python-repl r ruby rust scss shell sql swift typescript vbnet wasm xml yaml".split(" ")]);
+const classes = new Set(semanticClasses);
 export const validTokenClass = (value: unknown): value is string => typeof value === "string" && classes.has(value);
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 

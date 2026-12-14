@@ -96,7 +96,7 @@ describe("bounded highlight workers", () => {
     expect(validateTokens([{ type: "text", value: "x", onclick: "evil" }], "x")).toBe(false);
     expect(validateTokens([{ type: "text", value: "different" }], "x")).toBe(false);
     let deep: unknown = [{ type: "text", value: "x" }];
-    for (let i = 0; i < 65; i++) deep = [{ type: "span", classes: ["hljs-keyword"], children: deep }];
+    for (let i = 0; i < 65; i++) deep = [{ type: "span", classes: ["syn-keyword"], children: deep }];
     expect(validateTokens(deep, "x")).toBe(false);
     expect(validateTokens(Array.from({ length: 40001 }, () => ({ type: "text", value: "" })), "")).toBe(false);
     const { pool, workers } = setup(1); const result = vi.fn();

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { preloadSyncHighlight } from "../highlight/toolCodeHighlight";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installHighlightWorker } from "../test/highlightWorker";
 import { ToolBody, TOOL_ROWS_MAX } from "./ToolBody";
 import { SpillViewer } from "./SpillLink";
 import { CHUNK_LINES } from "./textChunks";
@@ -13,6 +13,7 @@ import { buildChangesDockMeter } from "./ChangesDockMeter";
 import { chainItemDetail, collectTurnFileChanges, toolTarget } from "./toolMeta";
 import { sessionFileDiffs } from "./sessionDiff";
 
+beforeEach(installHighlightWorker);
 afterEach(cleanup);
 
 it.each(["bash", "eval"])("shows %s landed files on a failed nested call and switches zh/en without losing their identity", toolName => {
@@ -356,12 +357,9 @@ describe("ToolBody: 按行渲染的 DOM 上限", () => {
 });
 
 describe("ToolBody: 代码视图语法高亮", () => {
-  beforeAll(async () => {
-    await preloadSyncHighlight();
-  });
   afterEach(cleanup);
 
-  it("在 Read 源码视图中跨行保留块注释词法状态并保持行号对齐", () => {
+  it("在 Read 源码视图中跨行保留块注释词法状态并保持行号对齐", async () => {
     const { container } = render(
       <ToolBody
         tool={{
@@ -381,15 +379,16 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
+    await waitFor(() => expect(container.querySelector(".lx .syn-keyword")).toBeTruthy());
     const lines = [...container.querySelectorAll(".tc-code .cl")];
     expect(lines.map((row) => row.querySelector(".ln")?.textContent)).toEqual(["1", "2", "3"]);
-    expect(lines[0]?.querySelector(".lx .hljs-comment")?.textContent).toBe("/* line 1");
-    expect(lines[1]?.querySelector(".lx .hljs-comment")?.textContent).toBe(" * line 2 */");
-    expect(lines[2]?.querySelector(".lx .hljs-keyword")).not.toBeNull();
-    expect(lines[2]?.querySelector(".lx .hljs-number")?.textContent).toBe("42");
+    expect(lines[0]?.querySelector(".lx .syn-comment")?.textContent).toBe("/* line 1");
+    expect(lines[1]?.querySelector(".lx .syn-comment")?.textContent).toBe(" * line 2 */");
+    expect(lines[2]?.querySelector(".lx .syn-keyword")).not.toBeNull();
+    expect(lines[2]?.querySelector(".lx .syn-number")?.textContent).toBe("42");
   });
 
-  it("在 Edit diff 视图中分别高亮删除与新增代码行并保留增删类名", () => {
+  it("在 Edit diff 视图中分别高亮删除与新增代码行并保留增删类名", async () => {
     const { container } = render(
       <ToolBody
         tool={{
@@ -412,15 +411,16 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
+    await waitFor(() => expect(container.querySelector(".tc-diff .dl.add .syn-string")).toBeTruthy());
     const delRow = container.querySelector(".tc-diff .dl.del .lc");
     const addRow = container.querySelector(".tc-diff .dl.add .lc");
-    expect(delRow?.querySelector(".hljs-keyword")?.textContent).toBe("const");
-    expect(delRow?.querySelector(".hljs-number")?.textContent).toBe("1");
-    expect(addRow?.querySelector(".hljs-keyword")?.textContent).toBe("const");
-    expect(addRow?.querySelector(".hljs-string")?.textContent).toBe("\"ok\"");
+    expect(delRow?.querySelector(".syn-keyword")?.textContent).toBe("const");
+    expect(delRow?.querySelector(".syn-number")?.textContent).toBe("1");
+    expect(addRow?.querySelector(".syn-keyword")?.textContent).toBe("const");
+    expect(addRow?.querySelector(".syn-string")?.textContent).toBe("\"ok\"");
   });
 
-  it("在 Bash 命令头与 Eval 代码格中产出语法着色节点", () => {
+  it("在 Bash 命令头与 Eval 代码格中产出语法着色节点", async () => {
     const bashView = render(
       <ToolBody
         tool={{
@@ -432,9 +432,10 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
+    await waitFor(() => expect(bashView.container.querySelector(".c-cmd [class*=syn-]")).toBeTruthy());
     const cmd = bashView.container.querySelector(".c-cmd");
     expect(cmd?.textContent).toBe("$ npm run check -- --only renderer");
-    expect(cmd?.querySelector("[class*='hljs-']")).not.toBeNull();
+    expect(cmd?.querySelector("[class*='syn-']")).not.toBeNull();
     bashView.unmount();
 
     const evalView = render(
@@ -455,12 +456,13 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
-    expect(evalView.container.querySelector(".ev-cell .tc-code .hljs-keyword")?.textContent).toBe("def");
-    expect(evalView.container.querySelector(".ev-cell .tc-code .hljs-literal")?.textContent).toBe("True");
+    await waitFor(() => expect(evalView.container.querySelector(".ev-cell .tc-code .syn-keyword")).toBeTruthy());
+    expect(evalView.container.querySelector(".ev-cell .tc-code .syn-keyword")?.textContent).toBe("def");
+    expect(evalView.container.querySelector(".ev-cell .tc-code .syn-literal")?.textContent).toBe("True");
     evalView.unmount();
   });
 
-  it("隔离 Grep 独立命中行的词法状态，未闭合块注释不会串染后续命中，且保留 Write 可执行提示", () => {
+  it("隔离 Grep 独立命中行的词法状态，未闭合块注释不会串染后续命中，且保留 Write 可执行提示", async () => {
     const grepView = render(
       <ToolBody
         tool={{
@@ -481,11 +483,12 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
+    await waitFor(() => expect(grepView.container.querySelector(".tt-hit .m-text .syn-keyword")).toBeTruthy());
     const hits = [...grepView.container.querySelectorAll(".tt-hit .m-text")];
     expect(hits).toHaveLength(2);
-    expect(hits[1]?.querySelector(".hljs-keyword")?.textContent).toBe("export");
-    expect(hits[1]?.querySelector(".hljs-number")?.textContent).toBe("7");
-    expect(hits[1]?.querySelector(".hljs-comment")).toBeNull();
+    expect(hits[1]?.querySelector(".syn-keyword")?.textContent).toBe("export");
+    expect(hits[1]?.querySelector(".syn-number")?.textContent).toBe("7");
+    expect(hits[1]?.querySelector(".syn-comment")).toBeNull();
     grepView.unmount();
 
     const writeView = render(

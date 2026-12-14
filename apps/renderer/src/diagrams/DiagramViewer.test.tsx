@@ -4,6 +4,7 @@ import { I18nProvider } from "../i18n";
 import { PreviewSurface } from "../preview/PreviewContext";
 import { DiagramViewer } from "./DiagramViewer";
 import { mermaidQueue } from "../conversation/LazyMermaid";
+import { tableChartPool } from "../content/workers/tableChartPool";
 
 const code = "flowchart LR\n A[Input] --> B[Result]";
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1000" style="max-width:2000px" width="100%"><text x="100" y="100">Readable labels</text></svg>';
@@ -88,6 +89,35 @@ it("retains panning through source view after selecting the already active zoom"
   const restored = screen.getByRole("region", { name: "Diagram viewport" });
   expect(restored.scrollLeft).toBe(200);
   expect(restored.scrollTop).toBe(100);
+});
+
+it("opens SVG directly and keeps canvas and zoom through language changes", async () => {
+  const renderSvg = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><DiagramViewer kind="svg" code={svg} visible /></I18nProvider>;
+  const mounted = render(renderSvg("en"));
+  const image = await screen.findByRole("img", { name: "SVG figure" });
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Light canvas" }));
+  expect(image.closest("[data-canvas]")?.getAttribute("data-canvas")).toBe("light");
+  mounted.rerender(renderSvg("zh"));
+  expect(screen.getByRole("img", { name: "SVG 图形" })).toBe(image);
+  expect(image.style.width).toBe("2500px");
+  expect(screen.getByRole("button", { name: "导出 PNG" })).toBeDefined();
+  mounted.rerender(renderSvg("en"));
+  fireEvent.click(screen.getByRole("button", { name: "Checkerboard canvas" }));
+  expect(image.closest("[data-canvas]")?.getAttribute("data-canvas")).toBe("grid");
+});
+
+it("rebuilds a restored table chart from its Markdown without a retained image", async () => {
+  const markdown = "| Model | Latency |\n|---|---:|\n| A | 12 ms |\n| B | 20 ms |\n| C | 8 ms |";
+  const draw = vi.spyOn(tableChartPool, "request").mockImplementation((_, receive) => {
+    receive({ svg, alt: "Latency" });
+    return () => {};
+  });
+  render(<I18nProvider forcedLanguage="en"><DiagramViewer kind="chart" code={markdown} visible /></I18nProvider>);
+  await screen.findByRole("img", { name: "Table chart" });
+  expect(draw.mock.calls[0]?.[0].rows).toEqual([["A", "12 ms"], ["B", "20 ms"], ["C", "8 ms"]]);
+  fireEvent.click(screen.getByRole("button", { name: "View source" }));
+  expect(document.querySelector(".diagram-source")?.textContent).toBe(markdown);
 });
 
 it("releases the vector image URL when the viewer closes", async () => {

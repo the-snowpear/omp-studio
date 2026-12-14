@@ -44,8 +44,8 @@ app.whenReady().then(()=>{const w=new BrowserWindow({width:1440,height:900,show:
       await page.goto(process.env.PERF_URL);
     } else {
     server = await createServer({ root: renderer, configFile: join(renderer, "vite.config.ts"), logLevel: "warn",
-      optimizeDeps: { include: ["lowlight", "mermaid"] },
-      server: { host: "127.0.0.1", port: 5197, strictPort: false } });
+      optimizeDeps: { include: ["mermaid"] },
+      server: { hmr: false, host: "127.0.0.1", port: 5197, strictPort: false } });
     await server.listen(); browser = await chromium.launch({ headless: true });
     page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     identity.chromium = browser.version();
@@ -97,12 +97,20 @@ app.whenReady().then(()=>{const w=new BrowserWindow({width:1440,height:900,show:
     background = JSON.parse(await readFile(nativeReport, "utf8"));
   }
   const scripts = samples.map((sample) => sample.scriptMs).sort((a, b) => a - b);
-  const report = { identity, samples, medianScriptMs: scripts[Math.floor(scripts.length / 2)], worstScriptMs: scripts.at(-1),
+  const MiB = 1024 * 1024;
+  const cacheLimits = {
+    markdownHastEntries: 512, markdownHastBytes: 12 * MiB, highlightEntries: 128, highlightBytes: 8 * MiB,
+    tableChartEntries: 64, tableChartBytes: 4 * MiB, mermaidEntries: 32, mermaidBytes: 4 * MiB,
+    graphicEntries: 12, graphicBytes: 32 * MiB, gpuViews: 2, graphicParsers: 2,
+  };
+  const cachesBounded = Object.entries(cacheLimits).every(([key, limit]) => lifecycles.peaks[key] <= limit);
+  const report = { identity, samples, cacheLimits, cachesBounded, medianScriptMs: scripts[Math.floor(scripts.length / 2)], worstScriptMs: scripts.at(-1),
     fences, mermaid, mermaidPressure, lifecycles, background, beforeIdle, afterIdle, errors,
     passed: errors.length === 0 && fences.framed && mermaid.rendered && afterIdle.highlight.workers === 0
-      && JSON.stringify(lifecycles.before) === JSON.stringify(lifecycles.after)
+      && cachesBounded && JSON.stringify(lifecycles.before) === JSON.stringify(lifecycles.after)
       && (background === undefined || background.passed)
-      && (mermaidPressure === undefined || (mermaidPressure.during.queued <= 8 && mermaidPressure.after.queued === 0 && mermaidPressure.after.running === 0
+      && (mermaidPressure === undefined || (mermaidPressure.during.queued > 0 && mermaidPressure.during.queued + mermaidPressure.during.running <= 8
+        && mermaidPressure.after.queued === 0 && mermaidPressure.after.running === 0
         && mermaidPressure.oversizedSource && mermaidPressure.noOversizedSvg))
       && samples.every((sample) => sample.colored === sample.count && sample.immediatelyFramed === sample.count
         && sample.remounts === 0 && sample.textMismatches === 0 && sample.maxHeightShift <= 1 && sample.inputPaintLatencies.length > 0) };

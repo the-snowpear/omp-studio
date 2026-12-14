@@ -2,6 +2,15 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useMermaidSvg } from "../conversation/LazyMermaid";
+import { diagramDocument } from "./diagramExport";
+import { DiagramActions, type DiagramCanvas } from "./DiagramActions";
+import { subscribeSvgTheme } from "../graphics/SvgFigureImage";
+import type { DiagramPanelDescriptor } from "../dock/types";
+import { tableChartPool } from "../content/workers/tableChartPool";
+import { tableData } from "../content/blocks/tableData";
+import { parseMarkdown } from "../content/plugins/grammar";
+import type { Root } from "hast";
+import { toHast } from "mdast-util-to-hast";
 import { Icon } from "../icons";
 import "./diagrams.css";
 
@@ -9,22 +18,29 @@ type Zoom = "fit" | number;
 type Image = { svg: string; url: string; width: number; height: number };
 const MIN_ZOOM = .01, MAX_ZOOM = 8, STEP = 1.25;
 
-/** Mermaid already produced strict SVG. Give its image an explicit natural size. */
-function svgImage(svg: string): Image {
-  const template = document.createElement("template");
-  template.innerHTML = svg;
-  const root = template.content.querySelector("svg")!;
-  const [, , width, height] = root.getAttribute("viewBox")!.trim().split(/\s+/).map(Number);
-  root.setAttribute("width", String(width)); root.setAttribute("height", String(height));
-  root.style.removeProperty("max-width"); root.style.removeProperty("width"); root.style.removeProperty("height");
-  const source = new XMLSerializer().serializeToString(root);
-  return { svg, width: width!, height: height!, url: URL.createObjectURL(new Blob([source], { type: "image/svg+xml" })) };
-}
-
-export const DiagramViewer = memo(function DiagramViewer({ code, initialSvg, visible }: { code: string; initialSvg?: string | undefined; visible: boolean }) {
+export const DiagramViewer = memo(function DiagramViewer({ code, initialSvg, visible, kind = "mermaid", title }: DiagramPanelDescriptor & {
+  initialSvg?: string | undefined; visible: boolean;
+}) {
   const { t } = useI18n(), { preview, marks } = usePreviewMode();
   const host = useRef<HTMLDivElement>(null), viewportRef = useRef<HTMLDivElement>(null);
-  const { svg, budget } = useMermaidSvg(code, visible, host, initialSvg);
+  const mermaid = useMermaidSvg(kind === "mermaid" ? code : "", kind === "mermaid" && visible, host, initialSvg);
+  const [chart, setChart] = useState<string | null | undefined>(initialSvg);
+  const [canvas, setCanvas] = useState<DiagramCanvas>("theme");
+  const [theme, setTheme] = useState(0);
+  const label = title ?? t(kind === "chart" ? "content.chartTitle" : kind === "svg" ? "content.svgTitle" : "diagrams.title");
+  useEffect(() => {
+    const doc = host.current?.ownerDocument ?? document;
+    return kind === "mermaid" ? undefined : subscribeSvgTheme(doc, () => setTheme(value => value + 1));
+  }, [kind]);
+  useEffect(() => {
+    if (kind !== "chart" || !visible || initialSvg) return;
+    const table = (toHast(parseMarkdown(code)) as Root).children.find(node => node.type === "element" && node.tagName === "table");
+    const data = table?.type === "element" && tableData(table);
+    if (!data) { setChart(null); return; }
+    return tableChartPool.request(data, figure => setChart(figure?.svg ?? null));
+  }, [code, kind, visible, initialSvg]);
+  const svg = kind === "chart" ? chart : kind === "svg" ? code : mermaid.svg;
+  const budget = mermaid.budget;
   const [image, setImage] = useState<Image>();
   const [imageError, setImageError] = useState(false);
   const [zoom, setZoom] = useState<Zoom>(1), [source, setSource] = useState(false), [dragging, setDragging] = useState(false);
@@ -33,10 +49,14 @@ export const DiagramViewer = memo(function DiagramViewer({ code, initialSvg, vis
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   useEffect(() => {
     if (!svg) { setImage(undefined); return; }
-    const next = svgImage(svg);
+    let next: Image;
+    try {
+      const { width, height, blob } = diagramDocument(svg, host.current?.ownerDocument ?? document);
+      next = { svg, width, height, url: URL.createObjectURL(blob) };
+    } catch { setImageError(true); setImage(undefined); return; }
     setImage(next); setImageError(false);
     return () => URL.revokeObjectURL(next.url);
-  }, [svg]);
+  }, [svg, theme]);
   useEffect(() => { setZoom(1); setSource(false); pan.current = { x: 0, y: 0 }; }, [code]);
   const current = image?.svg === svg ? image : undefined;
   const failed = imageError || !svg && (svg === null || !budget.allowed);
@@ -96,6 +116,7 @@ export const DiagramViewer = memo(function DiagramViewer({ code, initialSvg, vis
       <button type="button" className="icon-btn" disabled={!current || failed || source || scale <= MIN_ZOOM} aria-label={t("diagrams.zoomOut")} data-tip={t("diagrams.zoomOut")} onClick={() => changeZoom(scale / STEP)}><span aria-hidden="true">−</span></button>
       <output className="diagram-scale" aria-label={t("diagrams.zoomLevel")}>{current ? `${Number((scale * 100).toFixed(1))}%` : "—"}</output>
       <button type="button" className="icon-btn" disabled={!current || failed || source || scale >= MAX_ZOOM} aria-label={t("diagrams.zoomIn")} data-tip={t("diagrams.zoomIn")} onClick={() => changeZoom(scale * STEP)}><span aria-hidden="true">+</span></button>
+      {current && !failed && <DiagramActions svg={current.svg} {...(kind === "svg" && { canvas, onCanvas: setCanvas })} />}
       <button type="button" className="icon-btn diagram-toolbar-end" aria-pressed={source} aria-label={source ? t("diagrams.showDiagram") : t("diagrams.source")} data-tip={source ? t("diagrams.showDiagram") : t("diagrams.source")} onClick={() => setSource(value => !value)}><Icon name="code" /></button>
     </div>
     {showSource ? <pre className="diagram-source"><code>{code}</code></pre> : <div ref={viewportRef} className={`diagram-viewport${canPan ? " is-pannable" : ""}${dragging ? " is-dragging" : ""}`} role="region" aria-label={t("diagrams.viewport")} tabIndex={0}
@@ -120,7 +141,7 @@ export const DiagramViewer = memo(function DiagramViewer({ code, initialSvg, vis
         pan.current = { x: event.currentTarget.scrollLeft, y: event.currentTarget.scrollTop };
       }}
       onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
-      <div className="diagram-canvas"><img className="diagram-image" src={current.url} alt={t("diagrams.title")} draggable={false} style={{ width: current.width * scale, height: current.height * scale }} onError={() => setImageError(true)} /></div>
+      <div className="diagram-canvas" data-canvas={canvas}><img className="diagram-image" src={current.url} alt={label} draggable={false} style={{ width: current.width * scale, height: current.height * scale }} onError={() => setImageError(true)} /></div>
     </div>}
     <div className="diagram-status">
       {failed ? <span role="alert">{budget.reason ?? t("diagrams.failure")}</span> : !current ? <span role="status">{t("diagrams.pending")}</span> : <span>{source ? t("diagrams.sourceStatus") : t("diagrams.hint")}</span>}
