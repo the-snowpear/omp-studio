@@ -120,6 +120,7 @@ export interface StudioHostClientFacadeOptions {
   /** Optional OMP models.yml / config / login adapter. */
   readonly models?: HostModelsService;
   readonly conversations?: {
+    readonly supportsCancel?: true;
     list(): readonly OutboxEntry[];
     submit(owner: object, input: ConversationSubmission): OutboxEntry;
     stage(owner: object, input: QueryInput<"conversation.image.stage">): { staged: boolean };
@@ -303,6 +304,7 @@ export class StudioHostClientFacade implements ClientTransport {
     const connection = this.#runtime.connectionForBootstrap();
     const base: ClientBootstrapBase = {
       ...(this.#options.conversations && { conversationSubmit: true as const, worktreeLaunch: true as const, literalPrompt: true as const }),
+      ...(this.#options.conversations?.supportsCancel && { conversationCancel: true as const }),
       contractVersion: CLIENT_CONTRACT_VERSION,
       authority: { ...this.#options.authority },
       runtime: connection,
@@ -330,10 +332,10 @@ export class StudioHostClientFacade implements ClientTransport {
     };
   }
 
-  async query<TName extends QueryName>(request: ClientQueryRequest<TName>): Promise<ClientQueryResponse<TName>> {
+  async query<TName extends QueryName>(request: ClientQueryRequest<TName>, signal?: AbortSignal): Promise<ClientQueryResponse<TName>> {
     this.#assertOpen();
     try {
-      const response = await this.#dispatchQuery(request);
+      const response = await this.#dispatchQuery(request, signal);
       // The dispatch switch verified the queryName discriminant; TS cannot
       // narrow the generic type parameter itself, so the response is cast.
       return response as ClientQueryResponse<TName>;
@@ -342,14 +344,14 @@ export class StudioHostClientFacade implements ClientTransport {
     }
   }
 
-  async #dispatchQuery(request: ClientQueryRequest): Promise<ClientQueryResponse> {
+  async #dispatchQuery(request: ClientQueryRequest, signal?: AbortSignal): Promise<ClientQueryResponse> {
     const conversations = this.#options.conversations;
     if (conversations && request.queryName === "conversation.outbox.get")
       return { ok: true, queryName: request.queryName, result: conversations.list() };
     if (conversations && request.queryName === "conversation.image.stage")
       return { ok: true, queryName: request.queryName, result: conversations.stage(this, request.input as QueryInput<"conversation.image.stage">) };
     const domain = [this.#history, this.#models, this.#workspace, this.#evaluations].find(handler => handler.handlesQuery(request.queryName));
-    return (domain ?? this.#runtime).query(request) as Promise<ClientQueryResponse>;
+    return (domain ?? this.#runtime).query(request, signal) as Promise<ClientQueryResponse>;
   }
 
   async command<TName extends CommandName>(request: ClientCommandRequest<TName>): Promise<ClientCommandAccepted<TName>> {

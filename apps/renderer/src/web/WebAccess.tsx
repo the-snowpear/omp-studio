@@ -136,9 +136,9 @@ export function WebAccess() {
               <>
                 <div className="web-address-row">
                   <span>{zh ? "本机" : "Local"}</span>
-                  <a href={model?.origin} target="_blank" rel="noreferrer">
-                    {model?.origin}
-                  </a>
+                  {model?.origin
+                    ? <a href={model.origin} target="_blank" rel="noreferrer">{model.origin}</a>
+                    : <span>{zh ? "生成配对码后开启" : "Starts when you generate a pairing code"}</span>}
                 </div>
                 <div className="web-address-row">
                   <span>{zh ? "局域网" : "Local network"}</span>

@@ -27,6 +27,8 @@ test("Windows packaging must retain the win32-snap-layout N-API addon outside as
   const directory = join(unpacked, "resources", "app.asar.unpacked", "dist", "native");
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, "win32-snap-layout.node"), "packaged-addon-fixture");
+  assert.throws(() => assertWindowsSnapLayoutAddon(unpacked), /win32-process\.node is missing/u);
+  await writeFile(join(directory, "win32-process.node"), "packaged-addon-fixture");
   assert.doesNotThrow(() => assertWindowsSnapLayoutAddon(unpacked));
 });
 

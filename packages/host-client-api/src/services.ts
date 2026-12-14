@@ -701,6 +701,9 @@ export interface HostGitHubService {
  * aggregates from stats.db. Paths never appear on the public read model.
  */
 export interface HostUsageService {
+  /** Background refresh, never invoked by a snapshot read. */
+  sync?(): Promise<void>;
+  dispose?(): Promise<void>;
   get(): TokenUsageReadModel | Promise<TokenUsageReadModel>;
   openDashboard(): ConfigWriteResult | Promise<ConfigWriteResult>;
   /**

@@ -251,11 +251,12 @@ export interface DesktopRuntimeSessionPort {
   /** Main-only, one-shot secret handoff staged before the public fork receipt. */
   stageForkSecretTransfer?(source: DesktopRuntimeSession, newSessionId: string): Promise<void>;
   discardForkSecretTransfer?(sessionId: string): void;
-  openContextSession?(workspace: { workspaceId: string; cwd: string }, intent: DesktopSessionSwitchIntent, options?: { readonly force?: boolean }): Promise<DesktopRuntimeSession | undefined>;
+  openContextSession?(workspace: { workspaceId: string; cwd: string }, intent: DesktopSessionSwitchIntent, options?: { readonly force?: boolean; readonly signal?: AbortSignal | undefined; onCreated?(session: DesktopRuntimeSession): void }): Promise<DesktopRuntimeSession | undefined>;
   /** True when switching the active view keeps sibling Runtime Workers resident. */
   readonly supportsConcurrentSessions?: boolean;
-  openEvaluation?(workspace: { workspaceId: string; cwd: string }): Promise<DesktopRuntimeSession | undefined>;
+  openEvaluation?(workspace: { workspaceId: string; cwd: string }, trusted: DesktopRuntimeSessionContext): Promise<DesktopRuntimeSession | undefined>;
   evaluationSession?(sessionId: string): DesktopRuntimeSession | undefined;
+  releasePreparation?(session: DesktopRuntimeSession, unused: () => boolean): Promise<void>;
   releaseEvaluation?(sessionId: string): Promise<void>;
   /**
    * Starts (or connects to) the trusted Runtime and returns a ready
@@ -574,6 +575,7 @@ interface FacadeContext extends SessionForwarders {
   readonly projectReads: ProjectReadServices;
   /** All conversation facades share the Host-owned durable evaluation service. */
   readonly conversations: ConversationCoordinator;
+  readonly sessionViews: WeakMap<DesktopRuntimeSession, number>;
   readonly evaluationOwner: object;
   /** Private, profile-bound maintenance shared by every conversation facade. */
   readonly sessionPurge: SessionPurgeMaintenancePort;
@@ -1119,7 +1121,18 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       profileDirectory: context.profileDirectory,
       runtimes: context.runtimeSession,
       artifacts: artifactLibraryForProfile(context.profileDirectory),
-      ensureRuntime: async () => { await ensureInstalledRuntime(context); },
+      prepareLaunch: () => context.startup.run(async () => {
+        const trusted = await installedRuntimeContext(context);
+        context.startup.assertOpen();
+        context.runtimeTouched.current = true;
+        return trusted;
+      }),
+      candidates: async cwd => {
+        const { providers } = await (seams.models ?? projectAdapters.models(cwd)).get();
+        return providers.filter(provider => provider.enabled).flatMap(provider =>
+          provider.models.map(({ selector, name, kind, image }) =>
+            ({ selector, name, provider: provider.id, kind: kind ?? "chat", image })));
+      },
       workspace: async id => {
         const resolved = await seams.resolveImportWorkspace?.(id);
         if (resolved) return resolved;
@@ -1202,7 +1215,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
 }
 
 /** A view owns a projection and workspace, never the shared worker pool. */
-async function openSessionContext(root: FacadeContext, scope?: import("@omp-studio/client-contract").ClientContextScope): Promise<ClientTransport & { readonly hasPendingCommands: boolean }> {
+async function openSessionContext(root: FacadeContext, scope?: import("@omp-studio/client-contract").ClientContextScope, signal?: AbortSignal): Promise<ClientTransport & { readonly hasPendingCommands: boolean }> {
   root.startup.assertOpen();
   const pool = root.runtimeSession;
   if (!pool?.openContextSession || !pool.sessionFor) throw new Error("This Host needs an update to open concurrent conversations.");
@@ -1219,12 +1232,18 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   const startup = new DesktopRuntimeStartup(() => connectionChanges.publish(undefined), root.startup);
   const interaction = new DesktopInteractionHost(sessionRef);
   let wanted = scope?.sessionId as string | undefined;
+  const created = new Set<DesktopRuntimeSession>();
+  function countView(session: DesktopRuntimeSession | undefined, delta: number) {
+    if (session) root.sessionViews.set(session, (root.sessionViews.get(session) ?? 0) + delta);
+  }
   let detachSessionStreams: (() => void) | undefined;
   const bind = (session: DesktopRuntimeSession | undefined) => {
     if (startup.closing) return;
     if (session === sessionRef.current) return;
     detachSessionStreams?.();
     detachSessionStreams = undefined;
+    countView(sessionRef.current, -1);
+    countView(session, 1);
     sessionRef.current = session;
     if (session) wanted = session.controller.publication()?.snapshot.sessionId ?? wanted;
     interaction.attach(session?.controller);
@@ -1259,7 +1278,11 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     root.runtimeTouched.current = true;
     try {
       const resolvedIntent = intent.kind === "resume" && intent.resumeWorkspace ? { ...intent, resumeWorkspace: target } : intent;
-      const session = await pool.openContextSession!(target, resolvedIntent, input);
+      signal?.throwIfAborted();
+      const session = await pool.openContextSession!(target, resolvedIntent, {
+        ...input, signal, ...(signal && { onCreated: (value: DesktopRuntimeSession) => created.add(value) }),
+      });
+      signal?.throwIfAborted();
       if (startup.closing) throw new Error("desktop host composition is closed");
       if (generation !== startup.generation) throw new Error(desktopText("会话启动期间切换了项目", "Project changed while opening the session"));
       if (!session) throw new Error(pool.lastUnavailable?.()?.reason ?? "Runtime did not become ready");
@@ -1379,7 +1402,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
       return { ...snapshot, selected: { ...snapshot.selected, ...(workspace.current ? { workspaceId: workspace.current.workspaceId as WorkspaceId } : {}),
         ...(wanted ? { sessionId: wanted as SessionId, threadId: threadIdFor(wanted) } : {}) } };
     },
-    query: request => facade.query(request), command: request => facade.command(request),
+    query: (request, signal) => facade.query(request, signal), command: request => facade.command(request),
     subscribe: (scope, listener) => facade.subscribe(scope, listener),
     async close() {
       await startup.close();
@@ -1388,9 +1411,12 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
       offMove();
       detachSessionStreams?.();
       detachSessionStreams = undefined;
+      countView(sessionRef.current, -1);
       sessionRef.current = undefined;
       interaction.attach(undefined);
       await facade.close();
+      if (signal?.aborted) for (const session of created)
+        await pool.releasePreparation?.(session, () => !root.sessionViews.get(session));
     },
   };
 }
@@ -1425,6 +1451,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
   readonly #lease: DesktopAuthorityLease;
   readonly #endpointLease: DesktopEndpointLease;
   readonly #runtimeSession: DesktopRuntimeSessionPort | undefined;
+  readonly #usageIdle: ReturnType<typeof setInterval>;
   readonly #unsubscribeResidents: (() => void) | undefined;
   readonly #unsubscribeWorkspace: (() => void) | undefined;
   #sessionStarted: boolean;
@@ -1452,8 +1479,14 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     this.#lease = options.lease;
     this.#endpointLease = options.endpointLease;
     this.#runtimeSession = options.runtimeSession;
+    const syncUsage = () => { void this.#facadeContext.usage?.sync?.(); };
+    this.#usageIdle = setInterval(() => { if (!this.isBusy()) syncUsage(); }, 5 * 60_000);
+    this.#usageIdle.unref();
+    let active = new Set<string>();
     this.#unsubscribeResidents = this.#runtimeSession?.attachResidentsSink?.((change) => {
       const { terminalOutcomes, ...residents } = change;
+      if (residents.residents.some(row => row.phase === "idle" && active.has(row.sessionId))) syncUsage();
+      active = new Set(residents.residents.filter(row => row.phase !== "idle").map(row => row.sessionId));
       this.#facadeContext.residents.publish(residents);
       if (terminalOutcomes !== undefined && terminalOutcomes.length > 0) {
         this.#facadeContext.residentTerminalOutcomes.publish(terminalOutcomes);
@@ -1504,6 +1537,8 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
   get transport(): ClientTransport {
     return this.#facade;
   }
+
+  get authority() { return this.#facadeContext.authority; }
 
   get status(): DesktopRuntimeStatus {
     return this.#status;
@@ -1851,6 +1886,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       return;
     }
     this.#shutdownStarted = true;
+    clearInterval(this.#usageIdle);
     let firstError: unknown;
     const capture = (error: unknown): void => {
       if (firstError === undefined) firstError = error;
@@ -1864,6 +1900,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     };
     const startupSettled = this.#facadeContext.startup.close();
     this.#runtimeSession?.cancelStartup?.();
+    await runCleanup(() => this.#facadeContext.usage?.dispose?.());
     await runCleanup(() => this.#facadeContext.sessionPurge.dispose());
     for (const outcome of await Promise.allSettled([...this.#contexts].map(context => context.close()))) {
       if (outcome.status === "rejected") capture(outcome.reason);
@@ -1953,7 +1990,8 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
       const authority = authorityIdentityFromLease(lease);
       const facadeContext: FacadeContext = {
         projectReads: new ProjectReadServices(),
-        conversations: new ConversationCoordinator(scope => openSessionContext(facadeContext, scope)),
+        conversations: new ConversationCoordinator((scope, signal) => openSessionContext(facadeContext, scope, signal)),
+        sessionViews: new WeakMap(),
         evaluationOwner: {},
         sessionFileOperations: new Map(),
         projectMoving: { current: false },

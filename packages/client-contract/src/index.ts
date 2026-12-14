@@ -78,6 +78,8 @@ export interface ClientSelection {
  */
 export interface ClientBootstrap {
   readonly conversationSubmit?: true;
+  /** Host can atomically arbitrate cancellation by submission id before dispatch. */
+  readonly conversationCancel?: true;
   readonly literalPrompt?: true;
   readonly worktreeLaunch?: true;
   readonly contractVersion: typeof CLIENT_CONTRACT_VERSION;
@@ -133,7 +135,7 @@ export interface ClientTransport {
   openContext?(scope: ClientContextScope): Promise<ClientTransport>;
   bootstrap(): Promise<ClientBootstrap>;
   query<TName extends QueryName>(
-    request: ClientQueryRequest<TName>,
+    request: ClientQueryRequest<TName>, signal?: AbortSignal,
   ): Promise<ClientQueryResponse<TName>>;
   command<TName extends CommandName>(
     request: ClientCommandRequest<TName>,
@@ -151,7 +153,7 @@ export interface StudioClient {
   readonly supportsContexts?: boolean;
   openContext?(scope: ClientContextScope): Promise<StudioClient>;
   bootstrap(): Promise<ClientBootstrap>;
-  query<TName extends QueryName>(name: TName, input: QueryInput<TName>): Promise<QueryResult<TName>>;
+  query<TName extends QueryName>(name: TName, input: QueryInput<TName>, signal?: AbortSignal): Promise<QueryResult<TName>>;
   command<TName extends CommandName>(
     name: TName,
     input: CommandInput<TName>,

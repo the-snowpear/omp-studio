@@ -1,8 +1,8 @@
-import { spawn, exec, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { spawn, runShell } from "../platform/shell-process.js";
 import { createServer } from "node:net";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { randomBytes } from "node:crypto";
-import { promisify } from "node:util";
 import { readFile, watch, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -75,7 +75,7 @@ export class LocalCredentialVault {
     const models = (parse(text) ?? {}) as { providers?: Record<string, { apiKey?: string }> };
     for (const provider of Object.values(models?.providers ?? {})) {
       if (provider.apiKey && /^[A-Z_][A-Z0-9_]*$/u.test(provider.apiKey) && process.env[provider.apiKey]) provider.apiKey = process.env[provider.apiKey]!;
-      if (provider.apiKey?.startsWith("!")) provider.apiKey = (await promisify(exec)(provider.apiKey.slice(1), { timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true })).stdout.trim();
+      if (provider.apiKey?.startsWith("!")) provider.apiKey = (await runShell(provider.apiKey.slice(1), { timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true })).stdout.trim();
     }
     const native = await this.endpoint();
     const authSnapshot = await fetch(`${native.url}/v1/snapshot`, { headers: { Authorization: `Bearer ${native.token}` } }).then(response => {

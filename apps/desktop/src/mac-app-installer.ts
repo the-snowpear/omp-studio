@@ -10,7 +10,7 @@
  *
  * No Electron imports: every process, file and clock dependency is injectable.
  */
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn } from "./platform/shell-process.js";
 import { constants } from "node:fs";
 import { access, mkdir, mkdtemp, open, readFile, readdir, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";

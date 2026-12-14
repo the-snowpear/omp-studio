@@ -80,7 +80,7 @@ describe("createOmpUsageService", () => {
           now: () => NOW,
         });
         const model = await service.get();
-        assert.equal(execCalls, 1);
+        assert.equal(execCalls, 0, "a snapshot never spawns omp");
         assert.equal(model.unavailableReason, undefined);
         const today = "2026-08-14";
         const day = model.days.find((entry) => entry.date === today);
@@ -101,7 +101,7 @@ describe("createOmpUsageService", () => {
         assert.equal(serialized.includes(dbPath.replaceAll("\\", "\\\\")) || serialized.includes(dbPath), false);
 
         await service.get();
-        assert.equal(execCalls, 1, "second get within the throttle window must not respawn omp");
+        assert.equal(execCalls, 0);
       },
     );
   });
@@ -181,18 +181,21 @@ describe("createOmpUsageService", () => {
         },
       });
       try {
+        const refreshing = service.sync();
         const model = await service.get();
         assert.equal(model.days[0]?.totalTokens, 500, "read completes before exec is released");
         assert.deepEqual({ execs, locates }, { execs: 1, locates: 1 });
         clock += 30_001;
         assert.equal(await service.get(), model);
+        void service.sync();
         assert.equal(execs, 1, "even an expired throttle must share the running sync");
         release();
         await completed;
-        await service.get();
+        await refreshing;
+        await service.sync();
         assert.equal(execs, 1, "the throttle starts when background sync completes");
         clock += 30_001;
-        await service.get();
+        await service.sync();
         assert.deepEqual({ execs, locates }, { execs: 2, locates: 2 });
       } finally {
         release();
@@ -200,7 +203,7 @@ describe("createOmpUsageService", () => {
     });
   });
 
-  test("the first read waits for a cold sync to create stats.db", async (t) => {
+  test("cold reads neither launch nor wait for a stats sync", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "omp-usage-cold-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const dbPath = join(root, "stats.db");
@@ -226,20 +229,24 @@ describe("createOmpUsageService", () => {
         return { stdout: "", stderr: "", code: 0 };
       },
     });
-    let returned = false;
-    const reading = Promise.resolve(service.get()).then(model => { returned = true; return model; });
+    assert.deepEqual((await service.get()).days, []);
+    const refresh = service.sync();
     try {
       await syncing;
-      assert.equal(returned, false);
+      assert.deepEqual((await service.get()).days, []);
     } finally {
       release();
     }
-    assert.equal((await reading).days[0]?.totalTokens, 500);
+    await refresh;
+    const updated = await service.get();
+    assert.equal(updated.days[0]?.totalTokens, 500);
+    assert.equal(updated.lastSyncedAt, new Date(NOW).toISOString());
   });
 
   test("an existing empty database still explains a missing omp installation", async () => {
     await withDb(() => {}, async dbPath => {
       const service = createOmpUsageService({ statsDbPath: dbPath, locateOmp: async () => undefined, now: () => NOW });
+      await service.sync();
       for (let read = 0; read < 2; read += 1) {
         const model = await service.get();
         assert.deepEqual(model.days, []);
@@ -438,26 +445,27 @@ describe("createOmpUsageService", () => {
       now: () => clock,
       syncThrottleMs: 30_000,
     });
-    await service.get();
+    await service.sync();
     assert.deepEqual({ locates, execs }, { locates: 1, execs: 1 });
-    await service.get();
+    await service.sync();
     assert.deepEqual({ locates, execs }, { locates: 1, execs: 1 }, "inside the window nothing is probed or spawned");
     clock += 30_001;
-    await service.get();
+    await service.sync();
     assert.deepEqual({ locates, execs }, { locates: 2, execs: 2 });
   });
 
-  test("a missing omp still reports the exe-classified sync error after the reorder", async () => {
+  test("a failed background sync explains a missing omp on subsequent reads", async () => {
     const service = createOmpUsageService({
       locateOmp: async () => undefined,
       statsDbPath: join(tmpdir(), "omp-usage-missing-stats.db"),
       now: () => NOW,
     });
+    await service.sync();
     const model = await service.get();
     assert.match(model.unavailableReason ?? "", /Install OMP or add it to PATH/);
   });
 
-  test("concurrent get() calls stay single-flight and share one locator", async () => {
+  test("concurrent refresh requests stay single-flight and share one locator", async () => {
     let locates = 0;
     let execs = 0;
     let release: () => void = () => undefined;
@@ -475,9 +483,9 @@ describe("createOmpUsageService", () => {
       statsDbPath: join(tmpdir(), "omp-usage-missing-stats.db"),
       now: () => NOW,
     });
-    const first = service.get();
+    const first = service.sync();
     await Promise.resolve();
-    const second = service.get();
+    const second = service.sync();
     release();
     await Promise.all([first, second]);
     assert.equal(execs, 1, "one omp stats spawn for overlapping polls");

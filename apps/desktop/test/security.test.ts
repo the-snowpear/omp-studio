@@ -269,21 +269,23 @@ describe("registerDesktopIpc: fixed channel surface", () => {
     DESKTOP_IPC_CHANNELS.bootstrap,
     DESKTOP_IPC_CHANNELS.openContext,
     DESKTOP_IPC_CHANNELS.query,
+    DESKTOP_IPC_CHANNELS.cancelQuery,
     DESKTOP_IPC_CHANNELS.command,
     DESKTOP_IPC_CHANNELS.subscribe,
     DESKTOP_IPC_CHANNELS.unsubscribe,
     DESKTOP_IPC_CHANNELS.close,
   ];
 
-  test("registers handlers for exactly the seven inbound channels and never the event channel", () => {
+  test("registers handlers for exactly the eight inbound channels and never the two outbound channels", () => {
     const { ipc, handle } = registerIpc();
     assert.deepEqual([...ipc.handlers.keys()].sort(), [...INBOUND].sort());
     assert.equal(ipc.handlers.has(DESKTOP_IPC_CHANNELS.event), false, "event is outbound only");
+    assert.equal(ipc.handlers.has(DESKTOP_IPC_CHANNELS.connection), false, "connection is outbound only");
     assert.equal(ipc.handlers.size, INBOUND.length);
     handle.dispose();
   });
 
-  test("dispose removes exactly the seven inbound handlers", () => {
+  test("dispose removes exactly the eight inbound handlers", () => {
     const { ipc, handle } = registerIpc();
     handle.dispose();
     assert.deepEqual([...ipc.removed].sort(), [...INBOUND].sort());
@@ -296,7 +298,7 @@ describe("registerDesktopIpc: sender trust", () => {
     const { invoke, facade, handle } = registerIpc(() => false);
     const sender = makeSender(1);
     for (const channel of Object.values(DESKTOP_IPC_CHANNELS)) {
-      if (channel === DESKTOP_IPC_CHANNELS.event) continue; // Main -> Renderer only
+      if (channel === DESKTOP_IPC_CHANNELS.event || channel === DESKTOP_IPC_CHANNELS.connection) continue; // Main -> Renderer only
       await assert.rejects(() => invoke(channel, sender), /untrusted sender/);
     }
     assert.deepEqual(facade.calls, []);
@@ -357,6 +359,26 @@ describe("registerDesktopIpc: valid named-method routes", () => {
     });
     assert.deepEqual(facade.calls, ["query:home.get"]);
     assert.equal((result as { ok: boolean }).ok, true);
+    handle.dispose();
+  });
+
+  test("a read cancellation belongs only to its initiating document", async () => {
+    const { invoke, facade, handle } = registerIpc();
+    const first = makeSender(1), second = makeSender(2);
+    const signals: AbortSignal[] = [];
+    facade.query = async (_request, signal) => {
+      assert.ok(signal);
+      signals.push(signal);
+      return new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("cancelled"))));
+    };
+    const read = (sender: FakeSender) => invoke(DESKTOP_IPC_CHANNELS.query, sender,
+      { queryName: "session.transcript.readPage", input: {} }, undefined, "page1");
+    const a = read(first), b = read(second);
+    await invoke(DESKTOP_IPC_CHANNELS.cancelQuery, first, "page1");
+    await assert.rejects(a, /cancelled/);
+    assert.equal(signals[1]!.aborted, false);
+    second.fireOnce("destroyed");
+    await assert.rejects(b, /cancelled/);
     handle.dispose();
   });
 

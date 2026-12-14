@@ -11,7 +11,8 @@
  * Linux keeps the same single-root layout under `$XDG_CONFIG_HOME/omp-studio`
  * (default `~/.config/omp-studio`) and uses `process.resourcesPath` for seeds.
  */
-import { execFileSync } from "node:child_process";
+import { execFile } from "./shell-process.js";
+import { promisify } from "node:util";
 import { homedir as osHomedir, tmpdir } from "node:os";
 import { posix, win32 } from "node:path";
 
@@ -139,7 +140,7 @@ export function packagedResourcePaths(input: {
  * instance agrees on where the private sockets (and the authority proof) live.
  */
 export function darwinUserTempDir(
-  run: () => string = () => execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }),
+  run: () => string,
 ): string {
   try {
     const value = run().trim();
@@ -150,15 +151,16 @@ export function darwinUserTempDir(
   return tmpdir();
 }
 
-let socketTmpRoot: string | undefined;
+let socketTmpRoot: Promise<string> | undefined;
 
 /** Temp root for Desktop's private unix-socket directories. */
-export function desktopSocketTmpRoot(): string {
+export async function desktopSocketTmpRoot(): Promise<string> {
   // Linux launchers must agree even when a terminal exports a custom TMPDIR.
   // Scope/uid isolation and 0700 ownership checks live in the socket service.
   if (process.platform === "linux") return "/tmp";
-  socketTmpRoot ??= process.platform === "darwin" ? darwinUserTempDir() : tmpdir();
-  return socketTmpRoot;
+  if (process.platform !== "darwin") return tmpdir();
+  return socketTmpRoot ??= promisify(execFile)("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" })
+    .then(({ stdout }) => darwinUserTempDir(() => stdout), () => tmpdir());
 }
 
 let productionPaths: DesktopPaths | undefined;

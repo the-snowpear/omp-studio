@@ -1,6 +1,6 @@
 import { readFileDigests } from "@omp-studio/runtime-installer";
 import { createHash } from "node:crypto";
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, type spawn, type ChildProcess } from "node:child_process";
 import { lstat, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -22,6 +22,9 @@ import {
 } from "./bridge-auth.js";
 import { ensurePrivateSocketDirectory } from "./socket-paths.js";
 import { POSIX_PROCESS_GROUP_SPAWN_OPTIONS, PosixProcessGroupContainment } from "./posix-process-group.js";
+
+import { managedLaunches, type LaunchObservation } from "./managed-launch.js";
+import type { RuntimeContainmentPort } from "./runtime-process-port.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -733,6 +736,8 @@ export interface ProcessProbeOptions {
   /** Extra child environment; probe workspace/profile isolation takes precedence. */
   env?: NodeJS.ProcessEnv;
   spawnProcess?: typeof spawn;
+  containment?: RuntimeContainmentPort;
+  onLaunch?(sample: LaunchObservation): void;
   /** Host-owned diagnostics; both streams are drained even without a listener. */
   onOutput?: (stream: "stdout" | "stderr", text: string) => void;
   /** Injectable bootstrap; defaults to createBridgeBootstrap with `windowsAcl`. */
@@ -815,7 +820,8 @@ export function createProcessProbe(options: ProcessProbeOptions = {}): RuntimePr
 
       let child: ChildProcess;
       try {
-        child = (options.spawnProcess ?? spawn)(
+        const create = options.spawnProcess ?? await managedLaunches.reserve("probe", undefined, options.onLaunch);
+        child = create(
           context.executablePath,
           // cwd === HOME triggers OMP's automatic move to the shared temp root
           // unless the launch directory is also explicit in its CLI arguments.
@@ -855,7 +861,7 @@ export function createProcessProbe(options: ProcessProbeOptions = {}): RuntimePr
             // Stream phase markers before a synchronous startup hang can hide them.
             ...(options.onOutput === undefined ? {} : { PI_DEBUG_STARTUP: "1" }),
             // A probe outlives a crashed Host only until its parent watchdog notices.
-            ...(context.platform === "darwin" ? { OMP_STUDIO_PARENT_PID: String(process.pid) } : {}),
+            OMP_STUDIO_PARENT_PID: String(process.pid),
           },
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
@@ -878,6 +884,7 @@ export function createProcessProbe(options: ProcessProbeOptions = {}): RuntimePr
       let client: StudioBridgeClient | undefined;
       const deadline = Date.now() + context.probeTimeoutMs;
       try {
+        await options.containment?.attach?.(child);
         let hello: StudioHelloResponse | undefined;
         while (hello === undefined) {
           client = new StudioBridgeClient({
@@ -973,7 +980,9 @@ export function createProcessProbe(options: ProcessProbeOptions = {}): RuntimePr
       } finally {
         client?.close();
         try {
-          await terminateProbeProcessTree(child, context.platform);
+          try {
+            await terminateProbeProcessTree(child, context.platform, options.containment);
+          } finally { await options.containment?.release?.(child); }
         } finally {
           // A killed Runtime cannot unlink its socket; the short directory outlives the workspace.
           if (ownedSocket !== undefined) await rm(ownedSocket, { force: true });
@@ -1007,11 +1016,12 @@ function mapHandshakeFailure(
   }
 }
 
-async function terminateProbeProcessTree(child: ChildProcess, platform: NodeJS.Platform): Promise<void> {
+async function terminateProbeProcessTree(child: ChildProcess, platform: NodeJS.Platform, containment?: RuntimeContainmentPort): Promise<void> {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   // Kill the tree while its root is still alive: killing only the root first
   // leaves detached Bun workers behind and loses taskkill's tree anchor.
-  if (platform === "win32") {
+  if (containment) await containment.forceStop(child);
+  else if (platform === "win32") {
     await execFileAsync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
       ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, timeout: 5_000 });
   } else {

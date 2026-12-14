@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile } from "./shell-process.js";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { SystemPlaces } from "@omp-studio/client-contract";

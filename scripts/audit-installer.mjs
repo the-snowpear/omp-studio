@@ -10,7 +10,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertPeArchitecture, assertRuntimeManifestTarget, resolveTargetArch } from "./windows-architecture.mjs";
 
@@ -183,7 +183,12 @@ export function assertWindowsSnapLayoutAddon(unpackedDir, arch) {
   if (!found) {
     throw new Error("Windows Snap Layouts addon dist/native/win32-snap-layout.node is missing outside asar.");
   }
-  if (arch) assertPeArchitecture(found, arch);
+  const processes = join(dirname(found), "win32-process.node");
+  if (!existsSync(processes)) throw new Error("Windows win32-process.node is missing outside asar.");
+  if (arch) {
+    assertPeArchitecture(found, arch);
+    assertPeArchitecture(processes, arch);
+  }
 }
 
 /**

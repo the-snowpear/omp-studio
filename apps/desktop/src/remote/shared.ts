@@ -6,7 +6,7 @@ export const REMOTE_CHANNELS = {
   approve: "omp-studio:remote:approve", retryNetwork: "omp-studio:remote:retry-network",
   wslDistributions: "omp-studio:remote:wsl-distributions", ensureWsl: "omp-studio:remote:ensure-wsl",
   list: "omp-studio:remote:list", save: "omp-studio:remote:save", remove: "omp-studio:remote:remove", connect: "omp-studio:remote:connect", disconnect: "omp-studio:remote:disconnect", select: "omp-studio:remote:select",
-  bootstrap: "omp-studio:remote:bootstrap", query: "omp-studio:remote:query", command: "omp-studio:remote:command", directories: "omp-studio:remote:directories", register: "omp-studio:remote:register", event: "omp-studio:remote:event", changed: "omp-studio:remote:changed",
+  bootstrap: "omp-studio:remote:bootstrap", query: "omp-studio:remote:query", cancelQuery: "omp-studio:remote:cancel-query", command: "omp-studio:remote:command", directories: "omp-studio:remote:directories", register: "omp-studio:remote:register", event: "omp-studio:remote:event", changed: "omp-studio:remote:changed",
   forgetWorkspace: "omp-studio:remote:forget-workspace",
 } as const;
 export type RemoteNetworkMode = "remote-first" | "remote-only" | "local-only";
@@ -73,7 +73,8 @@ export interface RemoteApi {
   openContext?(id: string, scope: import("@omp-studio/client-contract").ClientContextScope): Promise<string>;
   closeContext?(id: string, contextId: string): Promise<void>;
   bootstrap(id: string, contextId?: string): Promise<ClientBootstrap>;
-  query<T extends QueryName>(id: string, request: ClientQueryRequest<T>, contextId?: string): Promise<ClientQueryResponse<T>>;
+  query<T extends QueryName>(id: string, request: ClientQueryRequest<T>, contextId?: string, readId?: string): Promise<ClientQueryResponse<T>>;
+  cancelQuery?(readId: string): Promise<void>;
   command<T extends CommandName>(id: string, request: ClientCommandRequest<T>, contextId?: string): Promise<ClientCommandAccepted<T>>;
   directories(id: string, path?: string): Promise<RemoteDirectoryList>;
   register(id: string, path: string, name?: string): Promise<WorkspaceListReadModel>;

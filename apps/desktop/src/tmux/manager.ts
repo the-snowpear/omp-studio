@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from "node:child_process";
+import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from "node:child_process";
+import { spawn } from "../platform/shell-process.js";
 import { randomBytes } from "node:crypto";
 import type { RemoteConnectionManager } from "../remote/manager.js";
 import { remoteSpawn } from "../remote/channel.js";

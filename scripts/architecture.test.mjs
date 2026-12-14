@@ -139,6 +139,24 @@ test("packages keep the declared one-way layering", () => {
   assert.deepEqual(violations, [], "layering violation");
 });
 
+test("desktop child-process creation stays behind the shell worker or in headless services", () => {
+  const owners = new Set([
+    "platform/shell-process.ts", "platform/windows-process-memory.ts",
+    "git-process.ts", "host-factory.ts", "project-move-runtime.ts", "single-runtime-worker.ts",
+    "terminal-pty.ts", "remote/main.ts",
+  ]);
+  const desktop = join(root, "apps/desktop/src");
+  const violations = [];
+  for (const file of sourceFiles(desktop)) {
+    const path = relative(desktop, file).split(sep).join("/");
+    const source = sourceText(file);
+    if (!owners.has(path) && /^import (?!type )[^;]+ from ["'](?:node:)?child_process["']/mu.test(source)) violations.push(path);
+    if (path !== "remote/pty-launch.ts" && /\butilityProcess\.fork\(/u.test(source)) violations.push(path);
+    if (path !== "terminal-pty.ts" && /require\(["']node-pty["']\)/u.test(source)) violations.push(path);
+  }
+  assert.deepEqual(violations, []);
+});
+
 test("only the desktop app depends on electron", () => {
   const violations = [];
   for (const unit of units) {

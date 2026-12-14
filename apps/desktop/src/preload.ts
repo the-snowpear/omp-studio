@@ -84,7 +84,8 @@ const remoteApi: RemoteApi = {
   openContext: (id, scope) => ipcRenderer.invoke(REMOTE_CHANNELS.openContext, id, scope),
   closeContext: (id, contextId) => ipcRenderer.invoke(REMOTE_CHANNELS.closeContext, id, contextId),
   bootstrap: (id, contextId) => ipcRenderer.invoke(REMOTE_CHANNELS.bootstrap, id, contextId),
-  query: (id, request, contextId) => ipcRenderer.invoke(REMOTE_CHANNELS.query, id, request, contextId),
+  query: (id, request, contextId, readId) => ipcRenderer.invoke(REMOTE_CHANNELS.query, id, request, contextId, readId),
+  cancelQuery: readId => ipcRenderer.invoke(REMOTE_CHANNELS.cancelQuery, readId),
   command: async (id, request, contextId) => {
     const result = await ipcRenderer.invoke(REMOTE_CHANNELS.command, id, request, contextId);
     if (!result.ok) throw result.error;

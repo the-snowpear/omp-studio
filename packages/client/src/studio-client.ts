@@ -131,9 +131,11 @@ export class StudioClientImpl implements StudioClient {
     return this.bootstrap();
   }
 
-  async query<TName extends QueryName>(name: TName, input: QueryInput<TName>): Promise<QueryResult<TName>> {
+  async query<TName extends QueryName>(name: TName, input: QueryInput<TName>, signal?: AbortSignal): Promise<QueryResult<TName>> {
     this.assertOpen();
-    const response = await this.transport.query({ queryName: name, input });
+    signal?.throwIfAborted();
+    const response = await this.transport.query({ queryName: name, input }, ...signal ? [signal] : []);
+    signal?.throwIfAborted();
     if (!response.ok) {
       throw response.error;
     }

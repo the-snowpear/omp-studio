@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn } from "../platform/shell-process.js";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";

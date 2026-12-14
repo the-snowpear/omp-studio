@@ -3,6 +3,7 @@ import { FileResources } from "./file-resources.js";
 import { OfficeComponent } from "./office-component.js";
 import { registerFileViewerIpc } from "./file-viewer-ipc.js";
 import { installRemoteRuntime } from "./remote/install.js";
+import { startRemotePty } from "./remote/pty-launch.js";
 import { RemoteTerminalManager } from "./remote/terminal.js";
 import { RemoteConnectionManager } from "./remote/manager.js";
 import { registerRemoteIpc } from "./remote/ipc.js";
@@ -96,9 +97,8 @@ import { registerChromeOpenUrlIpc } from "./chrome-open-url.js";
 import { registerProviderIconIpc } from "./provider-icon.js";
 import { registerChromeLogsIpc } from "./chrome-logs.js";
 import { registerChromeMetricsIpc } from "./chrome-metrics.js";
-import { windowsPrivateWorkingSets } from "./platform/windows-process-memory.js";
 import { registerChromePerformanceIpc } from "./chrome-performance.js";
-import { logRendererPerformance } from "./desktop-performance.js";
+import { logRendererPerformance, sampleEventLoop } from "./desktop-performance.js";
 import { CONVERSATION_VIEW_CHANNEL } from "./conversation-views.js";
 import { registerChromeProfileIpc } from "./chrome-profile.js";
 import { resolveProfilePersistRoot } from "./chrome-profile-store.js";
@@ -118,7 +118,7 @@ import {
   packagedRuntimeInstallLayout,
 } from "./runtime-install.js";
 import { createAppTray, quitBusyDialogStrings, quitBusyMessageBoxOptions, type TrayStatusTone } from "./tray.js";
-import { spawn } from "node:child_process";
+import { spawn } from "./platform/shell-process.js";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { cpus, homedir, totalmem } from "node:os";
@@ -177,8 +177,6 @@ import { registerStartupProgressIpc } from "./startup-progress-ipc.js";
 import { extractGlRenderer, PerfProfileService } from "./perf-profile.js";
 import { PERF_PROFILE_CHANNELS } from "./perf-profile-shared.js";
 import { registerTerminalIpc } from "./terminal-ipc.js";
-import { TerminalSessionManager, createNodePtySpawner } from "./terminal-pty.js";
-import { TerminalRecordingManager } from "./terminal-recording.js";
 import { MediaUploadManager, registerMediaUploadIpc } from "./media-upload.js";
 import { configureStartupChromiumSwitches } from "./startup-switches.js";
 
@@ -345,6 +343,7 @@ export async function main(): Promise<void> {
       return updateCoordinator.completeStartup(composition.status === "ready", workspaceSelected);
     },
   });
+  const stopLoop = sampleEventLoop(hostFactory.log, "main");
   const syncMemoryCredentials = () => hostFactory.syncMemoryCredentials(() => memoryCredentials.list("local"));
   memoryCredentials.subscribe(target => { if (target === "local") void syncMemoryCredentials().catch(error => hostFactory.log.write("warn", "memory.credentials", String(error))); });
   void ready
@@ -530,9 +529,8 @@ export async function main(): Promise<void> {
     prepare: async (profile, environment, authentication, signal, progress) => (await remoteInstaller).prepare(profile, environment, authentication, signal, progress),
     connected: (id, remote, signal, report) => connectRemoteServices(remoteConnections, id, remote, signal, report, remoteVault, url => session.defaultSession.resolveProxy(url), memoryCredentials, timeTravelService(activeProfileDirectory())),
   });
-  const remoteTerminals = new RemoteTerminalManager(remoteConnections);
+  const remoteTerminals = new RemoteTerminalManager(remoteConnections, { spawn: startRemotePty });
   const tmux = new TmuxControlManager({ connections: remoteConnections, log: (level, event, detail) => hostFactory.log?.write(level, event, JSON.stringify(detail)) });
-  const terminalRecordings = new TerminalRecordingManager(activeArtifactLibrary);
   const mediaUploads = new MediaUploadManager(activeArtifactLibrary);
   const dictationAudio = new DesktopDictationAudio({
     directory: activeMediaDirectory,
@@ -547,12 +545,6 @@ export async function main(): Promise<void> {
   const prediction = new DesktopPrediction({directory:activeMediaDirectory,socketDirectory:()=>runtimeSocketDirectory(activeProfileDirectory()),chooseHistory:async sender=>{const owner=BrowserWindow.fromWebContents(sender as WebContents);const options={title:desktopText("导入提示词历史", "Import prompt history"),filters:[{name:"JSONL history",extensions:["jsonl"]}],properties:["openFile"] as const};const result=owner?await dialog.showOpenDialog(owner,{...options,properties:[...options.properties]}):await dialog.showOpenDialog({...options,properties:[...options.properties]});return result.canceled?undefined:result.filePaths[0];}});
   const browserObservation = new DesktopBrowserObservation({ directory: activeMediaDirectory, socketDirectory: () => runtimeSocketDirectory(activeProfileDirectory()) });
   let managedBrowser: DesktopManagedBrowser | undefined;
-  const terminalManager = new TerminalSessionManager({
-    recording: terminalRecordings,
-    spawner: createNodePtySpawner(),
-    // GUI launches on POSIX may start in "/"; open an unbound terminal in the home folder.
-    resolveCwd: () => hostFactory.activeWorkspaceCwd() ?? (process.platform === "win32" ? process.cwd() : homedir()),
-  });
 
   const editorDialogFilters = (platform: NodeJS.Platform): Array<{ name: string; extensions: string[] }> => {
     if (platform === "darwin") {
@@ -984,7 +976,9 @@ export async function main(): Promise<void> {
       }),
     });
     const onAppFocusChange = (): void => {
-      taskbarController?.setFocused(BrowserWindow.getFocusedWindow() !== null);
+      const focused = BrowserWindow.getFocusedWindow() !== null;
+      taskbarController?.setFocused(focused);
+      hostFactory.log.write("info", "desktop.focus", `focused=${Number(focused)}`);
     };
     app.on("browser-window-focus", onAppFocusChange);
     app.on("browser-window-blur", onAppFocusChange);
@@ -1046,11 +1040,12 @@ export async function main(): Promise<void> {
       actions: {
         appMetrics: () => app.getAppMetrics(),
         platform: process.platform,
-        privateWorkingSets: windowsPrivateWorkingSets,
+        privateWorkingSets: async pids => new Map(await (await hostFactory.connection())
+          .call<[number, number][]>("metrics.workingSets", { pids })),
         now: () => new Date(),
       },
     });
-    const disposePerformance = registerChromePerformanceIpc({ ipcMain, isTrustedSender, emit: logRendererPerformance });
+    const disposePerformance = registerChromePerformanceIpc({ ipcMain, isTrustedSender, emit: (sample, decision, instance) => logRendererPerformance(sample, decision, instance, hostFactory.log) });
     const disposeMediaAccess = registerMediaAccessIpc({
       ipcMain: {
         handle(channel, listener) {
@@ -1217,12 +1212,10 @@ export async function main(): Promise<void> {
         },
       },
       isTrustedSender,
-      manager: terminalManager,
       remote: remoteTerminals,
       tmux,
       activeRemote: () => remoteConnections.activeId,
       resolveWorkspaceCwd: workspaceId => hostFactory.resolveWorkspaceCwd(workspaceId),
-      recordings: terminalRecordings,
     });
     fileViewerIpc = registerFileViewerIpc({
       ipc: ipcMain, trusted: isTrustedSender, resources: fileResources!,
@@ -1525,13 +1518,13 @@ export async function main(): Promise<void> {
       await remoteConnections.close();
       remoteVault.close();
       desktopSwap?.cleanExit();
+      stopLoop();
       stopAppNapGuard?.();
       dictationAudio.dispose();
       liveAudio.dispose();
       browserObservation.dispose();
       prediction.dispose();
       mediaUploads.dispose();
-      await terminalRecordings.dispose();
     },
     hostFactory,
     createWindow,

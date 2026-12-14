@@ -170,18 +170,28 @@ export interface DesktopIpcBridge {
  */
 export function createDesktopIpcBridge(bridge: DesktopIpcBridge): OmpStudioDesktopApi {
   const api: OmpStudioDesktopApi = {
+    onConnectionChange(listener, contextId) {
+      const receive = (first: unknown, ...rest: readonly unknown[]) => {
+        const value = (rest.length ? rest[0] : first) as { contextId?: string; connected: boolean };
+        if (value.contextId === contextId) listener(value.connected);
+      };
+      bridge.on(DESKTOP_IPC_CHANNELS.connection, receive);
+      return () => bridge.removeListener(DESKTOP_IPC_CHANNELS.connection, receive);
+    },
     openContext: scope => bridge.invoke(DESKTOP_IPC_CHANNELS.openContext, scope) as Promise<string>,
     bootstrap(contextId?: string): Promise<ClientBootstrap> {
       return bridge.invoke(DESKTOP_IPC_CHANNELS.bootstrap, ...contextId ? [contextId] : []) as Promise<ClientBootstrap>;
     },
 
     query<TName extends QueryName>(
-      request: ClientQueryRequest<TName>, contextId?: string,
+      request: ClientQueryRequest<TName>, contextId?: string, readId?: string,
     ): Promise<ClientQueryResponse<TName>> {
-      return bridge.invoke(DESKTOP_IPC_CHANNELS.query, request, ...contextId ? [contextId] : []) as Promise<
+      return bridge.invoke(DESKTOP_IPC_CHANNELS.query, request, ...readId ? [contextId, readId] : contextId ? [contextId] : []) as Promise<
         ClientQueryResponse<TName>
       >;
     },
+
+    cancelQuery: readId => bridge.invoke(DESKTOP_IPC_CHANNELS.cancelQuery, readId) as Promise<void>,
 
     command<TName extends CommandName>(
       request: ClientCommandRequest<TName>, contextId?: string,

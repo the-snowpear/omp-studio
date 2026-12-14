@@ -1,3 +1,5 @@
+export * from "./child-process-worker.js";
+export * from "./managed-launch.js";
 export * from "./bridge-auth.js";
 export * from "./artifact-library.js";
 export * from "./bridge-client.js";

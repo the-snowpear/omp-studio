@@ -83,7 +83,7 @@ test("the macOS temp root comes from getconf and falls back to TMPDIR", () => {
 
 test("Linux processes with different TMPDIR values discover the same authority socket root", { skip: process.platform !== "linux" }, async () => {
   const moduleUrl = new URL("../src/platform/desktop-paths.js", import.meta.url).href;
-  const script = `import { desktopSocketTmpRoot } from ${JSON.stringify(moduleUrl)}; console.log(desktopSocketTmpRoot());`;
+  const script = `import { desktopSocketTmpRoot } from ${JSON.stringify(moduleUrl)}; console.log(await desktopSocketTmpRoot());`;
   const roots = await Promise.all(["/tmp/omp-terminal", "/tmp/omp-launcher"].map(TMPDIR =>
     promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env: { ...process.env, TMPDIR }, timeout: 10_000 }),
   ));

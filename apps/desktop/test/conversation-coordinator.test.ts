@@ -246,3 +246,50 @@ test("worktree selection holds the first message until confirmed", async t => {
   await reached("one", "submitted");
   assert.deepEqual(calls.map(call => call.name), ["session.create", "worktrees.session.startPolicy", "worktrees.session.continueHere", "turn.submit"]);
 });
+
+test("a priority cancellation that overtakes an in-flight submit suppresses its late arrival", async t => {
+  const { coordinator, owner, calls } = fixture();
+  t.after(() => coordinator.close());
+  const pending = message("in-flight");
+  const decision = coordinator.control(owner, { action: "cancel", id: pending.id, target: { workspaceId, draftId: "draft" } });
+  assert.equal(decision.phase, "cancelled");
+  assert.equal(coordinator.submit(owner, pending).phase, "cancelled");
+  await new Promise(done => setImmediate(done));
+  assert.equal(calls.length, 0);
+});
+
+test("pre-dispatch cancellation wins immediately and late setup cannot dispatch or bind a later draft", async t => {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  const { coordinator, owner, calls, reached } = fixture({ ready });
+  t.after(() => coordinator.close());
+  coordinator.submit(owner, message("one"));
+  coordinator.submit(owner, message("two"));
+  await new Promise(done => setImmediate(done));
+  assert.equal(calls[0]?.name, "session.create");
+  const decision = coordinator.control(owner, { action: "cancel", id: "one" });
+  assert.equal(decision.phase, "cancelled");
+  assert.equal(coordinator.control({}, { action: "cancel", id: "one" }).phase, "cancelled");
+  await reached("two", "paused");
+  release();
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(calls.map(row => row.name), ["session.create"]);
+  assert.equal(coordinator.list().find(item => item.id === "one")?.phase, "cancelled");
+  coordinator.control({}, { action: "resume", id: "two" });
+  await reached("two", "submitted");
+  assert.equal(calls.filter(row => row.name === "turn.submit").length, 1);
+});
+
+test("cancellation cannot retract a turn after the dispatch gate", async t => {
+  const { coordinator, owner, reached, calls } = fixture();
+  t.after(() => coordinator.close());
+  let decision: string | undefined;
+  const off = coordinator.subscribe(entry => {
+    if (entry.phase === "dispatching") decision = coordinator.control(owner, { id: entry.id, action: "cancel" }).phase;
+  });
+  coordinator.submit(owner, message("one"));
+  await reached("one", "submitted");
+  off();
+  assert.equal(decision, "dispatching");
+  assert.equal(calls.filter(row => row.name === "turn.submit").length, 1);
+});

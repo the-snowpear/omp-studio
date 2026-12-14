@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn } from "../platform/shell-process.js";
 import { RemoteConnectionError, connectionCancelled, sshFailure } from "./errors.js";
 import { remoteSpawn } from "./channel.js";
 import { sshArguments, systemSshExecutable, type RemotePlatform, type SshConnection } from "./platform.js";

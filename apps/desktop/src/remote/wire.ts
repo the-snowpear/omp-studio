@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
-import { encodeFrame, FrameDecoder, type RuntimeEpoch } from "@omp-studio/studio-protocol";
+import { FrameDecoder } from "@omp-studio/studio-protocol";
 import { RemoteConnectionError, sshFailure, type RemoteConnectionErrorCode } from "./errors.js";
 import { desktopText } from "../desktop-language-shared.js";
 
+import { BULK_SLOTS, CONTROL_SLOTS, MAX_FRAME_BYTES, REQUEST_SLOTS, WAITING_BYTES,
+  WireFlow, trafficLane, wireFrame, type Fragment, type Lane } from "./traffic.js";
+
 export const REMOTE_PROTOCOL_VERSION = 3;
-const MAX_FRAME_BYTES = 16 * 1024 * 1024;
-const MAX_BUFFERED_BYTES = 32 * 1024 * 1024;
-const WIRE_EPOCH = 1 as RuntimeEpoch;
 export type RemoteMethod = "host.call" | "context.open" | "context.close" | "hello" | "ping" | "bootstrap" | "query" | "command" | "subscribe" | "workspace.register" | "workspace.path" | "directories" | "shutdown" | "network.open" | "network.configure" | "network.reset" | "provisioning.apply" | "memory.credentials.replace" | "timeTravel.settings.sync" | "desktop.language.set";
 const METHODS = new Set<RemoteMethod>(["host.call", "context.open", "context.close", "hello", "ping", "bootstrap", "query", "command", "subscribe", "workspace.register", "workspace.path", "directories", "shutdown", "network.open", "network.configure", "network.reset", "provisioning.apply", "memory.credentials.replace", "timeTravel.settings.sync", "desktop.language.set"]);
 export interface RemoteAttachment { key: string; sequence: number; }
@@ -17,22 +17,40 @@ export class RemoteRequestTimeout extends Error {
 }
 
 type Message =
-  | { type: "request"; id: string; method: RemoteMethod; input: unknown }
-  | { type: "response"; id: string; ok: true; result: unknown }
+  | { type: "request"; id: string; method: RemoteMethod; input: unknown; slices?: 1 }
+  | { type: "response"; id: string; ok: true; result: unknown; slices?: 1 }
   | { type: "response"; id: string; ok: false; error: string; connectionCode?: RemoteConnectionErrorCode }
+  | { type: "cancelRead"; id: string }
   | { type: "event"; event: unknown };
+
+interface Pending {
+  readonly method: RemoteMethod;
+  readonly lane: Lane;
+  readonly reject: (error: Error) => void;
+  readonly resolve: (value: unknown) => void;
+  readonly dispose: () => void;
+  waiting?: Buffer;
+  written?: boolean;
+  cancelled?: boolean;
+}
 
 export class RemotePeer {
   readonly #decoder = new FrameDecoder(MAX_FRAME_BYTES);
-  readonly #pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
+  readonly #pending = new Map<string, Pending>();
+  readonly #flow: WireFlow;
+  readonly #reads = new Map<string, AbortController>();
+  #waitingBytes = 0;
+  #active = 0;
+  #bulk = 0;
   readonly #events = new Set<(event: unknown) => void>();
   readonly #closedListeners = new Set<(error: Error) => void>();
   readonly #timeouts = new Set<(method: RemoteMethod) => void>();
-  #handler: ((method: RemoteMethod, input: unknown) => Promise<unknown>) | undefined;
+  #handler: ((method: RemoteMethod, input: unknown, signal?: AbortSignal) => Promise<unknown>) | undefined;
   #closed: Error | undefined;
   #requests = 0;
 
   constructor(readonly input: Readable, readonly output: Writable, readonly timeoutMs = 30_000, readonly endError: () => Error = () => new RemoteConnectionError("network", "Remote connection closed; pending command outcomes are unknown")) {
+    this.#flow = new WireFlow(output);
     input.on("data", this.#onData);
     input.once("end", this.#onEnd);
     input.once("close", this.#onEnd);
@@ -41,7 +59,7 @@ export class RemotePeer {
     output.once("close", this.#onEnd);
   }
 
-  handle(handler: (method: RemoteMethod, input: unknown) => Promise<unknown>): void { this.#handler = handler; }
+  handle(handler: (method: RemoteMethod, input: unknown, signal?: AbortSignal) => Promise<unknown>): void { this.#handler = handler; }
   onEvent(listener: (event: unknown) => void): () => void { this.#events.add(listener); return () => { this.#events.delete(listener); }; }
   onTimeout(listener: (method: RemoteMethod) => void): () => void { this.#timeouts.add(listener); return () => { this.#timeouts.delete(listener); }; }
   onClose(listener: (error: Error) => void): () => void {
@@ -50,23 +68,98 @@ export class RemotePeer {
     return () => { this.#closedListeners.delete(listener); };
   }
 
-  request<T>(method: RemoteMethod, input: unknown = null, timeoutMs = this.timeoutMs): Promise<T> {
+  request<T>(method: RemoteMethod, input: unknown = null, timeoutMs = this.timeoutMs, signal?: AbortSignal): Promise<T> {
     if (this.#closed) return Promise.reject(this.#closed);
-    if (this.#pending.size >= 64) return Promise.reject(new Error("Too many pending remote requests"));
-    const id = randomUUID();
+    const id = randomUUID(), lane = trafficLane(method, input);
     return new Promise<T>((resolve, reject) => {
+      signal?.throwIfAborted();
+      const frame = wireFrame({ type: "request", id, method, input, ...(method === "hello" && { slices: 1 as const }) } satisfies Message);
+      const canSend = this.#available(lane);
+      if (!canSend && (lane !== "bulk" || this.#waitingBytes + frame.length > WAITING_BYTES || this.#pending.size >= 512))
+        throw new RemoteOperationError(desktopText("请求队列已满，请稍后重试", "The request queue is full. Try again shortly."));
+      const abort = () => {
+        const current = this.#pending.get(id);
+        if (!current) return;
+        // An already-written request keeps its slot until the reply or timeout.
+        // Releasing it early could exceed the receiver's 64-request ceiling.
+        reject(signal!.reason);
+        if (current.waiting) this.#finish(id);
+        else if (current.lane === "bulk") {
+          current.cancelled = true;
+          if (current.written) this.#cancelRead(id);
+        }
+      };
       const timer = setTimeout(() => {
-        this.#pending.delete(id);
+        const sent = !this.#pending.get(id)?.waiting;
+        this.#finish(id);
         reject(new RemoteRequestTimeout());
-        for (const listener of this.#timeouts) listener(method);
+        if (sent) for (const listener of this.#timeouts) listener(method);
       }, timeoutMs);
-      this.#pending.set(id, { resolve: value => resolve(value as T), reject, timer });
-      try { this.#send({ type: "request", id, method, input }); }
-      catch (error) { this.close(error instanceof Error ? error : new Error(String(error))); }
+      signal?.addEventListener("abort", abort, { once: true });
+      const pending: Pending = { method, lane, resolve: value => resolve(value as T), reject,
+        dispose: () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); } };
+      this.#pending.set(id, pending);
+      if (canSend) this.#writeRequest(id, pending, frame);
+      else { pending.waiting = frame; this.#waitingBytes += frame.length; }
     });
   }
 
-  publish(event: unknown): void { this.#send({ type: "event", event }); }
+  #available(lane: Lane) {
+    if (lane === "control") return this.#active < REQUEST_SLOTS;
+    return this.#active < REQUEST_SLOTS - CONTROL_SLOTS && (lane !== "bulk" || this.#bulk < BULK_SLOTS);
+  }
+
+  #cancelRead(id: string) {
+    if (!this.#flow.enabled || this.#closed) return;
+    // If a saturated legacy connection cannot accept the cancellation,
+    // ignore the late response but retain its slot until completion.
+    try { this.#flow.push(wireFrame({ type: "cancelRead", id } satisfies Message), "control"); }
+    catch { /* best effort */ }
+  }
+
+  #writeRequest(id: string, pending: Pending, frame: Buffer) {
+    this.#active++;
+    if (pending.lane === "bulk") this.#bulk++;
+    try {
+      this.#flow.push(frame, pending.lane, pending.lane === "bulk" ? () => {
+        // A priority cancel must not overtake the request it names.
+        pending.written = true;
+        if (pending.cancelled) this.#cancelRead(id);
+      } : undefined);
+    }
+    catch (error) {
+      this.#finish(id);
+      pending.reject(error as Error);
+    }
+  }
+
+  #finish(id: string) {
+    const pending = this.#pending.get(id);
+    if (!pending) return;
+    this.#pending.delete(id);
+    pending.dispose();
+    if (pending.waiting) this.#waitingBytes -= pending.waiting.length;
+    else {
+      this.#active--;
+      if (pending.lane === "bulk") this.#bulk--;
+    }
+    if (this.#waitingBytes && this.#available("bulk")) {
+      for (const [key, next] of this.#pending) {
+        if (!next.waiting) continue;
+        const frame = next.waiting;
+        delete next.waiting;
+        this.#waitingBytes -= frame.length;
+        this.#writeRequest(key, next, frame);
+        break;
+      }
+    }
+  }
+
+  publish(event: unknown): void {
+    if (this.#closed) throw this.#closed;
+    try { this.#flow.push(wireFrame({ type: "event", event }), "normal"); }
+    catch (error) { this.close(error as Error); throw error; }
+  }
 
   close(error = this.endError()): void {
     if (this.#closed) return;
@@ -75,7 +168,10 @@ export class RemotePeer {
     this.input.off("end", this.#onEnd);
     this.input.off("close", this.#onEnd);
     this.output.off("close", this.#onEnd);
-    for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
+    this.#flow.close();
+    for (const read of this.#reads.values()) read.abort();
+    this.#reads.clear();
+    for (const pending of this.#pending.values()) { pending.dispose(); pending.reject(error); }
     this.#pending.clear();
     this.#events.clear();
     this.#timeouts.clear();
@@ -93,28 +189,26 @@ export class RemotePeer {
     } catch { this.close(new RemoteConnectionError("protocol", desktopText("远端控制协议异常，已停止连接；不会重发命令", "Remote control protocol error; connection stopped and commands will not be resent"))); }
   };
 
-  #send(message: Message): void {
-    if (this.#closed) throw this.#closed;
-    const frame = encodeFrame(randomUUID(), WIRE_EPOCH, message, MAX_FRAME_BYTES);
-    if (this.output.writableLength + frame.byteLength > MAX_BUFFERED_BYTES) {
-      const error = new RemoteConnectionError("network", "Remote connection is too slow; reconnect to resynchronize");
-      this.close(error);
-      throw error;
-    }
-    this.output.write(frame);
-  }
-
   #receive(value: unknown): void {
     if (this.#closed) return;
     if (!value || typeof value !== "object") throw new Error("Invalid remote envelope");
+    if ((value as Fragment).type === "fragment") {
+      value = this.#flow.receive(value as Fragment);
+      if (value === undefined) return;
+    }
     const message = value as Message;
     if (message.type === "event") { for (const listener of this.#events) listener(message.event); return; }
     if (typeof message.id !== "string" || message.id.length > 128) throw new Error("Invalid remote request identity");
+    if (message.type === "cancelRead" && this.#flow.enabled) {
+      this.#reads.get(message.id)?.abort();
+      return;
+    }
     if (message.type === "response") {
       const pending = this.#pending.get(message.id);
       if (!pending) return;
-      this.#pending.delete(message.id);
-      clearTimeout(pending.timer);
+      if (pending.waiting) return;
+      if (pending.method === "hello" && message.ok && message.slices) this.#flow.enabled = true;
+      this.#finish(message.id);
       if (message.ok === true) pending.resolve(message.result);
       else {
         const text = typeof message.error === "string" ? message.error : "Remote request failed";
@@ -123,15 +217,37 @@ export class RemotePeer {
       return;
     }
     if (message.type !== "request" || !METHODS.has(message.method)) throw new Error("Unknown remote method");
-    if (++this.#requests > 64) throw new Error("Too many incoming remote requests");
+    const lane = trafficLane(message.method, message.input);
+    if (this.#requests >= REQUEST_SLOTS) {
+      this.#flow.push(wireFrame({ type: "response", id: message.id, ok: false, error: "Too many incoming remote requests" }), "control");
+      return;
+    }
+    const query = message.method === "query" ||
+      (message.method === "host.call" && (message.input as { action?: string } | null)?.action === "query");
+    const read = query && lane === "bulk" ? new AbortController() : undefined;
+    if (read) this.#reads.set(message.id, read);
+    this.#requests++;
     void Promise.resolve().then(() => {
       if (this.#closed) return;
       if (!this.#handler) throw new Error("Remote request handler unavailable");
-      return this.#handler(message.method, message.input);
-    }).then(
-      result => { if (!this.#closed) this.#send({ type: "response", id: message.id, ok: true, result }); },
-      error => { if (!this.#closed) this.#send({ type: "response", id: message.id, ok: false, error: error instanceof Error ? error.message : "Remote operation failed", ...(error instanceof RemoteConnectionError ? { connectionCode: error.connectionCode } : error instanceof RemoteRequestTimeout ? { connectionCode: "network" as const } : {}) }); },
-    ).catch(error => this.close(error instanceof Error ? error : new Error(String(error))))
-      .finally(() => { this.#requests--; });
+      return this.#handler(message.method, message.input, read?.signal);
+    }).then(result => {
+      if (this.#closed) return;
+      read?.signal.throwIfAborted();
+      // Negotiate only after the authenticated hello succeeds. Older peers
+      // ignore the envelope extension and continue receiving ordinary frames.
+      const negotiate = message.method === "hello" && message.slices === 1;
+      this.#flow.push(wireFrame({ type: "response", id: message.id, ok: true, result,
+        ...(negotiate && { slices: 1 as const }) } satisfies Message), lane);
+      if (negotiate) this.#flow.enabled = true;
+    }).catch(error => {
+      if (this.#closed) return;
+      this.#flow.push(wireFrame({ type: "response", id: message.id, ok: false,
+        error: error instanceof Error ? error.message : "Remote operation failed",
+        ...(error instanceof RemoteConnectionError ? { connectionCode: error.connectionCode }
+          : error instanceof RemoteRequestTimeout ? { connectionCode: "network" as const } : {}),
+      } satisfies Message), "control");
+    }).catch(error => this.close(error instanceof Error ? error : new Error(String(error))))
+      .finally(() => { this.#requests--; if (read) this.#reads.delete(message.id); });
   }
 }

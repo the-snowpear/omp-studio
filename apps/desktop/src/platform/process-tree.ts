@@ -6,7 +6,8 @@
  * ({@link processGroupSpawnOptions}) and the whole group is signalled; that is
  * what reaches git's ssh and credential helpers or a shell's jobs.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { spawn } from "./shell-process.js";
 import { win32 } from "node:path";
 
 export function processGroupSpawnOptions(platform: NodeJS.Platform = process.platform): { readonly detached?: true } {
@@ -33,11 +34,15 @@ function spawnTaskkill(pid: number): void {
 }
 
 export function terminateProcessTree(
-  child: Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "kill">,
+  child: Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "kill"> & Partial<Pick<ChildProcess, "once">>,
   signal: NodeJS.Signals = "SIGKILL",
   options: ProcessTreeOptions = {},
 ): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.pid === undefined) {
+    child.once?.("spawn", () => terminateProcessTree(child, signal, options));
+    return;
+  }
   if ((options.platform ?? process.platform) === "win32") {
     (options.spawnTaskkill ?? spawnTaskkill)(child.pid);
     return;

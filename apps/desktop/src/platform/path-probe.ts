@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile } from "./shell-process.js";
 import type { Stats } from "node:fs";
 import { lstat, readFile, stat } from "node:fs/promises";
 import { dirname, parse, sep } from "node:path";

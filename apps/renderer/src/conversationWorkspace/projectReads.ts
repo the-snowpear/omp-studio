@@ -1,3 +1,4 @@
+import type { ClientState } from "@omp-studio/client";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { Locale } from "../i18n/types";
@@ -89,6 +90,19 @@ function cacheOwner(client: object): ConnectionReads | undefined { return bindin
 const unboundDisplay = { getSnapshot: () => 0, subscribe: (_listener: () => void) => () => {} };
 /** One authority observer per connection, shared by all mounted model pickers. */
 export function connectionDisplaySource(client?: object) { return (client && cacheOwner(client)?.displaySource) || unboundDisplay; }
+export interface AuthorityReset {
+  readonly reason: "epoch" | "reconnected";
+  readonly authorityEpoch: number;
+  readonly generation: number;
+}
+
+/** One source per target, shared across drafts, tabs and detached views.
+ * Drop opaque references synchronously, then relocate after the new baseline. */
+export function onAuthorityReset(client: StudioClient, listener: (change: AuthorityReset) => void): () => void {
+  const owner = cacheOwner(client) ?? connectionReads(client);
+  return owner.onReset(listener);
+}
+
 function connectionKey(owner: ConnectionReads, client: object, name: string, scope: CacheScope): string {
   return `${scope.workspaceId ?? bindings.get(client as ReadClient)?.workspaceId ?? ""}\0${name}\0${JSON.stringify([owner.authorityEpoch, scope.sessionId, scope.locale, scope.key])}`;
 }
@@ -239,6 +253,12 @@ class ConnectionReads {
   /** Connection lifetime, separate from ordinary project metadata invalidations. */
   generation = 0;
   readonly #displayListeners = new Set<() => void>();
+  readonly #resets = new Set<(change: AuthorityReset) => void>();
+  onReset(listener: (change: AuthorityReset) => void) {
+    this.#resets.add(listener);
+    this.retainRoot();
+    return () => { this.#resets.delete(listener); this.releaseRoot(); };
+  }
   readonly displaySource = {
     getSnapshot: () => this.generation,
     subscribe: (listener: () => void) => {
@@ -254,11 +274,26 @@ class ConnectionReads {
   authorityEpoch: string | undefined;
   readonly sessionTitles = new Map<string, string | undefined>();
   #offRoot: (() => void) | undefined;
+  #offState: (() => void) | undefined;
   #rootTimer: ReturnType<typeof setTimeout> | undefined;
   #unregister: (() => void) | undefined;
   constructor(readonly target: StudioClient) {}
   retainRoot() {
     clearTimeout(this.#rootTimer);
+    if (!this.#offRoot) {
+      const target = this.target as StudioClient & {
+        getState?(): ClientState;
+        onState?(listener: (state: ClientState) => void): () => void;
+      };
+      let prior = target.getState?.().connection;
+      if (prior?.authorityEpoch != null) this.#authority(prior.authorityEpoch);
+      this.#offState = target.onState?.(({ connection }) => {
+        const lost = prior?.resyncRequired;
+        prior = connection;
+        if (connection.phase === "bootstrapped" && !connection.resyncRequired && connection.authorityEpoch !== null)
+          this.#authority(connection.authorityEpoch, lost);
+      });
+    }
     this.#offRoot ??= this.target.subscribe({ scope: "all" }, event => {
       if (!this.projects.size) this.observeAuthority(event);
       for (const project of this.projects.values()) project.observe(event);
@@ -271,10 +306,11 @@ class ConnectionReads {
     }));
   }
   releaseRoot() {
-    if (this.#displayListeners.size || this.usagePending.size || this.pending.size || [...this.projects.values()].some(project => project.users > 0)) return;
+    if (this.#resets.size || this.#displayListeners.size || this.usagePending.size || this.pending.size || [...this.projects.values()].some(project => project.users > 0)) return;
     clearTimeout(this.#rootTimer);
     this.#rootTimer = setTimeout(() => {
       this.#offRoot?.(); this.#offRoot = undefined;
+      this.#offState?.(); this.#offState = undefined;
       // A replacement authority cannot be observed while the connection has no listeners.
       this.invalidateMetadata();
       this.#unregister?.(); this.#unregister = undefined;
@@ -287,10 +323,17 @@ class ConnectionReads {
     this.generation++; this.usage.clear(); this.usagePending.clear();
     for (const listener of this.#displayListeners) listener();
   }
+  #authority(authorityEpoch: number, restored = false) {
+    const prior = this.authorityEpoch;
+    this.authorityEpoch = String(authorityEpoch);
+    if (prior === undefined || (!restored && prior === this.authorityEpoch)) return;
+    this.invalidate();
+    const change: AuthorityReset = { generation: this.generation, authorityEpoch,
+      reason: prior === this.authorityEpoch ? "reconnected" : "epoch" };
+    for (const listener of this.#resets) listener(change);
+  }
   observeAuthority(event: ClientEvent) {
-    const authority = String(event.authorityEpoch);
-    if (this.authorityEpoch !== undefined && this.authorityEpoch !== authority) this.invalidate();
-    this.authorityEpoch = authority;
+    this.#authority(event.authorityEpoch);
     if (event.kind === "resync.required") this.invalidate();
     if (event.kind !== "command.receipt" || event.receipt.status !== "completed") return;
     const name = event.receipt.commandName;

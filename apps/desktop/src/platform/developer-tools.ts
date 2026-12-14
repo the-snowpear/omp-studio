@@ -8,7 +8,7 @@
  * report the missing Command Line Tools instead. Homebrew or other PATH
  * entries that shadow `/usr/bin` are unaffected.
  */
-import { execFile } from "node:child_process";
+import { execFile } from "./shell-process.js";
 import { accessSync, constants, existsSync } from "node:fs";
 import { posix } from "node:path";
 

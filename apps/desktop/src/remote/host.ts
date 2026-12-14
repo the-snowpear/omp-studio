@@ -1,3 +1,4 @@
+import { windowsJobs } from "../platform/windows-process.js";
 import { randomUUID } from "node:crypto";
 import { join, resolve, isAbsolute } from "node:path";
 import { privateEndpoint, type PlatformPort } from "@omp-studio/platform";
@@ -99,7 +100,7 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
       privateEndpoint: { createCurrentUserOnly: async () => ({ endpoint: await port.createPrivateEndpoint(stateDirectory), release: async () => {} }) },
       installer,
       managedInstall: { installDirectory: resolve(options.runtimeDirectory), trustedKeysDirectory: resolve(options.trustedKeysDirectory), environmentTrustedKeys: false, locateArtifact: async () => undefined },
-      resolver: { probe: createProcessProbe() },
+      resolver: { probe: createProcessProbe(windowsJobs ? { containment: windowsJobs } : {}) },
       runtimeSession: runtimes,
       deferredRuntime: true,
       facade: {

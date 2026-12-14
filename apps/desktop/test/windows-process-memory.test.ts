@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import childProcess, { type ChildProcess, type ExecFileException, type ExecFileOptions } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { test, type TestContext } from "node:test";
-import { windowsPrivateWorkingSets } from "../src/platform/windows-process-memory.js";
+import { legacyWorkingSets, windowsPrivateWorkingSets as sample } from "../src/platform/windows-process-memory.js";
+
+import { windowsProcesses } from "../src/platform/windows-process.js";
+
+const windowsPrivateWorkingSets = (pids: number[]) => sample(pids, legacyWorkingSets);
+test("native metrics count live resident pages and omit an unavailable pid", { skip: !windowsProcesses }, async () => {
+  const values = await sample([process.pid, 0xffffffff]);
+  assert.ok((values.get(process.pid) ?? 0) > 0);
+  assert.equal(values.has(0xffffffff), false);
+});
 
 interface ProbeCall {
   file: string;

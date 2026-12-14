@@ -15,9 +15,9 @@ import type {
   EvaluationContext,
   EvaluationWorkspaceOperation,
   JudgmentEvaluationSpec,
-  RuntimeModelChoice,
 } from "@omp-studio/studio-protocol";
-import type { DesktopRuntimeSessionPort } from "./host-composition.js";
+import { desktopText } from "./desktop-language-shared.js";
+import type { DesktopRuntimeSessionContext, DesktopRuntimeSessionPort } from "./host-composition.js";
 import { DesktopInteractionHost } from "./interaction-host.js";
 
 const coordinators = new WeakMap<object, EvaluationCoordinator>();
@@ -27,7 +27,8 @@ interface Options {
   workspace(id: string): Promise<string | undefined>;
   artifacts: ArtifactLibrary;
   revealDirectory?: ((path: string) => Promise<void>) | undefined;
-  ensureRuntime(): Promise<void>;
+  prepareLaunch(): Promise<DesktopRuntimeSessionContext>;
+  candidates(cwd: string): Promise<EvaluationContext["models"]>;
 }
 export function evaluationsFor(owner: object, options: Options): EvaluationCoordinator {
   const existing = coordinators.get(owner);
@@ -36,13 +37,16 @@ export function evaluationsFor(owner: object, options: Options): EvaluationCoord
     join(options.profileDirectory, "evaluations", "v1"),
     {
       ...(options.revealDirectory ? { reveal: options.revealDirectory } : {}),
+      async candidates(workspaceId) {
+        const cwd = await options.workspace(workspaceId);
+        return cwd ? options.candidates(cwd) : [];
+      },
       async open(workspaceId, attachSessionId): Promise<EvaluationWorker> {
-        await options.ensureRuntime();
         const cwd = await options.workspace(workspaceId);
         if (!cwd) throw new Error("Select an available workspace before creating an evaluation");
         const session = attachSessionId
           ? options.runtimes?.evaluationSession?.(attachSessionId)
-          : await options.runtimes?.openEvaluation?.({ workspaceId, cwd });
+          : await options.runtimes?.openEvaluation?.({ workspaceId, cwd }, await options.prepareLaunch());
         const initial = session?.controller.publication()?.snapshot;
         if (!session || !initial)
           throw new Error("The selected Runtime cannot host background evaluations");
@@ -103,31 +107,12 @@ export function evaluationsFor(owner: object, options: Options): EvaluationCoord
               return {
                 available: false,
                 models: [],
-                reason: "This Runtime needs the evaluation workspace update",
+                reason: desktopText("请更新 Runtime 以使用评测工作区", "Update the Runtime to use the evaluation workspace"),
                 runtimeVersion: session.hello()?.runtimeVersion ?? "unknown",
               };
-            const models: EvaluationContext["models"] = [];
-            let cursor: string | undefined;
-            do {
-              const page = (await invoke({
-                kind: "runtime.models.list",
-                ...(cursor ? { cursor } : {}),
-                limit: 200,
-              })) as { models: RuntimeModelChoice[]; nextCursor?: string };
-              models.push(
-                ...page.models.map(({ selector, name, provider, kind, image }) => ({
-                  selector,
-                  name,
-                  provider,
-                  kind,
-                  image,
-                })),
-              );
-              cursor = page.nextCursor;
-            } while (cursor);
             return {
               available: true,
-              models,
+              models: [],
               runtimeVersion: session.hello()?.runtimeVersion ?? "unknown",
             };
           },

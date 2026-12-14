@@ -174,7 +174,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
       if (!projectChanged && !waitForBody && project) requestAnimationFrame(() => { if (!closed) project?.warm(selectedSession); });
       return result;
     }),
-    query: (name, input) => measureSessionOperation(`query.${name}`, async () => {
+    query: (name, input, ...options) => measureSessionOperation(`query.${name}`, async () => {
       if (closed) throw new Error("Conversation client is closed");
       if (name === "session.transcript.readPage" && archive?.sessionId && (input as { sessionId?: string }).sessionId === archive.sessionId) {
         archiveReads ??= acquireProjectReads(archive.target, archive.workspaceId);
@@ -187,7 +187,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
         const read = async () => {
           const reader = await reads.client();
           if (closed) throw new Error("Conversation client is closed");
-          const page = await reader.query("session.transcript.readPage", pageInput);
+          const page = await reader.query("session.transcript.readPage", pageInput, ...options);
           if (closed) throw new Error("Conversation client is closed");
           return page;
         };
@@ -229,12 +229,12 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
           if (project && name === "session.transcript.readPage") {
             const pageInput = input as QueryInput<"session.transcript.readPage">;
             if (firstTranscriptPage(pageInput)) return await project.readFirstPage(pageInput.sessionId, async () => {
-              const page = await target.query("session.transcript.readPage", pageInput);
+              const page = await target.query("session.transcript.readPage", pageInput, ...options);
               if (closed) throw new Error("Conversation client is closed");
               return page;
             }) as never;
           }
-          return await target.query(name, input);
+          return await target.query(name, input, ...options);
         }
         finally { if (foreground) foreground.foreground--; }
       });

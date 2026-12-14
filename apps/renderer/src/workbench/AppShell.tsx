@@ -4073,7 +4073,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
               {...(chatAvailable ? { onNewPureChat: newPureChat } : {})}
               {...(runtime ? { runtime } : {})}
               {...(snapshot ? { snapshot } : {})}
-              {...(state.model.home ? { home: state.model.home } : {})}
               {...(state.model.history ? { history: state.model.history } : {})}
               {...(unifiedProjects ? { unifiedProjects } : {})}
               connectingProjectKey={connectingProjectKey}

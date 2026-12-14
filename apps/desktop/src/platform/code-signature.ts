@@ -4,7 +4,7 @@
  * Verifying the signature first gives the activation a clear reason instead.
  * Other platforms get the runner back unchanged.
  */
-import { execFile } from "node:child_process";
+import { execFile } from "./shell-process.js";
 import type { SelfCheckRunner } from "@omp-studio/runtime-installer";
 import { desktopText } from "../desktop-language-shared.js";
 

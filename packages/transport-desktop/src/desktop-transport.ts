@@ -31,6 +31,25 @@ class TransportClosedError extends Error {
   }
 }
 
+/** AbortSignal cannot cross Electron's context bridge. Only the owning
+ * renderer may cancel the opaque read id. Old preloads simply finish the read. */
+export async function cancellableQuery<T>(
+  signal: AbortSignal | undefined,
+  read: (id?: string) => Promise<T>,
+  cancel?: (id: string) => Promise<void>,
+): Promise<T> {
+  signal?.throwIfAborted();
+  if (!signal || !cancel) return read();
+  const id = crypto.randomUUID();
+  const abort = () => { void cancel(id).catch(() => {}); };
+  signal.addEventListener("abort", abort, { once: true });
+  try { return await read(id); }
+  finally {
+    signal.removeEventListener("abort", abort);
+    signal.throwIfAborted();
+  }
+}
+
 export class DesktopClientTransport implements ClientTransport {
   private closed = false;
   private closePromise: Promise<void> | null = null;
@@ -38,6 +57,13 @@ export class DesktopClientTransport implements ClientTransport {
 
   constructor(private readonly api: OmpStudioDesktopApi, private readonly contextId?: string) {}
   get supportsContexts(): boolean { return this.api.openContext !== undefined; }
+
+  onConnectionChange(listener: (connected: boolean) => void): Unsubscribe {
+    this.assertOpen();
+    const off = this.api.onConnectionChange?.(listener, this.contextId) ?? (() => {});
+    this.subscriptions.add(off);
+    return () => { if (this.subscriptions.delete(off)) off(); };
+  }
 
   async openContext(scope: ClientContextScope): Promise<ClientTransport> {
     this.assertOpen();
@@ -50,9 +76,9 @@ export class DesktopClientTransport implements ClientTransport {
     return this.api.bootstrap(this.contextId);
   }
 
-  async query<TName extends QueryName>(request: ClientQueryRequest<TName>): Promise<ClientQueryResponse<TName>> {
+  async query<TName extends QueryName>(request: ClientQueryRequest<TName>, signal?: AbortSignal): Promise<ClientQueryResponse<TName>> {
     this.assertOpen();
-    return this.api.query(request, this.contextId);
+    return cancellableQuery(signal, id => this.api.query(request, this.contextId, ...id ? [id] : []), this.api.cancelQuery);
   }
 
   async command<TName extends CommandName>(request: ClientCommandRequest<TName>): Promise<ClientCommandAccepted<TName>> {
