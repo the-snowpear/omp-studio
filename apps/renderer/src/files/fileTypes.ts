@@ -158,6 +158,18 @@ export function parseFileReference(value: string, explicitLink = false): FileRef
   }
   return { path, ...(location ? { line: Number(location[1]), ...(location[2] ? { column: Number(location[2]) } : {}) } : {}), ...(fragment ? { fragment } : {}) };
 }
+/** Inline code is often an API name. Explicit Markdown destinations bypass this filter. */
+export function isLikelyInlineFileReference(raw: string): boolean {
+  if (raw.length > 4096 || /[\r\n]/.test(raw)) return false;
+  const reference = parseFileReference(raw);
+  if (!reference) return false;
+  const { path, line } = reference;
+  if (line !== undefined || hasKnownFileExtension(path)) return true;
+  if (/^(?:\.env(?:\.[\w-]+)*|\.gitignore|\.gitattributes|\.dockerignore|\.npmrc|\.editorconfig|[Mm]akefile|Dockerfile|LICENSE|README|CHANGELOG)$/.test(path)) return true;
+  if (/^(?:[a-z]:[\\/]|\.{1,2}[\\/]|~[\\/]|[\\/])/i.test(path)) return true;
+  return /[\\/]/.test(path) && !/[\s()*?]/.test(path) && !/^[A-Z\d]+\/[A-Z\d]+\//.test(path);
+}
+
 export function relativeFileReference(base: string, path: string): string {
   if (/^file:/i.test(path)) {
     const decoded = decodeFileUrlPath(path);

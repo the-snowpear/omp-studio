@@ -8,6 +8,8 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
+import { isImageSource } from "../content/inline/ImageView";
+import { rehypeSafeHtml } from "../content/plugins/rehypeSafeHtml";
 import { parseFileReference } from "../files/fileTypes";
 import { commandLanguages } from "../highlight/commandLanguages";
 import { performanceOptions } from "../performanceOptions";
@@ -15,12 +17,12 @@ import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { estimateValueBytes } from "../valueBytes";
 import { RenderCache } from "./renderCache";
 
-export const HIGHLIGHT: NonNullable<Options["rehypePlugins"]> = [[rehypeHighlight, { detect: false, plainText: ["mermaid"], languages: commandLanguages, aliases: { powershell: ["pwsh", "ps1"] } }]];
+export const HIGHLIGHT: NonNullable<Options["rehypePlugins"]> = [rehypeSafeHtml, [rehypeHighlight, { detect: false, plainText: ["mermaid"], languages: commandLanguages, aliases: { powershell: ["pwsh", "ps1"] } }]];
 export function markdownUrlTransform(url: string, key: string): string {
-  return key === "href" || parseFileReference(url, true) ? url : defaultUrlTransform(url);
+  return key === "href" || (key === "src" ? isImageSource(url) : parseFileReference(url, true)) ? url : defaultUrlTransform(url);
 }
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype, { allowDangerousHtml: true });
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype, { allowDangerousHtml: true }).use(rehypeSafeHtml);
 const highlightedParser = parser().use(HIGHLIGHT);
 const cache = new RenderCache<{ source: string; tree: Root }>(256, 8 * 1024 * 1024);
 let hits = 0, misses = 0;

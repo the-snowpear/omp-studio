@@ -4,7 +4,7 @@ import type { WorkspacePathResolution } from "@omp-studio/client-contract";
 import { PreviewSurface } from "../preview/PreviewContext";
 import { registerFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { FileDocumentContext, FileLink, LocalFileImage, registerFileOpener } from "./fileLinks";
-import { registerPathResolver } from "./pathResolution";
+import { invalidateFilePathKinds, registerPathResolver } from "./pathResolution";
 import { SpillViewer } from "../conversation/SpillLink";
 
 vi.mock("../conversationWorkspace/Context", () => ({ useConversationView: () => ({ document: { ref: { targetId: "current-ssh", workspaceId: "current-workspace" } } }) }));
@@ -159,26 +159,32 @@ it("drops the old in-flight result when a resolver unmounts and is replaced", as
   expect(resolve).toHaveBeenCalledTimes(1);
 });
 
-it("recovers from a missing file on the bounded retry or on a later remount", async () => {
+it("caches missing files across remounts until hover, expiry or file changes", async () => {
   vi.useFakeTimers();
   const existing = new Set<string>();
   const resolve = vi.fn(async (paths: readonly string[]) => paths.map(path => ({ path, kind: existing.has(path) ? "file" as const : "missing" as const })));
   stops.push(registerPathResolver("standalone", resolve));
-  const links = <><FileLink href="generated/soon.txt">Soon</FileLink><FileLink href="generated/later.txt">Later</FileLink></>;
-  const view = render(links);
-  await advance(40);
-  expect(screen.queryAllByRole("link")).toHaveLength(0);
-  existing.add("generated/soon.txt");
+  const link = <FileLink href="generated/new.txt">New</FileLink>;
+  const view = render(link);
   await advance(1200);
-  expect(screen.getByRole("link", { name: "Soon" })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: "Later" })).toBeNull();
+  view.rerender(<></>);
+  view.rerender(link);
+  await advance(1200);
+  expect(resolve).toHaveBeenCalledOnce();
+  fireEvent.mouseEnter(screen.getByText("New"));
+  await advance(50);
   expect(resolve).toHaveBeenCalledTimes(2);
-  view.unmount();
-  existing.add("generated/later.txt");
-  render(links);
-  await advance(40);
-  expect(screen.getByRole("link", { name: "Later" })).toBeTruthy();
-  expect(resolve.mock.calls[2]?.[0]).toEqual(["generated/soon.txt", "generated/later.txt"]);
+  view.rerender(<></>);
+  await advance(15_001);
+  view.rerender(link);
+  await advance(50);
+  expect(resolve).toHaveBeenCalledTimes(3);
+  view.rerender(<></>);
+  existing.add("generated/new.txt");
+  act(() => invalidateFilePathKinds("current-ssh", "current-workspace"));
+  view.rerender(link);
+  await advance(50);
+  expect(screen.getByRole("link", { name: "New" })).toBeTruthy();
 });
 
 it("classifies and opens markdown links relative to the file on its own Host", async () => {

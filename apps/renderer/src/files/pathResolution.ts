@@ -10,12 +10,13 @@ type Probe = { path: string; target: PathTarget; group: string; readyAt: number;
 const MAX_RESOLVE_BATCH = 64;
 const FLUSH_DELAY_MS = 40;
 const RETRY_DELAY_MS = 500;
+const MISSING_TTL_MS = 15_000;
 const MAX_CLASSIFIED = 4_096;
 const pathGroup = (target: PathTarget) => JSON.stringify([target.targetId, target.workspaceId]);
 const pathKey = (path: string, target: PathTarget) => JSON.stringify([pathGroup(target), path]);
 
 class PathResolutionQueue {
-  private readonly kinds = new Map<string, FilePathKind>();
+  private readonly kinds = new Map<string, { kind: FilePathKind; target: PathTarget; expires: number }>();
   private readonly pending = new Map<string, Probe>();
   private readonly watched = new Map<string, Probe>();
   private readonly watchers = new Map<string, Set<() => void>>();
@@ -24,7 +25,10 @@ class PathResolutionQueue {
 
   constructor(readonly resolve: PathResolver) {}
 
-  kind(key: string) { return this.kinds.get(key); }
+  kind(key: string) {
+    const entry = this.kinds.get(key);
+    return entry && entry.expires > Date.now() ? entry.kind : undefined;
+  }
 
   watch(key: string, path: string, target: PathTarget, group: string, listener: () => void): () => void {
     const listeners = this.watchers.get(key) ?? new Set<() => void>();
@@ -32,7 +36,7 @@ class PathResolutionQueue {
     this.watchers.set(key, listeners);
     if (!this.watched.has(key)) {
       this.watched.set(key, { path, target, group, readyAt: 0, retried: false });
-      this.refresh(key);
+      if (this.kind(key) !== "missing") this.refresh(key);
     }
     return () => {
       listeners.delete(listener);
@@ -40,8 +44,6 @@ class PathResolutionQueue {
       this.watchers.delete(key);
       this.watched.delete(key);
       this.pending.delete(key);
-      // A remounted link gets a fresh chance if the file appeared while it was offscreen.
-      if (this.kinds.get(key) === "missing") this.kinds.delete(key);
     };
   }
 
@@ -54,9 +56,11 @@ class PathResolutionQueue {
   }
 
   invalidate(targetId: string | null, workspaceId?: string) {
+    const matches = (target: PathTarget) => target.targetId === targetId
+      && (workspaceId === undefined || !target.workspaceId || target.workspaceId === workspaceId);
+    for (const [key, entry] of this.kinds) if (matches(entry.target)) this.kinds.delete(key);
     for (const [key, probe] of this.watched) {
-      if (probe.target.targetId !== targetId || workspaceId !== undefined && probe.target.workspaceId !== workspaceId && probe.target.workspaceId !== "") continue;
-      this.kinds.delete(key);
+      if (!matches(probe.target)) continue;
       this.pending.delete(key);
       this.refresh(key);
       for (const listener of this.watchers.get(key) ?? []) listener();
@@ -64,8 +68,13 @@ class PathResolutionQueue {
   }
 
   private publish(key: string, kind: FilePathKind) {
-    if (this.kinds.get(key) === kind) return;
-    this.kinds.set(key, kind);
+    const probe = this.watched.get(key);
+    if (!probe) return;
+    const previous = this.kind(key);
+    this.kinds.delete(key);
+    this.kinds.set(key, { kind, target: probe.target, expires: kind === "missing" ? Date.now() + MISSING_TTL_MS : Infinity });
+    if (this.kinds.size > MAX_CLASSIFIED) this.kinds.delete(this.kinds.keys().next().value!);
+    if (previous === kind) return;
     for (const listener of this.watchers.get(key) ?? []) listener();
   }
 
@@ -124,11 +133,10 @@ class PathResolutionQueue {
           // a rejected query leaves the path unknown.
           const kind = reported ?? (fulfilled ? "deferred" : undefined);
           if (kind !== undefined) this.publish(key, kind);
-          if ((reported === undefined || kind === "missing") && !probe.retried && this.watchers.has(key)) {
+          if (reported === undefined && !probe.retried && this.watchers.has(key)) {
             this.pending.set(key, { ...probe, retried: true, readyAt: Date.now() + RETRY_DELAY_MS });
           }
         }
-        while (this.kinds.size > MAX_CLASSIFIED) this.kinds.delete(this.kinds.keys().next().value!);
         this.draining = false;
       }
     }
@@ -158,7 +166,7 @@ export function registerPathResolver(owner: string, resolve: PathResolver): () =
   };
 }
 
-/** File changes invalidate only the active references on that Host/workspace. */
+/** File changes invalidate mounted and cached references on that Host/workspace. */
 export function invalidateFilePathKinds(targetId: string | null, workspaceId?: string) {
   for (const queue of resolvers.values()) queue.invalidate(targetId, workspaceId);
 }

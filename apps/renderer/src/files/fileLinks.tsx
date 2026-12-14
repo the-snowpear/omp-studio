@@ -240,10 +240,9 @@ export function FileLink({ href, children, inline = false }: { href: string; chi
       } else setFailure(resolved === "missing" ? "missing" : "unavailable");
     } finally { setOpening(false); }
   };
-  return <span className="file-path-reference" onMouseEnter={preview ? undefined : refresh}>
+  return <span className="file-path-reference" onMouseEnter={preview ? undefined : refresh} onFocus={preview ? undefined : refresh} tabIndex={kind === "missing" && !preview ? 0 : undefined}>
     {clickable ? <a href={href} className={`file-reference${kind === "directory" ? " is-directory" : kind === "deferred" ? " is-deferred" : ""}`}
       aria-busy={opening || undefined} data-tip={opening ? (zh ? "正在确认路径…" : "Checking path…") : kind === "deferred" ? (zh ? "点击确认并打开此路径" : "Check and open this path") : undefined}
-      onFocus={preview ? undefined : refresh}
       onContextMenu={event => {
         event.preventDefault();
         event.stopPropagation();

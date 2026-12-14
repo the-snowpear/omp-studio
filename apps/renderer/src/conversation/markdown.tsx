@@ -15,8 +15,10 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { withMarkdownSource } from "./markdownSource";
 import { SpillLink, hasStudioInternalScheme, isSpillUri, isStudioInternalUri, linkSpillText } from "./SpillLink";
-import { FileLink, LocalFileImage } from "../files/fileLinks";
-import { parseFileReference } from "../files/fileTypes";
+import { FileLink } from "../files/fileLinks";
+import { ImageView, isImageSource } from "../content/inline/ImageView";
+import { rehypeSafeHtml } from "../content/plugins/rehypeSafeHtml";
+import { isLikelyInlineFileReference, parseFileReference } from "../files/fileTypes";
 import { NumericMarkdownTable } from "./NumericMarkdownTable";
 import { useStreamingInk } from "./streamingInk";
 import { SvgFigureImage } from "../graphics/SvgFigureImage";
@@ -37,7 +39,7 @@ export function RichTextAtomChip({ atom }: { atom: RichTextAtom }) {
       : atom.type === "paste" ? `${zh ? "粘贴" : "Paste"}${atom.n}` : atom.type === "model" ? atom.name : atom.type === "skill" ? atom.name : atom.label;
   const preview = atom.type === "paste" ? <pre>{richTextToPlainCopy(atom.content)}</pre>
     : atom.type === "model" ? <><strong>{atom.name}</strong><br /><code>{atom.selector}</code></>
-      : (atom.type === "image" || atom.type === "video") && atom.link ? <><LocalFileImage src={atom.link} alt={label} /><small>{atom.dims ? `${atom.dims.w} × ${atom.dims.h}` : label}</small></> : null;
+      : (atom.type === "image" || atom.type === "video") && atom.link ? <><ImageView src={atom.link} alt={label} /><small>{atom.dims ? `${atom.dims.w} × ${atom.dims.h}` : label}</small></> : null;
   return <span className="atom-hover"><span className={`cm-chip cm-chip-${atom.type} is-static`} tabIndex={preview ? 0 : undefined}
     aria-label={label}>
     <Icon name={atom.type === "secret" ? "lock" : atom.type === "image" ? "image" : atom.type === "video" ? "play" : atom.type === "model" ? "bot" : "file"} extra="sm" />
@@ -73,7 +75,7 @@ const MAX_HIGHLIGHT_CHARS = 96 * 1024;
 
 export function isSafeMarkdownUrl(value: string, image = false): boolean {
   const url = markdownWebUrl(value.trim());
-  if (image) return /^https?:\/\//i.test(url) || parseFileReference(url, true) !== null;
+  if (image) return isImageSource(url);
   if (parseFileReference(url, true)) return true;
   return /^(?:https?:|mailto:)/i.test(url) || /^(?:[/.#?]|[^:\s]+$)/.test(url);
 }
@@ -159,12 +161,7 @@ function componentsFor(streaming: boolean, magic: boolean, highlightEligible = f
       if (isSpillUri(url)) return <SpillLink uri={url}>{children}</SpillLink>;
       return parseFileReference(url, true) ? <FileLink href={url}>{prose(children)}</FileLink> : <ExtensionAwareLink href={markdownWebUrl(url)} safe={isSafeMarkdownUrl(url)}>{prose(children)}</ExtensionAwareLink>;
     },
-    img: ({ src, alt }) => {
-      if (staticPreview) return alt ? <span className="md-static-image">{alt}</span> : null;
-      const url = typeof src === "string" ? src.trim() : "";
-      if (parseFileReference(url, true)) return <LocalFileImage src={url} alt={alt ?? ""} />;
-      return isSafeMarkdownUrl(url, true) ? <img src={markdownWebUrl(url)} alt={alt ?? ""} loading="lazy" decoding="async" referrerPolicy="no-referrer" /> : null;
-    },
+    img: ({ src, alt }) => <ImageView src={typeof src === "string" ? src : ""} alt={alt ?? ""} local={!staticPreview} interactive={!staticPreview} />,
     table: ({ children,node }) => staticPreview
       ? <div className="md-table-wrap"><table>{children}</table></div>
       : <NumericMarkdownTable node={node} streaming={streaming}>{children}</NumericMarkdownTable>,
@@ -179,7 +176,7 @@ function componentsFor(streaming: boolean, magic: boolean, highlightEligible = f
       if (staticPreview) return <code className="chip-code">{children}</code>;
       const text = nodeText(children);
       if (isSpillUri(text) || isStudioInternalUri(text)) return <code className="chip-code"><SpillLink uri={text}>{children}</SpillLink></code>;
-      return <code className="chip-code">{parseFileReference(text) ? <FileLink href={text} inline>{children}</FileLink> : children}</code>;
+      return <code className="chip-code">{isLikelyInlineFileReference(text) ? <FileLink href={text} inline>{children}</FileLink> : children}</code>;
     },
     pre: ({ children }) => {
       const child = Array.isArray(children) ? children[0] : children;
@@ -204,7 +201,7 @@ function componentsFor(streaming: boolean, magic: boolean, highlightEligible = f
 
 const MarkdownBlock = memo(function MarkdownBlock({ text, streaming, magic, staticPreview, sourceOffset, historical = false }: { text: string; streaming: boolean; magic: boolean; staticPreview: boolean; sourceOffset?: number | undefined; historical?: boolean }) {
   const highlightEligible = !streaming && text.length <= MAX_HIGHLIGHT_CHARS;
-  const plugins = highlightEligible && !performanceOptions.highlightWorker ? HIGHLIGHT : undefined;
+  const plugins = highlightEligible && !performanceOptions.highlightWorker ? HIGHLIGHT : [rehypeSafeHtml];
   const components = useMemo(() => {
     const base = componentsFor(streaming, magic, highlightEligible, staticPreview);
     return sourceOffset === undefined ? base : withMarkdownSource(base, sourceOffset);
@@ -270,5 +267,5 @@ export const MarkdownText = memo(function MarkdownText({ text, streaming = false
 });
 
 export const MarkdownInline = memo(function MarkdownInline({ text, magicKeywords = false }: { text: string; magicKeywords?: boolean; k?: string }) {
-  return <span className="md-inline"><ReactMarkdown urlTransform={markdownUrlTransform} remarkPlugins={REMARK} components={componentsFor(false, magicKeywords)} unwrapDisallowed>{text}</ReactMarkdown></span>;
+  return <span className="md-inline"><ReactMarkdown urlTransform={markdownUrlTransform} remarkPlugins={REMARK} rehypePlugins={[rehypeSafeHtml]} components={componentsFor(false, magicKeywords)} unwrapDisallowed>{text}</ReactMarkdown></span>;
 });
