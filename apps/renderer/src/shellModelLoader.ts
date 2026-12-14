@@ -1,4 +1,4 @@
-import type { StudioClient, ClientBootstrap, DiagnosticReadModel, EnvironmentReadModel, HomeReadModel, SessionHistoryReadModel, WorkspaceListReadModel, WorkspaceId } from "@omp-studio/client-contract";
+import type { StudioClient, ClientBootstrap, DiagnosticReadModel, EnvironmentReadModel, SessionHistoryReadModel, WorkspaceListReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { OperatorCommandManifest } from "@omp-studio/studio-protocol";
 import { queryWithTimeout } from "./updateCheck";
 
@@ -8,7 +8,6 @@ export interface ShellModel {
   commandManifest?: OperatorCommandManifest;
   diagnostics?: DiagnosticReadModel;
   history?: SessionHistoryReadModel;
-  home?: HomeReadModel;
   workspaces?: WorkspaceListReadModel;
 }
 
@@ -83,7 +82,6 @@ export function createShellModelLoader(client: StudioClient, options?: { readonl
       }
       add("history", scope.workspace, async () => ({ history: await client.query("history.list", { limit: 20, status: "active", ...(scope.workspaceId === undefined ? {} : { workspaceId: scope.workspaceId }) }) }));
       if (!scope.connecting) add("environment", `${scope.environment}${localeSuffix}`, async () => ({ environment: await queryWithTimeout(() => client.query("environment.get", {})) }));
-      if (route === "home") add("home", `${scope.workspace}${localeSuffix}`, async () => ({ home: await client.query("home.get", {}) }));
       if (route === "diagnostics") add("diagnostics", `${scope.environment}${localeSuffix}`, async () => ({ diagnostics: await client.query("diagnostics.get", {}) }));
       await Promise.allSettled(requests);
       if (flushPromise) await flushPromise;
@@ -99,7 +97,6 @@ export function createShellModelLoader(client: StudioClient, options?: { readonl
           console.warn(`[omp-studio] shell model ${name} failed`, error);
         }
       };
-      if (route === "home") await run("home", `${scope.workspace}${localeSuffix}`, async () => ({ home: await client.query("home.get", {}) }));
       if (route === "diagnostics") await run("diagnostics", `${scope.environment}${localeSuffix}`, async () => ({ diagnostics: await client.query("diagnostics.get", {}) }));
     },
   };

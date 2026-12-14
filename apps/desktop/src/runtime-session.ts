@@ -98,6 +98,7 @@ class RuntimePoolCoordinator {
 }
 
 interface WorkerLaunchOptions {
+  trusted?: DesktopRuntimeSessionContext;
   resumeSessionId?: string | undefined;
   launchWorkspace?: { workspaceId: string; cwd: string } | undefined;
   model?: string | undefined;
@@ -500,9 +501,9 @@ export function createDesktopRuntimeSessionPort(
     return runtimeEpoch;
   };
 
-  const getLeaseStore = (): SessionLeaseStore => {
+  const getLeaseStore = (source = context): SessionLeaseStore => {
     if (leaseStore !== undefined) return leaseStore;
-    const profileDirectory = context?.profileDirectory;
+    const profileDirectory = source?.profileDirectory;
     if (profileDirectory === undefined) throw new Error("Runtime context is not initialized");
     leaseStore = new FileSessionLeaseStore({ directory: join(profileDirectory, "broker", "session-leases") });
     return leaseStore;
@@ -615,6 +616,7 @@ export function createDesktopRuntimeSessionPort(
    * reusing the active pointer there would silently migrate a Session.
    */
   const launchWorker = async ({
+    trusted,
     resumeSessionId,
     launchWorkspace,
     model,
@@ -629,7 +631,7 @@ export function createDesktopRuntimeSessionPort(
     if (requestedId !== undefined && residents.has(requestedId)) throw new Error(desktopText("会话已有常驻 Worker，不能重复启动", "This session already has a resident Worker; a second launch is not allowed"));
     const signal = lifetime.signal;
     signal.throwIfAborted();
-    const launchContext = context;
+    const launchContext = trusted ?? context;
     const target = launchWorkspace ?? workspace;
     if (launchContext === undefined || target === undefined) {
       options.log?.write(
@@ -667,7 +669,7 @@ export function createDesktopRuntimeSessionPort(
       const selected = chatWorkspace ? { ...target, cwd: await chatWorkspace.ensure() } : target;
       // --session-id may also open an existing transcript and needs a writer lease.
       if (requestedId !== undefined) {
-        worker.lease = await getLeaseStore().acquire({ sessionId: requestedId, ownerId });
+        worker.lease = await getLeaseStore(launchContext).acquire({ sessionId: requestedId, ownerId });
       }
       signal.throwIfAborted();
       const session = await port.start({ ...launchContext, workspace: selected }, signal);
@@ -685,7 +687,7 @@ export function createDesktopRuntimeSessionPort(
         await worker.lease?.release();
         worker.lease = undefined;
       }
-      const lease = worker.lease ??= await getLeaseStore().acquire({ sessionId: snapshot.sessionId, ownerId });
+      const lease = worker.lease ??= await getLeaseStore(launchContext).acquire({ sessionId: snapshot.sessionId, ownerId });
       signal.throwIfAborted();
       if (residents.has(snapshot.sessionId)) {
         throw new Error("Runtime Worker returned an already-resident Session identity");
@@ -1003,8 +1005,8 @@ export function createDesktopRuntimeSessionPort(
       });
     },
     evaluationSession(sessionId) { return residents.get(sessionId)?.session; },
-    openEvaluation(target) {
-      return runScoped(`eval:${randomUUID()}`, () => launchWorker({ launchWorkspace: target, noContextFiles: true, evaluation: true }));
+    openEvaluation(target, trusted) {
+      return runScoped(`eval:${randomUUID()}`, () => launchWorker({ trusted, launchWorkspace: target, noContextFiles: true, evaluation: true }));
     },
     releaseEvaluation(sessionId) {
       return coordinator.runScoped(`session:${sessionId}`, async () => {

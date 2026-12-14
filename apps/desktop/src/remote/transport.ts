@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn } from "../platform/shell-process.js";
 import type { ClientBootstrap, ClientCommandAccepted, ClientCommandRequest, ClientEvent, ClientQueryRequest, ClientQueryResponse, ClientTransport, CommandName, QueryName, SubscriptionScope, Unsubscribe, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { eventMatchesScope } from "@omp-studio/client";
 import { remoteLaunchCommand, type RemotePlatform, type RemoteShell, type SshConnection } from "./platform.js";

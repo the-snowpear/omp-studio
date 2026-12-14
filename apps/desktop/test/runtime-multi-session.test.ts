@@ -301,6 +301,18 @@ const context = {
 const WORKSPACE_A = { workspaceId: "workspace-a", cwd: "C:/workspace" };
 const WORKSPACE_B = { workspaceId: "workspace-b", cwd: "C:/other" };
 
+test("evaluation-only preparation uses the trusted context without starting or selecting a chat", async () => {
+  const { port, state } = createHarness();
+  const session = await port.openEvaluation!(WORKSPACE_B, context);
+  assert.ok(session);
+  assert.equal(state.created.length, 1);
+  assert.equal(state.launchedIn[0]?.workspaceId, WORKSPACE_B.workspaceId);
+  assert.equal(port.listResidents?.().activeSessionId, undefined);
+  assert.deepEqual(state.adopted, []);
+  await port.stop();
+  assert.equal(state.stopped.length, 1);
+});
+
 function forkGrantHarness() {
   const h = createHarness();
   const calls: Array<{ sessionId: string; operation: StudioForkGrantOperation }> = [];

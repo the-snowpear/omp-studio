@@ -1,6 +1,6 @@
 // Keep electron-updater's pinned block planning in one place. Requests and
 // cancellation are ours so an ignored Range cannot send full files repeatedly.
-import { spawn } from "node:child_process";
+import { spawn } from "./platform/shell-process.js";
 import { open, type FileHandle } from "node:fs/promises";
 import { computeOperations, OperationKind } from "electron-updater/out/differentialDownloader/downloadPlanBuilder.js";
 import type { DifferentialInput } from "./differential-artifact.js";

@@ -286,9 +286,9 @@ function createProductionAuthorityLockServices(): Win32AuthorityLockServices {
     ? createWin32AuthorityLiveness()
     : createPosixAuthorityLiveness({
         // macOS has a per-user temp root; Linux shares /tmp and needs a uid scope.
-        socketDirectory: () => ensurePrivateSocketDirectory(
+        socketDirectory: async () => ensurePrivateSocketDirectory(
           process.platform === "linux" ? `authority-${process.getuid!()}` : "authority",
-          { tmpRoot: desktopSocketTmpRoot() },
+          { tmpRoot: await desktopSocketTmpRoot() },
         ),
       });
   return {

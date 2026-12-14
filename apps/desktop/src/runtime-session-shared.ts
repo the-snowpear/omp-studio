@@ -96,8 +96,8 @@ export function selectVerifiedCommandManifest(
  * (sun_path limit). Desktop live audio derives the same directory to check the
  * endpoint a Runtime advertises.
  */
-export function runtimeSocketDirectory(profileDirectory: string): Promise<string> {
-  return ensurePrivateSocketDirectory(`profile:${resolve(profileDirectory)}`, { tmpRoot: desktopSocketTmpRoot() });
+export async function runtimeSocketDirectory(profileDirectory: string): Promise<string> {
+  return ensurePrivateSocketDirectory(`profile:${resolve(profileDirectory)}`, { tmpRoot: await desktopSocketTmpRoot() });
 }
 
 export function errorDetail(error: unknown): string {

@@ -1,12 +1,8 @@
 /**
  * Homepage token-usage adapter.
  *
- * Reads cached aggregates from ~/.omp/stats.db and refreshes it via the
- * official `omp stats --summary` CLI in the background (throttled). Paths,
- * session files and folders never leave this module. Opening the native
- * dashboard spawns a hidden
- * `omp stats` (not used as the `usage.get` sync mechanism). On Windows the
- * child is not detached — Node's `detached: true` would create a console.
+ * Snapshot reads only touch the local database. Turn completion and idle
+ * maintenance share one throttled sync. The dashboard is explicitly requested.
  */
 
 import { execFile, spawn } from "node:child_process";
@@ -293,7 +289,7 @@ async function readUsageDb(dbPath: string, nowMs: number): Promise<TokenUsageRea
   };
 }
 
-export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): HostUsageService {
+export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): HostUsageService & { sync(): Promise<void> } {
   const home = options.home ?? homedir();
   const statsDbPath = options.statsDbPath ?? getStatsDbPath(home);
   const locateOmp = options.locateOmp ?? defaultLocateOmp;
@@ -357,40 +353,32 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
     return result;
   }
 
-  let lastSyncAt: number | undefined;
+  let nextSyncAt = 0;
+  let lastSyncedAt: string | undefined;
+  let failures = 0;
   let inflight: Promise<void> | undefined;
-  let locating: Promise<string | undefined> | undefined;
-  let ompMissing = false;
+  let syncError: "missing" | "failed" | undefined;
   let cached: { readonly key: string; readonly model: TokenUsageReadModel } | undefined;
   let reading: { readonly key: string; readonly result: Promise<TokenUsageReadModel | undefined> } | undefined;
 
-  async function syncOnce(): Promise<void> {
-    if (inflight !== undefined) return inflight;
-    if (lastSyncAt !== undefined && now() - lastSyncAt < throttleMs) return;
-    // Cover the locator as well as exec with the same flight. Empty models
-    // may await only the locator to explain a missing installation.
+  async function sync(): Promise<void> {
+    if (inflight) return inflight;
+    if (now() < nextSyncAt) return;
     inflight = (async () => {
-      let exe: string | undefined;
       try {
-        const probe = Promise.resolve(locateOmp());
-        locating = probe.then(
-          (value) => { ompMissing = value === undefined; return value; },
-          () => { ompMissing = true; return undefined; },
-        );
-        exe = await probe;
-      } catch {
-        exe = undefined;
-      }
-      ompMissing = exe === undefined;
-      if (exe !== undefined) {
-        try {
-          await exec(exe, ["stats", "--summary"]);
-        } catch {
-          /* keep going; an existing stats.db may still be readable */
+        const exe = await locateOmp();
+        if (!exe) syncError = "missing";
+        else if ((await exec(exe, ["stats", "--summary"])).code !== 0) syncError = "failed";
+        else {
+          syncError = undefined;
+          lastSyncedAt = isoNow(now());
         }
+      } catch {
+        syncError = "failed";
       }
     })().finally(() => {
-      lastSyncAt = now();
+      failures = syncError ? Math.min(5, failures + 1) : 0;
+      nextSyncAt = now() + throttleMs * 2 ** failures;
       inflight = undefined;
     });
     return inflight;
@@ -414,36 +402,20 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
   }
 
   return {
+    sync,
     async get(): Promise<TokenUsageReadModel> {
-      let nowMs = now();
-      let key = await usageDbKey(statsDbPath, nowMs);
-      if (cached === undefined && key === undefined) {
-        // A cold profile needs the first sync to create stats.db.
-        await syncOnce();
-        nowMs = now();
-        key = await usageDbKey(statsDbPath, nowMs);
-      } else {
-        void syncOnce().catch(() => {});
-      }
-      const model = await readCachedUsage(key, nowMs);
-      if (model !== undefined && model.days.length > 0) return model;
-      // Preserve the installation hint for an empty/unreadable database, but
-      // never wait for the stats child when a database already exists.
-      await locating;
-      const syncError = ompMissing
+      const nowMs = now();
+      const key = await usageDbKey(statsDbPath, nowMs);
+      const model = await readCachedUsage(key, nowMs) ?? cached?.model;
+      if (model?.days.length) return lastSyncedAt ? { ...model, lastSyncedAt } : model;
+      const unavailableReason = syncError === "missing"
         ? hostText("未找到 omp。安装 OMP 或将其加入 PATH 后即可同步用量。", "omp was not found. Install OMP or add it to PATH to sync usage.")
-        : undefined;
-      if (model !== undefined) {
-        return syncError === undefined ? model : { ...model, unavailableReason: syncError };
-      }
-      const generatedAt = isoNow(nowMs);
-      if (syncError !== undefined) {
-        return emptyModel(generatedAt, syncError);
-      }
-      if (key !== undefined) {
-        return emptyModel(generatedAt, hostText("无法读取用量库。", "Unable to read the usage database."));
-      }
-      return emptyModel(generatedAt, hostText("尚未同步到用量数据。可点击「打开 OMP Stats」生成统计库。", "No usage data synced yet. Click Open OMP Stats to build the stats database."));
+        : syncError === "failed"
+          ? hostText("用量同步失败，将稍后重试。", "Usage sync failed. Studio will retry later.")
+          : key !== undefined && !model
+            ? hostText("无法读取用量库。", "Unable to read the usage database.")
+            : hostText("尚未同步到用量数据。可点击「打开 OMP Stats」生成统计库。", "No usage data synced yet. Click Open OMP Stats to build the stats database.");
+      return { ...(model ?? emptyModel(isoNow(nowMs))), unavailableReason, ...(lastSyncedAt && { lastSyncedAt }) };
     },
 
     async dashboard(input): Promise<StatsDashboardReadModel> {

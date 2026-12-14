@@ -88,11 +88,12 @@ test("concurrent evaluation surfaces reuse one prepared Worker and release it wh
     open: async () => { opened++; requested.resolve(); return opening.promise; },
   }, new ArtifactLibrary({ profileDirectory: directory }));
   t.after(async () => { await coordinator.shutdown(); await rm(directory, { recursive: true, force: true }); });
-  const contexts = Promise.all([coordinator.context("workspace"), coordinator.context("workspace")]);
+  await Promise.all([coordinator.context("workspace"), coordinator.context("workspace")]);
+  assert.equal(opened, 0, "browsing and returning never acquire a Worker");
+  const plans = Promise.all([coordinator.prepare(benchmarkInput), coordinator.prepare(benchmarkInput)]);
   await requested.promise;
   opening.resolve(completedWorker({ release: async () => { released++; } }));
-  await contexts;
-  await coordinator.prepare(benchmarkInput);
+  await plans;
   const result = await coordinator.start(benchmarkInput);
   assert.equal(result.state, "completed");
   assert.equal(opened, 1);

@@ -8,7 +8,7 @@
  * signed bundle, and then verifies that copy against the Ed25519 signature and
  * checksums: those remain the trust gate for what gets published.
  */
-import { execFile } from "node:child_process";
+import { execFile } from "./shell-process.js";
 
 export const QUARANTINE_ATTRIBUTE = "com.apple.quarantine";
 

@@ -17,23 +17,23 @@ test("desktop host mode follows explicit overrides, LAN listeners and remembered
   t.after(() => rm(stateDirectory, { recursive: true, force: true }));
   const web = join(stateDirectory, "web");
   const mode = (override?: string) => resolveDesktopHostMode({ stateDirectory, env: { OMP_STUDIO_HOST_MODE: override } });
-  assert.equal(await mode(), "in-process");
+  assert.equal(await mode(), "exclusive");
   assert.equal(await mode("standalone"), "standalone");
   await mkdir(web);
   await writeFile(join(web, "listener.json"), JSON.stringify({ ip: "192.168.1.8" }));
   assert.equal(await mode(), "standalone");
-  assert.equal(await mode("in-process"), "in-process");
+  assert.equal(await mode("exclusive"), "standalone", "an old override must not strand paired clients");
   await writeFile(join(web, "listener.json"), JSON.stringify({ ip: "  " }));
-  assert.equal(await mode(), "in-process");
+  assert.equal(await mode(), "exclusive");
   for (const name of ["local-devices.json", "lan-devices.json"]) {
     await writeFile(join(web, name), JSON.stringify([{ name: "Tablet" }]));
     assert.equal(await mode("unknown"), "standalone");
     await writeFile(join(web, name), "[]");
-    assert.equal(await mode(), "in-process");
+    assert.equal(await mode(), "exclusive");
   }
   await writeFile(join(web, "listener.json"), "{");
   await writeFile(join(web, "lan-devices.json"), "{}");
-  assert.equal(await mode(), "in-process");
+  assert.equal(await mode(), "exclusive");
 });
 
 test("desktop shares the live Host and shuts down only the Host it owns", async t => {
@@ -41,10 +41,9 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
   t.after(() => rm(profile, { recursive: true, force: true }));
   Object.assign(process.env, {
     APPDATA: profile, LOCALAPPDATA: profile, HOME: profile, USERPROFILE: profile,
-    XDG_CONFIG_HOME: profile, OMP_AGENT_DIR: join(profile, "agent"), OMP_STUDIO_HOST_MODE: "in-process",
+    XDG_CONFIG_HOME: profile, OMP_AGENT_DIR: join(profile, "agent"), OMP_STUDIO_HOST_MODE: "exclusive",
   });
   const { createSharedDesktopHostFactory, SharedHostConnection } = await import("../src/web/client.js");
-  const { desktopConversationViews } = await import("../src/desktop-performance.js");
   const { desktopPaths } = await import("../src/platform/desktop-paths.js");
   const { connectLocalChannel } = await import("../src/web/local-channel.js");
   const { activeArtifactLibrary } = await import("../src/artifact-library.js");
@@ -54,8 +53,7 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
   const entry = fileURLToPath(new URL("../src/web/main.js", import.meta.url));
   const launch = { executable: process.execPath, entry, rendererDirectory: profile, port: 0 };
 
-  for (const independent of [false, true]) {
-    await t.test(`the ${independent ? "independent" : "embedded"} Host serves the workbench before the Runtime trial ends`, async t => {
+  await t.test("the independent Host serves the workbench before the Runtime trial ends", async t => {
       const { HostBackend } = await import("@omp-studio/studio-host");
       const { startSharedHost } = await import("../src/web/daemon.js");
       let release!: () => void;
@@ -65,9 +63,9 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
         throw new Error("Runtime unavailable");
       });
       const timeout = setTimeout(release, 10_000);
-      const host = independent ? await startSharedHost({
+      const host = await startSharedHost({
         ...launch, bundleVersion: createHash("sha256").update(await readFile(entry)).digest("hex"),
-      }) : undefined;
+      });
       const startupProgress = createStartupProgress(() => {});
       const factory = createSharedDesktopHostFactory(launch, { startupProgress });
       const desktop = await factory.create();
@@ -91,50 +89,57 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
         await host?.close();
       }
     });
-  }
 
-  await t.test("embedded Host serves bootstrap, artifacts, view reports and local HTTP, then releases the profile", async () => {
+  await t.test("desktop uses a separate process with private IPC only and waits for exit", async () => {
     const factory = createSharedDesktopHostFactory(launch);
     const desktop = await factory.create();
     const client = await factory.connection();
-    const { origin } = await client.call<WebStatus>("status");
-    let visible: ReadonlySet<string> | undefined;
-    const unregister = desktopConversationViews.registerController({ epoch: () => 7, setVisibleSessions: ids => { visible = ids; } });
     try {
+      assert.notEqual(client.pid, process.pid);
+      assert.ok(client.authorityEpoch);
+      assert.equal((await client.call<WebStatus>("status")).origin, "");
       assert.equal((await desktop.transport.bootstrap()).contractVersion, CLIENT_CONTRACT_VERSION);
+      assert.equal(await desktop.confirmClose?.(), true);
+      await desktop.inputPreferences?.();
       const storage = await activeArtifactLibrary().state();
       assert.equal(storage.writable, true);
       assert.deepEqual(await client.call("artifacts.state"), storage);
       const observer = new SharedHostConnection(await connectLocalChannel(state));
       try {
         await observer.initialize();
-        assert.equal(await client.call("view.report", { runtimeEpoch: 7, visibleSessionIds: ["visible"] }), true);
-        assert.deepEqual(visible, new Set(["visible"]));
+        assert.equal(observer.authorityEpoch, client.authorityEpoch);
       } finally { await observer.close(); }
-      const response = await fetch(origin);
-      assert.equal(response.status, 200);
-      assert.match(await response.text(), /Studio/u);
-    } finally {
-      unregister();
-      await desktop.shutdown();
-    }
+    } finally { await desktop.shutdown(); }
     await assert.rejects(readFile(endpoint), { code: "ENOENT" });
-    await assert.rejects(fetch(origin));
+    assert.throws(() => process.kill(client.pid, 0), { code: "ESRCH" });
+    await assert.rejects(factory.connection(), /stopped|停止/u);
   });
 
-  await t.test("desktop reconnects after an embedded Host reports a close error", async t => {
+  await t.test("enabling Web promotes a live desktop without changing authority or control", async () => {
     const factory = createSharedDesktopHostFactory(launch);
-    const first = await factory.connection();
-    const close = first.close.bind(first);
-    t.mock.method(first, "close", async () => {
-      await close();
-      throw new Error("Host cleanup failed");
-    });
-    first.peer.close();
-    const next = await factory.connection();
+    const desktop = await factory.create();
+    const client = await factory.connection();
+    const before = client.control;
+    const observer = new SharedHostConnection(await connectLocalChannel(state));
     try {
-      assert.ok((await next.call<WebStatus>("status")).origin);
-    } finally { await next.close(); }
+      await observer.initialize();
+      const [first, second] = await Promise.all([client.call<WebStatus>("web.enable"), observer.call<WebStatus>("web.enable")]);
+      assert.equal(first.origin, second.origin);
+      assert.deepEqual(first.control, before);
+      await observer.takeControl("Browser");
+      await client.takeControlIfFree();
+      assert.equal(client.control.owner?.id, observer.id, "desktop never preempts Web on attach");
+      await desktop.shutdown();
+      await observer.initialize();
+      assert.equal(observer.pid, client.pid);
+      assert.equal(observer.authorityEpoch, client.authorityEpoch);
+      assert.equal((await fetch(first.origin)).status, 200);
+    } finally {
+      await observer.call("shutdown", { force: true });
+      await new Promise<void>(resolve => observer.peer.onClose(() => resolve()));
+      await observer.close();
+      await (await import("../src/web/process-lifetime.js")).waitForHostExit(observer.pid);
+    }
   });
 
   await t.test("a running standalone Host takes precedence and survives desktop exit", async t => {

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { access, chmod, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import { execFile } from "node:child_process";
+import { execFile } from "../platform/shell-process.js";
 import { promisify } from "node:util";
 import { ensurePrivateSocketDirectory, privateSocketPath } from "@omp-studio/studio-host";
 import { sshArguments, systemSshExecutable, type SshConnection } from "./platform.js";

@@ -405,6 +405,7 @@ export interface TokenUsageHourPoint {
  * files, folders, or other filesystem facts.
  */
 export interface TokenUsageReadModel {
+  readonly lastSyncedAt?: string;
   readonly offTranscript?: ReadonlyArray<{ kind: "title" | "jobCaption" | "judge" | "cacheWarming"; requests: number; tokens: number }>;
   readonly decisionModels?: ReadonlyArray<{ purpose: string; provider: string; model: string; requests: number; tokens: number }>;
   readonly generatedAt: string;

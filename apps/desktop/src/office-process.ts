@@ -1,5 +1,5 @@
-import { execFile, spawn } from "node:child_process";
-import { join } from "node:path";
+import { spawn } from "./platform/shell-process.js";
+import { terminateProcessTree } from "./platform/process-tree.js";
 import { desktopText } from "./desktop-language-shared.js";
 
 /** LibreOffice starts soffice.bin; cancelling must end that child as well as the launcher. */
@@ -10,9 +10,7 @@ export function runOfficeProcess(executable: string, args: string[], signal: Abo
     let output = "", failure: Error | undefined;
     const kill = (error: Error) => {
       if (failure) return; failure = error;
-      if (!child.pid) return;
-      if (process.platform === "win32") execFile(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
-      else { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } }
+      terminateProcessTree(child);
     };
     const abort = () => kill(new Error(desktopText("文档转换已取消", "Document conversion cancelled")));
     signal.addEventListener("abort", abort, { once: true });

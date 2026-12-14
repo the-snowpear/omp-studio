@@ -7,7 +7,7 @@
  */
 
 import {
-  TERMINAL_IPC_CHANNELS,
+  TERMINAL_IPC_CHANNELS, TerminalIpcError,
   parseAckInput,
   parseCreateInput,
   parseDisposeInput,
@@ -45,7 +45,8 @@ export interface TerminalIpcOptions {
   readonly shared?: () => Promise<import("./web/client.js").SharedHostConnection>;
   readonly ipcMain: TerminalIpcMain;
   readonly isTrustedSender: (sender: TerminalSender) => boolean;
-  readonly manager: TerminalSessionManager;
+  /** Standalone test / embedding fallback. Desktop local sessions always use SharedTerminals. */
+  readonly manager?: TerminalSessionManager;
   readonly remote?: RemoteTerminalManager;
   readonly tmux?: TmuxControlManager;
   readonly resolveWorkspaceCwd?: (workspaceId: string) => Promise<string>;
@@ -71,6 +72,10 @@ function listenersFor(sender: TerminalSender, active: () => boolean = () => true
 export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHandle {
   const ipc = options.ipcMain;
   const tracked = new Map<number, { teardown(): void }>();
+  const localManager = () => {
+    if (!options.manager) throw new TerminalIpcError(desktopText("终端已关闭", "Terminal has closed"));
+    return options.manager;
+  };
   const sharedIds = new Set<string>();
   const sharedSenders = new Set<TerminalSender>();
   let sharedConnection: import("./web/client.js").SharedHostConnection | undefined;
@@ -128,7 +133,7 @@ export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHan
         tracked.delete(sender.id);
         sharedSenders.delete(sender);
         for (const event of ["destroyed", "did-navigate", "render-process-gone"] as const) sender.off(event, document.teardown);
-        options.manager.disposeWindow(sender.id);
+        options.manager?.disposeWindow(sender.id);
         options.remote?.disposeWindow(sender.id);
         void options.tmux?.disposeWindow(sender.id);
       },
@@ -177,14 +182,14 @@ export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHan
     if (options.tmux?.owns(event.sender.id, input.id)) throw new Error(desktopText("tmux 窗格暂不支持录制", "tmux pane recording is not supported"));
     if (!options.recordings) throw new Error("Terminal recording is unavailable");
     if (options.remote?.owns(event.sender.id, input.id)) throw new Error("SSH terminal recording is not supported");
-    options.manager.flushOutput(event.sender.id, input.id);
-    return options.recordings.start(event.sender.id, input, options.manager.recordingTarget(event.sender.id, input.id));
+    localManager().flushOutput(event.sender.id, input.id);
+    return options.recordings.start(event.sender.id, input, localManager().recordingTarget(event.sender.id, input.id));
   });
   ipc.handle(TERMINAL_IPC_CHANNELS.recordingStop, (event, payload) => {
     assertTrusted(event.sender); const input = parseDisposeInput(payload);
     if (sharedIds.has(input.id)) return bindShared().then(connection => connection.call("terminals.recordingStop", input));
     if (!options.recordings) throw new Error("Terminal recording is unavailable");
-    options.manager.flushOutput(event.sender.id, input.id);
+    localManager().flushOutput(event.sender.id, input.id);
     return options.recordings.stop(event.sender.id, input.id);
   });
   ipc.handle(TERMINAL_IPC_CHANNELS.recordingStatus, (event, payload) => {
@@ -209,10 +214,10 @@ export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHan
     });
     if (size.workspaceId && options.resolveWorkspaceCwd) return options.resolveWorkspaceCwd(size.workspaceId).then(cwd => {
       if (event.sender.isDestroyed() || tracked.get(event.sender.id) !== document) throw new Error("Terminal window has closed");
-      return options.manager.create(event.sender.id, size, listeners, cwd);
+      return localManager().create(event.sender.id, size, listeners, cwd);
     });
     if (!size.workspaceId && options.activeRemote?.()) throw new Error("SSH workspace cannot open a local terminal implicitly");
-    return options.manager.create(event.sender.id, size, listeners);
+    return localManager().create(event.sender.id, size, listeners);
   });
 
   ipc.handle(TERMINAL_IPC_CHANNELS.write, (event, payload) => {
@@ -221,7 +226,7 @@ export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHan
     if (sharedIds.has(input.id)) return bindShared().then(connection => connection.call("terminals.write", input));
     if (options.tmux?.owns(event.sender.id, input.id)) options.tmux.write(event.sender.id, input.id, input.data);
     else if (options.remote?.owns(event.sender.id, input.id)) options.remote.write(event.sender.id, input.id, input.data);
-    else options.manager.write(event.sender.id, input.id, input.data);
+    else options.manager?.write(event.sender.id, input.id, input.data);
   });
 
   ipc.handle(TERMINAL_IPC_CHANNELS.resize, (event, payload) => {
@@ -230,7 +235,7 @@ export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHan
     if (sharedIds.has(input.id)) return bindShared().then(connection => connection.call("terminals.resize", input));
     if (options.tmux?.owns(event.sender.id, input.id)) return;
     if (options.remote?.owns(event.sender.id, input.id)) options.remote.resize(event.sender.id, input.id, input.cols, input.rows);
-    else options.manager.resize(event.sender.id, input.id, input.cols, input.rows);
+    else options.manager?.resize(event.sender.id, input.id, input.cols, input.rows);
   });
 
   // Flow control: the Renderer reports how much output it has written to
@@ -241,7 +246,7 @@ export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHan
     const input = parseAckInput(payload);
     if (options.tmux?.owns(event.sender.id, input.id)) options.tmux.acknowledge(event.sender.id, input.id, input.bytes);
     else if (options.remote?.owns(event.sender.id, input.id)) options.remote.acknowledge(event.sender.id, input.id, input.bytes);
-    else options.manager.acknowledge(event.sender.id, input.id, input.bytes);
+    else options.manager?.acknowledge(event.sender.id, input.id, input.bytes);
     return { ok: true };
   });
 
@@ -251,7 +256,7 @@ export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHan
     if (sharedIds.has(input.id)) return bindShared().then(connection => connection.call("terminals.dispose", input));
     if (options.tmux?.owns(event.sender.id, input.id)) return;
     if (options.remote?.owns(event.sender.id, input.id)) options.remote.dispose(event.sender.id, input.id);
-    else options.manager.dispose(event.sender.id, input.id, listenersFor(event.sender));
+    else options.manager?.dispose(event.sender.id, input.id, listenersFor(event.sender));
   });
 
   return Object.freeze({

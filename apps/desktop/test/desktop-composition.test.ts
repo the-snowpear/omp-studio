@@ -602,15 +602,15 @@ test("separate conversation contexts keep their selected sessions and closing on
       assert.equal(aState.selected?.workspaceId, "workspace-a"); assert.equal(bState.selected?.workspaceId, "workspace-b");
       const evaluationContext = { queryName: "evaluations.context" as const, input: { workspaceId: "workspace-a" } };
       const reads = await Promise.all([composition.transport.query(evaluationContext), one.query(evaluationContext)]);
-      for (const read of reads) { assert.equal(read.ok, true); if (read.ok) assert.equal(read.result.available, true, read.result.reason); }
-      assert.equal(evaluationWorkers, 1, "concurrent conversation facades share one evaluation service");
+      for (const read of reads) { assert.equal(read.ok, true); if (read.ok) assert.equal(read.result.available, false, "candidates are not live Runtime verification"); }
+      assert.equal(evaluationWorkers, 0, "browsing from two views must not launch evaluations");
       await one.close();
       assert.equal(releasedEvaluations, 0, "closing a conversation must not release Host-owned evaluations");
       assert.equal((await two.bootstrap()).snapshot?.sessionId, "context-b");
       assert.equal(first.calls.includes("session.stop"), false);
       await two.close();
     } finally { await composition.shutdown(); }
-    assert.equal(releasedEvaluations, 1, "Host shutdown releases the shared prepared evaluation Worker");
+    assert.equal(releasedEvaluations, 0);
   }));
 });
 

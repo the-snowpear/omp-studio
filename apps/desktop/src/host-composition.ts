@@ -254,7 +254,7 @@ export interface DesktopRuntimeSessionPort {
   openContextSession?(workspace: { workspaceId: string; cwd: string }, intent: DesktopSessionSwitchIntent, options?: { readonly force?: boolean }): Promise<DesktopRuntimeSession | undefined>;
   /** True when switching the active view keeps sibling Runtime Workers resident. */
   readonly supportsConcurrentSessions?: boolean;
-  openEvaluation?(workspace: { workspaceId: string; cwd: string }): Promise<DesktopRuntimeSession | undefined>;
+  openEvaluation?(workspace: { workspaceId: string; cwd: string }, trusted: DesktopRuntimeSessionContext): Promise<DesktopRuntimeSession | undefined>;
   evaluationSession?(sessionId: string): DesktopRuntimeSession | undefined;
   releaseEvaluation?(sessionId: string): Promise<void>;
   /**
@@ -1119,7 +1119,18 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       profileDirectory: context.profileDirectory,
       runtimes: context.runtimeSession,
       artifacts: artifactLibraryForProfile(context.profileDirectory),
-      ensureRuntime: async () => { await ensureInstalledRuntime(context); },
+      prepareLaunch: () => context.startup.run(async () => {
+        const trusted = await installedRuntimeContext(context);
+        context.startup.assertOpen();
+        context.runtimeTouched.current = true;
+        return trusted;
+      }),
+      candidates: async cwd => {
+        const { providers } = await (seams.models ?? projectAdapters.models(cwd)).get();
+        return providers.filter(provider => provider.enabled).flatMap(provider =>
+          provider.models.map(({ selector, name, kind, image }) =>
+            ({ selector, name, provider: provider.id, kind: kind ?? "chat", image })));
+      },
       workspace: async id => {
         const resolved = await seams.resolveImportWorkspace?.(id);
         if (resolved) return resolved;
@@ -1425,6 +1436,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
   readonly #lease: DesktopAuthorityLease;
   readonly #endpointLease: DesktopEndpointLease;
   readonly #runtimeSession: DesktopRuntimeSessionPort | undefined;
+  readonly #usageIdle: ReturnType<typeof setInterval>;
   readonly #unsubscribeResidents: (() => void) | undefined;
   readonly #unsubscribeWorkspace: (() => void) | undefined;
   #sessionStarted: boolean;
@@ -1452,8 +1464,14 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     this.#lease = options.lease;
     this.#endpointLease = options.endpointLease;
     this.#runtimeSession = options.runtimeSession;
+    const syncUsage = () => { void this.#facadeContext.usage?.sync?.(); };
+    this.#usageIdle = setInterval(() => { if (!this.isBusy()) syncUsage(); }, 5 * 60_000);
+    this.#usageIdle.unref();
+    let active = new Set<string>();
     this.#unsubscribeResidents = this.#runtimeSession?.attachResidentsSink?.((change) => {
       const { terminalOutcomes, ...residents } = change;
+      if (residents.residents.some(row => row.phase === "idle" && active.has(row.sessionId))) syncUsage();
+      active = new Set(residents.residents.filter(row => row.phase !== "idle").map(row => row.sessionId));
       this.#facadeContext.residents.publish(residents);
       if (terminalOutcomes !== undefined && terminalOutcomes.length > 0) {
         this.#facadeContext.residentTerminalOutcomes.publish(terminalOutcomes);
@@ -1851,6 +1869,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       return;
     }
     this.#shutdownStarted = true;
+    clearInterval(this.#usageIdle);
     let firstError: unknown;
     const capture = (error: unknown): void => {
       if (firstError === undefined) firstError = error;
