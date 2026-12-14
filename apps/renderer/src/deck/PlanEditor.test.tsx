@@ -37,7 +37,7 @@ function replace(text: string) {
 }
 
 describe("plan split editing", () => {
-  it.each([false, true])("resizes compact plans, retains height across expand/locale changes and restores automatic height (preview=%s)", preview => {
+  it.each([false, true])("resizes compact plans, retains height across expand/locale changes and restores automatic height (preview=%s)", async preview => {
     const plan = { kind: "plan" as const, id: "resize-plan", title: "Review", body: BODY };
     const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
       <PreviewModeProvider switchEnabled={false}><PreviewSurface preview={preview}>
@@ -52,7 +52,7 @@ describe("plan split editing", () => {
     vi.spyOn(area, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 50, 800, 650));
     vi.spyOn(deck, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 400, 800, 300));
     vi.spyOn(deck, "offsetHeight", "get").mockImplementation(() => Number.parseFloat(deck.style.getPropertyValue("--question-height")) || 300);
-    const handle = screen.getByRole("separator", { name: "调整计划卡高度" });
+    const handle = await screen.findByRole("separator", { name: "调整计划卡高度" });
     fireEvent.keyDown(handle, { key: "ArrowUp" });
     expect(deck.style.getPropertyValue("--question-height")).toBe("324px");
     expect(deck.classList.contains("is-question-sized")).toBe(true);

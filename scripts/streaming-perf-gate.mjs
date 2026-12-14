@@ -6,7 +6,7 @@
  * 用 Playwright 起一个真 Chromium，加载 apps/renderer/perf-harness.html，按帧推进真实
  * runtime 事件，量的是 rAF 到 rAF 的间隔。
  *
- * 判定全部用**比值**而不是绝对毫秒：机器快慢会让绝对值飘，但"帧代价不随历史长度增长"
+ * 历史增长用比值，收尾帧与漂移使用绝对门禁：机器快慢会让绝对值飘，但"帧代价不随历史长度增长"
  * 和"展开动画不该把流式帧预算吃光"这两条不变量与机器无关。绝对上限只作为崩溃级兜底。
  *
  * 用法：
@@ -123,7 +123,7 @@ async function startServer() {
     root: rendererRoot,
     configFile: join(rendererRoot, "vite.config.ts"),
     logLevel: "warn",
-    server: { host: "127.0.0.1", port: Number(process.env.PERF_PORT ?? 5187), strictPort: false },
+    server: { hmr: false, host: "127.0.0.1", port: Number(process.env.PERF_PORT ?? 5187), strictPort: false },
   });
   await server.listen();
   const url = server.resolvedUrls?.local?.[0];
@@ -252,6 +252,23 @@ async function domScaling(page, cdp, seed, runOptions) {
   return { lean, fat };
 }
 
+async function completedMessages(page, cdp) {
+  const run = sample => page.evaluate(index => window.ompPerf.complete(index), sample);
+  await run(-1);
+  const before = await memorySample(cdp);
+  const samples = [];
+  for (let i = 0; i < Math.max(20, RUNS * 4); i++) samples.push(await run(i));
+  const after = await memorySample(cdp);
+  const times = samples.map(s => s.elapsed).sort((a, b) => a - b);
+  const p95 = times[Math.ceil(times.length * 0.95) - 1];
+  const worst = times.at(-1);
+  const maxDrift = Math.max(...samples.map(s => s.drift));
+  const remounts = samples.reduce((count, s) => count + s.remounts, 0);
+  const maxLoaf = Math.max(...samples.map(s => s.longestFrame));
+  console.log(`message.completed      p95 ${p95.toFixed(1)}ms  worst ${worst.toFixed(1)}ms  LoAF ${maxLoaf.toFixed(1)}ms  remounts ${remounts}  drift ${maxDrift.toFixed(1)}px`);
+  return { samples, before, after, p95, worst, maxLoaf, remounts, maxDrift };
+}
+
 async function metrics(cdp) {
   const { metrics: entries } = await cdp.send("Performance.getMetrics");
   return Object.fromEntries(entries.map((entry) => [entry.name, entry.value]));
@@ -280,6 +297,7 @@ let contract = null;
 let switchContract = null;
 let expandContract = null;
 let relayContract = null;
+let completion = null;
 let heap = null;
 let dom = null;
 let error = null;
@@ -336,6 +354,7 @@ try {
   // HeapProfiler 域也在这里才打开 —— 提前打开会给 V8 带上分配追踪开销，
   // 把上面的 script/layout 时间一起抬高，帧预算就白测了。
   await cdp.send("HeapProfiler.enable");
+  completion = await completedMessages(page, cdp);
   heap = await heapRetention(page, cdp, LONG_SEED, base);
   dom = await domScaling(page, cdp, LONG_SEED, base);
 } catch (issue) {
@@ -350,7 +369,12 @@ const short = byName["short-history"];
 const long = byName["long-history"];
 const busy = byName["long+expanding-card"];
 const checks = [];
-if (error === null && short !== undefined && long !== undefined && busy !== undefined && contract !== null && switchContract !== null && expandContract !== null && relayContract !== null && heap !== null && dom !== null) {
+if (error === null && short !== undefined && long !== undefined && busy !== undefined && contract !== null && switchContract !== null && expandContract !== null && relayContract !== null && heap !== null && dom !== null && completion !== null) {
+  checks.push(check("message-completed-p95-ms", completion.p95, 32, "事件发出至首个完成态绘制"));
+  checks.push(check("message-completed-worst-ms", completion.worst, 100, "单次严重卡顿上限"));
+  checks.push(check("message-completed-loaf-ms", completion.maxLoaf, 100, "收尾长动画帧"));
+  checks.push(check("message-completed-remounts", completion.remounts, 0, "已封口标题 DOM 身份翻转次数"));
+  checks.push(check("reading-anchor-drift-px", completion.maxDrift, 2, "脱离跟底后追加富内容与收尾期间的最大阅读位移"));
   /* 布局时间是连续量，不像帧间隔那样被 vsync 台阶饱和，所以历史无关性拿它来判。 */
   checks.push(check(
     "layout-cost-independent-of-history",
@@ -463,6 +487,7 @@ await writeFile(
     frames: FRAMES,
     budgets: { HISTORY_RATIO, FRAME_CEILING_MS, STALL_RATIO },
     scenarios,
+    completion,
   memory: heap === null || dom === null ? null : {
     heapBytes: { batch2: heap.first.heapBytes, batch3: heap.second.heapBytes },
     nodes: { lean: dom.lean.nodes, fat: dom.fat.nodes },
