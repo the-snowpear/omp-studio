@@ -26,6 +26,8 @@ Public documentation for OMP Studio.
 | [dictation.md](dictation.md) | 工作台与 BTW 语音输入、原生模式、麦克风配置和内存恢复 |
 | [btw.md](btw.md) | BTW 原生功能对齐、话题历史、图片、子代理与快捷键 |
 | [fonts.md](fonts.md) | Independent interface, terminal and output font preferences |
+| [releases/v0.2.18.md](releases/v0.2.18.md) | 0.2.18 工作树基准、原会话回退、指令与多图发送、平台下载 |
+| [reviews/v0.2.18-release-review.md](reviews/v0.2.18-release-review.md) | 0.2.18 发布前审查、打包检查与验证范围 |
 | [releases/v0.2.17.md](releases/v0.2.17.md) | 0.2.17 纯对话、远端项目、分叉图、跨项目移动与平台下载 |
 | [reviews/v0.2.17-release-review.md](reviews/v0.2.17-release-review.md) | 0.2.17 发布前复核、修复及验收范围 |
 | [releases/v0.2.16.md](releases/v0.2.16.md) | 0.2.16 草稿恢复、回退/分叉、活动中心、终端交互与平台下载 |

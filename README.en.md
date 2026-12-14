@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.17** Start a local Chat, open SSH and WSL projects, compare forks, move conversations between projects and download updates in the background. Bundled Runtime `19.5.0-studio.13`. [Release notes](docs/releases/v0.2.17.md)
+> **0.2.18** Choose a worktree base in the draft, rewind and revise a prompt in the same conversation, or send a slash command as plain text. Large screenshots transfer in chunks. Bundled Runtime `19.5.0-studio.23`. [Release notes](docs/releases/v0.2.18.md)
 >
 > Screenshots use this version’s app components with isolated demo data. Accounts, model names and usage figures are examples. Bring your own model accounts; no provider keys are bundled.
 

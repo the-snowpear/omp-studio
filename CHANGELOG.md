@@ -7,7 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.18] - 2026-12-14
+
+### Added
+
+- 在项目草稿中选择新工作树的基准和名称，按需复制未提交的修改。发送后可以查看检出和初始化进度。
+  Choose a base and name for a new worktree in a project draft, optionally copy local changes and follow checkout and setup progress.
+- 输入框支持补全斜杠指令、编辑参数和「作为正文发送」。技能抽屉与输入框同步显示草稿中已选的技能。
+  Complete slash commands, edit arguments or choose Send as text. The Skills drawer and composer share the draft’s skill selection.
+
+### Changed
+
+- 回退到用户消息后可在原会话修改并重发，保留其他分支和已产生的用量。Host 按会话调度待发消息。内置 Runtime 更新至 `19.5.0-studio.23`。
+  Rewind to a user message and revise it in place. Other branches and recorded usage are preserved. The Host schedules pending messages per conversation. Updated the bundled Runtime to `19.5.0-studio.23`.
+- 更新统计、媒体、评测、服务和归档等页面的布局。Windows 标题栏使用自绘按钮，支持 Windows 11 贴靠布局。([#111](https://github.com/the-snowpear/omp-studio/issues/111))
+  Updated the layout of statistics, media, evaluations, services and archives. Custom Windows title bar buttons support Windows 11 Snap Layouts.
+
 ### Fixed
+
+- 修复发送图片后缩略图短暂消失的问题，历史图片在加载前会预留位置。
+  Keep thumbnails visible during message delivery and reserve space for images while loading history.
 
 - Bash 工具卡展开执行过程时不再撑高对话。命令输出和执行步骤可在卡片内分别滚动查看。
   Expanding a Bash execution trace no longer stretches the conversation. Scroll through command output and execution steps separately within the card.
@@ -956,7 +975,8 @@ Agent 改代码改嗨了、或者聊到第五轮发现方向歪了，以前想�
 
 - 初始正式版本发布，提供 OMP Studio 桌面工作台、Session 管理、审批模式与工具链集成。
 
-[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.17...HEAD
+[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.18...HEAD
+[0.2.18]: https://github.com/the-snowpear/omp-studio/compare/v0.2.17...v0.2.18
 [0.2.17]: https://github.com/the-snowpear/omp-studio/compare/v0.2.16...v0.2.17
 [0.2.16]: https://github.com/the-snowpear/omp-studio/compare/v0.2.15...v0.2.16
 [0.2.15]: https://github.com/the-snowpear/omp-studio/compare/v0.2.14...v0.2.15
