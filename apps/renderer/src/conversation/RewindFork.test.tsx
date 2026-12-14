@@ -226,10 +226,8 @@ async function mountApp({ mdi = false, previewMode = false, ...hostOptions }: Mo
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   HTMLElement.prototype.scrollIntoView = vi.fn(); HTMLElement.prototype.scrollTo = vi.fn();
   render(<App client={host.client} />);
+  // The transcript owns these actions. Skills now load on demand when editing a skill reference.
   await screen.findAllByRole("button", { name: "Fork before this message" });
-  // Session skill inventory is a read-only command issued by App initialization.
-  // Wait for it so action assertions start after the known bootstrap work.
-  if (!previewMode && !hostOptions.cold) await waitFor(() => expect(host.calls.some(call => call.name === "session.skills.list")).toBe(true));
   return host;
 }
 
