@@ -11,6 +11,7 @@ interface RecoveryProps {
   book: ComposerDraftBook;
   owner: string;
   active?: ReadonlySet<string>;
+  onDismiss?: (id: string) => void;
   commands: Readonly<Record<string, CommandState>>;
   sending: boolean;
   hasDraft: boolean;
@@ -19,7 +20,7 @@ interface RecoveryProps {
   onRestore: (value: ComposerSnapshot) => boolean;
 }
 
-export function PendingPromptRecovery({ book, owner, commands, active, sending, hasDraft, previewText, demoMark, onRestore }: RecoveryProps) {
+export function PendingPromptRecovery({ book, owner, commands, active, sending, hasDraft, previewText, demoMark, onRestore, onDismiss }: RecoveryProps) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const presence = useSyncExternalStore(book.subscribePresence, book.getPresenceSnapshot);
@@ -58,7 +59,7 @@ export function PendingPromptRecovery({ book, owner, commands, active, sending, 
           return book.getRecord(id) ? draft : undefined;
         }}
         onRestore={onRestore}
-        dismiss={() => demo ? setDemoDismissed(true) : book.deleteDraft(id)}
+        dismiss={() => demo ? setDemoDismissed(true) : onDismiss ? onDismiss(id) : book.deleteDraft(id)}
       />)}
     </div>
   </TraySection>;

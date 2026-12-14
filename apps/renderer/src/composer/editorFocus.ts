@@ -23,22 +23,27 @@ export function useEditorFocus(ref: RefObject<HTMLElement | null>, owner?: strin
     if (last.current !== owner) {
       last.current = owner;
       if (destination === "draft" || typing.current || doc.activeElement === editor) {
-        editor.focus({ preventScroll: true });
-        const saved = positions.current.get(owner);
-        const range = doc.createRange();
-        range.selectNodeContents(editor);
-        range.collapse(false);
-        if (saved) {
-          let node: Node | undefined = editor;
-          for (const index of saved.path) node = node?.childNodes[index];
-          if (node && (node.nodeType === Node.TEXT_NODE || node === editor)) {
-            range.setStart(node, Math.min(saved.offset, node.nodeType === Node.TEXT_NODE ? node.textContent!.length : node.childNodes.length));
-            range.collapse(true);
+        if (doc.activeElement !== editor) editor.focus({ preventScroll: true });
+        // A focused empty editable already has a valid insertion point.
+        // Recreating its selection here forces a synchronous layout of the
+        // whole workbench during every draft switch.
+        if (editor.hasChildNodes()) {
+          const saved = positions.current.get(owner);
+          const range = doc.createRange();
+          range.selectNodeContents(editor);
+          range.collapse(false);
+          if (saved) {
+            let node: Node | undefined = editor;
+            for (const index of saved.path) node = node?.childNodes[index];
+            if (node && (node.nodeType === Node.TEXT_NODE || node === editor)) {
+              range.setStart(node, Math.min(saved.offset, node.nodeType === Node.TEXT_NODE ? node.textContent!.length : node.childNodes.length));
+              range.collapse(true);
+            }
           }
+          const selection = doc.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
         }
-        const selection = doc.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
       }
       typing.current = false;
     }

@@ -816,7 +816,7 @@ describe("ConversationStore", () => {
       () => { store.applyEvent(started(sessionId, "live"), 1); },
       () => { store.applyEvent(delta(sessionId, "live", "text"), 2); },
       () => { store.applyEvent({ kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "live", item: item("live", "assistant", "text") }, 3); },
-      () => { store.trackPending({ requestId: "req", text: "next", draft: "next", status: "pending", knownItemIds: [] }); },
+      () => { store.trackPending({ requestId: "req", text: "next", draft: "next", status: "pending" }); },
       () => { store.applyEvent({ kind: "conversation.compaction.started", sessionId, action: "compact" }, 4); },
     ];
     for (const mutate of mutations) {
@@ -831,17 +831,36 @@ describe("ConversationStore", () => {
 
   it("reconciles an optimistic user row across hydrate and command-acceptance races", () => {
     const beforeHydrate = create();
-    beforeHydrate.store.trackPending({ requestId: "early", text: "next", draft: "next", status: "pending", knownItemIds: [] });
+    beforeHydrate.store.trackPending({ requestId: "early", text: "next", draft: "next", status: "pending" });
     expect(beforeHydrate.store.getSnapshot().state.pendingUsers).toHaveLength(1);
-    beforeHydrate.store.hydrate({ items: [item("user-next", "user", "next")], headCursor: "head" as never, hasMoreBefore: false });
+    beforeHydrate.store.hydrate({ items: [{ ...item("user-next", "user", "next"), clientSubmissionId: "early" }], headCursor: "head" as never, hasMoreBefore: false });
     expect(beforeHydrate.store.getSnapshot().state.pendingUsers).toEqual([]);
     expect(beforeHydrate.store.getSnapshot().rows).toHaveLength(1);
 
     const afterHydrate = create();
-    afterHydrate.store.hydrate({ items: [item("known", "user", "old"), item("user-next", "user", "next")], headCursor: "head" as never, hasMoreBefore: false });
-    afterHydrate.store.trackPending({ requestId: "late", text: "next", draft: "next", status: "pending", knownItemIds: ["known"] });
+    afterHydrate.store.hydrate({ items: [item("known", "user", "old"), { ...item("user-next", "user", "next"), clientSubmissionId: "late" }], headCursor: "head" as never, hasMoreBefore: false });
+    afterHydrate.store.trackPending({ requestId: "late", text: "next", draft: "next", status: "pending" });
     expect(afterHydrate.store.getSnapshot().state.pendingUsers).toEqual([]);
     expect(afterHydrate.store.getSnapshot().rows).toHaveLength(2);
+  });
+
+  it("ignores foreign and untagged user rows, then matches reverse-order completions by session and submission id", () => {
+    const { store, sessionId, frames } = create();
+    const doc = { nodes: [{ type: "text", value: "first" }] } as const;
+    const pending = { requestId: "a", sessionId, text: "same", draft: "same", status: "pending" } as const;
+    store.trackPending({ ...pending, doc });
+    store.trackPending({ ...pending, requestId: "b" });
+    store.trackPending({ ...pending, requestId: "elsewhere", sessionId: "different-session" });
+    store.hydrate({ items: [item("legacy", "user", "same"), { ...item("foreign", "user", "same"), clientSubmissionId: "other-window" },
+      { ...item("other-session", "user", "same"), clientSubmissionId: "elsewhere" },
+      { ...item("second", "user", "same"), clientSubmissionId: "b" }], headCursor: "head" as never, hasMoreBefore: false });
+    expect(store.getSnapshot().state.pendingUsers.map(row => row.requestId)).toEqual(["a", "elsewhere"]);
+    store.applyEvent({ kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "first",
+      item: { ...item("first", "user", "same"), clientSubmissionId: "a" } });
+    frames.flush();
+    expect(store.getSnapshot().state.pendingUsers.map(row => row.requestId)).toEqual(["elsewhere"]);
+    expect(store.getSnapshot().state.userDisplays).toEqual({ first: doc });
+    store.dispose();
   });
 
   it("keeps paged-out turn items out of the tail on hydrate replay and preserves chronological loadOlder", () => {

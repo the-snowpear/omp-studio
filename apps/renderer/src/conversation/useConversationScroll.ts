@@ -237,8 +237,13 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     previousFirst.current = firstItemId(el);
     setPinned(false);
   }, [scrollerRef, setPinned]);
+  const welcomeAtTop = useRef<HTMLElement | null>(null);
   const onScroll = useCallback((event: UIEvent<HTMLElement>) => {
     const el = event.currentTarget;
+    if (pin === "top") {
+      welcomeAtTop.current = el.scrollTop === 0 ? el : null;
+      return;
+    }
     // A block-anchor correction is not user navigation. In particular, a
     // shrinking width/font reflow must not re-pin a detached reader merely
     // because the corrected scrollTop is now within the follow threshold.
@@ -293,7 +298,14 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     // Top-pinned surfaces (welcome) open at 0 — nothing else ever writes this
     // position, so a switch away from a bottom-pinned transcript lands the
     // welcome at its top instead of wherever the transcript was scrolled.
-    if (pin === "top") { el.scrollTop = 0; return; }
+    if (pin === "top") {
+      // Reusing the same unscrolled welcome surface needs no layout read
+      // or scroll write while the new draft is taking keyboard focus.
+      if (welcomeAtTop.current !== el) el.scrollTop = 0;
+      welcomeAtTop.current = el;
+      return;
+    }
+    welcomeAtTop.current = null;
     if (doc === null || typeof ResizeObserver !== "function") return;
     const handleResize = () => {
       if (el.scrollHeight <= el.clientHeight + 1 && !isConversationReflowing(el)) {

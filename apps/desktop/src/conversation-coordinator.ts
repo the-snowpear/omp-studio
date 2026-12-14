@@ -231,6 +231,8 @@ export class ConversationCoordinator {
   submit(owner: object, input: ConversationSubmission) {
     const { id, draftId, workspaceId, sessionId, prompt } = input;
     if (!id || !workspaceId || !(sessionId || draftId) || !prompt?.text) throw new Error(desktopText("缺少对话目标或消息", "Missing conversation target or message"));
+    if (input.steer && (!sessionId || input.literal))
+      throw new Error(desktopText("纠偏需要正在运行的会话。", "Steering requires an active conversation."));
     const prior = this.journal.records.get(id);
     if (prior && !prior.digest && prior.entry.phase === "cancelled") {
       if (prior.source.workspaceId !== workspaceId || prior.source.sessionId !== sessionId || prior.source.draftId !== draftId)
@@ -569,6 +571,8 @@ export class ConversationCoordinator {
       const supports = (id: string) => manifest.capabilities.some(row => row.id === id && row.grade !== "unavailable");
       if (!supports("turn.submit")) throw new Error(desktopText("请升级 Runtime 后重试", "Upgrade the Runtime and retry."));
       const exact = manifest.capabilities.some(row => row.id === "turn.submit" && row.version >= 3 && row.grade !== "unavailable");
+      if (job.input.steer && !supports("core.steer"))
+        throw new Error(desktopText("当前会话不支持纠偏。", "This conversation does not support steering."));
       if (job.input.literal && !manifest.capabilities.some(row => row.id === "turn.submit" && row.version >= 2)) {
         throw new Error(desktopText("请升级 Runtime 后再作为正文发送。消息已保留。", "Upgrade the Runtime to send as text. Your message is saved."));
       }
@@ -580,7 +584,7 @@ export class ConversationCoordinator {
             this.#publish(job, lane, "approval");
             this.#pause(lane);
           }
-          if (!lane.paused && active() && (entities.snapshot?.isStreaming || entities.snapshot?.isCompacting)) {
+          if (!lane.paused && active() && (entities.snapshot?.isCompacting || (entities.snapshot?.isStreaming && !job.input.steer))) {
             if (job.entry.phase !== "queued") this.#publish(job, lane, "queued");
             return;
           }
@@ -618,7 +622,7 @@ export class ConversationCoordinator {
           this.#publish(job, lane, "dispatching");
           const requestId = createBrowserClockAndIds().newRequestId();
           const tagged = { ...prompt, ...(exact && { clientSubmissionId }) };
-          const result = lane.steer
+          const result = lane.steer || job.input.steer
             ? await command(client, "core.steer", tagged, requestId)
             : await command(client, "turn.submit", { ...job.input.preferences, ...tagged, sessionId, ...(job.input.literal && { literal: true }) }, requestId);
           if (job.entry.phase === "submitted") return;

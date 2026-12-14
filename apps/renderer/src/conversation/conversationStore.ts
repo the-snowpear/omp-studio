@@ -394,6 +394,7 @@ export class ConversationStore {
     // Once the hot window is full, retaining the newest live tail is more
     // important than repeatedly fetching pages that cannot fit in memory.
     this.hasMoreBefore = bounded.trimmed ? false : page.hasMoreBefore;
+    this.settlePendingFromItems();
     this.reserveThumbs();
     this.markStructureChanged(); this.trimAncillary(); this.publishNow();
   }
@@ -478,7 +479,7 @@ export class ConversationStore {
         // Extension notices (including /tan) can arrive outside any main-agent turn.
         if (update.item.role !== "advisor" && update.item.role !== "extension") this.openTurnItems.set(update.item.itemId, update.turnId);
         if (update.error === undefined) this.messageErrors.delete(update.messageId); else this.messageErrors.set(update.messageId, update.error);
-        if (update.item.role === "user") this.settlePending(update.item.itemId);
+        if (update.item.role === "user" && update.sessionId === this.target.sessionId) this.settlePending(update.item);
         this.markStructureChanged(); break;
       }
       case "conversation.tool.started": {
@@ -704,12 +705,12 @@ export class ConversationStore {
     this.publishNow();
     return true;
   }
-  private rememberUserDisplay(itemId: string, doc: ComposerDoc | undefined): void {
+  private rememberUserDisplay(itemId: string, submissionId: string, doc: ComposerDoc | undefined): void {
     if (!doc) return;
     this.userDisplays = { ...this.userDisplays, [itemId]: doc };
     if (!this.thumbStore || !docImageBytes(doc)) return;
     const sessionId = this.target.sessionId;
-    void this.thumbStore.save(sessionId, itemId, thumbsFromDoc(doc)).then(images => {
+    void this.thumbStore.save(sessionId, itemId, thumbsFromDoc(doc), submissionId).then(images => {
       // The full draft may already have aged out of the image budget.
       if (images.length && !this.disposed && sessionId === this.target.sessionId && this.hasItem(itemId)) {
         this.setUserThumbs({ [itemId]: images });
@@ -717,37 +718,34 @@ export class ConversationStore {
     }).catch(() => { /* A local preview must never block delivery. */ });
   }
 
-  private settlePending(itemId: string): void {
-    // A replay of an already visible message must not claim the next send's images.
-    const settled = this.pendingUsers.findIndex(pending => !pending.knownItemIds.includes(itemId));
-    if (settled < 0) return;
-    const pending = this.pendingUsers[settled]!; this.pendingUsers = this.pendingUsers.filter((_, current) => current !== settled);
-    this.rememberUserDisplay(itemId, pending.doc);
+  private previewForReceipt(item: ConversationMessageItem): boolean {
+    if (!item.clientSubmissionId || this.userDisplays[item.itemId] || this.userThumbs[item.itemId]) return false;
+    const images = this.thumbStore?.recent?.(this.target.sessionId, item.itemId, item.clientSubmissionId);
+    if (!images) return false;
+    this.userThumbs = { ...this.userThumbs, [item.itemId]: images };
+    return true;
+  }
+
+  private settlePending(item: ConversationMessageItem): void {
+    // Multiple windows may submit identical prose to the same session. Only
+    // the writer's exact identity can carry the pending document and thumbnails.
+    if (!item.clientSubmissionId) return;
+    const row = this.pendingUsers.find(pending => pending.requestId === item.clientSubmissionId &&
+      (!pending.sessionId || pending.sessionId === this.target.sessionId));
+    if (!row) {
+      if (this.previewForReceipt(item)) this.trimAncillary();
+      return;
+    }
+    this.pendingUsers = this.pendingUsers.filter(pending => pending !== row);
+    if (row.doc !== this.userDisplays[item.itemId]) this.rememberUserDisplay(item.itemId, item.clientSubmissionId, row.doc);
     this.markStructureChanged();
   }
 
-  /** Reconcile an optimistic row when hydrate or command acceptance won the
-   * race and the authoritative user item is already present in the store. */
   private settlePendingFromItems(): void {
-    if (this.pendingUsers.length === 0) return;
-    const available = this.items.filter((item): item is ConversationMessageItem =>
-      item.kind === "message" && item.role === "user" && !Object.hasOwn(this.userDisplays, item.itemId));
-    const remaining: PendingUser[] = [];
-    let changed = false;
-    for (const pending of this.pendingUsers) {
-      const known = new Set(pending.knownItemIds);
-      const index = available.findIndex((item) => !known.has(item.itemId));
-      if (index < 0) {
-        remaining.push(pending);
-        continue;
-      }
-      const [item] = available.splice(index, 1);
-      this.rememberUserDisplay(item!.itemId, pending.doc);
-      changed = true;
+    for (const item of this.items) {
+      if (!this.pendingUsers.length) break;
+      if (item.kind === "message" && item.role === "user") this.settlePending(item);
     }
-    if (!changed) return;
-    this.pendingUsers = remaining;
-    this.markStructureChanged();
   }
 
   private trimAncillary(): void {
@@ -819,7 +817,14 @@ export class ConversationStore {
     for (const key of this.rowCache.keys()) if (!active.has(key)) this.rowCache.delete(key);
     this.rowCachePruneRequired = false;
   }
-  trackPending(pending: PendingUser): void { this.pendingUsers = [...this.pendingUsers.filter((item) => item.requestId !== pending.requestId), pending].slice(-100); this.settlePendingFromItems(); this.markStructureChanged(false); this.publishNow(); }
+  trackPending(pending: PendingUser): void {
+    const index = this.pendingUsers.findIndex(row => row.requestId === pending.requestId);
+    this.pendingUsers = index < 0 ? [...this.pendingUsers, pending].slice(-100)
+      : this.pendingUsers.map((row, at) => at === index ? pending : row);
+    this.settlePendingFromItems();
+    this.markStructureChanged(false);
+    this.publishNow();
+  }
   failPending(requestId: string, error: string): void { this.pendingUsers = this.pendingUsers.map((item) => item.requestId === requestId ? { ...item, status: "failed", error } : item); this.publishNow(); }
   dropPending(requestId: string): void { this.pendingUsers = this.pendingUsers.filter((item) => item.requestId !== requestId); this.markStructureChanged(false); this.publishNow(); }
   restoreFromUser(itemId: string): boolean {
@@ -830,8 +835,10 @@ export class ConversationStore {
   private reserveThumbs(): void {
     if (!this.thumbStore) return;
     const pending = new Set<string>();
+    let reused = false;
     for (const item of this.items) {
       if (item.kind !== "message" || item.role !== "user" || this.userDisplays[item.itemId] || this.userThumbs[item.itemId]) continue;
+      if (this.previewForReceipt(item)) { reused = true; continue; }
       if (this.persistedIds.has(item.itemId) && !this.restoringThumbs.has(item.itemId)) continue;
       // The display doc resolves actual chips, including legacy markers and paths.
       const possibleImage = item.richText
@@ -839,6 +846,7 @@ export class ConversationStore {
         : item.content.some(block => block.type === "text" && (block.text.includes("[") || block.text.includes("@")));
       if (possibleImage) pending.add(item.itemId);
     }
+    if (reused) this.trimAncillary();
     this.restoringThumbs = pending;
   }
 

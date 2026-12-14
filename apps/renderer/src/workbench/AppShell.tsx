@@ -436,7 +436,12 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     if (!current?.ref.draftId || (previewRef.current && current.ref.draftId === "initial" && current.ref.previewThreadId !== "t0")) return;
     if (!composerDraftBook.hydrated && current.ref.draftId !== "initial") return;
     const owner = current.ref.draftId === "initial" ? current.id : current.ref.draftId;
-    const title = composerDraftBook.getRecord(owner)?.titlePreview ?? t("conversation.newChat");
+    // The first prompt still owns the provisional title when clearing the
+    // composer. Avoid rebinding every dock panel to an empty draft in between.
+    const title = composerDraftBook.getRecord(owner)?.titlePreview
+      ?? composerDraftBook.getNewChatsSnapshot().find(row => row.key === owner)?.titlePreview
+      ?? t("conversation.newChat");
+    if (current.title === title) return;
     dock.store.setConversationTitle(title);
     mdi!.store.updateDocument(current.id, { title });
   }, [composerDraftBook, dock.store, mdi?.store, mdi?.document.id, t]);

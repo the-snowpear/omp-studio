@@ -17,6 +17,7 @@ import { TurnDiffCard } from "./TurnDiffCard";
 import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
 import type { SubagentHubTarget, ThinkView, TurnFileChange } from "./toolMeta";
+import { SubmissionAction, SubmissionProgress } from "../composer/SubmissionProgress";
 import { UserMessageBody, type CopyRichMessage } from "./UserMessageBody";
 import { AssistantArrival, UserArrival } from "./messageMotion";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
@@ -827,6 +828,9 @@ export const ConversationItemView = memo(function ConversationItemView({
         : undefined;
     const body = (text: string, full = false) => <UserMessageBody
         text={text}
+        {...(row.pending === "pending" && row.requestId && {
+          status: <SubmissionProgress id={row.requestId} />, cancelAction: <SubmissionAction id={row.requestId} />,
+        })}
         historical={full || row.historical === true}
         magicKeywords
         {...(full || row.doc === undefined ? {} : { doc: row.doc })}
@@ -850,11 +854,10 @@ export const ConversationItemView = memo(function ConversationItemView({
             })}
       />;
     return (
-      <UserArrival className="ev ev-user" itemId={row.itemId} draft={row.doc}>
+      <UserArrival className="ev ev-user" itemId={row.itemId} draft={row.doc} data-submission={row.requestId}>
         <div className="ev-head">
           <span className="who"><span className="role-badge u">S</span>{resolvedLanguage === "zh" ? "你" : "You"}</span>
           <span>{formatTime(row.createdAt)}</span>
-          {row.pending === "pending" ? <span className="chip gray xs">{resolvedLanguage === "zh" ? "发送中" : "Sending"}</span> : null}
           {row.pending === "failed" ? <span className="chip red xs">{resolvedLanguage === "zh" ? "发送失败" : "Failed"}</span> : null}
         </div>
         {row.omittedFields?.length ? <TruncatedBlockBar fields={row.omittedFields} renderFull={text => body(text, true)}>

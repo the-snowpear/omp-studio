@@ -1,4 +1,5 @@
 import type { ChatSystemPromptConfig, RichText, RichTextAtom, RichTextPart, SessionKind } from "@omp-studio/studio-protocol";
+import type { ConversationSubmission, PromptTextInput } from "@omp-studio/client-contract";
 import type { DraftSessionPreset } from "../conversationWorkspace/model";
 import { flattenRichText, localizedAtomChipLabel } from "./richTextAdapter";
 import { sessionReferenceLabel } from "./sessionReference";
@@ -6,6 +7,30 @@ import { defaultImageChipLabel, normalizeDoc, snapshotFromDoc, snapshotIsEmpty }
 import type { ComposerChip, ComposerDoc, ComposerNode, ComposerSnapshot, ImageMimeType, PromptImage } from "./types";
 
 export type DraftKind = "session" | "new-chat" | "pending-prompt";
+/** Source and frozen options travel with the recovery copy. The common
+ * case reconstructs the prompt from the sanitized composer document. */
+export type SavedSubmission = Omit<ConversationSubmission, "id" | "prompt" | "retry"> & {
+  readonly needsSecret?: true;
+  readonly outbound?: Omit<PromptTextInput, "images">;
+};
+
+function containsTemporarySecret(rich: RichText): boolean {
+  return flattenRichText(rich).some(part => typeof part !== "string" &&
+    (part.type === "secret" ? part.ephemeral : part.type === "paste" && containsTemporarySecret(part.content)));
+}
+
+export function saveSubmission(input: ConversationSubmission, snapshot: ComposerSnapshot): SavedSubmission {
+  const { id: _id, retry: _retry, prompt, ...source } = input;
+  if (snapshot.doc.nodes.some(node => node.type === "chip" && (node.chip.secretAtom?.ephemeral ||
+      (node.chip.atom && containsTemporarySecret(node.chip.atom)))) ||
+      (prompt.richText && containsTemporarySecret(prompt.richText))) return { ...source, needsSecret: true };
+  // Slash prefixes and magic keywords can change the outbound text. Keep
+  // those projections without transient Runtime references or image bytes.
+  if (prompt.text !== (input.literal ? snapshot.text : snapshot.text.trim()))
+    return { ...source, outbound: { text: prompt.text, ...(prompt.richText && { richText: cleanRichText(prompt.richText) }) } };
+  return source;
+}
+
 export type ComposerDraftRecord = {
   readonly key: string;
   readonly kind: DraftKind;
@@ -15,6 +40,7 @@ export type ComposerDraftRecord = {
   /** Empty forks stay out of the history catalog until their first message. */
   readonly forkedFromSessionId?: string | undefined;
   readonly promptSessionId?: string | undefined;
+  readonly submission?: SavedSubmission | undefined;
   readonly promptDraftId?: string | undefined;
   readonly snapshot: ComposerSnapshot;
   readonly pendingBlobIds?: readonly string[] | undefined;
@@ -143,7 +169,7 @@ export function sanitizeForPersistence(
   blobIdForImage: (image: PromptImage) => string | undefined = cachedImageBlobId,
 ): PersistedDraftRecord | undefined {
   const snapshot = sanitizeDraftSnapshot(record.snapshot);
-  if (snapshotIsEmpty(snapshot) && !hasDraftChatSettings(record)) return undefined;
+  if (snapshotIsEmpty(snapshot) && !record.submission && !hasDraftChatSettings(record)) return undefined;
   const blobIds = new Set<string>();
   const nodes: SerializedComposerDoc["nodes"][number][] = [];
   for (const node of snapshot.doc.nodes) {
@@ -206,7 +232,7 @@ export function restorePersistedSnapshot(
 
 function rebuildPersistedRecord(record: PersistedDraftRecord): PersistedDraftRecord | undefined {
   const snapshot = restorePersistedSnapshot(record, new Map(), true, true);
-  if (snapshotIsEmpty(snapshot) && !hasDraftChatSettings(record)) return undefined;
+  if (snapshotIsEmpty(snapshot) && !record.submission && !hasDraftChatSettings(record)) return undefined;
   const byId = new Map(record.doc.nodes.flatMap(node => node.type === "chip" ? [[node.chip.id, node.chip] as const] : []));
   const nodes: SerializedComposerDoc["nodes"] = snapshot.doc.nodes.map(node => {
     if (node.type === "text") return node;
@@ -236,7 +262,7 @@ export function evictOverBudget(
   const removedStorageKeys: string[] = [], changedRecords: PersistedDraftRecord[] = [];
   for (const record of oldest) {
     if (kept.size <= (options.maxRecords ?? DRAFT_RECORD_LIMIT)) break;
-    if (protectedStorageKeys.has(record.storageKey)) continue;
+    if (record.kind === "pending-prompt" || protectedStorageKeys.has(record.storageKey)) continue;
     kept.delete(record.storageKey);
     removedStorageKeys.push(record.storageKey);
   }
@@ -246,7 +272,7 @@ export function evictOverBudget(
   for (const original of oldest) {
     if (totalBytes() <= (options.maxImageBytes ?? DRAFT_IMAGE_BUDGET_BYTES)) break;
     const record = kept.get(original.storageKey);
-    if (!record?.blobIds.length || protectedStorageKeys.has(record.storageKey)) continue;
+    if (!record?.blobIds.length || record.kind === "pending-prompt" || protectedStorageKeys.has(record.storageKey)) continue;
     const nodes = record.doc.nodes.flatMap((node): SerializedComposerDoc["nodes"][number][] => {
       if (node.type === "text" || !node.chip.imageBlobId) return [node];
       if (!node.chip.path) return [];

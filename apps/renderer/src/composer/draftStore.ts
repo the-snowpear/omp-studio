@@ -1,13 +1,13 @@
 /** Synchronous composer memory with boundary subscriptions and deferred storage. */
 import type { ChatSystemPromptConfig, SessionKind } from "@omp-studio/studio-protocol";
-import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type ConversationSubmission } from "@omp-studio/client-contract";
 import { withoutDraftWorktree, type DraftSessionPreset } from "../conversationWorkspace/model";
 import { snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import type { ComposerNode, ComposerSnapshot, PromptImage } from "./types";
 import {
   __resetDraftImageHashesForTests, draftStorageKey, draftTitlePreview, evictOverBudget,
   hasDraftChatSettings, hasPersistableDraft as snapshotHasPersistableDraft, localizeDraftSnapshot, prepareImageBlobId, restorePersistedSnapshot,
-  sanitizeDraftSnapshot, sanitizeForPersistence,
+  sanitizeDraftSnapshot, sanitizeForPersistence, saveSubmission,
   type ComposerDraftRecord, type DraftKind, type DraftRescueEntry, type PersistedDraftBlob, type PersistedDraftRecord,
 } from "./draftSanitize";
 import {
@@ -25,6 +25,7 @@ export type DraftSetMeta = {
   readonly boundSessionId?: string | undefined;
   readonly forkedFromSessionId?: string | undefined;
   readonly promptSessionId?: string | undefined;
+  readonly submission?: ComposerDraftRecord["submission"];
   readonly promptDraftId?: string | undefined;
   readonly preset?: DraftSessionPreset | undefined;
   readonly noContextFiles?: boolean | undefined;
@@ -38,6 +39,10 @@ export type ComposerDraftBook = {
   get(owner: string | undefined): ComposerSnapshot | undefined;
   getRecord(owner: string | undefined): ComposerDraftRecord | undefined;
   set(owner: string, snapshot: ComposerSnapshot, meta?: DraftSetMeta): void;
+  /** Synchronously put the original draft under its stable submission ID. */
+  protectSubmission(input: ConversationSubmission, snapshot: ComposerSnapshot): void;
+  confirmSubmission(id: string): Promise<void>;
+  pendingSubmissions(): readonly ComposerDraftRecord[];
   attachWorkspace(owner: string, workspaceId: string): void;
   clearWorktreeIntent(owner: string): void;
   bindSession(draftId: string, sessionId: string): void;
@@ -91,7 +96,7 @@ export function hasPersistableDraft(targetId: string | null, owner: string | und
 }
 
 function shouldPersist(record: ComposerDraftRecord | undefined): boolean {
-  return record !== undefined && (hasDraftChatSettings(record) || snapshotHasPersistableDraft(record.snapshot));
+  return record !== undefined && (record.submission !== undefined || hasDraftChatSettings(record) || snapshotHasPersistableDraft(record.snapshot));
 }
 
 function sameSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
@@ -106,6 +111,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
   const touchedOwners = new Set<string>();
   const pendingWorktreeClears = new Set<string>();
   const deletedSessions = new Set<string>(), removedWorkspaces = new Map<string, boolean>();
+  const failedImages = new WeakSet<PromptImage>();
   const knownImages = new WeakMap<PromptImage, string>(), imageWrites = new Map<PromptImage, Promise<void>>();
   const blobCache = new Map<string, PromptImage>(), blobLoads = new Map<string, Promise<ComposerSnapshot | undefined>>();
   const presenceListeners = new Set<() => void>(), newChatListeners = new Set<() => void>();
@@ -122,7 +128,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
 
   const publishPresence = (force = false): void => {
     const next = new Set<string>();
-    for (const record of drafts.values()) if (snapshotHasPersistableDraft(record.snapshot)) {
+    for (const record of drafts.values()) if (record.submission || snapshotHasPersistableDraft(record.snapshot)) {
       next.add(record.key); if (record.boundSessionId) next.add(record.boundSessionId);
     }
     if (!force && sameSet(presence, next)) return;
@@ -131,8 +137,8 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
   const summaries = (): NewChatDraftSummary[] => {
     const rows = new Map<string, NewChatDraftSummary>();
     for (const record of drafts.values()) {
-      if (record.kind === "session" || !snapshotHasPersistableDraft(record.snapshot)) continue;
-      const { snapshot, pendingBlobIds: _, ...metadata } = record;
+      if (record.kind === "session" || (!record.submission && !snapshotHasPersistableDraft(record.snapshot))) continue;
+      const { snapshot, pendingBlobIds: _, submission: _submission, ...metadata } = record;
       if (record.kind === "new-chat") rows.set(record.key, { ...metadata, kind: "new-chat" });
       else if (record.promptDraftId && !rows.has(record.promptDraftId)) {
         // A first message can be the only surviving record after a restart.
@@ -181,9 +187,10 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
   const prepareImages = (snapshot: ComposerSnapshot, previous: ComposerDraftRecord | undefined): void => {
     const previousByChip = new Map(previous?.snapshot.doc.nodes.flatMap(node => node.type === "chip" && node.chip.image ? [[node.chip.id, imageId(node.chip.image)] as const] : []) ?? []);
     for (const node of sanitizeDraftSnapshot(snapshot).doc.nodes) {
-      if (node.type !== "chip" || !node.chip.image || knownImages.has(node.chip.image)) continue;
+      if (node.type !== "chip" || !node.chip.image || (knownImages.has(node.chip.image) && !failedImages.has(node.chip.image))) continue;
       const image = node.chip.image, oldId = previousByChip.get(node.chip.id);
       if (image.data === "" && oldId) { knownImages.set(image, oldId); continue; }
+      failedImages.delete(image);
       const prepared = prepareImageBlobId(image);
       knownImages.set(image, prepared.blobId);
       const blob = (blobId: string): PersistedDraftBlob => ({ blobId, mimeType: image.mimeType, data: image.data, bytes: image.data.length });
@@ -195,7 +202,10 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
         if (!disposed) knownImages.set(image, canonical);
       });
       imageWrites.set(image, write);
-      void write.then(() => imageWrites.delete(image), () => imageWrites.delete(image));
+      void write.then(() => imageWrites.delete(image), () => {
+        failedImages.add(image);
+        imageWrites.delete(image);
+      });
     }
   };
   const installRestored = (stored: PersistedDraftRecord): void => {
@@ -234,7 +244,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
     for (const record of drafts.values()) {
       const storageKey = draftStorageKey(targetId, record.kind, record.key);
       const stored = persisted.get(storageKey);
-      if (record.key === activeOwner || record.key === pendingOwner || dirty.has(storageKey) || !stored || !record.snapshot.doc.nodes.some(node => node.type === "chip" && node.chip.image?.data.length)) continue;
+      if (record.kind === "pending-prompt" || record.key === activeOwner || record.key === pendingOwner || dirty.has(storageKey) || !stored || !record.snapshot.doc.nodes.some(node => node.type === "chip" && node.chip.image?.data.length)) continue;
       const byChip = new Map(stored.doc.nodes.flatMap(node => node.type === "chip" && node.chip.imageBlobId ? [[node.chip.id, node.chip.imageBlobId] as const] : []));
       const pending = new Set(record.pendingBlobIds), nodes = record.snapshot.doc.nodes.map(node => {
         if (node.type !== "chip" || !node.chip.image || !node.chip.image.data.length) return node;
@@ -263,9 +273,16 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
       touchedOwners.add(key);
       if (!managedActiveOwner) activeOwner = key;
       const updatedAt = now();
-      const pendingBlobIds = previous?.pendingBlobIds?.filter(id => snapshot.doc.nodes.some(node => node.type === "chip" && node.chip.image && imageId(node.chip.image) === id));
+      // A restored new-chat draft may move to its session before its images
+      // are loaded. The placeholder still owns its original blob address.
+      const pendingBlobIds = snapshot.doc.nodes.flatMap(node => {
+        if (node.type !== "chip" || node.chip.image?.data !== "") return [];
+        const id = imageId(node.chip.image);
+        return id ? [id] : [];
+      });
       let record: ComposerDraftRecord = {
         key, targetId, snapshot, updatedAt,
+        ...(previous?.submission && { submission: previous.submission }),
         ...(previous?.workspaceId === undefined ? {} : { workspaceId: previous.workspaceId }),
         ...(previous?.preset === undefined ? {} : { preset: previous.preset }),
         ...(previous?.noContextFiles === undefined ? {} : { noContextFiles: previous.noContextFiles }),
@@ -282,13 +299,44 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
         || record.workspaceId === CHAT_WORKSPACE_ID || (previous?.workspaceId !== undefined && previous.workspaceId !== record.workspaceId))) {
         record = { ...record, preset: withoutDraftWorktree(record.preset) };
       }
-      if (snapshotIsEmpty(snapshot) && !hasDraftChatSettings(record)) { deleteRecord(key, previous); return; }
+      if (snapshotIsEmpty(snapshot) && !record.submission && !hasDraftChatSettings(record)) { deleteRecord(key, previous); return; }
       prepareImages(snapshot, previous);
       if (previous && previous.kind !== kind) {
         const oldKey = draftStorageKey(targetId, previous.kind, key); dirty.set(oldKey, { storageKey: oldKey, updatedAt });
       }
       if (record.boundSessionId) { boundSessions.set(record.boundSessionId, key); sessionsByDraft.set(key, record.boundSessionId); }
       drafts.set(key, record); markDirty(record); publishPresence(); refreshNewChats(previous?.titlePreview !== record.titlePreview);
+    },
+    protectSubmission(input, snapshot) {
+      book.set(input.id, snapshot, {
+        kind: "pending-prompt", submission: saveSubmission(input, snapshot),
+        promptSessionId: input.sessionId ?? input.draftId, promptDraftId: input.draftId, workspaceId: input.workspaceId,
+        sessionKind: input.create?.sessionKind,
+      });
+    },
+    pendingSubmissions() {
+      return [...drafts.values()].filter(record => record.kind === "pending-prompt" && record.submission);
+    },
+    async confirmSubmission(id) {
+      const record = drafts.get(id);
+      if (!record?.submission) throw new Error("Submission copy unavailable");
+      const images = record.snapshot.images;
+      // A normal draft can save its prose when an attachment fails. An
+      // outbox item may not cross the transport boundary on that promise.
+      await Promise.all(images.map(image => imageWrites.get(image)));
+      await book.flush();
+      const key = draftStorageKey(targetId, "pending-prompt", id);
+      const saved = await persistence.readRecord(key);
+      if (!saved || saved.updatedAt < record.updatedAt || !drafts.has(id)) throw new Error("Submission copy unavailable");
+      if (!images.length) return;
+      const blobs = new Map((await persistence.listBlobMetadata()).map(row => [row.blobId, row.bytes]));
+      for (const image of images) {
+        const ref = imageId(image);
+        if (!ref || !image.data || failedImages.has(image) || !saved.blobIds.includes(ref) || blobs.get(ref) !== image.data.length) {
+          failedImages.add(image);
+          throw new Error("Submission image unavailable");
+        }
+      }
     },
     attachWorkspace(owner, workspaceId) {
       const record = recordFor(owner); if (!record || record.workspaceId === workspaceId) return;
@@ -380,8 +428,16 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
       const key = resolveOwner(owner), initial = drafts.get(key);
       if (!initial?.pendingBlobIds?.length) return Promise.resolve(initial?.snapshot);
       const existing = blobLoads.get(key); if (existing) return existing;
-      const pending = [...initial.pendingBlobIds];
       const promise = (async () => {
+        // Another window may have repaired a failed provisional blob under
+        // its final SHA address. Follow that revision only for an unchanged copy.
+        if (initial.kind === "pending-prompt") {
+          const storageKey = draftStorageKey(targetId, initial.kind, key);
+          const saved = await persistence.readRecord(storageKey);
+          if (saved && saved.updatedAt > initial.updatedAt && drafts.get(key) === initial && !dirty.has(storageKey))
+            installRestored(saved);
+        }
+        const pending = drafts.get(key)?.pendingBlobIds ?? [];
         const loaded = new Map<string, PromptImage | undefined>();
         await Promise.all(pending.map(async id => {
           const cached = blobCache.get(id);
@@ -389,6 +445,8 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
           const blob = await persistence.readBlob(id); loaded.set(id, blob ? cacheImage(id, blob) : undefined);
         }));
         const current = drafts.get(key); if (disposed || !current) return current?.snapshot;
+        if (current.kind === "pending-prompt" && [...loaded.values()].some(image => !image))
+          throw new Error("Submission image unavailable");
         const nodes = current.snapshot.doc.nodes.flatMap((node): ComposerNode[] => {
           if (node.type !== "chip" || !node.chip.image || node.chip.image.data !== "") return [node];
           const id = imageId(node.chip.image); if (!id || !loaded.has(id)) return [node];
@@ -454,6 +512,8 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
     protection() {
       const storageKeys = new Set(dirty.keys()), blobIds = new Set<string>();
       const active = recordFor(activeOwner); if (active) storageKeys.add(draftStorageKey(targetId, active.kind, active.key));
+      for (const record of drafts.values()) if (record.kind === "pending-prompt")
+        storageKeys.add(draftStorageKey(targetId, record.kind, record.key));
       for (const change of dirty.values()) if (change.record) for (const node of change.record.snapshot.doc.nodes) {
         if (node.type !== "chip" || !node.chip.image) continue;
         const id = imageId(node.chip.image); if (id) blobIds.add(id);

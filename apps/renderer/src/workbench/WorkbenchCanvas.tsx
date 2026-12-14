@@ -80,7 +80,8 @@ import { useConversationWidth } from "../settings/ConversationWidthContext";
 import { useReadingColumn } from "../layout/useReadingColumn";
 import type { ClientInteraction, TurnPreferences, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
 import { CHAT_WORKSPACE_ID, isSystemFilePath } from "@omp-studio/client-contract";
-import { useOutbox } from "../composer/outbox";
+import { sameDraft, useOutbox, type Delivery, type OutboxPrompt } from "../composer/outbox";
+import { SubmissionContext } from "../composer/SubmissionProgress";
 import { useTurnSettings } from "../composer/turnSettings";
 import { draftSessionInput } from "./draftSession";
 import { OutboxTray } from "../composer/OutboxTray";
@@ -923,7 +924,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const { outbox, items: allDeliveries } = useOutbox(client, executionTarget.id, preview);
   // A draft reopened while the Host prepares it still owns the original target.
   const composerSubmitted = submittedLocally || (!selectedSessionId && allDeliveries.some(({ entry }) =>
-    entry.draftId === (composerDraftOwner ?? mdi?.document.id ?? owner)));
+    entry.phase !== "failed" && entry.phase !== "cancelled" && entry.draftId === (composerDraftOwner ?? mdi?.document.id ?? owner)));
   const freshDraft = isNewConversation && !composerSubmitted;
   const showContextStrip = !pureChat && freshDraft;
   const draftKindEditable = isNewConversation && selectedSessionId === undefined && !composerSubmitted && !sessionCreating && !sending;
@@ -1057,8 +1058,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   }, [scope, previewThreadId, selectedSessionId, selectedThreadId]);
   const convoRef = useOwnerRef(scope, convo);
   convoRef.current = convo;
-  useEffect(() => {
-    for (const row of pendingRows) convoRef.current.trackPending(row);
+  useLayoutEffect(() => {
+    for (const row of pendingRows) if (!row.sessionId || row.sessionId === selectedSessionId)
+      convoRef.current.trackPending(row);
   }, [scope, convo.engine]);
   const selectedTargetRef = useOwnerRef(scope, { selectedSessionId, selectedThreadId });
   selectedTargetRef.current = { selectedSessionId, selectedThreadId };
@@ -1240,7 +1242,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const persistenceOwner = composerDraftOwner ?? (preview ? previewThreadId : composerOwner ?? mdi?.document.id);
   const outboxDraftId = persistenceOwner ?? mdi?.document.id ?? owner;
   const deliveries = allDeliveries.filter(({ entry }) => entry.sessionId && composerOwner
-    ? entry.sessionId === composerOwner : entry.draftId === outboxDraftId);
+    ? entry.sessionId === composerOwner && (!welcomeWorkspaceId || entry.workspaceId === welcomeWorkspaceId)
+    : entry.draftId === outboxDraftId && (!welcomeWorkspaceId || (entry.sourceWorkspaceId ?? entry.workspaceId) === welcomeWorkspaceId));
+  const queuedDeliveries = deliveries.filter(item => item.problem !== "missing" || !item.snapshot);
   const turn = useTurnSettings(executionTarget.id, selectedSessionId ?? composerOwner, outboxDraftId, draftPreset, composerOwner === snapshot?.sessionId ? snapshot?.activeMode : undefined);
   const launching = deliveries.find(item => item.entry.launch)?.entry;
   const launchCard = launching?.launch ? worktreeCardProps(launching.launch, action => {
@@ -1253,8 +1257,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     composerInputRef.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
-    const active = new Set(allDeliveries.map(row => row.entry.id));
-    const visible = new Set(convo.state.pendingUsers.map(row => row.requestId));
+    const active = new Set(allDeliveries.filter(row => !["cancelled", "failed"].includes(row.entry.phase)).map(row => row.entry.id));
+    const visible = new Set(convo.engine.getSnapshot().state.pendingUsers.map(row => row.requestId));
     const keep = pendingRows.filter(row => active.has(row.requestId) || visible.has(row.requestId));
     if (keep.length !== pendingRows.length) setPendingRows(keep);
   }, [allDeliveries, convo.state.pendingUsers]);
@@ -1623,7 +1627,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   // prompt 通道可用性（与会话目标、连接、能力相关，与是否流式无关）：
   // 直接发送与流式期间的本地排队共用同一组闸门。
   const executionStatus = executionTarget.inventory.statuses.find(value => value.id === executionTarget.id);
-  const targetOffline = !preview && executionTarget.id !== null && (executionStatus?.state !== "connected" || Boolean(executionStatus.operation));
+  const targetOffline = !preview && (Boolean(connection?.resyncRequired) ||
+    (executionTarget.id !== null && (executionStatus?.state !== "connected" || Boolean(executionStatus.operation))));
   const canPrepareSession = !preview && !targetOffline && !worktreeGated && !connection?.resyncRequired
     && runtime?.classification !== "limited-system" && (!runtimeConnected || !executionMatches);
   const canPrepareModel = canPrepareSession && workspaceId !== undefined;
@@ -1692,8 +1697,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       setPreviewQueue([]);
       return;
     }
-    for (const { entry } of deliveries) {
-      if (entry.phase !== "dispatching") void outbox.control(entry.id, "remove").catch(error => setComposerError(hostErrorMessage(error, t("conversationTree.working"))));
+    for (const { entry, transfer } of deliveries) {
+      if (transfer === "flight" || (entry.phase !== "queued" && entry.phase !== "paused")) continue;
+      void outbox.control(entry.id, "remove").catch(error => setComposerError(hostErrorMessage(error, t("conversationTree.working"))));
     }
   };
   const prepareTreeSession = async (): Promise<void> => {
@@ -1951,6 +1957,117 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (executionTarget.id) return Promise.reject(new Error(zhRef.current ? "远程工作区暂不支持本机听写" : "Local dictation is unavailable for remote workspaces"));
     return prepareComposerSession(signal, true);
   };
+  const returnDelivery = (item: Delivery) => {
+    if (!item.snapshot || !sessionCurrent() || !snapshotIsEmpty(takeComposerSnapshot())) return;
+    replaceDraft(item.snapshot);
+    const mode = item.input?.preferences.mode;
+    if (mode) turn.setIntent(current => current ?? mode);
+    outbox.returned(item.entry.id);
+  };
+  const handledReturns = useOwnerRef(scope, new Set<string>());
+  useLayoutEffect(() => {
+    if (preview || !mdi || !welcomeWorkspaceId) return;
+    const recovered = outbox.recoveredBinding(welcomeWorkspaceId, outboxDraftId);
+    const current = mdi.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
+    if (!recovered?.sessionId || !current?.ref.draftId || current.ref.targetId !== executionTarget.id ||
+        current.ref.sessionId && current.ref.sessionId !== recovered.sessionId) return;
+    const submitted = recovered.phase === "submitted";
+    if (current.ref.sessionId === recovered.sessionId && !submitted) return;
+    mdi.store.updateDocument(current.id, { ref: { ...current.ref, sessionId: recovered.sessionId,
+      workspaceId: recovered.workspaceId, ...(submitted && { draftId: undefined, noContextFiles: undefined }) } });
+  }, [allDeliveries, outboxDraftId, welcomeWorkspaceId, preview, scope]);
+  useLayoutEffect(() => {
+    const current = convo.engine.getSnapshot().state;
+    for (const { entry, snapshot, input, problem } of deliveries) {
+      if (!snapshot) continue;
+      if (draftBook.getRecord(entry.id)?.pendingBlobIds?.length && problem !== "attachment")
+        void outbox.load(entry.id, zh);
+      const pending = current.pendingUsers.find(row => row.requestId === entry.id);
+      if (entry.phase === "failed" || entry.phase === "cancelled") {
+        if (pending) convo.dropPending(entry.id);
+      } else if ((!pending || pending.doc?.nodes.some(node => node.type === "chip" && node.chip.image?.data === "") &&
+          snapshot.images.every(image => image.data)) &&
+          !current.items.some(row => row.kind === "message" && row.clientSubmissionId === entry.id)) {
+        convo.trackPending({ requestId: entry.id, text: input?.prompt.text ?? snapshot.text, draft: snapshot.text,
+          doc: snapshot.doc, status: "pending", ...(entry.sessionId && { sessionId: entry.sessionId }) });
+      }
+    }
+  }, [allDeliveries, convo.engine, composerOwner, outboxDraftId, scope, zh]);
+  useEffect(() => {
+    if (!workbenchVisible || !draftsHydrated || !sessionCurrent()) return;
+    for (const item of deliveries) {
+      const { id, phase } = item.entry;
+      if (phase !== "failed" && phase !== "cancelled") { handledReturns.current.delete(id); continue; }
+      if (!item.snapshot || item.returned || handledReturns.current.has(id) || item.problem === "secret" ||
+          item.problem === "attachment" || draftBook.getRecord(id)?.pendingBlobIds?.length) continue;
+      handledReturns.current.add(id);
+      const stored = draftBook.get(persistenceOwner);
+      if (stored && !snapshotIsEmpty(stored)) {
+        if (sameDraft(stored, item.snapshot)) outbox.returned(id);
+        continue;
+      }
+      returnDelivery(item);
+    }
+  }, [allDeliveries, workbenchVisible, draftsHydrated, composerOwner, outboxDraftId, scope]);
+
+  const queueSubmission = (input: OutboxPrompt, recovery: ComposerSnapshot, body: ComposerSnapshot,
+    clear?: () => void, replaceId?: string) => {
+    const { id, sessionId, prompt } = input;
+    const source = input.draftId ?? outboxDraftId;
+    const title = provisionalThreadTitle(body.text);
+    handledReturns.current.delete(id);
+    outbox.submit(client, input, recovery, entry => {
+      if (entry.phase === "cancelled" || entry.phase === "failed" || entry.phase === "removed") {
+        setPendingRows(rows => rows.filter(row => row.requestId !== id));
+        if (sessionCurrent()) {
+          convoRef.current.dropPending(id);
+          setComposerSubmitted(false);
+          setSubmittedPrompt(undefined);
+          if (entry.phase === "cancelled" && entry.error) setStatusToast(entry.error);
+        }
+      }
+      if (!entry.sessionId || entry.phase === "removed" || entry.phase === "cancelled") return;
+      const bound = entry.sessionId;
+      if (!sessionId) {
+        turn.bind(bound);
+        const document = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
+        if (mdi && document && !document.ref.sessionId && document.ref.draftId === mdi.document.ref.draftId) {
+          draftBook.bindSession(source, bound);
+          draftBook.attachWorkspace(source, entry.workspaceId);
+          mdi.store.updateDocument(document.id, { ref: { ...document.ref, sessionId: bound, workspaceId: entry.workspaceId } });
+        }
+      }
+      if (entry.phase === "submitted") {
+        if (sessionCurrent()) {
+          setSubmittedPrompt(current => current && { ...current, sessionId: bound, submitted: true });
+          onComposerSubmitted?.(bound, title);
+        } else draftBook.promoteToHistory(bound);
+      }
+    }, zh, replaceId);
+    // Interactive submissions settle at full opacity in the actual row.
+    // The legacy flight hides that row until the editor clone lands.
+    if (clear && sessionId && runtimeConnected && executionMatches && !outbox.canCancel)
+      armComposerLaunch(composerBoxRef.current);
+    clear?.();
+    if (clear) turn.setIntent(undefined);
+    setComposerSubmitted(true);
+    setSurfaceWelcome(false);
+    if (title) setSubmittedPrompt({ title, ...(sessionId && { sessionId }) });
+    const pending: PendingUser = {
+      requestId: id, text: prompt.text, draft: recovery.text, doc: body.doc, status: "pending",
+      ...(sessionId && { sessionId }),
+    };
+    convoRef.current.trackPending(pending);
+    setPendingRows(rows => [...rows.filter(row => row.requestId !== id), pending]);
+  };
+
+  const retryDelivery = (item: Delivery) => {
+    if (!item.snapshot || !item.input || item.cancelling || !hostWritable || targetOffline) return;
+    if (item.transfer !== "local" && (!outbox.canReconcile || item.entry.phase !== "failed")) return;
+    const clear = item.returned && sameDraft(item.snapshot, takeComposerSnapshot()) ? () => replaceDraft(emptySnapshot()) : undefined;
+    queueSubmission({ ...item.input, ...(item.transfer !== "local" && { retry: true }) }, item.snapshot, item.snapshot, clear);
+  };
+
   const dispatchPrompt = async (payload: ComposerSnapshot, options?: {
     readonly asFollowUp?: boolean;
     readonly clearComposer?: boolean;
@@ -2010,61 +2127,26 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       setComposerError(zh ? "请升级 Host 和 Runtime 后再作为正文发送。草稿已保留。" : "Upgrade the Host and Runtime to send as text. Draft preserved.");
       return false;
     }
+    const recovery = options?.literal ? { ...payload, doc: { ...payload.doc, literal: true as const } } : payload;
+    const previous = deliveries.find(item => item.returned && item.entry.phase === "failed");
+    if (previous?.snapshot && previous.input && sameDraft(previous.snapshot, recovery)) {
+      if (previous.transfer !== "local" && !outbox.canReconcile) {
+        setComposerError(zh ? "旧版 Host 无法核对原消息，请先处理待发记录。" : "This Host cannot verify the original message. Resolve it before retrying.");
+        return false;
+      }
+      retryDelivery(previous);
+      return true;
+    }
     const id = "prompt-" + createDraftId();
     const sessionId = (selectedSessionId ?? composerOwner) as SessionId | undefined;
     const preferences = turn.freeze(intent);
-    const title = provisionalThreadTitle(body.text);
     const input = {
       id, workspaceId: welcomeWorkspaceId as WorkspaceId, prompt, preferences, ...(worktree && { worktree }),
       ...(options?.literal && { literal: true as const }),
       ...(sessionId ? { sessionId, ...(selectedThreadId && { threadId: selectedThreadId as ThreadId }) }
         : { draftId: outboxDraftId, create: draftSessionInput(draftPreset, mdi?.document.ref) }),
     };
-    armComposerLaunch(composerBoxRef.current);
-    clearSubmitted();
-    turn.setIntent(undefined);
-    setComposerSubmitted(true);
-    if (title) setSubmittedPrompt({ title, ...(sessionId && { sessionId: sessionId as SessionId }) });
-    const pending: PendingUser = {
-      requestId: id, text: prompt.text, draft: payload.text, doc: body.doc, status: "pending",
-      knownItemIds: convoRef.current.state.items.map(item => item.itemId),
-    };
-    convoRef.current.trackPending(pending);
-    setPendingRows(rows => [...rows, pending]);
-    const recovery = options?.literal ? { ...payload, doc: { ...payload.doc, literal: true as const } } : payload;
-    outbox.submit(client, input, recovery, draftBook, entry => {
-      if (entry.phase === "cancelled") {
-        setPendingRows(rows => rows.filter(row => row.requestId !== id));
-        if (!sessionCurrent()) return;
-        convoRef.current.dropPending(id);
-        setComposerSubmitted(false);
-        setSubmittedPrompt(undefined);
-        if (snapshotIsEmpty(takeComposerSnapshot())) {
-          replaceDraft(recovery);
-          if (preferences.mode) turn.setIntent(current => current ?? preferences.mode);
-          draftBook.deleteDraft(id);
-        }
-        if (entry.error) setStatusToast(entry.error);
-        return;
-      }
-      if (!entry.sessionId) return;
-      const bound = entry.sessionId;
-      if (!sessionId) {
-        turn.bind(bound);
-        const document = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
-        if (mdi && document && !document.ref.sessionId && document.ref.draftId === mdi.document.ref.draftId) {
-          draftBook.bindSession(outboxDraftId, bound);
-          draftBook.attachWorkspace(outboxDraftId, entry.workspaceId);
-          mdi.store.updateDocument(document.id, { ref: { ...document.ref, sessionId: bound, workspaceId: entry.workspaceId } });
-        }
-      }
-      if (entry.phase === "submitted") {
-        if (sessionCurrent()) {
-          setSubmittedPrompt(current => current && { ...current, sessionId: bound, submitted: true });
-          onComposerSubmitted?.(bound, title);
-        } else draftBook.promoteToHistory(bound);
-      }
-    }, zh);
+    queueSubmission(input, recovery, body, options?.clearComposer ? clearSubmitted : undefined, previous?.entry.id);
     return true;
   };
   const hintCompression = preview ? (previewThreadId === "t1" ? previewHintCompression : undefined) : snapshot?.hintCompression;
@@ -2111,7 +2193,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const sendPrompt = async (literal = false) => {
     if (needsAgentWorkspace) return;
     if (draftBlobLoad.current && await sessionWait(() => draftBlobLoad.current) === undefined) return;
-    if (await sessionWait(() => composerInputRef.current?.waitForAttachments?.()) === false) return;
+    const editor = composerInputRef.current;
+    if (editor?.attachmentsPending?.() !== false && await sessionWait(() => editor?.waitForAttachments?.()) === false) return;
     const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
     if (imageWarningFor(payload)) return;
     if (literal || payload.doc.literal) {
@@ -2218,26 +2301,30 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     await sessionWait(() => dispatchPrompt(payload, { clearComposer: true }));
   };
   const steerPastApproval = async (payload: ComposerSnapshot) => {
-    if (sending) return;
+    if (sending || !hostWritable || targetOffline) return;
+    const original = draftLive.current;
+    const clear = () => {
+      if (sessionCurrent() && draftLive.current === original) replaceDraft(emptySnapshot());
+    };
     setComposerError(undefined);
-    replaceDraft(emptySnapshot());
     setSending(true);
     try {
-      if (!(await sessionWait(() => respond("cancel")))) throw new Error(zhRef.current ? "拒绝审批失败 / Could not deny the approval" : "Could not deny the approval");
-      const outbound = promptInputOf(payload);
-      const handle = await sessionWait(() => submitPromptWithImages(client, outbound, () => uploadSession(composerOwner), zh,
-        input => client.command("core.steer", input)));
-      convoRef.current.trackPending({
-        requestId: handle.requestId,
-        text: outbound.text,
-        draft: payload.text,
-        status: "pending",
-        knownItemIds: convoRef.current.state.items.map((item) => item.itemId),
-        doc: payload.doc,
-      });
+      if (!(await sessionWait(() => respond("cancel"))))
+        throw new Error(zhRef.current ? "拒绝审批失败" : "Could not deny the approval");
+      const prompt = promptInputOf(payload);
+      if (outbox.canReconcile && composerOwner && welcomeWorkspaceId) {
+        queueSubmission({ id: "steer-" + createDraftId(), steer: true, prompt, preferences: {},
+          workspaceId: welcomeWorkspaceId as WorkspaceId, sessionId: composerOwner as SessionId }, payload, payload, clear);
+        return;
+      }
+      // Old Hosts have only a direct command receipt. Keep the draft in
+      // place until acknowledgement, without claiming a durable user row.
+      const clientSubmissionId = (capabilityById.get("turn.submit")?.version ?? 0) >= 3 ? "steer-" + createDraftId() : undefined;
+      const handle = await sessionWait(() => submitPromptWithImages(client, prompt, () => uploadSession(composerOwner), zh,
+        input => client.command("core.steer", { ...input, ...(clientSubmissionId && { clientSubmissionId }) })));
       await sessionWait(() => waitReceipt(client, handle.requestId));
+      clear();
     } catch (error) {
-      replaceDraft(payload);
       setComposerError(hostErrorMessage(error, zhRef.current ? "纠偏失败" : "Steer failed"));
     } finally {
       setSending(false);
@@ -2690,6 +2777,30 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       setAbortGeneration(generation => generation + 1);
     }
   };
+  const controlDelivery = async (id: string, action: Parameters<typeof outbox.control>[1] | "stop") => {
+    try {
+      const current = deliveries.find(item => item.entry.id === id)?.entry;
+      const result = action === "stop" ? current : await outbox.control(id, action);
+      if (result?.phase === "removed") {
+        convo.dropPending(id);
+        setPendingRows(rows => rows.filter(row => row.requestId !== id));
+        if (!result.sessionId) { setComposerSubmitted(false); setSubmittedPrompt(undefined); }
+      }
+      if (action === "stop" && result?.phase === "dispatching" && result.sessionId &&
+          result.sessionId === composerOwner && sessionCurrent() && abortAllowed) await stopTurn();
+      if (action === "cancel" && (result?.phase === "dispatching" || result?.phase === "submitted") && sessionCurrent()) {
+        // The old cancel may return during a later turn. Only an explicit
+        // stop on the live conversation may abort its current generation.
+        setStatusToast(zh ? "消息已派发。如仍在运行，可在会话中停止生成。" : "Message dispatched. If still running, stop generation in the conversation.");
+      }
+      if (action === "reconcile" && result?.phase === "unknown" && sessionCurrent())
+        setStatusToast(zh ? "仍无法确认送达，请核对会话记录。" : "Delivery is still uncertain. Check the conversation.");
+      return result?.phase === "removed";
+    } catch (cause) {
+      setComposerError(hostErrorMessage(cause, zh ? "队列操作失败" : "Outbox action failed"));
+      return false;
+    }
+  };
   const escapeComposer = async () => {
     if (queueEdit !== undefined) { cancelQueuedEdit(); return; }
     if (addressee) { replaceDraft(addressee.body); return; }
@@ -2745,6 +2856,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           <CommandBlockProvider terminalAllowed={!pureChat} workspaceId={workspaceId} sessionId={terminalSessionId} conversationId={terminalConversationId}>
           <TranscriptContentProvider client={preview ? null : client} sessionId={conversationIdentity?.sessionId}
             live={runtimeConnected && executionMatches} visible={workbenchVisible} loadContent={convo.engine.loadContent}>
+          <SubmissionContext.Provider value={{ items: deliveries, canCancel: outbox.canCancel && hostWritable, canReconcile: outbox.canReconcile,
+            canStop: abortAllowed, onAction: (id, action) => { void controlDelivery(id, action); } }}>
           <ConversationPane
             {...(preview && previewThreadId === "t15" ? { supplement: <ContentGallerySamples /> } : Object.keys(liveTans).length > 0 ? {
               supplement: <ConversationTans tans={liveTans} actions={tanActions} demo={preview} marks={marks} disabledReason={tanDisabledReason} />,
@@ -2810,6 +2923,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             } : {})}
           />
           <InlineBtwNotes itemIds={[""]} />
+          </SubmissionContext.Provider>
           </TranscriptContentProvider>
           </CommandBlockProvider>
           </InlineBtwContext.Provider></SpillViewer.Provider>
@@ -2966,22 +3080,19 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
               };
               replaceDraft(merged); composerInputRef.current?.focus();
             }} /> : undefined}>
-            <OutboxTray items={deliveries} canSteer={steerNowEnabled && composerRunning && !pendingInteraction} onControl={async (id, action) => {
-              try {
-                const result = await outbox.control(id, action);
-                if (result?.phase === "removed") {
-                  convo.dropPending(id);
-                  setPendingRows(rows => rows.filter(row => row.requestId !== id));
-                  if (!result.sessionId) {
-                    setComposerSubmitted(false);
-                    setSubmittedPrompt(undefined);
-                  }
-                }
-                return result?.phase === "removed";
-              } catch (cause) { setComposerError(hostErrorMessage(cause, zh ? "队列操作失败" : "Outbox action failed")); return false; }
-            }} onEdit={value => { replaceDraft(value); composerInputRef.current?.focus(); }} hasDraft={textReady} />
+            <OutboxTray items={queuedDeliveries} canSteer={steerNowEnabled && composerRunning && !pendingInteraction}
+              canCancel={outbox.canCancel && hostWritable} canReconcile={outbox.canReconcile} onControl={controlDelivery} onRetry={retryDelivery}
+              onReload={id => { void outbox.load(id, zh); }} onEdit={item => {
+                if (item.entry.phase === "failed" || item.entry.phase === "cancelled") returnDelivery(item);
+                else void controlDelivery(item.entry.id, "cancel");
+                composerInputRef.current?.focus();
+              }} hasDraft={textReady} />
             {(preview ? previewThreadId : composerOwner ?? outboxDraftId) && <PendingPromptRecovery key={preview ? previewThreadId : composerOwner} book={draftBook}
-              owner={preview ? previewThreadId! : composerOwner ?? outboxDraftId} commands={commands} active={new Set(deliveries.map(row => row.entry.id))}
+              owner={preview ? previewThreadId! : composerOwner ?? outboxDraftId} commands={commands} active={new Set(queuedDeliveries.map(row => row.entry.id))}
+              onDismiss={id => {
+                if (deliveries.some(item => item.entry.id === id)) void controlDelivery(id, "remove");
+                else draftBook.deleteDraft(id);
+              }}
               previewText={preview ? previewUnconfirmedPrompt(previewThreadId, zh) : undefined} demoMark={preview && marks}
               sending={sending} hasDraft={textReady} onRestore={value => {
                 if (!sessionCurrent() || (!preview && selectedTargetRef.current.selectedSessionId !== composerOwner)) return false;
@@ -3234,7 +3345,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 loadMentions={fetchMentions}
                 {...(!pureChat && { loadSkills: fetchSkills })}
                 onDraftSkillsChange={reportDraftSkills}
-                {...(can("prediction.prepare") ? {} : { predict: predictDraft })}
+                {...(!preview && composerOwner && can("prediction.query") && !can("prediction.prepare") && { predict: predictDraft })}
                 slashCatalog={slashCatalog}
                 onRunCommand={runSlashCommand}
                 slashIssue={slashIssue}

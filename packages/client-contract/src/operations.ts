@@ -683,6 +683,8 @@ export interface OutboxWorktreeLaunch {
 }
 
 export interface ConversationSubmission {
+  /** After denying an approval, steer the active session through the same delivery journal. */
+  readonly steer?: true;
   /** Only an explicitly requested, unchanged retry may reuse a failed ID. */
   readonly retry?: true;
   /** Deliver a quoted slash command as authored, without template or command expansion. */

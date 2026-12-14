@@ -75,6 +75,29 @@ describe("conversation scroll primitives", () => {
     expect(hook.result.current.hasNewContent).toBe(false);
   });
 
+  it("returns to the top of a welcome page after a taller transcript or a user scroll", () => {
+    const scroller = document.createElement("div");
+    const scrollerRef = { current: scroller };
+    let height = 400;
+    Object.defineProperty(scroller, "scrollHeight", { get: () => height });
+    Object.defineProperty(scroller, "clientHeight", { value: 400 });
+    const hook = renderHook(({ pin, identityKey }: { pin: "top" | "bottom"; identityKey: string }) =>
+      useConversationScroll({ scrollerRef, identityKey, pin, itemCount: pin === "top" ? 0 : 1, loadingOlder: false }),
+    { initialProps: { pin: "bottom" as "top" | "bottom", identityKey: "first" } });
+    hook.rerender({ pin: "top", identityKey: "cancelled" });
+    expect(scroller.scrollTop).toBe(0);
+    height = 1200;
+    scroller.scrollTop = 200;
+    act(() => hook.result.current.onScroll({ currentTarget: scroller } as unknown as UIEvent<HTMLElement>));
+    hook.rerender({ pin: "top", identityKey: "another" });
+    expect(scroller.scrollTop).toBe(0);
+    hook.rerender({ pin: "bottom", identityKey: "history" });
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    hook.rerender({ pin: "top", identityKey: "draft" });
+    expect(scroller.scrollTop).toBe(0);
+    hook.unmount();
+  });
+
   it("restores a prepended-page anchor by identity", () => {
     const scroller = document.createElement("div"); const row = document.createElement("div"); row.dataset.itemId = "visible"; scroller.append(row);
     Object.defineProperty(scroller, "scrollTop", { writable: true, value: 10 });

@@ -16,7 +16,7 @@ export async function closeConversationTestClients() {
 }
 
 export function host(createReady?: Promise<void>, atomicPreset = true, coldManifest?: OperatorCommandManifest, options?: { legacy?: boolean; planModel?: string; models?: ModelConfigReadModel; agentDefinitions?: AgentDefinitionsReadModel }) {
-  const fixture = { ...structuredClone(contractFixtures.bootstrap), ...(!options?.legacy && { conversationSubmit: true as const, worktreeLaunch: true as const }) };
+  const fixture = { ...structuredClone(contractFixtures.bootstrap), ...(!options?.legacy && { conversationSubmit: true as const, conversationReconcile: true as const, conversationCancel: true as const, worktreeLaunch: true as const }) };
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
   const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
   const secretPasteSessions: string[] = [];
@@ -24,6 +24,8 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
   let namedSecrets: readonly string[] | undefined;
   let contextReady: Promise<void> | undefined;
   let bootstrapReady: Promise<void> | undefined;
+  let cancelReady: Promise<void> | undefined;
+  const cancelled = new Set<string>();
   let history: SessionHistoryReadModel = { entries: [], total: 0 };
   let workspaces: WorkspaceListReadModel = { workspaces: [], activeWorkspaceId: workspaceId };
   let failCommand: string | undefined;
@@ -146,18 +148,28 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
                 publish({ phase: "launch", launch: { state: { ...state, phase: "failed" }, actions: ["retryOpening"] } });
                 return;
               }
-              publish({ phase: "submitted", sessionId: command?.input.action === "continueHere" ? "chosen-session-1" : "chosen-session-2" });
+              publish({ phase: "submitted", itemId: "row-" + id, sessionId: command?.input.action === "continueHere" ? "chosen-session-1" : "chosen-session-2" });
             });
             return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
           }
           const fail = failCommand === request.commandName;
           if (fail) failCommand = undefined;
-          void Promise.resolve(createReady).then(() => emit({ kind: "conversation.outbox.changed", entry: { ...entry,
-            sessionId: sessionId ?? "chosen-session-1", phase: fail ? "failed" : worktreePolicy === "ask" ? "worktree" : "submitted", ...(fail && { error: "Could not apply preference" }) } }));
+          void Promise.resolve(createReady).then(() => !cancelled.has(id) && emit({ kind: "conversation.outbox.changed", entry: { ...entry,
+            sessionId: sessionId ?? "chosen-session-1", ...(!fail && worktreePolicy !== "ask" && { itemId: "row-" + id }), phase: fail ? "failed" : worktreePolicy === "ask" ? "worktree" : "submitted", ...(fail && { error: "Could not apply preference" }) } }));
           return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
         }
         if (request.commandName === "conversation.outbox.control") {
           const { id, action } = request.input as CommandInput<"conversation.outbox.control">;
+          if (action === "cancel") {
+            await cancelReady;
+            cancelled.add(id);
+            const previous = calls.find(row => row.name === "conversation.submit" && row.input.id === id)?.input;
+            const decision = { id, workspaceId, draftId: previous?.draftId, sessionId: previous?.sessionId, phase: "cancelled" };
+            emit({ kind: "conversation.outbox.changed", entry: decision });
+            emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName,
+              status: "completed", result: decision, observedAt: new Date().toISOString() } });
+            return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
+          }
           if (action === "remove") {
             const removed = { id, workspaceId, phase: "removed" };
             emit({ kind: "conversation.outbox.changed", entry: removed });
@@ -165,7 +177,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
               status: "completed", result: removed, observedAt: new Date().toISOString() } });
             return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
           }
-          if (action === "retryOpening") emit({ kind: "conversation.outbox.changed", entry: { id, workspaceId, phase: "submitted", sessionId: "chosen-session-2" } });
+          if (action === "retryOpening") emit({ kind: "conversation.outbox.changed", entry: { id, workspaceId, itemId: "row-" + id, phase: "submitted", sessionId: "chosen-session-2" } });
         }
         if (["mode.vibe.enter", "mode.plan.enter", "goal.create"].includes(request.commandName)) {
           await beforeModeReceipt?.(id => { publishModel(selector, undefined, id); });
@@ -257,6 +269,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
       }
     },
     setNamedSecrets: (ids: readonly string[]) => { namedSecrets = ids; },
+    delayCancellation: (pending: Promise<void>) => { cancelReady = pending; },
     delayContext: (pending: Promise<void>) => { contextReady = pending; },
     delayBootstrap: (pending: Promise<void>) => { bootstrapReady = pending; },
     setHistory: (next: SessionHistoryReadModel) => { history = next; },

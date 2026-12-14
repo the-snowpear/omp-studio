@@ -11,11 +11,11 @@ function message(id: string): ConversationSubmission {
   return { workspaceId, draftId: "draft", id, prompt: { text: id }, preferences: { mode: "plan", model: "test/picked", manual: true } };
 }
 
-function fixture(options: { pending?: boolean; foreign?: boolean; ready?: Promise<void>; fail?: boolean; ask?: boolean; reply?: Promise<void>; turnVersion?: number;
+function fixture(options: { streaming?: boolean; pending?: boolean; foreign?: boolean; ready?: Promise<void>; fail?: boolean; ask?: boolean; reply?: Promise<void>; turnVersion?: number;
   branch?: () => string; worktree?: boolean; warning?: boolean; checkout?: Promise<void>; failOpen?: boolean; lostRegistration?: boolean } = {}) {
   const calls: Array<{ name: string; input: unknown }> = [];
   const base = contractFixtures.bootstrap;
-  const snapshot = { ...base.snapshot!, sessionId, isStreaming: false, isCompacting: false };
+  const snapshot = { ...base.snapshot!, sessionId, isStreaming: options.streaming ?? false, isCompacting: false };
   const coordinator = new ConversationCoordinator(async scope => {
     let cursor = 0;
     let selected = scope.workspaceId;
@@ -28,7 +28,7 @@ function fixture(options: { pending?: boolean; foreign?: boolean; ready?: Promis
         return { ...rest, selected: { workspaceId: selected }, cursor: String(cursor) as never, ...(scope.sessionId && { snapshot: current() }) };
       },
       query: request => ({ ok: true, queryName: request.queryName, result: request.queryName === "git.repository.head" ? { branch: options.branch?.() ?? "main" } : {
-        capabilities: ["turn.submit", "composer.image.stage", ...(options.ask || options.worktree ? ["worktrees.session.startPolicy"] : []),
+        capabilities: ["turn.submit", "core.steer", "composer.image.stage", ...(options.ask || options.worktree ? ["worktrees.session.startPolicy"] : []),
           ...(options.worktree ? ["worktrees.session.create", "worktrees.session.create.status", "worktrees.session.create.cancel"] : [])].map(id => ({ id, grade: "stable", version: options.turnVersion ?? 3 })),
       } } as never),
       command: async request => {
@@ -57,7 +57,7 @@ function fixture(options: { pending?: boolean; foreign?: boolean; ready?: Promis
         if (!fail && commandName === "workspace.open") selected = (input as { workspaceId: WorkspaceId }).workspaceId;
         const hook = { state: options.warning ? "warning" : "succeeded", warnings: [], durationMs: 10, startedAt: 1, finishedAt: 11 };
         let result: unknown = current();
-        if (commandName === "turn.submit" && (options.turnVersion ?? 3) >= 3) {
+        if ((commandName === "turn.submit" || commandName === "core.steer") && (options.turnVersion ?? 3) >= 3) {
           const { clientSubmissionId } = input as { clientSubmissionId: string };
           result = { ...current(), submission: refused
             ? { clientSubmissionId, delivery: "not-written", error: "model unavailable" }
@@ -367,3 +367,24 @@ test("a late delivery from a resident after the private submission context close
   assert.equal((await coordinator.admit(owner, { ...message("late"), retry: true })).itemId, "authority");
   assert.equal(calls.filter(call => call.name === "turn.submit").length, 1);
 });
+
+for (const trigger of ["approval", "queued"] as const) {
+  test("a " + trigger + " steer remains tied to its own user row while streaming", async t => {
+    const { coordinator, owner, reached, calls } = fixture({ streaming: true, pending: true });
+    t.after(() => coordinator.close());
+    const input = { workspaceId, sessionId, id: "correction", prompt: { text: "change direction" }, preferences: {},
+      ...(trigger === "approval" && { steer: true as const }) };
+    await coordinator.admit(owner, input);
+    if (trigger === "queued") {
+      await reached(input.id, "queued");
+      await coordinator.decide(owner, { action: "steer", id: input.id });
+    }
+    await reached(input.id, "unknown");
+    assert.deepEqual(calls, [{ name: "core.steer", input: { ...input.prompt, clientSubmissionId: input.id } }]);
+    coordinator.confirm({ workspaceId, sessionId, clientSubmissionId: "different", itemId: "foreign" });
+    assert.equal((await coordinator.reconcile(input.id)).phase, "unknown");
+    coordinator.confirm({ workspaceId, sessionId, clientSubmissionId: input.id, itemId: "steered-row" });
+    assert.equal((await coordinator.admit(owner, { ...input, retry: true })).itemId, "steered-row");
+    assert.equal(calls.length, 1);
+  });
+}

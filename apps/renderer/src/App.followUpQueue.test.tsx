@@ -4,6 +4,7 @@ import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientBootstrap, ClientEvent, ClientTransport, ConversationMessageItem, QueryInput } from "@omp-studio/client-contract";
 import { App } from "./App";
+import { __resetComposerDraftBooksForTests } from "./composer/draftStore";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
@@ -15,6 +16,7 @@ afterEach(async () => {
   cleanup();
   window.dispatchEvent(new Event("pagehide"));
   for (const client of clients.splice(0)) await client.close();
+  __resetComposerDraftBooksForTests();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   __resetAppSettingsForTests(null);

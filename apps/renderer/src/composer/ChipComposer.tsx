@@ -102,6 +102,7 @@ export type ChipComposerHandle = ComposerDictationHandle & {
   insertHistoryText(text: string): void;
   removeSkillChip(name: string): void;
   openFilePicker(): void;
+  attachmentsPending?(): boolean;
   waitForAttachments?(): Promise<boolean>;
   openMention(trigger: "@" | "^"): void;
   openCommandMenu(): void;
@@ -517,8 +518,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       }
       refreshSessionChips(editor);
       chipSignatureRef.current = chipSignature(editor);
-      syncChipTruncation(editor);
-      // Wrapping/scrollbars settle one frame later; coalesce capsule and resize work.
+      // Measure the final labels once, after wrapping and scrollbars settle.
       scheduleTruncation();
     }
     const snapshot = snapshotOf(editor, imagesRef.current);
@@ -802,11 +802,15 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const fragment = document.createDocumentFragment();
     for (const node of replacement) fragment.append(node);
     const last = fragment.lastChild;
+    // Replacing the chip preserves a caret in the spacer or in later prose.
+    // Only repair a selection anchored directly on the loading element.
+    const selection = document.getSelection();
+    const atChip = selection?.anchorNode === element.parentNode && selection.anchorOffset === selection.focusOffset &&
+      element.parentNode?.childNodes[selection.anchorOffset - 1] === element;
     element.replaceWith(fragment);
-    if (last && editorRef.current?.contains(document.activeElement)) {
+    if (atChip && last && editorRef.current?.contains(document.activeElement)) {
       const after = last.nextSibling;
-      if (after?.nodeType === Node.TEXT_NODE && after.textContent === " ") placeCaretAfter(after);
-      else placeCaretAfter(last);
+      placeCaretAfter(after?.nodeType === Node.TEXT_NODE && after.textContent === " " ? after : last);
     }
   };
 
@@ -1153,6 +1157,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     openFilePicker() {
       fileRef.current?.click();
     },
+    attachmentsPending: () => pendingAttachments.current !== null,
     async waitForAttachments() {
       const epoch = attachmentEpoch.current;
       let pending = pendingAttachments.current;
