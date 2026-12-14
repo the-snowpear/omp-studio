@@ -353,7 +353,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const access = useSessionReferences();
   const lookupSessions = sessionReferences ? access : null;
   const pureChat = sessionKind === "chat";
-  const mentionScopes = composerMentionScopes(sessionKind);
   const excerptAttempts = useRef(new WeakMap<HTMLElement, string>());
   const previousKind = useRef(sessionKind);
   const savedCaret = useRef<Range | null>(null);
@@ -488,7 +487,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     return orderMentionCandidates([...hints, ...results.filter(row =>
       !row.namespaceShortcut || !hints.some(hint => hint.category === row.category))]);
   }, [mention, results, runtime195.runtime195, zh, sessionKind, skills.items]);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [selection, setSelection] = useState<{ id: string; keyboard: boolean }>();
+  const activeIndex = selection ? Math.max(0, candidates.findIndex(item => item.id === selection.id)) : 0;
   const slashMenu = useSlashMenu({
     editor: editorRef, catalog: slashCatalog, skills: !!skillLoader, sessionKind, composing: composingRef, mention: !!mention,
     emit: () => emit(), refresh: () => refreshMention(true), insertMode: name => insertModeChip(name),
@@ -1053,7 +1053,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     invalidatePrediction();
     setMention(null);
     setCandidates([]);
-    setActiveIndex(0);
+    setSelection(undefined);
     slashMenu.reset();
     dictationEditorRef.current?.invalidate();
     dictationKeyboardRef.current?.bindingChanged();
@@ -1192,12 +1192,20 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     return () => connection.abort();
   }, [connectForNamedSecrets, dropTarget?.sessionId, ownerToken]);
 
+  // Only a different search or data source resets the list. A refreshed loader
+  // can replace the same rows in place while the user is scrolling.
+  const trigger = mention?.trigger;
+  const query = mention?.query;
+  useLayoutEffect(() => {
+    setSelection(undefined);
+    setCandidates(previous => previous.length ? [] : previous);
+  }, [trigger, query, sessionKind, sessionWorkspaceId, sessionTargetId, dropTarget?.sessionId, previewMode, zh]);
+
   useEffect(() => {
     if (namedSecretSearch === undefined) return;
     const show = (rows: readonly NamedSecretMeta[]) => {
       setCandidates(rows.filter(row => row.id.toLowerCase().includes(namedSecretSearch)).slice(0, 12)
         .map(row => ({ kind: "secret", category: "secrets", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
-      setActiveIndex(0);
     };
     if (previewMode) { show(previewNamedSecrets()); return; }
     setCandidates([]);
@@ -1210,30 +1218,20 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   }, [namedSecretSearch, secretChannel, previewMode, zh]);
 
   useEffect(() => {
-    if (namedSecretSearch !== undefined) return;
-    if (!mention || mention.trigger === "/" || loadMentions === undefined) {
-      setActiveIndex(0);
-      setCandidates([]);
-      return;
-    }
+    if (namedSecretSearch !== undefined || !trigger || trigger === "/" || query === undefined || !loadMentions) return;
     let cancelled = false;
-    setActiveIndex(0);
-    setCandidates([]);
-    void loadMentions(mention.trigger, mention.query).then((items) => {
-      if (cancelled) return;
-      setCandidates(orderMentionCandidates(items));
+    void loadMentions(trigger, query).then(items => {
+      if (!cancelled) setCandidates(orderMentionCandidates(items));
     }).catch(() => { if (!cancelled) setCandidates([]); });
-    return () => {
-      cancelled = true;
-    };
-  }, [mention, loadMentions, namedSecretSearch]);
+    return () => { cancelled = true; };
+  }, [trigger, query, loadMentions, namedSecretSearch, sessionKind, sessionWorkspaceId, sessionTargetId, dropTarget?.sessionId, previewMode, zh]);
 
   const changeMentionScope = (scope: MentionScope | undefined, shortcut?: string) => {
     const editor = editorRef.current;
     if (!editor || !mention || mention.trigger === "/") return;
     const at = mentionAtCaret(editor) ?? findMentionToken(editor, mention.query, mention.trigger);
     if (!at) return;
-    const query = shortcut ?? (scope ? scopedMentionQuery(scope, mention.query) : mentionSearch(mention.query));
+    const query = shortcut ?? (scope && !(pureChat && scope === "files") ? scopedMentionQuery(scope, mention.query) : mentionSearch(mention.query));
     at.textNode.replaceData(at.start, at.end - at.start, `@${query}`);
     const range = document.createRange();
     range.setStart(at.textNode, at.start + query.length + 1);
@@ -1258,7 +1256,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       return;
     }
     // Namespace shortcut rows jump straight into that scope without closing the palette.
-    if (item.namespaceShortcut && item.category && item.category !== "skills") {
+    if (item.namespaceShortcut && item.category) {
       changeMentionScope(item.category, item.insertText?.replace(/^@/u, ""));
       return;
     }
@@ -1962,7 +1960,9 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     }
     if (mention?.trigger === "@" && event.key === "Tab" && !mentionSearch(mention.query)) {
       event.preventDefault();
-      const index = mentionScopes.indexOf(mentionScope(mention.query) ?? "files");
+      const scopes = composerMentionScopes(sessionKind);
+      const mentionScopes: readonly (MentionScope | undefined)[] = pureChat ? scopes : [undefined, ...scopes];
+      const index = mentionScopes.indexOf(mentionScope(mention.query) ?? (pureChat ? "files" : undefined));
       changeMentionScope(mentionScopes[(index + (event.shiftKey ? -1 : 1) + mentionScopes.length) % mentionScopes.length]);
       return;
     }
@@ -1989,14 +1989,11 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         if (item) acceptMention(item);
         return;
       }
-      if (event.key === "ArrowDown") {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        setActiveIndex((index) => (index + 1) % candidates.length);
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setActiveIndex((index) => (index - 1 + candidates.length) % candidates.length);
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        const item = candidates[(activeIndex + delta + candidates.length) % candidates.length]!;
+        setSelection({ id: item.id, keyboard: true });
         return;
       }
       if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
@@ -2240,7 +2237,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
             return {};
           })()}
           onSelect={acceptMention}
-          onHover={setActiveIndex}
+          keyboardActive={selection?.keyboard === true}
+          onHover={item => setSelection({ id: item.id, keyboard: false })}
           onScope={changeMentionScope}
           onConvert={() => changeMentionScope("int")}
         />

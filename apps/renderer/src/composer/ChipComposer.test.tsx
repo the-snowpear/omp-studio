@@ -1216,6 +1216,35 @@ describe("ChipComposer", () => {
     expect(leftoverAt).toBe(false);
   });
 
+  it("keeps a scrolled mention list during refresh and only follows keyboard navigation", async () => {
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      kind: "model" as const, id: `provider/${index}`, label: `Model ${index}`,
+    }));
+    const ref = createRef<ChipComposerHandle>();
+    const view = render(<ChipComposer ref={ref} loadMentions={async () => rows} />);
+    act(() => ref.current!.openMention("@"));
+    const first = await screen.findByRole("option", { name: "Model 0" });
+    const list = screen.getByRole("listbox");
+    list.scrollTop = 160;
+    const pending = Promise.withResolvers<typeof rows>();
+    view.rerender(<ChipComposer ref={ref} loadMentions={() => pending.promise} />);
+    expect(list.contains(first)).toBe(true);
+    vi.spyOn(first, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -160, 200, 32));
+    await act(async () => pending.resolve([...rows]));
+    expect(list.scrollTop).toBe(160);
+    const hovered = screen.getByRole("option", { name: "Model 5" });
+    vi.spyOn(hovered, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -8, 200, 32));
+    fireEvent.mouseMove(hovered);
+    expect(hovered.getAttribute("aria-selected")).toBe("true");
+    expect(list.scrollTop).toBe(160);
+    const next = screen.getByRole("option", { name: "Model 6" });
+    vi.spyOn(next, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 24, 200, 32));
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 48));
+    fireEvent.keyDown(editorOf(), { key: "ArrowDown" });
+    expect(next.getAttribute("aria-selected")).toBe("true");
+    expect(list.scrollTop).toBe(168);
+  });
+
   it("uses mention-read capability for scoped empty hints independently of RichText submission", async () => {
     const ref = createRef<ChipComposerHandle>();
     const loadMentions = vi.fn(async () => []);

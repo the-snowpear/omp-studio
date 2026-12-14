@@ -2379,6 +2379,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     const scope = mentionScope(query);
     const search = mentionSearch(query);
     if (pureChat && scope && !composerMentionScopes(sessionKind).includes(scope)) return [];
+    const localAgents = !pureChat && (!scope || scope === "agents" || scope === "chat")
+      ? localAgentMentions(preview ? PREVIEW_COMPOSER_AGENTS : mentionSessionId ? snapshot?.agents ?? [] : [], query)
+      : [];
     if (preview) {
       const recent = scope === "chat" ? previewSessionMentions(search, zh, sessionKind)
         .filter(item => item.sessionReference?.source?.previewThreadId !== previewThreadId) : [];
@@ -2386,24 +2389,28 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         if (scope === "chat") return recent;
         if (!scope) return previewAbsoluteFileMentions(search, zh);
       }
-      return [...await previewMentions("@", query, zh), ...recent];
+      const items = await previewMentions("@", query, zh);
+      return scope === "chat" ? [...items, ...recent] : [...items, ...localAgents];
     }
     try {
-      if (scope === "agents") return await sessionWait(() => loadMentions(client, "@", query));
+      if (scope === "agents") return [...await sessionWait(() => loadMentions(client, "@", query)), ...localAgents];
+      if (scope === "skills") return await sessionWait(() => loadMentions(client, "@", query, fileIndex, skillSessionId, zh));
       const history = scope === "chat" && sessionMentionSearch
         ? sessionWait(() => sessionMentionSearch(search)).then(items => items.filter(item => item.sessionReference?.sessionId !== composerOwner))
         : Promise.resolve([]);
       if (pureChat) {
         if (scope === "chat") return await history;
         // ChipComposer handles named secrets over the session's private metadata channel.
-        if (scope) return [];
+        if (scope && scope !== "files") return [];
         return await sessionWait(() => loadAbsoluteFileMentions(search, async path => (await client.query("fs.list", { path })).entries));
       }
-      const localAgents = scope === "chat" || (!scope && search) ? localAgentMentions(snapshot?.agents ?? [], query) : [];
       if (mentionSessionId && can("composer.mentions.read")) {
         const [native, extra, recent] = await sessionWait(() => Promise.all([
-          client.query("composer.mentions.read", { sessionId: mentionSessionId, query: !runtime195.runtime195 && scope === "int" ? "mcp:" + search : query }).catch(() => ({ items: [] })),
-          scope ? Promise.resolve([]) : loadMentions(client, "@", query, fileIndex, skillSessionId, zh),
+          client.query("composer.mentions.read", {
+            sessionId: mentionSessionId,
+            ...(scope === "files" ? { scope, query: search } : { query: !runtime195.runtime195 && scope === "int" ? "mcp:" + search : query }),
+          }).catch(() => ({ items: [] })),
+          scope && scope !== "files" ? Promise.resolve([]) : loadMentions(client, "@", query, fileIndex, skillSessionId, zh),
           history,
         ]));
         const items = [...localAgents, ...native.items.map(nativeMentionCandidate), ...extra, ...recent];
@@ -2411,8 +2418,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         return items.filter((item, index) => items.findIndex(row => keyOf(row) === keyOf(item)) === index);
       }
       if (scope === "chat") return [...localAgents, ...await history];
-      if (scope) return [];
-      return await sessionWait(() => loadMentions(client, "@", query, fileIndex, skillSessionId, zh));
+      if (scope && scope !== "files") return [];
+      return [...await sessionWait(() => loadMentions(client, "@", query, fileIndex, skillSessionId, zh)), ...localAgents];
     } catch {
       return [];
     }

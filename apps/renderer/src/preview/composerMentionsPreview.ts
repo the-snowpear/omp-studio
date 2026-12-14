@@ -12,7 +12,9 @@ export function composerMentionsPreview(zh: boolean): ComposerMentionItem[] {
     { id: "history", label: sample?.title ?? (zh ? "输入框性能优化" : "Composer performance"), category: "chat", insertText: `session://${previewSessionId("t1")}`, detail: zh ? "历史会话" : "Previous chat" },
     { id: "git-main", label: "main", category: "vcs", insertText: "git://main", detail: zh ? "本地分支" : "Local branch" },
     { id: "git-head", label: zh ? "最近一次提交" : "Latest commit", category: "vcs", insertText: "git://HEAD", detail: "05464225" },
-    { id: "mcp", label: zh ? "组件规范" : "Component guide", category: "mcp", insertText: "mcp://docs/components", detail: "workspace-docs" },
+    { id: "browser", label: zh ? "浏览器" : "Browser", category: "int", insertText: "help://eval/browser", detail: zh ? "浏览器自动化" : "Browser automation", capabilityActivation: { kind: "browser" } },
+    { id: "computer", label: zh ? "电脑操作" : "Computer use", category: "int", insertText: "help://eval/computer", detail: zh ? "截图、输入和辅助功能" : "Screenshots, input and accessibility", capabilityActivation: { kind: "computer" } },
+    { id: "mcp", label: zh ? "组件规范" : "Component guide", category: "int", insertText: "mcp://docs/components", detail: "workspace-docs" },
     { id: "ssh", label: "build-server", category: "ssh", insertText: "ssh://build-server/", detail: "build.internal" },
   ];
 }

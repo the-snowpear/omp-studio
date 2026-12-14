@@ -33,8 +33,23 @@ it("uses global skills for a cold composer and only Runtime skills for a bound s
   expect((await loadMentions(client, "@", "review")).map(row => row.name)).toEqual(["global-review"]);
   query.mockClear();
   expect((await loadMentions(client, "@", "review", undefined, "saved")).map(row => row.name)).toEqual(["runtime-review"]);
+  expect((await loadMentions(client, "@", "skill:review", undefined, "saved")).map(row => row.name)).toEqual(["runtime-review"]);
   expect(command).toHaveBeenCalledWith("session.skills.list", { sessionId: "saved" });
   expect(query).not.toHaveBeenCalledWith("skills.get", {});
+});
+
+it("shows enabled subagent roles beyond the mixed menu limit in the subagent tab", async () => {
+  const agents = Array.from({ length: 16 }, (_, i) => ({ name: `role-${i}`, disabled: i === 0 }));
+  const client = { query: async () => ({ agents }) } as unknown as StudioClient;
+  const roles = await loadMentions(client, "@", "agent:");
+  expect(roles.map(item => item.name)).toEqual(agents.slice(1).map(agent => agent.name));
+});
+
+it("filters workspace paths separately when a role has the same name", async () => {
+  const client = { query: async () => ({ agents: [{ name: "review" }] }) } as unknown as StudioClient;
+  const files = createWorkspaceFileIndex(async () => [{ name: "review.ts", path: "review.ts", type: "file" }]);
+  expect((await loadMentions(client, "@", "file:review", files)).map(item => item.label)).toEqual(["review.ts"]);
+  expect((await loadMentions(client, "@", "agent:review", files)).map(item => item.label)).toEqual(["review"]);
 });
 
 describe("previewMentions", () => {

@@ -286,6 +286,8 @@ export async function previewMentions(trigger: "@" | "/" | "^", query: string, z
     })), mentionSearch(query));
   }
   if (scope === "agents") return filterMentions(previewAgentCandidates(zh), mentionSearch(query));
+  if (scope === "skills") return previewSkillCandidates(zh).filter(item => matchQuery(item, mentionSearch(query)));
+  if (scope === "files") return rankEntries(PREVIEW_ENTRIES, mentionSearch(query).trim().replaceAll("\\", "/").toLowerCase());
   if (scope) return filterMentions(composerMentionsPreview(zh).filter(item => item.category === scope).map(nativeMentionCandidate), mentionSearch(query));
   const agents = filterMentions(previewAgentCandidates(zh), query);
   const skills = query.trim().length === 0 ? [] : filterMentions(previewSkillCandidates(zh), query);
@@ -363,8 +365,14 @@ export async function loadMentions(
   if (trigger === "/") return [];
   const scope = trigger === "^" ? "models" : mentionScope(query);
   if (scope === "models") return loadModelMentionCandidates(client, mentionSearch(query));
+  const search = mentionSearch(query);
+  if (scope === "files") return files?.search(search) ?? [];
+  if (scope === "skills") {
+    const skills = await loadSkillCandidates(client, runtimeSessionId, zh);
+    return dedupeById(skills.filter(item => matchQuery(item, search)));
+  }
   const roles = client.query("agents.definitions.get", {})
-    .then(model => filterMentions(model.agents.filter(agent => !agent.disabled).map(agentCandidate), mentionSearch(query)))
+    .then(model => model.agents.filter(agent => !agent.disabled).map(agentCandidate).filter(item => matchQuery(item, search)))
     .catch(() => []);
   if (scope === "agents") return roles;
   const [agents, skills, entries] = await Promise.all([
