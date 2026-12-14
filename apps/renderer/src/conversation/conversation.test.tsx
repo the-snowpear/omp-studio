@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { render } from "@testing-library/react";
+import { ConversationItemView } from "./ConversationItemView";
+import { createMemoryThumbStore } from "./userMessageThumbs";
 import { collectRendererResources } from "../rendererResources";
 import type { ConversationOpenResult, RuntimeEpoch, SessionId } from "@omp-studio/studio-protocol";
 import type { ConversationClient } from "./conversationHost";
@@ -190,9 +193,61 @@ describe("createConversationEngine", () => {
     } finally { engine.dispose(); }
   });
 
+  it.each(["live", "open"])("keeps image previews when %s replaces the pending bubble and the engine reopens", async mode => {
+    const image = { type: "image", mimeType: "image/png", data: "aW1hZ2U=" } as const;
+    const doc = { nodes: [{ type: "chip", chip: { id: "paste", kind: "image", label: "图1", image } }] } as const;
+    const item = { ...page.items[0], richText: [{ type: "image", n: 1, ref: 7 }, " Runtime text"] } as const;
+    const thumbStore = createMemoryThumbStore();
+    let receive!: (event: never) => void;
+    let visible = mode === "open";
+    const source: ConversationClient = {
+      query: vi.fn(async () => ({ ...opened, page: { ...page, items: visible ? [item] : [] } })) as unknown as ConversationClient["query"],
+      subscribe: (_scope, listener) => { receive = listener as (event: never) => void; return () => {}; },
+    };
+    const input = { preview: false, client: source, identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [], thumbStore };
+    let engine = createConversationEngine(input);
+    engine.trackPending({ requestId: "send", text: "[图1]", draft: "[图1]", status: "pending", knownItemIds: [], doc });
+    const bubble = () => <ConversationItemView row={engine.getSnapshot().rows[0]!} sessionId={sessionId} />;
+    const view = render(bubble());
+    const preview = () => view.container.querySelector(".ev-thumbs img")?.getAttribute("src");
+    try {
+      expect(preview()).toBe(`data:image/png;base64,${image.data}`);
+      engine.start();
+      await vi.waitFor(() => expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"));
+      if (!visible) {
+        visible = true;
+        receive({ kind: "conversation.changed", sessionId, streamSeq: 1, update: {
+          kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: item.itemId, item,
+        } } as never);
+      }
+      await vi.waitFor(() => expect(engine.getSnapshot().state.pendingUsers).toEqual([]));
+      view.rerender(bubble());
+      expect(view.container.textContent).toContain("Runtime text");
+      expect(preview()).toBe(`data:image/png;base64,${image.data}`);
+      engine.dispose();
+      engine = createConversationEngine(input);
+      engine.start();
+      await vi.waitFor(() => expect(engine.getSnapshot().rows[0]).toMatchObject({ thumbs: [{ image }] }));
+      view.rerender(bubble());
+      expect(preview()).toBe(`data:image/png;base64,${image.data}`);
+    } finally { view.unmount(); engine.dispose(); }
+  });
+
+  it("does not miss an in-flight preview on reopen or resurrect it after deletion", async () => {
+    const store = createMemoryThumbStore();
+    const thumb = { label: "图1", image: { type: "image", mimeType: "image/png", data: "cGlj" } } as const;
+    const first = store.save(sessionId, "first", [thumb]);
+    expect(await store.load(sessionId, ["first"])).toEqual({ first: [thumb] });
+    await first;
+    const next = store.save(sessionId, "next", [thumb]);
+    await store.dropSession(sessionId);
+    await next;
+    expect(await store.load(sessionId, ["first", "next"])).toEqual({});
+  });
+
   it("reads thumbnails only for loaded user messages and restores earlier thumbnails on pagination", async () => {
     const load = vi.fn(async (_sessionId: string, _itemIds: readonly string[]) => ({}));
-    const thumbStore = { load, save: vi.fn(async () => undefined), dropSession: vi.fn(async () => undefined), copySession: vi.fn(async () => undefined) };
+    const thumbStore = { load, save: vi.fn(async () => []), dropSession: vi.fn(async () => undefined), copySession: vi.fn(async () => undefined) };
     const query = vi.fn(async (name: string) => name === "conversation.open"
       ? { ...opened, page: { ...page, olderCursor: "older" as never, hasMoreBefore: true } }
       : { ...page, items: [{ kind: "message", itemId: "earlier", parentId: null, createdAt: "then", role: "user", content: [{ type: "text", text: "earlier" }] }] });
@@ -267,7 +322,7 @@ describe("createConversationEngine dispose (W03)", () => {
       if (name === "conversation.open") return { ...opened, page: { ...page, olderCursor: "older" } };
       return new Promise((done) => { resolveOlder = done; });
     }) as unknown as ConversationClient["query"];
-    const thumbStore = { load: vi.fn(() => new Promise<Record<string, never>>((done) => { resolveThumbs = done; })), save: vi.fn(async () => undefined), dropSession: vi.fn(async () => undefined), copySession: vi.fn(async () => undefined) };
+    const thumbStore = { load: vi.fn(() => new Promise<Record<string, never>>((done) => { resolveThumbs = done; })), save: vi.fn(async () => []), dropSession: vi.fn(async () => undefined), copySession: vi.fn(async () => undefined) };
     const engine = createConversationEngine({ preview: false, client: client(query), identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [], thumbStore });
     engine.start(); await vi.waitFor(() => expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"));
     const older = engine.loadOlder();

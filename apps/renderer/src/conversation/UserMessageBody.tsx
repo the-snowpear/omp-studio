@@ -26,7 +26,7 @@ import { Icon } from "../icons";
 import { renderMagicKeywordText } from "../MagicKeywordText";
 import { syncChipTruncation } from "../composer/editorDom";
 import { MarkdownText } from "./markdown";
-import { attachUserThumbs, type UserMessageThumb } from "./userMessageThumbs";
+import { attachUserThumbs, thumbsFromDoc, type UserMessageThumb } from "./userMessageThumbs";
 import "../composer/capabilityPills.css";
 
 function ChipLabel({ label }: { label: string }) {
@@ -225,10 +225,13 @@ export function UserMessageBody({
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<ImagePreviewSubject | null>(null);
-  const display = useMemo(
-    () => attachUserThumbs(richText ? richTextToComposerDoc(richText, { ...(sessionId ? { sessionId } : {}), zh }) : displayDocForUserMessage(text, doc, undefined, zh), thumbs ?? []),
-    [text, doc, richText, sessionId, thumbs, zh],
-  );
+  const display = useMemo(() => {
+    if (!richText) return attachUserThumbs(displayDocForUserMessage(text, doc, undefined, zh), thumbs ?? []);
+    // Runtime owns the atoms and their refs, but never echoes the image bytes.
+    const message = richTextToComposerDoc(richText, { ...(sessionId ? { sessionId } : {}), zh });
+    const local = doc && thumbsFromDoc(doc);
+    return attachUserThumbs(message, local?.length ? local : thumbs ?? []);
+  }, [text, doc, richText, sessionId, thumbs, zh]);
   const chips = docHasDisplayChips(display);
   const copyRich: CopyRichMessage = owner => chips && copyRichMessage(owner, copyText ?? text, richText ?? messageClipboardParts(display), sessionId);
   // 每个 subject 都带一份等长的 data URL（`imagePreviewUrl` 是字符串拼接），

@@ -18,7 +18,7 @@ export type UserThumbMap = { readonly [itemId: string]: readonly UserMessageThum
 
 export type UserThumbStore = {
   load(sessionId: string, itemIds: readonly string[]): Promise<UserThumbMap>;
-  save(sessionId: string, itemId: string, thumbs: readonly UserMessageThumb[]): Promise<void>;
+  save(sessionId: string, itemId: string, thumbs: readonly UserMessageThumb[]): Promise<readonly UserMessageThumb[]>;
   dropSession(sessionId: string): Promise<void>;
   copySession(sourceSessionId: string, destinationSessionId: string, keptItemIds: readonly string[]): Promise<void>;
 };
@@ -32,18 +32,13 @@ const STORE_NAME = "user-message-thumbs";
  */
 const DB_VERSION = 2;
 
-/** 落盘前把每张图压成缩略图；压不动的条目丢掉图片字节，只留标签。 */
-async function thumbnailsForStorage(
-  thumbs: readonly UserMessageThumb[],
-): Promise<readonly UserMessageThumb[]> {
-  return Promise.all(
-    thumbs.map(async (thumb) => {
-      const image = await toThumbnail(thumb.image);
-      return image === undefined
-        ? { label: thumb.label, ...(thumb.path === undefined ? {} : { path: thumb.path }) }
-        : { ...thumb, image };
-    }),
-  ).then((rows) => rows.filter((row): row is UserMessageThumb => "image" in row && row.image !== undefined));
+/** Encode outside the IndexedDB transaction. Never persist an oversized original. */
+async function thumbnailsForStorage(thumbs: readonly UserMessageThumb[]): Promise<readonly UserMessageThumb[]> {
+  const rows = await Promise.all(thumbs.map(async thumb => {
+    const image = await toThumbnail(thumb.image);
+    return image && { ...thumb, image };
+  }));
+  return rows.filter(row => row !== undefined);
 }
 
 /**
@@ -127,24 +122,6 @@ export function thumbsFromDoc(doc: ComposerDoc): UserMessageThumb[] {
   return thumbs;
 }
 
-/**
- * 按 displays 对象身份缓存。派生链每帧都会调用它，而 displays 只在用户消息落地时
- * 变化；缓存之后缩略图数组身份也稳定，行缓存与 memo 才不会因为它每帧失效。
- */
-const displayThumbsCache = new WeakMap<object, UserThumbMap>();
-
-export function thumbsFromDisplays(displays: { readonly [itemId: string]: ComposerDoc }): UserThumbMap {
-  const cached = displayThumbsCache.get(displays);
-  if (cached !== undefined) return cached;
-  const next: { [itemId: string]: readonly UserMessageThumb[] } = {};
-  for (const [itemId, doc] of Object.entries(displays)) {
-    const thumbs = thumbsFromDoc(doc);
-    if (thumbs.length > 0) next[itemId] = thumbs;
-  }
-  displayThumbsCache.set(displays, next);
-  return next;
-}
-
 export function attachUserThumbs(doc: ComposerDoc, thumbs: readonly UserMessageThumb[]): ComposerDoc {
   if (thumbs.length === 0) return doc;
   const byPath = new Map<string, number>();
@@ -209,18 +186,55 @@ async function loadSelectedThumbs(
   return Object.fromEntries(kept.reverse());
 }
 
+/** A replacement engine can open the same message while its preview is still encoding. */
+function withThumbnailStorage(storage: Omit<UserThumbStore, "save"> & {
+  save(sessionId: string, itemId: string, images: readonly UserMessageThumb[]): Promise<void>;
+}): UserThumbStore {
+  const writes = new Map<string, Map<string, Promise<readonly UserMessageThumb[]>>>();
+  return {
+    async save(sessionId, itemId, thumbs) {
+      const pending = writes.get(sessionId) ?? new Map<string, Promise<readonly UserMessageThumb[]>>();
+      const existing = pending.get(itemId);
+      if (existing) return existing;
+      const writing = thumbnailsForStorage(thumbs).then(async images => {
+        if (images.length) await storage.save(sessionId, itemId, images);
+        return images;
+      });
+      pending.set(itemId, writing);
+      writes.set(sessionId, pending);
+      try { return await writing; }
+      finally {
+        pending.delete(itemId);
+        if (!pending.size) writes.delete(sessionId);
+      }
+    },
+    async load(sessionId, itemIds) {
+      const pending = writes.get(sessionId);
+      if (pending) await Promise.allSettled(pending.values());
+      return storage.load(sessionId, itemIds);
+    },
+    async dropSession(sessionId) {
+      const pending = writes.get(sessionId);
+      if (pending) await Promise.allSettled(pending.values());
+      return storage.dropSession(sessionId);
+    },
+    async copySession(source, destination, keptItemIds) {
+      const pending = writes.get(source);
+      if (pending) await Promise.allSettled(pending.values());
+      return storage.copySession(source, destination, keptItemIds);
+    },
+  };
+}
+
 export function createMemoryThumbStore(): UserThumbStore {
   const sessions = new Map<string, Map<string, readonly UserMessageThumb[]>>();
-  return {
+  return withThumbnailStorage({
     async load(sessionId, itemIds) {
       const rows = sessions.get(sessionId);
       if (rows === undefined) return {};
       return loadSelectedThumbs(itemIds, async itemId => rows.get(itemId));
     },
-    async save(sessionId, itemId, thumbs) {
-      if (thumbs.length === 0) return;
-      const stored = await thumbnailsForStorage(thumbs);
-      if (stored.length === 0) return;
+    async save(sessionId, itemId, stored) {
       const rows = sessions.get(sessionId) ?? new Map();
       rows.set(itemId, stored);
       sessions.set(sessionId, rows);
@@ -235,7 +249,7 @@ export function createMemoryThumbStore(): UserThumbStore {
       for (const id of keptItemIds) { const images = source.get(id); if (images) destination.set(id, images); }
       sessions.set(destinationSessionId, destination);
     },
-  };
+  });
 }
 
 function requestValue<T>(request: IDBRequest<T>): Promise<T> {
@@ -270,7 +284,7 @@ export function createIndexedDbThumbStore(): UserThumbStore {
       db.close();
     }
   };
-  return {
+  return withThumbnailStorage({
     async load(sessionId, itemIds) {
       if (itemIds.length === 0) return {};
       return withStore("readonly", async (store) => {
@@ -286,12 +300,7 @@ export function createIndexedDbThumbStore(): UserThumbStore {
         });
       });
     },
-    async save(sessionId, itemId, thumbs) {
-      if (thumbs.length === 0) return;
-      // 降采样在事务之外做：`convertToBlob` 是异步的，IndexedDB 事务会在
-      // 第一个 await 之后自动提交。
-      const stored = await thumbnailsForStorage(thumbs);
-      if (stored.length === 0) return;
+    async save(sessionId, itemId, stored) {
       await withStore("readwrite", async (store) => {
         const row: StoredRow = { id: recordId(sessionId, itemId), sessionId, itemId, images: stored };
         await requestValue(store.put(row));
@@ -330,7 +339,7 @@ export function createIndexedDbThumbStore(): UserThumbStore {
         });
       });
     },
-  };
+  });
 }
 
 export function createDefaultThumbStore(): UserThumbStore {
