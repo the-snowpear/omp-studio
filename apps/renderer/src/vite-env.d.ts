@@ -105,6 +105,12 @@ declare global {
         setLanguage?(locale: "zh" | "en"): Promise<void>;
         /** Fixed by the preload; read it through `src/platform.ts`. Absent on older installs. */
         readonly platform?: "win32" | "darwin" | "linux";
+        /** True when the renderer draws the window minimize / maximize / close buttons (Windows). */
+        readonly usesCustomWindowControls?: boolean;
+        windowControl?(action: import("../../desktop/src/window-controls-shared").WindowControlAction): Promise<void>;
+        getWindowControlsState?(): Promise<import("../../desktop/src/window-controls-shared").WindowControlsState>;
+        setWindowMaximizeRect?(rect: import("../../desktop/src/window-controls-shared").WindowMaximizeButtonRect | null): Promise<void>;
+        onWindowControlsState?(listener: (state: import("../../desktop/src/window-controls-shared").WindowControlsState) => void): () => void;
         /** macOS menu bar commands (allowlisted ids from Main). */
         onMenuCommand?(listener: (command: "app.settings" | "file.newChat" | "file.openProject" | "view.commandPalette" | "view.toggleSidebar" | "view.toggleBottomPanel" | "view.toggleSkills" | "help.shortcuts" | "help.tutorial") => void): () => void;
         /** macOS microphone permission (TCC); Windows always reports granted. */

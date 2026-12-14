@@ -25,6 +25,7 @@ import { npmInvocation, repositoryRoot, run } from "./omp-tooling.mjs";
 import { auditInstallerOutput, defaultInstallerOutputDirectory } from "./audit-installer.mjs";
 import { assertLockedElectronVersion } from "./release-cache.mjs";
 import { buildInstallerHost } from "./build-installer-host.mjs";
+import { buildWin32SnapLayout } from "./build-win32-snap-layout.mjs";
 import { bundlePreload } from "./preload-bundle.mjs";
 import { resolveTargetArch, assertNativeRuntimeBuild } from "./windows-architecture.mjs";
 
@@ -101,6 +102,7 @@ async function main() {
     });
     task.lifecycle.on("module-skip", name => console.log(`[pack:win] Reused ${name} for Electron ${electronVersion} (${targetArch})`));
     await task;
+    buildWin32SnapLayout({ arch: targetArch });
     console.log(`[pack:win] Electron native dependencies ready (${targetArch})`);
     return;
   }
@@ -137,6 +139,9 @@ async function main() {
 
   console.log("[pack:win] Preparing node-pty Windows build compatibility...");
   prepareWindowsNodePtyBuild();
+
+  console.log(`[pack:win] Ensuring win32-snap-layout native addon (${targetArch})...`);
+  buildWin32SnapLayout({ arch: targetArch });
 
   console.log("[pack:win] electron-builder NSIS...");
   run(

@@ -18,6 +18,7 @@ packages/*/release/
 apps/*/dist/
 apps/*/build/
 apps/*/out/
+apps/desktop/native/*/build/
 *.exe
 *.dmg
 *.AppImage

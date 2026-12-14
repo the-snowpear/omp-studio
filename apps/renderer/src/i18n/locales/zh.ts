@@ -892,6 +892,7 @@ const zhRaw = {
     "openSettings": "打开设置",
     "openCapabilities": "打开能力中心",
     "zoom": "缩放",
+    "windowControls": "窗口控制",
     "minimize": "最小化",
     "maximize": "最大化",
     "restore": "还原",

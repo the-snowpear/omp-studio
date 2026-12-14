@@ -5,12 +5,14 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { trackDownload } from "@oh-my-pi/pi-coding-agent/downloads/activity";
 import type { StudioEventEnvelope } from "@oh-my-pi/pi-coding-agent/studio/bridge-protocol";
 import type { ConversationRuntimeEvent } from "@oh-my-pi/pi-coding-agent/studio/conversation-protocol";
+import { GENERATION_SPEED_ENTRY } from "@oh-my-pi/pi-coding-agent/studio/generation-speed";
 import {
 	buildStudioSessionTelemetry,
 	type StudioTelemetrySessionPort,
 } from "@oh-my-pi/pi-coding-agent/studio/session-telemetry";
 import { StudioStateProjector } from "@oh-my-pi/pi-coding-agent/studio/state-projector";
 import type { StudioHostRuntime } from "@oh-my-pi/pi-coding-agent/studio/studio-host-mode";
+import { TempDir } from "@oh-my-pi/pi-utils";
 
 const wait = (milliseconds: number): Promise<void> =>
 	new Promise(resolve => {
@@ -59,8 +61,10 @@ function runtimeFixture(
 	const runtime = {
 		runtimeId: "runtime-telemetry",
 		runtimeEpoch: 3,
-		sessionId: "session-telemetry",
-		sessionManager: options.manager ?? {},
+		sessionId: options.manager?.getSessionId() ?? "session-telemetry",
+		get sessionManager() {
+			return runtime.session.sessionManager ?? {};
+		},
 		session: {
 			sessionManager: options.manager,
 			subscribe: (listener: (event: StudioAgentSessionEvent) => void) => {
@@ -233,6 +237,46 @@ describe("studio session telemetry", () => {
 		projector.dispose();
 		await wait(320);
 		expect(telemetryEvents()).toHaveLength(2);
+	});
+
+	test("after worker revival the next turn keeps the reply that generation speed was recorded for", async () => {
+		using dir = TempDir.createSync("@studio-speed-revival-");
+		const original = SessionManager.create(dir.path(), dir.path());
+		original.appendMessage({ role: "user", timestamp: 1_000, content: "first" });
+		original.appendMessage(assistant(1_100, 100));
+		const fixture = runtimeFixture({ manager: original });
+		const projector = new StudioStateProjector(fixture.runtime);
+		const file = original.getSessionFile()!;
+		const reopen = () => SessionManager.open(file, dir.path(), undefined, { suppressBreadcrumb: true });
+		await original.close();
+		const revived = await reopen();
+		try {
+			Reflect.set(fixture.runtime.session, "sessionManager", revived);
+			const prompt = { role: "user" as const, timestamp: 5_000, content: "second" };
+			const reply = assistant(5_100, 200);
+			const promptId = revived.appendMessage(prompt);
+			fixture.emitSession({ type: "message_start", message: prompt, studioEntryId: promptId });
+			fixture.emitSession({ type: "message_start", message: reply });
+			const replyId = revived.appendMessage(reply);
+			fixture.emitSession({ type: "message_end", message: reply, studioEntryId: replyId });
+			fixture.emitSession({ type: "agent_end", messages: [] });
+			expect(revived.getBranch().at(-1)).toMatchObject({
+				customType: GENERATION_SPEED_ENTRY,
+				parentId: replyId,
+			});
+		} finally {
+			projector.dispose();
+			await revived.close();
+		}
+		const next = await reopen();
+		try {
+			next.appendMessage({ role: "user", timestamp: 9_000, content: "third" });
+			expect(next.buildSessionContext().messages.map(message => message.timestamp)).toEqual([
+				1_000, 1_100, 5_000, 5_100, 9_000,
+			]);
+		} finally {
+			await next.close();
+		}
 	});
 
 	test("returning to an earlier branch replaces the projected speed history without retaining later turns", () => {

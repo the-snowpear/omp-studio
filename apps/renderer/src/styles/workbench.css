@@ -1720,12 +1720,34 @@
    min-width: 100%，包一层普通块会把 100% 的参照系从滚动容器换成包裹层，横向滚动宽度
    随之塌掉。块自己也取 max-content 就还原了原来的几何。 */
 .cv-chunk-rows { width: max-content; min-width: 100%; }
+.tl-card .tc-shell,
 .tl-card .codeblock:not(.md-code-pre),
 .tl-card .tc-code,
 .tl-card .tc-tree { max-height: 220px; }
+.tl-card .tc-shell.is-live,
 .tl-card .codeblock.is-live:not(.md-code-pre),
 .tl-card .tc-code.is-live,
 .tl-card .tc-tree.is-live { max-height: 320px; }
+/* Short panes take only their content height; long panes split the remaining space. */
+.tc-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+.tl-card .tc-shell > .codeblock:not(.md-code-pre),
+.tc-shell > .shell-view,
+.tc-shell > .wt {
+  flex: 0 1 var(--tc-max-h, 320px);
+  min-height: 0;
+  max-height: max-content;
+}
+.tc-shell > .shell-view,
+.tc-shell .wt-steps {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.tc-shell :is(.shell-view-code, .shell-view-output) { max-height: none; }
 .tl-card .tc-diff { max-height: 240px; }
 .tl-card .tc-json { max-height: 180px; }
 .tl-card .think-scroll { max-height: var(--tc-max-h); }

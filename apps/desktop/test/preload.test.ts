@@ -498,6 +498,12 @@ describe("createOmpStudioChromeApi: fixed named surface, frozen object", () => {
     const expectedMethods = [
       "files",
       "platform",
+      "usesCustomWindowControls",
+      "supportsFloatTopmost",
+      "windowControl",
+      "getWindowControlsState",
+      "setWindowMaximizeRect",
+      "onWindowControlsState",
       "onMenuCommand",
       "requestMicrophoneAccess",
       "openMicrophoneSettings",

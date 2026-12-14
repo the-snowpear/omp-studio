@@ -6,17 +6,21 @@ runs:
     - id: identity
       shell: bash
       run: node scripts/release-cache.mjs
-    - name: Cache node-pty for Electron on main
+    - name: Cache desktop native modules for Electron on main
       if: github.ref == 'refs/heads/main'
       uses: actions/cache@v4
       with:
         # .forge-meta lets electron-rebuild check the architecture and ABI.
         # No fallback: a changed dependency or build policy requires a rebuild.
-        path: node_modules/node-pty/build/Release
-        key: electron-native-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.identity.outputs.node }}-${{ steps.identity.outputs.dependencies }}-${{ hashFiles('scripts/pack-win.mjs', 'scripts/pack-mac.mjs', 'scripts/mac-bundle.mjs', 'scripts/pack-linux.mjs', 'scripts/linux-bundle.mjs', 'packaging/electron-builder.yml') }}
-    - name: Restore node-pty for Electron
+        path: |
+          node_modules/node-pty/build/Release
+          apps/desktop/dist/native
+        key: electron-native-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.identity.outputs.node }}-${{ steps.identity.outputs.dependencies }}-${{ hashFiles('scripts/pack-win.mjs', 'scripts/pack-mac.mjs', 'scripts/mac-bundle.mjs', 'scripts/pack-linux.mjs', 'scripts/linux-bundle.mjs', 'scripts/build-win32-snap-layout.mjs', 'packaging/electron-builder.yml', 'apps/desktop/native/win32-snap-layout/binding.gyp', 'apps/desktop/native/win32-snap-layout/snap_layout.cc') }}
+    - name: Restore desktop native modules for Electron
       if: github.ref != 'refs/heads/main'
       uses: actions/cache/restore@v4
       with:
-        path: node_modules/node-pty/build/Release
-        key: electron-native-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.identity.outputs.node }}-${{ steps.identity.outputs.dependencies }}-${{ hashFiles('scripts/pack-win.mjs', 'scripts/pack-mac.mjs', 'scripts/mac-bundle.mjs', 'scripts/pack-linux.mjs', 'scripts/linux-bundle.mjs', 'packaging/electron-builder.yml') }}
+        path: |
+          node_modules/node-pty/build/Release
+          apps/desktop/dist/native
+        key: electron-native-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.identity.outputs.node }}-${{ steps.identity.outputs.dependencies }}-${{ hashFiles('scripts/pack-win.mjs', 'scripts/pack-mac.mjs', 'scripts/mac-bundle.mjs', 'scripts/pack-linux.mjs', 'scripts/linux-bundle.mjs', 'scripts/build-win32-snap-layout.mjs', 'packaging/electron-builder.yml', 'apps/desktop/native/win32-snap-layout/binding.gyp', 'apps/desktop/native/win32-snap-layout/snap_layout.cc') }}

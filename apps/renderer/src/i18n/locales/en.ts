@@ -892,6 +892,7 @@ export const en: LocaleDictionary = {
     "openSettings": "Open Settings",
     "openCapabilities": "Open Capabilities",
     "zoom": "Zoom",
+    "windowControls": "Window controls",
     "minimize": "Minimize",
     "maximize": "Maximize",
     "restore": "Restore",

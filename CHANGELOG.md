@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Bash 工具卡展开执行过程时不再撑高对话。命令输出和执行步骤可在卡片内分别滚动查看。
+  Expanding a Bash execution trace no longer stretches the conversation. Scroll through command output and execution steps separately within the card.
+
+- 修复空闲后继续对话时，生成速度记录可能导致会话意外分叉、后续对话缺少上一轮上下文的问题。([#110](https://github.com/the-snowpear/omp-studio/issues/110))
+  Fixed an issue where recording generation speed after an idle period could split a conversation into two branches and leave the previous turn out of context.
+
 - 修复同一条消息粘贴多张截图时可能发送失败的问题。大图会分块传输，超限时输入框会显示大小、上限和处理建议，并保留草稿与附件。([#109](https://github.com/the-snowpear/omp-studio/issues/109))
   Fixed failures when pasting multiple screenshots into one message. Large images transfer in chunks. If a message exceeds the limit, the composer shows its size, the limit and suggested next steps while keeping the draft and attachments.
 

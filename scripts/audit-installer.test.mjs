@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { assertWindowsPtyHelper, auditInstallerOutput, findInstallerExecutable, findPrivateKeyFiles } from "./audit-installer.mjs";
+import { assertWindowsPtyHelper, assertWindowsSnapLayoutAddon, auditInstallerOutput, findInstallerExecutable, findPrivateKeyFiles } from "./audit-installer.mjs";
 
 test("Windows x64 packaging must retain the WinPTY helper outside asar", async () => {
   const unpacked = await mkdtemp(join(tmpdir(), "omp-audit-winpty-"));
@@ -19,6 +19,15 @@ test("Windows x64 packaging must retain the WinPTY helper outside asar", async (
   assert.doesNotThrow(() => assertWindowsPtyHelper(unpacked, "x64"));
   // Windows ARM64 starts at Windows 11 and uses ConPTY, not the x64 WinPTY helper.
   assert.doesNotThrow(() => assertWindowsPtyHelper(join(unpacked, "arm64"), "arm64"));
+});
+
+test("Windows packaging must retain the win32-snap-layout N-API addon outside asar", async () => {
+  const unpacked = await mkdtemp(join(tmpdir(), "omp-audit-snap-"));
+  assert.throws(() => assertWindowsSnapLayoutAddon(unpacked), /win32-snap-layout\.node is missing/u);
+  const directory = join(unpacked, "resources", "app.asar.unpacked", "dist", "native");
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, "win32-snap-layout.node"), "packaged-addon-fixture");
+  assert.doesNotThrow(() => assertWindowsSnapLayoutAddon(unpacked));
 });
 
 test("the installer audit selects the current version and architecture even when older Setup files remain", async () => {

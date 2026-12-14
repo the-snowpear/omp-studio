@@ -21,19 +21,26 @@ import {
   getDesktopShellPrefsRevision,
   syncDesktopShellPrefs,
   updateAppSettings,
+  useAppSettings,
 } from "../settings/appSettings";
+import { syncDesktopChromeTheme } from "../themeChromeSync";
 import { connectAppUpdateStream, useAppUpdate } from "../settings/appUpdate";
 import { activityHub, projectUpdateActivity, updateReadyTitle } from "./activityStore";
 import { useI18n } from "../i18n";
 
 export function DesktopShellBridge() {
   const { t } = useI18n();
+  const { settings } = useAppSettings();
   const { preview } = usePreviewMode();
   const { state } = useAppUpdate();
   const demo = usePreviewUpdate();
   const baseline = useRef<{ unified: boolean; ready: boolean; key: string | null } | null>(null);
   const notified = useRef(new Set<string>());
   const [toast, setToast] = useState<{ targetKey: string; version: string | undefined } | null>(null);
+
+  useEffect(() => {
+    syncDesktopChromeTheme(settings.theme);
+  }, [settings.theme]);
 
   useEffect(() => {
     let cancelled = false;

@@ -188,7 +188,7 @@ test("continuous bounds changes publish the final rectangle once", t => {
 
 test("floating chrome follows the host session and keeps the macOS traffic lights", () => {
   const win = floatWindowChromeOptions("win32", "dark");
-  assert.ok("titleBarOverlay" in win && win.titleBarStyle === "hidden");
+  assert.deepEqual(win, { titleBarStyle: "hidden" });
   assert.deepEqual(floatWindowChromeOptions("darwin", "light"), { titleBarStyle: "hiddenInset", trafficLightPosition: TRAFFIC_LIGHT_POSITION });
   assert.deepEqual(floatWindowChromeOptions("linux", "light", { WAYLAND_DISPLAY: "wayland-0" }), { frame: false });
   assert.ok("titleBarOverlay" in floatWindowChromeOptions("linux", "light", { XDG_SESSION_TYPE: "x11" }));

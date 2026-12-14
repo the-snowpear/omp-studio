@@ -28,6 +28,7 @@ import { initPerformanceTimelineCleanup } from "./performanceTimelineCleanup";
 import { createRendererPerformanceReporter } from "./rendererPerformance";
 import { PLATFORM } from "./platform";
 import { startTierControl } from "./perf/tierControl";
+import { syncDesktopChromeTheme } from "./themeChromeSync";
 
 const stopPerformanceReporter = createRendererPerformanceReporter(globalThis.ompStudioChrome);
 window.addEventListener("pagehide", stopPerformanceReporter, { once: true });
@@ -39,6 +40,10 @@ const initialSettings = getAppSettings();
 applyTypography(initialSettings);
 document.documentElement.setAttribute("data-theme", initialSettings.theme);
 document.documentElement.setAttribute("data-platform", PLATFORM);
+if (globalThis.ompStudioChrome?.usesCustomWindowControls) {
+  document.documentElement.dataset.customWindowControls = "1";
+}
+syncDesktopChromeTheme(initialSettings.theme);
 document.documentElement.setAttribute("data-density", initialSettings.density);
 if (initialSettings.fileTypePalette === "tri") document.documentElement.dataset.palette = "tri";
 applyLightLevel(document.documentElement, initialSettings.light);

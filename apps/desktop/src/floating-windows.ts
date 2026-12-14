@@ -1,5 +1,5 @@
-import { floatWindowChromeOptions } from "./platform/window-chrome.js";
-import type { TitlebarThemePayload } from "./titlebar-overlay-shared.js";
+import { canRecolorTitleBarOverlay, floatWindowChromeKind, floatWindowChromeOptions } from "./platform/window-chrome.js";
+import { TITLEBAR_OVERLAY, type TitlebarThemePayload } from "./titlebar-overlay-shared.js";
 import { randomUUID } from "node:crypto";
 import type { BrowserWindow, IpcMain, Rectangle, WebContents } from "electron";
 import { FLOAT_WINDOW_CHANNELS as CHANNELS, type FloatWindowControl, type FloatWindowEvent, type FloatWindowPrepare, type FloatWindowTicket } from "./floating-windows-shared.js";
@@ -36,18 +36,20 @@ export function registerFloatingWindows(options: {
   restoreMainOnLastClose?: boolean;
   onVisibility?: (window: BrowserWindow) => void; onClosed?: (contents: WebContents) => void;
   onWillClose?: (window: BrowserWindow) => void;
+  onCreated?: (window: BrowserWindow, chrome: FloatWindowTicket["chrome"]) => void;
   /** Optional shared throttle coordinator (e.g. Main combining floating windows + background tasks). */
   onThrottleChange?: (hasVisibleFloatingWindow: boolean) => void;
 }) {
   const { parent, ipcMain } = options;
   const entries = new Map<string, Entry>();
   let theme: TitlebarThemePayload = { theme: options.initialTheme ?? "light" };
-  const native = !("frame" in floatWindowChromeOptions(process.platform, theme.theme));
-  const chrome = native ? "native-hidden" : "frameless";
+  const chrome = floatWindowChromeKind(process.platform);
+  const native = chrome !== "frameless";
+  const overlay = chrome === "native-hidden" && canRecolorTitleBarOverlay(process.platform);
   const updateTheme = (payload: TitlebarThemePayload) => {
     theme = payload;
     for (const { window } of entries.values()) {
-      if (window && !window.isDestroyed()) options.applyTheme?.(window, payload, native);
+      if (window && !window.isDestroyed()) options.applyTheme?.(window, payload, overlay);
     }
   };
   const hasWindows = () => [...entries.values()].some(entry => !!entry.window);
@@ -98,14 +100,15 @@ export function registerFloatingWindows(options: {
     const fallback = parent.getContentBounds(), zoom = parent.webContents.getZoomFactor(), source = entry.input.sourceRect;
     const initial = source ? { x: fallback.x + source.x * zoom, y: fallback.y + source.y * zoom, width: source.width * zoom, height: source.height * zoom } : { x: fallback.x + 100, y: fallback.y + 100, width: 560, height: 400 };
     const rect = visibleWindowBounds(entry.input.rect ?? initial, options.areas());
-    return { action: "allow", outlivesOpener: true, overrideBrowserWindowOptions: { ...rect, useContentSize: false, minWidth: entry.input.minWidth ?? 320, minHeight: entry.input.minHeight ?? 200, show: false, ...floatWindowChromeOptions(process.platform, theme.theme), resizable: true, minimizable: true, maximizable: true, fullscreenable: false, skipTaskbar: false, title: entry.input.title, alwaysOnTop: native && entry.input.topmost, webPreferences: secureWebPreferences(options.preloadPath) } };
+    return { action: "allow", outlivesOpener: true, overrideBrowserWindowOptions: { ...rect, useContentSize: false, minWidth: entry.input.minWidth ?? 320, minHeight: entry.input.minHeight ?? 200, show: false, backgroundColor: (theme.tint ?? TITLEBAR_OVERLAY[theme.theme]).color, ...floatWindowChromeOptions(process.platform, theme.theme), resizable: true, minimizable: true, maximizable: true, fullscreenable: false, skipTaskbar: false, title: entry.input.title, alwaysOnTop: native && entry.input.topmost, webPreferences: secureWebPreferences(options.preloadPath) } };
   });
 
   const didCreate = (child: BrowserWindow, details: { frameName: string }) => {
     const entry = entries.get(details.frameName);
     if (!entry) { child.destroy(); return; }
     entry.window = child;
-    options.applyTheme?.(child, theme, native);
+    options.applyTheme?.(child, theme, overlay);
+    options.onCreated?.(child, chrome);
     const contents = child.webContents;
     child.webContents.setWindowOpenHandler(({ url }) => { if (isExternalWebLink(url)) options.openExternal(url); return { action: "deny" }; });
     child.webContents.on("will-navigate", (event, url) => { if (url !== entry.url) event.preventDefault(); });
@@ -182,7 +185,7 @@ export function registerFloatingWindows(options: {
     windowFor: (key?: string) => key ? entries.get(key)?.window : parent,
     rehomeOffscreen,
     owns, hasWindows, updateTheme,
-    hasTitleBarOverlay: (sender: WebContents) => native && owns(sender),
+    hasTitleBarOverlay: (sender: WebContents) => overlay && owns(sender),
     dispose() {
       parent.webContents.removeListener("did-create-window", didCreate);
       parent.webContents.removeListener("did-navigate", closeWindows);

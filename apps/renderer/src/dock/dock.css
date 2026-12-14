@@ -17,6 +17,11 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
   height: env(titlebar-area-height, 36px); min-height: 36px; flex-basis: env(titlebar-area-height, 36px);
   padding-right: calc(5px + 100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100% - 140px)));
 }
+[data-float-chrome="custom-hidden"] .dock-native-float > .dock-float-titlebar {
+  height: 36px; min-height: 36px; flex-basis: 36px;
+  padding-top: 0; padding-bottom: 0; padding-right: 0;
+  border-radius: 0;
+}
 [data-platform="darwin"][data-float-chrome="native-hidden"] .dock-native-float > .dock-float-titlebar {
   padding-left: 84px; padding-right: 5px;
 }

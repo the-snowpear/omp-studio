@@ -13,7 +13,8 @@
     settings = JSON.parse(localStorage.getItem("omp.appSettings"));
   } catch { /* Storage is optional on the first paint. */ }
   if (still) root.dataset.perfTier = "L1"; // main.tsx subsequently applies the full tier.
-  root.dataset.theme = settings?.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  if (window.ompStudioChrome?.usesCustomWindowControls) root.dataset.customWindowControls = "1";
+  root.dataset.theme = settings?.theme === "dark" || settings?.theme === "light" ? settings.theme : "light";
   root.lang = settings?.language === "en" || settings?.language === "zh"
     ? settings.language : navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 })();
