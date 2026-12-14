@@ -500,6 +500,140 @@ describe("splitChipLabel", () => {
   });
 });
 
+describe("draft skill references", () => {
+  const loadSkills = async () => ["review-pr", "review", "plugin/review~2"].map(name =>
+    ({ kind: "skill" as const, id: "skill:" + name, label: name, name }));
+
+  it("keeps typing editable until confirmation, then sends the same token as a drawer chip", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    const submit = vi.fn(() => ref.current!.getSnapshot().text);
+    const onDraftSkillsChange = vi.fn();
+    render(<ChipComposer ref={ref} loadSkills={loadSkills} onSubmit={submit} onDraftSkillsChange={onDraftSkillsChange} />);
+    const editor = editorOf();
+    editor.focus();
+    typeText(editor, "/");
+    fireEvent.mouseDown(screen.getByRole("option", { name: /\/skill:/ }));
+    await screen.findByRole("option", { name: "review" });
+    typeText(editor, "review");
+    expect(editor.querySelector(".cm-chip")).toBeNull();
+    expect(onDraftSkillsChange).toHaveBeenLastCalledWith(new Set());
+    typeText(editor, "-pr");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(submit).not.toHaveBeenCalled();
+    expect(onDraftSkillsChange).toHaveBeenLastCalledWith(new Set(["review-pr"]));
+    expect(ref.current!.getSnapshot().richText).toContainEqual({ type: "skill", name: "review-pr" });
+    typeText(editor, "check");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(submit).toHaveReturnedWith("/skill:review-pr check");
+  });
+
+  it("converts a delimited name, preserves the caret and removes the existing reference via keyboard", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    render(<ChipComposer ref={ref} loadSkills={loadSkills} />);
+    const editor = editorOf();
+    editor.focus();
+    typeText(editor, "use /skill:review");
+    await screen.findByRole("option", { name: "review" });
+    typeText(editor, " ");
+    expect(editor.querySelector(".cm-chip-skill")).toBeTruthy();
+    typeText(editor, "here /skill:rev");
+    const remove = await screen.findByRole("button", { name: "从当前草稿移除 review" });
+    expect(remove).toBeTruthy();
+    fireEvent.keyDown(editor, { key: "Delete", shiftKey: true });
+    typeText(editor, "end");
+    expect(ref.current!.getSnapshot().text).toBe("use here end");
+  });
+
+  it("separates drawer skills from the preceding word and supports removing them in the picker", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    render(<ChipComposer ref={ref} loadSkills={loadSkills} />);
+    const editor = editorOf();
+    editor.focus();
+    typeText(editor, "body");
+    act(() => ref.current!.insertChip({ kind: "skill", label: "review", name: "review" }));
+    expect(ref.current!.getSnapshot().text).toBe("body /skill:review ");
+    typeText(editor, "/skill:");
+    fireEvent.click(await screen.findByRole("button", { name: "从当前草稿移除 review" }));
+    expect(ref.current!.getSnapshot().text.trim()).toBe("body");
+  });
+
+  it("pastes namespaced skills, leaves unknown names alone and removes both raw and chip forms", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    render(<ChipComposer ref={ref} loadSkills={loadSkills} secrets={false} />);
+    const editor = editorOf();
+    editor.focus();
+    const text = "check /skill:missing and /skill:plugin/review~2";
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: (key: string) => key === "text/plain" ? text : "" } });
+    await waitFor(() => expect(editor.querySelectorAll(".cm-chip-skill")).toHaveLength(1));
+    expect(ref.current!.getSnapshot().text).toBe(text + " ");
+    typeText(editor, "/skill:plugin/");
+    typeText(editor, "review~2");
+    act(() => ref.current!.removeSkillChip("plugin/review~2"));
+    expect(ref.current!.getSnapshot().text.trim()).toBe("check /skill:missing and");
+    expect(ref.current!.getSnapshot().richText).toBeUndefined();
+  });
+
+  it("removes an @ selection from the same draft after switching languages", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    const view = (lang: "zh" | "en") => <I18nProvider forcedLanguage={lang}>
+      <ChipComposer ref={ref} loadSkills={loadSkills} loadMentions={loadSkills} />
+    </I18nProvider>;
+    const { rerender } = render(view("zh"));
+    const editor = editorOf();
+    editor.focus();
+    typeText(editor, "@rev");
+    fireEvent.mouseDown(await screen.findByRole("option", { name: "review" }));
+    typeText(editor, "@rev");
+    await screen.findByRole("button", { name: "从当前草稿移除 review" });
+    rerender(view("en"));
+    expect(await screen.findByRole("button", { name: "Remove review from current draft" })).toBeTruthy();
+    rerender(view("zh"));
+    fireEvent.click(await screen.findByRole("button", { name: "从当前草稿移除 review" }));
+    expect(ref.current!.getSnapshot().text.trim()).toBe("");
+  });
+
+  it("does not convert a restored draft using the previous session's late results", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof loadSkills>>>();
+    const text = "check /skill:review and /skill:review-pr";
+    const view = (ownerKey: string, loader: typeof loadSkills) => <ChipComposer ref={ref}
+      ownerKey={ownerKey} ownerDraft={{ text, images: [], doc: { nodes: [{ type: "text", value: text }] } }}
+      loadSkills={loader} />;
+    const { rerender } = render(view("old", () => pending.promise));
+    rerender(view("current", async () => []));
+    await act(async () => pending.resolve(await loadSkills()));
+    expect(editorOf().querySelector(".cm-chip")).toBeNull();
+    act(() => ref.current!.removeSkillChip("review"));
+    expect(ref.current!.getSnapshot().text).toBe("check and /skill:review-pr");
+    rerender(view("restored", loadSkills));
+    await waitFor(() => expect(editorOf().querySelectorAll(".cm-chip-skill")).toHaveLength(2));
+    expect(ref.current!.getSnapshot().text.trimEnd()).toBe(text);
+    typeText(editorOf(), "now");
+    expect(ref.current!.getSnapshot().text).toBe(text + " now");
+  });
+
+  it("converts on blur after IME composition and ignores unrelated commands and local input", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    render(<ChipComposer ref={ref} loadSkills={loadSkills} />);
+    const editor = editorOf();
+    editor.focus();
+    fireEvent.compositionStart(editor);
+    typeText(editor, "/skill:review");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.compositionEnd(editor);
+    await screen.findByRole("option", { name: "review" });
+    fireEvent.blur(editor);
+    expect(editor.querySelector(".cm-chip-skill")).toBeTruthy();
+    for (const prefix of ["!echo", "$ print", "/compact", "https://example.org"]) {
+      const text = prefix + " /skill:review";
+      const raw = prefix.startsWith("https") ? text.replace(" /", "/") : text;
+      act(() => ref.current!.setSnapshot({ text: raw, doc: { nodes: [{ type: "text", value: raw }] }, images: [] }));
+      act(() => ref.current!.removeSkillChip("review"));
+      expect(ref.current!.getSnapshot().text).toBe(raw);
+    }
+  });
+});
+
 describe("ChipComposer", () => {
   it("keeps the editor editable while submission is gated", () => {
     const onSubmit = vi.fn();

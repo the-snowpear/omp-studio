@@ -1268,6 +1268,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
         drawerRef={skillsDrawerRef}
         client={client}
         runtimeSessionId={liveSnapshot?.sessionId ?? null}
+        useConfiguredSkills={!chrome.pureChat && (!chrome.draftSkillSessionId || chrome.draftSkillSessionId !== liveSnapshot?.sessionId)}
         managedSkillsAvailable={runtime?.status === "connected" && usableCapabilityManifest(
           state.model.capabilities, state.clientState?.connection.capabilityManifest, state.bootstrap?.capabilityManifest,
         )?.capabilities.some(row => row.id === "skills.managed.delete" && row.grade !== "unavailable") === true}

@@ -23,7 +23,7 @@ import {
 } from "./skillsPreview";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { useI18n } from "./i18n";
-import { loadLearnedSkills, loadRuntimeSkills, runtimeSkillToPreview, useRuntimeSkillsRefresh } from "./skills/runtimeSkills";
+import { availableDraftSkill, loadLearnedSkills, loadRuntimeSkills, runtimeSkillToPreview, useRuntimeSkillsRefresh } from "./skills/runtimeSkills";
 import { ForgetSkillDialog } from "./skills/ForgetSkillDialog";
 import { ManagedSkillProvenance } from "./skills/ManagedSkillProvenance";
 import { MOTION_MS, MOTION_SLACK_MS, STAGGER_MS, motionReduced } from "./motion";
@@ -216,6 +216,7 @@ export function SkillsDrawer({
   onInsertSkill,
   onRemoveSkill,
   runtimeSessionId,
+  useConfiguredSkills = false,
   managedSkillsAvailable = false,
 }: {
   open: boolean;
@@ -229,6 +230,7 @@ export function SkillsDrawer({
   onInsertSkill?: (skill: { name: string; desc?: string }) => void;
   onRemoveSkill?: (name: string) => void;
   runtimeSessionId?: string | null;
+  useConfiguredSkills?: boolean;
   managedSkillsAvailable?: boolean;
 }) {
   const searchRef = useRef<HTMLInputElement>(null);
@@ -283,13 +285,13 @@ export function SkillsDrawer({
       const learned = await loadLearnedSkills(client, next, managedSkillsAvailable && open && cat === "learned" ? runtimeSessionId ?? undefined : undefined);
       if (epoch !== refreshEpoch.current) return;
       setRealLearned(learned);
-      if (runtimeSessionId !== undefined) {
+      if (!useConfiguredSkills && runtimeSessionId !== undefined) {
         const skills = runtimeSessionId ? await loadRuntimeSkills(client, runtimeSessionId) : [];
         if (epoch !== refreshEpoch.current) return;
         setRealItems([...skills.map(skill => runtimeSkillToPreview(skill, next)), ...next.plugins.map(pluginToPreview)]);
         setLoadError(runtimeSessionId ? null : { key: "skills.runtimeUnavailable" });
       } else {
-        setRealItems(toDrawerItems(next));
+        setRealItems(toDrawerItems(useConfiguredSkills ? { ...next, skills: next.skills.filter(availableDraftSkill) } : next));
         setLoadError(next.unavailableReason ?? null);
       }
     } catch (error) {
@@ -299,7 +301,7 @@ export function SkillsDrawer({
       setRealLearned([]);
       setLoadError(message);
     }
-  }, [cat, client, managedSkillsAvailable, open, preview, runtimeSessionId]);
+  }, [cat, client, managedSkillsAvailable, open, preview, runtimeSessionId, useConfiguredSkills]);
   useRuntimeSkillsRefresh(client, refresh);
 
   useEffect(() => {
@@ -309,7 +311,7 @@ export function SkillsDrawer({
 
   const skillAdded = (item: DrawerItem): boolean => {
     if (item.kind !== "skill") return isDrawerItemAdded(item);
-    if (preview) return item.session;
+    if (preview && !draftSkills) return item.session;
     return draftSkills?.has(item.name) === true;
   };
 
@@ -432,7 +434,7 @@ export function SkillsDrawer({
 
   const toggleItem = (item: DrawerItem) => {
     if (item.kind === "skill") {
-      if (preview) {
+      if (preview && !draftSkills) {
         patchItem(item, { session: !item.session });
         return;
       }
