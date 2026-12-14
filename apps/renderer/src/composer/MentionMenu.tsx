@@ -126,7 +126,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
         return <button type="button" key={category ?? "all"} role="tab" aria-selected={selectedScope === category}
           data-tip={`${label}  ${prefixFor(category)}`} className="cm-mention-scope"
           onMouseDown={event => { event.preventDefault(); onScope?.(category); }}>
-          <Icon name={category ? ICONS[category] : "layers"} />
+          {category ? <Icon name={ICONS[category]} /> : <span className="cm-mention-all" aria-hidden="true">ALL</span>}
           <span className="sr-only">{label}</span>
         </button>;
       })}

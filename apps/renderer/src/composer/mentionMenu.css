@@ -1,4 +1,16 @@
-.cm-mention.cm-mention-palette { max-height: min(440px, 55vh); display: flex; flex-direction: column; width: min(680px, 100%); overflow: hidden; }
+.cm-mention.cm-mention-palette {
+  inset-inline: 0;
+  bottom: calc(100% + var(--sp-8));
+  max-height: min(440px, 55vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+/* Include the composer's 1px frame and clear the context strip above the editor. */
+.composer > .chip-composer > .cm-mention-palette {
+  inset-inline: -1px;
+  bottom: calc(100% + var(--sp-16));
+}
 .cm-mention-palette > .cm-mention-head, .cm-mention-palette > .cm-mention-help { flex-shrink: 0; }
 .cm-mention-scopes {
   display: flex;
@@ -25,6 +37,7 @@
   transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .cm-mention-scope > .icon { width: 18px; height: 18px; }
+.cm-mention-all { font-size: var(--fs-12); font-weight: var(--fw-semibold); letter-spacing: 0.03em; }
 .cm-mention-scope:hover { background: var(--surface-hover); color: var(--text); }
 .cm-mention-scope[aria-selected="true"] { color: var(--glyph-accent); background: var(--accent-soft); }
 .cm-mention-palette .cm-mention-head > span:first-child { font-family: var(--font-mono); color: var(--accent); }
