@@ -732,16 +732,18 @@ function BashBody({ tool }: { tool: ToolView }) {
       <Kv pairs={[["cwd", fields.cwd]]} />
       {minimized ? <Kv pairs={[["Minimized", minimized.filter], ["bytes", `${jsonNumber(minimized.inputBytes)?.toLocaleString() ?? "—"} → ${jsonNumber(minimized.outputBytes)?.toLocaleString() ?? "—"}`]]} /> : null}
       {truncation || columns ? <Kv pairs={[["elided bytes", truncation?.elidedBytes], ["elided lines", truncation?.elidedLines], ["column limit", columns?.maxColumn], ["full output", truncation?.artifactId ?? columns?.artifactId]]} /> : null}
-      <ScrollPane containerRef={cmdRootRef} className="codeblock">
-        {cmd ? <div className="c-cmd"><span className="c-prompt">$ </span>{cmdTokens && cmdTokens.length > 0 ? renderHighlightTokens(cmdTokens) : cmd}</div> : null}
-        {blocks.map((block, index) => (
-          <div key={index} className={block.cls || undefined}>
-            <ChunkedText text={block.text || "\u00a0"} />
-          </div>
-        ))}
-      </ScrollPane>
-      <ShellView toolCallId={tool.toolCallId} running={running} maxRows={TOOL_ROWS_MAX} />
-      <ToolWorkTape tool={tool} />
+      <div className={live ? "tc-shell is-live" : "tc-shell"}>
+        <ScrollPane containerRef={cmdRootRef} className="codeblock">
+          {cmd ? <div className="c-cmd"><span className="c-prompt">$ </span>{cmdTokens && cmdTokens.length > 0 ? renderHighlightTokens(cmdTokens) : cmd}</div> : null}
+          {blocks.map((block, index) => (
+            <div key={index} className={block.cls || undefined}>
+              <ChunkedText text={block.text || "\u00a0"} />
+            </div>
+          ))}
+        </ScrollPane>
+        <ShellView toolCallId={tool.toolCallId} running={running} maxRows={TOOL_ROWS_MAX} />
+        <ToolWorkTape tool={tool} />
+      </div>
       <CommandChanges tool={tool} />
       <div className="tc-foot">
         {running ? (
