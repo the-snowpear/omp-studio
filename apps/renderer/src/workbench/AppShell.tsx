@@ -375,10 +375,12 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   }, [scope, dock.store, executionTarget.id, setDockSelection]);
   // Exact drafts stay outside React; sidebar subscriptions belong to AppSidebar.
   const [draftSkills, setDraftSkills] = useOwnerState<ReadonlySet<string>>(scope, () => new Set());
+  const [draftSkillSessionId, setDraftSkillSessionId] = useOwnerState<string | undefined>(scope, undefined);
   const [usedSkills, setUsedSkills] = useOwnerState<ReadonlySet<string>>(scope, () => new Set());
   const usedSkillsIdentityRef = useOwnerRef(scope, "");
-  const onDraftSkillsChange = useCallback((names: ReadonlySet<string>) => {
+  const onDraftSkillsChange = useCallback((names: ReadonlySet<string>, sessionId?: string) => {
     setDraftSkills(names);
+    setDraftSkillSessionId(sessionId);
   }, [scope]);
   const onUsedSkillsChange = useCallback((identityKey: string, names: ReadonlySet<string>) => {
     if (usedSkillsIdentityRef.current !== identityKey) {
@@ -3744,6 +3746,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       composerRef.current?.focus();
     },
     draftSkills,
+    draftSkillSessionId,
     usedSkills,
   });
 

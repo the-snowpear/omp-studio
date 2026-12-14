@@ -1,7 +1,7 @@
 /**
- * Composer `/` is a session-command menu, not a skill picker.
+ * Composer slash commands. The skill picker is a menu-only shortcut.
  * Catalog covers OMP builtins; execution prefers typed Studio commands,
- * then operator.invoke, then existing UI. Skills stay out of this list.
+ * then operator.invoke, then existing UI.
  */
 
 import type { CommandName, ThreadId } from "@omp-studio/client-contract";
@@ -735,6 +735,12 @@ export function composerSlashCatalog(manifest: OperatorCommandManifest | undefin
   const local = [LOCAL_FILES_COMMAND, ...BUILTIN_SLASH_CATALOG.filter(command => ["fork", "branch", "rewind"].includes(command.name) || modern && ["tree", "perf", "debug", "move", "secrets", "handoff", "tan"].includes(command.name))];
   const names = new Set(local.map(command => command.name));
   return [...local.map(command => localizeSlashCommand(command, zh)), ...projected.filter(command => !names.has(normalizedSlashName(command.name)))];
+}
+
+/** Never include this local shortcut in the command dispatch catalog. */
+export function withSkillPicker(catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): StudioSlashCommand[] {
+  const commands = (catalog ?? visibleSlashCatalog(zh)).filter(item => item.source !== "skill" && item.name !== "skill:");
+  return [cmd("skill:", zh ? "技能 · 添加或移除草稿中的技能" : "Skills · Add or remove skills in this draft", "capability"), ...commands];
 }
 
 function scoreCommand(command: StudioSlashCommand, needle: string): number {

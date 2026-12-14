@@ -188,11 +188,13 @@ function endsWithNewline(nodes: ComposerNode[]): boolean {
   return last?.type === "text" ? last.value.endsWith("\n") : false;
 }
 
-export function readDoc(editor: HTMLElement, images: Map<string, PromptImage>): ComposerDoc {
+export function readDoc(editor: HTMLElement, images: Map<string, PromptImage>, sources?: Map<ComposerNode, Text>): ComposerDoc {
   const nodes: ComposerNode[] = [];
   const walk = (node: Node): void => {
     if (node.nodeType === Node.TEXT_NODE) {
-      nodes.push({ type: "text", value: node.textContent ?? "" });
+      const part = { type: "text", value: node.textContent ?? "" } as const;
+      sources?.set(part, node as Text);
+      nodes.push(part);
       return;
     }
     if (!isElement(node)) return;
@@ -217,7 +219,7 @@ export function readDoc(editor: HTMLElement, images: Map<string, PromptImage>): 
     for (const child of Array.from(node.childNodes)) walk(child);
   };
   for (const child of Array.from(editor.childNodes)) walk(child);
-  return normalizeDoc({ nodes });
+  return sources ? { nodes } : normalizeDoc({ nodes });
 }
 
 /** Match the contenteditable separators when constructing a draft offscreen. */
@@ -327,16 +329,17 @@ export function removeChipById(editor: HTMLElement, id: string): boolean {
 
 /** Remove every skill capsule with this definition name. */
 export function removeSkillChipsByName(editor: HTMLElement, name: string): boolean {
-  const ids: string[] = [];
+  let removed = false;
   for (const chip of editor.querySelectorAll<HTMLElement>(".cm-chip")) {
     const payload = parseChipPayload(chip.dataset.chip ?? "");
     if (payload?.kind !== "skill") continue;
     if ((payload.name ?? payload.label) !== name) continue;
-    ids.push(payload.id);
-  }
-  let removed = false;
-  for (const id of ids) {
-    if (removeChipById(editor, id)) removed = true;
+    // A bulk removal keeps the live selection at the query, not at the chip.
+    let next = chip.nextSibling;
+    while (next?.nodeType === Node.TEXT_NODE && !next.textContent) next = next.nextSibling;
+    if (next?.nodeType === Node.TEXT_NODE && /^[ \u00a0]/u.test(next.textContent!)) (next as Text).deleteData(0, 1);
+    chip.remove();
+    removed = true;
   }
   return removed;
 }
@@ -537,7 +540,7 @@ export function editorIsEmpty(editor: HTMLElement): boolean {
 /** An inline command with its exact editable range. */
 export type LineSlash = { readonly name: string; readonly args: string; readonly hasSpace: boolean; readonly node: Text; readonly start: number; readonly end: number };
 
-function startsWord(node: Node): boolean {
+export function startsWord(node: Node): boolean {
   for (let previous = node.previousSibling; previous; previous = previous.previousSibling) {
     if (previous.nodeName === "BR") return true;
     if (previous.nodeType === Node.TEXT_NODE && (previous as Text).data.length === 0) continue;
