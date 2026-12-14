@@ -1,11 +1,11 @@
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
-import type { ClientBootstrap, ClientEvent, ClientTransport, ConversationItem } from "@omp-studio/client-contract";
+import type { ClientBootstrap, ClientEvent, ClientTransport, ConversationItem, ConversationSubmission } from "@omp-studio/client-contract";
 import type { ConversationContentBlock, JsonValue } from "@omp-studio/studio-protocol";
 
 /**
  * Controlled typed transport for the message-motion harness: a full App whose
- * `core.prompt` answers with a scripted, timed stream (thinking, tool calls,
+ * `conversation.submit` answers with a scripted, timed stream (thinking, tool calls,
  * markdown text), so the arrival choreography can be filmed frame by frame.
  * No model or Host I/O.
  */
@@ -111,7 +111,7 @@ export function createMessageMotionHost(options: { zh: boolean; empty?: boolean;
   }
 
   const transport: ClientTransport = {
-    bootstrap: async () => ({ ...base, cursor: String(cursor) as never, runtime: { ...base.runtime, runtimeId: snapshot().runtimeId, runtimeEpoch: baseSnapshot!.runtimeEpoch }, snapshot: snapshot(), stateVersion: snapshot().stateVersion,
+    bootstrap: async () => ({ ...base, conversationSubmit: true, cursor: String(cursor) as never, runtime: { ...base.runtime, runtimeId: snapshot().runtimeId, runtimeEpoch: baseSnapshot!.runtimeEpoch }, snapshot: snapshot(), stateVersion: snapshot().stateVersion,
       selected: { ...base.selected, workspaceId: MOTION_WORKSPACE_ID as never, sessionId: sessionId as never, threadId: `thread:${sessionId}` as never } } as ClientBootstrap),
     subscribe: (_scope, listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     query: async request => {
@@ -120,6 +120,7 @@ export function createMessageMotionHost(options: { zh: boolean; empty?: boolean;
       if (request.queryName === "capabilities.get") result = base.capabilityManifest;
       else if (request.queryName === "projects.list") result = { activeWorkspaceId: MOTION_WORKSPACE_ID, workspaces: [{ workspaceId: MOTION_WORKSPACE_ID, name: "OMP Studio", root: "/omp-studio", active: true, lastOpenedAt: "2026-12-13T09:03:00Z" }] };
       else if (request.queryName === "history.list") result = { entries: [{ historyId: `history:${sessionId}`, threadId: `thread:${sessionId}`, sessionId, title: snapshot().sessionTitle, status: "active", lastActiveAt: "2026-12-13T09:03:00Z", startedAt: "2026-12-13T09:00:00Z", environmentId: base.selected!.environmentId!, messageCount: items.length, cwd: "/omp-studio" }], total: 1 };
+      else if (request.queryName === "conversation.outbox.get") result = [];
       else if (request.queryName === "conversation.open") result = { target: { kind: "session", sessionId, conversationSessionId: sessionId }, page, live: { status: "complete", watermark: streamSeq, events: [] } };
       else if (request.queryName === "session.transcript.readPage") result = page;
       else {
@@ -130,14 +131,16 @@ export function createMessageMotionHost(options: { zh: boolean; empty?: boolean;
       return { ok: true, queryName: request.queryName, result } as never;
     },
     command: async request => {
-      if (request.commandName === "core.prompt" || request.commandName === "core.followUp") {
-        const prompt = request.input as { text: string };
+      if (request.commandName === "conversation.submit" || request.commandName === "core.prompt" || request.commandName === "core.followUp") {
+        const submission = request.commandName === "conversation.submit" ? request.input as ConversationSubmission : undefined;
+        const prompt = submission?.prompt ?? request.input as ConversationSubmission["prompt"];
         const turnId = `motion-turn-${++serial}`;
         // The Host acknowledges after a beat, so the local Sending row is on screen first.
         at(180, () => {
-          const item = append({ kind: "message", itemId: `${turnId}-user`, parentId: null, createdAt: new Date().toISOString(), role: "user", content: [text(prompt.text)] });
+          const item = append({ kind: "message", itemId: `${turnId}-user`, parentId: null, createdAt: new Date().toISOString(), role: "user", content: [text(prompt.text)], ...(prompt.richText && { richText: prompt.richText }) });
           conversation({ kind: "conversation.message.completed", sessionId, turnId, messageId: item.itemId, item });
-          emit({ kind: "command.receipt", receipt: { status: "completed", commandName: request.commandName, requestId: request.requestId, observedAt: new Date().toISOString(), result: snapshot() } });
+          const result = submission ? { id: submission.id, workspaceId: submission.workspaceId, sessionId, phase: "submitted" } : snapshot();
+          emit({ kind: "command.receipt", receipt: { status: "completed", commandName: request.commandName, requestId: request.requestId, observedAt: new Date().toISOString(), result } });
         });
         reply(turnId, 180, replyKind);
       } else {

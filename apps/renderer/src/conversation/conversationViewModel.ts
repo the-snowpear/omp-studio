@@ -34,6 +34,7 @@ export type ConversationState = {
   readonly lastTurnInterrupted: boolean;
   readonly rootBranchNav?: ConversationRootBranchNav;
   readonly userDisplays: { readonly [itemId: string]: ComposerDoc }; readonly userThumbs: UserThumbMap; readonly openTurnItems: { readonly [itemId: string]: string };
+  readonly restoringThumbs?: ReadonlySet<string>;
   readonly compacting?: { readonly action: string }; readonly messageErrors?: { readonly [messageId: string]: ConversationMessageError };
 };
 export type ToolView = LiveOutput & { readonly parentToolCallId?: string; readonly presentation?: "reply" | undefined; readonly replies?: readonly string[] | undefined; readonly toolCallId: string; readonly toolName: string; readonly arguments?: JsonValue; readonly output?: string; readonly result?: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly status: ToolStatus; readonly truncated?: boolean; readonly progress?: ToolProgress };
@@ -42,7 +43,7 @@ export type AssistantSegment =
   | { readonly type: "thinking"; readonly key: string; readonly text: string; readonly truncated?: boolean }
   | { readonly type: "batch"; readonly key: string; readonly tools: readonly ToolView[] };
 export type TimelineRow =
-  | { readonly type: "user"; readonly historical?: boolean; readonly branchNav?: ConversationBranchNav; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[] }
+  | { readonly type: "user"; readonly historical?: boolean; readonly branchNav?: ConversationBranchNav; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[]; readonly restoringThumbs?: true }
   | { readonly type: "extension"; readonly historical?: boolean; readonly excludeFromContext?: boolean; readonly asyncNotify?: boolean; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences }
   | { readonly type: "advisor"; readonly itemId: string; readonly createdAt: string; readonly notes: readonly Extract<ConversationContentBlock, { type: "text" }>[] }
   | { readonly type: "assistant"; readonly stepSummary?: string; readonly turnLatency?: TurnLatencyMeta; readonly branchNav?: ConversationBranchNav; readonly persisted?: boolean; readonly itemId: string; readonly createdAt: string; readonly segments: readonly AssistantSegment[]; readonly status: "streaming" | "completed" | "aborted" | "error"; readonly presentation?: "process" | "reply"; readonly turnId?: string; readonly turnOpen?: boolean; readonly error?: ConversationMessageError }
@@ -238,7 +239,8 @@ function persistedTimelineRow(state: ConversationState, item: ConversationItem, 
   }));
   if (item.role === "user") {
     const doc = state.userDisplays[item.itemId]; const thumbs = state.userThumbs[item.itemId];
-    return cachedRow(cache, item.itemId, [item, doc, thumbs, turnId], () => ({ type: "user", historical: true, ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(thumbs === undefined ? {} : { thumbs }) }));
+    const restoringThumbs = state.restoringThumbs?.has(item.itemId) === true;
+    return cachedRow(cache, item.itemId, [item, doc, thumbs, restoringThumbs, turnId], () => ({ type: "user", historical: true, ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(restoringThumbs && { restoringThumbs: true as const }), ...(thumbs === undefined ? {} : { thumbs }) }));
   }
   const turnOpen = state.openTurnItems[item.itemId] !== undefined; const error = state.messageErrors?.[item.itemId];
   return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error, turnId], () => ({ type: "assistant", persisted: true, ...(item.stepSummary ? { stepSummary: item.stepSummary } : {}), ...(item.turnLatency ? { turnLatency: item.turnLatency } : {}), ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(item.content, tools, turnOpen, false, item.atomReferences), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnId === undefined ? {} : { turnId }), ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }));

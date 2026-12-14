@@ -1,7 +1,9 @@
 import "./messageMotion.css";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { MOTION_EASE, MOTION_MS, STAGGER_MS, motionReduced } from "../motion";
+import type { ComposerDoc } from "../composer/types";
 import { timelineRowKey, type TimelineRow } from "./conversationViewModel";
+import { AT_TAIL_PX, distanceFromBottom } from "./useConversationScroll";
 
 /*
  * Message arrival choreography for the conversation transcript.
@@ -174,11 +176,19 @@ function useArrival(key: string): boolean {
 
 // ---------- Your message: the flight from the composer ------------------------
 
+type LaunchThumb = {
+  readonly element: HTMLElement;
+  readonly from: DOMRect;
+  readonly clip: string | undefined;
+};
+
 type Launch = {
   readonly armedAt: number;
   readonly host: HTMLElement;
   readonly ghost: HTMLElement;
   readonly lift: HTMLElement;
+  readonly thumbs: readonly LaunchThumb[];
+  readonly atTail: boolean;
   /** Where the first character of the draft sat, in viewport pixels. */
   readonly textLeft: number;
   readonly textTop: number;
@@ -190,15 +200,11 @@ type Flight = {
   readonly launch: Launch;
   readonly scroller: HTMLElement;
   readonly text: string;
+  readonly draft: ComposerDoc | undefined;
   target: HTMLElement;
   readonly targets: Set<HTMLElement>;
-  /** The bubble's rect when the flight began: the path's far end follows it as it moves. */
-  readonly from: DOMRect;
-  readonly origin: { x: number; y: number };
   ghostLeft: number;
   ghostTop: number;
-  readonly animations: Animation[];
-  readonly clock: Animation;
   frame: number;
   landed: boolean;
 };
@@ -242,6 +248,32 @@ function dissolve(ghost: HTMLElement) {
   void leave.finished.then(() => ghost.remove(), () => ghost.remove());
 }
 
+/** Both strips follow document order. Lift only the pixels, never the edit/remove controls. */
+function liftThumbs(composer: HTMLElement, ghost: HTMLElement, origin: { x: number; y: number }): LaunchThumb[] {
+  const strip = composer.querySelector(".cm-thumbs");
+  if (!strip) return [];
+  const bounds = strip.getBoundingClientRect();
+  return Array.from(strip.querySelectorAll("img"), image => {
+    const from = image.getBoundingClientRect();
+    // Images outside a scrolled strip emerge from its edge, not from another panel.
+    from.x = Math.max(bounds.left - from.width, Math.min(from.left, bounds.right));
+    const left = Math.max(0, bounds.left - from.left);
+    const right = Math.max(0, from.right - bounds.right);
+    const clip = left || right ? `inset(0 ${100 * right / from.width}% 0 ${100 * left / from.width}%)` : undefined;
+    const element = document.createElement("div");
+    element.className = "cm-thumb msg-flight-thumb";
+    element.appendChild(image.cloneNode());
+    place(element, origin, from);
+    if (clip) element.style.clipPath = clip;
+    ghost.appendChild(element);
+    return { element, from, clip };
+  });
+}
+
+function travel(start: number, end: number, progress: number) {
+  return start + (end - start) * progress;
+}
+
 /**
  * Call just before the composer is cleared for a send. Lifts a copy of the
  * draft off the composer at the exact place it was typed, so clearing the
@@ -251,8 +283,9 @@ function dissolve(ghost: HTMLElement) {
 export function armComposerLaunch(composer: HTMLElement | null): () => void {
   if (composer === null || motionReduced() || typeof document === "undefined") return () => {};
   const editor = composer.querySelector<HTMLElement>(".chip-composer-editor");
-  if (editor === null || (editor.textContent ?? "").trim() === "") return () => {};
+  if (editor === null) return () => {};
   const scroller = composer.closest(".convo-wrap, .workbench-main, main")?.querySelector<HTMLElement>(".convo-scroll") ?? document.querySelector<HTMLElement>(".convo-scroll");
+  const atTail = scroller !== null && distanceFromBottom(scroller) <= AT_TAIL_PX;
   let host: HTMLElement | null = composer.parentElement;
   while (host !== null && scroller !== null && !host.contains(scroller)) host = host.parentElement;
   host ??= composer.parentElement ?? document.body;
@@ -266,6 +299,8 @@ export function armComposerLaunch(composer: HTMLElement | null): () => void {
   const ghost = document.createElement("div");
   ghost.className = "msg-flight";
   ghost.setAttribute("aria-hidden", "true");
+  const thumbs = liftThumbs(composer, ghost, { x: textLeft, y: textTop });
+  if (!thumbs.length && !(editor.textContent ?? "").trim()) return () => {};
   const lift = inert(editor.cloneNode(true) as HTMLElement);
   lift.className = "msg-flight-lift";
   lift.style.fontFamily = style.fontFamily;
@@ -284,6 +319,8 @@ export function armComposerLaunch(composer: HTMLElement | null): () => void {
     host,
     ghost,
     lift,
+    thumbs,
+    atTail,
     textLeft,
     textTop,
     claimed: false,
@@ -327,17 +364,24 @@ function land(flight: Flight) {
   flight.launch.ghost.remove();
 }
 
-function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): boolean {
+function thumbRects(row: HTMLElement) {
+  return Array.from(row.querySelectorAll(".ev-thumbs .cm-thumb"), thumb => thumb.getBoundingClientRect());
+}
+
+function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement, draft: ComposerDoc | undefined): boolean {
   const bubble = bubbleOf(row);
   if (bubble === null) return false;
   const from = bubble.getBoundingClientRect();
-  if (!visibleIn(scroller, from)) return false;
+  // A tall new row can start below the viewport for one layout pass, before
+  // the pinned transcript catches up with the collapsed composer.
+  if (!visibleIn(scroller, from) && !(launch.atTail && from.height > 0)) return false;
   const yLayer = document.createElement("div");
   if (typeof yLayer.animate !== "function") return false;
   const bubbleStyle = getComputedStyle(bubble);
   const padLeft = Number.parseFloat(bubbleStyle.paddingLeft) || 0;
   const padTop = Number.parseFloat(bubbleStyle.paddingTop) || 0;
-  const { ghost, lift } = launch;
+  const { ghost, lift, thumbs } = launch;
+  const destinations = thumbs.length ? thumbRects(row) : [];
   // The skin is the bubble itself, rebuilt inside an `.ev-user` so every bubble
   // rule (theme colours, chips, links) applies to the copy as it does to the row.
   const skin = document.createElement("div");
@@ -358,31 +402,44 @@ function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): b
   lift.style.top = `${padTop}px`;
   yLayer.append(skin, lift);
   xLayer.appendChild(yLayer);
-  ghost.replaceChildren(xLayer);
+  ghost.appendChild(xLayer);
   const origin = fixedOrigin(launch.host);
   const ghostLeft = from.left - origin.x;
   const ghostTop = from.top - origin.y;
   place(ghost, origin, from);
   const dx = launch.textLeft - (from.left + padLeft);
   const dy = launch.textTop - (from.top + padTop);
-  const duration = MOTION_MS.hero;
+  const timing = { duration: MOTION_MS.hero, fill: "both" } as const;
+  const rise = { ...timing, easing: MOTION_EASE.nav };
+  const slide = { ...timing, easing: MOTION_EASE.emphasis };
+  const blend = { ...timing, easing: MOTION_EASE.standard };
   // Two axes, two curves: the rise leads and the sideways travel follows, so
   // the message leaves the composer upward and swings into place on an arc.
-  const clock = yLayer.animate([{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration, easing: MOTION_EASE.nav, fill: "both" });
-  const animations = [
-    clock,
-    xLayer.animate([{ translate: `${dx}px 0` }, { translate: "0 0" }], { duration, easing: MOTION_EASE.emphasis, fill: "both" }),
-    // The bubble grows around the words on the way: fill and corner shadow.
-    shell.animate([
-      { backgroundColor: "transparent", boxShadow: "none", offset: 0 },
-      { backgroundColor: "transparent", boxShadow: "none", offset: 0.12 },
-      { backgroundColor: bubbleStyle.backgroundColor, boxShadow: "var(--shadow-sm, none)", offset: 0.7 },
-      { backgroundColor: bubbleStyle.backgroundColor, boxShadow: "none", offset: 1 },
-    ], { duration, easing: MOTION_EASE.standard, fill: "both" }),
-    // The draft's own lines hand over to the bubble's lines while it travels.
-    lift.animate([{ opacity: 1, offset: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 0, offset: 0.46 }, { opacity: 0, offset: 1 }], { duration, easing: MOTION_EASE.standard, fill: "both" }),
-    ink.animate([{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.1 }, { opacity: 1, offset: 0.46 }, { opacity: 1, offset: 1 }], { duration, easing: MOTION_EASE.standard, fill: "both" }),
-  ];
+  const clock = yLayer.animate([{ translate: `0 ${dy}px` }, { translate: "0 0" }], rise);
+  const sideways = xLayer.animate([{ translate: `${dx}px 0` }, { translate: "0 0" }], slide);
+  // The bubble grows around the words on the way: fill and corner shadow.
+  shell.animate([
+    { backgroundColor: "transparent", boxShadow: "none", offset: 0 },
+    { backgroundColor: "transparent", boxShadow: "none", offset: 0.12 },
+    { backgroundColor: bubbleStyle.backgroundColor, boxShadow: "var(--shadow-sm, none)", offset: 0.7 },
+    { backgroundColor: bubbleStyle.backgroundColor, boxShadow: "none", offset: 1 },
+  ], blend);
+  // The draft's own lines hand over to the bubble's lines while it travels.
+  lift.animate([{ opacity: 1, offset: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 0, offset: 0.46 }, { opacity: 0, offset: 1 }], blend);
+  ink.animate([{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.1 }, { opacity: 1, offset: 0.46 }, { opacity: 1, offset: 1 }], blend);
+  // Keep the two axes on the same document timeline as the bubble. A JS-only
+  // transform would trail the compositor whenever a streaming render is busy.
+  thumbs.forEach(({ element, from: source, clip }, index) => {
+    const end = destinations[index];
+    if (!end?.width) { element.remove(); return; }
+    place(element, { x: from.left, y: from.top }, end);
+    element.animate([{ translate: `${source.left - end.left}px 0` }, { translate: "0 0" }], slide);
+    element.animate([
+      { transform: `translateY(${source.top - end.top}px) scale(${source.width / end.width})` },
+      { transform: "translateY(0) scale(1)" },
+    ], rise);
+    if (clip) element.animate([{ clipPath: clip }, { clipPath: "inset(0)" }], blend);
+  });
   // Hide the real row only after the ghost and its animations are live.
   row.dataset.motion = "flight";
   launch.claimed = true;
@@ -393,14 +450,11 @@ function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): b
     launch,
     scroller,
     text: bubble.textContent ?? "",
+    draft,
     target: row,
     targets: new Set([row]),
-    from,
-    origin,
     ghostLeft,
     ghostTop,
-    animations,
-    clock,
     frame: 0,
     landed: false,
   };
@@ -412,19 +466,29 @@ function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): b
     if (flight.landed) return;
     const target = flight.target.isConnected ? bubbleOf(flight.target) : null;
     if (target !== null) {
-      // Read both rects before writing styles, deriving the live fixed origin from
+      // Read all rects before writing styles, deriving the live fixed origin from
       // the ghost's own viewport box instead of inserting/removing a probe element.
       const now = target.getBoundingClientRect();
       const ghostRect = ghost.getBoundingClientRect();
       const liveOrigin = ghostRect.width > 0 || ghostRect.height > 0
         ? { x: ghostRect.left - flight.ghostLeft, y: ghostRect.top - flight.ghostTop }
-        : flight.origin;
-      const progress = flight.clock.effect?.getComputedTiming().progress ?? 0;
-      const left = flight.from.left + (now.left - flight.from.left) * progress;
-      const top = flight.from.top + (now.top - flight.from.top) * progress;
+        : origin;
+      const ends = thumbs.length ? thumbRects(flight.target) : [];
+      const y = clock.effect?.getComputedTiming().progress ?? 0;
+      const x = sideways.effect?.getComputedTiming().progress ?? 0;
+      const left = travel(from.left, now.left, x);
+      const top = travel(from.top, now.top, y);
       flight.ghostLeft = left - liveOrigin.x;
       flight.ghostTop = top - liveOrigin.y;
       place(ghost, liveOrigin, { left, top, width: now.width, height: now.height });
+      // Only the destination can change on handoff or reflow.
+      ends.forEach((end, index) => {
+        const initial = destinations[index];
+        const thumb = thumbs[index];
+        if (!initial || !thumb) return;
+        thumb.element.style.left = `${travel(initial.left, end.left, x) - left}px`;
+        thumb.element.style.top = `${travel(initial.top, end.top, y) - top}px`;
+      });
     }
     flight.frame = requestAnimationFrame(follow);
   };
@@ -439,14 +503,14 @@ function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): b
  * in place if the message is arriving (it came from elsewhere: another window,
  * a queued follow-up).
  */
-function userRowMounted(row: HTMLElement, fresh: boolean): void {
+function userRowMounted(row: HTMLElement, fresh: boolean, draft: ComposerDoc | undefined): void {
   const scroller = row.closest<HTMLElement>(".convo-scroll");
   if (scroller === null) { if (fresh) row.dataset.motion = "arrive"; return; }
   const text = bubbleOf(row)?.textContent ?? "";
   for (const flight of flights) {
     if (flight.scroller !== scroller || flight.landed) continue;
-    // The Sending row was replaced by the saved message: same words, new node.
-    if (!flight.target.isConnected && flight.text === text) {
+    // Runtime may have changed the displayed text while keeping the original draft.
+    if (!flight.target.isConnected && ((draft && flight.draft === draft) || flight.text === text)) {
       flight.target = row;
       flight.targets.add(row);
       row.dataset.motion = "flight";
@@ -457,7 +521,7 @@ function userRowMounted(row: HTMLElement, fresh: boolean): void {
   const now = performance.now();
   const launch = launches.find(candidate => !candidate.claimed && now - candidate.armedAt <= CLAIM_WINDOW_MS && candidate.host.contains(scroller));
   if (launch !== undefined && !motionReduced()) {
-    if (startFlight(launch, row, scroller)) return;
+    if (startFlight(launch, row, scroller, draft)) return;
     // The bubble is out of view (you are reading further up) or WAAPI is unavailable: float the draft away.
     launch.claimed = true;
     clearTimeout(launch.timer);
@@ -471,12 +535,12 @@ function userRowMounted(row: HTMLElement, fresh: boolean): void {
 type RowProps = HTMLAttributes<HTMLDivElement> & { readonly itemId: string; readonly children: ReactNode };
 
 /** The outer element of a user message row, with its arrival. */
-export function UserArrival({ itemId, children, ...props }: RowProps) {
+export function UserArrival({ itemId, draft, children, ...props }: RowProps & { draft?: ComposerDoc | undefined }) {
   const fresh = useArrival(itemId);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const row = ref.current;
-    if (row !== null) userRowMounted(row, fresh);
+    if (row !== null) userRowMounted(row, fresh, draft);
     // Mount only: the flight owns the attribute from here.
   }, []);
   return <div ref={ref} data-item-id={itemId} {...props}>{children}</div>;

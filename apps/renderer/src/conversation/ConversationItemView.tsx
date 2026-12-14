@@ -810,7 +810,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           }
         : undefined;
     return (
-      <UserArrival className="ev ev-user" itemId={row.itemId}>
+      <UserArrival className="ev ev-user" itemId={row.itemId} draft={row.doc}>
         <div className="ev-head">
           <span className="who"><span className="role-badge u">S</span>{resolvedLanguage === "zh" ? "你" : "You"}</span>
           <span>{formatTime(row.createdAt)}</span>
@@ -825,6 +825,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           {...(row.richText === undefined ? {} : { richText: row.richText })}
           {...(sessionId === undefined ? {} : { sessionId })}
           {...(row.thumbs === undefined ? {} : { thumbs: row.thumbs })}
+          restoringThumbs={row.restoringThumbs === true}
           {...(row.text.length > 0 ? { copyText: row.text } : {})}
           {...(restore === undefined && branch === undefined && row.text.length === 0
             ? {}

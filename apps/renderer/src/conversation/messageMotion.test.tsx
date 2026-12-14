@@ -156,6 +156,57 @@ describe("messageMotion arrivals, launches and LeavingSlot", () => {
     host.remove();
   });
 
+  it("carries an image-only draft through a mid-flight Runtime replacement and reveals it once", async () => {
+    const draft = { nodes: [] };
+    const draftImage = <figure className="cm-thumb"><img src="data:image/png;base64,cGlj" alt="" /></figure>;
+    function Scene({ id }: { id?: string }) {
+      const arrivals = useMessageArrivals(id ? [userRow(id, id === "pending" ? "pending" : undefined)] : []);
+      return <div className="convo-wrap">
+        <div className="convo-scroll">
+          <MessageArrivalProvider arrivals={arrivals}>
+            {id && <UserArrival key={id} className="ev-user" itemId={id} draft={draft}>
+              <div className="ev-thumbs">{draftImage}</div>
+              <div className="ev-body">{id === "pending" ? "图1" : "图1 Runtime"}</div>
+            </UserArrival>}
+          </MessageArrivalProvider>
+        </div>
+        <div id="composer">
+          {!id && <div className="cm-thumbs">{draftImage}<button>Remove</button></div>}
+          <div className="chip-composer-editor" />
+        </div>
+      </div>;
+    }
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.matches("#composer img")) return new DOMRect(10, 200, 72, 72);
+      if (this.matches(".ev-thumbs .cm-thumb")) return new DOMRect(300, 100, 64, 64);
+      if (this.matches(".ev-body")) return new DOMRect(290, 170, 74, 40);
+      return new DOMRect(0, 0, 400, 300);
+    });
+    let finish!: () => void;
+    const finished = new Promise<void>(resolve => { finish = resolve; });
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: () => ({ finished }) });
+    try {
+      const view = render(<Scene />);
+      armComposerLaunch(view.container.querySelector("#composer"));
+      const ghost = view.container.querySelector(".msg-flight")!;
+      expect(ghost.querySelector("img")).toBeTruthy();
+      expect(ghost.querySelector("button")).toBeNull();
+      for (const id of ["pending", "saved"]) {
+        view.rerender(<Scene id={id} />);
+        expect(view.container.querySelector(".convo-scroll .ev-user")?.getAttribute("data-motion")).toBe("flight");
+        expect(ghost.isConnected && ghost.querySelector("img")).toBeTruthy();
+      }
+      finish();
+      await finished;
+      expect(ghost.isConnected).toBe(false);
+      expect(view.container.querySelector('[data-motion="landed"] .ev-thumbs img')).toBeTruthy();
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, "animate", original);
+      else Reflect.deleteProperty(Element.prototype, "animate");
+    }
+  });
+
   it("never leaves a real user bubble permanently hidden when startFlight encounters direct text nodes or lacks WAAPI", () => {
     const rows = [userRow("pending:u1", "pending")];
     function Scene() {

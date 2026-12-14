@@ -233,6 +233,48 @@ describe("createConversationEngine", () => {
     } finally { view.unmount(); engine.dispose(); }
   });
 
+  it.each(["hit", "miss", "error"])("reserves non-interactive history thumbnails until the cache returns (%s)", async result => {
+    const items = [
+      { ...page.items[0], richText: [{ type: "image", n: 1 }, { type: "image", n: 2 }] },
+      { ...page.items[0], itemId: "legacy", content: [{ type: "text", text: "[Img1]" }] },
+      { ...page.items[0], itemId: "text" },
+    ] as const;
+    const thumbStore = createMemoryThumbStore();
+    const image = { type: "image", mimeType: "image/png", data: "cGlj" } as const;
+    const first = { label: "图1", image };
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { finish = resolve; });
+    thumbStore.load = async () => {
+      await waiting;
+      if (result === "error") throw new Error("cache unavailable");
+      if (result === "miss") return {};
+      return { user: [first, { label: "图2", image }], legacy: [first] };
+    };
+    const query = vi.fn(async () => ({ ...opened, page: { ...page, items } })) as unknown as ConversationClient["query"];
+    const engine = createConversationEngine({ preview: false, client: client(query), identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [], thumbStore });
+    const bubbles = () => <>{engine.getSnapshot().rows.map((row, index) => <ConversationItemView key={index} row={row} sessionId={sessionId} />)}</>;
+    const view = render(bubbles());
+    try {
+      engine.start();
+      await vi.waitFor(() => expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"));
+      view.rerender(bubbles());
+      const slots = [...view.container.querySelectorAll(".ev-thumbs .cm-thumb")];
+      expect(slots).toHaveLength(3);
+      expect(view.container.querySelector(".ev-thumbs button")).toBeNull();
+      expect(view.container.querySelector('[data-item-id="text"] .ev-thumbs')).toBeNull();
+      finish();
+      await vi.waitFor(() => {
+        view.rerender(bubbles());
+        expect(view.container.querySelector(".ev-thumbs[aria-busy]")).toBeNull();
+      });
+      if (result === "hit") {
+        for (const slot of slots) expect(slot.isConnected && slot.querySelector("button img")).toBeTruthy();
+      } else {
+        expect(view.container.querySelector(".ev-thumbs")).toBeNull();
+      }
+    } finally { view.unmount(); engine.dispose(); }
+  });
+
   it("does not miss an in-flight preview on reopen or resurrect it after deletion", async () => {
     const store = createMemoryThumbStore();
     const thumb = { label: "图1", image: { type: "image", mimeType: "image/png", data: "cGlj" } } as const;

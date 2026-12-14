@@ -165,6 +165,7 @@ export class ConversationStore {
   private pendingUsers: PendingUser[] = [];
   private userDisplays: Record<string, PendingUser["doc"]> = {};
   private userThumbs: UserThumbMap = {};
+  private restoringThumbs = new Set<string>();
   private readonly thumbStore: UserThumbStore | undefined;
   private olderCursor: OpaqueCursor | undefined;
   private headCursor: OpaqueCursor | undefined;
@@ -365,6 +366,7 @@ export class ConversationStore {
       this.applyEventInternal(update, streamSeq, initialIds);
     }
     this.settlePendingFromItems();
+    this.reserveThumbs();
     if (watermark !== undefined) this.lastStreamSeq = Math.max(this.lastStreamSeq ?? 0, watermark);
     this.publishNow();
   }
@@ -376,7 +378,9 @@ export class ConversationStore {
     this.items = bounded.items; this.olderCursor = page.olderCursor; this.headCursor = this.headCursor ?? page.headCursor;
     // Once the hot window is full, retaining the newest live tail is more
     // important than repeatedly fetching pages that cannot fit in memory.
-    this.hasMoreBefore = bounded.trimmed ? false : page.hasMoreBefore; this.markStructureChanged(); this.trimAncillary(); this.publishNow();
+    this.hasMoreBefore = bounded.trimmed ? false : page.hasMoreBefore;
+    this.reserveThumbs();
+    this.markStructureChanged(); this.trimAncillary(); this.publishNow();
   }
 
   applyEvent(update: ConversationRuntimeEvent, streamSeq?: number): boolean {
@@ -807,11 +811,32 @@ export class ConversationStore {
     const index = this.items.findIndex((item) => item.itemId === itemId && item.kind === "message" && item.role === "user"); if (index < 0) return false;
     this.items = this.items.slice(0, index); this.markStructureChanged(); this.trimAncillary(); this.publishNow(); return true;
   }
-  setUserThumbs(thumbs: UserThumbMap): void {
+  /** Reserve only new history rows. Paging must not reopen a previous cache miss. */
+  private reserveThumbs(): void {
+    if (!this.thumbStore) return;
+    const pending = new Set<string>();
+    for (const item of this.items) {
+      if (item.kind !== "message" || item.role !== "user" || this.userDisplays[item.itemId] || this.userThumbs[item.itemId]) continue;
+      if (this.persistedIds.has(item.itemId) && !this.restoringThumbs.has(item.itemId)) continue;
+      // The display doc resolves actual chips, including legacy markers and paths.
+      const possibleImage = item.richText
+        ? item.richText.some(part => typeof part !== "string" && part.type === "image")
+        : item.content.some(block => block.type === "text" && (block.text.includes("[") || block.text.includes("@")));
+      if (possibleImage) pending.add(item.itemId);
+    }
+    this.restoringThumbs = pending;
+  }
+
+  finishThumbRead(thumbs: UserThumbMap): void {
+    if (!this.restoringThumbs.size && !Object.keys(thumbs).length) return;
+    this.restoringThumbs = new Set();
+    this.setUserThumbs(thumbs);
+  }
+
+  private setUserThumbs(thumbs: UserThumbMap): void {
     // Archive reads and individual live writes can finish in either order.
-    const merged = mergeThumbMaps(this.userThumbs, thumbs);
-    if (merged === this.userThumbs) return;
-    this.userThumbs = merged; this.markStructureChanged(); this.trimAncillary(); this.publishNow();
+    this.userThumbs = mergeThumbMaps(this.userThumbs, thumbs);
+    this.markStructureChanged(); this.trimAncillary(); this.publishNow();
   }
   getOlderCursor(): OpaqueCursor | undefined { return this.olderCursor; }
 
@@ -833,7 +858,7 @@ export class ConversationStore {
     return result;
   }
   private state(): ConversationState {
-    return { generation: this.generation, identity: this.identity, items: this.items, liveMessages: this.materializeMessages(), liveTools: this.liveToolsRecord(), liveOrder: this.liveOrder, ...(this.olderCursor === undefined ? {} : { olderCursor: this.olderCursor }), ...(this.headCursor === undefined ? {} : { headCursor: this.headCursor }), hasMoreBefore: this.hasMoreBefore, ...(this.rootBranchNav ? { rootBranchNav: this.rootBranchNav } : {}), hydrateStatus: this.status, ...(this.unavailableReason === undefined ? {} : { unavailableReason: this.unavailableReason }), ...(this.error === undefined ? {} : { error: this.error }), notices: this.notices, pendingUsers: this.pendingUsers, ...(this.lastStreamSeq === undefined ? {} : { lastEventSeq: this.lastStreamSeq }), resyncRequired: this.resyncRequired, lastTurnInterrupted: this.lastTurnInterrupted, userDisplays: this.userDisplays as Record<string, ComposerDoc>, userThumbs: this.userThumbs, openTurnItems: Object.fromEntries(this.openTurnItems), ...(this.compacting === undefined ? {} : { compacting: this.compacting }), messageErrors: Object.fromEntries(this.messageErrors) };
+    return { generation: this.generation, identity: this.identity, items: this.items, liveMessages: this.materializeMessages(), liveTools: this.liveToolsRecord(), liveOrder: this.liveOrder, ...(this.olderCursor === undefined ? {} : { olderCursor: this.olderCursor }), ...(this.headCursor === undefined ? {} : { headCursor: this.headCursor }), hasMoreBefore: this.hasMoreBefore, ...(this.rootBranchNav ? { rootBranchNav: this.rootBranchNav } : {}), hydrateStatus: this.status, ...(this.unavailableReason === undefined ? {} : { unavailableReason: this.unavailableReason }), ...(this.error === undefined ? {} : { error: this.error }), notices: this.notices, pendingUsers: this.pendingUsers, ...(this.lastStreamSeq === undefined ? {} : { lastEventSeq: this.lastStreamSeq }), resyncRequired: this.resyncRequired, lastTurnInterrupted: this.lastTurnInterrupted, userDisplays: this.userDisplays as Record<string, ComposerDoc>, userThumbs: this.userThumbs, restoringThumbs: this.restoringThumbs, openTurnItems: Object.fromEntries(this.openTurnItems), ...(this.compacting === undefined ? {} : { compacting: this.compacting }), messageErrors: Object.fromEntries(this.messageErrors) };
   }
   private queuePublish(streaming = false): void {
     if (this.disposed) return;
@@ -922,6 +947,7 @@ export class ConversationStore {
     this.liveOrder = []; this.openTurnItems.clear(); this.messageErrors.clear();
     this.messageTurnIds.clear();
     this.items = []; this.persistedRows = []; this.notices = []; this.pendingUsers = []; this.userDisplays = {}; this.userThumbs = {};
+    this.restoringThumbs = new Set();
     this.persistedIds = new Set(); this.persistedIndexes.clear(); this.dirtyPersistedRows.clear();
     this.itemIdCache = undefined;
     this.compacting = undefined;

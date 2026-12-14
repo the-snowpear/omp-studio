@@ -22,6 +22,14 @@
   position: absolute;
   inset: 0;
 }
+.cm-thumb.msg-flight-thumb {
+  position: absolute;
+  transform-origin: top left;
+}
+.cm-thumb.msg-flight-thumb > img {
+  width: 100%;
+  height: 100%;
+}
 /* A copy of the bubble, inside an `.ev-user` so the bubble's own rules apply. */
 .msg-flight-skin {
   position: absolute;

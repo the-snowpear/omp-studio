@@ -663,15 +663,28 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
+  max-width: 100%;
+  max-height: none;
   gap: var(--sp-6);
   padding: 0;
   margin: 0 0 var(--sp-6);
   overflow: visible;
 }
-.ev-user .ev-thumbs .cm-thumb { width: 64px; }
-.ev-user .ev-thumbs .cm-thumb img {
+.ev-user .ev-thumbs .cm-thumb {
   width: 64px;
   height: 64px;
+}
+.ev-user .ev-thumbs .cm-thumb :is(img, .cm-thumb-open, .ev-thumb-placeholder) {
+  width: 100%;
+  height: 100%;
+}
+.ev-thumb-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
 }
 .ev-user .ev-body.ev-user-rich { white-space: pre-wrap; }
 .ev-user .cm-chip {
