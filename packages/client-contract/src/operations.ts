@@ -511,7 +511,7 @@ type WorkbenchInputMap = {
     Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd">;
 };
 export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, UpgradeInputMap, WorkbenchInputMap, ModelServicesCommandInputMap {
-  "turn.submit": SubmittedPrompt & TurnPreferences & { readonly sessionId: string };
+  "turn.submit": SubmittedPrompt & TurnPreferences & { readonly sessionId: string; readonly literal?: true };
   "core.prompt": SubmittedPrompt;
   "core.steer": SubmittedPrompt;
   "core.followUp": SubmittedPrompt;
@@ -676,6 +676,8 @@ export interface OutboxWorktreeLaunch {
 }
 
 export interface ConversationSubmission {
+  /** Deliver a quoted slash command as authored, without template or command expansion. */
+  readonly literal?: true;
   readonly worktree?: DraftWorktreeIntent;
   readonly id: string;
   readonly draftId?: string;

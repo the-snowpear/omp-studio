@@ -78,6 +78,7 @@ export interface ClientSelection {
  */
 export interface ClientBootstrap {
   readonly conversationSubmit?: true;
+  readonly literalPrompt?: true;
   readonly worktreeLaunch?: true;
   readonly contractVersion: typeof CLIENT_CONTRACT_VERSION;
   readonly authority: PublicAuthorityIdentity;

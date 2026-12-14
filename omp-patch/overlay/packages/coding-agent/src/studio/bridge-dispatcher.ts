@@ -522,9 +522,17 @@ export class StudioBridgeDispatcher {
 			);
 			checkInput();
 			const payload = { text, ...(images && { images }) };
-			operation = richText?.some(part => typeof part !== "string")
-				? ({ ...payload, kind: "richText.submit", sessionId, mode: "prompt", richText } as WorkbenchOperation)
-				: { ...payload, kind: "core.prompt" };
+			operation =
+				operation.literal || richText?.some(part => typeof part !== "string")
+					? ({
+							...payload,
+							kind: "richText.submit",
+							sessionId,
+							mode: "prompt",
+							richText: richText ?? [text],
+							...(operation.literal && { literal: true }),
+						} as WorkbenchOperation)
+					: { ...payload, kind: "core.prompt" };
 		}
 		// Keep replay signatures on the compact request. Only the executing session sees the bytes.
 		if (

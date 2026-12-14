@@ -42,6 +42,7 @@ export type CoreOperation =
 			kind: "turn.submit";
 			sessionId: string;
 			text: string;
+			literal?: true;
 			images?: unknown[];
 			richText?: readonly import("./conversation").RichTextPart[];
 			mode?: "plan" | "goal" | "vibe";

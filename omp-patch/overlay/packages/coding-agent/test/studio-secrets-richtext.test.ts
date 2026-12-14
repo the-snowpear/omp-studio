@@ -313,4 +313,10 @@ test("session-control forwards authored atoms through prompt and mid-turn follow
 	session.isStreaming = true;
 	await control.prompt("", undefined, undefined, richText);
 	expect(seen).toEqual([{ images: undefined, richText }, { richText }]);
+	session.isStreaming = false;
+	await control.prompt("/release draft", undefined, undefined, ["/release draft"], true);
+	expect(seen.at(-1)).toMatchObject({ richText: ["/release draft"], expandPromptTemplates: false });
+	session.isStreaming = true;
+	await expect(control.prompt("/release draft", undefined, undefined, undefined, true)).rejects.toThrow();
+	expect(seen).toHaveLength(3);
 });

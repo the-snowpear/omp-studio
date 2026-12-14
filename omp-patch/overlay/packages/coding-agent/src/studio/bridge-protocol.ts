@@ -154,6 +154,7 @@ export type StudioOperation =
 	| { kind: "core.continue" }
 	| {
 			kind: "turn.submit";
+			literal?: true;
 			sessionId: string;
 			text: string;
 			images?: unknown[];
@@ -1373,6 +1374,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		case "turn.submit":
 			exactKeys(operation, [
 				"kind",
+				"literal",
 				"sessionId",
 				"text",
 				"images",
@@ -1382,6 +1384,8 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				"thinking",
 				"manual",
 			]);
+			if (operation.literal !== undefined && operation.literal !== true)
+				throw new StudioFrameError("Invalid literal prompt flag");
 			if (!nonEmptyString(operation.sessionId) || !nonEmptyString(operation.text))
 				throw new StudioFrameError("Invalid turn target or prompt");
 			if (operation.mode !== undefined && !["plan", "goal", "vibe"].includes(String(operation.mode)))

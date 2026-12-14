@@ -160,6 +160,7 @@ export class ConversationCoordinator {
       return job.entry;
     }
     if (action === "steer" && lane.wake && !lane.paused && lane.jobs[0] === job && entry.phase === "queued") {
+      if (job.input.literal) throw new Error(desktopText("正文消息将按队列发送，不能用于纠偏。", "Literal messages must stay in the queue and cannot steer a turn."));
       lane.steer = true;
       lane.wake();
     } else if (action === "remove" && entry.phase !== "dispatching" && (!lane.busy || lane.wake || lane.jobs[0] !== job)) {
@@ -280,6 +281,9 @@ export class ConversationCoordinator {
       const manifest = await client.query("capabilities.get", {});
       const supports = (id: string) => manifest.capabilities.some(row => row.id === id && row.grade !== "unavailable");
       if (!supports("turn.submit")) throw new Error(desktopText("请升级 Runtime 后重试", "Upgrade the Runtime and retry."));
+      if (job.input.literal && !manifest.capabilities.some(row => row.id === "turn.submit" && row.version >= 2)) {
+        throw new Error(desktopText("请升级 Runtime 后再作为正文发送。消息已保留。", "Upgrade the Runtime to send as text. Your message is saved."));
+      }
       if (lane.paused || this.#closed) return;
       await new Promise<void>(resolve => {
         const check = () => {
@@ -322,7 +326,7 @@ export class ConversationCoordinator {
         });
         try {
           if (lane.steer) await command(client, "core.steer", prompt, requestId);
-          else await command(client, "turn.submit", { ...job.input.preferences, ...prompt, sessionId }, requestId);
+          else await command(client, "turn.submit", { ...job.input.preferences, ...prompt, sessionId, ...(job.input.literal && { literal: true }) }, requestId);
           commit();
         } finally { unsubscribe(); }
       });

@@ -28,7 +28,7 @@ export type SecretsOperation =
   | { readonly kind: "secrets.listMeta"; readonly sessionId: string; readonly optIn?: boolean }
   | { readonly kind: "secrets.remove"; readonly sessionId: string; readonly id: string }
   | { readonly kind: "secrets.activate"; readonly sessionId: string; readonly id: string }
-  | { readonly kind: "richText.submit"; readonly sessionId: string; readonly mode: "prompt" | "steer" | "followUp"; readonly text: string; readonly richText: readonly RichTextPart[]; readonly images?: readonly ({ type: "image"; mimeType: string; data: string } | StagedPromptImage)[] };
+  | { readonly kind: "richText.submit"; readonly sessionId: string; readonly mode: "prompt" | "steer" | "followUp"; readonly literal?: true; readonly text: string; readonly richText: readonly RichTextPart[]; readonly images?: readonly ({ type: "image"; mimeType: string; data: string } | StagedPromptImage)[] };
 export const SECRETS_KINDS = ["secrets.detectPaste", "secrets.register", "secrets.listMeta", "secrets.remove", "secrets.activate", "secrets.session.list", "secrets.session.remove", "richText.submit"] as const;
 export const SENSITIVE_OPERATION_KINDS = ["secrets.detectPaste", "secrets.register", "secrets.listMeta", "secrets.remove", "secrets.activate", "secrets.session.list"] as const;
 export function isSensitiveOperationKind(kind: string): boolean {
