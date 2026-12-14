@@ -1,9 +1,32 @@
 .cm-mention.cm-mention-palette { max-height: min(440px, 55vh); display: flex; flex-direction: column; width: min(680px, 100%); overflow: hidden; }
 .cm-mention-palette > .cm-mention-head, .cm-mention-palette > .cm-mention-help { flex-shrink: 0; }
-.cm-mention-scopes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr)); gap: var(--sp-2); padding: var(--sp-4); flex-shrink: 0; border-bottom: 1px solid var(--border); }
-.cm-mention-scope { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-4); border: 0; border-radius: var(--r-6); padding: var(--sp-6) var(--sp-4); background: transparent; color: var(--text-2); white-space: nowrap; font: inherit; font-size: var(--fs-12); cursor: pointer; }
-.cm-mention-scope:hover { background: var(--surface-2); }
-.cm-mention-scope[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); font-weight: var(--fw-medium); }
+.cm-mention-scopes {
+  display: flex;
+  justify-content: space-evenly;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-4) var(--sp-8);
+  flex-shrink: 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+}
+.cm-mention-scope {
+  display: grid;
+  place-items: center;
+  flex: 1 1 0;
+  min-width: 24px;
+  max-width: 44px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--icon);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.cm-mention-scope > .icon { width: 18px; height: 18px; }
+.cm-mention-scope:hover { background: var(--surface-hover); color: var(--text); }
+.cm-mention-scope[aria-selected="true"] { color: var(--glyph-accent); background: var(--accent-soft); }
 .cm-mention-palette .cm-mention-head > span:first-child { font-family: var(--font-mono); color: var(--accent); }
 .cm-mention-palette .cm-mention-head > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-mention-results { overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; min-height: 0; }
@@ -25,10 +48,9 @@
 .cm-skill-added { margin-left: auto; color: var(--green); }
 .cm-skill-remove { border: 0; border-radius: var(--r-6); background: transparent; color: var(--text-2); padding: var(--sp-6); cursor: pointer; }
 .cm-skill-remove:hover, .cm-skill-remove:focus-visible { color: var(--red); background: var(--surface); }
-.cm-mention-item.category-chat > .icon, .cm-mention-scope.category-chat > .icon { color: var(--purple); }
-.cm-mention-item.category-vcs > .icon, .cm-mention-scope.category-vcs > .icon { color: var(--amber); }
-.cm-mention-item.category-mcp > .icon, .cm-mention-scope.category-mcp > .icon { color: var(--blue); }
-.cm-mention-item.category-int > .icon, .cm-mention-scope.category-int > .icon { color: var(--blue); }
+.cm-mention-item.category-chat > .icon { color: var(--purple); }
+.cm-mention-item.category-vcs > .icon { color: var(--amber); }
+.cm-mention-item.category-mcp > .icon, .cm-mention-item.category-int > .icon { color: var(--blue); }
 /* Soft guide for the renamed @mcp: namespace: a quiet inline row, never a blocking dialog. */
 .cm-mention-renamed { display: flex; align-items: center; gap: var(--sp-6); flex-shrink: 0; padding: var(--sp-6) var(--sp-12); font-size: var(--fs-12); color: var(--text-2); background: var(--surface-2); border-bottom: 1px solid var(--border); animation: var(--motion-reveal); }
 .cm-mention-renamed > span { flex: 1; min-width: 0; }

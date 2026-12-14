@@ -85,8 +85,11 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
   const rawScope = picker ? "skills" : trigger === "^" ? "models" : mentionScope(query);
   const scope = rawScope === "int" && !modern ? "mcp" : rawScope;
   const search = picker ? query : mentionSearch(query);
-  const all = sessionKind !== "chat" && !scope;
-  const prefix = scope && !(sessionKind === "chat" && scope === "files") ? "@" + scopedMentionQuery(scope, "") : "@";
+  const selectedScope = scope ?? (sessionKind === "chat" ? "files" : undefined);
+  const prefixFor = (category?: MentionScope) => category && !(sessionKind === "chat" && category === "files")
+    ? "@" + scopedMentionQuery(category, "") : "@";
+  const scopes = composerMentionScopes(sessionKind);
+  const tabs = sessionKind === "chat" ? scopes : [undefined, ...scopes];
   const ordered = picker ? items : orderMentionCandidates(items);
   const active = ordered[activeIndex];
   const added = active?.kind === "skill" && addedSkills?.has(active.name ?? active.label);
@@ -117,22 +120,23 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
   }
   return <div className={"cm-mention cm-mention-palette" + (picker ? " cm-skill-picker" : "")}>
     {trigger === "@" ? <div className="cm-mention-scopes" role="tablist" aria-label={zh ? "引用分类" : "Mention categories"}>
-      {sessionKind !== "chat" && <button type="button" role="tab" aria-selected={all} className="cm-mention-scope"
-        onMouseDown={event => { event.preventDefault(); onScope?.(undefined); }}>
-        <Icon name="layers" extra="xs" /><span>{zh ? "全部" : "All"}</span>
-      </button>}
-      {composerMentionScopes(sessionKind).map(item => !modern && item === "int" ? "mcp" as const : item).map(category => <button type="button" key={category} role="tab" aria-selected={!all && (scope ?? "files") === category}
-        title={"@" + (sessionKind === "chat" && category === "files" ? "" : scopedMentionQuery(category, ""))}
-        className={"cm-mention-scope category-" + category} onMouseDown={event => { event.preventDefault(); onScope?.(category); }}>
-        <Icon name={ICONS[category]} extra="xs" /><span>{labels[category]}</span>
-      </button>)}
+      {tabs.map(item => {
+        const category = !modern && item === "int" ? "mcp" : item;
+        const label = category ? labels[category] : zh ? "全部" : "All";
+        return <button type="button" key={category ?? "all"} role="tab" aria-selected={selectedScope === category}
+          data-tip={`${label}  ${prefixFor(category)}`} className="cm-mention-scope"
+          onMouseDown={event => { event.preventDefault(); onScope?.(category); }}>
+          <Icon name={category ? ICONS[category] : "layers"} />
+          <span className="sr-only">{label}</span>
+        </button>;
+      })}
     </div> : null}
     {trigger === "@" && sessionKind !== "chat" && modern && isDeprecatedMentionQuery(query) ? <div className="cm-mention-renamed" role="status">
       <Icon name="info" extra="xs" /><span>{t("r195.mention.renamed")}</span>
       <button type="button" className="btn tiny outline" onMouseDown={event => { event.preventDefault(); onConvert?.(); }}>{t("r195.mention.convert")}</button>
     </div> : null}
     <div className="cm-mention-head">
-      <span>{trigger === "@" ? prefix : picker ? "/skill:" : "^"}</span>
+      <span>{trigger === "@" ? prefixFor(scope) : picker ? "/skill:" : "^"}</span>
       <span className="muted tiny">{search || (scope === "int" ? (zh ? "浏览器、电脑操作和 MCP 资源" : "Browser, computer use and MCP resources")
         : scope === "vcs" ? (zh ? "分支、提交、标签、差异、PR 和议题" : "Branches, commits, tags, diffs, PRs and issues")
         : scope ? labels[scope] : sessionKind === "chat" ? t("chatComposer.mentionSearch") : zh ? "搜索所有引用" : "Search all references")}</span>
