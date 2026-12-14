@@ -711,7 +711,7 @@ describe("ChipComposer", () => {
     expect(modes).toEqual(["vibe"]);
   });
 
-  it("appends /compact on a new line without replacing a draft from the overlay menu", () => {
+  it("opens /compact arguments independently and restores the draft on Escape", () => {
     const ref = createRef<ChipComposerHandle>();
     render(<ChipComposer ref={ref} placeholder="msg" />);
     const editor = editorOf();
@@ -721,7 +721,12 @@ describe("ChipComposer", () => {
       ref.current?.openCommandMenu();
     });
     fireEvent.mouseDown(screen.getByRole("option", { name: /\/compact/ }));
-    expect(ref.current?.getSnapshot().text).toBe("keep this draft\n/compact ");
+    const args = screen.getByRole("textbox", { name: "指令参数" });
+    fireEvent.change(args, { target: { value: "retain the decisions" } });
+    expect(ref.current?.getSnapshot().text).toBe("keep this draft");
+    fireEvent.keyDown(args, { key: "Escape" });
+    expect(document.activeElement).toBe(editor);
+    expect(ref.current?.getSnapshot().text).toBe("keep this draft");
   });
 
   it("keeps the instruction after a typed /fast when the menu inserts a capsule", () => {
@@ -752,6 +757,42 @@ describe("ChipComposer", () => {
     fireEvent.mouseDown(screen.getByRole("option", { name: /\/fresh/ }));
     expect(onRunCommand).toHaveBeenCalledWith(expect.objectContaining({ name: "fresh" }), "");
     expect(ref.current?.getSnapshot().text).toBe("keep this draft");
+  });
+
+  it("only completes a leading prefix and never runs an inline mention on ordinary Enter", () => {
+    const ref = createRef<ChipComposerHandle>(), onRunCommand = vi.fn(), onSubmit = vi.fn();
+    render(<ChipComposer ref={ref} onRunCommand={onRunCommand} onSubmit={onSubmit} />);
+    const editor = editorOf();
+    editor.focus();
+    typeText(editor, "/clea");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(ref.current!.getSnapshot().text).toBe("/clear");
+    expect(onRunCommand).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+    act(() => ref.current!.clear());
+    typeText(editor, "请解释 /clear");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledOnce();
+    expect(onRunCommand).not.toHaveBeenCalled();
+    expect(ref.current!.getSnapshot().text).toBe("请解释 /clear");
+  });
+
+  it("preserves a cancelled command and edits made while an earlier command was running", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    let settle!: (ok: boolean) => void;
+    const run = () => new Promise<boolean>(resolve => { settle = resolve; });
+    render(<ChipComposer ref={ref} onRunCommand={run} />);
+    const editor = editorOf();
+    editor.focus();
+    typeText(editor, "/clear");
+    fireEvent.mouseDown(screen.getByRole("option", { name: /\/clear/ }));
+    await act(async () => settle(false));
+    expect(ref.current!.getSnapshot().text).toBe("/clear");
+    act(() => ref.current!.openCommandMenu());
+    fireEvent.mouseDown(screen.getByRole("option", { name: /\/clear/ }));
+    typeText(editor, " keep");
+    await act(async () => settle(true));
+    expect(ref.current!.getSnapshot().text).toBe("/clear keep");
   });
 
   it("still consumes a typed /model line after it runs", () => {
@@ -1557,14 +1598,14 @@ it.each([true, false])("completes partial mention categories without a catalog (
   expect(onSubmit).not.toHaveBeenCalled();
 });
 
-it("runs a space-delimited command without sending surrounding text or losing a chip", () => {
+it("runs an explicitly selected inline command without sending surrounding text or losing a chip", () => {
   const ref = createRef<ChipComposerHandle>(), run = vi.fn(), submit = vi.fn();
   render(<ChipComposer ref={ref} secrets={false} onSubmit={submit} onRunCommand={run} />);
   const editor = screen.getByRole("textbox");
   act(() => ref.current!.insertChip({ kind: "file", path: "notes.md", label: "notes.md" }));
   typeText(editor, "keep a/b /tree");
   fireEvent(document, new Event("selectionchange"));
-  fireEvent.keyDown(editor, { key: "Enter" });
+  fireEvent.mouseDown(screen.getByRole("option", { name: /\/tree/ }));
   expect(run.mock.calls[0]?.[0].name).toBe("tree");
   expect(ref.current!.getSnapshot().text).toContain("keep a/b");
   expect(ref.current!.getSnapshot().text).not.toContain("/tree");

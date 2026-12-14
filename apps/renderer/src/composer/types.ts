@@ -48,6 +48,8 @@ export type ComposerChipNode = { readonly type: "chip"; readonly chip: ComposerC
 export type ComposerNode = ComposerTextNode | ComposerChipNode;
 
 export type ComposerDoc = {
+  /** A recovered "send as text" message must never become a command on Enter. */
+  readonly literal?: true;
   readonly nodes: ReadonlyArray<ComposerNode>;
 };
 

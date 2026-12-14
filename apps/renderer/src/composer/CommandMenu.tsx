@@ -1,11 +1,7 @@
 import { SLASH_GROUP_KEY, SLASH_GROUP_LABEL, type SlashGroup, type StudioSlashCommand } from "./commands";
 import { useI18n } from "../i18n";
 
-function formatCommandHint(raw: string): string {
-  const hint = raw.trim();
-  if (hint.startsWith("[") || hint.startsWith("<")) return hint;
-  return `[${hint}]`;
-}
+import { useLayoutEffect, useRef } from "react";
 
 export function CommandMenu({
   query,
@@ -21,9 +17,13 @@ export function CommandMenu({
   onHover: (index: number) => void;
 }) {
   const { t } = useI18n();
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex, query]);
   let lastGroup: SlashGroup | undefined;
   return (
-    <div className="cm-mention cm-command" role="listbox" aria-label={t("composer.slashCommands")}>
+    <div ref={list} className="cm-mention cm-command" role="listbox" aria-label={t("composer.slashCommands")}>
       <div className="cm-mention-head">
         <span>{t("composer.slashCommands")}</span>
         {query ? <span className="muted tiny">{query}</span> : null}
@@ -39,7 +39,7 @@ export function CommandMenu({
           const localizedDesc = t(descKey);
           const desc = localizedDesc !== descKey ? localizedDesc : item.description;
           return (
-            <div key={item.name}>
+            <div key={item.invokeId ?? item.name}>
               {showGroup ? <div className="cm-mention-group">{t(SLASH_GROUP_KEY[item.group] ?? SLASH_GROUP_LABEL[item.group])}</div> : null}
               <button
                 type="button"
@@ -54,7 +54,7 @@ export function CommandMenu({
                 }}
               >
                 <span className="cm-command-id">/{item.name}</span>
-                {hint ? <span className="cm-command-hint">{formatCommandHint(hint)}</span> : null}
+                {hint ? <span className="cm-command-hint">{hint}</span> : null}
                 <span className="cm-mention-detail">{item.disabledReason ?? desc}</span>
               </button>
             </div>

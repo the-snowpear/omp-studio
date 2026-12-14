@@ -25,7 +25,7 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import { useI18n } from "../i18n";
 import { subagentComposerText, subagentSlashCatalog, subagentSlashCommands, type SubagentComposerAgent } from "./subagentComposerGate";
 import { lookupSlashCommand, type StudioSlashCommand } from "../composer/commands";
-import { snapshotFromText } from "../composer/serialize";
+import { argumentProblem } from "../composer/slashDraft";
 import { createSubagentViewState, useSubagentViewField, type SubagentViewState } from "./subagentViewState";
 
 export type SubagentComposerClient = Pick<StudioClient, "command" | "subscribe">;
@@ -168,9 +168,18 @@ export function useSubagentComposer(input: {
   const sendSnapshot = useCallback(async (payload: ComposerSnapshot, mode: "prompt" | "steer" | "followUp"): Promise<boolean> => {
     const parsed = subagentComposerText(payload);
     if (parsed.kind === "empty") return false;
-    if (parsed.kind === "command") return invokeCommand(parsed.command, parsed.args);
+    if (parsed.kind === "command") {
+      const zh = resolvedLanguage === "zh";
+      const item = lookupSlashCommand(parsed.command, subagentSlashCatalog(zh, input.agent), zh);
+      const problem = item && argumentProblem(item, parsed.args, zh);
+      if (problem || payload.doc.nodes.some(node => node.type === "chip")) {
+        setError(problem ?? (zh ? "子代理指令不支持附件，请先移除。" : "Remove attachments before running a subagent command."));
+        return false;
+      }
+      return invokeCommand(parsed.command, parsed.args);
+    }
     return deliver(mode, parsed.text, parsed.images, payload.richText ?? composerDocToRichText(payload.doc));
-  }, [deliver, invokeCommand]);
+  }, [deliver, invokeCommand, input.agent, resolvedLanguage, setError]);
 
   const clearDraft = () => {
     composerRef.current?.clear();
@@ -347,18 +356,7 @@ export function useSubagentComposer(input: {
     });
   }, [channelReady, input.running, input.agent?.generation, pendingInteraction, queueEdit, queueKey, queued, sendSnapshot, sending, flushTick, setQueued]);
 
-  const runCommand = (command: StudioSlashCommand, args: string) => {
-    const payload = snapshotFromText(`/${command.name}${args ? ` ${args}` : ""}`);
-    const revision = editRevisionRef.current;
-    // ChipComposer clears accepted menu items synchronously. Restore a rejected
-    // command only if the operator has not already started another draft.
-    void sendSnapshot(payload, "prompt").then(ok => {
-      if (!ok && editRevisionRef.current <= revision + 1 && snapshotIsEmpty(takeSnapshot())) {
-        composerRef.current?.setSnapshot(payload);
-        setDraft(payload);
-      }
-    });
-  };
+  const runCommand = (command: StudioSlashCommand, args: string) => invokeCommand(command.name, args);
   const zh = resolvedLanguage === "zh";
   const errorText = typeof error === "string" ? error : error?.kind === "slashUnavailable"
     ? t("agentControl.slashUnavailable", { commands: error.commands.map(name => `/${name}`).join(", ") })

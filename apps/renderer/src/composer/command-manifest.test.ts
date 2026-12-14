@@ -41,6 +41,31 @@ function manifest(commands: OperatorCommandManifestEntry[]): OperatorCommandMani
 }
 
 describe("mergeSlashCatalogWithManifest", () => {
+  it("keeps the complete guided objective on the typed route even with a terminal manifest entry", () => {
+    const catalog = composerSlashCatalog(manifest([entry({ id: "builtin.guided-goal", name: "guided-goal",
+      presentation: "terminal", argumentSchema: { type: "string", hint: "[rough objective]" } })]), true);
+    const plan = composerSlashExecute(snapshotFromText("/guided-goal 登录\n保留兼容性"), catalog, true)!;
+    expect(resolveSlashExecute(plan.command, plan.args, true)).toEqual({
+      kind: "typed", name: "goal.guided.start", input: { initial: "登录\n保留兼容性" },
+    });
+  });
+
+  it("resolves a registered namespace before parsing arguments", () => {
+    const catalog = composerSlashCatalog(manifest([entry({ id: "template.email", name: "template:email",
+      source: "prompt-template", argumentSchema: { type: "string" } })]), true);
+    expect(planComposerSend(snapshotFromText("/template:email one\ntwo"), catalog, true)).toMatchObject({
+      kind: "execute", command: { invokeId: "template.email" }, args: "one\ntwo",
+    });
+  });
+
+  it.each(["/comapct", "/clear please", "/model one\ntwo", "/settings\nkeep this text"])("preserves %s for correction", text => {
+    expect(planComposerSend(snapshotFromText(text), undefined, true).kind).toBe("blocked");
+  });
+
+  it.each(["/usr/local/bin", "/etc/hosts", "https://host/clear", "explain /clear", "text\n/compact focus", "/skill:review"])(
+    "leaves quoted commands, paths and skills alone: %s", text => {
+      expect(planComposerSend(snapshotFromText(text), undefined, false)).toMatchObject({ kind: "prompt", snapshot: { text } });
+    });
   it("uses the static catalog only when the manifest is unavailable", () => {
     const fallback = mergeSlashCatalogWithManifest(undefined, true);
     expect(fallback.some((command) => command.name === "compact")).toBe(true);
@@ -202,7 +227,7 @@ describe("mergeSlashCatalogWithManifest", () => {
     expect(composerSlashExecute(dynamic, runtime, true)).toMatchObject({ kind: "execute", command: { invokeId: "skill.dynamic" } });
 
     const removedBuiltin = snapshotFromText("/compact");
-    expect(planComposerSend(removedBuiltin, runtime, true).kind).toBe("prompt");
+    expect(planComposerSend(removedBuiltin, runtime, true).kind).toBe("blocked");
     expect(composerSlashExecute(removedBuiltin, runtime, true)).toBeUndefined();
 
     const previewCatalog = mergeSlashCatalogWithManifest(undefined, true);

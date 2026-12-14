@@ -1947,16 +1947,26 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (executionTarget.id) return Promise.reject(new Error(zhRef.current ? "远程工作区暂不支持本机听写" : "Local dictation is unavailable for remote workspaces"));
     return prepareComposerSession(signal, true);
   };
-  const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly clearComposer?: boolean }): Promise<boolean> => {
+  const dispatchPrompt = async (payload: ComposerSnapshot, options?: {
+    readonly asFollowUp?: boolean;
+    readonly clearComposer?: boolean;
+    readonly literal?: boolean;
+  }): Promise<boolean> => {
+    const revision = draftLive.current;
+    const clearSubmitted = () => {
+      if (options?.clearComposer && sessionCurrent() && revision === draftLive.current) replaceDraft(emptySnapshot());
+    };
     const warning = imageWarningFor(payload);
     if (warning) { setComposerError(warning); return false; }
-    const plan = planComposerSend(payload, slashCatalog, zh, draftCanStart);
+    const plan = options?.literal ? { kind: "prompt" as const, snapshot: payload }
+      : planComposerSend(payload, slashCatalog, zh, draftCanStart);
+    if (plan.kind === "blocked") { setComposerError(plan.reason); return false; }
     if (plan.kind === "execute") {
       if (plan.command.availability === "disabled") return unavailableSlash(plan.command);
       if (isSessionModeCommand(plan.command) && !plan.args.trim()) {
         chooseIntent(plan.command.name as TurnPreferences["mode"]);
       } else if (!await runSlashCommand(plan.command, plan.args, payload.images)) return false;
-      if (options?.clearComposer && takeComposerSnapshot().text === payload.text) replaceDraft(emptySnapshot());
+      clearSubmitted();
       return true;
     }
     let intent = turn.intent;
@@ -1968,13 +1978,13 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     }
     const body = plan.kind === "prompt" ? payload : plan.snapshot;
     if (snapshotIsEmpty(body)) return false;
-    const prompt = promptInputOf(body);
+    const prompt = options?.literal ? { ...promptInputFromSnapshot(body), text: body.text } : promptInputOf(body);
     if (options?.asFollowUp || plan.kind === "follow-up") {
       try {
         const handle = await submitPromptWithImages(client, prompt, () => uploadSession(composerOwner), zh,
           input => client.command("core.followUp", input));
         await waitReceipt(client, handle.requestId);
-        if (options?.clearComposer && takeComposerSnapshot().text === payload.text) replaceDraft(emptySnapshot());
+        clearSubmitted();
         return true;
       } catch (cause) {
         setComposerError(hostErrorMessage(cause, zh ? "追加失败" : "Follow-up failed"));
@@ -1991,17 +2001,23 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       setComposerError(zh ? "请升级 Host 后发送。草稿已保留。" : "Upgrade the Host to send. Draft preserved.");
       return false;
     }
+    if (options?.literal && (!state.bootstrap?.literalPrompt ||
+        (runtimeConnected && composerOwner && (capabilityById.get("turn.submit")?.version ?? 0) < 2))) {
+      setComposerError(zh ? "请升级 Host 和 Runtime 后再作为正文发送。草稿已保留。" : "Upgrade the Host and Runtime to send as text. Draft preserved.");
+      return false;
+    }
     const id = "prompt-" + createDraftId();
     const sessionId = (selectedSessionId ?? composerOwner) as SessionId | undefined;
     const preferences = turn.freeze(intent);
     const title = provisionalThreadTitle(body.text);
     const input = {
       id, workspaceId: welcomeWorkspaceId as WorkspaceId, prompt, preferences, ...(worktree && { worktree }),
+      ...(options?.literal && { literal: true as const }),
       ...(sessionId ? { sessionId, ...(selectedThreadId && { threadId: selectedThreadId as ThreadId }) }
         : { draftId: outboxDraftId, create: draftSessionInput(draftPreset, mdi?.document.ref) }),
     };
     armComposerLaunch(composerBoxRef.current);
-    if (options?.clearComposer) replaceDraft(emptySnapshot());
+    clearSubmitted();
     turn.setIntent(undefined);
     setComposerSubmitted(true);
     if (title) setSubmittedPrompt({ title, ...(sessionId && { sessionId: sessionId as SessionId }) });
@@ -2011,7 +2027,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     };
     convoRef.current.trackPending(pending);
     setPendingRows(rows => [...rows, pending]);
-    outbox.submit(client, input, payload, draftBook, entry => {
+    const recovery = options?.literal ? { ...payload, doc: { ...payload.doc, literal: true as const } } : payload;
+    outbox.submit(client, input, recovery, draftBook, entry => {
       if (entry.phase === "cancelled") {
         setPendingRows(rows => rows.filter(row => row.requestId !== id));
         if (!sessionCurrent()) return;
@@ -2019,7 +2036,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         setComposerSubmitted(false);
         setSubmittedPrompt(undefined);
         if (snapshotIsEmpty(takeComposerSnapshot())) {
-          replaceDraft(payload);
+          replaceDraft(recovery);
           if (preferences.mode) turn.setIntent(current => current ?? preferences.mode);
           draftBook.deleteDraft(id);
         }
@@ -2087,12 +2104,17 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   };
   const skipAsk = preview ? previewDeckActive && previewDeckKind === "ask" : pendingInteraction?.kind === "form" || pendingInteraction?.kind === "ask";
   const skipLabel = zh ? "跳过并发送" : "Skip & send";
-  const sendPrompt = async () => {
+  const sendPrompt = async (literal = false) => {
     if (needsAgentWorkspace) return;
     if (draftBlobLoad.current && await sessionWait(() => draftBlobLoad.current) === undefined) return;
     if (await sessionWait(() => composerInputRef.current?.waitForAttachments?.()) === false) return;
     const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
     if (imageWarningFor(payload)) return;
+    if (literal || payload.doc.literal) {
+      setComposerError(undefined);
+      await sessionWait(() => dispatchPrompt(payload, { clearComposer: true, literal: true }));
+      return;
+    }
     if (continueEnabled && !composerRunning && !pendingInteraction && !payload.images.length && !hasStatusCapsules &&
       payload.doc.nodes.every(node => node.type === "text") && inputPreferences["input.continueShortcuts"]?.includes(payload.text.trim()) &&
       (preview || (snapshot?.sessionId && can("core.continue")))) {
@@ -2102,7 +2124,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     }
     const input = inputMode(payload.text, sessionKind);
     if (input && input.kind !== "btw") return executeDraft(payload, input);
-    const slash = composerSlashExecute(payload, slashCatalog, zh, draftCanStart);
+    const plan = planComposerSend(payload, slashCatalog, zh, draftCanStart);
+    if (plan.kind === "blocked") { setComposerError(plan.reason); return; }
+    const slash = plan.kind === "execute" ? plan : undefined;
     const address = !pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
     if (address) {
       if (!address.agent || (!preview && !can("agent.send"))) {
@@ -2126,10 +2150,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       finally { setSending(false); }
       return;
     }
-    // Opening the file window is local UI, including while the Runtime is awaiting an answer.
-    if (slash?.command.ui === "local-files") {
-      replaceDraft(emptySnapshot());
-      openLocalFiles(slash.args);
+    // A command never implicitly cancels a pending question or tool approval.
+    if (slash) {
+      await sessionWait(() => dispatchPrompt(payload, { clearComposer: true }));
       return;
     }
     if (input?.kind === "btw") {
@@ -3187,6 +3210,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 {...(can("prediction.prepare") ? {} : { predict: predictDraft })}
                 slashCatalog={slashCatalog}
                 onRunCommand={runSlashCommand}
+                {...(queueEdit === undefined && !pendingInteraction && {
+                  onSubmitAsText: () => void sessionAction(() => sendPrompt(true)),
+                })}
                 onChange={(next) => {
                   // Draft ownership follows the same truth as the queue: on a
                   // fresh-draft surface whose session is still being created the
@@ -3210,7 +3236,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 }}
                 onFollowUp={() => {
                   const payload = takeComposerSnapshot();
-                  if (inputMode(payload.text, sessionKind) || (!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []))) {
+                  if (payload.doc.literal || inputMode(payload.text, sessionKind) || (!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []))) {
                     void sessionAction(() => sendPrompt());
                     return;
                   }
@@ -3422,11 +3448,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                         setComposerExpanded(true);
                         if (queueEdit !== undefined) {
                           commitQueuedEdit();
-                          return;
-                        }
-                        const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
-                        if (composerSlashExecute(payload, slashCatalog, zh, draftCanStart) !== undefined) {
-                          void sessionAction(() => sendPrompt());
                           return;
                         }
                         void sessionAction(() => sendPrompt());

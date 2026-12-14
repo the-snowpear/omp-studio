@@ -1,0 +1,43 @@
+.chip-composer ::highlight(omp-command) {
+  color: var(--accent);
+  background-color: var(--accent-soft);
+}
+.chip-composer ::highlight(omp-completion) { color: var(--accent); }
+.chip-composer ::highlight(omp-skill) {
+  color: var(--amber);
+  background-color: var(--amber-soft);
+}
+.cm-slash-hint, .cm-arguments-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.cm-slash-hint {
+  justify-content: space-between;
+  padding: var(--sp-4) var(--sp-12) 0;
+}
+.cm-slash-hint > span, .cm-arguments-actions > span { min-width: 0; overflow-wrap: anywhere; }
+.cm-slash-hint button { flex-shrink: 0; color: var(--accent); }
+.cm-arguments.cm-command { padding: var(--sp-12); }
+.cm-arguments .cm-mention-head { gap: var(--sp-8); padding: 0; }
+.cm-arguments .cm-command-id { color: var(--accent); }
+.cm-arguments textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: var(--sp-8) 0;
+  padding: var(--sp-8) var(--sp-12);
+  resize: vertical;
+  max-height: 24dvh;
+  color: var(--text);
+  font: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+}
+.cm-arguments textarea:focus { outline: 1px solid var(--accent); }
+.cm-arguments-actions { justify-content: flex-end; }
+.cm-arguments-actions > span { margin-right: auto; color: var(--red); }
+.cm-arguments-actions kbd { font-size: var(--fs-11); opacity: 0.8; }

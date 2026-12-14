@@ -4,7 +4,7 @@ import { newChipId, type ComposerNode } from "./types";
 
 // Map the same text the drawer scans back to DOM ranges. A single reference
 // can span text nodes after pasting, undoing or moving a capsule.
-function editableText(editor: HTMLElement) {
+export function editableText(editor: HTMLElement) {
   const sources = new Map<ComposerNode, Text>();
   const doc = readDoc(editor, new Map(), sources);
   const text = skillDraftText(doc);

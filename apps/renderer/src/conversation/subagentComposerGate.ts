@@ -1,5 +1,5 @@
 import { SUBAGENT_SLASH_COMMAND_KINDS } from "@omp-studio/studio-protocol";
-import { visibleSlashCatalog, type StudioSlashCommand } from "../composer/commands";
+import { parseSlashDraft, typedSlashSource, visibleSlashCatalog, type StudioSlashCommand } from "../composer/commands";
 import type { ComposerSnapshot, PromptImage } from "../composer/types";
 import type { ConversationState } from "./conversationViewModel";
 
@@ -59,10 +59,8 @@ export function subagentComposerText(snapshot: ComposerSnapshot):
   | { kind: "empty" } {
   const text = snapshot.text.trim();
   if (text.length === 0) return { kind: "empty" };
-  if (text.startsWith("/")) {
-    const match = /^\/([^\s:]*)(?:[\s:]([\s\S]*))?$/u.exec(text);
-    return { kind: "command", command: match?.[1] ?? "", args: match?.[2]?.trim() ?? "" };
-  }
+  const draft = parseSlashDraft(typedSlashSource(snapshot.doc), visibleSlashCatalog(false));
+  if (draft) return { kind: "command", command: draft.name, args: draft.args };
   if (snapshot.images.length > 0) return { kind: "ready", text, images: snapshot.images };
   return { kind: "ready", text };
 }

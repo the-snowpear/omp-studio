@@ -375,5 +375,5 @@ export function normalizeDoc(doc: ComposerDoc): ComposerDoc {
       nodes.push(node);
     }
   }
-  return nodes.length === 0 ? emptyDoc() : { nodes };
+  return nodes.length === 0 ? emptyDoc() : { ...doc, nodes };
 }

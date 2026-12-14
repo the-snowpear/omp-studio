@@ -60,7 +60,6 @@ import {
   insertNodesAtCaret,
   insertPlainText,
   mentionAtCaret,
-  lineSlashAtCaret,
   startsWord,
   placeCaretAtEnd,
   placeCaretAfter,
@@ -74,7 +73,7 @@ import {
   replaceMention,
   writeDoc,
 } from "./editorDom";
-import { CommandMenu } from "./CommandMenu";
+import { useSlashMenu } from "./useSlashMenu";
 import { ImageAnnotatorModal } from "./ImageAnnotatorModal";
 import { ImagePreview, type ImagePreviewSubject } from "./ImagePreview";
 import { inputMode } from "./inputMode";
@@ -82,15 +81,7 @@ import { MentionMenu } from "./MentionMenu";
 import { removeDraftSkill, replaceSkillQuery, skillAtCaret } from "./skillEditor";
 import { useDraftSkills } from "./useDraftSkills";
 import { Icon } from "../icons";
-import {
-  filterSlashCommands,
-  withSkillPicker,
-  composerSlashExecute,
-  lookupSlashCommand,
-  parseSlashDraft,
-  typedSlashSource,
-  type StudioSlashCommand,
-} from "./commands";
+import { planComposerSend, type StudioSlashCommand } from "./commands";
 
 import { caretBox, dropRangeAt, insertNodesAtRange, registerComposerDrop, type ComposerDropTarget, type ComposerFileScope } from "./composerDrop";
 import { DictationEditor, insertDictationText } from "./dictationEditor";
@@ -171,7 +162,8 @@ type Props = {
   onDraftSkillsChange?: (names: ReadonlySet<string>) => void;
   /** Explicit slash catalog. Omitted callers keep the static builtin fallback. */
   slashCatalog?: readonly StudioSlashCommand[];
-  onRunCommand?: (command: StudioSlashCommand, args: string, images?: readonly PromptImage[]) => void;
+  onRunCommand?: (command: StudioSlashCommand, args: string) => void | boolean | Promise<boolean>;
+  onSubmitAsText?: () => void;
   onChange?: (snapshot: ComposerSnapshot) => void;
   onSubmit?: () => void;
   onQueue?: () => void;
@@ -201,7 +193,9 @@ type PasteSnapshot = {
 };
 
 function snapshotOf(editor: HTMLElement, images: Map<string, PromptImage>): ComposerSnapshot {
-  return snapshotFromDoc(readDoc(editor, images));
+  const snapshot = snapshotFromDoc(readDoc(editor, images));
+  if (!editor.hasAttribute("data-literal") || !snapshot.text.trimStart().startsWith("/")) return snapshot;
+  return { ...snapshot, doc: { ...snapshot.doc, literal: true } };
 }
 
 /**
@@ -308,6 +302,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     onDraftSkillsChange,
     slashCatalog,
     onRunCommand,
+    onSubmitAsText,
     onChange,
     onSubmit,
     onQueue,
@@ -490,17 +485,12 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       !row.namespaceShortcut || !hints.some(hint => hint.category === row.category))]);
   }, [mention, results, runtime195.runtime195, zh, sessionKind, skills.items]);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [slashSource, setSlashSource] = useState("");
-  const [detachedCommand, setDetachedCommand] = useState(false);
-  const [lineSlash, setLineSlash] = useState<{ name: string; hasSpace: boolean } | null>(null);
-  const [commandDismissed, setCommandDismissed] = useState(false);
-  const [commandIndex, setCommandIndex] = useState(0);
-  const hadLeadingSlash = useRef(false);
-
-  const closeCommandMenu = (): void => {
-    setDetachedCommand(false);
-    setCommandDismissed(true);
-  };
+  const slashMenu = useSlashMenu({
+    editor: editorRef, catalog: slashCatalog, skills: !!skillLoader, composing: composingRef, mention: !!mention,
+    emit: () => emit(), refresh: () => refreshMention(true), insertMode: name => insertModeChip(name),
+    run: onRunCommand, sendText: disabled ? undefined : onSubmitAsText,
+  });
+  const commandOpen = slashMenu.open;
 
   const emit = (notifyChange = true, typing = false): ComposerSnapshot => {
     dictationEditorRef.current?.noteEdit();
@@ -527,18 +517,9 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       scheduleTruncation();
     }
     const snapshot = snapshotOf(editor, imagesRef.current);
+    if (!snapshot.doc.literal) editor.removeAttribute("data-literal");
     skills.sync(snapshot, typing);
-    const typed = typedSlashSource(snapshot.doc);
-    setSlashSource(typed);
-    const leadingSlash = typed.startsWith("/");
-    if (leadingSlash && !hadLeadingSlash.current) {
-      setDetachedCommand(false);
-      setCommandDismissed(false);
-    }
-    hadLeadingSlash.current = leadingSlash;
-    // Arguments and prose are still parsed when sending, but are no longer
-    // completion queries. Dismissing this slash lasts until a new one is typed.
-    if (!/^\/[^\s:]*$/u.test(typed)) closeCommandMenu();
+    slashMenu.sync(snapshot, notifyChange);
     setEmpty(snapshotIsEmpty(snapshot));
     // Preview URLs are base64 data URLs; rebuilding them per keystroke allocates
     // the whole payload again for an image capsule that cannot have changed.
@@ -1069,11 +1050,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     setMention(null);
     setCandidates([]);
     setActiveIndex(0);
-    setSlashSource("");
-    setDetachedCommand(false);
-    setCommandDismissed(false);
-    setCommandIndex(0);
-    hadLeadingSlash.current = false;
+    slashMenu.reset();
     dictationEditorRef.current?.invalidate();
     dictationKeyboardRef.current?.bindingChanged();
     setDictationSpanActive(false);
@@ -1090,6 +1067,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     if (!editor) return;
     imagesRef.current.clear();
     writeDoc(editor, (ownerDraft ?? emptySnapshot()).doc, imagesRef.current, zh);
+    editor.toggleAttribute("data-literal", !!ownerDraft?.doc.literal);
     refreshSessionChips(editor);
     emit(false);
   }, [ownerKey]);
@@ -1153,6 +1131,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       setDictationSpanActive(false);
       imagesRef.current.clear();
       writeDoc(editor, snapshot.doc, imagesRef.current, zh);
+      editor.toggleAttribute("data-literal", !!snapshot.doc.literal);
       refreshSessionChips(editor);
       emit();
       if (!options?.preserveFocus || editor.ownerDocument.activeElement === editor) placeCaretAtEnd(editor);
@@ -1188,30 +1167,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       setMention({ trigger, query: "" });
     },
     openCommandMenu() {
-      const editor = editorRef.current;
-      if (!editor) return;
-      editor.focus();
-      setCommandDismissed(false);
-      const snapshot = snapshotOf(editor, imagesRef.current);
-      const typed = typedSlashSource(snapshot.doc);
-      if (typed.length === 0) {
-        if (snapshot.text.length === 0) {
-          insertNodesAtCaret(editor, [document.createTextNode("/")]);
-          emit();
-          setDetachedCommand(false);
-          return;
-        }
-        setDetachedCommand(true);
-        setCommandIndex(0);
-        return;
-      }
-      if (/^\/[^\s:]*$/u.test(typed)) {
-        setSlashSource(typed);
-        setDetachedCommand(false);
-        return;
-      }
-      setDetachedCommand(true);
-      setCommandIndex(0);
+      if (editorRef.current) slashMenu.toolbar(snapshotOf(editorRef.current, imagesRef.current));
     },
     isEmpty() {
       return editorRef.current ? editorIsEmpty(editorRef.current) : true;
@@ -1371,92 +1327,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     insertChip({ kind: "mode", label: name, name });
   };
 
-  const clearCommandDraft = (): void => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    dictationEditorRef.current?.invalidate();
-    setDictationSpanActive(false);
-    imagesRef.current.clear();
-    editor.replaceChildren();
-    emit();
-    placeCaretAtEnd(editor);
-  };
-
-  const replaceSlashCommand = (
-    replacement: string,
-    mode: "prefix" | "bare-slash" | "overlay" = "prefix",
-  ): void => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    dictationEditorRef.current?.invalidate();
-    setDictationSpanActive(false);
-    const currentDoc = readDoc(editor, imagesRef.current);
-    const nextNodes: ComposerNode[] = [];
-    if (mode === "overlay") {
-      // Compose arguments on their own line; they must never overwrite the existing draft.
-      placeCaretAtEnd(editor);
-      insertPlainText(editor, (currentDoc.nodes.length ? "\n" : "") + replacement);
-      emit();
-      refreshMention();
-      return;
-    } else {
-      let replaced = false;
-      for (const node of currentDoc.nodes) {
-        if (!replaced && node.type === "chip" && node.chip.kind === "mode") {
-          nextNodes.push(node);
-          continue;
-        }
-        if (!replaced && node.type === "text") {
-          replaced = true;
-          const stripped = mode === "bare-slash"
-            ? (node.value.startsWith("/") ? node.value.slice(1) : node.value)
-            : node.value.replace(/^\/[^\s:\r\n]*[ \t:]*/u, "");
-          const combined = `${replacement}${stripped}`;
-          if (combined.length > 0) nextNodes.push({ type: "text", value: combined });
-          continue;
-        }
-        nextNodes.push(node);
-      }
-      if (!replaced && replacement.length > 0) {
-        nextNodes.unshift({ type: "text", value: replacement });
-      }
-    }
-    writeDoc(editor, { nodes: nextNodes }, imagesRef.current, zh);
-    emit();
-    if (replacement.length > 0) {
-      for (const child of Array.from(editor.childNodes)) {
-        if (child.nodeType === Node.ELEMENT_NODE && (child as Element).classList.contains("cm-chip-mode")) continue;
-        if (child.nodeType === Node.TEXT_NODE) {
-          const textNode = child as Text;
-          const selection = window.getSelection();
-          if (selection) {
-            const range = document.createRange();
-            range.setStart(textNode, Math.min(replacement.length, textNode.data.length));
-            range.collapse(true);
-            selection.removeAllRanges();
-            selection.addRange(range);
-            return;
-          }
-        }
-        break;
-      }
-    }
-    placeCaretAtEnd(editor);
-  };
-
-  const slashDraft = parseSlashDraft(slashSource);
-  const slashCompletion = /^\/[^\s:]*$/u.test(slashSource) ? slashDraft : null;
-  // Keep a leading slash command in charge of its own arguments.
-  const inlineSlash = !detachedCommand && slashCompletion === null && !slashSource.startsWith("/") && lineSlash !== null && !lineSlash.hasSpace ? lineSlash : null;
-  const menuCatalog = useMemo(() => skillLoader ? withSkillPicker(slashCatalog, zh) : slashCatalog, [skillLoader, slashCatalog, zh]);
-  const commandItems = detachedCommand
-    ? filterSlashCommands("", menuCatalog, zh)
-    : slashCompletion
-      ? filterSlashCommands(slashCompletion.name, menuCatalog, zh)
-      : inlineSlash
-        ? filterSlashCommands(inlineSlash.name, menuCatalog, zh)
-        : [];
-  const commandOpen = (detachedCommand || slashCompletion !== null || inlineSlash !== null) && mention === null && !commandDismissed;
   keyboardBlockedRef.current = !!disabled || !!mention || commandOpen || !!legacyPrediction;
   useEffect(()=>{
     setPrediction(null);
@@ -1477,108 +1347,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     return()=>{active=false;clearTimeout(timer);};
   },[documentVersion,predict,disabled,mention,commandOpen]);
 
-  useEffect(() => {
-    setCommandIndex(0);
-  }, [slashDraft?.name, inlineSlash?.name, detachedCommand]);
-
-  useEffect(() => {
-    if (!commandOpen) return;
-    const onPointerDown = (event: globalThis.PointerEvent): void => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (editorRef.current?.contains(target)) return;
-      if (editorRef.current?.parentElement?.querySelector(".cm-command")?.contains(target)) return;
-      closeCommandMenu();
-    };
-    const onSelectionChange = (): void => {
-      if (detachedCommand) return;
-      const editor = editorRef.current, selection = window.getSelection();
-      if (!editor || !selection?.isCollapsed || !selection.rangeCount || !editor.contains(selection.anchorNode)) {
-        closeCommandMenu();
-        return;
-      }
-      const inline = lineSlashAtCaret(editor);
-      if (inline && !inline.hasSpace && inline.name === lineSlash?.name) return;
-      const range = selection.getRangeAt(0).cloneRange();
-      range.selectNodeContents(editor);
-      range.setEnd(selection.anchorNode!, selection.anchorOffset);
-      const prefix = range.cloneContents();
-      prefix.querySelectorAll(".cm-chip-mode").forEach(chip => chip.remove());
-      if (!/^\/[^\s:]*$/u.test(prefix.textContent ?? "")) closeCommandMenu();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("selectionchange", onSelectionChange);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("selectionchange", onSelectionChange);
-    };
-  }, [commandOpen, detachedCommand, document, window, lineSlash?.name]);
-
-  const acceptCommand = (item: StudioSlashCommand): void => {
-    if (item.name === "skill:" && skillLoader && editorRef.current) {
-      const editor = editorRef.current;
-      if (detachedCommand) {
-        placeCaretAtEnd(editor);
-        insertPlainText(editor, (editorIsEmpty(editor) ? "" : "\n") + "/skill:");
-      } else {
-        const token = lineSlashAtCaret(editor);
-        if (!token) return;
-        token.node.replaceData(token.start, token.end - token.start, "/skill:");
-        window.getSelection()?.collapse(token.node, token.start + "/skill:".length);
-      }
-      closeCommandMenu();
-      emit();
-      refreshMention(true);
-      return;
-    }
-    if (inlineSlash && editorRef.current) {
-      const token = lineSlashAtCaret(editorRef.current);
-      if (item.availability === "disabled" || !token) return;
-      if (item.select === "complete-args" && token.args.length === 0) {
-        // Needs arguments: complete the name in place and let the user type them.
-        const completed = `/${item.name} `;
-        token.node.replaceData(token.start, token.end - token.start, completed);
-        const range = editorRef.current.ownerDocument.createRange();
-        range.setStart(token.node, token.start + completed.length); range.collapse(true);
-        const selection = editorRef.current.ownerDocument.defaultView?.getSelection();
-        selection?.removeAllRanges(); selection?.addRange(range);
-        closeCommandMenu(); emit(); refreshMention();
-        return;
-      }
-      // Remove just this line's `/command`; the rest of the draft stays put.
-      token.node.deleteData(token.start, token.end - token.start);
-      setLineSlash(null);
-      closeCommandMenu();
-      emit();
-      if (item.select === "chip") { insertModeChip(item.name); return; }
-      onRunCommand?.(item, token.args);
-      return;
-    }
-    const args = slashDraft !== null && (slashDraft.name === item.name || item.aliases.includes(slashDraft.name))
-      ? slashDraft.args
-      : "";
-    if (item.availability === "disabled") return;
-    const overlay = detachedCommand;
-    closeCommandMenu();
-    if (item.select === "chip") {
-      setDetachedCommand(false);
-      if (!overlay) replaceSlashCommand("", "prefix");
-      insertModeChip(item.name);
-      return;
-    }
-    if (item.select === "complete-args" && args.length === 0) {
-      setDetachedCommand(false);
-      replaceSlashCommand(`/${item.name} `, overlay ? "overlay" : "prefix");
-      setCommandIndex(0);
-      return;
-    }
-    if (!overlay && (item.name === "btw" || item.side) && editorRef.current) {
-      onRunCommand?.(item, args, snapshotOf(editorRef.current, imagesRef.current).images);
-    } else onRunCommand?.(item, args);
-    setDetachedCommand(false);
-    if (!overlay) clearCommandDraft();
-  };
-
   const refreshMention = (typing = false): void => {
     const editor = editorRef.current;
     if (!editor || composingRef.current) return;
@@ -1586,15 +1354,12 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       const skill = skillAtCaret(editor);
       if (skill) {
         setMention({ trigger: "/", query: skill.query });
-        setLineSlash(null);
         return;
       }
     }
     const at = mentionAtCaret(editor);
     setMention(at ? { trigger: at.trigger, query: at.query } : null);
-    const line = lineSlashAtCaret(editor);
-    if (line && !line.hasSpace && line.name !== lineSlash?.name) setCommandDismissed(false);
-    setLineSlash(line ? { name: line.name, hasSpace: line.hasSpace } : null);
+    slashMenu.updateCaret();
   };
 
   const dictationActive = Boolean(dictation?.active) || dictationBindingActive || dictationSpanActive;
@@ -2186,73 +1951,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       return;
     }
     if(event.key.startsWith("Arrow")||event.key==="Home"||event.key==="End")invalidatePrediction();
-    if (commandOpen && commandItems.length > 0) {
-      const current = commandItems[commandIndex];
-      if (current?.name === "skill:" && (event.key === "Enter" || event.key === "Tab")
-        && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        event.preventDefault();
-        acceptCommand(current);
-        return;
-      }
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        setCommandIndex((index) => (index + 1) % commandItems.length);
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setCommandIndex((index) => (index - 1 + commandItems.length) % commandItems.length);
-        return;
-      }
-      if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
-        if (slashDraft && slashDraft.name.length === 0 && !detachedCommand) {
-          event.preventDefault();
-          return;
-        }
-        const exact = slashDraft ? lookupSlashCommand(slashDraft.name, slashCatalog, zh) : undefined;
-        if (detachedCommand || exact === undefined) {
-          const item = commandItems[commandIndex];
-          if (item) {
-            event.preventDefault();
-            acceptCommand(item);
-          }
-          return;
-        }
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeCommandMenu();
-        if (slashDraft && slashDraft.name.length === 0) replaceSlashCommand("", "bare-slash");
-        return;
-      }
-      if (event.key === "Tab" && commandItems[commandIndex]) {
-        event.preventDefault();
-        const item = commandItems[commandIndex];
-        if (!item) return;
-        if (detachedCommand) {
-          acceptCommand(item);
-          return;
-        }
-        if (inlineSlash && editorRef.current) {
-          const token = lineSlashAtCaret(editorRef.current);
-          if (token) {
-            const completed = item.allowArgs ? `/${item.name} ` : `/${item.name}`;
-            token.node.replaceData(token.start, token.end - token.start, completed);
-            const range = editorRef.current.ownerDocument.createRange();
-            range.setStart(token.node, token.start + completed.length);
-            range.collapse(true);
-            const selection = editorRef.current.ownerDocument.defaultView?.getSelection();
-            selection?.removeAllRanges(); selection?.addRange(range);
-            emit(); refreshMention();
-          }
-          if (item.allowArgs) closeCommandMenu();
-          return;
-        }
-        replaceSlashCommand(item.allowArgs ? `/${item.name} ` : `/${item.name}`, "prefix");
-        closeCommandMenu();
-        return;
-      }
-    }
+    if (slashMenu.key(event)) { event.preventDefault(); return; }
     if (mention?.trigger === "@" && event.key === "Enter" && !event.shiftKey && runtime195.runtime195 && isDeprecatedMentionQuery(mention.query)) {
       // `@mcp:` was renamed; Enter converts the prefix in place instead of sending.
       event.preventDefault(); changeMentionScope("int"); return;
@@ -2312,12 +2011,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     }
     if(!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.nativeEvent.isComposing&&predictionState.key(event.key)){event.preventDefault();return;}
     if (event.key === "Escape") {
-      if (commandOpen) {
-        event.preventDefault();
-        closeCommandMenu();
-        if (slashDraft && slashDraft.name.length === 0) replaceSlashCommand("", "bare-slash");
-        return;
-      }
       if (mention) {
         event.preventDefault();
         setMention(null);
@@ -2336,17 +2029,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       return;
     }
     const editor = editorRef.current;
-    const lineCommand = editor && !slashSource.startsWith("/") ? lineSlashAtCaret(editor) : null;
-    const lineItem = lineCommand && (lineCommand.hasSpace || !commandDismissed) ? lookupSlashCommand(lineCommand.name, slashCatalog, zh) : undefined;
-    if (lineCommand && lineItem && lineItem.availability !== "disabled") {
-      lineCommand.node.deleteData(lineCommand.start, lineCommand.end - lineCommand.start);
-      setLineSlash(null);
-      emit();
-      onRunCommand?.(lineItem, lineCommand.args);
-      return;
-    }
-    const slash = editor === null ? undefined : composerSlashExecute(snapshotOf(editor, imagesRef.current), slashCatalog, zh);
-    if (slash !== undefined) {
+    if (editor && (editor.hasAttribute("data-literal") || planComposerSend(snapshotOf(editor, imagesRef.current), slashCatalog, zh).kind !== "prompt")) {
       onSubmit?.();
       return;
     }
@@ -2358,6 +2041,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
 
   return (
     <div ref={rootRef} className={`chip-composer${compact ? " is-compact" : ""}`} style={{position:"relative"}}>
+      {slashMenu.hint}
       {secretNaming ? <SecretNamePopover key={secretNaming.chipId}
         {...(sessionSecrets && secretNaming.original !== undefined ? { onNotSecret: async () => {
           const naming = secretNaming;
@@ -2501,7 +2185,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
             onBlur?.(event);
             return;
           }
-          closeCommandMenu();
+          slashMenu.close();
           if (skillLoader && editorRef.current?.textContent?.includes("/skill:")) {
             skills.sync(snapshotOf(editorRef.current, imagesRef.current), false);
           }
@@ -2526,15 +2210,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       {predictionState.menuChoices ? <div className="cm-prediction-options" role="listbox" aria-label="Message suggestions">{predictionState.menuChoices.map((text, index) => <button type="button" role="option" aria-selected={index === predictionState.choiceIndex} key={text} onMouseDown={event => event.preventDefault()} onClick={() => predictionState.choose(index)}>{text}</button>)}</div> : null}
       {predictionState.error?<span className="cm-prediction-error" role="status">{predictionState.error}</span>:null}
       {legacyPrediction?<span aria-hidden="true" data-prediction="true" style={{position:"absolute",left:legacyPrediction.left,top:legacyPrediction.top,opacity:0.45,pointerEvents:"none",whiteSpace:"pre"}}>{legacyPrediction.suffix}</span>:null}
-      {commandOpen ? (
-        <CommandMenu
-          query={detachedCommand ? "" : inlineSlash ? inlineSlash.name : (slashDraft?.name ?? "")}
-          items={commandItems}
-          activeIndex={commandIndex}
-          onSelect={acceptCommand}
-          onHover={setCommandIndex}
-        />
-      ) : mention ? (
+      {slashMenu.popup}
+      {mention ? (
         <MentionMenu
           trigger={mention.trigger}
           addedSkills={skills.names}
