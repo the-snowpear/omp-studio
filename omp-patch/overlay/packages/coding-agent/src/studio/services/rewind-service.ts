@@ -28,6 +28,8 @@ type PlannedFile = { view: SessionRewindFileChange; restore?: string | null; dis
 type Preview = { sessionId: string; expires: number; view: SessionRewindPreview; files: PlannedFile[] };
 type SavedContent = string | null | { gzip: string };
 type UndoFile = { path: string; before: SavedContent; after: SavedContent; mode: number };
+type HistoryChange = { index: number; before: SessionEntry; after?: SessionEntry };
+type HistoryCut = { changes: HistoryChange[]; inheritedThroughEntryId?: string };
 type UndoRecord = {
 	id: string;
 	sessionId: string;
@@ -36,6 +38,7 @@ type UndoRecord = {
 	newLeafId: string | null;
 	status: "pending" | "completed" | "undone";
 	files: UndoFile[];
+	history?: HistoryCut;
 };
 type FileWrite = { path: string; before: FileState; after: string | null; afterMode?: number };
 
@@ -236,6 +239,86 @@ export class StudioRewindService {
 		return { branch, dropped, target, landing, keepPart, exactLeaf, partialTurnId };
 	}
 
+	/** Only the private suffix can go. A sibling below the selection still owns its entire prefix. */
+	#historyCut(dropped: readonly SessionEntry[], landing: string | null): HistoryCut {
+		const manager = this.session.sessionManager;
+		const entries = manager.getEntriesView();
+		const removed = new Set(dropped.map(entry => entry.id));
+		const protectedIds = new Set<string>();
+		for (const entry of entries) {
+			if (
+				removed.has(entry.id) ||
+				entry.type === "model_usage" ||
+				entry.type === "custom" ||
+				entry.type === "sampling_change"
+			)
+				continue;
+			let parent = entry.parentId;
+			while (parent && !protectedIds.has(parent)) {
+				protectedIds.add(parent);
+				removed.delete(parent);
+				parent = manager.getEntry(parent)?.parentId ?? null;
+			}
+		}
+		const changes: HistoryChange[] = [];
+		for (const [index, before] of entries.entries()) {
+			const reparent = before.parentId !== null && removed.has(before.parentId);
+			const reset = before.activeLeafId != null && removed.has(before.activeLeafId);
+			if (removed.has(before.id) && before.type !== "model_usage") {
+				// Reserve the turn identity so its old journal writes never match a later time-window fallback.
+				const after: SessionEntry | undefined = isUserRequestEntry(before)
+					? {
+							type: "custom",
+							customType: "studio-rewound-turn",
+							data: before.id,
+							id: crypto.randomUUID(),
+							parentId: landing,
+							activeLeafId: landing,
+							timestamp: before.timestamp,
+						}
+					: manager.discardedUsage(before, landing);
+				changes.push({ index, before, after });
+			} else if (reparent || reset || removed.has(before.id)) {
+				changes.push({
+					index,
+					before,
+					after: { ...before, ...(reparent && { parentId: landing }), activeLeafId: landing },
+				});
+			}
+		}
+		return { changes, inheritedThroughEntryId: manager.getHeader()?.inheritedThroughEntryId };
+	}
+
+	/** Invert the sparse edit in journal order, leaving later cursor and bookkeeping appends intact. */
+	#applyCut(cut: HistoryCut, restore: boolean): Promise<void> {
+		const manager = this.session.sessionManager;
+		return manager.replaceHistoryAtomically(
+			entries => {
+				const result: SessionEntry[] = [];
+				let cursor = 0;
+				for (const { index, before, after } of cut.changes) {
+					while ((restore ? result.length : cursor) < index) {
+						if (!entries[cursor]) throw conflict();
+						result.push(entries[cursor++]!);
+					}
+					const expected = restore ? after : before;
+					if (expected && entries[cursor++]?.id !== expected.id) throw conflict();
+					const replacement = restore ? before : after;
+					if (replacement) result.push(replacement);
+				}
+				for (; cursor < entries.length; cursor++) result.push(entries[cursor]!);
+				if (!restore) {
+					const removed = new Set(
+						cut.changes.filter(change => change.before.id !== change.after?.id).map(change => change.before.id),
+					);
+					if (result.some(entry => entry.parentId && removed.has(entry.parentId))) throw conflict();
+				}
+				return result;
+			},
+			restore ? cut.inheritedThroughEntryId : undefined,
+		);
+	}
+
 	/** Resolve every existing parent afresh; missing ancestors are permitted for recreation. */
 	async #safePath(input: string): Promise<{ absolute: string; relative: string }> {
 		if (input.includes("\0")) throw unsafe();
@@ -318,7 +401,13 @@ export class StudioRewindService {
 		}
 		const selected = new Map<ChangeRecord, "exact" | "approximate" | "partial">();
 		const byPath = new Map<string, ChangeRecord[]>();
+		const rewoundTurns = new Set<string>();
+		for (const entry of manager.getEntriesView()) {
+			if (entry.type === "custom" && entry.customType === "studio-rewound-turn" && typeof entry.data === "string")
+				rewoundTurns.add(entry.data);
+		}
 		for (const record of records) {
+			if (record.turnEntryId && rewoundTurns.has(record.turnEntryId)) continue;
 			if (record.turnEntryId && manager.getEntry(record.turnEntryId) !== undefined) {
 				if (turns.has(record.turnEntryId)) selected.set(record, "exact");
 				else if (record.turnEntryId === partialTurnId) selected.set(record, "partial");
@@ -559,7 +648,7 @@ export class StudioRewindService {
 				preview.expires < Date.now() ||
 				preview.sessionId !== this.session.sessionId ||
 				preview.view.targetId !== input.targetId ||
-				(preview.view.granularity ?? "turn") !== (input.granularity ?? "turn") ||
+				preview.view.granularity !== input.granularity ||
 				preview.view.blockIndex !== input.blockIndex ||
 				preview.view.toolCallId !== input.toolCallId ||
 				preview.view.previousLeafId !== this.session.sessionManager.getLeafId())
@@ -593,7 +682,7 @@ export class StudioRewindService {
 		this.#busy = true;
 		try {
 			const manager = this.session.sessionManager;
-			const { exactLeaf, keepPart } = this.#target(input.targetId, input);
+			const { exactLeaf, keepPart, dropped, landing } = this.#target(input.targetId, input);
 			let preview = this.#checkedPreview(input);
 			if (!preview) {
 				const fresh = await this.preview({ ...input, sessionId: manager.getSessionId() });
@@ -625,6 +714,9 @@ export class StudioRewindService {
 				previousLeafId: manager.getLeafId(),
 				newLeafId: preview.view.newLeafId,
 				status: "pending",
+				// The branch map always supplies an explicit granularity. Its operations remain navigations.
+				...(input.granularity === undefined &&
+					!input.summarizeBranch && { history: this.#historyCut(dropped, landing) }),
 				files: writes.map(write => ({
 					path: write.path,
 					before: pack(write.before.text),
@@ -634,6 +726,7 @@ export class StudioRewindService {
 			};
 			await this.#save(record); // Durable recovery for conversation-only rewinds too, before any workspace write.
 			const written: FileWrite[] = [];
+			let cutApplied = false;
 			try {
 				for (const write of writes) {
 					this.#idle();
@@ -651,6 +744,11 @@ export class StudioRewindService {
 				if (result.cancelled || result.aborted)
 					throw new StudioRewindError("COMMAND_BLOCKED", runtimeText("回退已取消。", "Rewind was cancelled."));
 				record.newLeafId = manager.getLeafId();
+				if (record.history?.changes.length) {
+					if (record.newLeafId !== landing) throw conflict();
+					await this.#applyCut(record.history, false);
+					cutApplied = true;
+				}
 				record.status = "completed";
 				await this.#save(record);
 				await this.#prune().catch(error => logger.warn("Rewind undo retention failed", { error: String(error) }));
@@ -670,6 +768,7 @@ export class StudioRewindService {
 					},
 				};
 			} catch (error) {
+				if (cutApplied) await this.#applyCut(record.history!, true);
 				await this.#rollback(written, record.previousLeafId);
 				await fs.unlink(path.join(this.#artifacts(), "rewind-undo", `${record.id}.json`));
 				throw error;
@@ -720,14 +819,23 @@ export class StudioRewindService {
 			await this.#save(record);
 			const written: FileWrite[] = [];
 			try {
-				await this.#navigate(record.previousLeafId);
 				for (const write of writes) {
 					this.#idle();
 					await this.#write(write);
 					written.push(write);
 				}
-				record.status = "undone";
-				await this.#save(record);
+				const cut = record.history;
+				if (cut?.changes.length) await this.#applyCut(cut, true);
+				try {
+					await this.#navigate(record.previousLeafId);
+					await this.#save({ ...record, status: "undone", history: undefined });
+				} catch (error) {
+					if (cut?.changes.length) {
+						if (manager.getLeafId() !== record.newLeafId) await this.#navigate(record.newLeafId);
+						await this.#applyCut(cut, false);
+					}
+					throw error;
+				}
 				return {
 					rewindId: record.id,
 					previousLeafId: record.newLeafId,

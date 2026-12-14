@@ -405,7 +405,7 @@ test("clone preserves the inherited prefix and starts spend above its copied bas
 	}
 });
 
-test("rewind then a real live prompt publishes sibling navigation without reopening history", async () => {
+test("a live prompt after user rewind replaces the discarded turn without sibling navigation", async () => {
 	const f = await fixture();
 	const events: ConversationRuntimeEvent[] = [];
 	const projector = new ConversationLiveProjector({
@@ -428,7 +428,14 @@ test("rewind then a real live prompt publishes sibling navigation without reopen
 		const completed = events.find(
 			event => event.kind === "conversation.message.completed" && event.item.role === "user",
 		);
-		expect(completed).toMatchObject({ item: { branchNav: { index: 2, total: 2 } } });
+		expect(completed).toMatchObject({ item: { role: "user" } });
+		expect(
+			completed?.kind === "conversation.message.completed" &&
+				completed.item.kind === "message" &&
+				completed.item.branchNav,
+		).toBeUndefined();
+		expect(f.manager.getEntry(target.id)).toBeUndefined();
+		expect(f.manager.getTreePosition()).toBeUndefined();
 	} finally {
 		projector.dispose();
 		await f.close();

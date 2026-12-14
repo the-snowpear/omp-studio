@@ -191,7 +191,7 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     // history lists still carry their normal activity timestamp and badges.
     let activity: Awaited<ReturnType<typeof readSessionActivity>> | undefined;
     if (idPrefix === undefined && !archived) {
-      try { activity = await readSessionActivity(file, metadata.size, metadata.mtimeMs, header.forkPointId); }
+      try { activity = await readSessionActivity(file, metadata, header.forkPointId); }
       catch { return { note: "CORRUPT_SKIPPED" }; }
     }
     const title = sanitizeTitle(header.title);
@@ -664,6 +664,7 @@ interface ApprovalScan {
   bytes: number;
   size: number;
   mtime: number;
+  ino: number;
   nodes: Map<string, ApprovalNode>;
   leaf: string | null;
   lastSelfSelected: string | null;
@@ -737,8 +738,10 @@ function scanBranches(nodes: ReadonlyMap<string, ApprovalNode>, activeLeafId: st
 }
 
 /** Read appended approval records once; polling a growing transcript must not replay its whole body. */
-async function readSessionActivity(file: string, size: number, mtime: number, forkPointId?: string): Promise<Pick<ApprovalScan, "waiting" | "lastTurnError" | "lastActivityAt" | "branches" | "firstPrompt" | "nodes">> {
-  const cached = approvalCache.get(file);
+async function readSessionActivity(file: string, { size, mtimeMs: mtime, ino }: { size: number; mtimeMs: number; ino: number }, forkPointId?: string): Promise<Pick<ApprovalScan, "waiting" | "lastTurnError" | "lastActivityAt" | "branches" | "firstPrompt" | "nodes">> {
+  // A rewind atomically replaces the journal. Usage and cursor records can make it larger than before.
+  const prior = approvalCache.get(file);
+  const cached = prior?.ino === ino ? prior : undefined;
   if (cached?.size === size && cached.mtime === mtime) return cached;
   const append = cached !== undefined && size > cached.size;
   const nodes = new Map(append ? cached.nodes : []);
@@ -814,7 +817,7 @@ async function readSessionActivity(file: string, size: number, mtime: number, fo
   const lastTurnError = branchLastTurnError(nodes, leaf);
   if (approvalCache.size >= HEADER_CACHE_MAX) approvalCache.clear();
   const branches = scanBranches(nodes, leaf);
-  const scan = { passedForkPoint, ...(branches.length && { branches }), ...(firstPrompt && { firstPrompt }), bytes, size, mtime, nodes, leaf, lastSelfSelected, waiting, lastTurnError, ...(lastActivityAt && { lastActivityAt }) };
+  const scan = { passedForkPoint, ...(branches.length && { branches }), ...(firstPrompt && { firstPrompt }), bytes, size, mtime, ino, nodes, leaf, lastSelfSelected, waiting, lastTurnError, ...(lastActivityAt && { lastActivityAt }) };
   approvalCache.set(file, scan);
   return scan;
 }

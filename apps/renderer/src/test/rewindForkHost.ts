@@ -19,7 +19,7 @@ const items: ConversationItem[] = [
  * return receipts, and subsequent reads reflect those mutations. No model/Host I/O. */
 export function createRewindForkHost(options: { paths?: boolean; legacy?: boolean; streaming?: boolean; noFiles?: boolean; singleClient?: boolean; cold?: boolean; unknownForkSupport?: boolean } = {}) {
   const { snapshot: baseSnapshot, stateVersion: _baseStateVersion, ...base } = structuredClone(contractFixtures.bootstrap);
-  const sessions = new Map([[REWIND_SOURCE_ID, new PreviewConversationTree(items, REWIND_SOURCE_ID)]]);
+  const sessions = new Map([[REWIND_SOURCE_ID, new PreviewConversationTree(items, REWIND_SOURCE_ID, REWIND_SOURCE_ID, !!options.paths)]]);
   const calls: { name: string; input: unknown; sessionId: string; kind: "query" | "command" | "context" }[] = [];
   const streams = new Set<string>(options.streaming ? [REWIND_SOURCE_ID] : []);
   const contexts = new Set<{ sessionId: () => string; publish: () => void; stream: (running: boolean) => void }>();
@@ -91,7 +91,7 @@ export function createRewindForkHost(options: { paths?: boolean; legacy?: boolea
       },
       command: async request => {
         calls.push({ kind: "command", name: request.commandName, input: request.input, sessionId });
-        const input = request.input as { targetId?: string; mode?: SessionForkMode; rewindId?: string; threadId?: string };
+        const input = request.input as { targetId?: string; mode?: SessionForkMode; rewindId?: string; threadId?: string; exactLeaf?: boolean };
         const tree = sessions.get(sessionId)!;
         let result: unknown = snapshot();
         if (failNext) {
@@ -123,7 +123,7 @@ export function createRewindForkHost(options: { paths?: boolean; legacy?: boolea
               ...(input.targetId === "user-first" ? { editorRichText: REWIND_RICH, editorImages: [REWIND_SVG] } : {}), fileRevert: { restoredPaths: (request.input as SessionRewindExecuteInput).selectedPaths ?? [], skippedPaths: [] } };
           } else if (request.commandName === "session.rewind.undo") { tree.undo(input.rewindId!); result = { snapshot: snapshot(), rewindId: input.rewindId, undone: true, previousLeafId: null, newLeafId: tree.page().items.at(-1)?.itemId }; }
           else if (request.commandName === "session.tree.navigate") {
-            if ((request.input as { exactLeaf?: boolean }).exactLeaf) tree.navigate(input.targetId!); else tree.rewind(input.targetId!);
+            if (input.exactLeaf) tree.navigate(input.targetId!); else tree.navigateBefore(input.targetId!);
             result = { snapshot: snapshot(), ...tree.editor(input.targetId!) };
           } else if (request.commandName === "session.resume") {
             sessionId = input.threadId!.replace("thread:", "");

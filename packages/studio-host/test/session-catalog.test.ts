@@ -629,6 +629,15 @@ test("catalog follows native fork origins and updates sibling leaves after appen
     assert.equal(family.branchCount, 2);
     assert.ok(family.branches?.some(row => row.leafId === "a" && row.firstPrompt === "First branch"));
     assert.ok(!JSON.stringify(updated).includes(source));
+    // A larger replacement is not an append. Only the independently forked session survives.
+    const replacement = join(root, "rewound.tmp");
+    await writeFile(replacement, encode([{ type: "session", id: "root", cwd: root, studioOrigin: "studio-host" }, user("u", null, "Original prompt"),
+      { type: "custom", id: "cursor", parentId: "u", activeLeafId: "u", customType: "studio-active-leaf", data: " ".repeat(600) },
+      user("revised", "u", "Revised prompt")]));
+    await fsPromises.rename(replacement, source);
+    const rewound = (await list()).find(row => row.sessionId === "root")!;
+    assert.equal(rewound.branchCount, 1);
+    assert.ok(!rewound.branches?.some(row => row.leafId === "a" || row.leafId === "c"));
   } finally { await fsPromises.rm(root, { recursive: true, force: true }); }
 });
 

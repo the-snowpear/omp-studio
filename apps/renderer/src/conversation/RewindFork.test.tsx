@@ -201,9 +201,15 @@ describe("fork confirmation and transcript controls", () => {
     expect(tree.page().items.map(item => item.itemId)).toEqual(before.map(item => item.itemId));
     expect(fork.tree.page().items.length).toBeLessThan(before.length);
     const result = tree.rewind(user.itemId);
-    const root = tree.page().rootBranchNav; expect(root).toBeTruthy();
-    tree.navigate(root!.latestLeafId); expect(tree.page().items.length).toBeGreaterThan(0);
+    const landing = tree.currentLeaf();
+    tree.navigate(before.at(-1)!.itemId);
+    expect(tree.currentLeaf()).toBe(landing);
     tree.undo(result.rewindId); expect(tree.page().items.map(item => item.itemId)).toEqual(before.map(item => item.itemId));
+    const linear = tree.fork("head").tree;
+    linear.rewind(user.itemId);
+    expect(linear.page().rootBranchNav).toBeUndefined();
+    linear.append({ ...user, itemId: "replacement" });
+    expect(linear.page().items.at(-1)).not.toHaveProperty("branchNav");
   });
 });
 
@@ -320,17 +326,19 @@ describe("full application fork routing", () => {
     expect(sessionComposerDraftBook(null, false).get("fork-1")?.doc.nodes).toEqual(nodes);
     expect(host.calls.filter(call => call.name === "session.fork")[0]?.input).toEqual({ mode: "before-user", targetId: "user-first" });
   });
-  it("rewinds to root, switches back using exact navigation only, and retains the composer draft", async () => {
+  it("rewinds to root without a branch and restores the original messages through Undo", async () => {
     const host = await mountApp();
     fireEvent.click(within(document.querySelector('[data-item-id="user-first"]') as HTMLElement).getByRole("button", { name: "Rewind to this message" }));
     await screen.findByRole("checkbox", { name: "src/session.ts" });
     fireEvent.click(screen.getByRole("button", { name: "Rewind & revert 3 file(s)" }));
-    const back = await screen.findByRole("button", { name: "Return to previous branch" });
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(screen.queryByRole("button", { name: "Return to previous branch" })).toBeNull();
     const draft = sessionComposerDraftBook(null, false).get(REWIND_SOURCE_ID);
     expect(draft?.images).toEqual([REWIND_SVG]);
-    fireEvent.click(back);
-    await waitFor(() => expect(host.calls.some(call => call.name === "session.tree.navigate")).toBe(true));
-    expect(host.calls.find(call => call.name === "session.tree.navigate")?.input).toEqual({ targetId: "assistant-second", exactLeaf: true });
+    fireEvent.click(undo);
+    await waitFor(() => expect(document.querySelector('[data-item-id="assistant-second"]')).toBeTruthy());
+    expect(host.calls.some(call => call.name === "session.rewind.undo")).toBe(true);
+    expect(host.calls.some(call => call.name === "session.tree.navigate")).toBe(false);
     expect(sessionComposerDraftBook(null, false).get(REWIND_SOURCE_ID)).toBe(draft);
     expect(host.calls.filter(call => call.name === "session.rewind.execute")).toHaveLength(1);
   });

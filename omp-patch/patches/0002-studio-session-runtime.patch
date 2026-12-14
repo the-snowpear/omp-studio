@@ -4157,7 +4157,7 @@ index 5ead1c0bba..8154aca865 100644
  	}
  
 diff --git a/packages/coding-agent/src/session/session-manager.ts b/packages/coding-agent/src/session/session-manager.ts
-index 34b2ca976e..a157b06169 100644
+index 34b2ca976e..5197d968a3 100644
 --- a/packages/coding-agent/src/session/session-manager.ts
 +++ b/packages/coding-agent/src/session/session-manager.ts
 @@ -32,6 +32,7 @@ import { isTaskToolDetails } from "../task/task-details";
@@ -4187,7 +4187,39 @@ index 34b2ca976e..a157b06169 100644
  	type ThinkingLevelChangeEntry,
  	TITLE_CHANGE_ENTRY_TYPE,
  	type TitleChangeEntry,
-@@ -1227,12 +1231,17 @@ export class SessionManager {
+@@ -177,6 +181,7 @@ const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
+ const DISCARDED_ENTRY_BRANCH_MARKER = "discarded-entry-branch";
+ /** `model_usage` purpose carrying the billed usage of an assistant turn removed by `discardEntryDurably`. */
+ const DISCARDED_TURN_USAGE_PURPOSE = "discarded-turn";
++const DISCARDED_TASK_USAGE_PURPOSE = "discarded-task";
+ /**
+  * Read-back-and-retry passes one full rewrite makes after meeting another
+  * writer's entries. Each pass re-reads the file, so only a writer that appends
+@@ -763,12 +768,13 @@ export class SessionEntryIndex {
+ 		addUsage(this.#usage, usage);
+ 		// Completed `task` results carry the child's spend; tracked apart so the
+ 		// status line can split the session's own cost from its subagents'.
+-		if (usage && entry.type === "message" && entry.message.role === "toolResult") {
++		const discardedTask = entry.type === "model_usage" && entry.purpose === DISCARDED_TASK_USAGE_PURPOSE;
++		if (usage && (discardedTask || (entry.type === "message" && entry.message.role === "toolResult"))) {
+ 			this.#usage.subagentCost += usage.cost.total;
+ 		}
+ 		// Credits count only where calls are recorded; a reset fork's copies had theirs cleared.
+ 		const call: AiuCall | undefined =
+-			entry.type === "model_usage"
++			entry.type === "model_usage" && !discardedTask
+ 				? entry
+ 				: entry.type === "message" && entry.message.role === "assistant"
+ 					? entry.message
+@@ -1070,6 +1076,7 @@ interface DiskQueueOptions {
+ }
+ 
+ interface AtomicEntryBatch {
++	priorHistory?: { entries: SessionEntry[]; replacementLength: number; inheritedThroughEntryId?: string };
+ 	/** A single journal record needs no atomic file replacement. */
+ 	appendOnly: boolean;
+ 	collecting: boolean;
+@@ -1227,12 +1234,17 @@ export class SessionManager {
  	#titleUpdatedAt = "";
  	#hasTitleSlot = true;
  	#entries: SessionEntry[] = [];
@@ -4205,7 +4237,7 @@ index 34b2ca976e..a157b06169 100644
  
  	/** File reflects all current entries; appends can go incrementally. */
  	#fileIsCurrent = false;
-@@ -1354,6 +1363,8 @@ export class SessionManager {
+@@ -1354,6 +1366,8 @@ export class SessionManager {
  	 * back to the most-recent session instead of being treated as a fresh crumb.
  	 */
  	#breadcrumbFresh = false;
@@ -4214,7 +4246,7 @@ index 34b2ca976e..a157b06169 100644
  	#sessionNameChangedCallbacks = new Set<() => void>();
  	#locationChangedCallbacks = new Set<() => void>();
  	#persistenceErrorCallbacks = new Set<(error: Error) => void>();
-@@ -2610,6 +2621,11 @@ export class SessionManager {
+@@ -2610,6 +2624,11 @@ export class SessionManager {
  		this.#titleUpdatedAt = "";
  		this.#hasTitleSlot = true;
  
@@ -4226,7 +4258,7 @@ index 34b2ca976e..a157b06169 100644
  		const timestamp = nowIso();
  		this.#header = {
  			type: "session",
-@@ -2624,6 +2640,12 @@ export class SessionManager {
+@@ -2624,6 +2643,12 @@ export class SessionManager {
  			providerPromptCacheKey: options?.providerPromptCacheKey,
  			taskPromptCacheKey: options?.taskPromptCacheKey,
  		};
@@ -4239,7 +4271,7 @@ index 34b2ca976e..a157b06169 100644
  		const workspace = normalizeSessionWorkspace({
  			cwd: this.#cwd,
  			directories: options?.additionalDirectories ?? [],
-@@ -2637,6 +2659,7 @@ export class SessionManager {
+@@ -2637,6 +2662,7 @@ export class SessionManager {
  		this.#entries = [];
  		this.#index.clear();
  		this.#cold = undefined;
@@ -4247,7 +4279,7 @@ index 34b2ca976e..a157b06169 100644
  		this.#fileIsCurrent = false;
  		this.#rewriteRequired = false;
  		this.#loadedMalformedRecords = 0;
-@@ -2674,17 +2697,115 @@ export class SessionManager {
+@@ -2674,17 +2700,115 @@ export class SessionManager {
  		const repairedUsage = normalizeLoadedUsage(entries);
  		if (repairedUsage > 0) logger.warn("Loaded assistant messages with incomplete usage", { count: repairedUsage });
  		this.#index.rebuild(entries);
@@ -4365,7 +4397,19 @@ index 34b2ca976e..a157b06169 100644
  	#setLeaf(id: string | null): void {
  		this.#index.setLeaf(id);
  		const batch = this.#atomicEntryBatch;
-@@ -3326,6 +3447,9 @@ export class SessionManager {
+@@ -2718,6 +2842,11 @@ export class SessionManager {
+ 	}
+ 
+ 	#rollbackAtomicEntryBatch(batch: AtomicEntryBatch): void {
++		if (batch.priorHistory) {
++			const { entries, replacementLength, inheritedThroughEntryId } = batch.priorHistory;
++			this.#entries = entries.concat(this.#entries.slice(replacementLength));
++			this.#header.inheritedThroughEntryId = inheritedThroughEntryId;
++		}
+ 		const retainedAncestor = (id: string | null): string | null => {
+ 			const seen = new Set<string>();
+ 			while (id && batch.entryIds.has(id) && !seen.has(id)) {
+@@ -3326,6 +3455,9 @@ export class SessionManager {
  			taskPromptCacheKey: this.#header.taskPromptCacheKey,
  			inheritedThroughEntryId: inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries),
  			forkBaseline: subagentTree && this.#forkBaseline(subagentTree),
@@ -4375,7 +4419,7 @@ index 34b2ca976e..a157b06169 100644
  		};
  		this.#sessionName = this.#header.title;
  		this.#titleSource = this.#header.titleSource;
-@@ -4175,6 +4299,10 @@ export class SessionManager {
+@@ -4175,6 +4307,10 @@ export class SessionManager {
  		);
  	}
  
@@ -4386,7 +4430,7 @@ index 34b2ca976e..a157b06169 100644
  	getSessionFile(): string | undefined {
  		return this.#sessionFile;
  	}
-@@ -4548,7 +4676,20 @@ export class SessionManager {
+@@ -4548,7 +4684,20 @@ export class SessionManager {
  			| PythonExecutionMessage
  			| FileMentionMessage,
  	): string {
@@ -4408,7 +4452,7 @@ index 34b2ca976e..a157b06169 100644
  		this.#recordEntry(entry);
  		return entry.id;
  	}
-@@ -4694,9 +4835,10 @@ export class SessionManager {
+@@ -4694,9 +4843,10 @@ export class SessionManager {
  			tokensAfter?: number;
  		} = {},
  	): string {
@@ -4420,7 +4464,7 @@ index 34b2ca976e..a157b06169 100644
  			summary,
  			shortSummary,
  			firstKeptEntryId,
-@@ -4725,8 +4867,14 @@ export class SessionManager {
+@@ -4725,8 +4875,14 @@ export class SessionManager {
  		return entry.id;
  	}
  
@@ -4437,7 +4481,7 @@ index 34b2ca976e..a157b06169 100644
  		this.#recordEntry(entry);
  		return entry.id;
  	}
-@@ -4814,7 +4962,7 @@ export class SessionManager {
+@@ -4814,7 +4970,7 @@ export class SessionManager {
  			attribution,
  			excludeFromContext,
  		});
@@ -4446,7 +4490,7 @@ index 34b2ca976e..a157b06169 100644
  		const entry: CustomMessageEntry<T> = {
  			type: "custom_message",
  			customType: normalized.customType,
-@@ -5089,6 +5237,22 @@ export class SessionManager {
+@@ -5089,6 +5245,22 @@ export class SessionManager {
  		return conversationTip(this.#entries, this.#index.branchView());
  	}
  
@@ -4469,7 +4513,60 @@ index 34b2ca976e..a157b06169 100644
  	/**
  	 * The session as a tree. A well-formed session has exactly one root; orphaned
  	 * entries (broken parent chain) are returned as roots too.
-@@ -5252,6 +5416,9 @@ export class SessionManager {
+@@ -5113,6 +5285,52 @@ export class SessionManager {
+ 		this.#setLeaf(null);
+ 	}
+ 
++	/** Keep only the billed usage of a removed message, never its transcript or tool payload. */
++	discardedUsage(entry: SessionEntry, parentId: string | null): ModelUsageEntry | undefined {
++		if (entry.type !== "message") return undefined;
++		const usage = entryUsage(entry);
++		if (!usage) return undefined;
++		const assistant = entry.message.role === "assistant" ? entry.message : undefined;
++		return {
++			type: "model_usage",
++			id: crypto.randomUUID(),
++			parentId,
++			activeLeafId: parentId,
++			timestamp: entry.timestamp,
++			runtime: currentRuntimeIdentity(),
++			purpose: assistant ? DISCARDED_TURN_USAGE_PURPOSE : DISCARDED_TASK_USAGE_PURPOSE,
++			api: assistant?.api ?? "task",
++			provider: assistant?.provider ?? "task",
++			model: assistant?.model ?? "task",
++			stopReason: assistant?.stopReason ?? "stop",
++			usage,
++		};
++	}
++
++	/** Replace a history slice under the same write fence and failure repair as atomic appends. */
++	replaceHistoryAtomically(
++		edit: (entries: readonly SessionEntry[]) => SessionEntry[],
++		inheritedThroughEntryId?: string,
++	): Promise<void> {
++		return this.appendEntriesAtomically(() => {
++			const leaf = this.getLeafId();
++			const entries = this.#entries;
++			const next = edit(entries);
++			const marker = this.#header.inheritedThroughEntryId;
++			if (this.#atomicEntryBatch) {
++				this.#atomicEntryBatch.priorHistory = {
++					entries,
++					replacementLength: next.length,
++					inheritedThroughEntryId: marker,
++				};
++			}
++			this.#header.inheritedThroughEntryId = inheritedThroughEntryId ?? inheritedMarkerWithin(next, entries, marker);
++			this.#entries = next;
++			this.#index.rebuild(next);
++			this.#index.setLeaf(leaf);
++		});
++	}
++
+ 	/**
+ 	 * Durably move the active branch past a discarded entry.
+ 	 *
+@@ -5252,6 +5470,9 @@ export class SessionManager {
  						branchOf: this.#branchesPast(this.#header, leafId, this.#entryPosition(leafId)) ?? this.#sessionId,
  					})
  				: {}),
@@ -4479,7 +4576,7 @@ index 34b2ca976e..a157b06169 100644
  			// Keep the source's cache affinity, as full forks do; a Task sibling candidate is
  			// discarded on partial sessions (see the catalog rules README).
  			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
-@@ -5316,6 +5483,115 @@ export class SessionManager {
+@@ -5316,6 +5537,115 @@ export class SessionManager {
  		return newSessionFile;
  	}
  
@@ -4595,7 +4692,7 @@ index 34b2ca976e..a157b06169 100644
  	/** Resolve the canonical default session directory for a cwd. */
  	static getDefaultSessionDir(
  		cwd: string,
-@@ -5344,10 +5620,11 @@ export class SessionManager {
+@@ -5344,10 +5674,11 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
@@ -4608,7 +4705,7 @@ index 34b2ca976e..a157b06169 100644
  		manager.#resetToNewSession(options);
  		return manager;
  	}
-@@ -5394,6 +5671,7 @@ export class SessionManager {
+@@ -5394,6 +5725,7 @@ export class SessionManager {
  			copyArtifacts?: boolean;
  			suppressBreadcrumb?: boolean;
  			sessionFile?: string;
@@ -4616,7 +4713,7 @@ index 34b2ca976e..a157b06169 100644
  			resetInheritedCost?: boolean;
  			repairInterruptedTail?: boolean;
  			/** Id of the fork in place of a minted one (see {@link NewSessionOptions.sessionId}). */
-@@ -5403,6 +5681,7 @@ export class SessionManager {
+@@ -5403,6 +5735,7 @@ export class SessionManager {
  		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
  		const manager = new SessionManager(cwd, dir, true, storage);
  		manager.#suppressBreadcrumb = options?.suppressBreadcrumb === true;
@@ -4624,7 +4721,7 @@ index 34b2ca976e..a157b06169 100644
  
  		// A missing source must fail instead of forking an empty parentless session:
  		// the loader swallows ENOENT by default for fresh-session opens, so fork opts out.
-@@ -5427,6 +5706,11 @@ export class SessionManager {
+@@ -5427,6 +5760,11 @@ export class SessionManager {
  				providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(sourceHeader),
  				taskPromptCacheKey: sourceHeader?.taskPromptCacheKey,
  				sessionId: options?.sessionId,
@@ -4636,7 +4733,7 @@ index 34b2ca976e..a157b06169 100644
  			},
  			options?.sessionFile,
  		);
-@@ -5568,6 +5852,38 @@ export class SessionManager {
+@@ -5568,6 +5906,38 @@ export class SessionManager {
  		return manager;
  	}
  
@@ -4675,7 +4772,7 @@ index 34b2ca976e..a157b06169 100644
  	/**
  	 * Whether `session` is filed under `cwd` (its cwd-derived session directory,
  	 * or a worktree sibling's) while the directory it recorded no longer exists:
-@@ -5676,7 +5992,10 @@ export class SessionManager {
+@@ -5676,7 +6046,10 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
@@ -4687,7 +4784,7 @@ index 34b2ca976e..a157b06169 100644
  	): Promise<SessionManager> {
  		const dir = sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd, undefined, storage));
  		const resolvedCwd = path.resolve(cwd);
-@@ -5697,7 +6016,8 @@ export class SessionManager {
+@@ -5697,7 +6070,8 @@ export class SessionManager {
  				(!sessionDir || pathIsWithin(dir, path.dirname(breadcrumb.sessionFile)))
  			) {
  				const manager = new SessionManager(cwd, dir, true, storage);
@@ -4697,7 +4794,7 @@ index 34b2ca976e..a157b06169 100644
  				return manager;
  			}
  		} else if (breadcrumb) {
-@@ -5812,8 +6132,9 @@ export class SessionManager {
+@@ -5812,8 +6186,9 @@ export class SessionManager {
  		}
  
  		const manager = new SessionManager(cwd, dir, true, storage);
@@ -4708,7 +4805,7 @@ index 34b2ca976e..a157b06169 100644
  		return manager;
  	}
  
-@@ -5824,7 +6145,7 @@ export class SessionManager {
+@@ -5824,7 +6199,7 @@ export class SessionManager {
  	static inMemory(
  		cwd: string = getProjectDir(),
  		storage: SessionStorage = new MemorySessionStorage(),

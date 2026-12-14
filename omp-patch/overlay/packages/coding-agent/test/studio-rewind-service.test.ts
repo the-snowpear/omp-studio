@@ -100,6 +100,8 @@ test("restore, delete-new and recreate-deleted are transactional and undo surviv
 	});
 	try {
 		expect(reopened.getLeafId()).toBeNull();
+		expect(reopened.getEntry(target)).toBeUndefined();
+		expect(reopened.getTreePosition()).toBeUndefined();
 	} finally {
 		await reopened.close();
 	}
@@ -109,6 +111,60 @@ test("restore, delete-new and recreate-deleted are transactional and undo surviv
 	expect(await Bun.file(path.join(f.cwd, "edit.txt")).text()).toBe("after\n");
 	expect(await Bun.file(path.join(f.cwd, "new.txt")).text()).toBe("new\n");
 	expect(await Bun.file(path.join(f.cwd, "removed.txt")).exists()).toBe(false);
+});
+
+test("rewinding multiple turns removes only the active suffix, keeps billing and restores the original journal order", async () => {
+	const f = await fixture();
+	const shared = f.user();
+	const a = f.manager.appendMessage(makeAssistantMessage());
+	const target = f.user();
+	const reply = makeAssistantMessage();
+	reply.usage.cost.total = 2;
+	f.manager.appendMessage(reply);
+	const sibling = f.manager.appendMessageToBranch({ role: "user", content: "alternate", timestamp: Date.now() }, a);
+	const later = f.user();
+	const last = f.manager.appendMessage(makeAssistantMessage());
+	const usage = f.manager.getUsageStatistics();
+	const ids = f.manager.getBranch().map(entry => entry.id);
+	const rewind = await f.service.execute({ targetId: target, restoreFiles: false });
+	expect(f.manager.getBranch().map(entry => entry.id)).toEqual([shared, a]);
+	expect(f.manager.getUsageStatistics()).toEqual(usage);
+	const reopened = await SessionManager.open(f.manager.getSessionFile()!, undefined, undefined, {
+		suppressBreadcrumb: true,
+	});
+	try {
+		expect(reopened.getUsageStatistics()).toEqual(usage);
+		expect(reopened.getEntry(later)).toBeUndefined();
+		expect(reopened.getEntry(last)).toBeUndefined();
+		expect(reopened.getBranch(sibling).map(entry => entry.id)).toEqual([shared, a, sibling]);
+	} finally {
+		await reopened.close();
+	}
+	await new StudioRewindService(f.session).undo({ rewindId: rewind.rewindId });
+	expect(f.manager.getBranch().map(entry => entry.id)).toEqual(ids);
+	expect(f.manager.getUsageStatistics()).toEqual(usage);
+	expect(f.manager.getEntry(sibling)?.parentId).toBe(a);
+});
+
+test("an existing fork below a rewind keeps its shared prefix, not the discarded continuation", async () => {
+	const f = await fixture();
+	const target = f.user();
+	const shared = f.manager.appendMessage(makeAssistantMessage());
+	const old = f.user();
+	const sibling = f.manager.appendMessageToBranch({ role: "user", content: "keep", timestamp: Date.now() }, shared);
+	const result = await f.service.execute({ targetId: target, restoreFiles: false });
+	expect(f.manager.getBranch(sibling).map(entry => entry.id)).toEqual([target, shared, sibling]);
+	expect(f.manager.getEntry(old)).toBeUndefined();
+	f.user();
+	await expect(f.service.undo({ rewindId: result.rewindId })).rejects.toMatchObject({ code: "REWIND_CONFLICT" });
+});
+
+test("explicit branch-map turn navigation keeps its historical path", async () => {
+	const f = await fixture();
+	const target = f.user();
+	const previous = f.finish();
+	await f.service.execute({ targetId: target, granularity: "turn", restoreFiles: false });
+	expect(f.manager.getBranch(previous).map(entry => entry.id)).toEqual([target, previous]);
 });
 
 test("explicitly selected preview conflict authorizes only the previewed bytes, never later edits", async () => {
