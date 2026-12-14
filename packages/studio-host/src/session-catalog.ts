@@ -107,6 +107,7 @@ interface ParsedHeader {
   sessionKind?: SessionKind;
   /** Runtime metadata alone is not a conversation; at least one message must exist. */
   hasConversationMessage: boolean;
+  hasTitleSlot?: true;
   timestamp?: string;
   title?: string;
   studioOrigin?: string;
@@ -379,10 +380,11 @@ async function cachedSessionHeader(
   const key = `${byteLimit}:${maxSessionBytes}:${file}`;
   const hit = headerCache.get(key);
   const nowMs = Date.now();
-  // `SessionManager.updateSessionTitle` rewrites the fixed 256-byte title slot
-  // in place. ctime catches writes that preserve size/mtime; active untitled
-  // conversations still re-read immediately for same-tick NTFS writes. Old
-  // unchanged files stay cached, and fresh empty shells are briefly debounced.
+  // The first title overwrites a fixed slot. Two writes can have the same
+  // NTFS ctime even when a restored mtime makes the conversation look old.
+  // Treat that slot as active briefly without reopening old slotless logs.
+  const activeAt = hit?.header?.hasTitleSlot && hit.header.hasConversationMessage
+    ? Math.max(metadata.ctimeMs, metadata.mtimeMs) : metadata.mtimeMs;
   const hitHasTitle = sanitizeTitle(hit?.header?.title) !== undefined;
   if (
     hit !== undefined &&
@@ -390,7 +392,7 @@ async function cachedSessionHeader(
     hit.ctimeMs === metadata.ctimeMs &&
     hit.size === metadata.size &&
     (file.endsWith(".jsonl.gz") || hit.header === undefined || hitHasTitle ||
-      nowMs - metadata.mtimeMs > UNTITLED_ACTIVE_WINDOW_MS ||
+      nowMs - activeAt > UNTITLED_ACTIVE_WINDOW_MS ||
       (!hit.header.hasConversationMessage && nowMs - hit.checkedAtMs < EMPTY_HEADER_RECHECK_MS))
   ) {
     return hit.header;
@@ -583,6 +585,7 @@ function parseCatalogPrefix(text: string): ParsedHeader | undefined {
     return {
       ...header,
       hasConversationMessage,
+      ...(titleSlot !== undefined && { hasTitleSlot: true }),
       ...(resolvedTitle === undefined ? {} : { title: resolvedTitle }),
     };
   };
