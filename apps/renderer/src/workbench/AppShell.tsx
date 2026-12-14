@@ -2314,14 +2314,19 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     return true;
   }, [scope, composerDraftBook, executionTarget.memory, mdi?.active, mdi?.document, mdi?.view?.id, creatingSession, selectedProvisionalSessionId, draftSkills, draftPreset, go, workbenchHidden]);
 
+  // A directory "+" can reuse an empty main view only when that is where it would open.
+  const reuseDirectoryDraft = useCallback((targetId: string | null, workspaceId: string, kind: SessionKind = "agent") =>
+    mdi?.view?.placement === "main" && !mdi.store.isWindowed() && reuseEmptyDraft(targetId, workspaceId, false, kind),
+  [mdi?.view?.placement, mdi?.store, reuseEmptyDraft]);
+
   const newPureChat = useCallback((prompt?: ChatSystemPromptConfig) => {
     if (!mdi || !chatAvailable) return;
     expandProject(CHAT_WORKSPACE_ID);
-    if (!prompt && reuseEmptyDraft(null, CHAT_WORKSPACE_ID, false, "chat")) return;
+    if (!prompt && reuseDirectoryDraft(null, CHAT_WORKSPACE_ID, "chat")) return;
     mdi.store.openFromDirectory({ targetId: null, workspaceId: CHAT_WORKSPACE_ID, sessionKind: "chat",
       draftId: createDraftId(), chatSystemPrompt: prompt,
       agentWorkspaceId: mdi.document.ref.workspaceId === CHAT_WORKSPACE_ID ? mdi.document.ref.agentWorkspaceId : mdi.document.ref.workspaceId });
-  }, [chatAvailable, mdi, expandProject, reuseEmptyDraft]);
+  }, [chatAvailable, mdi, expandProject, reuseDirectoryDraft]);
 
   const changeChatDraft = (kind: SessionKind, prompt?: ChatSystemPromptConfig) => {
     if (!mdi || !isUnboundDraftRef(mdi.document.ref) || creatingSession || kind === "chat" && !chatAvailable) return;
@@ -2470,7 +2475,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
    * 否则会话会建到旧项目的 cwd 里。 */
   const startNewChatInProject = useCallback((project: SelectedProject) => {
     if (mdi) {
-      if (!reuseEmptyDraft(executionTarget.id, project.id)) mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId: project.id, draftId: createDraftId() });
+      if (!reuseDirectoryDraft(executionTarget.id, project.id)) mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId: project.id, draftId: createDraftId() });
       return;
     }
     if (previewMode.preview) {
@@ -2504,7 +2509,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       refreshSessionTitles(project.id as WorkspaceId);
       return created;
     }));
-  }, [client, expandProject, loadProjectHistory, navigationGate, previewMode.preview, go, onNewThread, onWorkspacesChange, runSessionCreate, refreshSessionTitles, workspaceActionQueue, mdi?.store, executionTarget.id, reuseEmptyDraft]);
+  }, [client, expandProject, loadProjectHistory, navigationGate, previewMode.preview, go, onNewThread, onWorkspacesChange, runSessionCreate, refreshSessionTitles, workspaceActionQueue, mdi?.store, executionTarget.id, reuseDirectoryDraft]);
 
   const openManagedWorktree = useCallback(async (workspaceId: string) => {
     await sessionWait(() => waitForNewSession());
@@ -2769,7 +2774,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       if (mdi) {
         const existing = mdi.store.viewFor(sourceRef);
         if (existing) mdi.store.focus(existing.id);
-        else mdi.store.open(sourceRef, mdi.store.isWindowed() ? "float" : "current", undefined, viewedSourceTitle);
+        else mdi.store.openFromDirectory(sourceRef, viewedSourceTitle);
       } else if (isPreview) setPreviewThreadId(sourceRef.previewThreadId!);
       else if (sourceEntry) await openHistoryEntry(sourceEntry, project);
       else {
@@ -3474,7 +3479,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       if (!current()) return false;
       if (mdi) {
         const ref = { targetId, workspaceId, draftId: createDraftId() };
-        if (options?.newChat && reuseEmptyDraft(targetId, workspaceId)) return true;
+        if (options?.newChat && reuseDirectoryDraft(targetId, workspaceId)) return true;
         return await openReadyConversation(mdi.store, targetClient, ref, {
           current,
           open: () => options?.newChat ? mdi.store.openFromDirectory(ref) : mdi.store.open(ref),
@@ -3505,7 +3510,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     onWorkspacesChange,
     previewMode.preview,
     projectOpening,
-    reuseEmptyDraft,
+    reuseDirectoryDraft,
     selectProject,
     sessionCurrent,
     sessionWait,

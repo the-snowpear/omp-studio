@@ -1,5 +1,6 @@
 import { dragConversation } from "../conversationWorkspace/drag";
-import { useAllWindowed, useConversationWorkspace, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
+import { useWindowTabs, useConversationWorkspace, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
+import { isCanvasView } from "../conversationWorkspace/model";
 import { ConversationFloatingHeader, type ConversationHeaderStatus } from "../conversationWorkspace/Header";
 import { TimeTravelEntry } from "../history/TimeTravelActivation";
 import { revealMainWindow } from "../dock/SurfaceContext";
@@ -260,7 +261,8 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     <footer className="telemetry-footer"><button type="button" onClick={() => run(() => { setSlashUiIntent("context-viewer", window); onRoute("workbench"); })}><Icon name="layers" extra="sm" /><span>{t("palette.openContext")}</span><Icon name="arrow-r" extra="sm" /></button></footer>
   </>;
   const topbarRef = useCompactTopbar(conversationWorkspace?.titleRow);
-  const windowed = useAllWindowed();
+  const windowed = useWindowTabs();
+  const canvasTab = windowed && conversation?.view && isCanvasView(conversation.view) ? conversation.view : undefined;
   const text = (zh: string, en: string) => resolvedLanguage === "zh" ? zh : en;
   const waiting = preview ? previewHit?.thread.wait : state.clientState?.interaction.pending;
   const runtimeConnected = (state.clientState?.connection.runtime ?? state.bootstrap?.runtime)?.status === "connected";
@@ -383,11 +385,10 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     <>
     <header ref={topbarRef} className="topbar" onPointerDown={event => {
       if (!conversationWorkspace) return;
-      const state = conversationWorkspace.store.getSnapshot();
-      const main = state.views.find(view => view.placement === "main" && !view.minimized);
-      if (main && !state.documents.find(record => record.id === state.activeDocumentId)?.page) dragConversation(event, conversationWorkspace.store, { viewId: main.id }, zh);
+      const front = conversationWorkspace.store.frontCanvasView();
+      if (front) dragConversation(event, conversationWorkspace.store, { viewId: front.id }, zh);
     }}>
-      {windowed ? null : <div className="tb-left">
+      {(!windowed || canvasTab) && <div className={canvasTab ? "tb-left cw-tab-menus" : "tb-left"}>
         <nav className="tb-crumb" aria-label={t("shell.currentLocation")}>
           {chrome.pureChat ? <span className="chip blue"><Icon name="message" extra="sm" />{t("pureChat.group")}</span> : <>
             {remoteBadge ? <RemoteHostPill badge={remoteBadge} interactive onOpenPopover={() => setOpenMenu(null)} /> : null}
@@ -419,6 +420,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
           <span className="crumb-sep" aria-hidden="true">›</span>
           <CrumbMenu
             id="thread"
+            {...(canvasTab ? { label: crumbThread } : {})}
             openId={openMenu}
             onToggle={setOpenMenu}
             tip={t("shell.chat")}
@@ -440,6 +442,9 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
                   onHistory={() => run(() => onRoute("history"))}
                 />
                 {continueMenu(() => setOpenMenu(null))}
+                {canvasTab?.maximized && <MenuItem icon="restore" onClick={() => run(() => conversation?.store.dock(canvasTab.id))}>
+                  {text("收回对话区", "Return to conversation area")}
+                </MenuItem>}
                 <CopySessionMenuItem identity={chrome.sessionCopyIdentity} onClose={() => setOpenMenu(null)} />
                 <MenuItem
                   icon="archive"
@@ -465,8 +470,10 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
               </>
             }
           >
-            <SessionTitleMark row={titleRow} title={crumbThread} /><span className="ellipsis" data-tip={crumbThread}>{crumbThread}</span>
-            <Icon name="chevron-d" extra="sm crumb-chevron" />
+            {canvasTab ? <Icon name="message" extra="sm" /> : <>
+              <SessionTitleMark row={titleRow} title={crumbThread} /><span className="ellipsis" data-tip={crumbThread}>{crumbThread}</span>
+              <Icon name="chevron-d" extra="sm crumb-chevron" />
+            </>}
           </CrumbMenu>
         </nav>
         <button

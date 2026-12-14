@@ -54,7 +54,7 @@ export function WindowFrame({ title, icon, tint = "violet", titleContent, titleE
     data-dock-order={stacking.index} data-dock-window={stacking.id} data-window-tint={tint}
     onPointerDownCapture={event => { frameProps?.onPointerDownCapture?.(event); if (!preview) stacking.raise(); }}
     onFocusCapture={event => { frameProps?.onFocusCapture?.(event); if (!preview) stacking.raise(); }}
-    style={{ left: bounds.x + rect.x, top: bounds.y + rect.y, width: rect.width, height: rect.height, zIndex: 31 + stacking.index * 2, ...frameProps?.style }}>
+    style={{ left: bounds.x + rect.x, top: bounds.y + rect.y, width: rect.width, height: rect.height, zIndex: stacking.zIndex, ...frameProps?.style }}>
     <header className="dock-float-titlebar" tabIndex={0} onPointerDown={onTitleDrag} onContextMenu={onTitleContextMenu} onKeyDown={onTitleKeyDown}
       onDoubleClick={event => { if (!nativeTitlebarDrag && !(event.target as Element).closest("button:not([data-window-drag])")) onControl("maximize"); }}>
       <span className="dock-float-title">{titleContent ?? <><i className="dock-window-mark" aria-hidden="true"><Icon name={icon} extra="sm" /></i><span>{title}</span></>}{titleExtra}</span>

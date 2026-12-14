@@ -1,4 +1,4 @@
-import { conversationDockScope, conversationDocumentMemoryKey, conversationKey, conversationVisible, type ConversationDocument, type ConversationRef, type ConversationView, type ConversationWorkspaceLayout, type MountedConversationView, type Rect } from "./model";
+import { conversationDockScope, conversationDocumentMemoryKey, conversationKey, conversationVisible, isCanvasView, type ConversationDocument, type ConversationRef, type ConversationView, type ConversationWorkspaceLayout, type MountedConversationView, type Rect } from "./model";
 import { conversationPanelId, type DockPinMode, type DockTarget } from "../dock/types";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { SessionHistoryEntry, StudioClient, WorkspaceListReadModel } from "@omp-studio/client-contract";
@@ -139,7 +139,9 @@ export class ConversationWorkspaceStore {
       } catch {}
     }
     this.state = this.snapshot();
-    this.manager.visible = record => conversationVisible(asView(record), this.state);
+    this.manager.visible = record => record.content.kind === "conversation" && record.placement === "float" && record.maximized
+      ? this.frontCanvasView()?.id === record.id
+      : conversationVisible(asView(record), this.state);
     this.windows.resolveOwner = (id, ownerId) => {
       const record = this.manager.get(id);
       if (record?.content.kind !== "tools") return ownerId;
@@ -172,7 +174,9 @@ export class ConversationWorkspaceStore {
       }
     });
     if (!this.manager.getSnapshot().records.length) this.open({ targetId: null, draftId: "initial" }, "current");
-    else if (!this.windows.getSnapshot().activeId && this.state.activeViewId) this.activate(this.state.activeViewId);
+    else if (!this.windows.getSnapshot().activeId && this.state.activeViewId && !this.manager.get(this.state.activeViewId)?.minimized) {
+      this.activate(this.state.activeViewId);
+    }
   }
   private snapshot(): ConversationWorkspaceLayout {
     const layout = this.manager.getSnapshot();
@@ -417,14 +421,22 @@ export class ConversationWorkspaceStore {
     this.dockPanel(view.id, target);
   }
   focus(id: string) { this.activate(id); globalThis.window?.dispatchEvent(new CustomEvent("omp:conversation-focus", { detail: id })); }
-  isWindowed() { return this.manager.getSnapshot().records.some(record => record.placement !== "main"); }
+  isWindowed() { return this.manager.hasVisibleConversationFloat(); }
   /** The main area holds no conversation: every conversation is in a window. Tool windows do not count. */
   allWindowed = () => this.state.views.length > 0 && !this.state.views.some(view => view.placement === "main");
+  showsWindowTabs = () => this.allWindowed() || this.state.views.some(view =>
+    view.placement === "float" && view.maximized && conversationVisible(view, this.state));
+  /** A small window or a tool can take focus without changing the conversation underneath it. */
+  frontCanvasView() {
+    const layers = this.state.views.filter(view => isCanvasView(view) && conversationVisible(view, this.state));
+    if (layers.length < 2) return layers[0];
+    return this.recentViews(layers)[0];
+  }
   /** Conversation views, most recently focused first. */
-  recentViews() {
+  recentViews(views = this.state.views) {
     const recent = this.windows.recentIds();
     const rank = (view: ConversationView) => { const index = recent.indexOf(`conversation:${view.id}`); return index < 0 ? recent.length : index; };
-    return [...this.state.views].sort((first, second) => rank(first) - rank(second));
+    return [...views].sort((first, second) => rank(first) - rank(second));
   }
   /** A new draft window that keeps the owner's project and connection (the active conversation by default). */
   openNewWindow(owner = this.state.documents.find(doc => doc.id === this.state.activeDocumentId), options?: { noContextFiles?: boolean }) {
@@ -461,12 +473,11 @@ export class ConversationWorkspaceStore {
     if (this.isArchiving(ref)) return null;
     const finish = sessionSwitchPerformance.span("switch.dispatch");
     try {
-      const existing = this.viewFor(ref);
-      if (existing) return this.open(ref, "current", undefined, title);
-      return this.isWindowed() ? this.open(ref, "float", this.nextWindowRect(), title) : this.open(ref, "current", undefined, title);
+      if (this.isWindowed() && !this.viewFor(ref)) return this.open(ref, "float", this.nextWindowRect(), title);
+      return this.open(ref, "main", undefined, title);
     } finally { finish(); }
   }
-  open(ref: ConversationRef, placement: "current" | "float" = "current", rect?: Rect, title?: string): string {
+  open(ref: ConversationRef, placement: "current" | "main" | "float" = "current", rect?: Rect, title?: string): string {
     return this.batch(() => {
       if (ref.workspaceId === CHAT_WORKSPACE_ID) ref = { ...ref, sessionKind: "chat" };
       if (this.demo && ref.draftId && ref.draftId !== "initial") ref = { ...ref, previewThreadId: "t0", previewProjectId: ref.workspaceId ?? this.documentFor(this.state.activeViewId)?.ref.previewProjectId };
@@ -489,14 +500,15 @@ export class ConversationWorkspaceStore {
       if (existing) {
         if (title !== undefined) this.manager.patch(existing.id, { title: document.title });
         if (placement === "float" && existing.placement === "main") this.float(existing.id, rect);
-        if (placement === "current" && existing.placement === "main" && existing.id === this.state.activeViewId && !existing.minimized) this.activate(existing.id);
+        if (placement !== "float" && existing.placement === "main" && existing.id === this.state.activeViewId && !existing.minimized) this.activate(existing.id);
         else this.focus(existing.id);
         this.publish();
         return existing.id;
       }
       // A minimized view is not "current": reusing it would swap out a conversation the user only put away.
-      const current = this.state.views.find(view => view.id === this.state.activeViewId && !view.minimized);
-      if (placement === "current" && current) {
+      const current = placement === "main" ? this.state.views.find(view => view.placement === "main")
+        : placement === "current" ? this.state.views.find(view => view.id === this.state.activeViewId && !view.minimized) : undefined;
+      if (current) {
         this.hosts.captureViewReading(current.id);
         this.manager.patch(current.id, { content: { kind: "conversation", documentId: document.id }, title: document.title, minimized: false });
         this.activate(current.id);

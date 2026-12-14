@@ -165,7 +165,34 @@ describe("conversation workspace", () => {
     expect(store.mountedDocuments()).not.toContain(firstDoc);
     expect(store.getDiagnostics().retainedToolOwners).toBe(0);
   });
-  it("opens sidebar selections in new windows once windowed, keeping existing documents and partitions", () => {
+  it.each(["minimized", "native", "docked", "other workspace"])("opens sidebar sessions and project drafts in main with a %s conversation", kind => {
+    const store = new ConversationWorkspaceStore(null);
+    const main = store.open(a), other = store.open(b, "float");
+    if (kind === "minimized") store.setWindow(other, { minimized: true });
+    if (kind === "native") store.setPin(other, "window");
+    if (kind === "docked") store.manager.dock(other);
+    if (kind === "other workspace") { store.setPin(other, "workspace"); store.activate(main); }
+    const before = store.manager.get(other);
+    expect(store.openFromDirectory({ ...a, sessionId: "third" })).toBe(main);
+    expect(store.openFromDirectory({ targetId: null, workspaceId: "a", draftId: "new" })).toBe(main);
+    expect(store.manager.get(other)).toEqual(before);
+    expect(store.getSnapshot().views).toHaveLength(2);
+  });
+  it("restores a minimized window across restart without routing the next selection into it", () => {
+    let saved = "";
+    const storage = { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value; } };
+    const store = new ConversationWorkspaceStore(storage);
+    const first = store.open(a);
+    store.float(first);
+    store.setWindow(first, { minimized: true });
+    store.flush();
+    const restored = new ConversationWorkspaceStore(storage);
+    const next = restored.openFromDirectory(b)!;
+    expect(restored.manager.get(next)?.placement).toBe("main");
+    expect(restored.manager.get(first)).toMatchObject({ placement: "float", minimized: true });
+    expect(restored.openFromDirectory(a)).toBe(first);
+  });
+  it("opens sidebar selections in new windows with a visible conversation float, keeping existing documents and partitions", () => {
     const store = new ConversationWorkspaceStore(null);
     const first = store.openFromDirectory(a)!;
     expect(store.getSnapshot().views).toHaveLength(1);

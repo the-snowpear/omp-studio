@@ -1328,8 +1328,8 @@ describe("conversation windows", () => {
     const a = mainBody.closest<HTMLElement>(".dock-conversation-window")!;
     const previousWidth = a.style.width;
     fireEvent.click(within(a).getByRole("button", { name: "Maximize window" }));
-    await waitFor(() => expect(mainBody.closest(".dock-conversation-window")?.classList.contains("is-maximized")).toBe(true));
-    fireEvent.click(within(mainBody.closest<HTMLElement>(".dock-conversation-window")!).getByRole("button", { name: "Restore window" }));
+    await waitFor(() => expect(mainBody.closest(".cw-main-conversation.is-maximized")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Restore window" }));
     await waitFor(() => expect(mainBody.closest(".cw-snap-surface > .dock-conversation-window")?.classList.contains("is-maximized")).toBe(false));
     expect(mainBody.closest<HTMLElement>(".dock-conversation-window")!.style.width).toBe(previousWidth);
     expect(mainBody.querySelector("[contenteditable=true]")).toBe(mainEditor);
@@ -1352,10 +1352,9 @@ describe("conversation windows", () => {
     expect(floating.style.cssText).toBe(rect);
     expect(floating.querySelector("[contenteditable=true]")).toBe(editor);
     fireEvent.doubleClick(title);
-    expect(floating.classList.contains("is-maximized")).toBe(true);
-    fireEvent.click(within(floating).getByRole("button", { name: "Restore window" }));
-    expect(floating.classList.contains("is-maximized")).toBe(false);
-    expect(floating.querySelector("[contenteditable=true]")).toBe(editor);
+    expect(document.querySelector(".cw-main-conversation.is-maximized [contenteditable=true]")).toBe(editor);
+    fireEvent.click(screen.getByRole("button", { name: "Restore window" }));
+    expect(document.querySelector(".dock-conversation-window [contenteditable=true]")).toBe(editor);
   });
   it("restores the most recently used visible window after close and minimize without reacting to hover", async () => {
     await mount(true);
@@ -1386,6 +1385,73 @@ describe("conversation windows", () => {
   const windowTabs = () => within(screen.getByRole("tablist", { name: "Window tabs" })).getAllByRole("tab");
   // A dropped window borrows its body and title until the landing animation ends.
   const landed = () => waitFor(() => expect(document.querySelector(".dock-drag-preview")).toBeNull());
+  it("keeps sidebar clicks and project + in main after minimizing a maximized conversation", async () => {
+    await mount(false);
+    const row = (title: string) => [...document.querySelectorAll("#projectList .thread")].find(el => el.textContent?.includes(title))!;
+    await waitFor(() => expect(row("Second conversation")).toBeDefined());
+    const main = document.querySelector<HTMLElement>(".cw-main-conversation")!;
+    drag(row("Second conversation"));
+    await landed();
+    fireEvent.click(within(windows()[0]!).getByRole("button", { name: "Maximize window" }));
+    fireEvent.click(screen.getByRole("button", { name: "Minimize window" }));
+    expect(main.hidden).toBe(false);
+    const selected = () => main.querySelector<HTMLElement>(".cw-document")!.dataset.conversationDocument;
+    const first = selected();
+    fireEvent.click(row("Third conversation"));
+    await waitFor(() => expect(selected()).not.toBe(first));
+    const third = selected();
+    fireEvent.click(within(sidebarProject("First project").closest<HTMLElement>(".project-head-row")!).getByRole("button", { name: "New chat in this project" }));
+    await waitFor(() => expect(selected()).not.toBe(third));
+    expect(windows()).toHaveLength(0);
+    fireEvent.click(row("Second conversation"));
+    await waitFor(() => expect(main.hidden).toBe(true));
+    expect(windowTabs()).toHaveLength(2);
+  });
+  it.each([false, true])("stacks maximized conversations above main and returns to their drafts and geometry (preview=%s)", async preview => {
+    await mount(preview);
+    const row = (title: string) => [...document.querySelectorAll("#projectList .thread")].find(el => el.textContent?.includes(title))!;
+    const second = preview ? "Audit and fix OSS" : "Second conversation";
+    const third = preview ? "Fix Git Bash" : "Third conversation";
+    await waitFor(() => expect(row(second)).toBeDefined());
+    const frontEditor = () => document.querySelector(".cw-main-conversation:not([hidden]) [contenteditable=true]");
+    const first = frontEditor()!;
+    first.textContent = "draft A"; fireEvent.input(first);
+    drag(row(second));
+    await landed();
+    const floating = windows()[0]!;
+    const rect = (frame: HTMLElement) => [frame.style.left, frame.style.top, frame.style.width, frame.style.height];
+    const before = rect(floating);
+    const editor = await waitFor(() => {
+      const input = floating.querySelector("[contenteditable=true]");
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    editor.textContent = "draft B"; fireEvent.input(editor);
+    fireEvent.click(within(floating).getByRole("button", { name: "Maximize window" }));
+    expect(windows()).toHaveLength(0);
+    expect(frontEditor()).toBe(editor);
+    expect(windowTabs()).toHaveLength(2);
+    fireEvent.click(windowTabs()[0]!);
+    expect(frontEditor()).toBe(first);
+    expect(first.textContent).toBe("draft A");
+    fireEvent.click(windowTabs()[1]!);
+    expect(frontEditor()).toBe(editor);
+    fireEvent.click(row(third));
+    await waitFor(() => expect(windows()).toHaveLength(1));
+    expect(frontEditor()).toBe(editor);
+    expect(windowTabs()).toHaveLength(3);
+    fireEvent.click(within(windows()[0]!).getByRole("button", { name: "Close conversation view" }));
+    for (const language of ["zh", "en", "zh"] as const) {
+      await act(async () => { updateAppSettings({ language }); });
+      expect(screen.getByRole("button", { name: language === "zh" ? "还原浮窗" : "Restore window" })).toBeDefined();
+      expect(frontEditor()).toBe(editor);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "还原浮窗" }));
+    expect(frontEditor()).toBe(first);
+    expect(rect(windows()[0]!)).toEqual(before);
+    expect(windows()[0]!.contains(editor)).toBe(true);
+    expect(editor.textContent).toBe("draft B");
+  });
   it("moves the breadcrumb into window title rows and lists conversation tabs only once the main area is empty", async () => {
     await mount(true);
     drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));

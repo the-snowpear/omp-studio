@@ -7,7 +7,7 @@ import { MinimizedCapsule } from "./MinimizedCapsule";
 import { WindowSnapButton } from "./SnapLayout";
 import { snapCells } from "./snap";
 import { floatTitle, workbenchBounds as readWorkbenchBounds } from "./workbenchGeometry";
-import { useAllWindowed, useConversationDom, useConversationView, useConversationWorkspace } from "../conversationWorkspace/Context";
+import { useWindowTabs, useConversationDom, useConversationView, useConversationWorkspace } from "../conversationWorkspace/Context";
 import {
   Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEventHandler, type PointerEvent as ReactPointerEvent,
@@ -1014,7 +1014,7 @@ export function DockFloatingLayer() {
     },
   );
   const pageVisible = !!activeDocument?.page;
-  const minimizedPins = useAllWindowed() || pageVisible ? [] : layout.floats.filter(group => group.pin && !isNativeFloat(group) && group.minimized);
+  const minimizedPins = useWindowTabs() || pageVisible ? [] : layout.floats.filter(group => group.pin && !isNativeFloat(group) && group.minimized);
   return <>{createPortal(<div className="dock-floating-layer">{modalPanel && <DockModalFocus panel={modalPanel} />}{layout.floats.map((group, order) => {
     const managed = store.windowManager?.get(store.windowId(group.id));
     if (managed?.content.kind === "conversation") return null;
@@ -1032,7 +1032,7 @@ export function DockCapsules() {
   const view = useConversationView();
   const root = useRef<HTMLDivElement>(null);
   // In window mode the window tab bar lists minimized tools instead.
-  const minimized = useAllWindowed() || (view && !view.visible) ? [] : layout.floats.filter(group => group.minimized && !group.pin && store.windowManager?.get(store.windowId(group.id))?.content.kind !== "conversation");
+  const minimized = useWindowTabs() || (view && !view.visible) ? [] : layout.floats.filter(group => group.minimized && !group.pin && store.windowManager?.get(store.windowId(group.id))?.content.kind !== "conversation");
   const space = useConversationSpace(root, minimized.length > 0);
   const capacity = Math.max(1, Math.floor(Math.max(0, space.width - 64) / 184)) * 2;
   const overflow = minimized.length > capacity;

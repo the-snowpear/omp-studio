@@ -84,16 +84,33 @@ describe("unified workbench windows", () => {
     expect(manager.get(first)).toMatchObject({ placement: "main", maximized: false });
     expect(workspace.documentFor(first)?.ref.sessionId).toBe("A");
   });
-  it("counts tool windows when maximizing and shares control state with Dock", () => {
+  it("keeps sidebar selections in main while Terminal floats", () => {
+    const { workspace, manager, first, dock } = setup();
+    const terminal = floatTool(dock, "terminal");
+    expect(workspace.openFromDirectory(ref("B"))).toBe(first);
+    expect(manager.get(dock.windowId(terminal.id))?.placement).toBe("float");
+    expect(workspace.documentFor(first)?.ref.sessionId).toBe("B");
+  });
+  it("ignores tools when maximizing the only conversation and shares tool control state with Dock", () => {
     const { workspace, manager, first, dock } = setup();
     workspace.float(first);
     const tool = floatTool(dock, "changes"), id = dock.windowId(tool.id);
     manager.maximize(first);
-    expect(manager.get(first)).toMatchObject({ placement: "float", maximized: true });
+    expect(manager.get(first)).toMatchObject({ placement: "main", maximized: false });
     manager.maximize(id);
     expect(dock.getSnapshot().layout.floats[0]?.maximized).toBe(true);
     dock.dispatch({ type: "float", groupId: tool.id, maximized: false });
     expect(manager.get(id)?.maximized).toBe(false);
+  });
+  it("restores a maximized conversation to its split with a tool", () => {
+    const { manager, first, dock } = setup();
+    const terminal = dock.windowId(floatTool(dock, "terminal").id);
+    manager.snap(terminal, { template: "halves", cell: 0 });
+    manager.maximize(first);
+    expect(manager.get(first)?.maximized).toBe(true);
+    manager.maximize(first);
+    expect(manager.get(first)).toMatchObject({ placement: "float", maximized: false });
+    expect(manager.getSnapshot().snap?.members).toEqual({ 0: terminal, 1: first });
   });
   it("extracts only the dragged tool tab before snapping and leaves its sibling in place", () => {
     const { manager, dock } = setup();

@@ -23,7 +23,7 @@ import { RemoteHostPill } from "../workspaces/RemoteHostPill";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { ConversationViewContext, WorkspaceContext, useConversationLayoutLocked, type SharedRegion } from "./Context";
-import { conversationDockScope, conversationDocumentMemoryKey, conversationVisible, MIN_VIEW, type ConversationDocument, type ConversationView, type ConversationWorkspaceLayout } from "./model";
+import { conversationDockScope, conversationDocumentMemoryKey, conversationVisible, isCanvasView, MIN_VIEW, type ConversationDocument, type ConversationView, type ConversationWorkspaceLayout } from "./model";
 import { ConversationWorkspaceStore } from "./store";
 import type { ConversationHost, DocumentHosts } from "./hosts";
 import { snapCells } from "./snap";
@@ -117,7 +117,9 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
     }
     return counters;
   }), [real, demo]);
-  const main = state.views.find(view => view.placement === "main");
+  const front = store.frontCanvasView();
+  // A pinned conversation above another page needs its own title and controls.
+  const onCanvas = (view: ConversationView) => isCanvasView(view) && (!pageVisible || view.placement === "main");
   const canvas = useRef<HTMLDivElement>(null);
   const canvasRef = useCallback((node: HTMLDivElement | null) => { canvas.current = node; slotRefs.bottomReveal(node); }, [slotRefs]);
   useLayoutEffect(() => {
@@ -131,7 +133,7 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
   const [snapLayer, setSnapLayer] = useState<HTMLDivElement | null>(null);
   const [titleRow, setTitleRow] = useState<HTMLDivElement | null>(null);
   const [tabAdd, setTabAdd] = useState<HTMLElement | null>(null);
-  const windowed = state.views.length > 0 && !main;
+  const windowed = store.showsWindowTabs();
   const snapped = state.snap && store.manager.getSnapshot().records.some(view => Object.values(state.snap!.members).includes(view.id) && store.manager.visible(view));
   const snapSize = store.manager.size();
   const context = useMemo(() => ({ store, slots, snapLayer, titleRow }), [store, slots, snapLayer, titleRow]);
@@ -151,7 +153,9 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
           </div>
           <div className="cw-workbench">
             <div className="cw-canvas" ref={canvasRef} data-conversation-canvas>
-              {main ? <EmbeddedConversation view={main} store={store} hosts={hosts} visible={conversationVisible(main, state)} /> : !pageVisible && !snapped ? <WorkspaceEmpty store={store} /> : null}
+              {state.views.filter(onCanvas).map(view => <EmbeddedConversation key={view.id} view={view} hosts={hosts}
+                visible={conversationVisible(view, state)} front={front?.id === view.id} layered={windowed} />)}
+              {!front && !pageVisible && !snapped ? <WorkspaceEmpty store={store} /> : null}
               {snapped && state.snap ? <div className={`cw-snap-viewport${snapSize.width > store.geometry.canvas.width || snapSize.height > store.geometry.canvas.height ? " is-scrollable" : ""}`}>
                 <div className="cw-snap-surface" ref={setSnapLayer} style={{ width: snapSize.width, height: snapSize.height }}>
                   {!pageVisible ? <><SnapDividers manager={store.manager} layout={state.snap} size={snapSize} locked={layoutLocked} onMeasure={() => { for (const record of store.manager.getSnapshot().records) store.hosts.existing(record.content.documentId)?.tools?.hosts.flush(); }} />
@@ -166,7 +170,7 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
         </div>
       </div>
     </div>
-    {createPortal(<div className="dock-floating-layer">{state.views.filter(view => view.placement === "float" || view.placement === "native").map((view, order) => <ConversationWindow key={view.id} viewId={view.id} store={store} hosts={hosts} bounds={bounds} order={order} snapLayer={snapLayer} />)}</div>, document.body)}
+    {createPortal(<div className="dock-floating-layer">{state.views.filter(view => !onCanvas(view) && view.placement !== "docked").map((view, order) => <ConversationWindow key={view.id} viewId={view.id} store={store} hosts={hosts} bounds={bounds} order={order} snapLayer={snapLayer} />)}</div>, document.body)}
     {!pageVisible && !windowed && state.views.some(view => view.minimized && view.placement !== "native") ? <div className="dock-pinned-capsules" role="group" aria-label={zh ? "最小化的对话" : "Minimized conversations"}>{state.views.filter(view => view.minimized && view.placement !== "native").map(view => <MinimizedConversationCapsule key={view.id} view={view} store={store} hosts={hosts} locked={layoutLocked} />)}</div> : null}
 
     {visitedReal && selection.realDocuments.map(entry => <PreviewSurface key={`real:${entry.key}`} preview={false}><ConversationDocumentHost state={selection.realState} enabled={!preview} record={entry.document} viewId={entry.view?.id} client={client} store={real} hosts={real.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
@@ -264,7 +268,7 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
   const active = enabled && record.id === state.activeDocumentId;
   useLayoutEffect(() => { if (active) sessionSwitchPerformance.mark("switch.commit"); }, [active, record.id]);
   const dockedVisible = useSyncExternalStore(localDock.subscribe, () => view?.placement !== "docked" || active && dockedPanelVisible(localDock.getSnapshot().layout, conversationPanelId(view.id)));
-  const visible = enabled && !!view && conversationVisible(view, state) && dockedVisible;
+  const visible = enabled && !!view && dockedVisible && (isCanvasView(view) ? store.frontCanvasView()?.id === view.id : conversationVisible(view, state));
   useLayoutEffect(() => {
     const release = localDock.bindWindows(store.manager, record.id, record.title, { scope: conversationDockScope(record.ref, record.id, store.demo), preview: store.demo });
     store.attachPendingDock(record.id);
@@ -379,15 +383,19 @@ function ToolOwnerSlot({ id, hosts }: { id: string; hosts: DocumentHosts }) {
   return <div ref={slot} />;
 }
 
-function EmbeddedConversation({ view, store, hosts, visible }: { view: ConversationView; store: ConversationWorkspaceStore; hosts: DocumentHosts; visible: boolean }) {
+function EmbeddedConversation({ view, hosts, visible, front, layered }: { view: ConversationView; hosts: DocumentHosts; visible: boolean; front: boolean; layered: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
-  const window = useWindowOrder(0, { id: `conversation:${view.id}`, ownerId: view.documentId, floating: false, visible });
+  // Covered layers stay registered so close/minimize can return to the previous window.
+  const window = useWindowOrder(0, { id: `conversation:${view.id}`, ownerId: view.documentId, visible });
   useEffect(() => {
     const focus = (event: Event) => { if ((event as CustomEvent).detail === view.id) frame.current?.focus({ preventScroll: true }); };
     globalThis.window.addEventListener("omp:conversation-focus", focus);
     return () => globalThis.window.removeEventListener("omp:conversation-focus", focus);
   }, [view.id]);
-  return <div ref={frame} tabIndex={-1} className={`cw-main-conversation${window.active ? " is-active-window" : ""}`} data-dock-window={window.id} data-conversation-view={view.id} hidden={!visible} inert={!visible} onPointerDownCapture={window.raise} onFocusCapture={window.raise}><DocumentSlot view={view} hosts={hosts} /></div>;
+  return <div ref={frame} tabIndex={-1} className={`cw-main-conversation${window.active ? " is-active-window" : ""}${view.maximized ? " is-maximized" : ""}`}
+    data-dock-window={window.id} data-conversation-view={view.id} hidden={!front} inert={!front}
+    style={layered ? { position: "absolute", inset: 0, zIndex: window.zIndex } : undefined}
+    onPointerDownCapture={window.raise} onFocusCapture={window.raise}><DocumentSlot view={view} hosts={hosts} /></div>;
 }
 
 function HeaderSlot({ hosts, id, kind, fallback }: { hosts: DocumentHosts; id: string; kind: "title" | "actions"; fallback?: string }) {

@@ -41,6 +41,10 @@ export type ConversationView = {
   nativeRect?: Rect;
   restoreSnap?: { template: SnapTemplate; cell: number } | undefined;
 };
+/** These conversations share the canvas. Maximizing keeps the window's placement and restore geometry. */
+export function isCanvasView(view: ConversationView) {
+  return view.placement === "main" || (view.placement === "float" && view.maximized);
+}
 export type ConversationDocument = { id: string; ref: ConversationRef; title: string; projectName?: string | undefined; route?: WorkspaceRoute | undefined; page?: boolean; pagePhase?: "in" | "out"; toolsTransferred?: boolean; initialWorkspaceId?: string };
 /** The original project adopts the unbound draft's slot. Moved documents keep one slot per other project. */
 export function conversationDocumentMemoryKey(document: ConversationDocument): string {

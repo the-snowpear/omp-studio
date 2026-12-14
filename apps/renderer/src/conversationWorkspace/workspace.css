@@ -12,12 +12,30 @@ html[data-workbench-transition="out"] :is(.cw-sidebar-slot,.cw-conversation-titl
 .cw-conversation-title-row{display:flex;flex:none;min-width:0}.cw-conversation-title-slot{flex:1 1 auto;min-width:0;min-height:0}
 /* Window mode: the tabs take the free width and the top bar keeps only its own controls, so many tabs scroll instead of squeezing them. */
 .cw-conversation-title-row.is-windowed>.cw-conversation-title-slot{flex:0 0 auto}
+.cw-conversation-title-row.is-windowed{container:cw-title / inline-size}
 .cw-tab-strip{display:flex;align-items:center;gap:2px;flex:1 1 0;min-width:0;height:var(--topbar-h);padding:0 4px 0 8px;border-bottom:1px solid var(--border);background:var(--bg)}
 .cw-tabs{display:flex;align-items:center;flex:0 1 auto;min-width:0;gap:3px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}.cw-tabs::-webkit-scrollbar{display:none}
 .cw-tab{display:flex;flex:0 1 auto;align-items:center;min-width:80px;max-width:220px;height:32px;border:1px solid transparent;border-radius:var(--r-6);color:var(--text-3);transition:background-color var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease)}
 .cw-tab:hover{color:var(--text-2);background:var(--surface-hover)}.cw-tab.is-active{min-width:112px;color:var(--text);background:var(--bg-inset);border-color:var(--border-strong)}
 .cw-tab[data-window-tint].is-active{background:color-mix(in srgb,var(--window-tint) 8%,var(--bg-inset));border-color:color-mix(in srgb,var(--window-tint) 45%,var(--border-strong))}
 .cw-tab[data-window-tint]>.cw-tab-label>.icon{color:var(--window-tint)}
+.cw-tab.is-maximized{min-width:156px;max-width:268px}
+.cw-tab.is-maximized>.cw-tab-label{cursor:grab;touch-action:none}
+.cw-tab.is-maximized>.dock-icon-button{width:24px;height:26px;border-radius:var(--r-4)}
+/* The active canvas tab already has the title. Keep its three menus in the same row. */
+.cw-conversation-title-row .cw-tab-menus{flex:0 0 auto;min-width:0;container-type:normal}
+.cw-tab-menus :is(.crumb-label,.crumb-chevron,.crumb-sep),.cw-tab-menus>.icon-btn{display:none}
+.cw-tab-menus .crumb-item{padding-inline:var(--sp-6)}
+.cw-tab-menus .tb-crumb{padding-right:var(--sp-6);border-right:1px solid var(--border)}
+/* Make room for the active tab and its controls. These actions also live in More. */
+@container cw-title (max-width:780px){
+  .topbar .tb-secondary-action,.topbar .tb-right>.icon-btn:not([data-dock-entry]),.topbar .telemetry{display:none}
+  .topbar .cw-tab-menus .chip{display:none}
+}
+@container cw-title (max-width:580px){
+  .topbar .tb-caps,.cw-tab-menus .crumb-menu:not(:has(.crumb-current)){display:none}
+  .topbar{gap:var(--sp-4);padding-inline:var(--sp-4)}
+}
 .cw-tab-label{display:flex;flex:1 1 auto;align-items:center;gap:var(--sp-6);min-width:0;height:30px;padding:0 2px 0 8px;font-size:var(--fs-12);font-weight:var(--fw-medium);border-radius:var(--r-6);text-align:left}
 .cw-tab-label>.icon{flex:none}.cw-tab-label .session-title-card{margin-right:0}.cw-tab-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.cw-tab.is-minimized .cw-tab-label{opacity:.6}
 .cw-tab-close{display:flex;align-items:center;justify-content:center;flex:0 0 24px;width:24px;height:26px;padding:3px;margin:0 1px;border-radius:var(--r-4);opacity:0}
@@ -25,6 +43,7 @@ html[data-workbench-transition="out"] :is(.cw-sidebar-slot,.cw-conversation-titl
 .cw-tab-strip button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .cw-tab[data-window-tint] button:focus-visible{outline-color:var(--window-tint)}
 .cw-canvas{flex:1;min-width:0;min-height:0;overflow:hidden;position:relative}
+.cw-main-conversation.is-maximized{background:var(--bg)}
 .cw-main-conversation,.cw-view-content,.cw-document,.cw-document-body{flex:1;min-height:0;min-width:0;width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden}
 .dock-slot[data-conversation-view]{display:flex;flex-direction:column;overflow:hidden}
 .dock-conversation-card{height:100%;display:flex;flex-direction:column;min-height:0}.dock-conversation-card>.dock-group-body{flex:1;min-height:0}

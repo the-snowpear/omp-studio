@@ -25,6 +25,10 @@ export class WorkbenchWindows {
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   get(id: string) { return this.state.records.find(record => record.id === id); }
+  hasVisibleConversationFloat(exceptId?: string) {
+    return this.state.records.some(record => record.id !== exceptId && record.content.kind === "conversation"
+      && record.placement === "float" && this.visible(record));
+  }
   mainConversation(exceptId: string) { return this.state.records.find(record => record.placement === "main" && record.id !== exceptId && this.visible(record)); }
   private publish(state: WindowLayout) { this.state = state; this.pending = true; if (!this.depth) this.notify(); }
   private notify() { if (!this.pending) return; this.pending = false; for (const listener of this.listeners) listener(); }
@@ -102,8 +106,10 @@ export class WorkbenchWindows {
   maximize(id: string) {
     const record = this.get(id);
     if (!record) return;
-    const visible = this.state.records.filter(value => value.placement !== "native" && value.placement !== "docked" && this.visible(value));
-    if (record.content.kind === "conversation" && record.placement !== "native" && visible.length === 1) {
+    // Leave a shared partition intact for Restore, including a split with a tool.
+    const sharedSnap = this.state.snap && Object.keys(this.state.snap.members).length > 1 && this.cell(id) !== undefined;
+    if (!record.maximized && record.content.kind === "conversation" && record.placement === "float"
+      && !sharedSnap && !this.state.records.some(value => value.placement === "main") && !this.hasVisibleConversationFloat(id)) {
       this.transaction(() => { this.publish({ ...this.state, snap: this.withoutMember(id), assist: null }); this.patch(id, { placement: "main", pin: "none", maximized: false, minimized: false, restoreSnap: undefined }); });
     } else this.patch(id, { maximized: !record.maximized });
     this.activate(id);

@@ -8,12 +8,16 @@ import { MenuItem } from "../menus";
 import { formatShortcut, SHORTCUTS } from "../keyboard/shortcuts";
 import { useDockEngine, useDockSelector } from "../dock/DockContext";
 import { DockToolsButton } from "../dock/DockMenus";
+import { WindowSnapButton } from "../dock/SnapLayout";
+import type { WorkbenchWindow } from "../dock/windows";
 import { PanelGlyph, closePanels, definitionFor } from "../dock/panelChrome";
 import { floatTitle } from "../dock/workbenchGeometry";
 import { conversationWindowTint, panelWindowTint, type WindowTint } from "../dock/windowTint";
 import { isConversationPanelId, type PanelId } from "../dock/types";
 import { RemoteHostPill } from "../workspaces/RemoteHostPill";
 import type { ToolTabInfo } from "./hosts";
+import { useConversationLayoutLocked } from "./Context";
+import { dragConversation } from "./drag";
 import type { ConversationWorkspaceStore } from "./store";
 
 /** A tool picked from the tab bar's + opens at the dock's usual floating size. */
@@ -30,7 +34,17 @@ function useText() {
   return (zh: string, en: string) => resolvedLanguage === "zh" ? zh : en;
 }
 
-type WindowTab = { key: string; tint: WindowTint; minimized: boolean; title: string; label: string; mark: ReactNode; extra: ReactNode; closeLabel: string; closeTip: string; focus: () => void; close: () => void };
+type WindowTab = { key: string; tint: WindowTint; minimized: boolean; maximized?: WorkbenchWindow; title: string; label: string; mark: ReactNode; extra: ReactNode; closeLabel: string; closeTip: string; focus: () => void; close: () => void };
+
+function MaximizedControls({ store, record }: { store: ConversationWorkspaceStore; record: WorkbenchWindow }) {
+  const locked = useConversationLayoutLocked(store, record.content.documentId);
+  const text = useText();
+  return <>
+    <button type="button" className="dock-icon-button" aria-label={text("最小化浮窗", "Minimize window")} data-tip={text("最小化", "Minimize")}
+      onClick={() => store.setWindow(record.id, { minimized: true })}><Icon name="minimize" extra="sm" /></button>
+    <WindowSnapButton manager={store.manager} window={record} locked={locked} onMaximize={() => store.manager.maximize(record.id)} />
+  </>;
+}
 
 /** Window mode: one tab per window, conversations and tools alike (minimized and desktop windows included), in the order they opened.
     A tab focuses its window where it is; × closes it like the window's own ×. The active conversation's dock fills the + slot. */
@@ -38,6 +52,7 @@ export function WindowTabs({ store, addSlot }: { store: ConversationWorkspaceSto
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useSyncExternalStore(store.hosts.subscribeTabs, store.hosts.tabsRevision);
   const focused = useSyncExternalStore(store.windows.subscribe, () => store.windows.getSnapshot().activeId);
+  const { resolvedLanguage } = useI18n();
   const text = useText();
   const list = useRef<HTMLDivElement>(null);
   const tabs = store.manager.getSnapshot().records.flatMap((record): WindowTab[] => {
@@ -48,6 +63,7 @@ export function WindowTabs({ store, addSlot }: { store: ConversationWorkspaceSto
       const title = info?.title || state.documents.find(doc => doc.id === record.content.documentId)?.title || text("新对话", "New conversation");
       const marked = info?.titleRow?.state === "available" && !!info.titleRow.card && info.titleRow.title === title;
       return [{
+        ...(record.placement === "float" && record.maximized && !record.minimized ? { maximized: record } : {}),
         key: `conversation:${record.id}`, tint: conversationWindowTint(record.content.documentId, store), minimized: record.minimized, title, label: [info?.remoteBadge?.name, title, info?.status?.label, where].filter(Boolean).join(" · "),
         mark: <>{info?.remoteBadge ? <RemoteHostPill badge={info.remoteBadge} size="compact" /> : null}{native ? <Icon name="external" extra="sm" /> : marked ? null : <Icon name="message" extra="sm" />}{marked ? <SessionTitleMark row={info!.titleRow} title={title} /> : null}</>,
         extra: info?.status ? <span className={`cw-window-status ${info.status.tone}`} aria-hidden="true"><span className="dot" /></span> : null,
@@ -71,7 +87,16 @@ export function WindowTabs({ store, addSlot }: { store: ConversationWorkspaceSto
   const activeKey = tabs.some(tab => tab.key === focused) ? focused : owner ? `conversation:${owner.id}` : undefined;
   const focusableKey = tabs.some(tab => tab.key === activeKey) ? activeKey : tabs[0]?.key;
   useLayoutEffect(() => {
-    if (activeKey) list.current?.querySelector<HTMLElement>(`[data-window-tab="${escapeAttrValue(activeKey)}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    const strip = list.current;
+    const active = activeKey && strip?.querySelector<HTMLElement>(`[data-window-tab="${escapeAttrValue(activeKey)}"]`);
+    if (!strip || !active) return;
+    const reveal = () => active.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    observer.observe(active);
+    return () => observer.disconnect();
   }, [activeKey]);
   const focusTab = (key: string | undefined) => {
     if (!key) return;
@@ -99,11 +124,16 @@ export function WindowTabs({ store, addSlot }: { store: ConversationWorkspaceSto
     <div className="cw-tabs" ref={list} role="tablist" aria-label={text("窗口标签", "Window tabs")}>
       {tabs.map((tab, index) => {
         const active = tab.key === activeKey, focusable = tab.key === focusableKey ? 0 : -1;
-        return <div key={tab.key} role="presentation" data-window-tab={tab.key} data-window-tint={tab.tint} className={`cw-tab${active ? " is-active" : ""}${tab.minimized ? " is-minimized" : ""}`}>
+        const maximized = active && tab.maximized;
+        return <div key={tab.key} role="presentation" data-window-tab={tab.key} data-window-tint={tab.tint} className={`cw-tab${active ? " is-active" : ""}${tab.minimized ? " is-minimized" : ""}${maximized ? " is-maximized" : ""}`}>
           <button type="button" role="tab" className="cw-tab-label" aria-selected={active} tabIndex={focusable} aria-label={tab.label} data-tip={tab.label}
+            data-window-drag={maximized ? "" : undefined}
+            onPointerDown={event => { if (maximized) dragConversation(event, store, { viewId: maximized.id }, resolvedLanguage === "zh"); }}
+            onDoubleClick={() => { if (maximized) store.manager.maximize(maximized.id); }}
             onClick={tab.focus} onKeyDown={event => keys(event, index)}>
             {tab.mark}<span className="cw-tab-title">{tab.title}</span>{tab.extra}
           </button>
+          {maximized && <MaximizedControls store={store} record={maximized} />}
           <button type="button" className="cw-tab-close" tabIndex={focusable} aria-label={tab.closeLabel} data-tip={tab.closeTip}
             onClick={() => close(index)}><Icon name="x" extra="sm" /></button>
         </div>;
