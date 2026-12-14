@@ -9,7 +9,7 @@ import {
 import { STUDIO_PROTOCOL_VERSION, type RuntimeInstallationManifest } from "@omp-studio/studio-protocol";
 import { compareSemver } from "./chrome-app-update.js";
 import { compareRuntimeVersions } from "./runtime-install.js";
-import { installReporter } from "./startup-progress.js";
+import { installReporter, verificationReporter } from "./startup-progress.js";
 import type { ReportStartup } from "./startup-progress-shared.js";
 import { discoverUpdates, type DiscoveredUpdates } from "./update-discovery.js";
 import { cachedUpdatePath, downloadDifferentialArtifact, isVerifiedFile, type DifferentialInput } from "./differential-artifact.js";
@@ -142,8 +142,8 @@ export class UpdateCoordinator {
     this.emit();
   }
   /** An external installation may have completed or superseded a prepared Runtime. */
-  private async reconcileRuntimePending(): Promise<Awaited<ReturnType<RuntimeInstaller["currentManifest"]>>> {
-    const current = await this.installer.currentManifest().catch(() => undefined);
+  private async reconcileRuntimePending(reportStartup?: ReportStartup): Promise<Awaited<ReturnType<RuntimeInstaller["currentManifest"]>>> {
+    const current = await this.installer.currentManifest(reportStartup && verificationReporter(reportStartup, "check")).catch(() => undefined);
     this.snapshot.runtime.currentVersion = current?.manifest.runtimeVersion;
     const envelope = this.journal.pending.runtime;
     const release = envelope?.manifest.runtime;
@@ -211,7 +211,7 @@ export class UpdateCoordinator {
       requireCovered: m => ["runtime-manifest.json", m.entrypoint], trustedKeys: this.options.keys,
       ...(reportStartup ? {
         watchFile: (manifest: RuntimeInstallationManifest) => manifest.entrypoint,
-        onBytes: (bytes: number, total: number) => total ? reportStartup(stage, undefined, bytes, total) : reportStartup(stage),
+        onBytes: verificationReporter(reportStartup, stage),
       } : {}),
     });
   }
@@ -263,7 +263,7 @@ export class UpdateCoordinator {
       this.snapshot.errorStage = "recovery";
       this.journal.authorized = false;
     }
-    await this.reconcileRuntimePending();
+    await this.reconcileRuntimePending(reportStartup);
     const runtimeEnvelope = this.journal.pending.runtime;
     if (this.journal.authorized && !otherDesktopPending && runtimeEnvelope?.manifest.runtime) {
       const release = runtimeEnvelope.manifest.runtime;
@@ -358,7 +358,8 @@ export class UpdateCoordinator {
   private async restoreCompatibleRuntime(): Promise<void> {
     const speaks = (protocol: { min: number; max: number }): boolean => protocol.min <= STUDIO_PROTOCOL_VERSION && protocol.max >= STUDIO_PROTOCOL_VERSION;
     try {
-      const active = await this.installer.currentManifest();
+      const { reportStartup } = this.options;
+      const active = await this.installer.currentManifest(reportStartup && verificationReporter(reportStartup, "check"));
       const previousVersion = (await this.installer.current())?.previousRuntimeVersion;
       if (!active || speaks(active.manifest.studioProtocol) || !previousVersion) return;
       const previous = await this.verifyStartupRuntime(join(this.options.runtimeRoot, "versions", previousVersion), "restore");

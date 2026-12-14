@@ -19,7 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopPaths, packagedResourcePaths, resolveDesktopPaths } from "./platform/desktop-paths.js";
 import type { ReportStartup } from "./startup-progress-shared.js";
-import { installReporter } from "./startup-progress.js";
+import { installReporter, verificationReporter } from "./startup-progress.js";
 
 import type { HostRuntimeInstallProbe, HostRuntimeInstallService } from "@omp-studio/host-client-api";
 import type { RuntimeChannel, RuntimeInstallState, SignatureStatus } from "@omp-studio/client-contract";
@@ -28,7 +28,7 @@ import {
   parseRuntimeInstallationManifest,
   type ActivateOptions,
   type RuntimeInstallOptions,
-  type InstalledRuntimeManifest,
+  type RuntimeInstaller,
 } from "@omp-studio/runtime-installer";
 import type { HostBackend } from "@omp-studio/studio-host";
 import type { RuntimeInstallationManifest } from "@omp-studio/studio-protocol";
@@ -463,11 +463,7 @@ export function resolveManagedRuntimeInstallState(input: {
 export type SeedManagedRuntimeResult = "seeded" | "already-installed" | "skipped";
 
 export interface SeedManagedRuntimeBackend {
-  readonly installer: {
-    currentManifest(): Promise<InstalledRuntimeManifest | undefined>;
-    isArtifactRejected(directory: string): Promise<boolean>;
-    pruneQuarantined(): Promise<string[]>;
-  };
+  readonly installer: Pick<RuntimeInstaller, "currentManifest" | "isArtifactRejected" | "pruneQuarantined">;
   install(directory: string, options?: RuntimeInstallOptions): Promise<RuntimeInstallationManifest>;
   activate(version: string, options?: ActivateOptions): Promise<unknown>;
 }
@@ -490,8 +486,9 @@ export async function seedManagedRuntimeFromArtifact(options: {
   await options.backend.installer.pruneQuarantined();
   const locate = options.locateArtifact ?? locateManagedRuntimeArtifact;
   const channel = effectiveRuntimeChannel(options.channel);
+  const { reportStartup } = options;
   const [current, artifactDirectory] = await Promise.all([
-    Promise.resolve().then(() => options.backend.installer.currentManifest()).catch(() => undefined),
+    options.backend.installer.currentManifest(reportStartup && verificationReporter(reportStartup, "check")).catch(() => undefined),
     locate({ platform: options.platform, channel }),
   ]);
   const matchingCurrent = current?.manifest.platform === options.platform ? current : undefined;
@@ -516,8 +513,8 @@ export async function seedManagedRuntimeFromArtifact(options: {
   // before this Host starts any Runtime workers.
   const migrating = current !== undefined && matchingCurrent === undefined;
   const repair = migrating ? { allowReferencedRepair: true } : undefined;
-  const onProgress = options.reportStartup && installReporter(options.reportStartup);
-  options.reportStartup?.("source", current === undefined ? "install" : "update");
+  const onProgress = reportStartup && installReporter(reportStartup);
+  reportStartup?.("source", current === undefined ? "install" : "update");
   const manifest = await options.backend.install(artifactDirectory, onProgress ? { ...repair, onProgress } : repair);
   if (manifest.channel !== channel) {
     throw new Error(`Managed Runtime artifact channel mismatch: expected ${channel}`);

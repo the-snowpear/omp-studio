@@ -24,6 +24,7 @@ function connect(preview: boolean) {
   let active = true;
   let handedOff = view.handedOff;
   let snapshot: StartupSnapshot | null = null;
+  let revision = -1;
   let timer: number | undefined;
   let settle: number | undefined;
   let unsubscribe: (() => void) | undefined;
@@ -48,9 +49,11 @@ function connect(preview: boolean) {
       settle = window.setTimeout(() => receive({ ...local, stage: "settled", revision: local.revision + 1 }), 15_000);
     }
   }
-  function receive(next: StartupSnapshot | null) {
-    if (!active || !next || (snapshot && next.revision <= snapshot.revision)) return;
-    snapshot = next;
+  function receive(next: StartupSnapshot | null, initial = false) {
+    if (!active || !next || next.revision <= revision) return;
+    revision = next.revision;
+    // A reload resumes active work, not a past failure timed from process launch.
+    snapshot = initial && next.stage === "failed" ? null : next;
     refresh();
   }
   refresh();
@@ -60,7 +63,7 @@ function connect(preview: boolean) {
   } else if (globalThis.ompStudioStartup) {
     const bridge = globalThis.ompStudioStartup;
     unsubscribe = bridge.onChanged(receive);
-    void bridge.getSnapshot().then(receive).catch(() => {});
+    void bridge.getSnapshot().then(initial => receive(initial, true)).catch(() => {});
   }
   return {
     preview,

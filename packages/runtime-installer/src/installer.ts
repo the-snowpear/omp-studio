@@ -513,7 +513,7 @@ export class RuntimeInstaller {
    * `verificationMaxAgeMs`, or `invalidate()` was called. A tampered entrypoint
    * still fails here with the same "Checksum mismatch" error as before.
    */
-  async currentManifest(): Promise<InstalledRuntimeManifest | undefined> {
+  async currentManifest(onBytes?: (bytes: number, total: number) => void): Promise<InstalledRuntimeManifest | undefined> {
     const record = await this.current();
     if (record === undefined) return undefined;
     const versionDirectory = join(this.#versionsDirectory, record.runtimeVersion);
@@ -544,7 +544,8 @@ export class RuntimeInstaller {
       // evidence even when the file's metadata looks unchanged.
       assertion: `file-checksums-sha256:v1:${record.runtimeVersion}:${expectedChecksum}`,
       verify: async () => {
-        await verifyFileChecksums(versionDirectory, { [manifest.entrypoint]: expectedChecksum });
+        await verifyFileChecksums(versionDirectory, { [manifest.entrypoint]: expectedChecksum },
+          onBytes && { file: manifest.entrypoint, report: onBytes });
       },
     });
     return { record, manifest, entrypointPath, entrypointSha256: expectedChecksum };

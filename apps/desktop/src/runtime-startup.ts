@@ -4,15 +4,26 @@ import type { DesktopHostComposition } from "./types.js";
 export class DesktopRuntimeStartup {
   #tail: Promise<unknown> = Promise.resolve();
   #bootstrap: Promise<void> | undefined;
+  #poolReady: Promise<void> | undefined;
   #ensure: { generation: number; force: boolean; promise: Promise<unknown> } | undefined;
   #pending = 0;
   #generation = 0;
   #runningGeneration: number | undefined;
   #closing = false;
 
-  constructor(readonly changed: () => void) {}
+  constructor(readonly changed: () => void, pool?: DesktopRuntimeStartup) {
+    // A view can bootstrap, read projects and close immediately. Only mutations
+    // it actually starts need to wait for the pool it borrows.
+    if (!pool?.pending) return;
+    this.#poolReady = pool.ready();
+    const settled = () => {
+      this.#poolReady = undefined;
+      if (!this.#closing) this.changed();
+    };
+    void this.#poolReady.then(settled, settled);
+  }
 
-  get pending(): boolean { return this.#pending > 0; }
+  get pending(): boolean { return this.#poolReady !== undefined || this.#pending > 0; }
   get closing(): boolean { return this.#closing; }
   get generation(): number { return this.#generation; }
   get canPublish(): boolean {
@@ -33,6 +44,7 @@ export class DesktopRuntimeStartup {
     this.#pending++;
     this.changed();
     const result = this.#tail.then(async () => {
+      if (this.#poolReady) await this.#poolReady;
       this.assertOpen();
       this.#runningGeneration = this.#generation;
       try { return await work(); } finally { this.#runningGeneration = undefined; }

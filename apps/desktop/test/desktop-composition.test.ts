@@ -408,6 +408,37 @@ test("deferred bootstrap is honest connecting and the same facade connects witho
   }, port => { port.ensure = async () => { ensures++; return undefined; }; });
 });
 
+test("an early project view queues its Runtime request behind startup and publishes the resulting connection", async () => {
+  const opened: string[] = [];
+  const worker = fakeSessionPort({ ready: true });
+  await withPendingStartup(async ({ composition, resolveProbe, workspace }) => {
+    const discarded = await composition.openView!();
+    assert.equal((await discarded.bootstrap()).runtime.status, "connecting");
+    await discarded.close();
+    const view = await composition.transport.openContext!({ workspaceId: workspace.workspaceId as WorkspaceId });
+    assert.equal((await view.bootstrap()).runtime.status, "connecting");
+    const states: string[] = [];
+    view.subscribe({ scope: "all" }, event => {
+      if (event.kind === "runtime.changed") states.push(event.connection.status);
+    });
+    await view.command({ commandName: "runtime.ensure", input: {}, requestId: "early" as CommandRequestId, idempotencyKey: "early" as IdempotencyKey });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(opened, []);
+    resolveProbe();
+    await composition.whenRuntimeReady?.();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(opened, [workspace.workspaceId]);
+    assert.deepEqual(states, ["connected"]);
+    await view.close();
+  }, port => {
+    port.sessionFor = () => undefined;
+    port.openContextSession = async workspace => {
+      opened.push(workspace.workspaceId);
+      return worker.port.start({ workspace } as DesktopRuntimeSessionContext);
+    };
+  });
+});
+
 test("deferred startup failure publishes unavailable without a publication", async () => {
   await withPendingStartup(async ({ composition, resolveProbe, stages }) => {
     const states: string[] = [];
@@ -1404,7 +1435,7 @@ test("managedInstall.prepareStaging reaches the installer when the keys come fro
       assert.equal(receipt?.status, "completed", receipt?.error?.message);
       assert.equal(staged.length, 1);
       assert.match(basename(staged[0]!), /^\.staging-/u);
-      assert.deepEqual(startupStages, ["resolve", "failed"]);
+      assert.deepEqual(startupStages, ["resolve", "failed", "settled"], "successful repair retires the failed startup");
     } finally { await composition.shutdown(); }
   });
 });

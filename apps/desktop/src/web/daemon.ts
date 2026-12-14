@@ -19,11 +19,12 @@ import { activeArtifactLibrary } from "../artifact-library.js";
 import type { RemotePeer } from "../remote/wire.js";
 import { TransientMemoryCredentials } from "../memory-credentials.js";
 import { desktopConversationViews } from "../desktop-performance.js";
+import { createStartupProgress } from "../startup-progress.js";
 import { readListenerConfig } from "./host-mode.js";
 
 export type SharedHostDesktopHooks = Pick<ProductionHostOptions,
-  "pickDirectory" | "openUrl" | "revealDirectory" | "systemFiles" | "onPtyInputWait" | "memoryCredentials" | "reportStartup"
->;
+  "pickDirectory" | "openUrl" | "revealDirectory" | "systemFiles" | "onPtyInputWait" | "memoryCredentials"
+> & { startupProgress?: ReturnType<typeof createStartupProgress> };
 
 export async function startSharedHost(
   options: ProductionHostOptions & {
@@ -54,9 +55,14 @@ export async function startSharedHost(
       trash: (path) => desktopCall("trash", path),
     },
   };
+  const startup = desktopHooks.startupProgress ?? createStartupProgress(snapshot => {
+    try { desktop?.publish({ kind: "startup.changed", snapshot }); }
+    catch { /* A detached desktop can read the current step on reconnect. */ }
+  });
   const factory = createProductionHostFactory({
     ...options,
     ...desktopHooks,
+    reportStartup: startup.report,
     ...(syncedCredentials ? { memoryCredentials: syncedCredentials } : {}),
     managedBrowser: true,
     openUrl: async url => {
@@ -165,7 +171,7 @@ export async function startSharedHost(
         case "desktop.attach":
           desktop = peer;
           desktopConversationViews.registerWindow(peer, true);
-          return;
+          return startup.current();
         case "memory.credentials":
           syncedCredentials?.replace(input);
           return;
@@ -204,6 +210,7 @@ export async function startSharedHost(
           control.release(id);
           return;
         case "status":
+          if (input?.waitForRuntime) await composition.whenRuntimeReady?.();
           return {
             ...status(),
             busy: composition.isBusy() || terminals.busy,

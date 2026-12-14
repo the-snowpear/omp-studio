@@ -321,7 +321,7 @@ export async function main(): Promise<void> {
     ...(runtimeInstallLayout ? { installLayout: runtimeInstallLayout } : {}),
   }, {
     onPtyInputWait: notifyPtyInputWait,
-    reportStartup: startupProgress.report,
+    startupProgress,
     memoryCredentials: localMemoryCredentialProvider(memoryCredentials, "local"),
     loginEnvironment,
     pickDirectory: async () => {
@@ -421,7 +421,9 @@ export async function main(): Promise<void> {
     const { PreparedNsisUpdater, electronDifferentialDownload } = await import("./electron-update-adapter.js");
     const shared = {
       root: desktopPaths().updatesV2Root,
-      reportStartup: startupProgress.report,
+      // Without a journal, this check runs in parallel with Host startup. Only
+      // the Host should update the shared progress in that case.
+      ...(!canStartWithoutJournal && { reportStartup: startupProgress.report }),
       runtimeRoot: runtimeInstallLayout.installDirectory,
       bundledRuntimeRoot: runtimeInstallLayout.artifactRoot,
       repo: "the-snowpear/omp-studio", platform: `${process.platform}-${process.arch}`, appVersion: app.getVersion(), keys: trustedKeys,

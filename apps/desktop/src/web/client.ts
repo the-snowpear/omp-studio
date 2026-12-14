@@ -14,6 +14,7 @@ import type {
   ProductionHostOptions,
 } from "../host-factory.js";
 import type { DesktopHostComposition } from "../types.js";
+import type { StartupSnapshot } from "../startup-progress-shared.js";
 import type { RemotePeer } from "../remote/wire.js";
 import {
   getDesktopLanguage,
@@ -326,16 +327,18 @@ export function createSharedDesktopHostFactory(
       const offLanguage = result.inProcessHost ? undefined : onDesktopLanguageChange(locale => {
         void result.call("language", locale).catch(error => log.write("warn", "host.language", String(error)));
       });
+      const follow = result.inProcessHost ? undefined : hooks.startupProgress?.followHost();
+      const offStartup = follow && result.onEvent(event => {
+        if (event.kind === "startup.changed") follow(event.snapshot);
+      });
       try {
-        await result.call("desktop.attach");
+        const initial = await result.call<StartupSnapshot>("desktop.attach");
+        follow?.(initial);
         await result.initialize(true);
         inProcessHost = result.inProcessHost;
-        if (!result.inProcessHost) {
-          await result.call("language", getDesktopLanguage());
-          // A standalone Host owns its own runtime; only attachment is observable here.
-          hooks.reportStartup?.("settled");
-        }
+        if (!result.inProcessHost) await result.call("language", getDesktopLanguage());
       } catch (error) {
+        offStartup?.();
         offLanguage?.();
         await result.close();
         throw error;
@@ -344,7 +347,11 @@ export function createSharedDesktopHostFactory(
       result.peer.onClose(() => {
         clearInterval(timer);
         timer = undefined;
+        offStartup?.();
         offLanguage?.();
+        if (hooks.startupProgress && hooks.startupProgress.current().stage !== "settled") {
+          hooks.startupProgress.report("failed");
+        }
         connecting = undefined;
         inProcessHost = undefined;
         if (result.inProcessHost) {
@@ -359,11 +366,11 @@ export function createSharedDesktopHostFactory(
       return result;
     })().catch(error => {
       connecting = undefined;
-      hooks.reportStartup?.("failed");
+      hooks.startupProgress?.report("failed");
       throw error;
     }));
-  const refresh = async (client: SharedHostConnection) => {
-    snapshot = await client.call("status");
+  const refresh = async (client: SharedHostConnection, waitForRuntime = false) => {
+    snapshot = await client.call("status", { waitForRuntime });
   };
   const disconnect = async (client: SharedHostConnection) => {
     await transport?.close();
@@ -416,10 +423,8 @@ export function createSharedDesktopHostFactory(
         get status() {
           return snapshot.runtimeStatus;
         },
-        whenRuntimeReady: async () => {
-          await view.bootstrap();
-          await refresh(client);
-        },
+        // A view can bootstrap with "connecting". Update trials need the pool's actual verdict.
+        whenRuntimeReady: () => refresh(client, true),
         reload: async () => composition,
         rebindWorkspace: async (workspace) => {
           if (workspace)

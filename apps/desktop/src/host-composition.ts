@@ -1096,7 +1096,9 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     diagnostics: seams.diagnostics ?? createDefaultHostDiagnosticsFactory(),
     install: (channel) => context.startup.run(async () => {
       context.runtimeTouched.current = true;
-      return installRuntime(channel);
+      const result = await installRuntime(channel);
+      if (result.status === "installed") seams.reportStartup?.("settled");
+      return result;
     }),
     ...(seams.installProbe !== undefined
       ? { installProbe: seams.installProbe }
@@ -1201,7 +1203,6 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
 
 /** A view owns a projection and workspace, never the shared worker pool. */
 async function openSessionContext(root: FacadeContext, scope?: import("@omp-studio/client-contract").ClientContextScope): Promise<ClientTransport & { readonly hasPendingCommands: boolean }> {
-  await root.startup.ready();
   root.startup.assertOpen();
   const pool = root.runtimeSession;
   if (!pool?.openContextSession || !pool.sessionFor) throw new Error("This Host needs an update to open concurrent conversations.");
@@ -1215,7 +1216,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   const workspace: FacadeContext["selectedWorkspace"] = { current: scope ? await resolveWorkspace(scope.workspaceId) : root.selectedWorkspace.current };
   const sessionRef: FacadeContext["sessionRef"] = { current: undefined };
   const connectionChanges = new IsolatedForwarder<void>();
-  const startup = new DesktopRuntimeStartup(() => connectionChanges.publish(undefined));
+  const startup = new DesktopRuntimeStartup(() => connectionChanges.publish(undefined), root.startup);
   const interaction = new DesktopInteractionHost(sessionRef);
   let wanted = scope?.sessionId as string | undefined;
   let detachSessionStreams: (() => void) | undefined;

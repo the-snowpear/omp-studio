@@ -4,6 +4,26 @@ import { createStartupProgress, installReporter } from "../src/startup-progress.
 import { registerStartupProgressIpc } from "../src/startup-progress-ipc.js";
 import { STARTUP_CHANNELS, type StartupSnapshot } from "../src/startup-progress-shared.js";
 
+test("attaching mid-update preserves earlier steps and ignores a late Host snapshot", () => {
+  const desktop = createStartupProgress(() => {});
+  desktop.report("archive", "update");
+  desktop.report("activate");
+  const follow = desktop.followHost();
+  const host = createStartupProgress(() => {});
+  host.report("check");
+  const initial = host.current();
+  host.report("resolve");
+  follow(host.current());
+  follow(initial);
+  assert.equal(desktop.current().stage, "resolve");
+  assert.equal(desktop.current().mode, "update");
+  assert.deepEqual(desktop.current().history, ["host", "archive", "activate", "host", "check"]);
+  host.report("failed");
+  host.report("resolve");
+  follow(host.current());
+  assert.equal(desktop.current().mode, "normal");
+});
+
 test("reloads recover pre-window progress; only a live trusted main window can follow recovery", () => {
   let deliver: ((s: StartupSnapshot) => void) | undefined;
   const progress = createStartupProgress(s => deliver?.(s));
@@ -35,6 +55,7 @@ test("reloads recover pre-window progress; only a live trusted main window can f
   progress.report("failed");
   crashed = false;
   assert.equal(read({ sender: main })!.stage, "failed");
+  assert.equal(progress.current().mode, "normal", "a failed installation must not label the fallback as setup");
   progress.report("restore", "recovery");
   destroyed = true;
   progress.report("settled");

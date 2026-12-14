@@ -137,6 +137,23 @@ it("suppresses duplicate local connecting even at the initial host revision and 
   expect(screen.getByRole("button", { name: "Runtime 正在准备" })).toBeTruthy();
 });
 
+it("does not replay an old failure on reload and still follows a new recovery", async () => {
+  const failed: StartupSnapshot = {
+    revision: 6, mode: "normal", stage: "failed", history: ["source", "selfCheck"], startedAt: Date.now() - 3_600_000,
+  };
+  vi.stubGlobal("ompStudioStartup", { onChanged: subscribe, getSnapshot: async () => failed });
+  stop = startStartupProgress();
+  unbind = bindStartupSplash();
+  await Promise.resolve();
+  push({ ...failed, revision: 5, stage: "selfCheck", mode: "install" });
+  vi.advanceTimersByTime(500);
+  const panel = document.querySelector(".boot-progress")!;
+  expect(panel.textContent).toContain("正在加载工作台");
+  expect(panel.textContent).not.toContain("3600");
+  push({ ...failed, revision: 7, stage: "restore", mode: "recovery", startedAt: Date.now() });
+  expect(panel.textContent).toContain("正在恢复上一版本");
+});
+
 it("drops messages from replaced sources; a failed installation never makes fallback look like step four", async () => {
   vi.stubGlobal("ompStudioStartup", { onChanged: subscribe, getSnapshot: async () => null });
   stop = startStartupProgress();

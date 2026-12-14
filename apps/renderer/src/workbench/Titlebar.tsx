@@ -56,8 +56,8 @@ export function Titlebar({
         <Icon name="arrow-r" />
       </button>
       <nav className="title-menus" aria-label={t("nav.menu")}>{menus}</nav>
+      {!embed && showActivity ? <StartupProgressNotice /> : null}
       <div className="titlebar-end">
-        {!embed && showActivity ? <StartupProgressNotice /> : null}
         {!embed && showActivity ? <ActivityCenter /> : null}
         {!embed ? (
           <PreviewSwitch

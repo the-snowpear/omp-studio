@@ -685,6 +685,30 @@ test("seedManagedRuntimeFromArtifact skips without a key or artifact", async () 
 
 });
 
+test("cold startup reports the active entrypoint scan, without inventing progress on a cache hit", async t => {
+  const root = await mkdtemp(join(tmpdir(), "omp-seed-active-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const size = 32 * 1024 * 1024 + 17;
+  const source = await writeArtifact(root, "1.0.0-studio.1", "stable", "x".repeat(size));
+  const installer = new RuntimeInstaller(join(root, "installed"), { trustedKeys: { "test-key": trustedPublicKey } });
+  const installed = await installer.install(source);
+  await installer.activate(installed.runtimeVersion, { selfCheck: passingSelfCheck });
+  const readings: number[] = [];
+  const seed = () => seedManagedRuntimeFromArtifact({
+    backend: { installer, install: installer.install.bind(installer), activate: installer.activate.bind(installer) },
+    platform: "win32-x64", hasTrustedKey: true, locateArtifact: async () => source,
+    reportStartup: (stage, _, bytes, total) => {
+      if (stage === "check" && total === size && bytes !== undefined) readings.push(bytes);
+    },
+  });
+  assert.equal(await seed(), "already-installed");
+  assert.ok(readings.some(bytes => bytes > 0 && bytes < size));
+  assert.equal(readings.at(-1), size);
+  readings.length = 0;
+  assert.equal(await seed(), "already-installed");
+  assert.deepEqual(readings, []);
+});
+
 test("startup upgrades an older Runtime but preserves equal/newer versions and rollback choices", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-seed-upgrade-"));
   try {

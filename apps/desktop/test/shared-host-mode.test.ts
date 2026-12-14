@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
 import { resolveDesktopHostMode } from "../src/web/host-mode.js";
+import { createStartupProgress } from "../src/startup-progress.js";
 import type { WebStatus } from "../src/web/shared.js";
 
 test("desktop host mode follows explicit overrides, LAN listeners and remembered devices", async t => {
@@ -51,6 +53,45 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
   await writeFile(join(profile, "web.html"), "<!doctype html><title>Studio</title>");
   const entry = fileURLToPath(new URL("../src/web/main.js", import.meta.url));
   const launch = { executable: process.execPath, entry, rendererDirectory: profile, port: 0 };
+
+  for (const independent of [false, true]) {
+    await t.test(`the ${independent ? "independent" : "embedded"} Host serves the workbench before the Runtime trial ends`, async t => {
+      const { HostBackend } = await import("@omp-studio/studio-host");
+      const { startSharedHost } = await import("../src/web/daemon.js");
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      t.mock.method(HostBackend.prototype, "resolve", async () => {
+        await gate;
+        throw new Error("Runtime unavailable");
+      });
+      const timeout = setTimeout(release, 10_000);
+      const host = independent ? await startSharedHost({
+        ...launch, bundleVersion: createHash("sha256").update(await readFile(entry)).digest("hex"),
+      }) : undefined;
+      const startupProgress = createStartupProgress(() => {});
+      const factory = createSharedDesktopHostFactory(launch, { startupProgress });
+      const desktop = await factory.create();
+      try {
+        const view = desktop.transport;
+        let trialFinished = false;
+        const trial = desktop.whenRuntimeReady!().then(() => { trialFinished = true; });
+        assert.equal((await view.bootstrap()).runtime.status, "connecting");
+        assert.ok((await view.query({ queryName: "projects.list", input: {} })).ok);
+        assert.equal(trialFinished, false);
+        assert.equal(startupProgress.current().stage, "resolve");
+        assert.ok(startupProgress.current().history.includes("check"));
+        release();
+        await trial;
+        assert.equal(startupProgress.current().stage, "failed");
+        assert.equal((await view.bootstrap()).runtime.status, "unavailable");
+      } finally {
+        clearTimeout(timeout);
+        release();
+        await desktop.shutdown();
+        await host?.close();
+      }
+    });
+  }
 
   await t.test("embedded Host serves bootstrap, artifacts, view reports and local HTTP, then releases the profile", async () => {
     const factory = createSharedDesktopHostFactory(launch);
@@ -106,11 +147,12 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
       const { value } = await lines[Symbol.asyncIterator]().next();
       assert.ok(value, stderr || "Host exited before publishing its address");
       const { origin } = JSON.parse(value) as WebStatus;
-      const stages: string[] = [];
-      const factory = createSharedDesktopHostFactory(launch, { reportStartup: stage => stages.push(stage) });
+      const startupProgress = createStartupProgress(() => {});
+      const factory = createSharedDesktopHostFactory(launch, { startupProgress });
       const desktop = await factory.create();
-      assert.deepEqual(stages, ["settled"]);
       try {
+        await desktop.whenRuntimeReady!();
+        assert.equal(startupProgress.current().stage, "failed", "no Runtime is installed in this standalone profile");
         assert.equal((await (await factory.connection()).call<WebStatus>("status")).origin, origin);
         assert.equal((await activeArtifactLibrary().state()).writable, true);
       } finally { await desktop.shutdown(); }
