@@ -7,6 +7,7 @@ import { AgentAvatar, avatarTone } from "../agents/AgentAvatar";
 import { useI18n } from "../i18n";
 import { SurfaceProvider, surfaceWindow } from "../dock/SurfaceContext";
 import { usePreviewMode } from "../preview/PreviewContext";
+import { MessagePreset } from "../content";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { SubagentHoverContext, type SubagentHoverCard } from "./SubagentHoverContext";
 import { applyLiveSubagentRoster, findLiveSubagent, resolveSubagentMetrics, SubagentMetrics } from "./SubagentMetrics";
@@ -219,7 +220,7 @@ function SubagentHoverPreview({ request, preview, surfaceRef, leave, close, clie
         {!loading && state.hydrateStatus !== "error" && rows.length === 0 ? <div className="sa-hover-empty" role="status"><Icon name="message" /><p>{unavailable}</p></div> : null}
         {rows.length > 0 ? <>
           {!preview && !runtimeConnected ? <div className="convo-notice info">{zh ? "已离线，显示已读取的对话。" : "Offline. Showing the conversation already loaded."}</div> : null}
-          <ConvoTranscript scrollerRef={scrollerRef} rows={rows} {...(snapshot.demo ? { demo: true } : {})} />
+          <MessagePreset.Provider value="static-preview"><ConvoTranscript scrollerRef={scrollerRef} rows={rows} {...(state.identity && { sessionId: state.identity.sessionId })} {...(snapshot.demo ? { demo: true } : {})} /></MessagePreset.Provider>
         </> : null}
       </div>
     </section>

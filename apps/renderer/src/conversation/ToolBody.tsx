@@ -152,7 +152,7 @@ function ToolMarkdown({ text }: { text: string }) {
     return { text: omitted ? rows.join("\n") : text, omitted };
   }, [live, text]);
   return <>
-    <MarkdownText text={capped.text} streaming={live} />
+    <MarkdownText preset="tool-output" text={capped.text} streaming={live} />
     {capped.omitted > 0 ? <OmittedRows count={capped.omitted} /> : null}
   </>;
 }
@@ -515,7 +515,7 @@ function ReadBody({ tool }: { tool: ToolView }) {
   return (
     <>
       <Kv pairs={[[zh ? "行" : "Lines", fields.lines ?? fields.totalLines], [zh ? "编码" : "Encoding", fields.encoding], [zh ? "大小" : "Size", fields.size ?? fields.fileSize], [zh ? "问题" : "Query", fields.q ?? fields.question]]} />
-      {markdown !== undefined ? <ScrollPane className="tc-markdown tool-card-scroll" data-tool-scroll="both"><MarkdownText text={markdown} />{markdownLines && markdownLines.length > TOOL_ROWS_MAX ? <OmittedRows count={markdownLines.length - TOOL_ROWS_MAX} /> : null}</ScrollPane> : preview ? <CodeLines lines={preview} start={offset ?? 1} language={codeLang} /> : summary ? <div className="tc-summary">{summary}</div> : tool.output ? <CodeLines lines={tool.output.split("\n")} start={offset ?? 1} language={codeLang} /> : null}
+      {markdown !== undefined ? <ScrollPane className="tc-markdown tool-card-scroll" data-tool-scroll="both"><MarkdownText preset="tool-output" text={markdown} />{markdownLines && markdownLines.length > TOOL_ROWS_MAX ? <OmittedRows count={markdownLines.length - TOOL_ROWS_MAX} /> : null}</ScrollPane> : preview ? <CodeLines lines={preview} start={offset ?? 1} language={codeLang} /> : summary ? <div className="tc-summary">{summary}</div> : tool.output ? <CodeLines lines={tool.output.split("\n")} start={offset ?? 1} language={codeLang} /> : null}
       <MediaList value={fields.media ?? fields.image ?? fields.images} alt={zh ? "读取结果" : "Read output"} />
     </>
   );
@@ -1105,7 +1105,7 @@ function EvalViewBlock({ view }: { view: JsonValue }) {
     );
   }
   if (record?.kind === "json" && "value" in record) return <JsonBlock value={record.value ?? null} />;
-  if (record?.kind === "markdown" && typeof record.text === "string") return <div className="tc-markdown"><MarkdownText text={record.text} /></div>;
+  if (record?.kind === "markdown" && typeof record.text === "string") return <div className="tc-markdown"><MarkdownText preset="tool-output" text={record.text} /></div>;
   return null;
 }
 
@@ -1324,7 +1324,7 @@ function GitLabBody({ tool }: { tool: ToolView }) {
     </section> : null}
     {output ? <div className="tc-forge-output">
       {watch && tool.status === "running" ? <ScrollPane className="tc-scroll"><ChunkedText text={output} /></ScrollPane>
-        : <MarkdownText text={output} />}
+        : <MarkdownText preset="tool-output" text={output} />}
     </div> : null}
   </div>;
 }

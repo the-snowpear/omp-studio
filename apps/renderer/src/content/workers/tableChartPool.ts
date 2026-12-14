@@ -78,5 +78,5 @@ export class TableChartPool {
 }
 
 export const tableChartPool = new TableChartPool();
-const unregister = registerRendererResource("stores", () => tableChartPool.diagnostics());
+const unregister = registerRendererResource("content", () => tableChartPool.diagnostics());
 import.meta.hot?.dispose(() => { unregister(); tableChartPool.dispose(); });

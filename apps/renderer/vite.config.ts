@@ -79,7 +79,6 @@ export default defineConfig({
             "cytoscape",
             "khroma",
             "dompurify",
-            "katex",
             "dayjs",
             "@braintree",
             "non-layered-tidy-tree-layout",
@@ -93,6 +92,7 @@ export default defineConfig({
             "robust-predicates",
           ];
           const pkg = id.split(/node_modules[/\\]/)[1] ?? "";
+          if (pkg === "katex") return "katex";
           if (mermaidPackages.some((name) => pkg.startsWith(name))) return "mermaid";
           if (id.includes("@omp-studio")) return "studio-client";
           if (/node_modules[/\\](?:react-dom|react|scheduler)[/\\]/.test(id)) return "react";

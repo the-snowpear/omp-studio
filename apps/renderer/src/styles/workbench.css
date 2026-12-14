@@ -645,6 +645,7 @@
 .ev-refs { display: flex; flex-wrap: wrap; gap: var(--sp-6); margin-top: var(--sp-8); }
 
 /* 消息复制：只在最后一段正文（含其下方图标）悬停 / 聚焦时显现 */
+.ev-body-slot,
 .ev-copy-host {
   display: flex;
   flex-direction: column;
@@ -686,7 +687,7 @@
   border: 1px solid var(--border);
   border-radius: var(--r-8);
 }
-.ev-user .ev-body.ev-user-rich { white-space: pre-wrap; }
+.ev-user .ev-body.ev-user-rich { white-space: normal; }
 .ev-user .cm-chip {
   vertical-align: -0.2em;
   /* Kind color still comes from .cm-chip-file / -dir / -skill / … .

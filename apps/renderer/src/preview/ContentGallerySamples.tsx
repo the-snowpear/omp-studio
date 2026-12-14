@@ -54,13 +54,13 @@ export function ContentGallerySamples() {
   }, []);
   return <>
     <div className="ev ev-assistant" data-item-id="content-gallery-mermaid">
-      <MarkdownText text={zh ? "## 大型 Mermaid 图表\n\n打开图表浮窗，以原尺寸阅读，再用滚轮缩放、拖动平移。" : "## Large Mermaid diagrams\n\nOpen the diagram window to read at actual size, then scroll to zoom and drag to pan."} />
+      <MarkdownText preset="demo-preview" text={zh ? "## 大型 Mermaid 图表\n\n打开图表浮窗，以原尺寸阅读，再用滚轮缩放、拖动平移。" : "## Large Mermaid diagrams\n\nOpen the diagram window to read at actual size, then scroll to zoom and drag to pan."} />
       {marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
-      <MarkdownText text={"```mermaid\n" + PREVIEW_MERMAID_LARGE + "\n```"} />
-      <MarkdownText text={"```mermaid\n" + PREVIEW_MERMAID_WIDE + "\n```"} />
+      <MarkdownText preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_LARGE + "\n```"} />
+      <MarkdownText preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_WIDE + "\n```"} />
     </div>
     <div className="ev ev-assistant" data-item-id="content-gallery-glb">
-      <MarkdownText
+      <MarkdownText preset="demo-preview"
         text={
           zh
             ? "## 二进制图形 · GLB\n\n与 glTF 样例相同的三角形，使用完整二进制数据进入图形解析器。"
@@ -71,7 +71,7 @@ export function ContentGallerySamples() {
       {glbUrl ? <GraphicPreview name="triangle.glb" src={glbUrl} /> : null}
     </div>
     <div className="ev ev-assistant" data-item-id="content-gallery-streaming">
-      <MarkdownText
+      <MarkdownText preset="demo-preview"
         text={
           zh
             ? "## 流式格式图鉴\n\n下方保留未完成输出，用于检查正文切块、未闭合围栏及流式图形。"
@@ -80,8 +80,8 @@ export function ContentGallerySamples() {
       />
       {marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
       {streamingSamples.map(([title, source]) => <div key={title}>
-        <MarkdownText text={`### ${title}`} />
-        <MarkdownText text={source} streaming />
+        <MarkdownText preset="demo-preview" text={`### ${title}`} />
+        <MarkdownText preset="demo-preview" text={source} streaming />
       </div>)}
     </div>
   </>;

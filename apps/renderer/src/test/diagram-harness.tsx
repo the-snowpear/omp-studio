@@ -39,9 +39,9 @@ function Harness() {
         <div className="app-shell" data-dock-workbench style={{ flex: 1, minHeight: 0 }}>
           <div className="adaptive-workbench" style={{ width: "100%", height: "100%", overflow: "auto" }}>
             <div className="ev-body" style={{ width: "min(660px, calc(100% - 48px))", margin: "24px auto" }}>
-              <MarkdownText text={zh ? "## 会话里的大型图表\n\n在原尺寸浮窗中阅读，旁边的会话内容保持原位。" : "## Large diagrams in a conversation\n\nRead at actual size in a diagram window while the conversation stays in place."} />
-              <MarkdownText text={"```mermaid\n" + PREVIEW_MERMAID_LARGE + "\n```"} />
-              <MarkdownText text={"```mermaid\n" + PREVIEW_MERMAID_WIDE + "\n```"} />
+              <MarkdownText preset="demo-preview" text={zh ? "## 会话里的大型图表\n\n在原尺寸浮窗中阅读，旁边的会话内容保持原位。" : "## Large diagrams in a conversation\n\nRead at actual size in a diagram window while the conversation stays in place."} />
+              <MarkdownText preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_LARGE + "\n```"} />
+              <MarkdownText preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_WIDE + "\n```"} />
             </div>
           </div>
         </div>

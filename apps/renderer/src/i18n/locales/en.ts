@@ -4,6 +4,9 @@ import type { LocaleDictionary } from "./zh";
 export const en: LocaleDictionary = {
   chatComposer: chatComposerEn,
   content: {
+    copyTex: "Copy LaTeX", copied: "Copied", incomplete: "Content incomplete", unavailable: "This resource cannot be opened on the current connection",
+    footnotes: "Footnotes", backref: "Back to footnote {number}, reference {index}",
+    alert: { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" },
     externalImage: "External image", openImage: "Open image",
     hideChart: "Hide chart", showChart: "Show chart",
   },

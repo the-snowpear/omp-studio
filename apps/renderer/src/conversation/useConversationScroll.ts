@@ -306,7 +306,10 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
         // viewport itself changed size (window, composer, panels): land.
         const resized = el.clientHeight !== viewportHeight.current;
         viewportHeight.current = el.clientHeight;
-        stickToTail(!resized);
+        // A chain handoff already animates the incoming and outgoing cards.
+        // Gliding the scroller as well leaves the viewport a full row behind.
+        const handoff = doc.querySelector(".ev-batch.is-running:not(.is-single)");
+        stickToTail(!resized && !handoff);
       }
     };
     viewportHeight.current = el.clientHeight;

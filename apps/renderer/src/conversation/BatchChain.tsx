@@ -249,7 +249,7 @@ const ThinkCard = memo(function ThinkCard({ preview, full, truncated, open, stre
   const aria = zh
     ? `Think${summary ? ` · ${summary.slice(0, 48)}` : ""}，${open ? "收起" : "展开"}详情`
     : `Think${summary ? ` · ${summary.slice(0, 48)}` : ""}, ${open ? "collapse" : "expand"} details`;
-  const body = mounted ? <MarkdownText text={full} streaming={streaming} /> : null;
+  const body = mounted ? <MarkdownText preset="tool-output" text={full} streaming={streaming} /> : null;
   return (
     <div className={`tl-item${expanded ? " open" : ""}`} data-kind="think" data-item-key={itemKey} data-band={band}>
       <button type="button" className="tl-row" aria-expanded={open} aria-label={aria} onClick={() => onToggle(slot)}>

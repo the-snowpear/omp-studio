@@ -1,7 +1,7 @@
 import "../client/runtime195.css";
 import { BranchNavPill, type ConversationTreeActionsProps } from "./BranchNavPill";
 import { AnnotationButton } from "../annotations/Annotations";
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessageError } from "@omp-studio/client-contract";
 import type { ConversationAtomReferences, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
@@ -10,6 +10,7 @@ import { useAppSettings, type ToolActivityDetail } from "../settings/appSettings
 import { useI18n } from "../i18n";
 import { BatchChain, type ChainItem } from "./BatchChain";
 import { TruncationMark } from "./ToolBody";
+import { MessagePreset } from "../content";
 import { MarkdownText } from "./markdown";
 import { TurnDiffCard } from "./TurnDiffCard";
 import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
@@ -59,8 +60,9 @@ function MessageBody({
     onBranch: () => void;
   };
 }) {
+  const preset = useContext(MessagePreset);
   const body = (
-    <MarkdownText
+    <MarkdownText preset={preset}
       text={text}
       historical={historical}
       {...(atomReferences === undefined ? {} : { atomReferences })}
@@ -82,7 +84,8 @@ function MessageBody({
       </div>
     );
   }
-  if (copyText === undefined || copyText.length === 0) return <>{body}{treeActions ? <div className="ev-msg-actions">{treeActions}</div> : null}</>;
+  // Completing a reply only adds actions. Keep the body in the same React slot.
+  if (copyText === undefined || copyText.length === 0) return <div className="ev-body-slot">{body}{treeActions ? <div className="ev-msg-actions">{treeActions}</div> : null}</div>;
   return (
     <div className="ev-copy-host">
       {body}

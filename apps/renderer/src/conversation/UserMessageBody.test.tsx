@@ -63,7 +63,7 @@ it("keeps a prose-only selection native and copies just the selected text and ca
   const container = detachedContainer(), owner = container.ownerDocument;
   render(<UserMessageBody text={`before ${mention.url} after`} richText={["before ", mention, " after"]} />, { container });
   const body = container.querySelector<HTMLElement>(".ev-user-rich")!;
-  const start = body.firstElementChild!.firstChild!, end = body.lastElementChild!.firstChild!;
+  const start = within(body).getByText("before").firstChild!, end = within(body).getByText("after").firstChild!;
   const range = owner.createRange();
   range.setStart(start, 2); range.setEnd(start, 5);
   owner.getSelection()!.addRange(range);

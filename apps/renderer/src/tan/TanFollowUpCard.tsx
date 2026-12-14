@@ -16,7 +16,7 @@ export function TanFollowUpCard({ entry, now }: { entry: TanFollowUpEntry; now: 
           <span className="tan-fu-wait"><span className="tan-dot" aria-hidden="true" />{t("r195.tan.answering")}{elapsed ? ` · ${elapsed}` : ""}</span>
         ) : entry.status === "failed" ? (
           <span className="tan-fu-error">{entry.error ?? t("r195.tan.followUpFailed")}</span>
-        ) : entry.reply ? <MarkdownText text={entry.reply} /> : <span className="muted">{t("r195.tan.noReply")}</span>}
+        ) : entry.reply ? <MarkdownText preset="subagent" text={entry.reply} /> : <span className="muted">{t("r195.tan.noReply")}</span>}
       </div>
     </div>
   );

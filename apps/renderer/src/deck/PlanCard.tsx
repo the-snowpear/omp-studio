@@ -321,7 +321,7 @@ function PlanReviewDialog({
         {viewOnly === true ? <div className="plan-review-dialog-body">
           {body.trim().length > 0 ? (
               <div className="plan-view-doc">
-                <MarkdownText text={body} />
+                <MarkdownText preset="plan-review" text={body} />
               </div>
             ) : (
               <p className="dk-sub">{zh ? "当前会话里没有找到计划正文。" : "No plan content found in the current session."}</p>
@@ -547,7 +547,7 @@ export function PlanCard({
         <div className="plan-preview-content">
           <p className="dk-sub">{title}</p>
           <div className="plan-md-preview">
-            <MarkdownText text={expanded ? savedMarkdown : displayedBody} />
+            <MarkdownText preset="plan-review" text={expanded ? savedMarkdown : displayedBody} />
           </div>
         </div>
       </div>

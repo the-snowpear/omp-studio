@@ -4,6 +4,9 @@ type DeepString<T> = { readonly [K in keyof T]: T[K] extends string ? string : D
 const zhRaw = {
   chatComposer: chatComposerZh,
   content: {
+    copyTex: "复制公式源码", copied: "已复制", incomplete: "内容不完整", unavailable: "当前连接无法打开此资源",
+    footnotes: "脚注", backref: "返回脚注 {number} 的第 {index} 处引用",
+    alert: { note: "说明", tip: "提示", important: "重要", warning: "警告", caution: "注意" },
     externalImage: "外链图片", openImage: "打开图片",
     hideChart: "收起图表", showChart: "显示图表",
   },

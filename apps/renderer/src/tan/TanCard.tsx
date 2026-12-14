@@ -95,7 +95,7 @@ export function TanCard({ tan, now, actions, variant = "inline", demo = false, m
             </div>
           ) : null}
           {tan.error ? <div className="r195-error">{tan.error}</div> : null}
-          {tan.report ? <div className="tan-report"><MarkdownText text={tan.report} /></div> : null}
+          {tan.report ? <div className="tan-report"><MarkdownText preset="subagent" text={tan.report} /></div> : null}
           {tan.followUps.length > 0 ? (
             <div className="tan-fus">{tan.followUps.map(entry => <TanFollowUpCard key={entry.id} entry={entry} now={now} />)}</div>
           ) : null}
