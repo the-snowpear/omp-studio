@@ -1,4 +1,5 @@
-import { Fragment, useLayoutEffect, useRef } from "react";
+import { Fragment } from "react";
+import { CompletionList } from "./CompletionList";
 import type { SessionKind } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
@@ -55,19 +56,6 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
 }) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const resultsRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (resultsRef.current) resultsRef.current.scrollTop = 0;
-  }, [trigger, query]);
-  useLayoutEffect(() => {
-    if (!keyboardActive) return;
-    const list = resultsRef.current;
-    const active = list?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!list || !active) return;
-    const bounds = list.getBoundingClientRect(), item = active.getBoundingClientRect();
-    if (item.top < bounds.top) list.scrollTop -= bounds.top - item.top;
-    else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
-  }, [activeIndex, keyboardActive]);
   const labels: Record<MentionScope, string> = {
     files: zh ? "文件" : "Files",
     models: zh ? "模型" : "Models",
@@ -141,7 +129,8 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
         : scope === "vcs" ? (zh ? "分支、提交、标签、差异、PR 和议题" : "Branches, commits, tags, diffs, PRs and issues")
         : scope ? labels[scope] : sessionKind === "chat" ? t("chatComposer.mentionSearch") : zh ? "搜索所有引用" : "Search all references")}</span>
     </div>
-    <div ref={resultsRef} className="cm-mention-results" role="listbox" aria-label={picker ? labels.skills : zh ? "引用搜索结果" : "Mention search results"}>
+    <CompletionList label={picker ? labels.skills : zh ? "引用搜索结果" : "Mention search results"}
+      search={trigger + query} keyboardIndex={keyboardActive ? activeIndex : undefined}>
       {ordered.length === 0 ? <div className="cm-mention-empty muted small">{emptyHint ?? (picker ? t("composer.skillEmpty") : zh ? "没有匹配项，继续输入或切换分类" : "No matches. Keep typing or switch categories.")}</div>
         : grouped.map(({ category, entries }) => <Fragment key={category}>
           {grouped.length > 1 ? <div className={"cm-mention-group category-" + category}><Icon name={ICONS[category]} extra="xs" />{labels[category]}<span>{entries.length}</span></div> : null}
@@ -154,7 +143,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
             {item.detail ? <span className="cm-mention-detail">{item.detail}</span> : null}
           </button>)}
         </Fragment>)}
-    </div>
+    </CompletionList>
     <div className="cm-mention-help muted tiny">{picker || added ? t("composer.skillKeys") : search ? (zh ? "↑↓ 选择 · Tab 插入 · Esc 关闭" : "↑↓ select · Tab insert · Esc close") : (zh ? "Tab / Shift+Tab 切换分类 · Backspace 返回" : "Tab / Shift+Tab switch categories · Backspace back")}{added && t("composer.skillRemoveKey")}</div>
   </div>;
 }

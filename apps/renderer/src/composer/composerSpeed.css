@@ -13,8 +13,7 @@
 .composer-speed-tool[open] > summary { background: var(--surface-active); }
 .menu.composer-speed-menu {
   --pop-from: 1;
-  inset-block-end: calc(100% + var(--sp-4));
-  inset-inline-end: 0;
+  overflow-y: auto;
   width: min(19rem, 80vw);
   min-width: 0;
   padding: var(--sp-12);

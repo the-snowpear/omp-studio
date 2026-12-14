@@ -246,7 +246,7 @@ it("owns its portal, sizing, focus and outside-pointer handling in the detached 
   const api = historyClient();
   const view = mountHistory(api.client, { surface });
   const opener = view.ui.getByRole("button", { name: "输入历史" });
-  vi.spyOn(opener.parentElement!, "getBoundingClientRect").mockReturnValue(new childWindow.DOMRect(300, 420, 44, 24));
+  const anchor = vi.spyOn(opener.parentElement!, "getBoundingClientRect").mockReturnValue(new childWindow.DOMRect(300, 420, 44, 24));
   await view.open();
   const dialog = view.ui.getByRole("dialog");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -262,6 +262,13 @@ it("owns its portal, sizing, focus and outside-pointer handling in the detached 
   fireEvent.resize(childWindow);
   expect(dialog.style.width).toBe("328px");
   expect(dialog.style.bottom).toBe("130px");
+  // Moving the toolbar near the top should flip the open panel without losing focus.
+  anchor.mockReturnValue(new childWindow.DOMRect(300, 60, 44, 24));
+  vi.spyOn(dialog, "offsetHeight", "get").mockReturnValue(250);
+  fireEvent.resize(childWindow);
+  expect(dialog.style.top).toBe("94px");
+  expect(dialog.style.bottom).toBe("auto");
+  expect(surface.activeElement).toBe(view.ui.getByRole("textbox"));
   fireEvent.pointerDown(view.ui.getByRole("textbox"));
   expect(view.ui.getByRole("dialog")).toBe(dialog);
   fireEvent.pointerDown(document.body);

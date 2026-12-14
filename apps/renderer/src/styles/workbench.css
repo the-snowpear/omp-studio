@@ -4399,33 +4399,23 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   color: var(--red);
   border-color: var(--red);
 }
-.img-preview-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-  display: grid;
-  place-items: center;
+.modal-backdrop:is(.img-preview-backdrop, .img-annotator-backdrop) {
   padding: var(--sp-24);
-  background: rgba(0, 0, 0, 0.72);
   -webkit-app-region: no-drag;
 }
-.img-preview-dialog {
+.modal:is(.img-preview-dialog, .img-annotator-dialog) {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 100%;
-  height: 100%;
+  max-width: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border-float);
-  border-radius: var(--r-10);
-  background: var(--surface);
   color: var(--text);
-  box-shadow: var(--shadow-modal);
   font-family: var(--font-ui);
   font-size: var(--fs-12);
 }
+.modal.img-preview-dialog { width: 100%; height: 100%; }
 .img-preview-header,
 .img-preview-actions,
 .img-preview-zoom {
@@ -4528,7 +4518,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   overflow: auto;
 }
 @media (max-width: 480px), (max-height: 420px) {
-  .img-preview-backdrop { padding: var(--sp-8); }
+  .modal-backdrop.img-preview-backdrop { padding: var(--sp-8); }
   .img-preview-header,
   .img-preview-zoom { gap: var(--sp-4); padding: var(--sp-4) var(--sp-8); }
 }
@@ -4805,18 +4795,30 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 }
 .cm-mention {
   position: absolute;
-  left: var(--sp-12);
-  right: var(--sp-12);
-  bottom: calc(100% - 4px);
+  inset-inline: 0;
+  bottom: calc(100% + var(--sp-8));
   z-index: var(--z-menu);
-  max-height: 360px;
+  max-height: min(440px, 55vh);
   overflow: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-4);
   border: 1px solid var(--border);
   border-radius: var(--r-10);
   background: var(--surface);
   box-shadow: var(--shadow-menu, 0 8px 28px color-mix(in srgb, #000 16%, transparent));
 }
+/* All editor popups clear the context strip and include the 1px composer frame. */
+.composer > .chip-composer > .cm-mention {
+  inset-inline: -1px;
+  bottom: calc(100% + var(--sp-16));
+}
+.cm-mention:has(> .cm-mention-results) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cm-mention > .cm-mention-head, .cm-mention > .cm-mention-help { flex-shrink: 0; }
+.cm-mention-results { overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; min-height: 0; }
 .cm-mention-head {
   display: flex;
   align-items: center;
@@ -4841,7 +4843,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   text-align: left;
   cursor: pointer;
 }
-.cm-mention-item.active,
+.cm-mention-item[aria-selected="true"],
 .cm-mention-item:hover { background: var(--accent-softer); }
 .cm-mention-item.is-disabled {
   opacity: 0.55;
@@ -4879,18 +4881,6 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   white-space: nowrap;
   font-size: var(--fs-11);
   color: var(--text-3);
-}
-.cm-command .cm-mention-head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface);
-}
-.cm-command .cm-mention-group {
-  position: sticky;
-  top: 26px;
-  z-index: 1;
-  background: var(--surface);
 }
 .cm-command-item {
   gap: var(--sp-8);
@@ -5021,22 +5011,25 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
    they rise out of it instead of dropping (`--pop-from` in styles/motion.css). */
 .approval-menu,
 .cmp-menu,
-.cm-mention,
-.composer-tier > .rms-pop {
+.cm-mention {
   --pop-from: 1;
   animation: var(--motion-pop);
 }
-.cmp-menu.cmp-menu-down { --pop-from: -1; }
-.approval-menu {
-  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 1;
-  min-width: 220px; padding: var(--sp-4);
+.approval-menu, .cmp-menu {
+  position: absolute;
+  z-index: var(--z-menu);
+  max-width: calc(100vw - 32px);
+  padding: var(--sp-4);
   background: var(--surface);
   border: 1px solid var(--border-float);
   border-radius: var(--r-10);
   box-shadow: var(--shadow-menu);
   display: flex; flex-direction: column; gap: 2px;
   pointer-events: auto;
+  overscroll-behavior: contain;
 }
+.approval-menu { min-width: min(220px, 100vw - 32px); overflow-y: auto; }
+.cmp-menu { min-width: min(250px, 100vw - 32px); }
 .approval-menu-item {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
   padding: var(--sp-6) var(--sp-8);
@@ -5066,7 +5059,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   flex: 0 1 auto;
   overflow: hidden;
 }
-.cmp-mode-menu { min-width: 260px; overflow: visible; z-index: var(--z-menu); }
+.cmp-mode-menu { min-width: min(260px, 100vw - 32px); overflow: visible; }
 .cmp-tools-wrap > .icon-btn { position: relative; }
 .cmp-tools-active {
   display: none;
@@ -5246,25 +5239,6 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .composer-bar[data-collapse]:not([data-collapse="full"]) .queue-edit .qe-label {
   position: absolute; visibility: hidden; width: max-content;
 }
-.cmp-menu {
-  position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 41;
-  min-width: 250px; padding: var(--sp-4);
-  background: var(--surface);
-  border: 1px solid var(--border-float);
-  border-radius: var(--r-10);
-  box-shadow: var(--shadow-menu);
-  display: flex; flex-direction: column; gap: 2px;
-}
-.cmp-menu.cmp-menu-down {
-  bottom: auto;
-  top: calc(100% + 6px);
-  left: 0;
-  right: auto;
-}
-.cmp-menu-down .cmp-flyout {
-  top: 0;
-  bottom: auto;
-}
 .cmp-roles {
   display: flex; flex-direction: column; gap: 2px;
   max-height: min(320px, 45vh);
@@ -5365,9 +5339,10 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   position: absolute;
   bottom: 0;
   width: 300px;
-  max-height: min(360px, 55vh);
+  max-height: min(360px, 55vh, var(--cmp-menu-max-height, 360px));
   z-index: 42;
 }
+[data-placement="down"] .menu.rms-pop.cmp-flyout { top: 0; bottom: auto; }
 .menu.rms-pop.cmp-flyout[hidden] { display: none; }
 .cmp-flyout.side-right { left: calc(100% + 8px); }
 .cmp-flyout.side-left { right: calc(100% + 8px); }

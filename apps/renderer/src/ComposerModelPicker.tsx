@@ -12,6 +12,7 @@
  * Runtime 把选择记到下一轮用户对话，当前请求和自动重试仍用原模型。
  */
 
+import { useComposerPopover } from "./composer/useComposerPopover";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 import { beginConnectionDisplay, connectionDisplaySource, getConnectionCached } from "./conversationWorkspace/projectReads";
@@ -169,7 +170,7 @@ export function ComposerModelMenu({
   const [flyoutSide, setFlyoutSide] = useState<FlyoutSide>("right");
   if (flyout === "sampling" && !sampling) setFlyout(null);
   const flyoutTimer = useRef<number | undefined>(undefined);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuRef = useComposerPopover(true, { align: placement === "down" ? "left" : "right", placement });
 
   useEffect(() => () => window.clearTimeout(flyoutTimer.current), []);
 
@@ -265,7 +266,7 @@ export function ComposerModelMenu({
     <>
       <div className="approval-menu-backdrop" onClick={onClose} />
       <div
-        className={`cmp-menu${placement === "down" ? " cmp-menu-down" : ""}`}
+        className="cmp-menu"
         role="menu"
         aria-label={t("composer.selectModel")}
         ref={menuRef}

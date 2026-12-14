@@ -140,6 +140,8 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 
 ## 对话与 Composer
 
+输入框弹窗共用三处实现。补全、命令参数和秘密命名使用 `styles/workbench.css` 中的 `.cm-mention` 外框，候选列表使用 `composer/CompletionList.tsx`。工具栏菜单和输入历史等浮层通过 `composer/useComposerPopover.ts` 定位。长文本、图片和输入确认由 `composer/ComposerDialog.tsx` 统一处理遮罩、焦点和键盘操作。
+
 | 功能 | 入口 | 命令 / query 与边界 |
 | --- | --- | --- |
 | 多图发送 / 图片大小提示 | `composer/{promptImages,importAttachment}.ts`、`workbench/WorkbenchCanvas.tsx`；Runtime `services/staged-prompt-images.ts`、`bridge-dispatcher.ts` | 小图随消息发送，大图经 `composer.image.stage` 分块暂存，执行命令时按原顺序取回。磁盘文件仍走路径引用。 |

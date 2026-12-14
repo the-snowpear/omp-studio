@@ -8,7 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { createPortal } from "react-dom";
+import { ComposerDialog } from "./ComposerDialog";
 import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
@@ -77,8 +77,6 @@ export function ImageAnnotatorModal({ image, onConfirm, onClose, onError, disabl
   const window = surfaceWindow(document);
   const titleId = useId();
   const hintId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -106,23 +104,6 @@ export function ImageAnnotatorModal({ image, onConfirm, onClose, onError, disabl
       mountedRef.current = false;
     };
   }, []);
-
-  useLayoutEffect(() => {
-    const opener = document.activeElement;
-    closeRef.current?.focus({ preventScroll: true });
-    const containFocus = (event: FocusEvent) => {
-      if (!dialogRef.current?.contains(event.target as Node)) {
-        closeRef.current?.focus({ preventScroll: true });
-      }
-    };
-    document.addEventListener("focusin", containFocus);
-    return () => {
-      document.removeEventListener("focusin", containFocus);
-      if (opener instanceof window.HTMLElement && opener.isConnected) {
-        opener.focus({ preventScroll: true });
-      }
-    };
-  }, [document, window]);
 
   useLayoutEffect(() => {
     dragRef.current = null;
@@ -228,54 +209,36 @@ export function ImageAnnotatorModal({ image, onConfirm, onClose, onError, disabl
     setError("");
   }, [busy]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (textDraft !== null) {
-          setTextDraft(null);
-          canvasRef.current?.focus({ preventScroll: true });
-          return;
-        }
-        if (dragRef.current !== null) {
-          dragRef.current = null;
-          setDraftOp(null);
-          return;
-        }
-        if (!busy) onClose();
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (textDraft !== null) {
+        setTextDraft(null);
+        canvasRef.current?.focus({ preventScroll: true });
         return;
       }
-      if (
-        isPrimaryModifier(event) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "z"
-      ) {
-        if (textDraft !== null && document.activeElement === textInputRef.current) return;
-        event.preventDefault();
-        event.stopPropagation();
-        handleUndo();
+      if (dragRef.current !== null) {
+        dragRef.current = null;
+        setDraftOp(null);
         return;
       }
-      if (event.key === "Tab") {
-        event.preventDefault();
-        event.stopPropagation();
-        const focusables = Array.from(
-          dialogRef.current?.querySelectorAll<HTMLElement>(
-            "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex='0']",
-          ) ?? [],
-        );
-        if (focusables.length === 0) return;
-        const index = focusables.indexOf(document.activeElement as HTMLElement);
-        const nextIndex = (index + (event.shiftKey ? -1 : 1) + focusables.length) % focusables.length;
-        focusables[nextIndex]?.focus({ preventScroll: true });
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [busy, document, handleUndo, onClose, textDraft, window]);
+      if (!busy) onClose();
+      return;
+    }
+    if (
+      isPrimaryModifier(event) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "z"
+    ) {
+      if (textDraft !== null && document.activeElement === textInputRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      handleUndo();
+      return;
+    }
+  };
 
   const canvasPoint = (event: ReactPointerEvent<HTMLCanvasElement>): AnnotationPoint => {
     const canvas = event.currentTarget;
@@ -401,299 +364,277 @@ export function ImageAnnotatorModal({ image, onConfirm, onClose, onError, disabl
   const hasAnnotations = ops.length > 0 || textDraft !== null;
   const undoShortcut = formatShortcut(SHORTCUTS.undo, "hint");
 
-  return createPortal(
-    <div
-      className="img-annotator-backdrop"
-      role="presentation"
-      onKeyDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-      onPointerDown={(event) => event.stopPropagation()}
-      onPointerMove={(event) => event.stopPropagation()}
-      onPointerUp={(event) => event.stopPropagation()}
-      onMouseDown={(event) => {
-        event.stopPropagation();
-        if (event.target === event.currentTarget && !busy) onClose();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        className="img-annotator-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={hintId}
+  return <ComposerDialog className="img-annotator-dialog" backdropClass="img-annotator-backdrop"
+    aria-labelledby={titleId} aria-describedby={hintId} onKey={onKeyDown}
+    onDismiss={() => { if (!busy) onClose(); }}>
+    <header className="img-annotator-header">
+      <Icon name="pencil" />
+      <h2 id={titleId} className="img-annotator-title">
+        {t("composer.imageAnnotate.title", { label: image.label })}
+      </h2>
+      {ready ? (
+        <span className="img-annotator-dims">{naturalWidth} × {naturalHeight}</span>
+      ) : null}
+      <button
+        data-initial-focus=""
+        type="button"
+        className="icon-btn"
+        aria-label={t("composer.imageAnnotate.close")}
+        data-tip={t("composer.imageAnnotate.close")}
+        disabled={busy}
+        onClick={onClose}
       >
-        <header className="img-annotator-header">
-          <Icon name="pencil" />
-          <h2 id={titleId} className="img-annotator-title">
-            {t("composer.imageAnnotate.title", { label: image.label })}
-          </h2>
-          {ready ? (
-            <span className="img-annotator-dims">{naturalWidth} × {naturalHeight}</span>
-          ) : null}
-          <button
-            ref={closeRef}
-            type="button"
-            className="icon-btn"
-            aria-label={t("composer.imageAnnotate.close")}
-            data-tip={t("composer.imageAnnotate.close")}
-            disabled={busy}
-            onClick={onClose}
-          >
-            <Icon name="x" />
-          </button>
-        </header>
+        <Icon name="x" />
+      </button>
+    </header>
 
-        <div className="img-annotator-toolbar">
-          <div className="img-annotator-group" role="group" aria-label={t("composer.imageAnnotate.toolsAria")}>
-            <button
-              type="button"
-              className="btn img-annotator-tool"
-              aria-pressed={tool === "pen"}
-              aria-label={t("composer.imageAnnotate.toolPen")}
-              data-tip={t("composer.imageAnnotate.toolPen")}
-              disabled={busy || !ready}
-              onClick={() => selectTool("pen")}
-            >
-              <Icon name="pencil" extra="sm" />
-              <span>{t("composer.imageAnnotate.toolPen")}</span>
-            </button>
-            <button
-              type="button"
-              className="btn img-annotator-tool"
-              aria-pressed={tool === "rect"}
-              aria-label={t("composer.imageAnnotate.toolRect")}
-              data-tip={t("composer.imageAnnotate.toolRect")}
-              disabled={busy || !ready}
-              onClick={() => selectTool("rect")}
-            >
-              <Icon name="box" extra="sm" />
-              <span>{t("composer.imageAnnotate.toolRect")}</span>
-            </button>
-            <button
-              type="button"
-              className="btn img-annotator-tool"
-              aria-pressed={tool === "arrow"}
-              aria-label={t("composer.imageAnnotate.toolArrow")}
-              data-tip={t("composer.imageAnnotate.toolArrow")}
-              disabled={busy || !ready}
-              onClick={() => selectTool("arrow")}
-            >
-              <ArrowToolIcon />
-              <span>{t("composer.imageAnnotate.toolArrow")}</span>
-            </button>
-            <button
-              type="button"
-              className="btn img-annotator-tool"
-              aria-pressed={tool === "text"}
-              aria-label={t("composer.imageAnnotate.toolText")}
-              data-tip={t("composer.imageAnnotate.toolText")}
-              disabled={busy || !ready}
-              onClick={() => selectTool("text")}
-            >
-              <Icon name="type" extra="sm" />
-              <span>{t("composer.imageAnnotate.toolText")}</span>
-            </button>
-          </div>
-
-          <span className="img-annotator-sep" aria-hidden="true" />
-
-          <div className="img-annotator-group" role="group" aria-label={t("composer.imageAnnotate.sizesAria")}>
-            {ANNOTATION_SIZES.map((preset) => {
-              const labelKey =
-                preset === "small"
-                  ? "composer.imageAnnotate.sizeSmall"
-                  : preset === "medium"
-                    ? "composer.imageAnnotate.sizeMedium"
-                    : "composer.imageAnnotate.sizeLarge";
-              const label = t(labelKey);
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  className="img-annotator-size"
-                  aria-pressed={sizePreset === preset}
-                  aria-label={label}
-                  data-tip={label}
-                  disabled={busy || !ready}
-                  onClick={() => setSizePreset(preset)}
-                >
-                  <span className="img-annotator-size-dot" data-size={preset} aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
-
-          <span className="img-annotator-sep" aria-hidden="true" />
-
-          <div className="img-annotator-colors" role="group" aria-label={t("composer.imageAnnotate.colorsAria")}>
-            {ANNOTATION_COLORS.map((entry) => {
-              const colorName = t(`composer.imageAnnotate.colorNames.${entry.id}`);
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className="img-annotator-swatch"
-                  style={{ backgroundColor: entry.value }}
-                  aria-pressed={color.toLowerCase() === entry.value.toLowerCase()}
-                  aria-label={colorName}
-                  data-tip={colorName}
-                  disabled={busy || !ready}
-                  onClick={() => setColor(entry.value)}
-                />
-              );
-            })}
-            <label
-              className={`img-annotator-color-picker${busy || !ready ? " is-disabled" : ""}`}
-              data-tip={t("composer.imageAnnotate.customColor")}
-            >
-              <Icon name="palette" extra="sm" />
-              <input
-                type="color"
-                value={color}
-                aria-label={t("composer.imageAnnotate.customColor")}
-                disabled={busy || !ready}
-                onChange={(event) => setColor(event.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="img-annotator-group img-annotator-history">
-            <button
-              type="button"
-              className="btn outline"
-              aria-label={t("composer.imageAnnotate.undo")}
-              data-tip={t("composer.imageAnnotate.undoTip", { shortcut: undoShortcut })}
-              disabled={busy || ops.length === 0}
-              onClick={handleUndo}
-            >
-              <Icon name="undo" extra="sm" />
-              <span>{t("composer.imageAnnotate.undo")}</span>
-            </button>
-            <button
-              type="button"
-              className="btn outline"
-              aria-label={t("composer.imageAnnotate.reset")}
-              data-tip={t("composer.imageAnnotate.resetTip")}
-              disabled={busy || !hasAnnotations}
-              onClick={handleReset}
-            >
-              <Icon name="refresh" extra="sm" />
-              <span>{t("composer.imageAnnotate.reset")}</span>
-            </button>
-          </div>
-        </div>
-
-        <div ref={stageRef} className="img-annotator-stage">
-          <img
-            ref={imgRef}
-            className="img-annotator-source"
-            src={image.url}
-            alt=""
-            aria-hidden="true"
-            onLoad={(event) => {
-              const img = event.currentTarget;
-              setNaturalSize({
-                width: img.naturalWidth || 800,
-                height: img.naturalHeight || 600,
-              });
-              setLoadError(false);
-            }}
-            onError={() => {
-              setNaturalSize(null);
-              setLoadError(true);
-            }}
-          />
-
-          {loadError ? (
-            <div className="img-annotator-state is-error" role="alert">
-              <Icon name="alert-c" />
-              <p>{t("composer.imageAnnotate.loadFailed")}</p>
-            </div>
-          ) : naturalSize === null ? (
-            <div className="img-annotator-state" role="status">
-              <span className="spinner" aria-hidden="true" />
-              <p>{t("composer.imageAnnotate.loading")}</p>
-            </div>
-          ) : (
-            <div
-              className="img-annotator-canvas-wrap"
-              style={{ width: displayWidth, height: displayHeight }}
-            >
-              <canvas
-                ref={canvasRef}
-                className="img-annotator-canvas"
-                data-tool={tool}
-                tabIndex={0}
-                role="img"
-                aria-label={t("composer.imageAnnotate.canvasAria")}
-                style={{ width: displayWidth, height: displayHeight }}
-                onPointerDown={onCanvasPointerDown}
-                onPointerMove={onCanvasPointerMove}
-                onPointerUp={finishDrag}
-                onPointerCancel={finishDrag}
-              />
-              {textDraft !== null ? (
-                <div
-                  className="img-annotator-text-box"
-                  style={{
-                    left: `${Math.min(80, Math.max(0, (textDraft.x / naturalWidth) * 100))}%`,
-                    top: `${Math.min(80, Math.max(0, (textDraft.y / naturalHeight) * 100))}%`,
-                  }}
-                >
-                  <textarea
-                    ref={textInputRef}
-                    className="img-annotator-text-input"
-                    value={textDraft.value}
-                    rows={2}
-                    placeholder={t("composer.imageAnnotate.textPlaceholder")}
-                    aria-label={t("composer.imageAnnotate.textInputAria")}
-                    style={{
-                      color,
-                      fontSize: `${Math.max(12, Math.round(metrics.fontSize * (displayWidth / naturalWidth)))}px`,
-                    }}
-                    onChange={(event) => {
-                      const next = event.target.value;
-                      setTextDraft((current) => (current === null ? null : { ...current, value: next }));
-                    }}
-                    onKeyDown={onTextKeyDown}
-                  />
-                  <span className="img-annotator-text-hint">{t("composer.imageAnnotate.textHint")}</span>
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
-
-        <footer className="img-annotator-footer">
-          {disabled ? <p id={hintId} role="status" className="img-annotator-status">{t("composer.imageAnnotate.saveUnavailable")}</p> : error ? (
-            <p id={hintId} role="alert" className="img-annotator-status is-error">
-              {error}
-            </p>
-          ) : (
-            <p id={hintId} className="img-annotator-status">
-              {!hasAnnotations && ready
-                ? t("composer.imageAnnotate.emptyNotice")
-                : t("composer.imageAnnotate.hint", { undoShortcut })}
-            </p>
-          )}
-          <div className="img-annotator-actions">
-            <button type="button" className="btn outline" disabled={busy} onClick={onClose}>
-              {t("composer.imageAnnotate.cancel")}
-            </button>
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busy || disabled || !ready}
-              onClick={() => void handleConfirm()}
-            >
-              <Icon name="check" extra="sm" />
-              <span>{busy ? t("composer.imageAnnotate.confirming") : t("composer.imageAnnotate.confirm")}</span>
-            </button>
-          </div>
-        </footer>
+    <div className="img-annotator-toolbar">
+      <div className="img-annotator-group" role="group" aria-label={t("composer.imageAnnotate.toolsAria")}>
+        <button
+          type="button"
+          className="btn img-annotator-tool"
+          aria-pressed={tool === "pen"}
+          aria-label={t("composer.imageAnnotate.toolPen")}
+          data-tip={t("composer.imageAnnotate.toolPen")}
+          disabled={busy || !ready}
+          onClick={() => selectTool("pen")}
+        >
+          <Icon name="pencil" extra="sm" />
+          <span>{t("composer.imageAnnotate.toolPen")}</span>
+        </button>
+        <button
+          type="button"
+          className="btn img-annotator-tool"
+          aria-pressed={tool === "rect"}
+          aria-label={t("composer.imageAnnotate.toolRect")}
+          data-tip={t("composer.imageAnnotate.toolRect")}
+          disabled={busy || !ready}
+          onClick={() => selectTool("rect")}
+        >
+          <Icon name="box" extra="sm" />
+          <span>{t("composer.imageAnnotate.toolRect")}</span>
+        </button>
+        <button
+          type="button"
+          className="btn img-annotator-tool"
+          aria-pressed={tool === "arrow"}
+          aria-label={t("composer.imageAnnotate.toolArrow")}
+          data-tip={t("composer.imageAnnotate.toolArrow")}
+          disabled={busy || !ready}
+          onClick={() => selectTool("arrow")}
+        >
+          <ArrowToolIcon />
+          <span>{t("composer.imageAnnotate.toolArrow")}</span>
+        </button>
+        <button
+          type="button"
+          className="btn img-annotator-tool"
+          aria-pressed={tool === "text"}
+          aria-label={t("composer.imageAnnotate.toolText")}
+          data-tip={t("composer.imageAnnotate.toolText")}
+          disabled={busy || !ready}
+          onClick={() => selectTool("text")}
+        >
+          <Icon name="type" extra="sm" />
+          <span>{t("composer.imageAnnotate.toolText")}</span>
+        </button>
       </div>
-    </div>,
-    document.body,
-  );
+
+      <span className="img-annotator-sep" aria-hidden="true" />
+
+      <div className="img-annotator-group" role="group" aria-label={t("composer.imageAnnotate.sizesAria")}>
+        {ANNOTATION_SIZES.map((preset) => {
+          const labelKey =
+            preset === "small"
+              ? "composer.imageAnnotate.sizeSmall"
+              : preset === "medium"
+                ? "composer.imageAnnotate.sizeMedium"
+                : "composer.imageAnnotate.sizeLarge";
+          const label = t(labelKey);
+          return (
+            <button
+              key={preset}
+              type="button"
+              className="img-annotator-size"
+              aria-pressed={sizePreset === preset}
+              aria-label={label}
+              data-tip={label}
+              disabled={busy || !ready}
+              onClick={() => setSizePreset(preset)}
+            >
+              <span className="img-annotator-size-dot" data-size={preset} aria-hidden="true" />
+            </button>
+          );
+        })}
+      </div>
+
+      <span className="img-annotator-sep" aria-hidden="true" />
+
+      <div className="img-annotator-colors" role="group" aria-label={t("composer.imageAnnotate.colorsAria")}>
+        {ANNOTATION_COLORS.map((entry) => {
+          const colorName = t(`composer.imageAnnotate.colorNames.${entry.id}`);
+          return (
+            <button
+              key={entry.id}
+              type="button"
+              className="img-annotator-swatch"
+              style={{ backgroundColor: entry.value }}
+              aria-pressed={color.toLowerCase() === entry.value.toLowerCase()}
+              aria-label={colorName}
+              data-tip={colorName}
+              disabled={busy || !ready}
+              onClick={() => setColor(entry.value)}
+            />
+          );
+        })}
+        <label
+          className={`img-annotator-color-picker${busy || !ready ? " is-disabled" : ""}`}
+          data-tip={t("composer.imageAnnotate.customColor")}
+        >
+          <Icon name="palette" extra="sm" />
+          <input
+            type="color"
+            value={color}
+            aria-label={t("composer.imageAnnotate.customColor")}
+            disabled={busy || !ready}
+            onChange={(event) => setColor(event.target.value)}
+          />
+        </label>
+      </div>
+
+      <div className="img-annotator-group img-annotator-history">
+        <button
+          type="button"
+          className="btn outline"
+          aria-label={t("composer.imageAnnotate.undo")}
+          data-tip={t("composer.imageAnnotate.undoTip", { shortcut: undoShortcut })}
+          disabled={busy || ops.length === 0}
+          onClick={handleUndo}
+        >
+          <Icon name="undo" extra="sm" />
+          <span>{t("composer.imageAnnotate.undo")}</span>
+        </button>
+        <button
+          type="button"
+          className="btn outline"
+          aria-label={t("composer.imageAnnotate.reset")}
+          data-tip={t("composer.imageAnnotate.resetTip")}
+          disabled={busy || !hasAnnotations}
+          onClick={handleReset}
+        >
+          <Icon name="refresh" extra="sm" />
+          <span>{t("composer.imageAnnotate.reset")}</span>
+        </button>
+      </div>
+    </div>
+
+    <div ref={stageRef} className="img-annotator-stage">
+      <img
+        ref={imgRef}
+        className="img-annotator-source"
+        src={image.url}
+        alt=""
+        aria-hidden="true"
+        onLoad={(event) => {
+          const img = event.currentTarget;
+          setNaturalSize({
+            width: img.naturalWidth || 800,
+            height: img.naturalHeight || 600,
+          });
+          setLoadError(false);
+        }}
+        onError={() => {
+          setNaturalSize(null);
+          setLoadError(true);
+        }}
+      />
+
+      {loadError ? (
+        <div className="img-annotator-state is-error" role="alert">
+          <Icon name="alert-c" />
+          <p>{t("composer.imageAnnotate.loadFailed")}</p>
+        </div>
+      ) : naturalSize === null ? (
+        <div className="img-annotator-state" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <p>{t("composer.imageAnnotate.loading")}</p>
+        </div>
+      ) : (
+        <div
+          className="img-annotator-canvas-wrap"
+          style={{ width: displayWidth, height: displayHeight }}
+        >
+          <canvas
+            ref={canvasRef}
+            className="img-annotator-canvas"
+            data-tool={tool}
+            tabIndex={0}
+            role="img"
+            aria-label={t("composer.imageAnnotate.canvasAria")}
+            style={{ width: displayWidth, height: displayHeight }}
+            onPointerDown={onCanvasPointerDown}
+            onPointerMove={onCanvasPointerMove}
+            onPointerUp={finishDrag}
+            onPointerCancel={finishDrag}
+          />
+          {textDraft !== null ? (
+            <div
+              className="img-annotator-text-box"
+              style={{
+                left: `${Math.min(80, Math.max(0, (textDraft.x / naturalWidth) * 100))}%`,
+                top: `${Math.min(80, Math.max(0, (textDraft.y / naturalHeight) * 100))}%`,
+              }}
+            >
+              <textarea
+                ref={textInputRef}
+                className="img-annotator-text-input"
+                value={textDraft.value}
+                rows={2}
+                placeholder={t("composer.imageAnnotate.textPlaceholder")}
+                aria-label={t("composer.imageAnnotate.textInputAria")}
+                style={{
+                  color,
+                  fontSize: `${Math.max(12, Math.round(metrics.fontSize * (displayWidth / naturalWidth)))}px`,
+                }}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setTextDraft((current) => (current === null ? null : { ...current, value: next }));
+                }}
+                onKeyDown={onTextKeyDown}
+              />
+              <span className="img-annotator-text-hint">{t("composer.imageAnnotate.textHint")}</span>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+
+    <footer className="img-annotator-footer">
+      {disabled ? <p id={hintId} role="status" className="img-annotator-status">{t("composer.imageAnnotate.saveUnavailable")}</p> : error ? (
+        <p id={hintId} role="alert" className="img-annotator-status is-error">
+          {error}
+        </p>
+      ) : (
+        <p id={hintId} className="img-annotator-status">
+          {!hasAnnotations && ready
+            ? t("composer.imageAnnotate.emptyNotice")
+            : t("composer.imageAnnotate.hint", { undoShortcut })}
+        </p>
+      )}
+      <div className="img-annotator-actions">
+        <button type="button" className="btn outline" disabled={busy} onClick={onClose}>
+          {t("composer.imageAnnotate.cancel")}
+        </button>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy || disabled || !ready}
+          onClick={() => void handleConfirm()}
+        >
+          <Icon name="check" extra="sm" />
+          <span>{busy ? t("composer.imageAnnotate.confirming") : t("composer.imageAnnotate.confirm")}</span>
+        </button>
+      </div>
+    </footer>
+  </ComposerDialog>;
 }

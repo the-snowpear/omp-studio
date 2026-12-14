@@ -12,7 +12,7 @@ export function SecretNamePopover({ onSave, onClose, onNotSecret }: { onSave(nam
   const inputId = useId();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  return <form className="cm-secret-name" role="dialog" aria-label={zh ? "命名秘密" : "Name secret"}
+  return <form className="cm-mention cm-secret-name" role="dialog" aria-label={zh ? "命名秘密" : "Name secret"}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) onClose(); }}
     onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); } }}
     onSubmit={event => {

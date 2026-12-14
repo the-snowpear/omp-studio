@@ -9,10 +9,11 @@
  * 会话模式只编辑下一条消息。已生效的模式必须单独退出。
  */
 
+import { useComposerPopover } from "./composer/useComposerPopover";
 import type { ComposerActions } from "./composer/ComposerShortcuts";
 import { AppSelect } from "./AppSelect";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 
 import type { CommandInput, CommandName } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
@@ -142,7 +143,7 @@ export function ComposerModePicker({
   const [togglesOpen, setTogglesOpen] = useOwnerState(scope, false);
   const [flyoutSide, setFlyoutSide] = useState<"right" | "left">("right");
   const [local, setLocal] = useOwnerState<PreviewLayer3>(scope, PREVIEW_OFF);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuRef = useComposerPopover(open, { align: "left" });
   const buttonRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!hasComposerActions) return;
@@ -161,33 +162,6 @@ export function ComposerModePicker({
     observer.observe(bar, { attributes: true, attributeFilter: ["data-collapse"] });
     return () => observer.disconnect();
   }, [hasComposerActions, scope]);
-  const [menuHeight, setMenuHeight] = useState(380);
-  const [menuInset, setMenuInset] = useState(0);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const measure = () => {
-      const menu = menuRef.current;
-      if (!menu) return;
-      setMenuHeight(Math.max(100, menu.getBoundingClientRect().bottom - 44));
-      if (unifiedTools && buttonRef.current) {
-        setMenuInset(Math.min(0, window.innerWidth - 8 - buttonRef.current.getBoundingClientRect().left - menu.offsetWidth));
-      }
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    const bar = unifiedTools ? buttonRef.current?.closest(".composer-bar") : null;
-    const resizeObserver = bar ? new ResizeObserver(measure) : undefined;
-    const collapseObserver = bar ? new MutationObserver(measure) : undefined;
-    if (bar) {
-      resizeObserver?.observe(bar);
-      collapseObserver?.observe(bar, { attributes: true, attributeFilter: ["data-collapse"] });
-    }
-    return () => {
-      window.removeEventListener("resize", measure);
-      resizeObserver?.disconnect();
-      collapseObserver?.disconnect();
-    };
-  }, [open, section, unifiedTools]);
   const flyoutTimer = useOwnerRef<number | undefined>(scope, undefined);
 
   useEffect(() => () => window.clearTimeout(flyoutTimer.current), [flyoutTimer]);
@@ -441,7 +415,6 @@ export function ComposerModePicker({
             <div className="approval-menu-backdrop" onClick={close} />
             <div
               className={`approval-menu cmp-mode-menu${unifiedTools ? " cmp-tools-menu" : ""}`}
-              style={{ "--cmp-menu-max-height": `${menuHeight}px`, ...(unifiedTools ? { left: menuInset } : {}) } as CSSProperties}
               role="menu"
               aria-label={t(unifiedTools ? "composer.moreTools" : "composer.sessionMode")}
               ref={menuRef}

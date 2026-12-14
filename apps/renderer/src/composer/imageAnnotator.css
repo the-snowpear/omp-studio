@@ -1,35 +1,6 @@
-.img-annotator-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-  display: grid;
-  place-items: center;
-  padding: var(--sp-24);
-  background: rgba(15, 15, 25, 0.56);
-  animation: var(--motion-fade);
-  -webkit-app-region: no-drag;
-}
-:root[data-theme="dark"] .img-annotator-backdrop {
-  background: rgba(0, 0, 0, 0.72);
-}
-
-.img-annotator-dialog {
-  position: relative;
-  display: flex;
-  flex-direction: column;
+.modal.img-annotator-dialog {
   width: min(980px, 100%);
   height: min(760px, 100%);
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--border-float);
-  border-radius: var(--r-10);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-modal);
-  font-family: var(--font-ui);
-  font-size: var(--fs-12);
-  animation: var(--motion-sheet);
 }
 
 .img-annotator-header {
@@ -337,7 +308,7 @@
 }
 
 @media (max-width: 640px), (max-height: 520px) {
-  .img-annotator-backdrop { padding: var(--sp-8); }
+  .modal-backdrop.img-annotator-backdrop { padding: var(--sp-8); }
   .img-annotator-toolbar { gap: var(--sp-4); padding: var(--sp-6) var(--sp-8); }
   .img-annotator-stage { padding: var(--sp-8); }
 }

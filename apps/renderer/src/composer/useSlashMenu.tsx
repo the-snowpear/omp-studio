@@ -296,6 +296,6 @@ export function useSlashMenu({
       if (ok !== false && version === revision.current) finishPanel();
       return ok !== false;
     }} /> : open ? <CommandMenu query={query} items={items} activeIndex={selection.index} onSelect={accept}
-      onHover={index => select({ index, explicit: false })} /> : null,
+      keyboardActive={selection.explicit} onHover={index => select({ index, explicit: false })} /> : null,
   };
 }

@@ -1,5 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
-import { createPortal } from "react-dom";
+import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { ComposerDialog } from "./ComposerDialog";
 import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
 import { pickLocale, useI18n } from "../i18n";
 import { Icon } from "../icons";
@@ -83,7 +83,6 @@ export function ImagePreview({ image, onClose, onError, actionsEnabled = true }:
   const window = surfaceWindow(document);
   const chrome = window.ompStudioChrome;
   const hintId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -102,20 +101,6 @@ export function ImagePreview({ image, onClose, onError, actionsEnabled = true }:
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [imageFailed, setImageFailed] = useState(false);
-
-  // The opener and focus listeners belong to this surface, not the main window.
-  useLayoutEffect(() => {
-    const opener = document.activeElement;
-    closeRef.current?.focus({ preventScroll: true });
-    const containFocus = (event: FocusEvent) => {
-      if (!dialogRef.current?.contains(event.target as Node)) closeRef.current?.focus({ preventScroll: true });
-    };
-    document.addEventListener("focusin", containFocus);
-    return () => {
-      document.removeEventListener("focusin", containFocus);
-      if (opener instanceof window.HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, [document, window]);
 
   useLayoutEffect(() => {
     // Invalidate before paint, including replacements that reuse the display URL.
@@ -151,31 +136,10 @@ export function ImagePreview({ image, onClose, onError, actionsEnabled = true }:
     return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
   }, [window]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (menu !== null) {
-          setMenu(null);
-          viewportRef.current?.focus({ preventScroll: true });
-        } else onClose();
-      } else if (event.key === "Tab") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (menu !== null) {
-          setMenu(null);
-          viewportRef.current?.focus({ preventScroll: true });
-          return;
-        }
-        const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), [tabindex='0']") ?? []);
-        const index = items.indexOf(document.activeElement as HTMLElement);
-        items[(index + (event.shiftKey ? -1 : 1) + items.length) % items.length]?.focus({ preventScroll: true });
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [document, window, menu, onClose]);
+  const dismissMenu = () => {
+    setMenu(null);
+    viewportRef.current?.focus({ preventScroll: true });
+  };
 
   useLayoutEffect(() => {
     if (!menu) return;
@@ -286,148 +250,137 @@ export function ImagePreview({ image, onClose, onError, actionsEnabled = true }:
   const copyUnavailable = !chrome?.copyImage;
   const saveUnavailable = !chrome?.saveImage;
 
-  return createPortal(
-    <div
-      className="img-preview-backdrop"
-      role="presentation"
-      onKeyDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-      onPointerDown={(event) => event.stopPropagation()}
-      onPointerMove={(event) => event.stopPropagation()}
-      onPointerUp={(event) => event.stopPropagation()}
-      onMouseDown={(event) => {
-        event.stopPropagation();
-        if (menu !== null && !menuRef.current?.contains(event.target as Node)) {
-          setMenu(null);
-          viewportRef.current?.focus({ preventScroll: true });
-          return;
-        }
-        if (event.target === event.currentTarget) onClose();
-      }}
-      onContextMenu={(event) => event.preventDefault()}
-    >
-      <div ref={dialogRef} className="img-preview-dialog" role="dialog" aria-modal="true" aria-label={zh ? `预览${image.label}` : `Preview ${image.label}`} aria-describedby={hintId}>
-        <header className="img-preview-header">
-          <span className="img-preview-title" data-tip={image.label}>{image.label}</span>
-          <div className="img-preview-actions" role="group" aria-label={zh ? "图片操作" : "Image actions"}>
-            <button type="button" className="btn" disabled={!actionsEnabled || busy !== null || copyUnavailable} onClick={() => void runAction("copy")}>
-              <Icon name="copy" extra="sm" />{busy === "copy" ? (zh ? "复制中…" : "Copying…") : (zh ? "复制" : "Copy")}
-            </button>
-            <button type="button" className="btn" disabled={!actionsEnabled || busy !== null || saveUnavailable} onClick={() => void runAction("save")}>
-              <Icon name="save" extra="sm" />{busy === "save" ? (zh ? "保存中…" : "Saving…") : (zh ? "另存为" : "Save as")}
-            </button>
-            <button ref={closeRef} type="button" className="btn img-preview-close" aria-label={zh ? "关闭预览" : "Close preview"} onClick={onClose}>
-              <Icon name="x" extra="sm" />{zh ? "关闭" : "Close"}
-            </button>
-          </div>
-        </header>
-        <div className="img-preview-zoom" role="group" aria-label={zh ? "图片缩放" : "Image zoom"}>
-          <button type="button" className="btn" disabled={!size} aria-pressed={zoom === "fit"} onClick={() => changeZoom("fit")}>{zh ? "适应窗口" : "Fit"}</button>
-          <button type="button" className="btn" disabled={!size} aria-pressed={zoom === 1} onClick={() => changeZoom(1)}>100%</button>
-          <button type="button" className="btn" disabled={!size || scale <= MIN_ZOOM} onClick={() => changeZoom(Math.max(MIN_ZOOM, scale / 1.25))}>{zh ? "缩小" : "Zoom out"}</button>
-          <output className="img-preview-scale" aria-label={zh ? "缩放比例" : "Zoom level"}>{size ? `${Number((scale * 100).toFixed(1))}%` : "—"}</output>
-          <button type="button" className="btn" disabled={!size || scale >= MAX_ZOOM} onClick={() => changeZoom(Math.min(MAX_ZOOM, scale * 1.25))}>{zh ? "放大" : "Zoom in"}</button>
-        </div>
-        <div
-          ref={viewportRef}
-          className={`img-preview-viewport${canPan ? " is-pannable" : ""}${dragging ? " is-dragging" : ""}`}
-          role="region"
-          aria-label={zh ? "图片查看区域" : "Image viewport"}
-          tabIndex={0}
-          onContextMenu={openMenu}
-          onKeyDown={(event) => {
-            if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-            event.preventDefault();
-            const rect = event.currentTarget.getBoundingClientRect();
-            setMenu({ x: rect.left + 16, y: rect.top + 16 });
-          }}
-          onPointerDown={(event) => {
-            // Only pan the local scrollbox. Touch keeps native scroll/pinch gestures.
-            if (event.button !== 0 || event.pointerType === "touch" || !canPan || event.target === event.currentTarget) return;
-            const element = event.currentTarget;
-            event.preventDefault();
-            element.focus({ preventScroll: true });
-            element.setPointerCapture?.(event.pointerId);
-            dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop };
-            setDragging(true);
-          }}
-          onPointerMove={(event) => {
-            const drag = dragRef.current;
-            if (!drag || drag.id !== event.pointerId) return;
-            event.currentTarget.scrollLeft = drag.left + drag.x - event.clientX;
-            event.currentTarget.scrollTop = drag.top + drag.y - event.clientY;
-          }}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onLostPointerCapture={endDrag}
-        >
-          <div className="img-preview-canvas">
-            <img
-              key={image.url}
-              ref={imageRef}
-              className="img-preview-image"
-              src={image.url}
-              alt={image.label}
-              draggable={false}
-              style={{ width: size ? size.width * scale : undefined, height: size ? size.height * scale : undefined }}
-              onLoad={(event) => {
-                setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
-                setImageFailed(false);
-              }}
-              onError={() => { setSize(null); setImageFailed(true); }}
-            />
-          </div>
-        </div>
-        <footer className="img-preview-footer">
-          <p id={hintId}>
-            {zh
-              ? `100% 表示收到的图片原始尺寸${size ? `（${size.width} × ${size.height}）` : ""}，不代表显示器分辨率。滚动或拖动画面可平移。`
-              : `100% shows the received image dimensions${size ? ` (${size.width} × ${size.height})` : ""}, not display resolution. Scroll or drag to pan.`}
-          </p>
-          {actionsEnabled && (copyUnavailable || saveUnavailable) ? (
-            <p>
-              {copyUnavailable && saveUnavailable
-                ? (zh ? "当前环境不支持复制和另存为图片，请在桌面应用中使用。" : "Copying and saving images are unavailable here; use the desktop app.")
-                : copyUnavailable
-                  ? (zh ? "当前环境不支持复制图片。" : "Copying images is unavailable here.")
-                  : (zh ? "当前环境不支持另存为图片。" : "Saving images is unavailable here.")}
-            </p>
-          ) : null}
-          {imageFailed ? <p role="alert" className="img-preview-error">{zh ? "无法显示这张图片，请关闭后重新打开。" : "Unable to display this image. Close and reopen to try again."}</p> : null}
-          {error ? <p role="alert" className="img-preview-error">{error}</p> : null}
-          <p role="status">
-            {busy
-              ? (busy === "copy" ? (zh ? "正在复制图片…" : "Copying image…") : (zh ? "正在保存图片…" : "Saving image…"))
-              : status || (!size && !imageFailed ? (zh ? "正在载入图片…" : "Loading image…") : "")}
-          </p>
-        </footer>
-        {menu !== null ? (
-          <div
-            ref={menuRef}
-            className="menu img-preview-menu"
-            role="menu"
-            aria-label={zh ? "图片操作" : "Image actions"}
-            tabIndex={-1}
-            style={{ top: menu.y, left: menu.x }}
-            onKeyDown={(event) => {
-              if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-              event.preventDefault();
-              const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
-              const index = items.indexOf(document.activeElement as HTMLButtonElement);
-              const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
-              items[next]?.focus();
-            }}
-          >
-            <button type="button" className="menu-item" role="menuitem" disabled={!actionsEnabled || busy !== null || copyUnavailable} onClick={() => void runAction("copy")}>
-              <Icon name="copy" extra="sm" />{zh ? "复制" : "Copy"}
-            </button>
-            <button type="button" className="menu-item" role="menuitem" disabled={!actionsEnabled || busy !== null || saveUnavailable} onClick={() => void runAction("save")}>
-              <Icon name="save" extra="sm" />{zh ? "保存" : "Save"}
-            </button>
-          </div>
-        ) : null}
+  return <ComposerDialog className="img-preview-dialog" backdropClass="img-preview-backdrop"
+    aria-label={zh ? `预览${image.label}` : `Preview ${image.label}`} aria-describedby={hintId}
+    onDismiss={onClose} onContextMenu={event => event.preventDefault()}
+    onKey={event => {
+      if (menu && (event.key === "Escape" || event.key === "Tab")) {
+        event.preventDefault(); event.stopPropagation(); dismissMenu();
+      }
+    }}
+    onMouseDown={event => {
+      if (menu && !menuRef.current?.contains(event.target as Node)) {
+        event.preventDefault(); dismissMenu();
+      }
+    }}>
+    <header className="img-preview-header">
+      <span className="img-preview-title" data-tip={image.label}>{image.label}</span>
+      <div className="img-preview-actions" role="group" aria-label={zh ? "图片操作" : "Image actions"}>
+        <button type="button" className="btn" disabled={!actionsEnabled || busy !== null || copyUnavailable} onClick={() => void runAction("copy")}>
+          <Icon name="copy" extra="sm" />{busy === "copy" ? (zh ? "复制中…" : "Copying…") : (zh ? "复制" : "Copy")}
+        </button>
+        <button type="button" className="btn" disabled={!actionsEnabled || busy !== null || saveUnavailable} onClick={() => void runAction("save")}>
+          <Icon name="save" extra="sm" />{busy === "save" ? (zh ? "保存中…" : "Saving…") : (zh ? "另存为" : "Save as")}
+        </button>
+        <button ref={closeRef} data-initial-focus="" type="button" className="btn img-preview-close" aria-label={zh ? "关闭预览" : "Close preview"} onClick={onClose}>
+          <Icon name="x" extra="sm" />{zh ? "关闭" : "Close"}
+        </button>
       </div>
-    </div>,
-    document.body,
-  );
+    </header>
+    <div className="img-preview-zoom" role="group" aria-label={zh ? "图片缩放" : "Image zoom"}>
+      <button type="button" className="btn" disabled={!size} aria-pressed={zoom === "fit"} onClick={() => changeZoom("fit")}>{zh ? "适应窗口" : "Fit"}</button>
+      <button type="button" className="btn" disabled={!size} aria-pressed={zoom === 1} onClick={() => changeZoom(1)}>100%</button>
+      <button type="button" className="btn" disabled={!size || scale <= MIN_ZOOM} onClick={() => changeZoom(Math.max(MIN_ZOOM, scale / 1.25))}>{zh ? "缩小" : "Zoom out"}</button>
+      <output className="img-preview-scale" aria-label={zh ? "缩放比例" : "Zoom level"}>{size ? `${Number((scale * 100).toFixed(1))}%` : "—"}</output>
+      <button type="button" className="btn" disabled={!size || scale >= MAX_ZOOM} onClick={() => changeZoom(Math.min(MAX_ZOOM, scale * 1.25))}>{zh ? "放大" : "Zoom in"}</button>
+    </div>
+    <div
+      ref={viewportRef}
+      className={`img-preview-viewport${canPan ? " is-pannable" : ""}${dragging ? " is-dragging" : ""}`}
+      role="region"
+      aria-label={zh ? "图片查看区域" : "Image viewport"}
+      tabIndex={0}
+      onContextMenu={openMenu}
+      onKeyDown={(event) => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        const rect = event.currentTarget.getBoundingClientRect();
+        setMenu({ x: rect.left + 16, y: rect.top + 16 });
+      }}
+      onPointerDown={(event) => {
+        // Only pan the local scrollbox. Touch keeps native scroll/pinch gestures.
+        if (event.button !== 0 || event.pointerType === "touch" || !canPan || event.target === event.currentTarget) return;
+        const element = event.currentTarget;
+        event.preventDefault();
+        element.focus({ preventScroll: true });
+        element.setPointerCapture?.(event.pointerId);
+        dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop };
+        setDragging(true);
+      }}
+      onPointerMove={(event) => {
+        const drag = dragRef.current;
+        if (!drag || drag.id !== event.pointerId) return;
+        event.currentTarget.scrollLeft = drag.left + drag.x - event.clientX;
+        event.currentTarget.scrollTop = drag.top + drag.y - event.clientY;
+      }}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
+    >
+      <div className="img-preview-canvas">
+        <img
+          key={image.url}
+          ref={imageRef}
+          className="img-preview-image"
+          src={image.url}
+          alt={image.label}
+          draggable={false}
+          style={{ width: size ? size.width * scale : undefined, height: size ? size.height * scale : undefined }}
+          onLoad={(event) => {
+            setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
+            setImageFailed(false);
+          }}
+          onError={() => { setSize(null); setImageFailed(true); }}
+        />
+      </div>
+    </div>
+    <footer className="img-preview-footer">
+      <p id={hintId}>
+        {zh
+          ? `100% 表示收到的图片原始尺寸${size ? `（${size.width} × ${size.height}）` : ""}，不代表显示器分辨率。滚动或拖动画面可平移。`
+          : `100% shows the received image dimensions${size ? ` (${size.width} × ${size.height})` : ""}, not display resolution. Scroll or drag to pan.`}
+      </p>
+      {actionsEnabled && (copyUnavailable || saveUnavailable) ? (
+        <p>
+          {copyUnavailable && saveUnavailable
+            ? (zh ? "当前环境不支持复制和另存为图片，请在桌面应用中使用。" : "Copying and saving images are unavailable here; use the desktop app.")
+            : copyUnavailable
+              ? (zh ? "当前环境不支持复制图片。" : "Copying images is unavailable here.")
+              : (zh ? "当前环境不支持另存为图片。" : "Saving images is unavailable here.")}
+        </p>
+      ) : null}
+      {imageFailed ? <p role="alert" className="img-preview-error">{zh ? "无法显示这张图片，请关闭后重新打开。" : "Unable to display this image. Close and reopen to try again."}</p> : null}
+      {error ? <p role="alert" className="img-preview-error">{error}</p> : null}
+      <p role="status">
+        {busy
+          ? (busy === "copy" ? (zh ? "正在复制图片…" : "Copying image…") : (zh ? "正在保存图片…" : "Saving image…"))
+          : status || (!size && !imageFailed ? (zh ? "正在载入图片…" : "Loading image…") : "")}
+      </p>
+    </footer>
+    {menu !== null ? (
+      <div
+        ref={menuRef}
+        className="menu img-preview-menu"
+        role="menu"
+        aria-label={zh ? "图片操作" : "Image actions"}
+        tabIndex={-1}
+        style={{ top: menu.y, left: menu.x }}
+        onKeyDown={(event) => {
+          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+          const index = items.indexOf(document.activeElement as HTMLButtonElement);
+          const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+          items[next]?.focus();
+        }}
+      >
+        <button type="button" className="menu-item" role="menuitem" disabled={!actionsEnabled || busy !== null || copyUnavailable} onClick={() => void runAction("copy")}>
+          <Icon name="copy" extra="sm" />{zh ? "复制" : "Copy"}
+        </button>
+        <button type="button" className="menu-item" role="menuitem" disabled={!actionsEnabled || busy !== null || saveUnavailable} onClick={() => void runAction("save")}>
+          <Icon name="save" extra="sm" />{zh ? "保存" : "Save"}
+        </button>
+      </div>
+    ) : null}
+  </ComposerDialog>;
 }

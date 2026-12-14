@@ -6,6 +6,7 @@
  * 流式 / 压缩中：胶囊仍可点，Runtime 把选择记到下一轮用户对话，本轮工具仍用原档。
  */
 
+import { useComposerPopover } from "./composer/useComposerPopover";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 
@@ -87,6 +88,7 @@ export function ComposerApprovalPicker({
   const { marks } = usePreviewMode();
   const { scope } = useSessionLifetime();
   const [open, setOpen] = useOwnerState(scope, false);
+  const menuRef = useComposerPopover(open, { align: "left" });
   const label = APPROVAL_MODE_LABELS[mode];
 
   const select = (next: ApprovalMode) => {
@@ -118,7 +120,7 @@ export function ComposerApprovalPicker({
         <>
           <div className="approval-menu-backdrop" onClick={() => setOpen(false)} />
           <div
-            className="approval-menu"
+            ref={menuRef} className="approval-menu"
             role="menu"
             aria-label={t("composer.permissionMode")}
             onMouseDown={retainComposerFocus}

@@ -1,3 +1,4 @@
+import { useComposerPopover } from "./useComposerPopover";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_DICTATION_PREPARATION } from "../preview/dictationPreview";
 import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
@@ -65,12 +66,12 @@ export function DictationControl({ client, sessionId, draftId, label = "Composer
   const [copied, setCopied] = useOwnerState(scope, false);
   const [panelDismissed, setPanelDismissed] = useOwnerState(scope, false);
   const root = useRef<HTMLDivElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
   const apiAvailable = !!dictationDesktopApi(window.ompStudioChrome);
   const active = ["inspecting", "preparing", "opening", "recording", "transcribing"].includes(view.phase);
   const recovery = view.recovery;
   const ownRecovery = session.ownsRecovery();
   const open = visible && (menu || active || (!panelDismissed && view.phase !== "off" && (view.phase !== "complete" || !!view.message)));
+  const panel = useComposerPopover(open, { align: "left", anchor: root, width: 390, maxHeight: 540 });
   useEffect(() => { setPanelDismissed(false); setCopied(false); }, [view.phase, recovery?.audioId]);
 
   useLayoutEffect(() => {
@@ -105,21 +106,6 @@ export function DictationControl({ client, sessionId, draftId, label = "Composer
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", key); };
   }, [open, active, recovery, session]);
-  useLayoutEffect(() => {
-    const element = panel.current, anchor = root.current;
-    if (!open || !element || !anchor) return;
-    const place = () => {
-      const rect = anchor.getBoundingClientRect();
-      const width = Math.min(390, window.innerWidth - 32);
-      element.style.left = `${Math.max(16, Math.min(rect.left, window.innerWidth - width - 16))}px`;
-      element.style.bottom = `${Math.max(12, window.innerHeight - rect.top + 10)}px`;
-      element.style.maxHeight = `${Math.max(120, Math.min(540, rect.top - 22))}px`;
-    };
-    place();
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
-    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
-  }, [open, view.phase]);
   const enable = async () => {
     if (!client || saving) return;
     setSaving(true); setLocalError("");

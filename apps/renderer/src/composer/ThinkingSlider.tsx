@@ -15,6 +15,7 @@
  * 光谱和流动纹理；L2 起由 perf/tiers.css 去掉这些层，L1 由 motion.css 静止循环。
  */
 
+import { useComposerPopover } from "./useComposerPopover";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 
 import { Icon } from "../icons";
@@ -324,6 +325,7 @@ export function ThinkingSliderPopover({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const menuRef = useComposerPopover(open, { align: "right" });
   const count = items.length;
 
   const [pending, setPending] = useState<string | null>(null);
@@ -414,7 +416,7 @@ export function ThinkingSliderPopover({
     <>
       <div className="approval-menu-backdrop" onClick={onClose} />
       <div
-        className="cmp-menu think-pop"
+        ref={menuRef} className="cmp-menu think-pop"
         role="dialog"
         aria-label={t("composer.reasoningEffort")}
         style={heatStyle(items, shownIndex)}

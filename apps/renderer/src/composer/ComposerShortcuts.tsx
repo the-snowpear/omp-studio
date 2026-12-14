@@ -1,3 +1,4 @@
+import { useComposerPopover } from "./useComposerPopover";
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
@@ -14,6 +15,7 @@ export function ComposerShortcuts({ actions, chat }: { actions: ComposerActions;
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const menuRef = useComposerPopover(open, { align: "left" });
   const shortcuts = [
     { icon: "attach", label: t("composer.attachFilesAria"), tip: t("composer.attachFiles"), run: actions.onAttachFiles },
     { icon: "at", label: t(chat ? "composer.mention" : "composer.mentionAria"), tip: t("composer.mention"), run: actions.onMention },
@@ -37,7 +39,7 @@ export function ComposerShortcuts({ actions, chat }: { actions: ComposerActions;
       </button>
       {open && <>
         <div className="approval-menu-backdrop" onClick={() => setOpen(false)} />
-        <div className="approval-menu cmp-tools-menu" role="menu" aria-label={t("composer.moreTools")}>
+        <div ref={menuRef} className="approval-menu cmp-tools-menu" role="menu" aria-label={t("composer.moreTools")}>
           {shortcuts.map(({ icon, label, run }) => <MenuItem key={icon} icon={icon}
             onClick={() => { setOpen(false); run(); }}>{label}</MenuItem>)}
         </div>

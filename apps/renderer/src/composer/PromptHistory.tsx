@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type RefObject } from "react";
+import { useComposerPopover } from "./useComposerPopover";
+import { useCallback, useEffect, useMemo, useRef, type KeyboardEvent, type RefObject } from "react";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import { createPortal } from "react-dom";
 import type { StudioClient } from "@omp-studio/client-contract";
@@ -73,7 +74,7 @@ export function PromptHistoryButton({ client, sessionId, ownSession, available, 
   const [confirmDelete, setConfirmDelete] = useOwnerState<string>(owner);
   const [now, setNow] = useOwnerState(owner, Date.now);
   const root = useRef<HTMLDivElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useComposerPopover(open, { align: "right", anchor: root, width: 440, maxHeight: 560 });
   const search = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const generation = useOwnerRef(owner, 0);
@@ -114,23 +115,6 @@ export function PromptHistoryButton({ client, sessionId, ownSession, available, 
   }, [owner, open, ready, preview, effectiveScope, debounced, previewLanguage, client, sessionId, limit]);
   useEffect(() => { void reload(); }, [reload]);
 
-  /* Placement follows the Dictation panel: above the anchor, inside the window. */
-  useLayoutEffect(() => {
-    const element = panel.current, anchor = root.current;
-    if (!open || !element || !anchor) return;
-    const place = () => {
-      const rect = anchor.getBoundingClientRect();
-      const width = Math.min(440, window.innerWidth - 32);
-      element.style.width = `${width}px`;
-      element.style.left = `${Math.max(16, Math.min(rect.right - width, window.innerWidth - width - 16))}px`;
-      element.style.bottom = `${Math.max(12, window.innerHeight - rect.top + 10)}px`;
-      element.style.maxHeight = `${Math.max(200, Math.min(560, rect.top - 22))}px`;
-    };
-    place();
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
-    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
-  }, [open, window]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {

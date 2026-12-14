@@ -1,3 +1,4 @@
+import { useComposerPopover } from "./useComposerPopover";
 import { readWorkbench } from "../workbenchRead";
 import { Icon } from "../icons";
 import { AppSelect } from "../AppSelect";
@@ -35,6 +36,7 @@ export function ComposerSpeedControl({
   const [busy, setBusy] = useOwnerState(scope, false);
   const [menuOpen, setMenuOpen] = useOwnerState(scope, false);
   const tool = useRef<HTMLDetailsElement>(null);
+  const menuRef = useComposerPopover(menuOpen, { align: "right" });
   const [error, setError] = useOwnerState<unknown>(scope);
   const [confirm, setConfirm] = useOwnerState<StudioSpeed>(scope);
   const generation = useOwnerRef(scope, 0);
@@ -231,6 +233,6 @@ export function ComposerSpeedControl({
       <Icon name={selected === "slow" ? "clock" : "zap"} extra="sm" />
     </summary>
     {/* AppSelect portals into its nearest dialog, keeping option presses inside the tool. */}
-    {menuOpen && <div className="menu composer-speed-menu" role="dialog" aria-label={title}>{panel}</div>}
+    {menuOpen && <div ref={menuRef} className="menu composer-speed-menu" role="dialog" aria-label={title}>{panel}</div>}
   </details>;
 }
