@@ -59,6 +59,8 @@
 .model-native-login > span:not(.spinner), .model-native-paused > span { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .model-native-login small, .model-native-paused small { color: var(--text-3); font-size: var(--fs-11); line-height: 1.5; }
 .model-native-login b, .model-native-paused b { font-weight: var(--fw-medium); }
+.model-native-device-code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); margin-top: var(--sp-4); }
+.model-native-device-code code { font-weight: var(--fw-semibold); user-select: text; overflow-wrap: anywhere; }
 .model-native-login-bar {
   position: absolute; left: 0; bottom: 0; height: 2px; width: 100%;
   background: var(--accent); transform-origin: left; scale: var(--left, 1) 1;

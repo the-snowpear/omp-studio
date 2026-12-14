@@ -1,4 +1,4 @@
-import type { ModelAntigravityReadiness, ModelAuthProvider, ModelProviderRoster, ModelSystemTemplateInspection, ModelSystemTemplatesList } from "@omp-studio/studio-protocol";
+import type { ModelAntigravityReadiness, ModelAuthDeviceCode, ModelAuthProvider, ModelProviderRoster, ModelSystemTemplateInspection, ModelSystemTemplatesList } from "@omp-studio/studio-protocol";
 import type { ModelAvailability } from "@omp-studio/client-contract";
 
 export const PREVIEW_MODEL_AUTH: ModelAuthProvider[] = [
@@ -18,6 +18,7 @@ export const PREVIEW_MODEL_AUTH: ModelAuthProvider[] = [
   { id: "otari", loginVariant: "otari-region", name: "Otari", available: true, authenticated: true, kind: "api-key", credentials: [{ id: -3, label: "Studio workspace key", type: "api_key" }] },
   { id: "google-antigravity", name: "Google Antigravity", available: true, authenticated: false, kind: "oauth", credentials: [], warning: "Google's Antigravity terms do not allow third-party sign-in. Accounts may be suspended. Use a Gemini API key or Vertex AI for an account you depend on." },
 ];
+export const PREVIEW_KIRO_DEVICE_CODE: ModelAuthDeviceCode = { userCode: "DEMO-1234", url: "" };
 /** Demo readiness only; a real `ready` never implies paid inference or quota was checked. */
 export const PREVIEW_ANTIGRAVITY_READINESS: ModelAntigravityReadiness = {
   providerId: "antigravity-cli", installed: true, authenticated: true, bridgeReady: true, status: "ready", version: "1.5.9", source: "managed",

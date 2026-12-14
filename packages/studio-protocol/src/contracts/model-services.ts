@@ -70,6 +70,9 @@ export interface ModelAuthProvider {
 export type ModelAuthProviderSummary = ModelAuthProvider;
 export interface ModelAuthProvidersResult { sessionId: string; providers: ModelAuthProviderSummary[] }
 export interface ModelAuthLoginResult { providerId: string; authenticated: boolean; cancelled: boolean }
+/** Transient browser authorization for the client that started the login. */
+export interface ModelAuthDeviceCode { userCode: string; url: string; instructions?: string }
+export interface ModelAuthDeviceCodeResult { deviceCode?: ModelAuthDeviceCode }
 export type RuntimeModelEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 /** Public native thinking metadata, not a models.yml override or a resolved request. */
 export interface RuntimeModelThinking {
@@ -193,6 +196,7 @@ export interface ModelServicesQueryInputMap {
   "models.systemTemplates.inspect": { sessionId: string; selector: string };
   "models.systemTemplates.file.read": { sessionId: string; pattern: string };
   "models.auth.providers.read": { sessionId: string };
+  "models.auth.deviceCode.read": { sessionId: string; providerId: string; attemptId: string };
 }
 export interface ModelServicesQueryResultMap {
   "models.antigravity.readiness": ModelAntigravityReadiness;
@@ -202,12 +206,13 @@ export interface ModelServicesQueryResultMap {
   "models.systemTemplates.inspect": ModelSystemTemplateInspection;
   "models.systemTemplates.file.read": ModelSystemTemplateFile;
   "models.auth.providers.read": ModelAuthProvidersResult;
+  "models.auth.deviceCode.read": ModelAuthDeviceCodeResult;
 }
 export interface ModelServicesCommandInputMap {
   "models.available.refresh": { sessionId: string };
   "models.systemTemplates.binding.set": { sessionId: string; version: string; pattern: string; previousPattern?: string; file: string | null };
   "models.systemTemplates.file.write": { sessionId: string; pattern: string; version: string; content: string };
-  "models.auth.login": { sessionId: string; providerId: string };
+  "models.auth.login": { sessionId: string; providerId: string; attemptId?: string };
   "models.auth.cancel": { sessionId: string; providerId: string };
   "models.auth.key.set": { sessionId: string; providerId: string; apiKey: string };
   "models.auth.key.remove": { sessionId: string; providerId: string; credentialId: number };
@@ -233,7 +238,7 @@ export type ModelServicesOperation = {
   [K in keyof ModelServicesCommandInputMap]: { kind: K } & ModelServicesCommandInputMap[K]
 }[keyof ModelServicesCommandInputMap];
 
-export const MODEL_SERVICES_QUERY_KINDS = ["models.available.read", "models.available.release", "models.antigravity.readiness", "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read", "models.auth.providers.read"] as const satisfies readonly (keyof ModelServicesQueryInputMap)[];
+export const MODEL_SERVICES_QUERY_KINDS = ["models.available.read", "models.available.release", "models.antigravity.readiness", "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read", "models.auth.providers.read", "models.auth.deviceCode.read"] as const satisfies readonly (keyof ModelServicesQueryInputMap)[];
 export const MODEL_SERVICES_COMMAND_KINDS = ["models.available.refresh", "models.systemTemplates.binding.set", "models.systemTemplates.file.write", "models.auth.login", "models.auth.cancel", "models.auth.key.set", "models.auth.key.remove", "models.auth.unpause", "models.provider.roster.refresh", "models.accounts.resetPolicy.set"] as const satisfies readonly (keyof ModelServicesCommandInputMap)[];
 export function isModelServicesQueryKind(kind: string): kind is keyof ModelServicesQueryInputMap {
   return (MODEL_SERVICES_QUERY_KINDS as readonly string[]).includes(kind);
