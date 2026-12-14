@@ -142,8 +142,9 @@
                                  brisk start, long soft landing, never overshoots
        --ease-ios       follow   things answering the user's own gesture: a drag
                                  settling, an editor growing while you type
-       --ease-emphasis  morph    a large shape that starts and ends at rest: a
-                                 list unfolding, a sheet growing out of a card
+       --ease-emphasis  morph    something that starts and ends at rest where
+                                 it is: a list unfolding, a sheet growing out
+                                 of a card, a readout turning to its next value
        --ease-spring    settle   a small mark landing. A real damped spring
                                  (ζ 0.62): one 8% overshoot a third of the way in,
                                  then it settles; it is the only curve that

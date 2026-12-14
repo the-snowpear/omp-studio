@@ -1,4 +1,33 @@
-.tb-caps { position: relative; display: flex; align-items: center; min-width: 0; }
+/* 胶囊出现与离开都走宽度：槽位从 0 长到内容宽，旁边的按钮跟着让位，
+   胶囊从右邻按钮底下被拉出来；离开时反过来。它推动的是整条读数，所以和读数
+   同一个钟（motion.css「Readouts」：slower · ease-emphasis 进、慢一档离开），
+   换会话时读数滚动、宽度让位一起落定。负的起始外边距抵掉 flex gap，
+   收到 0 时整槽只剩一份间距，卸载那一帧不再跳 4px。开合期间才裁切、才禁止
+   胶囊被压缩，静止时窄档照旧省略标签、焦点环也不被裁。 */
+.tb-caps {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  interpolate-size: allow-keywords;
+  transition: width var(--dur-slower) var(--ease-emphasis), margin-inline-start var(--dur-slower) var(--ease-emphasis), opacity var(--dur-fast) var(--ease);
+}
+.tb-caps:is([data-entering], [data-leaving]) { overflow: clip; }
+.tb-caps:is([data-entering], [data-leaving]) .tb-caps-pill { flex-shrink: 0; }
+.tb-caps[data-leaving] {
+  width: 0;
+  margin-inline-start: calc(var(--sp-4) * -1);
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--dur-slow), var(--dur-slow), var(--dur-fast);
+}
+@starting-style {
+  .tb-caps[data-entering] {
+    width: 0;
+    margin-inline-start: calc(var(--sp-4) * -1);
+    opacity: 0;
+  }
+}
 .tb-caps-pill {
   position: relative;
   display: inline-flex;
@@ -24,6 +53,7 @@
 .tb-caps-pill.tone-amber { color: var(--amber); }
 .tb-caps-pill.tone-red { color: var(--red); }
 .tb-caps-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 活动点常驻，按 data-live 弹入（spring：小标记落定）、缩走；Agent 开关浏览器时不再闪现。 */
 .tb-caps-dot {
   position: absolute;
   top: 3px;
@@ -33,7 +63,13 @@
   border-radius: 50%;
   background: var(--green);
   box-shadow: 0 0 0 2px var(--surface-2);
+  scale: 0;
+  transition: scale var(--dur-fast) var(--ease-in);
+}
+.tb-caps-dot[data-live] {
+  scale: 1;
   animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite;
+  transition: scale var(--dur-slow) var(--ease-spring);
 }
 .tb-caps-stack { display: inline-flex; align-items: center; }
 .tb-caps-chip {

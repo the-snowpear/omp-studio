@@ -123,7 +123,10 @@
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease);
 }
-.telemetry .anchored-pop { display: inline-flex; }
+.telemetry .anchored-pop { display: inline-flex; transition: opacity var(--dur-fast) var(--ease); }
+/* 换会话的空档里读数先停在旧值上（useHeldThroughGap）；停过 --dur-fast 才压暗，
+   说明这还是上一份。新值一到，变亮与数字滚动同时发生；更短的空档什么都不动。 */
+.telemetry[data-stale] .anchored-pop { opacity: 0.45; transition: opacity var(--dur) var(--ease) var(--dur-fast); }
 .telemetry .t-group:hover,
 .telemetry .t-group.open { background: var(--accent-soft); }
 .telemetry .t-group:hover :is(b, .t-tok-icon),
@@ -134,19 +137,24 @@
    宽档不占位，dom 里的数字读数保持完整。 */
 .telemetry .t-tok-icon { display: none; align-items: center; }
 .telemetry .t-sep { width: 1px; height: 12px; background: var(--border-strong); opacity: 0.6; }
+/* 圆环与百分比读数同一个钟扫到新弧度。注册成数值才能插值，未注册的自定义属性只会跳。 */
+@property --ctx-p { syntax: "<number>"; inherits: false; initial-value: 0; }
 .telemetry .ctx-ring {
   width: 16px; height: 16px; border-radius: var(--r-full); flex: none;
-  background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--surface-3) 0);
+  background: conic-gradient(var(--accent) calc(var(--ctx-p) * 1%), var(--surface-3) 0);
   display: inline-flex; align-items: center; justify-content: center;
+  transition: --ctx-p var(--dur-slower) var(--ease-emphasis);
 }
 .telemetry .ctx-ring::after {
   content: ""; width: 10px; height: 10px; border-radius: var(--r-full); background: var(--bg);
 }
-/* Compact 按钮：独立按钮样式（与扁平 Telemetry 数字区分） */
+/* Compact 按钮：独立按钮样式（与扁平 Telemetry 数字区分）。
+   Compact / 取消 是同一颗按钮的两面（motion.css `.face-stack`），宽度取较宽的一面，
+   换面时字从按钮边沿滚进滚出，旁边的读数不动。 */
 .tb-compact {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
   height: 24px;
   padding: 0 10px;
   border-radius: var(--r-6);
@@ -157,10 +165,13 @@
   border: 1px solid var(--border-strong);
   white-space: nowrap;
   margin-left: 2px;
-  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  overflow: clip;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
 }
+.tb-compact-face { display: inline-flex; align-items: center; gap: 4px; }
 .tb-compact:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-softer); }
-.tb-compact:disabled { opacity: 0.55; cursor: not-allowed; }
+/* 变灰晚一拍：会话交接时一闪而过的不可用不画出来；恢复可用不等。 */
+.tb-compact:disabled { opacity: 0.55; cursor: not-allowed; transition-delay: var(--dur-fast); }
 .tb-compact:disabled:hover { border-color: var(--border-strong); color: var(--text-2); background: var(--surface); }
 .tb-compact .icon { width: 12px; height: 12px; }
 .tb-compact .spinner { width: 11px; height: 11px; border-width: 1.4px; }
