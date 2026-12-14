@@ -264,15 +264,25 @@ it("shows the diff with the same rows as the Changes panel in both viewer modes,
   await dialog();
   flush();
   await waitFor(() => expect(document.querySelector(".idea-git-diff-scroll.diff-split")).not.toBeNull());
-  // 左右对照就是 Changes 的分栏行：删除只在左半，新增只在右半。
-  const rows = [...document.querySelectorAll<HTMLElement>(".idea-git-diff-scroll .dl")];
-  const deleted = rows.find(row => row.getAttribute("data-kind") === "delete" && row.textContent?.includes("return cache.get"))!;
-  const halves = deleted.querySelectorAll(".half");
-  expect(halves).toHaveLength(2);
-  expect(halves[0]?.textContent).toContain("13");
-  expect(halves[1]?.textContent).toBe("");
+  // 左右对照是两个独立滚动框：删除只在左栏，右栏同一行留空。
+  const panes = [...document.querySelectorAll<HTMLElement>(".idea-git-diff-pane")];
+  expect(panes).toHaveLength(2);
+  const leftRows = [...panes[0]!.querySelectorAll<HTMLElement>(".dl")];
+  const rightRows = [...panes[1]!.querySelectorAll<HTMLElement>(".dl")];
+  const deletedIndex = leftRows.findIndex(row => row.getAttribute("data-kind") === "delete" && row.textContent?.includes("return cache.get"));
+  expect(deletedIndex).toBeGreaterThanOrEqual(0);
+  expect(leftRows[deletedIndex]!.textContent).toContain("13");
+  expect(rightRows[deletedIndex]!.textContent).toBe("");
   expect(document.querySelector(".idea-git-diff-scroll .dl[data-current]")).not.toBeNull();
   expect(status()).toBe("3 个差异");
+  // 长行横向滚动：滚一栏，另一栏跟着滚（IDEA 的并排差异也是这样联动）。
+  panes[0]!.scrollLeft = 96;
+  fireEvent.scroll(panes[0]!);
+  expect(panes[1]!.scrollLeft).toBe(96);
+  flush();
+  panes[1]!.scrollLeft = 24;
+  fireEvent.scroll(panes[1]!);
+  expect(panes[0]!.scrollLeft).toBe(24);
   // 换查看器交给上面记着：和 Changes 面板同一组分段按钮。
   fireEvent.click(screen.getByRole("radio", { name: "上下对照" }));
   expect(onViewer).toHaveBeenCalledWith("unified");

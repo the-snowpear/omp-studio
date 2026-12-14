@@ -196,6 +196,13 @@
 /* `.ch-file-diff` 在 Changes 里是 360px 的卡片；窗口里占满剩下的高，字号用 Changes 宽版的 12px。 */
 .idea-git-diff-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; outline: none; }
 .idea-git-diff-scroll.ch-file-diff { max-height: none; font-size: var(--fs-12); }
+/* 并排：两栏各是一个滚动框，各自按最长行出横向滚动条；滚动位置由 SplitDiff 同步。 */
+.idea-git-diff-split { display: flex; overflow: hidden; }
+.idea-git-diff-pane { flex: 1 1 0; min-width: 0; overflow: auto; outline: none; }
+/* `.ch-file-diff` 的卡片限高和 11px 字号在窗口里都不要；两栏都从视口顶排到底。 */
+.ch-file-diff.idea-git-diff-pane { max-height: none; font-size: var(--fs-12); }
+.idea-git-diff-pane + .idea-git-diff-pane { border-inline-start: 1px solid var(--border); }
+.idea-git-diff-pane .dl { min-height: 1.65em; }
 /* 选中的那一处差异画一个框：左右两条线每一行都有，上下两条线只在头一行、末一行。 */
 .idea-git-diff-scroll .dl[data-current] { position: relative; }
 .idea-git-diff-scroll .dl[data-current]::after { content: ""; position: absolute; z-index: 2; inset: 0; pointer-events: none; border-inline: 1px solid var(--accent-border); }

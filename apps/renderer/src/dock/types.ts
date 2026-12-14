@@ -5,6 +5,8 @@ export const PANEL_IDS = ["files", "file-browser", "changes", "git", "git-quick"
 export type FixedPanelId = typeof PANEL_IDS[number];
 /** Tools opened from the conversation first appear in a centered, focused window. */
 export const isFocusWindowPanel = (id: PanelId) => id === "context-viewer" || id === "annotations" || id === "local-files" || id === "spill-output" || id === "idea-git-diff" || id === "clone-into";
+/** 聚焦窗口默认宽度占父容器的比例；没写的按限宽处理。差异窗口要看左右两栏，占 90%。 */
+export const focusWindowWidthRatio = (id: PanelId): number | undefined => id === "idea-git-diff" ? 0.9 : undefined;
 /** Tools that may be open once per dock region; a second region gets its own instance. */
 export const REPEATABLE_PANEL_IDS = ["files", "file-browser", "changes", "git", "agents", "jobs", "environment", "token-counter", "problems", "tests", "output", "logs", "pvlogs"] as const;
 export type RepeatablePanelId = typeof REPEATABLE_PANEL_IDS[number];

@@ -11,7 +11,7 @@ import { isDiagramPanelId } from "./types";
 import { WorkbenchWindows, toolWindowId, type WorkbenchWindow } from "./windows";
 import { WINDOW_MINIMUM } from "./snap";
 import { WORKBENCH_PANELS, localizePanelDefinition } from "../panels/registry";
-import { isFilePanelId, isFocusWindowPanel, isSessionWindowPanel, PANEL_IDS, conversationPanelId, isConversationPanelId, isAgentPanelId, isBrowserPagePanelId, panelBaseId, type DockAction, type DockLayout, type DockPreferences, type DockPreset, type DockScope, type DockSnapshot, type DockTarget, type PanelId } from "./types";
+import { isFilePanelId, isFocusWindowPanel, isSessionWindowPanel, PANEL_IDS, conversationPanelId, isConversationPanelId, isAgentPanelId, isBrowserPagePanelId, panelBaseId, focusWindowWidthRatio, type DockAction, type DockLayout, type DockPreferences, type DockPreset, type DockScope, type DockSnapshot, type DockTarget, type PanelId } from "./types";
 
 const STORAGE_KEY = "omp.dock.v1";
 /** One manual-recovery snapshot of the last good payload; never rewritten. */
@@ -77,11 +77,12 @@ function emptyState(): StoreState {
   return { pins: [], preferences: defaultPreferences(), presets: builtInPresets(), layouts: new Map(), saved: new Map(), recent: new Map(), histories: new Map(), drafts: new Map() };
 }
 
-function centeredFocusRect(): DockRect {
+function centeredFocusRect(panel: PanelId): DockRect {
   const box = typeof document === "undefined" ? undefined : workbenchBounds();
   const width = box?.width || (typeof window === "undefined" ? 1280 : window.innerWidth);
   const height = box?.height || (typeof window === "undefined" ? 900 : window.innerHeight);
-  const w = Math.min(1120, Math.max(0, width - 32));
+  const ratio = focusWindowWidthRatio(panel);
+  const w = ratio === undefined ? Math.min(1120, Math.max(0, width - 32)) : Math.max(0, width * ratio);
   const h = Math.min(820, height * 0.9, Math.max(0, height - 32));
   return { x: Math.round((width - w) / 2), y: Math.round((height - h) / 2), width: Math.round(w), height: Math.round(h) };
 }
@@ -606,7 +607,7 @@ export class DockStore {
     }
     if (action.type === "open" && isFocusWindowPanel(action.panel)
       && !locatePanel(this.snapshot.layout, action.panel)) {
-      this.save(this.scope, { ...this.layout, hidden: { ...this.layout.hidden, [action.panel]: { region: "float", rect: centeredFocusRect() } } });
+      this.save(this.scope, { ...this.layout, hidden: { ...this.layout.hidden, [action.panel]: { region: "float", rect: centeredFocusRect(action.panel) } } });
       this.modalPanel = action.panel;
     }
     const activePins = pinsForScope(this.state.pins, this.scope);
