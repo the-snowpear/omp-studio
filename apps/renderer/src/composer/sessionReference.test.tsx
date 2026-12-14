@@ -141,9 +141,10 @@ it("reads excerpts in the remote project's context and preserves the selection a
   const client = localClient();
   const localQuery = vi.spyOn(client, "query");
   const remoteId = "019344b4-5c01-7450-a3c4-fc7a91c3d6fc";
-  localQuery.mockResolvedValueOnce([
+  // ExecutionTargets also reads the project catalog when the workbench mounts.
+  localQuery.mockImplementation(async name => (name === "history.locate" ? [
     { workspaceId: localWorkspace, workspaceName: "Local project", entry: { sessionId: remoteId, title: "Local copy" } },
-  ] as never);
+  ] : { workspaces: [] }) as never);
   const ref = createRef<ChipComposerHandle>();
   const fixture = createContractFixtureApi();
   const reply = "Keep @example.ts, /skill:review, ^provider/model, and +2k as literal text.\n\n**Important** review result.";
