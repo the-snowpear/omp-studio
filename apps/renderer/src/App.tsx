@@ -30,6 +30,7 @@ import { TerminalSessionsProvider } from "./terminalSessions";
 import { TipHost } from "./TipHost";
 import "./agents/agents.css";
 import { PreviewModeProvider, usePreviewMode } from "./preview/PreviewContext";
+import { setStartupPreview } from "./startupProgress";
 import { getAppSettings, writeLastRoute } from "./settings/appSettings";
 import { OnboardingHost } from "./onboarding/OnboardingHost";
 import { type Action, type ClientStateSource, type Route, type ViewState } from "./workbench/types";
@@ -58,8 +59,14 @@ import { AppUpdateDialogHost } from "./AppUpdateDialogHost";
 import { DesktopShellBridge } from "./notifications/DesktopShellBridge";
 import { GlobalToastStack } from "./ToastHost";
 
+function StartupPreviewSync() {
+  const { preview } = usePreviewMode();
+  useEffect(() => setStartupPreview(preview), [preview]);
+  return null;
+}
+
 export function App({ client }: { readonly client: StudioClient }) {
-  return <PreviewModeProvider><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<DesktopShellBridge /><AppUpdateDialogHost /><GlobalToastStack /><WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
+  return <PreviewModeProvider><StartupPreviewSync /><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<DesktopShellBridge /><AppUpdateDialogHost /><GlobalToastStack /><WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
 }
 
 function renderConversationDocument(client: StudioClient) { return <TargetApp client={client} />; }

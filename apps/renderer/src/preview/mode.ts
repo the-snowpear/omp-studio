@@ -7,6 +7,18 @@ export const PREVIEW_MODE_STORAGE_KEY = "omp.previewMode";
  */
 export const PREVIEW_MARKS_QUERY_KEY = "marks";
 
+export function previewForcedByQuery(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("preview") === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function initialStartupPreview(): boolean {
+  return previewForcedByQuery() || (PREVIEW_MODE_SWITCH_ENABLED && readStoredPreviewMode());
+}
+
 export function previewMarksHidden(): boolean {
   try {
     return new URLSearchParams(window.location.search).get(PREVIEW_MARKS_QUERY_KEY) === "off";

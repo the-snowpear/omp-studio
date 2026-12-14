@@ -26,6 +26,7 @@ import {
   resolveManagedRuntimeInstallState,
   seedManagedRuntimeFromArtifact,
 } from "../src/runtime-install.js";
+import { createStartupProgress } from "../src/startup-progress.js";
 
 const passingSelfCheck = { run: async () => undefined };
 const { privateKey: signingKey, publicKey } = generateKeyPairSync("ed25519");
@@ -684,6 +685,30 @@ test("seedManagedRuntimeFromArtifact skips without a key or artifact", async () 
 
 });
 
+test("cold startup reports the active entrypoint scan, without inventing progress on a cache hit", async t => {
+  const root = await mkdtemp(join(tmpdir(), "omp-seed-active-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const size = 32 * 1024 * 1024 + 17;
+  const source = await writeArtifact(root, "1.0.0-studio.1", "stable", "x".repeat(size));
+  const installer = new RuntimeInstaller(join(root, "installed"), { trustedKeys: { "test-key": trustedPublicKey } });
+  const installed = await installer.install(source);
+  await installer.activate(installed.runtimeVersion, { selfCheck: passingSelfCheck });
+  const readings: number[] = [];
+  const seed = () => seedManagedRuntimeFromArtifact({
+    backend: { installer, install: installer.install.bind(installer), activate: installer.activate.bind(installer) },
+    platform: "win32-x64", hasTrustedKey: true, locateArtifact: async () => source,
+    reportStartup: (stage, _, bytes, total) => {
+      if (stage === "check" && total === size && bytes !== undefined) readings.push(bytes);
+    },
+  });
+  assert.equal(await seed(), "already-installed");
+  assert.ok(readings.some(bytes => bytes > 0 && bytes < size));
+  assert.equal(readings.at(-1), size);
+  readings.length = 0;
+  assert.equal(await seed(), "already-installed");
+  assert.deepEqual(readings, []);
+});
+
 test("startup upgrades an older Runtime but preserves equal/newer versions and rollback choices", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-seed-upgrade-"));
   try {
@@ -701,20 +726,28 @@ test("startup upgrades an older Runtime but preserves equal/newer versions and r
         await installer.rollback();
       }
       const before = await installer.current();
+      const stages: string[] = [];
+      const progress = createStartupProgress(({ mode, stage }) => stages.push(`${mode}:${stage}`));
       const seed = () => seedManagedRuntimeFromArtifact({
-        backend: { installer, install: directory => installer.install(directory), activate: (version, options) => installer.activate(version, options) },
+        reportStartup: progress.report,
+        backend: { installer, install: (directory, options) => installer.install(directory, options), activate: (version, options) => installer.activate(version, options) },
         platform: "win32-x64", hasTrustedKey: true, locateArtifact: async () => bundled,
         activateOptions: { selfCheck: scenario === "failed" ? { run: async () => { throw Error("self-check failed"); } } : passingSelfCheck },
       });
       if (scenario === "failed") {
         await assert.rejects(seed, /self-check failed/);
+        assert.equal(stages.at(-1), "update:selfCheck");
         assert.deepEqual(await installer.current(), before);
       } else {
         assert.equal(await seed(), scenario === "upgrade" ? "seeded" : "already-installed");
         if (scenario === "upgrade") {
           assert.equal((await installer.current())?.runtimeVersion, "18.13.2-studio.10");
           assert.equal((await installer.current())?.previousRuntimeVersion, "18.12.6-studio.9");
-        } else assert.deepEqual(await installer.current(), before);
+          assert.deepEqual(stages, ["update:source", "update:copy", "update:staged", "update:activationCheck", "update:selfCheck", "update:activate"]);
+        } else {
+          assert.deepEqual(stages, []);
+          assert.deepEqual(await installer.current(), before);
+        }
       }
     }
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -734,7 +767,9 @@ test("startup replaces a same-version Runtime carried over from Apple Silicon to
     await installer.install(arm64);
     await installer.activate(version, { selfCheck: passingSelfCheck });
 
+    const stages: string[] = [];
     const seed = () => seedManagedRuntimeFromArtifact({
+      reportStartup: (stage, mode) => stages.push(mode ? `${mode}:${stage}` : stage),
       backend: { installer, install: (directory, options) => installer.install(directory, options), activate: (candidate, options) => installer.activate(candidate, options) },
       platform: "darwin-x64",
       hasTrustedKey: true,
@@ -747,7 +782,11 @@ test("startup replaces a same-version Runtime carried over from Apple Silicon to
     assert.equal(current.manifest.platform, "darwin-x64");
     assert.equal(current.manifest.runtimeVersion, version);
     assert.equal(await readFile(current.entrypointPath, "utf8"), "Intel Runtime");
+    assert.equal(stages[0], "update:source");
+    assert.ok(stages.includes("existing"));
+    stages.length = 0;
     assert.equal(await seed(), "already-installed");
+    assert.deepEqual(stages, []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -766,9 +805,11 @@ test("startup does not re-copy or re-check rejected bundled bytes across launche
       }
       const before = await open().current();
       let copies = 0, probes = 0;
+      const stages: string[] = [];
       const seed = () => {
         const installer = open();
         return seedManagedRuntimeFromArtifact({
+          reportStartup: stage => stages.push(stage),
           backend: {
             installer,
             install: directory => { copies++; return installer.install(directory); },
@@ -779,8 +820,10 @@ test("startup does not re-copy or re-check rejected bundled bytes across launche
         });
       };
       await assert.rejects(seed, /daemon probe failed/);
+      stages.length = 0;
       assert.equal(await seed(), "skipped");
       assert.equal(await seed(), "skipped");
+      assert.deepEqual(stages, []);
       assert.equal(copies, 1);
       assert.equal(probes, 1);
       assert.deepEqual(await open().current(), before);
@@ -870,12 +913,14 @@ test("seedManagedRuntimeFromArtifact installs and activates a located artifact",
       trustedKeys: { "test-key": trustedPublicKey },
     });
     let requestedChannel: "stable" | "canary" | undefined;
+    const stages: string[] = [];
+    const progress = createStartupProgress(({ mode, stage }) => stages.push(`${mode}:${stage}`));
     const result = await seedManagedRuntimeFromArtifact({
+      reportStartup: progress.report,
       backend: {
         installer,
-        install: (directory) => installer.install(directory),
-        activate: async (version, activateOptions) =>
-          installer.activate(version, activateOptions ?? { selfCheck: passingSelfCheck }),
+        install: (directory, options) => installer.install(directory, options),
+        activate: (version, options) => installer.activate(version, options),
       },
       platform: "win32-x64",
       hasTrustedKey: true,
@@ -886,6 +931,7 @@ test("seedManagedRuntimeFromArtifact installs and activates a located artifact",
       activateOptions: { selfCheck: passingSelfCheck },
     });
     assert.equal(result, "seeded");
+    assert.deepEqual(stages, ["install:source", "install:copy", "install:staged", "install:activationCheck", "install:selfCheck", "install:activate"]);
     assert.equal(requestedChannel, "stable");
     const current = await installer.currentManifest();
     assert.equal(current?.manifest.runtimeVersion, "5.0.0-studio.1");

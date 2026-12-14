@@ -11,7 +11,7 @@
   </head>
   <body>
     <div id="root"></div>
-    <div id="omp-boot-splash" role="status" aria-live="polite">
+    <div id="omp-boot-splash">
       <div class="boot-stage" aria-hidden="true">
         <span class="boot-halo"></span>
         <span class="boot-dust"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span>
@@ -26,8 +26,16 @@
         </span>
         <span class="boot-core"></span>
       </div>
-      <span class="boot-status" lang="zh">正在启动工作台…</span>
-      <span class="boot-status" lang="en">Starting workbench…</span>
+      <div class="boot-status-group" role="status" aria-live="polite">
+        <span class="boot-status" lang="zh">正在启动工作台…</span>
+        <span class="boot-status" lang="en">Starting workbench…</span>
+      </div>
+      <div class="boot-progress" hidden>
+        <div class="boot-heading"><strong class="boot-title"></strong><span class="boot-step"></span></div>
+        <div class="boot-progress-line"><span class="boot-label"></span><span class="boot-value" aria-hidden="true"></span></div>
+        <div class="startup-meter" role="progressbar"></div>
+        <div class="boot-details-row"><span class="boot-elapsed"></span><details hidden><summary><span class="boot-show"></span><span class="boot-hide"></span></summary><ol></ol></details></div>
+      </div>
     </div>
     <script type="module" src="/src/desktop-entry.ts"></script>
   </body>

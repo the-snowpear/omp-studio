@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 启动时可查看本地运行环境的安装、校验和恢复进度。等待超过 10 秒可展开步骤记录，进入工作台后可在标题栏继续查看。
+  Follow local runtime setup, verification and recovery during startup. Expand the step history after 10 seconds or follow unfinished work in the title bar.
+
 ## [0.2.18] - 2026-12-14
 
 ### Added

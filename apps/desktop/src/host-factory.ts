@@ -74,6 +74,7 @@ import {
   packagedRuntimeInstallLayout,
   type DesktopManagedInstallOptions,
 } from "./runtime-install.js";
+import type { ReportStartup } from "./startup-progress-shared.js";
 import type { DesktopHostComposition, DesktopHostFactory } from "./types.js";
 import { desktopPaths, desktopSocketTmpRoot } from "./platform/desktop-paths.js";
 import type { LoginEnvironmentStatus } from "./platform/login-env.js";
@@ -518,6 +519,7 @@ export interface ProductionDesktopHostFactory extends DesktopHostFactory {
  * Packaged builds keep the live `omp.exe` under `$INSTDIR\runtime`.
  */
 export interface ProductionHostOptions {
+  readonly reportStartup?: ReportStartup;
   readonly onPtyInputWait?: DesktopRuntimeSessionPortOptions["onPtyInputWait"];
   readonly environmentKey?: string;
   readonly packaged?: boolean;
@@ -668,6 +670,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     },
   });
   const facade: DesktopFacadeSeams = {
+    ...(options.reportStartup === undefined ? {} : { reportStartup: options.reportStartup }),
     chatWorkspace,
     async resolveForkWorkspace(workspaceId) {
       await ensureRegistry();
@@ -788,21 +791,30 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
   return {
     log: hostLog,
     async create(): Promise<DesktopHostComposition> {
-      await awaitLoginEnvironment();
-      await options?.beforeCreate?.();
-      // The registry file is loaded once, before the first composition can
-      // serve any renderer query.
-      await ensureRegistry();
-      const activeId = registry.activeWorkspaceId;
-      if (activeId !== undefined) {
-        const stored = registry.list().find((entry) => entry.workspaceId === activeId);
-        if (stored !== undefined) workspaceCwd.current = stored.canonicalPath;
+      try {
+        await awaitLoginEnvironment();
+        await options.beforeCreate?.();
+        options.reportStartup?.("host");
+        // The registry file is loaded once, before the first composition can
+        // serve any renderer query.
+        await ensureRegistry();
+        const activeId = registry.activeWorkspaceId;
+        if (activeId !== undefined) {
+          const stored = registry.list().find((entry) => entry.workspaceId === activeId);
+          if (stored !== undefined) workspaceCwd.current = stored.canonicalPath;
+        }
+        let composition = await factory.create();
+        if (await options.afterCreate?.(composition, workspaceCwd.current !== undefined)) {
+          options.reportStartup?.("host");
+          composition = await factory.create();
+        }
+        activeComposition = composition;
+        stopPerformance ??= startHostPerformance(hostLog);
+        return composition;
+      } catch (error) {
+        options.reportStartup?.("failed");
+        throw error;
       }
-      let composition = await factory.create();
-      if (await options?.afterCreate?.(composition, workspaceCwd.current !== undefined)) composition = await factory.create();
-      activeComposition = composition;
-      stopPerformance ??= startHostPerformance(hostLog);
-      return composition;
     },
     async resolveWorkspaceCwd(workspaceId: string): Promise<string> {
       await ensureRegistry();

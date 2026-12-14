@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { access, chmod, lstat, mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { RuntimeInstallationManifest } from "@omp-studio/studio-protocol";
+import { notifyProgress } from "./file-digests.js";
 import { parseRuntimeInstallationManifest } from "./manifest.js";
 import { createSmokeTestRunner } from "./self-check.js";
 import type { SelfCheckRunner } from "./self-check.js";
@@ -46,9 +47,28 @@ export interface InstalledRuntimeManifest {
   entrypointSha256?: string;
 }
 
+export type InstallProgress = (
+  stage: "source" | "existing" | "copy" | "staged" | "activationCheck" | "selfCheck" | "activate",
+  bytes?: number,
+  total?: number,
+) => void;
+
+function verificationProgress(
+  stage: "source" | "existing" | "staged" | "activationCheck",
+  onProgress?: InstallProgress,
+) {
+  if (!onProgress) return;
+  notifyProgress(onProgress, stage);
+  return {
+    watchFile: (manifest: RuntimeInstallationManifest) => manifest.entrypoint,
+    onBytes: (bytes: number, total: number) => total ? onProgress(stage, bytes, total) : onProgress(stage),
+  };
+}
+
 export interface ActivateOptions {
   /** Functional check run against the installed entrypoint before `current.json` is switched. */
   selfCheck?: SelfCheckRunner;
+  onProgress?: InstallProgress;
 }
 
 export interface RuntimeInstallerOptions {
@@ -74,6 +94,7 @@ export interface RuntimeInstallerOptions {
 export interface RuntimeInstallOptions {
   /** Only set inside a maintenance transaction that has stopped all Runtime processes. */
   allowReferencedRepair?: boolean;
+  onProgress?: InstallProgress;
 }
 
 interface RejectedRuntimeRecord {
@@ -146,6 +167,7 @@ export class RuntimeInstaller {
   async install(artifactDirectory: string, options: RuntimeInstallOptions = {}): Promise<RuntimeInstallationManifest> {
     const { manifest } = await verifySignedArtifact({
       directory: artifactDirectory,
+      ...verificationProgress("source", options.onProgress),
       layout: RUNTIME_ARTIFACT_LAYOUT,
       parseManifest: parseRuntimeInstallationManifest,
       requireCovered: (m) => ["runtime-manifest.json", m.entrypoint],
@@ -170,6 +192,7 @@ export class RuntimeInstaller {
       try {
         const installed = await verifySignedArtifact({
           directory: installedDirectory,
+          ...verificationProgress("existing", options.onProgress),
           layout: RUNTIME_ARTIFACT_LAYOUT,
           parseManifest: parseRuntimeInstallationManifest,
           requireCovered: (m) => ["runtime-manifest.json", m.entrypoint],
@@ -193,6 +216,7 @@ export class RuntimeInstaller {
       }
     };
     if (existing) await beforeReplace();
+    if (options.onProgress) notifyProgress(options.onProgress, "copy");
     await installVerifiedArtifact({
       sourceDirectory: artifactDirectory,
       versionsDirectory: this.#versionsDirectory,
@@ -203,6 +227,7 @@ export class RuntimeInstaller {
       verifyStaging: async (directory) => {
         const verified = await verifySignedArtifact({
           directory,
+          ...verificationProgress("staged", options.onProgress),
           layout: RUNTIME_ARTIFACT_LAYOUT,
           parseManifest: parseRuntimeInstallationManifest,
           requireCovered: (m) => ["runtime-manifest.json", m.entrypoint],
@@ -223,6 +248,7 @@ export class RuntimeInstaller {
     const versionDirectory = join(this.#versionsDirectory, runtimeVersion);
     const { manifest, signature } = await verifySignedArtifact({
       directory: versionDirectory,
+      ...verificationProgress("activationCheck", options.onProgress),
       layout: RUNTIME_ARTIFACT_LAYOUT,
       parseManifest: parseRuntimeInstallationManifest,
       requireCovered: (m) => ["runtime-manifest.json", m.entrypoint],
@@ -238,6 +264,7 @@ export class RuntimeInstaller {
     }
     const current = await this.current();
     const selfCheck = options.selfCheck ?? createSmokeTestRunner();
+    if (options.onProgress) notifyProgress(options.onProgress, "selfCheck");
     try {
       await selfCheck.run(entrypointPath);
     } catch (error) {
@@ -259,6 +286,7 @@ export class RuntimeInstaller {
       ...(previousRuntimeVersion === undefined ? {} : { previousRuntimeVersion }),
       activatedAt: new Date().toISOString(),
     };
+    if (options.onProgress) notifyProgress(options.onProgress, "activate");
     await writeJsonAtomic(this.#currentPath, record);
     const rejected = await this.#readRejected();
     if (rejected?.runtimeVersion === runtimeVersion && rejected.payloadSha256 === signature.payloadSha256) {
@@ -485,7 +513,7 @@ export class RuntimeInstaller {
    * `verificationMaxAgeMs`, or `invalidate()` was called. A tampered entrypoint
    * still fails here with the same "Checksum mismatch" error as before.
    */
-  async currentManifest(): Promise<InstalledRuntimeManifest | undefined> {
+  async currentManifest(onBytes?: (bytes: number, total: number) => void): Promise<InstalledRuntimeManifest | undefined> {
     const record = await this.current();
     if (record === undefined) return undefined;
     const versionDirectory = join(this.#versionsDirectory, record.runtimeVersion);
@@ -516,7 +544,8 @@ export class RuntimeInstaller {
       // evidence even when the file's metadata looks unchanged.
       assertion: `file-checksums-sha256:v1:${record.runtimeVersion}:${expectedChecksum}`,
       verify: async () => {
-        await verifyFileChecksums(versionDirectory, { [manifest.entrypoint]: expectedChecksum });
+        await verifyFileChecksums(versionDirectory, { [manifest.entrypoint]: expectedChecksum },
+          onBytes && { file: manifest.entrypoint, report: onBytes });
       },
     });
     return { record, manifest, entrypointPath, entrypointSha256: expectedChecksum };

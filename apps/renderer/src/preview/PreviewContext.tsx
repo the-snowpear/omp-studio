@@ -4,6 +4,7 @@ import { closeAppUpdateDialog } from "../settings/updateDialogState";
 import {
   PREVIEW_MODE_SWITCH_ENABLED,
   previewMarksHidden,
+  previewForcedByQuery,
   readStoredPreviewMode,
   writeStoredPreviewMode,
 } from "./mode";
@@ -25,14 +26,6 @@ const PreviewModeContext = createContext<PreviewModeValue>({
   marks: true,
   setPreview: () => undefined,
 });
-
-function previewForcedByQuery(): boolean {
-  try {
-    return new URLSearchParams(window.location.search).get("preview") === "1";
-  } catch {
-    return false;
-  }
-}
 
 export function PreviewModeProvider({
   children,

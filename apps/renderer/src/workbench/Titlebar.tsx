@@ -6,6 +6,7 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { PreviewModeProvider, usePreviewMode } from "../preview/PreviewContext";
 import { StartupNotice } from "../StartupNotice";
+import { StartupProgressNotice } from "../StartupProgressNotice";
 import { PreviewSwitch } from "../preview/surfaces";
 import { isEmbedMode } from "../embed/websiteEmbed";
 import { ActivityCenter } from "../notifications/ActivityCenter";
@@ -55,6 +56,7 @@ export function Titlebar({
         <Icon name="arrow-r" />
       </button>
       <nav className="title-menus" aria-label={t("nav.menu")}>{menus}</nav>
+      {!embed && showActivity ? <StartupProgressNotice /> : null}
       <div className="titlebar-end">
         {!embed && showActivity ? <ActivityCenter /> : null}
         {!embed ? (

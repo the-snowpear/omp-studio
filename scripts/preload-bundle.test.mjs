@@ -53,6 +53,17 @@ for (const platform of ["win32", "darwin"]) test(`${platform} sandboxed preload 
   assert.equal((await globals.ompStudio.bootstrap()).ready, true);
   assert.equal(calls[0][0], "omp-studio:desktop:bootstrap");
 
+  const startup = globals.ompStudioStartup;
+  await startup.getSnapshot();
+  assert.equal(calls.at(-1)[0], "omp-studio:desktop:startup-snapshot");
+  const changed = "omp-studio:desktop:startup-changed";
+  const stages = [];
+  const off = startup.onChanged(snapshot => stages.push(snapshot.stage));
+  listeners.get(changed)({}, inbound({ stage: "launch" }));
+  off();
+  assert.deepEqual(stages, ["launch"]);
+  assert.equal(listeners.has(changed), false);
+
   const events = [];
   const unsubscribe = globals.ompStudio.subscribe({ scope: "command", requestId: "request-8" }, event => events.push(event));
   // The bridge picks the subscription id itself and sends it with the

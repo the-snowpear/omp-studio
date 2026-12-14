@@ -171,6 +171,9 @@ import { AppPayloadInstaller, createSmokeTestRunner, type UnifiedUpdateSnapshot 
 import { withCodeSignatureCheck } from "./platform/code-signature.js";
 import { planSaveRelativeTarget } from "./plan-save-path.js";
 import { registerPerfProfileIpc } from "./perf-profile-ipc.js";
+import { createStartupProgress } from "./startup-progress.js";
+import type { StartupSnapshot } from "./startup-progress-shared.js";
+import { registerStartupProgressIpc } from "./startup-progress-ipc.js";
 import { extractGlRenderer, PerfProfileService } from "./perf-profile.js";
 import { PERF_PROFILE_CHANNELS } from "./perf-profile-shared.js";
 import { registerTerminalIpc } from "./terminal-ipc.js";
@@ -304,6 +307,8 @@ export async function main(): Promise<void> {
   if (process.platform === "darwin" && !app.isPackaged && validAppIcon !== undefined) app.dock?.setIcon(validAppIcon);
 
   let updateCoordinator: UpdateCoordinator | undefined;
+  let pushStartup: ((snapshot: StartupSnapshot) => void) | undefined;
+  const startupProgress = createStartupProgress(snapshot => pushStartup?.(snapshot));
   const memoryCredentials = new MemoryCredentialStore(join(app.getPath("userData"), "hindsight-credentials.enc"), {
     available: () => safeStorage.isEncryptionAvailable(),
     encrypt: value => safeStorage.encryptString(value), decrypt: value => safeStorage.decryptString(value),
@@ -316,6 +321,7 @@ export async function main(): Promise<void> {
     ...(runtimeInstallLayout ? { installLayout: runtimeInstallLayout } : {}),
   }, {
     onPtyInputWait: notifyPtyInputWait,
+    startupProgress,
     memoryCredentials: localMemoryCredentialProvider(memoryCredentials, "local"),
     loginEnvironment,
     pickDirectory: async () => {
@@ -415,6 +421,9 @@ export async function main(): Promise<void> {
     const { PreparedNsisUpdater, electronDifferentialDownload } = await import("./electron-update-adapter.js");
     const shared = {
       root: desktopPaths().updatesV2Root,
+      // Without a journal, this check runs in parallel with Host startup. Only
+      // the Host should update the shared progress in that case.
+      ...(!canStartWithoutJournal && { reportStartup: startupProgress.report }),
       runtimeRoot: runtimeInstallLayout.installDirectory,
       bundledRuntimeRoot: runtimeInstallLayout.artifactRoot,
       repo: "the-snowpear/omp-studio", platform: `${process.platform}-${process.arch}`, appVersion: app.getVersion(), keys: trustedKeys,
@@ -907,6 +916,11 @@ export async function main(): Promise<void> {
       rendererDirectory: layout.rendererDist,
     });
     mobileAccess = mobile;
+    const startupIpc = registerStartupProgressIpc({
+      ipcMain, current: startupProgress.current, windowContents: (window as BrowserWindow).webContents,
+      trustedUrl: url => isTrustedRendererUrl(url, allowedOrigin),
+    });
+    pushStartup = startupIpc.push;
     const disposePerfProfile = registerPerfProfileIpc({
       ipcMain: {
         handle(channel, listener) {
@@ -1441,6 +1455,8 @@ export async function main(): Promise<void> {
         disposeMetrics.dispose();
         disposePerformance.dispose();
         disposePerfProfile.dispose();
+        startupIpc.dispose();
+        pushStartup = undefined;
         disposeMediaAccess.dispose();
         ipcMain.removeHandler(CONVERSATION_VIEW_CHANNEL);
         window.removeListener("show", refreshWindowVisibility);

@@ -158,6 +158,7 @@ import { createDesktopSemanticCommands, createWorkspaceSessionCatalog } from "./
 import type { DesktopHostComposition, DesktopRuntimeStatus } from "./types.js";
 import { UpdateRestartBlockedError, updateRestartBlockerForSnapshot } from "./update-restart.js";
 import { DesktopRuntimeStartup } from "./runtime-startup.js";
+import type { ReportStartup } from "./startup-progress-shared.js";
 import type { DesktopChatWorkspace } from "./runtime-session-types.js";
 import { boundSessionSnapshot, SessionWorkspaceConflictError } from "./runtime-session-shared.js";
 
@@ -362,6 +363,7 @@ export interface DesktopRuntimeSessionPort {
 
 /** Facade seam providers; every optional slot fails closed when absent. */
 export interface DesktopFacadeSeams {
+  readonly reportStartup?: ReportStartup;
   readonly chatWorkspace?: DesktopChatWorkspace;
   readonly resolveForkWorkspace?: (workspaceId: WorkspaceId) => Promise<string | undefined>;
   readonly canvas?: import("@omp-studio/host-client-api").HostCanvasService;
@@ -1094,7 +1096,9 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     diagnostics: seams.diagnostics ?? createDefaultHostDiagnosticsFactory(),
     install: (channel) => context.startup.run(async () => {
       context.runtimeTouched.current = true;
-      return installRuntime(channel);
+      const result = await installRuntime(channel);
+      if (result.status === "installed") seams.reportStartup?.("settled");
+      return result;
     }),
     ...(seams.installProbe !== undefined
       ? { installProbe: seams.installProbe }
@@ -1199,7 +1203,6 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
 
 /** A view owns a projection and workspace, never the shared worker pool. */
 async function openSessionContext(root: FacadeContext, scope?: import("@omp-studio/client-contract").ClientContextScope): Promise<ClientTransport & { readonly hasPendingCommands: boolean }> {
-  await root.startup.ready();
   root.startup.assertOpen();
   const pool = root.runtimeSession;
   if (!pool?.openContextSession || !pool.sessionFor) throw new Error("This Host needs an update to open concurrent conversations.");
@@ -1213,7 +1216,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   const workspace: FacadeContext["selectedWorkspace"] = { current: scope ? await resolveWorkspace(scope.workspaceId) : root.selectedWorkspace.current };
   const sessionRef: FacadeContext["sessionRef"] = { current: undefined };
   const connectionChanges = new IsolatedForwarder<void>();
-  const startup = new DesktopRuntimeStartup(() => connectionChanges.publish(undefined));
+  const startup = new DesktopRuntimeStartup(() => connectionChanges.publish(undefined), root.startup);
   const interaction = new DesktopInteractionHost(sessionRef);
   let wanted = scope?.sessionId as string | undefined;
   let detachSessionStreams: (() => void) | undefined;
@@ -1516,13 +1519,19 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     const { backend, seams, startup } = context;
     const generation = startup.generation;
     const workspace = context.selectedWorkspace.current;
+    const reportStartup: ReportStartup | undefined = seams.reportStartup && ((stage, mode, bytes, total) => {
+      if (startup.canPublish) seams.reportStartup?.(stage, mode, bytes, total);
+    });
+    let settled = false;
     let stageStarted = performance.now();
     try {
       let seedFailure: string | undefined;
       if (options.managedInstall?.seedOnStart === true) {
+        reportStartup?.("check");
         try {
           const seeded = await seedManagedRuntimeFromArtifact({
             backend,
+            ...(reportStartup === undefined ? {} : { reportStartup }),
             platform: `${context.platform}-${context.arch}`,
             hasTrustedKey: context.hasTrustedKey,
             locateArtifact: createManagedArtifactLocator(options.managedInstall),
@@ -1530,6 +1539,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
           });
           if (seeded === "seeded") seams.hostLog?.write("info", "runtime.seed", "seeded managed runtime from shipped artifact");
         } catch (error) {
+          reportStartup?.("failed");
           seedFailure = error instanceof Error ? error.message : String(error);
           seams.hostLog?.write("warn", "runtime.seed.fail", errorDetailForLog(error));
         }
@@ -1537,6 +1547,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       }
       if (startup.closing) return;
       stageStarted = performance.now();
+      reportStartup?.("resolve");
       const resolved = await backend.resolve(options.preference ?? DEFAULT_RUNTIME_PREFERENCE);
       const resolution = seedFailure !== undefined && resolved.classification === "rejected"
         ? { ...resolved, rejectionReason: seedFailure }
@@ -1559,6 +1570,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       }
       stageStarted = performance.now();
       context.runtimeTouched.current = true;
+      if (workspace !== undefined) reportStartup?.("launch");
       let session = await port.start({
         resolution,
         endpoint: context.endpoint,
@@ -1573,6 +1585,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       if (session === undefined && workspace !== undefined && port.ensure !== undefined &&
         !["no-workspace", "workspace-unusable", "not-installed", "resolution-rejected"].includes(port.lastUnavailable?.()?.code ?? "")) {
         seams.hostLog?.write("warn", "runtime.start.retry", "retrying transient Runtime startup failure");
+        reportStartup?.("retry");
         session = await port.ensure();
       }
       if (startup.closing || generation !== startup.generation) return;
@@ -1581,6 +1594,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
         : unavailableFromError(new Error("Runtime did not become ready")));
       context.bindSession.current(session);
       startupStage("launch", stageStarted, seams);
+      settled = workspace === undefined || session !== undefined;
     } catch (error) {
       seams.hostLog?.write("error", "runtime.start.fail", errorDetailForLog(error));
       if (!startup.closing && context.runtimeTouched.current && this.#runtimeSession !== undefined) {
@@ -1590,6 +1604,9 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
         context.lastUnavailable.current = this.#runtimeSession?.lastUnavailable?.() ?? unavailableFromError(error);
         context.bindSession.current(undefined);
       }
+    } finally {
+      // A workspace switch retires this attempt; the new binding isn't startup work.
+      if (!startup.closing) seams.reportStartup?.(generation !== startup.generation || settled ? "settled" : "failed");
     }
   }
 

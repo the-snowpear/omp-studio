@@ -1,4 +1,4 @@
-import { readFileDigests } from "./file-digests.js";
+import { notifyProgress, readFileDigests } from "./file-digests.js";
 import { createHash, createPublicKey, randomBytes, verify as verifySignature } from "node:crypto";
 import { access, cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -50,8 +50,8 @@ export function isInside(root: string, candidate: string): boolean {
   return path === "" || (!path.startsWith(`..${sep}`) && path !== ".." && !isAbsolute(path));
 }
 
-export async function sha256File(path: string): Promise<string> {
-  return (await readFileDigests(path)).digests[0]!;
+export async function sha256File(path: string, onBytes?: (bytes: number) => void): Promise<string> {
+  return (await readFileDigests(path, undefined, onBytes)).digests[0]!;
 }
 
 export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
@@ -88,14 +88,26 @@ export function createTrustedKeyVerifier(
 export async function verifyFileChecksums(
   artifactDirectory: string,
   files: Record<string, string>,
+  watch?: { file: string; report: (bytes: number, total: number) => void },
 ): Promise<void> {
   for (const [file, expected] of Object.entries(files)) {
     const path = join(artifactDirectory, file);
     if (!isInside(artifactDirectory, path)) throw new Error(`Checksum path escapes artifact: ${file}`);
     const metadata = await lstat(path);
     if (!metadata.isFile()) throw new Error(`Runtime artifact file must be a regular file: ${file}`);
-    const actual = await sha256File(path);
+    const total = metadata.size;
+    const report = watch?.file === file && total >= 32 * 1024 * 1024 ? watch.report : undefined;
+    let read = 0;
+    const actual = await sha256File(path, report && (bytes => {
+      if (read > total) return;
+      read = bytes;
+      // Reaching EOF isn't verification. A stale size invalidates the entire meter.
+      if (read < total) notifyProgress(report, read, total);
+      else if (read > total) notifyProgress(report, 0, 0);
+    }));
+    if (report && read < total) notifyProgress(report, 0, 0);
     if (actual !== expected) throw new Error(`Checksum mismatch for ${file}`);
+    if (report && read === total) notifyProgress(report, total, total);
   }
 }
 
@@ -176,6 +188,9 @@ export async function verifySignedArtifact<T>(input: {
   readonly signatureVerifier?: RuntimeSignatureVerifier;
   readonly coverageMessage?: (file: string, manifest: T) => string;
   readonly verifyFiles?: boolean;
+  readonly watchFile?: (manifest: T) => string;
+  /** A (0, 0) reading retracts progress when the file size changed during verification. */
+  readonly onBytes?: (bytes: number, total: number) => void;
 }): Promise<{ manifest: T; checksums: ChecksumManifest; signature: RuntimeSignatureManifest }> {
   const { manifest, checksums, signature } = await verifySignedMetadata(input);
 
@@ -184,7 +199,13 @@ export async function verifySignedArtifact<T>(input: {
       input.layout.checksumsFile,
       input.layout.signatureFile,
     ]);
-    await verifyFileChecksums(input.directory, checksums.files);
+    let watch;
+    if (input.watchFile && input.onBytes) {
+      try {
+        watch = { file: input.watchFile(manifest), report: input.onBytes };
+      } catch { /* A failed progress selector must not skip checksum verification. */ }
+    }
+    await verifyFileChecksums(input.directory, checksums.files, watch);
   }
 
   return { manifest, checksums, signature };

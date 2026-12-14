@@ -13,6 +13,7 @@ import { downloadDifferentialArtifact, cachedUpdatePath } from "../src/different
 import { createDifferentialDownloader } from "../src/electron-update-adapter.js";
 import { discoverUpdates } from "../src/update-discovery.js";
 import { UpdateCoordinator, type UpdateCoordinatorOptions } from "../src/update-coordinator.js";
+import type { ReportStartup } from "../src/startup-progress-shared.js";
 import { DEFAULT_UPDATE_PREFS, type UpdatePrefs } from "../src/update-prefs-store.js";
 import { migrateLegacyRuntime } from "../src/migrate-runtime.js";
 import { UpdateRestartBlockedError } from "../src/update-restart.js";
@@ -281,7 +282,10 @@ for (const scenario of [
   test(`background updater ${scenario.name}`, async t => {
     t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
     let prefs: UpdatePrefs = { ...DEFAULT_UPDATE_PREFS, ...scenario.initial };
-    const { coordinator, nextSnapshot, requestsFor, tickThroughCheck, snapshots } = await updaterFixture(t, undefined, { prefs: { read: async () => prefs } });
+    const startup: string[] = [];
+    const { coordinator, nextSnapshot, requestsFor, tickThroughCheck, snapshots } = await updaterFixture(t, undefined, {
+      prefs: { read: async () => prefs }, reportStartup: stage => startup.push(stage),
+    });
     await coordinator.initialize();
     const ready = scenario.downloads ? nextSnapshot(s => s.app.phase === "ready") : undefined;
     coordinator.startBackground();
@@ -300,6 +304,7 @@ for (const scenario of [
     await tickThroughCheck(FOUR_HOURS);
     assert.equal(requestsFor("releases"), scenario.checks + 1);
     assert.equal(requestsFor("setup.exe"), scenario.downloads);
+    assert.deepEqual(startup, [], "background checks and downloads are not startup work");
   });
 }
 
@@ -342,9 +347,11 @@ test("a fast-opening window sees the restored transaction as its first snapshot"
 });
 
 test("startPrepare rejects a corrupt transaction synchronously and preserves the recovery error", async t => {
-  const { root, coordinator, requestsFor } = await updaterFixture(t);
+  const startup: string[] = [];
+  const { root, coordinator, requestsFor } = await updaterFixture(t, undefined, { reportStartup: stage => startup.push(stage) });
   await writeFile(join(root, "transaction-v2.json"), "{");
   await coordinator.initialize();
+  assert.deepEqual(startup, ["failed"]);
   const recovery = coordinator.state;
   assert.equal(recovery.errorStage, "recovery");
   assert.ok(recovery.error);
@@ -692,9 +699,16 @@ test("apply re-verifies the desktop artifact after shutdown and never launches a
 test("downloading and ordinary startup never authorize applying an update", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-no-auto-apply-")); let installs = 0;
   const options = { root, runtimeRoot: join(root, "runtimes"), repo: "owner/repo", platform: "win32-x64", appVersion: "1.0.0", keys, prefs: { read: async () => DEFAULT_UPDATE_PREFS }, snapshotChanged: () => {}, isBusy: () => false, beforeQuit: async () => {}, installDesktop: async () => { installs++; }, restart: () => {}, quit: () => {}, fetcher: fetcher([signed({ app: component() })]) };
-  const first = new UpdateCoordinator(options); await first.initialize(); await first.prepare("all");
-  const second = new UpdateCoordinator(options); await second.initialize(); assert.equal(installs, 0);
+  const startup: Parameters<ReportStartup>[] = [];
+  const reportStartup: ReportStartup = (...event) => startup.push(event);
+  const first = new UpdateCoordinator({ ...options, reportStartup }); await first.initialize(); await first.prepare("all");
+  const second = new UpdateCoordinator({ ...options, reportStartup }); await second.initialize(); assert.equal(installs, 0);
   assert.equal((await second.apply()).ok, true); assert.equal(installs, 1);
+  assert.deepEqual(startup, []);
+  const upgraded = new UpdateCoordinator({ ...options, reportStartup, appVersion: "2.0.0" });
+  await upgraded.initialize();
+  assert.deepEqual(startup, [["confirm", "update"]]);
+  assert.equal(upgraded.state.app.phase, "idle");
 });
 
 test("a newer manually installed desktop supersedes an older prepared update", async () => {
@@ -722,8 +736,10 @@ test("a failed desktop installation surfaces the incomplete transaction and keep
     previous: {}, watermarks: {} };
   await writeFile(join(root, "transaction-v2.json"), JSON.stringify(journal));
   const options = { root, runtimeRoot: join(root, "runtimes"), repo: "owner/repo", platform: "win32-x64", appVersion: "1.0.0", keys, prefs: { read: async () => DEFAULT_UPDATE_PREFS }, snapshotChanged: () => {}, isBusy: () => false, beforeQuit: async () => {}, installDesktop: async () => {}, restart: () => {}, quit: () => {}, fetcher: fetcher([]) };
-  const coordinator = new UpdateCoordinator(options);
+  const startup: string[] = [];
+  const coordinator = new UpdateCoordinator({ ...options, reportStartup: stage => startup.push(stage) });
   await coordinator.initialize();
+  assert.deepEqual(startup, ["failed"], "a mismatched desktop cannot start Runtime installation");
   assert.match(coordinator.state.error ?? "", /transaction is incomplete/);
   const saved = JSON.parse(await readFile(join(root, "transaction-v2.json"), "utf8"));
   assert.equal(saved.authorized, false);
@@ -731,9 +747,19 @@ test("a failed desktop installation surfaces the incomplete transaction and keep
   assert.equal(coordinator.state.runtime.phase, "ready");
 });
 
-async function runtimeFixture(root: string, version: string): Promise<string> {
+test("an authorized Runtime with a missing archive reports failure without attempting extraction", async t => {
+  const startup: string[] = [];
+  const { root, coordinator } = await updaterFixture(t, undefined, { reportStartup: stage => startup.push(stage) });
+  const runtime = signed({ runtime: component("runtime.zip", "18.0.0-studio.2") });
+  await writeFile(join(root, "transaction-v2.json"), JSON.stringify({ schema: 2, authorized: true, pending: { runtime }, previous: {}, watermarks: {} }));
+  await coordinator.initialize();
+  assert.deepEqual(startup, ["archive", "failed"]);
+  assert.equal(coordinator.state.runtime.phase, "failed");
+  assert.match(coordinator.state.runtime.message ?? "", /archive checksum mismatch/);
+});
+
+async function runtimeFixture(root: string, version: string, executable = Buffer.from(`fixture-${version}`)): Promise<string> {
   const directory = join(root, version); await mkdir(directory, { recursive: true });
-  const executable = Buffer.from(`fixture-${version}`);
   const manifest = Buffer.from(JSON.stringify({ runtimeVersion: version, upstreamVersion: "18.0.0", upstreamCommit: "a".repeat(40), patchsetVersion: "studio.1", studioProtocol: { min: 1, max: 1 }, profile: "full-parity-v1", capabilityHash: "fixture", commandManifestHash: "fixture", platform: "win32-x64", entrypoint: "omp.exe", channel: "stable" }));
   const hash = (b: Buffer) => createHash("sha256").update(b).digest("hex");
   const checksums = Buffer.from(JSON.stringify({ algorithm: "sha256", files: { "runtime-manifest.json": hash(manifest), "omp.exe": hash(executable) } }));
@@ -741,28 +767,69 @@ async function runtimeFixture(root: string, version: string): Promise<string> {
   for (const [name, bytes] of [["omp.exe", executable], ["runtime-manifest.json", manifest], ["checksums.json", checksums], ["runtime-signature.json", Buffer.from(JSON.stringify({ algorithm: "ed25519", keyId: "test", payloadSha256: hash(payload), signature: sign(null, payload, pair.privateKey).toString("base64url") }))]] as const) await writeFile(join(directory, name), bytes);
   return directory;
 }
-test("authorized Runtime activates after restart and failed session startup restores the verified previous Runtime", async () => {
+test("authorized Runtime activates after restart and failed session startup restores the verified previous Runtime", async t => {
   const root = await mkdtemp(join(tmpdir(), "omp-runtime-transaction-")), runtimeRoot = join(root, "installed");
+  t.after(() => rm(root, { recursive: true, force: true }));
   const installer = new RuntimeInstaller(runtimeRoot, { trustedKeys: keys });
   const selfCheck = { run: async () => {} };
   await installer.install(await runtimeFixture(root, "18.0.0-studio.1"));
   await installer.activate("18.0.0-studio.1", { selfCheck });
-  const newDirectory = await runtimeFixture(root, "18.0.0-studio.2"), zipPath = join(root, "runtime.zip");
+  const size = 32 * 1024 * 1024 + 17;
+  const newDirectory = await runtimeFixture(root, "18.0.0-studio.2", Buffer.alloc(size)), zipPath = join(root, "runtime.zip");
   await createRuntimeArchive(newDirectory, zipPath);
   const bytes = await readFile(zipPath), release = { ...component("runtime.zip", "18.0.0-studio.2"), file: file("runtime.zip", bytes) };
   const envelope = signed({ runtime: release });
   const source = fetcher([envelope]);
   const runtimeFetch = (async (...args: Parameters<typeof fetch>) => String(args[0]).endsWith("runtime.zip") ? new Response(new Uint8Array(bytes), { headers: { "content-length": String(bytes.length) } }) : source(...args)) as typeof fetch;
   const options = { root: join(root, "updates"), runtimeRoot, repo: "owner/repo", platform: "win32-x64", appVersion: "1.0.0", keys, prefs: { read: async () => DEFAULT_UPDATE_PREFS }, snapshotChanged: () => {}, isBusy: () => false, beforeQuit: async () => {}, installDesktop: async () => {}, restart: () => {}, quit: () => {}, fetcher: runtimeFetch, activateOptions: { selfCheck } };
-  const first = new UpdateCoordinator(options); await first.initialize(); await first.prepare("runtime");
+  const startup: Parameters<ReportStartup>[] = [];
+  const reportStartup: ReportStartup = (...event) => startup.push(event);
+  const first = new UpdateCoordinator({ ...options, reportStartup }); await first.initialize(); await first.prepare("runtime");
+  const prepared = new UpdateCoordinator({ ...options, reportStartup }); await prepared.initialize();
   assert.equal((await installer.current())?.runtimeVersion, "18.0.0-studio.1");
-  assert.equal((await first.apply()).ok, true);
-  const second = new UpdateCoordinator(options); await second.initialize();
+  assert.equal((await prepared.apply()).ok, true);
+  assert.equal(startup.length, 0, "preparation and restart authorization do not install the Runtime");
+  const second = new UpdateCoordinator({ ...options, reportStartup }); await second.initialize();
   assert.equal((await installer.current())?.runtimeVersion, "18.0.0-studio.2");
+  assert.deepEqual(startup[0], ["archive", "update"]);
+  assert.deepEqual(startup.filter(([, , bytes]) => bytes === undefined).map(([stage]) => stage), [
+    "archive", "extract", "packageCheck", "source", "copy", "staged", "activationCheck", "selfCheck", "activate",
+  ]);
+  for (const stage of ["packageCheck", "source", "staged", "activationCheck"]) {
+    const readings = startup.filter(([name, , bytes]) => name === stage && bytes !== undefined);
+    assert.ok(readings.some(([, , bytes, total]) => total === size && bytes! > 0 && bytes! < size), stage);
+    assert.deepEqual(readings.at(-1), [stage, undefined, size, size]);
+  }
+  startup.length = 0;
+  assert.equal(await second.completeStartup(false, false), false);
+  assert.equal(startup.length, 0);
   assert.equal(await second.completeStartup(false, true), true);
+  assert.deepEqual(startup[0], ["restore", "recovery"]);
+  assert.deepEqual(startup.map(([stage]) => stage), ["restore", "activationCheck", "selfCheck", "activate"]);
   assert.equal((await installer.current())?.runtimeVersion, "18.0.0-studio.1");
   assert.equal(second.state.runtime.phase, "failed");
 });
+
+test("a healthy trial skips recovery; a failed trial reports when its previous Runtime cannot be verified", async t => {
+  const startup: Parameters<ReportStartup>[] = [];
+  const { root, coordinator, open } = await updaterFixture(t, undefined, { reportStartup: (...event) => startup.push(event) });
+  const runtimeTrial = { version: "18.0.0-studio.2", previousVersion: "18.0.0-studio.1" };
+  const trial = JSON.stringify({ schema: 2, authorized: false, pending: {}, previous: {}, watermarks: {}, runtimeTrial });
+  const path = join(root, "transaction-v2.json");
+  await writeFile(path, trial);
+  await coordinator.initialize();
+  assert.equal(await coordinator.completeStartup(true, true), false);
+  assert.equal(coordinator.hasRuntimeTrial, false);
+  assert.equal(startup.length, 0);
+
+  await writeFile(path, trial);
+  const failed = open();
+  await failed.initialize();
+  assert.equal(await failed.completeStartup(false, true), false);
+  assert.deepEqual(startup, [["restore", "recovery"], ["failed"]]);
+  assert.equal(failed.state.runtime.errorStage, "recovery");
+});
+
 test("migration copies only a verified Runtime and preserves a newer per-user installation", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-runtime-migration-"));
   const legacyInstallRoot = join(root, "machine"), userRuntimeRoot = join(root, "user");

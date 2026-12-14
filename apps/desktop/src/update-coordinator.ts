@@ -6,9 +6,11 @@ import {
   type ComponentRelease, type SignedUpdateManifest, type UpdateComponent, type UnifiedUpdateSnapshot,
   type ActivateOptions, type UpdateErrorStage,
 } from "@omp-studio/runtime-installer";
-import { STUDIO_PROTOCOL_VERSION } from "@omp-studio/studio-protocol";
+import { STUDIO_PROTOCOL_VERSION, type RuntimeInstallationManifest } from "@omp-studio/studio-protocol";
 import { compareSemver } from "./chrome-app-update.js";
 import { compareRuntimeVersions } from "./runtime-install.js";
+import { installReporter, verificationReporter } from "./startup-progress.js";
+import type { ReportStartup } from "./startup-progress-shared.js";
 import { discoverUpdates, type DiscoveredUpdates } from "./update-discovery.js";
 import { cachedUpdatePath, downloadDifferentialArtifact, isVerifiedFile, type DifferentialInput } from "./differential-artifact.js";
 import type { UpdatePrefs } from "./update-prefs-store.js";
@@ -43,6 +45,7 @@ export interface UpdateCoordinatorOptions {
   keys: Readonly<Record<string, string | Buffer>>;
   prefs: { read(): Promise<UpdatePrefs> };
   snapshotChanged: (snapshot: UnifiedUpdateSnapshot) => void;
+  readonly reportStartup?: ReportStartup;
   isBusy: () => boolean;
   getRestartBlocker?: () => string | undefined;
   scheduledPromptsCount?: () => number;
@@ -139,8 +142,8 @@ export class UpdateCoordinator {
     this.emit();
   }
   /** An external installation may have completed or superseded a prepared Runtime. */
-  private async reconcileRuntimePending(): Promise<Awaited<ReturnType<RuntimeInstaller["currentManifest"]>>> {
-    const current = await this.installer.currentManifest().catch(() => undefined);
+  private async reconcileRuntimePending(reportStartup?: ReportStartup): Promise<Awaited<ReturnType<RuntimeInstaller["currentManifest"]>>> {
+    const current = await this.installer.currentManifest(reportStartup && verificationReporter(reportStartup, "check")).catch(() => undefined);
     this.snapshot.runtime.currentVersion = current?.manifest.runtimeVersion;
     const envelope = this.journal.pending.runtime;
     const release = envelope?.manifest.runtime;
@@ -200,10 +203,24 @@ export class UpdateCoordinator {
     }
   }
 
+  private verifyStartupRuntime(directory: string, stage: "packageCheck" | "restore") {
+    const { reportStartup } = this.options;
+    reportStartup?.(stage, stage === "restore" ? "recovery" : undefined);
+    return verifySignedArtifact({
+      directory, layout: RUNTIME_ARTIFACT_LAYOUT, parseManifest: parseRuntimeInstallationManifest,
+      requireCovered: m => ["runtime-manifest.json", m.entrypoint], trustedKeys: this.options.keys,
+      ...(reportStartup ? {
+        watchFile: (manifest: RuntimeInstallationManifest) => manifest.entrypoint,
+        onBytes: verificationReporter(reportStartup, stage),
+      } : {}),
+    });
+  }
+
   /** Called before creating Host, so no Runtime process can hold a candidate open. */
   async initialize(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
+    const { reportStartup } = this.options;
     await mkdir(this.cache, { recursive: true });
     try {
       const raw = JSON.parse(await readFile(join(this.options.root, "transaction-v2.json"), "utf8")) as Journal;
@@ -221,27 +238,38 @@ export class UpdateCoordinator {
       for (const sequence of Object.values(raw.watermarks)) if (!Number.isSafeInteger(sequence) || sequence < 0) throw new Error("Invalid update watermark");
       this.journal = raw;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") { this.journalInvalid = true; this.snapshot.error = desktopText("更新状态损坏；请从诊断恢复或重新安装，已停止自动更新", "Update state is corrupted; recover from Diagnostics or reinstall. Automatic updates have stopped."); this.snapshot.errorStage = "recovery"; this.emit(); return; }
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.journalInvalid = true;
+        this.snapshot.error = desktopText("更新状态损坏；请从诊断恢复或重新安装，已停止自动更新", "Update state is corrupted; recover from Diagnostics or reinstall. Automatic updates have stopped.");
+        this.snapshot.errorStage = "recovery";
+        reportStartup?.("failed");
+        this.emit(); return;
+      }
     }
     await this.applyDesktopInstallOutcome();
     await this.reconcileDesktopPending();
     const app = this.journal.pending.app?.manifest.app;
-    if (app && app.version === this.options.appVersion && this.options.desktopCommit !== "confirmed") this.promoteApp();
+    if (app && app.version === this.options.appVersion) {
+      reportStartup?.("confirm", "update");
+      if (this.options.desktopCommit !== "confirmed") this.promoteApp();
+    }
     // A failed desktop installation leaves authorization pending; never activate
     // a Runtime requiring that desktop until the new executable actually starts.
     // A pending desktop matching this executable is started, awaiting confirmation.
     const otherDesktopPending = this.journal.pending.app !== undefined && this.journal.pending.app.manifest.app?.version !== this.options.appVersion;
     if (this.journal.authorized && otherDesktopPending && this.journal.pending.runtime?.manifest.runtime) {
+      reportStartup?.("failed");
       this.snapshot.error = desktopText("桌面更新事务不完整，请使用历史 Setup 恢复", "Desktop update transaction is incomplete; recover using a previous Setup installer");
       this.snapshot.errorStage = "recovery";
       this.journal.authorized = false;
     }
-    await this.reconcileRuntimePending();
+    await this.reconcileRuntimePending(reportStartup);
     const runtimeEnvelope = this.journal.pending.runtime;
     if (this.journal.authorized && !otherDesktopPending && runtimeEnvelope?.manifest.runtime) {
       const release = runtimeEnvelope.manifest.runtime;
       try {
         this.assertRuntimeCompatible(release, this.options.appVersion);
+        reportStartup?.("archive", "update");
         const archive = cachedUpdatePath(this.cache, release.file);
         if (!await isVerifiedFile(archive, release.file) && this.options.bundledRuntimeRoot) {
           await mkdir(join(this.cache, release.file.sha256), { recursive: true });
@@ -250,8 +278,9 @@ export class UpdateCoordinator {
         if (!await isVerifiedFile(archive, release.file)) throw new Error("Runtime archive checksum mismatch");
         const temp = await mkdtemp(join(this.options.root, "runtime-stage-"));
         try {
+          reportStartup?.("extract");
           await extractRuntimeArchive(archive, temp);
-          const verified = await verifySignedArtifact({ directory: temp, layout: RUNTIME_ARTIFACT_LAYOUT, parseManifest: parseRuntimeInstallationManifest, requireCovered: m => ["runtime-manifest.json", m.entrypoint], trustedKeys: this.options.keys });
+          const verified = await this.verifyStartupRuntime(temp, "packageCheck");
           if (verified.manifest.runtimeVersion !== release.version || verified.manifest.channel !== release.channel || verified.manifest.platform !== this.options.platform || verified.manifest.studioProtocol.min !== release.studioProtocol.min || verified.manifest.studioProtocol.max !== release.studioProtocol.max) throw new Error("Runtime archive does not match catalog");
           const previous = await this.installer.current();
           // Recovery may re-enter after current.json switched but before the
@@ -262,8 +291,9 @@ export class UpdateCoordinator {
             this.journal.runtimeTrial = { version: release.version, ...(previousVersion ? { previousVersion } : {}) };
           }
           await this.save();
-          await this.installer.install(temp);
-          await this.installer.activate(release.version, this.options.activateOptions);
+          const progress = reportStartup ? { onProgress: installReporter(reportStartup) } : undefined;
+          await this.installer.install(temp, progress);
+          await this.installer.activate(release.version, progress ? { ...this.options.activateOptions, ...progress } : this.options.activateOptions);
           this.journal.previous.runtime = runtimeEnvelope;
           delete this.journal.pending.runtime;
         } finally { await rm(temp, { recursive: true, force: true }); }
@@ -272,6 +302,7 @@ export class UpdateCoordinator {
         // Leave its trial available for the Host-startup rollback path.
         if ((await this.installer.current().catch(() => undefined))?.runtimeVersion !== this.journal.runtimeTrial?.version) delete this.journal.runtimeTrial;
         this.snapshot.runtime = { ...this.snapshot.runtime, phase: "failed", message: String(error), errorStage: "recovery" };
+        reportStartup?.("failed");
       }
     }
     this.journal.authorized = false;
@@ -304,6 +335,7 @@ export class UpdateCoordinator {
     const pending = this.journal.pending.app?.manifest.app;
     if (!outcome || !pending || outcome.version !== pending.version || pending.version === this.options.appVersion) return;
     if (outcome.status !== "rolled-back" && outcome.status !== "failed") return;
+    this.options.reportStartup?.("failed");
     const message = outcome.message ?? desktopText("桌面更新未能完成", "Desktop update could not complete");
     if (outcome.status === "rolled-back") {
       this.journal.failedApp = { version: pending.version, sha256: pending.file.sha256 };
@@ -326,12 +358,17 @@ export class UpdateCoordinator {
   private async restoreCompatibleRuntime(): Promise<void> {
     const speaks = (protocol: { min: number; max: number }): boolean => protocol.min <= STUDIO_PROTOCOL_VERSION && protocol.max >= STUDIO_PROTOCOL_VERSION;
     try {
-      const active = await this.installer.currentManifest();
+      const { reportStartup } = this.options;
+      const active = await this.installer.currentManifest(reportStartup && verificationReporter(reportStartup, "check"));
       const previousVersion = (await this.installer.current())?.previousRuntimeVersion;
       if (!active || speaks(active.manifest.studioProtocol) || !previousVersion) return;
-      const previous = await verifySignedArtifact({ directory: join(this.options.runtimeRoot, "versions", previousVersion), layout: RUNTIME_ARTIFACT_LAYOUT, parseManifest: parseRuntimeInstallationManifest, requireCovered: m => ["runtime-manifest.json", m.entrypoint], trustedKeys: this.options.keys });
+      const previous = await this.verifyStartupRuntime(join(this.options.runtimeRoot, "versions", previousVersion), "restore");
       if (speaks(previous.manifest.studioProtocol)) await this.installer.rollback();
-    } catch { /* The Host reports the incompatible Runtime; Diagnostics can still roll it back. */ }
+      else this.options.reportStartup?.("failed");
+    } catch {
+      // The Host reports the incompatible Runtime; Diagnostics can still roll it back.
+      this.options.reportStartup?.("failed");
+    }
   }
 
   /** "confirmed" commit: the new desktop is healthy, so it becomes the installed version. */
@@ -717,12 +754,14 @@ export class UpdateCoordinator {
     try {
       if (!trial.previousVersion) throw new Error(desktopText("没有可回退的 Runtime", "No previous Runtime to roll back to"));
       const directory = join(this.options.runtimeRoot, "versions", trial.previousVersion);
-      const old = await verifySignedArtifact({ directory, layout: RUNTIME_ARTIFACT_LAYOUT, parseManifest: parseRuntimeInstallationManifest, requireCovered: m => ["runtime-manifest.json", m.entrypoint], trustedKeys: this.options.keys });
+      const old = await this.verifyStartupRuntime(directory, "restore");
       if (old.manifest.studioProtocol.min > STUDIO_PROTOCOL_VERSION || old.manifest.studioProtocol.max < STUDIO_PROTOCOL_VERSION) throw new Error(desktopText("上一 Runtime 与当前桌面不兼容", "Previous Runtime is incompatible with the current desktop version"));
-      await this.installer.activate(trial.previousVersion, this.options.activateOptions);
+      const { reportStartup, activateOptions } = this.options;
+      await this.installer.activate(trial.previousVersion, reportStartup ? { ...activateOptions, onProgress: installReporter(reportStartup) } : activateOptions);
       this.snapshot.runtime = { component: "runtime", currentVersion: trial.previousVersion, phase: "failed", message: desktopText("新 Runtime 启动失败，已恢复上一版本", "New Runtime failed to start; restored the previous version"), errorStage: "recovery" };
       delete this.journal.runtimeTrial; await this.save(); this.emit(); return true;
     } catch (error) {
+      this.options.reportStartup?.("failed");
       this.snapshot.runtime = { ...this.snapshot.runtime, phase: "failed", message: desktopText(`Runtime 恢复失败：${String(error)}`, `Runtime recovery failed: ${String(error)}`), errorStage: "recovery" };
       delete this.journal.runtimeTrial; await this.save(); this.emit(); return false;
     }

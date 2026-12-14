@@ -1,10 +1,14 @@
 import { motionMs } from "./motion";
+import { handoffStartupProgress } from "./startupProgress";
 
 export function dismissBootSplash(): void {
   const splash = document.getElementById("omp-boot-splash");
   if (!splash || splash.classList.contains("is-leaving")) return;
   const workbench = document.getElementById("root");
   if (workbench) workbench.inert = false;
+  splash.inert = true;
+  splash.setAttribute("aria-hidden", "true");
+  handoffStartupProgress();
   const remove = () => {
     splash.remove();
     delete document.documentElement.dataset.bootSplash;

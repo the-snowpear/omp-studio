@@ -65,7 +65,7 @@ import { showConversationActionNotice } from "../conversation/ConversationAction
 import { emptySnapshot, type ComposerSnapshot } from "../composer/types";
 import type { FileViewerActions } from "../files/fileActions";
 import { mergeUsedSkills } from "../skills/skillUsage";
-import { RuntimeLossBanner } from "../RuntimeLossBanner";
+import { HeaderRuntimeNotice } from "../StartupProgressNotice";
 import { StatusNotice } from "../StatusNotice";
 import { ToastHost } from "../ToastHost";
 import { SessionReferencesProvider } from "../composer/SessionReferences";
@@ -4056,7 +4056,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
               />
             ) : null}
             {pageRoute !== "diagnostics" ? (
-              <RuntimeLossBanner
+              <HeaderRuntimeNotice
                 {...(runtime === undefined ? {} : { runtime })}
                 client={client}
                 preview={previewMode.preview}

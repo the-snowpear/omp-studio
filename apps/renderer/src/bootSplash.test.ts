@@ -18,6 +18,8 @@ it("hands interaction to the workbench and finishes the original fade on repeate
   const splash = document.getElementById("omp-boot-splash")!;
   dismissBootSplash();
   expect(document.getElementById("root")!.inert).toBe(false);
+  expect(splash.inert).toBe(true);
+  expect(splash.getAttribute("aria-hidden")).toBe("true");
   expect(splash.classList.contains("is-leaving")).toBe(true);
   vi.advanceTimersByTime(MOTION_MS.hero - 1);
   dismissBootSplash();

@@ -132,7 +132,7 @@
   display: flex;
   flex-direction: row;
   flex-wrap: nowrap;
-  flex-shrink: 0;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   margin-left: 2px;
@@ -146,6 +146,41 @@
   gap: 6px;
   flex: none;
   -webkit-app-region: no-drag;
+}
+
+/* The free space between menus and activity stays draggable around the notice. */
+.startup-notice {
+  container: startup / inline-size;
+  flex: 1 0 28px;
+  display: flex;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+.startup-notice .notice-anchor { -webkit-app-region: no-drag; }
+.startup-notice .np-label {
+  max-width: min(200px, 100cqi - 64px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.startup-notice .startup-meter { margin-top: var(--sp-8); }
+@container startup (width < 132px) {
+  .startup-notice .np-label { display: none; }
+}
+@container startup (width < 56px) {
+  .startup-notice .np-main { width: 26px; padding: 0; justify-content: center; }
+  .startup-notice .np-main > .icon { display: none; }
+}
+@media (max-width: 640px) {
+  .app-titlebar { gap: 4px; }
+  .title-menus { gap: 0; }
+  .title-menus .title-menu-btn { padding-inline: 4px; }
+  .startup-notice .notice-anchor > .notice-card {
+    position: fixed;
+    inset: calc(36px + var(--sp-8)) 0 auto;
+    margin-inline: auto;
+    max-height: calc(100dvh - 56px);
+    overflow: auto;
+  }
 }
 
 .preview-switch {
@@ -171,11 +206,14 @@
 
 .title-menu {
   position: relative;
-  flex: none;
+  min-width: 0;
 }
 
 .title-menu-btn {
   height: 26px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 10px;
   border: 0;
   border-radius: 4px;

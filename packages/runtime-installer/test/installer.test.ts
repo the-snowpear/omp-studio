@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
+import { truncateSync } from "node:fs";
 import { chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { RuntimeInstaller, RuntimeInstallationReferencedError, type RuntimeInstallerOptions } from "../src/index.js";
+import { RuntimeInstaller, RuntimeInstallationReferencedError, type InstallProgress, type RuntimeInstallerOptions } from "../src/index.js";
 
 const passingSelfCheck = { run: async () => undefined };
 const { privateKey: signingKey, publicKey } = generateKeyPairSync("ed25519");
@@ -64,6 +65,71 @@ async function artifact(
   await writeSignature(directory, manifest, checksums);
   return directory;
 }
+
+test("installation meters verified entrypoints only, skips copying on reuse, and repairs a failed check", async context => {
+  const temporary = await mkdtemp(join(tmpdir(), "omp-runtime-progress-"));
+  context.after(() => rm(temporary, { recursive: true, force: true }));
+  const root = join(temporary, "installed");
+  const installer = runtimeInstaller(root);
+  const size = 32 * 1024 * 1024 + 17;
+  const source = await artifact(temporary, "v1", "x".repeat(size));
+  const events: Parameters<InstallProgress>[] = [];
+  const onProgress: InstallProgress = (...event) => {
+    events.push(event);
+    throw new Error("observer unavailable");
+  };
+  const stages = () => events.filter(([, bytes]) => bytes === undefined).map(([stage]) => stage);
+  const completed = () => events.filter(([, bytes, total]) => bytes === size && total === size).map(([stage]) => stage);
+
+  const installed = await installer.install(source, { onProgress });
+  await installer.activate("v1", { selfCheck: passingSelfCheck, onProgress });
+  assert.equal((await installer.current())?.runtimeVersion, "v1");
+  assert.deepEqual(stages(), ["source", "copy", "staged", "activationCheck", "selfCheck", "activate"]);
+  assert.deepEqual(completed(), ["source", "staged", "activationCheck"]);
+  for (const stage of completed()) {
+    const readings = events.filter(([name]) => name === stage);
+    assert.deepEqual(readings[0], [stage]);
+    assert.deepEqual(readings[1], [stage, 1024 * 1024, size]);
+    assert.deepEqual(readings.at(-1), [stage, size, size]);
+  }
+
+  events.length = 0;
+  assert.deepEqual(await installer.install(source, { onProgress }), installed);
+  assert.deepEqual(stages(), ["source", "existing"]);
+  assert.deepEqual(completed(), ["source", "existing"]);
+
+  events.length = 0;
+  await writeFile(join(root, "versions", "v1", "omp.exe"), "x".repeat(size - 1) + "!");
+  await installer.install(source, { onProgress });
+  assert.deepEqual(stages(), ["source", "existing", "copy", "staged"]);
+  assert.deepEqual(completed(), ["source", "staged"]);
+  assert.ok(events.some(([stage, bytes]) => stage === "existing" && bytes !== undefined));
+
+  events.length = 0;
+  await writeFile(join(source, "omp.exe"), "y".repeat(size));
+  await assert.rejects(installer.install(source, { onProgress }), /Checksum mismatch for omp\.exe/u);
+  assert.deepEqual(stages(), ["source"]);
+  assert.deepEqual(completed(), []);
+  assert.deepEqual(events[1], ["source", 1024 * 1024, size]);
+});
+
+test("an entrypoint truncated during verification loses its stale byte meter", async context => {
+  const temporary = await mkdtemp(join(tmpdir(), "omp-runtime-truncated-"));
+  context.after(() => rm(temporary, { recursive: true, force: true }));
+  const installer = runtimeInstaller(join(temporary, "installed"));
+  const size = 32 * 1024 * 1024;
+  const source = await artifact(temporary, "v1", "x".repeat(size));
+  const events: Parameters<InstallProgress>[] = [];
+  await assert.rejects(installer.install(source, {
+    onProgress: (...event) => {
+      events.push(event);
+      if (events.length === 2) truncateSync(join(source, "omp.exe"), 1024 * 1024);
+    },
+  }), /Checksum mismatch for omp\.exe/u);
+  assert.deepEqual(events[1], ["source", 1024 * 1024, size]);
+  assert.deepEqual(events.at(-1), ["source"]);
+  assert.ok(events.every(([, bytes]) => bytes === undefined || bytes < size));
+});
 
 test("POSIX install restores execute bits before activation and on same-version reinstall", { skip: process.platform === "win32" }, async () => {
   const temporary = await mkdtemp(join(tmpdir(), "omp-runtime-mode-"));
@@ -272,13 +338,19 @@ test("WP-003 failed activation self-check preserves current and quarantines the 
   await installer.activate("v1", { selfCheck: passingSelfCheck });
   await installer.install(await artifact(temporary, "v2"));
 
+  const events: Parameters<InstallProgress>[] = [];
   await assert.rejects(
     () =>
       installer.activate("v2", {
+        onProgress: async (...event) => {
+          events.push(event);
+          throw new Error("observer unavailable");
+        },
         selfCheck: { run: async () => { throw new Error("smoke failed"); } },
       }),
     /failed its activation self-check.*quarantine/u,
   );
+  assert.deepEqual(events, [["activationCheck"], ["selfCheck"]]);
 
   assert.equal((await installer.current())?.runtimeVersion, "v1");
   const versionDirectories = await readdir(join(temporary, "installed", "versions"));
