@@ -630,7 +630,6 @@ export const en: LocaleDictionary = {
       someRepositories: "{count} repositories",
       selectAll: "Select all",
       soloHint: "Ctrl + click (Cmd + click on macOS): keep this repository only",
-      scanTruncated: "Scan incomplete: deeper folders were not searched",
       scanSkipped: "Skipped {count} folders Git does not recognize as repositories",
       repository: "Repository",
       targetWorktree: "Worktree to act on",

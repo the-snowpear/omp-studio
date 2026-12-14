@@ -630,7 +630,6 @@ const zhRaw = {
       someRepositories: "{count} 个仓库",
       selectAll: "全选",
       soloHint: "按住 Ctrl 单击（macOS 上是 Cmd）：只选这一个仓库，其余都取消勾选",
-      scanTruncated: "扫描不完整：更深的目录没有找",
       scanSkipped: "跳过了 {count} 个认不出的仓库",
       repository: "仓库",
       targetWorktree: "操作目标",

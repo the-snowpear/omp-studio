@@ -205,8 +205,6 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
               onClear={() => { filter.clear(); update({ excluded: NOTHING }); }}
               tools={tools}
             />
-            {/* 发现没有找全时说一声。 */}
-            {repositories.truncated ? <p className="idea-git-scan" role="status">{t("forkExt.ideaGit.scanTruncated")}</p> : null}
             {repositories.skipped > 0 ? <p className="idea-git-scan" role="status">{t("forkExt.ideaGit.scanSkipped", { count: repositories.skipped })}</p> : null}
             {repositories.state === "failed" && repositories.error !== undefined ? <p className="idea-git-scan" role="alert">{message.failed}</p> : null}
             {progress === undefined ? null : (
