@@ -17,7 +17,7 @@ import { SessionCapabilitiesBar } from "./SessionCapabilitiesBar";
 import { previewSessionCapabilities } from "../preview/runtime195Preview";
 import { TokenUsagePanel } from "../usage/TokenUsagePanel";
 import { setCapIntent, setSettingsIntent } from "../pageIntents";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConversationWidthMenu } from "../settings/ConversationWidthSettings";
 import { useCompactTopbar } from "../layout/useCompactTopbar";
@@ -49,11 +49,11 @@ function formatTelemetryTokens(value: number): string {
   return Math.round(value).toLocaleString("en-US");
 }
 
-/** 压缩档只剩图标，把被收起的数字放进 tooltip（`.t-tok-icon` 见 App.css）。 */
-function tokenUsageTip(telemetry: SessionTelemetrySnapshot | null): string {
-  if (telemetry === null) return "Token";
-  const t = telemetry.tokens;
-  return `Token ↑${formatTelemetryTokens(t.input)} ↓${formatTelemetryTokens(t.output)} · ${formatTelemetryTokens(t.cacheRead + t.cacheWrite)} cache`;
+/** Keep only the displayed numbers through a gap, without retaining the generation trace. */
+function topbarReadings(telemetry: SessionTelemetrySnapshot | null) {
+  if (!telemetry) return null;
+  const { input, output, cacheRead, cacheWrite } = telemetry.tokens;
+  return { input, output, cache: cacheRead + cacheWrite, percent: telemetry.context?.percent };
 }
 
 /** A token count that rolls to its next value; "—" while there is none. */
@@ -61,14 +61,16 @@ function TokenReadout({ value }: { value: number | undefined }) {
   return <RollingText text={value === undefined ? "—" : formatTelemetryTokens(value)} order={value} />;
 }
 
-function RealTokenTrigger({ telemetry }: { telemetry: SessionTelemetrySnapshot | null }) {
-  const tokens = telemetry?.tokens;
+function RealTokenTrigger({ tokens }: { tokens: ReturnType<typeof topbarReadings> }) {
+  const tip = tokens
+    ? `Token ↑${formatTelemetryTokens(tokens.input)} ↓${formatTelemetryTokens(tokens.output)} · ${formatTelemetryTokens(tokens.cache)} cache`
+    : "Token";
   return <>
-    <span className="t-tok-icon" data-tip={tokenUsageTip(telemetry)}><Icon name="chart" /></span>
+    <span className="t-tok-icon" data-tip={tip}><Icon name="chart" /></span>
     <span className="t-item"><Icon name="arrow-u" extra="sm" /><b><TokenReadout value={tokens?.input} /></b></span>
     <span className="t-item"><Icon name="arrow-d" extra="sm" /><b><TokenReadout value={tokens?.output} /></b></span>
     <span className="t-sep" aria-hidden="true" />
-    <span className="t-item"><b><TokenReadout value={tokens && tokens.cacheRead + tokens.cacheWrite} /></b>&nbsp;cache</span>
+    <span className="t-item"><b><TokenReadout value={tokens?.cache} /></b>&nbsp;cache</span>
   </>;
 }
 
@@ -76,8 +78,7 @@ function formatTelemetryExact(value: number): string {
   return Number.isFinite(value) ? Math.round(value).toLocaleString("en-US") : "—";
 }
 
-function RealContextTrigger({ telemetry }: { telemetry: Pick<SessionTelemetrySnapshot, "context"> | null }) {
-  const percent = telemetry?.context?.percent;
+function RealContextTrigger({ percent }: { percent: number | undefined }) {
   return <>
     <span className="ctx-ring" style={{ ["--ctx-p" as string]: percent ?? 0 }} aria-hidden="true" data-tip={percent === undefined ? "Context" : `Context ${Math.round(percent)}%`} />
     <span className="t-item"><b><RollingText text={percent === undefined ? "—" : `${Math.round(percent)}%`} order={percent} /></b></span>
@@ -88,8 +89,9 @@ function RealContextTrigger({ telemetry }: { telemetry: Pick<SessionTelemetrySna
 function ThemeGlyph({ theme }: { theme: string }) {
   const initial = useRef(theme);
   const turned = useRef(false);
-  if (theme !== initial.current) turned.current = true;
-  return <Icon key={theme} name={theme === "dark" ? "moon" : "light"} {...(turned.current ? { extra: "turn-in" } : {})} />;
+  const changed = theme !== initial.current;
+  useLayoutEffect(() => { if (changed) turned.current = true; }, [changed]);
+  return <Icon key={theme} name={theme === "dark" ? "moon" : "light"} {...(changed || turned.current ? { extra: "turn-in" } : {})} />;
 }
 
 function RealContextPanel({ telemetry, view }: { telemetry: Pick<SessionTelemetrySnapshot, "context" | "unavailableReason"> | null; view: ViewedSessionTelemetryState | undefined }) {
@@ -250,7 +252,8 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     ? previewChatInspector(chrome.previewThreadId, conversation?.document.ref.chatSystemPrompt, zh).telemetry : undefined,
   [preview, chrome.pureChat, chrome.previewThreadId, conversation?.document.ref.chatSystemPrompt, zh]);
   const contextTelemetry = chatPreview ?? telemetry;
-  const readouts = useHeldThroughGap(contextTelemetry);
+  const readings = useMemo(() => topbarReadings(contextTelemetry), [contextTelemetry]);
+  const readouts = useHeldThroughGap(readings);
   const compactPending = chrome.compactPending === true || liveSnapshot?.isCompacting === true;
   const contextPanel = <>
     {preview && !chrome.pureChat ? <PreviewContextPanel /> : <RealContextPanel telemetry={contextTelemetry} view={viewedTelemetry} />}
@@ -526,7 +529,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
             popoverClassName="telemetry-pop tok-pop"
             panel={<TokenUsagePanel telemetry={telemetry} previewTelemetry={chatPreview} view={viewedTelemetry} onClose={() => setOpenMenu(null)} onOpenCounter={openTokenCounter} />}
           >
-            {preview && !chatPreview ? <PreviewTokenTrigger /> : <RealTokenTrigger telemetry={readouts.value} />}
+            {preview && !chatPreview ? <PreviewTokenTrigger /> : <RealTokenTrigger tokens={readouts.value} />}
           </AnchoredPop>
           <span className="t-sep" aria-hidden="true" />
           <AnchoredPop
@@ -540,7 +543,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
             popoverClassName="telemetry-pop ctx-pop"
             panel={contextPanel}
           >
-            {preview && !chrome.pureChat ? <PreviewContextTrigger /> : <RealContextTrigger telemetry={readouts.value} />}
+            {preview && !chrome.pureChat ? <PreviewContextTrigger /> : <RealContextTrigger percent={readouts.value?.percent} />}
           </AnchoredPop>
           <span className="t-sep" aria-hidden="true" />
           <button

@@ -1,5 +1,17 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { MOTION_EASE, MOTION_MS, MOTION_SLACK_MS, motionReduced } from "./motion";
+
+interface Readout {
+  text: string;
+  order: number | undefined;
+}
+
+interface Display extends Readout {
+  timer?: number;
+  glide?: Animation | undefined;
+}
+
+const pending = new Map<HTMLElement, Readout & { display: Display }>();
 
 /**
  * A readout that rolls to its next value like a counter (`styles/motion.css`,
@@ -28,32 +40,72 @@ export function RollingText({ text, order, className }: {
   className?: string | undefined;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const shown = useRef<{ text: string; order: number | undefined } | null>(null);
-  const settle = useRef<number | undefined>(undefined);
+  const shown = useRef<Display | null>(null);
 
   useLayoutEffect(() => {
     const host = ref.current!;
-    const previous = shown.current;
-    shown.current = { text, order };
-    if (previous?.text === text) return;
-    window.clearTimeout(settle.current);
-    if (previous === null || !canRoll(host)) {
-      rest(host, text);
+    const display = shown.current;
+    if (!display) {
+      shown.current = { text, order };
+      host.textContent = text;
       return;
     }
-    roll(host, previous.text, text, direction(previous.order, order));
-    settle.current = window.setTimeout(() => rest(host, text), MOTION_MS.slower + MOTION_SLACK_MS);
+    if (display.text === text) {
+      display.order = order;
+      return;
+    }
+    if (!host.isConnected || typeof host.animate !== "function" || motionReduced()) {
+      window.clearTimeout(display.timer);
+      display.text = text;
+      display.order = order;
+      rest(host, display);
+      return;
+    }
+    if (!pending.size) queueMicrotask(flushReadouts);
+    pending.set(host, { display, text, order });
+    return () => { pending.delete(host); };
   }, [text, order]);
 
-  useEffect(() => () => window.clearTimeout(settle.current), []);
+  useLayoutEffect(() => () => {
+    window.clearTimeout(shown.current?.timer);
+    shown.current?.glide?.cancel();
+    shown.current = null;
+  }, []);
 
   return <span ref={ref} className={className ? `rolling-text ${className}` : "rolling-text"} />;
 }
 
-const GLIDE = "rolling-text-glide";
+/** One pre-paint batch for all readouts committed together. Never measure a
+ * sibling between DOM writes, including when a previous glide is interrupted. */
+function flushReadouts() {
+  const changes = Array.from(pending, ([host, { display, text, order }]) => {
+    const box = host.getClientRects()[0];
+    const nodes = box && prepareRoll(host, box, display.text, text, direction(display.order, order));
+    return { host, display, text, order, box, nodes };
+  });
+  pending.clear();
 
-function canRoll(host: HTMLElement): boolean {
-  return typeof host.animate === "function" && !motionReduced() && host.getClientRects().length > 0;
+  for (const { host, display, text, order, nodes } of changes) {
+    window.clearTimeout(display.timer);
+    display.text = text;
+    display.order = order;
+    if (!nodes) {
+      rest(host, display);
+      continue;
+    }
+    display.glide?.cancel();
+    // Moving a ghost would restart its leave.
+    for (const node of Array.from(host.childNodes)) if (!isGhost(node)) node.remove();
+    host.prepend(...nodes.flow);
+    host.append(...nodes.ghosts);
+    display.timer = window.setTimeout(() => rest(host, display), MOTION_MS.slower + MOTION_SLACK_MS);
+  }
+
+  const widths = changes.map(({ host, box }) => box && host.getBoundingClientRect().width);
+  changes.forEach(({ host, display, box }, index) => {
+    const width = widths[index];
+    if (box && width !== undefined) display.glide = glide(host, box.width, width);
+  });
 }
 
 function direction(from: number | undefined, to: number | undefined): 1 | -1 {
@@ -62,10 +114,11 @@ function direction(from: number | undefined, to: number | undefined): 1 | -1 {
   return to < from ? -1 : 1;
 }
 
-function rest(host: HTMLElement, text: string) {
-  for (const motion of host.getAnimations?.() ?? []) motion.cancel();
+function rest(host: HTMLElement, display: Display) {
+  display.glide?.cancel();
+  display.glide = undefined;
   host.classList.remove("is-gliding");
-  host.replaceChildren(text);
+  host.replaceChildren(display.text);
 }
 
 function isGhost(node: Node): boolean {
@@ -111,9 +164,8 @@ function rollingSpan(doc: Document, className: string, dir: 1 | -1): HTMLSpanEle
   return span;
 }
 
-function roll(host: HTMLElement, from: string, to: string, dir: 1 | -1) {
+function prepareRoll(host: HTMLElement, box: DOMRect, from: string, to: string, dir: 1 | -1) {
   const doc = host.ownerDocument;
-  const box = host.getBoundingClientRect();
   const painted = paintedGlyphs(host);
   const before = Array.from(from), after = Array.from(to);
   const flow: Node[] = [];
@@ -141,6 +193,8 @@ function roll(host: HTMLElement, from: string, to: string, dir: 1 | -1) {
       const ghost = rollingSpan(doc, "roll-ghost roll-out", dir);
       ghost.dataset.glyph = was;
       ghost.setAttribute("aria-hidden", "true");
+      // A steady stream of updates can postpone the host's settle timer indefinitely.
+      ghost.addEventListener("animationend", () => ghost.remove(), { once: true });
       ghost.style.right = `${box.right - at.box.right}px`;
       if (at.rolling) {
         // Caught mid-turn: leave from where it is painted, not from rest.
@@ -151,18 +205,12 @@ function roll(host: HTMLElement, from: string, to: string, dir: 1 | -1) {
     }
   }
   if (still) flow.unshift(doc.createTextNode(still));
-  // Ghosts of an earlier roll stay where they are: moving one would restart its leave.
-  for (const node of Array.from(host.childNodes)) if (!isGhost(node)) node.remove();
-  host.prepend(...flow);
-  host.append(...ghosts);
-  glide(host, box.width);
+  return { flow, ghosts };
 }
 
 /** Width from what is painted now (a glide in flight included) to what the new text needs. */
-function glide(host: HTMLElement, from: number) {
-  for (const motion of host.getAnimations()) if (motion.id === GLIDE) motion.cancel();
-  const to = host.getBoundingClientRect().width;
+function glide(host: HTMLElement, from: number, to: number) {
   if (Math.abs(to - from) < 0.5) return;
   host.classList.add("is-gliding");
-  host.animate({ width: [`${from}px`, `${to}px`] }, { id: GLIDE, duration: MOTION_MS.slower, easing: MOTION_EASE.emphasis });
+  return host.animate({ width: [`${from}px`, `${to}px`] }, { duration: MOTION_MS.slower, easing: MOTION_EASE.emphasis });
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useReducer, useRef } from "react";
 
 /**
  * How long a readout keeps its last value once the value goes missing. Switching
@@ -11,19 +11,21 @@ const GAP_GRACE_MS = 600;
 
 /** The last non-null value through a short gap, flagged `stale` while it stands in. */
 export function useHeldThroughGap<T>(value: T | null): { value: T | null; stale: boolean } {
-  const last = useRef(value);
-  if (value !== null) last.current = value;
-  const missing = value === null;
-  const [expired, setExpired] = useState(false);
-  useEffect(() => {
-    if (!missing) {
-      setExpired(false);
+  const last = useRef<T | null>(null);
+  const [, refresh] = useReducer(n => n + 1, 0);
+  useLayoutEffect(() => {
+    // A suspended or abandoned render must never become the last shown value.
+    if (value !== null) {
+      last.current = value;
       return;
     }
-    const timer = window.setTimeout(() => setExpired(true), GAP_GRACE_MS);
+    if (last.current === null) return;
+    const timer = window.setTimeout(() => {
+      last.current = null;
+      refresh();
+    }, GAP_GRACE_MS);
     return () => window.clearTimeout(timer);
-  }, [missing]);
-  if (!missing) return { value, stale: false };
-  if (expired || last.current === null) return { value: null, stale: false };
-  return { value: last.current, stale: true };
+  }, [value]);
+  if (value !== null) return { value, stale: false };
+  return { value: last.current, stale: last.current !== null };
 }

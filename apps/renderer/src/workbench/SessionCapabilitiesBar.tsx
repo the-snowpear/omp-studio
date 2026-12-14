@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SessionEnabledCapabilities } from "@omp-studio/studio-protocol";
 import { Icon, type IconName } from "../icons";
@@ -41,19 +41,18 @@ export function SessionCapabilitiesBar({ capabilities, browserFallback, onFocus 
   onFocus: (target: SessionCapabilityTarget) => void;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!anchor) return;
     const view = root.current?.ownerDocument.defaultView;
-    const close = (event: Event) => { if (!root.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) setOpen(false); };
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const close = (event: Event) => { if (!root.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) setAnchor(null); };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setAnchor(null); };
     view?.addEventListener("mousedown", close);
     view?.addEventListener("keydown", key);
     return () => { view?.removeEventListener("mousedown", close); view?.removeEventListener("keydown", key); };
-  }, [open]);
+  }, [anchor]);
 
   const entries: Entry[] = [];
   const browser = capabilities?.browser;
@@ -85,9 +84,14 @@ export function SessionCapabilitiesBar({ capabilities, browserFallback, onFocus 
     });
   }
   const present = entries.length > 0;
-  const held = useRef(entries);
-  if (present) held.current = entries;
+  const held = useRef<Entry[]>([]);
   const phase = useRegionPresence(present, MOTION_MS.slower);
+  // Only the outgoing label may survive a handoff. The portal belongs to the live list.
+  const open = entries.length > 1 && anchor !== null;
+  useLayoutEffect(() => {
+    if (present || phase !== "leave") held.current = entries;
+    if (anchor && !open) setAnchor(null);
+  });
   if (!present && phase !== "leave") return null;
   const shown = present ? entries : held.current;
   const slot = {
@@ -101,7 +105,7 @@ export function SessionCapabilitiesBar({ capabilities, browserFallback, onFocus 
     const entry = shown[0]!;
     return (
       <div {...slot}>
-        <button type="button" className={`tb-caps-pill tone-${entry.tone}`} data-tip={`${entry.label} · ${entry.detail}`}
+        <button type="button" disabled={!present} className={`tb-caps-pill tone-${entry.tone}`} data-tip={`${entry.label} · ${entry.detail}`}
           aria-label={t("r195.caps.focus", { name: entry.label })} onClick={() => onFocus(entry.target)}>
           <Icon name={entry.icon} extra="sm" />
           <span className="tb-caps-dot" data-live={entry.live || undefined} aria-hidden="true" />
@@ -114,12 +118,12 @@ export function SessionCapabilitiesBar({ capabilities, browserFallback, onFocus 
   const icons = shown.slice(0, 3);
   return (
     <div {...slot}>
-      <button type="button" className={`tb-caps-pill stacked${open ? " open" : ""}`} aria-haspopup="menu" aria-expanded={open}
+      <button type="button" disabled={!present} className={`tb-caps-pill stacked${open ? " open" : ""}`} aria-haspopup="menu" aria-expanded={open}
         data-tip={t("r195.caps.combinedTip", { count: shown.length })} aria-label={t("r195.caps.combinedTip", { count: shown.length })}
         onClick={event => {
+          if (open) { setAnchor(null); return; }
           const box = event.currentTarget.getBoundingClientRect(), view = event.currentTarget.ownerDocument.defaultView;
           setAnchor({ top: box.bottom + 4, right: (view?.innerWidth ?? box.right) - box.right });
-          setOpen(value => !value);
         }}>
         <span className="tb-caps-stack" aria-hidden="true">
           {icons.map(entry => <span key={entry.key} className={`tb-caps-chip tone-${entry.tone}`}><Icon name={entry.icon} extra="xs" /></span>)}
@@ -128,11 +132,11 @@ export function SessionCapabilitiesBar({ capabilities, browserFallback, onFocus 
         <span className="tb-caps-label">{t("r195.caps.count", { count: shown.length })}</span>
         <Icon name="chevron-d" extra="xs" />
       </button>
-      {open && anchor && root.current ? createPortal(
+      {open && root.current ? createPortal(
         <div ref={menu} className="menu tb-caps-menu" role="menu" aria-label={t("r195.caps.menuTitle")} style={{ position: "fixed", top: anchor.top, right: anchor.right }}>
           <div className="menu-label">{t("r195.caps.menuTitle")}</div>
-          {shown.map(entry => (
-            <MenuItem key={entry.key} icon={entry.icon} hint={entry.detail} onClick={() => { setOpen(false); onFocus(entry.target); }}>
+          {entries.map(entry => (
+            <MenuItem key={entry.key} icon={entry.icon} hint={entry.detail} onClick={() => { setAnchor(null); onFocus(entry.target); }}>
               <span className={`tb-caps-menu-name tone-${entry.tone}`}>{entry.label}</span>
             </MenuItem>
           ))}
