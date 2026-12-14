@@ -38,7 +38,7 @@ const UPSTREAM_COMMIT = "a5f826f1852f60006122faf97da8a784dee50396";
  * refuses to sign an artifact whose probed identity disagrees with the series,
  * so a stale value here fails the build (see `scripts/build-omp-host.mjs`).
  */
-const PATCHSET_VERSION = "studio.21";
+const PATCHSET_VERSION = "studio.23";
 
 /** Reads and interrupts must not wait for `core.prompt` to finish. Prompt holds
  *  `#dispatchQueue` for the whole turn, including 503 auto-retry backoff. */
@@ -505,11 +505,12 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 						hash: stableImplementedManifestHash("capabilities"),
 						capabilities: STUDIO_IMPLEMENTED_CAPABILITIES.map(id => {
 							const limited = STUDIO_LIMITED_CAPABILITIES[id];
+							const version = id === "turn.submit" || id.startsWith("dictation.") ? 2 : 1;
 							return {
 								id,
 								grade: (limited === undefined ? "stable" : "limited") as "stable" | "limited",
-								version: id.startsWith("dictation.") ? 2 : 1,
-								evidence: `studio-runtime:${id}:v${id.startsWith("dictation.") ? 2 : 1}`,
+								version,
+								evidence: `studio-runtime:${id}:v${version}`,
 								...(limited === undefined ? {} : { limitations: [...limited.limitations] }),
 							};
 						}),

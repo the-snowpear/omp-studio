@@ -50,6 +50,7 @@ export type SecretsOperation =
 	| { kind: "secrets.activate"; sessionId: string; id: string }
 	| {
 			kind: "richText.submit";
+			literal?: true;
 			sessionId: string;
 			mode: "prompt" | "steer" | "followUp";
 			text: string;
@@ -176,6 +177,7 @@ export function validateSecretsOperation(input: unknown): void {
 		throw new Error("Invalid vault opt-in");
 	if (operation.kind === "richText.submit") {
 		if (
+			(operation.literal !== undefined && (operation.literal !== true || operation.mode !== "prompt")) ||
 			!["prompt", "steer", "followUp"].includes(String(operation.mode)) ||
 			typeof operation.text !== "string" ||
 			!Array.isArray(operation.richText)

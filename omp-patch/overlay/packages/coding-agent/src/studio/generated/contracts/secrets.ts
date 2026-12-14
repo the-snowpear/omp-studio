@@ -65,6 +65,7 @@ export type SecretsOperation =
 			readonly kind: "richText.submit";
 			readonly sessionId: string;
 			readonly mode: "prompt" | "steer" | "followUp";
+			readonly literal?: true;
 			readonly text: string;
 			readonly richText: readonly RichTextPart[];
 			readonly images?: readonly (

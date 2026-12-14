@@ -31,6 +31,7 @@ export interface SessionControlSession {
 		options?: {
 			images?: ImageContent[];
 			richText?: readonly RichTextPart[];
+			expandPromptTemplates?: boolean;
 			prependMessages?: CustomMessage[];
 			/** Deliver as a hidden `developer` message instead of a visible user turn. */
 			synthetic?: boolean;
@@ -352,10 +353,17 @@ export class SessionControlService {
 		images?: readonly unknown[],
 		preludes?: readonly CustomMessage[],
 		richText?: readonly RichTextPart[],
+		literal = false,
 	): Promise<{ started: boolean }> {
 		const checkOwner = captureStudioSessionInput(this.#session);
 		this.#assertNotCompacting("send a prompt");
 		if (this.#session.isStreaming) {
+			if (literal) {
+				throw new SessionControlError(
+					"COMMAND_BLOCKED",
+					runtimeText("请等待当前回合结束。", "Wait for the current turn to finish."),
+				);
+			}
 			await this.followUp(text, images, preludes, richText);
 			return { started: false };
 		}
@@ -365,12 +373,13 @@ export class SessionControlService {
 			checkOwner();
 			const started = await this.#session.prompt(text, {
 				images: preparedImages,
+				...(literal && { expandPromptTemplates: false }),
 				...(richText ? { richText } : {}),
 				...(preludes !== undefined && preludes.length > 0 ? { prependMessages: [...preludes] } : {}),
 			});
 			return { started };
 		} catch (error) {
-			if (error instanceof AgentBusyError) {
+			if (!literal && error instanceof AgentBusyError) {
 				checkOwner();
 				await this.followUp(text, images, preludes, richText);
 				return { started: false };

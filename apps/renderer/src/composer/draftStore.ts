@@ -244,7 +244,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
         knownImages.set(image, blobId); pending.add(blobId);
         return { ...node, chip: { ...node.chip, image } };
       });
-      if (pending.size) drafts.set(record.key, { ...record, snapshot: snapshotFromDoc({ nodes }), pendingBlobIds: [...pending] });
+      if (pending.size) drafts.set(record.key, { ...record, snapshot: snapshotFromDoc({ ...record.snapshot.doc, nodes }), pendingBlobIds: [...pending] });
     }
   };
 
@@ -398,7 +398,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
           return [{ type: "chip", chip: { ...chip, ...(image ? { image } : {}) } }];
         });
         const remaining = current.pendingBlobIds?.filter(id => !loaded.has(id));
-        const candidate: ComposerDraftRecord = { ...current, snapshot: snapshotFromDoc({ nodes }), pendingBlobIds: remaining?.length ? remaining : undefined };
+        const candidate: ComposerDraftRecord = { ...current, snapshot: snapshotFromDoc({ ...current.snapshot.doc, nodes }), pendingBlobIds: remaining?.length ? remaining : undefined };
         // Keep process-local secret/mode chips and the newest prose while filling
         // only the still-unmodified image placeholders.
         const snapshot = localizeDraftSnapshot(candidate.snapshot, localeZh);
@@ -478,7 +478,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
           const { image: _image, ...chip } = node.chip;
           return [{ type: "chip", chip }];
         });
-        const snapshot = localizeDraftSnapshot(snapshotFromDoc({ nodes }), localeZh);
+        const snapshot = localizeDraftSnapshot(snapshotFromDoc({ ...record.snapshot.doc, nodes }), localeZh);
         drafts.set(record.key, { ...record, snapshot, titlePreview: stored.titlePreview }); persisted.set(stored.storageKey, stored); touched = true;
       }
       if (touched) { publishPresence(); refreshNewChats(true); }

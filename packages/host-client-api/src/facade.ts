@@ -302,7 +302,7 @@ export class StudioHostClientFacade implements ClientTransport {
     const snapshot = this.#runtime.currentSnapshotRef();
     const connection = this.#runtime.connectionForBootstrap();
     const base: ClientBootstrapBase = {
-      ...(this.#options.conversations && { conversationSubmit: true as const, worktreeLaunch: true as const }),
+      ...(this.#options.conversations && { conversationSubmit: true as const, worktreeLaunch: true as const, literalPrompt: true as const }),
       contractVersion: CLIENT_CONTRACT_VERSION,
       authority: { ...this.#options.authority },
       runtime: connection,

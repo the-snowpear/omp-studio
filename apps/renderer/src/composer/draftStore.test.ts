@@ -46,6 +46,18 @@ it("recovers an unconfirmed prompt with its image independently of the newer ses
   expect(restored.get("prompt-1")).toBeUndefined();
 });
 
+it("restores a literal slash message without arming its command after restarting", async () => {
+  const { book, persistence } = memoryBook();
+  const snapshot = snapshotFromDoc({ literal: true, nodes: [{ type: "text", value: "/clear" }] });
+  book.set("quote", snapshot, { kind: "pending-prompt", promptSessionId: "saved" });
+  await book.flush();
+  book.dispose();
+  const restored = createComposerDraftBook({ persistence });
+  await restored.hydrateMetadata();
+  expect((await restored.ensureBlobsLoaded("quote"))?.doc).toEqual(snapshot.doc);
+  restored.dispose();
+});
+
 describe("composer draft subscriptions", () => {
   it("keeps the legacy snapshot API and only publishes empty/nonempty boundaries", () => {
     const { book } = memoryBook(), listener = vi.fn(); book.subscribePresence(listener);

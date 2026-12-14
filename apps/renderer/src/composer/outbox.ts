@@ -112,6 +112,9 @@ class Outbox {
         if (blocked) throw new Error(zh ? "前一条消息尚未确认，请手动恢复。" : "The previous message is unconfirmed. Restore manually.");
         const target = await this.connect(client);
         if (!target) throw new Error(zh ? "请升级 Host 后发送。消息已保留。" : "Upgrade the Host to send. Your message is saved.");
+        if (input.literal && !(await initializeConversationClient(target)).literalPrompt) {
+          throw new Error(zh ? "请升级 Host 后再作为正文发送。消息已保留。" : "Upgrade the Host to send as text. Your message is saved.");
+        }
         if (input.worktree && !(await initializeConversationClient(target)).worktreeLaunch) {
           throw new Error(zh ? "请升级 Host 后再使用工作树选项。" : "Upgrade the Host to use worktree options.");
         }

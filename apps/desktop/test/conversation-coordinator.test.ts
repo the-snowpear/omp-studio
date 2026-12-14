@@ -11,7 +11,7 @@ function message(id: string): ConversationSubmission {
   return { workspaceId, draftId: "draft", id, prompt: { text: id }, preferences: { mode: "plan", model: "test/picked", manual: true } };
 }
 
-function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean; reply?: Promise<void>;
+function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean; reply?: Promise<void>; turnVersion?: number;
   branch?: () => string; worktree?: boolean; warning?: boolean; checkout?: Promise<void>; failOpen?: boolean; lostRegistration?: boolean } = {}) {
   const calls: Array<{ name: string; input: unknown }> = [];
   const base = contractFixtures.bootstrap;
@@ -29,7 +29,7 @@ function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean
       },
       query: request => ({ ok: true, queryName: request.queryName, result: request.queryName === "git.repository.head" ? { branch: options.branch?.() ?? "main" } : {
         capabilities: ["turn.submit", "composer.image.stage", ...(options.ask || options.worktree ? ["worktrees.session.startPolicy"] : []),
-          ...(options.worktree ? ["worktrees.session.create", "worktrees.session.create.status", "worktrees.session.create.cancel"] : [])].map(id => ({ id, grade: "stable" })),
+          ...(options.worktree ? ["worktrees.session.create", "worktrees.session.create.status", "worktrees.session.create.cancel"] : [])].map(id => ({ id, grade: "stable", version: options.turnVersion ?? 1 })),
       } } as never),
       command: async request => {
         const { requestId, commandName, input } = request;
@@ -81,6 +81,18 @@ function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean
 }
 
 const worktree = { mode: "create", base: { kind: "remote", name: "origin/feature", expectedOid: "a".repeat(40) }, branch: "new", keepChanges: false } as const;
+
+test("literal slash text reaches only a Runtime that can suppress expansion", async t => {
+  for (const turnVersion of [1, 2]) {
+    const { coordinator, owner, calls, reached } = fixture({ turnVersion });
+    t.after(() => coordinator.close());
+    coordinator.submit(owner, { ...message("quote"), literal: true, prompt: { text: "/release draft" } });
+    await reached("quote", turnVersion === 1 ? "failed" : "submitted");
+    const turn = calls.find(row => row.name === "turn.submit");
+    if (turnVersion === 1) assert.equal(turn, undefined);
+    else assert.deepEqual(turn?.input, { ...message("quote").preferences, sessionId, text: "/release draft", literal: true });
+  }
+});
 
 test("worktree selection is pinned and a hook warning holds the entire queue", async t => {
   const { coordinator, owner, calls, reached } = fixture({ worktree: true, warning: true });

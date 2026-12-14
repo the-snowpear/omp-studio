@@ -180,7 +180,13 @@ export class StudioSecretsService {
 							runtimeText("会话输入控制不可用。", "Session input control is unavailable"),
 						);
 					if (operation.mode === "prompt")
-						return await control.prompt(operation.text, operation.images, undefined, operation.richText);
+						return await control.prompt(
+							operation.text,
+							operation.images,
+							undefined,
+							operation.richText,
+							operation.literal,
+						);
 					await control[operation.mode](operation.text, operation.images, undefined, operation.richText);
 					return { started: false };
 				}

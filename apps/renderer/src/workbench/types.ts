@@ -187,6 +187,7 @@ export type ShellChrome = {
   onInsertSkill: (skill: { name: string; desc?: string }) => void;
   onRemoveComposerSkill: (name: string) => void;
   draftSkills: ReadonlySet<string>;
+  draftSkillSessionId?: string | undefined;
   usedSkills: ReadonlySet<string>;
 };
 

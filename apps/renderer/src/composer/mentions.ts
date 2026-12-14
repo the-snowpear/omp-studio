@@ -2,7 +2,8 @@ import type { SessionKind, UpgradeResultMap } from "@omp-studio/studio-protocol"
 import { invokeUpgrade } from "../runtimeUpgrade";
 import { composerMentionsPreview } from "../preview/composerMentionsPreview";
 import { mentionScope, mentionSearch, nativeMentionCandidate } from "./mentionScopes";
-import { loadRuntimeSkills } from "../skills/runtimeSkills";
+import { availableDraftSkill, loadRuntimeSkills } from "../skills/runtimeSkills";
+import { createPreviewDrawerItems } from "../skillsPreview";
 import { CHAT_WORKSPACE_ID, isSystemFilePath, type SystemEntry } from "@omp-studio/client-contract";
 import type {
   AgentDefinitionRecord,
@@ -259,10 +260,6 @@ function previewAgentCandidates(zh = isZh()): MentionCandidate[] {
   ];
 }
 
-const PREVIEW_SKILLS: ReadonlyArray<MentionCandidate> = [
-  { kind: "skill", id: "skill:commit-msg", label: "commit-msg", name: "commit-msg", detail: "Conventional Commits" },
-];
-
 const PREVIEW_ENTRIES: ReadonlyArray<WorkspaceEntry> = [
   { type: "dir", name: "src", path: "apps/renderer/src" },
   { type: "dir", name: "composer", path: "apps/renderer/src/composer" },
@@ -280,7 +277,7 @@ export async function previewMentions(trigger: "@" | "/" | "^", query: string, z
   if (trigger === "^") { const models = (await import("../preview/modelConfigFixtures")).createPreviewModelConfig(zh).availableModels; return modelMentionCandidates(models.map(model => ({ selector: model.selector, name: model.name, image: model.image === true, efforts: (model.thinking ?? []).filter(level => !models.some(other => other.selector === `${model.selector}:${level}`)).map(level => ({ selector: `${model.selector}:${level}`, name: `${model.name} · ${level}` })) })), query); }
   if (trigger === "/") return [];
   const agents = filterMentions(previewAgentCandidates(zh), query);
-  const skills = query.trim().length === 0 ? [] : filterMentions(PREVIEW_SKILLS, query);
+  const skills = query.trim().length === 0 ? [] : filterMentions(previewSkillCandidates(zh), query);
   const entries = rankEntries(PREVIEW_ENTRIES, query.trim().replaceAll("\\", "/").toLowerCase());
   return dedupeById([...agents, ...skills, ...entries]).slice(0, MENTION_LIMIT);
 }
@@ -317,17 +314,21 @@ function loadModelMentionCandidates(client: StudioClient, query: string): Promis
   return value.then(models => modelMentionCandidates(models, query));
 }
 
-async function matchingSkills(client: StudioClient, query: string, sessionId: string | undefined, zh: boolean): Promise<MentionCandidate[]> {
-  if (!query.trim()) return [];
+export function previewSkillCandidates(zh: boolean): MentionCandidate[] {
+  return createPreviewDrawerItems(zh).flatMap(item =>
+    item.kind === "skill" && !item.error ? [skillCandidate(item)] : []);
+}
+
+export async function loadSkillCandidates(client: StudioClient, sessionId: string | undefined, zh: boolean): Promise<MentionCandidate[]> {
   if (sessionId) {
     const skills = await loadRuntimeSkills(client, sessionId);
-    return filterMentions(skills.map(skill => skillCandidate({
+    return skills.map(skill => skillCandidate({
       name: skill.name,
       desc: [skill.namespace, skill.source, skill.description, skill.conflict && (zh ? "名称冲突" : "Name conflict")].filter(Boolean).join(" · "),
-    })), query);
+    }));
   }
   const { skills } = await client.query("skills.get", {});
-  return filterMentions(skills.filter(skill => skill.enabled && !skill.hide && !skill.error).map(skillCandidate), query);
+  return skills.filter(availableDraftSkill).map(skillCandidate);
 }
 
 export async function loadMentions(
@@ -347,7 +348,7 @@ export async function loadMentions(
       .query("agents.definitions.get", {})
       .then((model) => filterMentions(model.agents.filter((agent) => !agent.disabled).map(agentCandidate), query))
       .catch(() => [] as MentionCandidate[]),
-    matchingSkills(client, query, runtimeSessionId, zh).catch(() => []),
+    query.trim() ? loadSkillCandidates(client, runtimeSessionId, zh).then(items => filterMentions(items, query)).catch(() => []) : [],
     files?.search(query).catch(() => [] as MentionCandidate[]) ?? Promise.resolve([] as MentionCandidate[]),
   ]);
   return dedupeById([...agents, ...skills, ...entries]).slice(0, MENTION_LIMIT);

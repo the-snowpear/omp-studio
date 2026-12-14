@@ -422,6 +422,21 @@ test("rewind conflicts retain their code after acceptance; compaction rejects be
 });
 
 describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
+	test("a quoted slash turn reaches the session unchanged with command expansion disabled", async () => {
+		const { session, dispatcher, request, frames } = fixture();
+		const calls: unknown[][] = [];
+		session.prompt = async (...args: unknown[]) => {
+			calls.push(args);
+			return true;
+		};
+		const text = "/release draft\nkeep this line";
+		await dispatcher.dispatch(
+			request("literal-turn", { kind: "turn.submit", sessionId: session.sessionId, text, literal: true }),
+		);
+		expect((frames.at(-1)!.body as StudioReceipt).status).toBe("completed");
+		expect(calls).toEqual([[text, expect.objectContaining({ expandPromptTemplates: false, richText: [text] })]]);
+	});
+
 	test("turn.submit applies one frozen selection and rejects a rebound target", async () => {
 		const { session, serviceCalls, dispatcher, request, frames } = fixture();
 		const turn = {
