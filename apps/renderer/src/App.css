@@ -30,8 +30,9 @@
   align-items: center;
   gap: 8px;
   /* The Window Controls Overlay leaves [titlebar-area-x, x + width] to the page:
-     Windows reserves its caption buttons on the right, macOS its traffic lights
-     on the left. Without an overlay both env() fall back to the full width. */
+     Windows draws custom renderer caption buttons flush on the right, macOS
+     reserves its traffic lights on the left, Linux X11 reserves its overlay on
+     the right. Without an overlay both env() fall back to the full width. */
   padding: 0 10px;
   padding-left: max(10px, env(titlebar-area-x, 0px));
   padding-right: max(10px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
@@ -44,10 +45,81 @@
   z-index: var(--z-menu);
 }
 
+:root[data-custom-window-controls="1"] .app-titlebar,
+.app-titlebar:has(> .win-caption-controls) {
+  padding-right: 0;
+}
+
 .app-titlebar .icon-btn,
 .app-titlebar .title-menu,
-.app-titlebar .title-menu-btn {
+.app-titlebar .title-menu-btn,
+.win-caption-controls,
+.win-caption-btn {
   -webkit-app-region: no-drag;
+}
+
+/* Custom Windows 11 caption buttons: drawn inside the renderer so theme
+   swaps, 480ms View Transitions, wallpapers and float tints share one paint
+   system while Win32 HTMAXBUTTON preserves native Snap Layouts on hover. */
+.win-caption-controls {
+  display: inline-flex;
+  align-items: stretch;
+  flex: none;
+  height: 100%;
+  margin-left: 4px;
+}
+
+.win-caption-btn {
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  cursor: default;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.win-caption-controls[data-window-focused="false"] .win-caption-btn {
+  color: var(--text-faint);
+}
+
+.win-caption-glyph {
+  display: block;
+  pointer-events: none;
+}
+
+.win-caption-btn:hover,
+.win-caption-btn[data-nc-state="hover"] {
+  background-color: var(--surface-hover);
+  color: var(--text);
+}
+
+.win-caption-btn:active,
+.win-caption-btn[data-nc-state="active"] {
+  background-color: var(--surface-active);
+  color: var(--text);
+}
+
+.win-caption-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.win-caption-close:hover {
+  background-color: #c42b1c;
+  color: #ffffff;
+}
+
+.win-caption-close:active {
+  background-color: #b22719;
+  color: #ffffff;
 }
 
 .app-titlebar .icon-btn {

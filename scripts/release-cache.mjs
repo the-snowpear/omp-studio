@@ -19,6 +19,7 @@ const nativeInputs = [
 const desktopInputs = [
   "scripts/pack-win.mjs", "scripts/pack-mac.mjs", "scripts/mac-bundle.mjs",
   "scripts/pack-linux.mjs", "scripts/linux-bundle.mjs", "scripts/build-installer-host.mjs",
+  "scripts/build-win32-snap-layout.mjs", "apps/desktop/native/win32-snap-layout",
   "scripts/warm-release-tools.mjs", "scripts/warm-desktop-native.mjs", "scripts/release-cache.mjs", "packaging/electron-builder.yml",
   ".github/actions/cache-release-downloads", ".github/actions/cache-desktop-native",
 ];

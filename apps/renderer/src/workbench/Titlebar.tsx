@@ -9,6 +9,7 @@ import { StartupNotice } from "../StartupNotice";
 import { PreviewSwitch } from "../preview/surfaces";
 import { isEmbedMode } from "../embed/websiteEmbed";
 import { ActivityCenter } from "../notifications/ActivityCenter";
+import { WindowCaptionButtons } from "./WindowCaptionButtons";
 
 export function Titlebar({
   canBack,
@@ -67,6 +68,7 @@ export function Titlebar({
           />
         ) : null}
       </div>
+      {!embed ? <WindowCaptionButtons /> : null}
     </header>
   );
 }

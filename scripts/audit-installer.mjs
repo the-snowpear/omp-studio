@@ -173,6 +173,19 @@ export function assertWindowsPtyHelper(unpackedDir, arch = "x64") {
   }
 }
 
+/** Windows 11 Snap Layouts native N-API addon must stay unpacked outside asar with matching PE arch. */
+export function assertWindowsSnapLayoutAddon(unpackedDir, arch) {
+  const candidates = [
+    join(unpackedDir, "resources", "app.asar.unpacked", "dist", "native", "win32-snap-layout.node"),
+    join(unpackedDir, "resources", "app", "dist", "native", "win32-snap-layout.node"),
+  ];
+  const found = candidates.find(file => existsSync(file) && statSync(file).isFile());
+  if (!found) {
+    throw new Error("Windows Snap Layouts addon dist/native/win32-snap-layout.node is missing outside asar.");
+  }
+  if (arch) assertPeArchitecture(found, arch);
+}
+
 /**
  * @param {string} outputDir
  * @returns {{ installerExe: string, unpackedDir: string, notes: string[] }}
@@ -300,6 +313,8 @@ export function auditInstallerOutput(outputDir = defaultInstallerOutputDirectory
 
   assertWindowsPtyHelper(unpackedDir, targetArch);
   if (targetArch !== "arm64") notes.push("Windows 10 WinPTY helper present outside asar");
+  assertWindowsSnapLayoutAddon(unpackedDir, targetArch);
+  notes.push("Windows Snap Layouts N-API addon present outside asar");
 
   const product = JSON.parse(readFileSync(join(REPOSITORY_ROOT, "package.json"), "utf8"));
   const installerExe = findInstallerExecutable(outputDir, product.version, targetArch);
