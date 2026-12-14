@@ -1311,6 +1311,9 @@ export class ConversationLiveProjector {
 		);
 		const item: ConversationMessageItem = {
 			...bodyAtoms,
+			...(message?.role === "user" &&
+				message.submissionSessionId === this.#sessionId &&
+				message.clientSubmissionId && { clientSubmissionId: message.clientSubmissionId }),
 			kind: "message",
 			itemId: open.messageId,
 			parentId: open.parentId,

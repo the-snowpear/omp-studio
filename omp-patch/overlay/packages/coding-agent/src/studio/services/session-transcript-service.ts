@@ -696,6 +696,10 @@ function projectConversationWindow(
 				entry.type === "message" && entry.message.role === "user" ? entry.message.richText : undefined;
 			item = {
 				...item,
+				...(entry.type === "message" &&
+					entry.message.role === "user" &&
+					entry.message.submissionSessionId === sessionId &&
+					entry.message.clientSubmissionId && { clientSubmissionId: entry.message.clientSubmissionId }),
 				...projectBodyAtoms(
 					item.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n"),
 					sessionId,

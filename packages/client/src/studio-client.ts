@@ -50,6 +50,7 @@ export class StudioClientImpl implements StudioClient {
   private closed = false;
   private transportUnsubscribe: Unsubscribe | null = null;
   private bootstrapPromise: Promise<ClientBootstrap> | null = null;
+  private baseline: ClientBootstrap | undefined;
   private bootstrapping = false;
   private transportGeneration = 0;
   private readonly bufferedEvents: ClientEvent[] = [];
@@ -71,6 +72,9 @@ export class StudioClientImpl implements StudioClient {
   getState(): ClientState {
     return this.state;
   }
+
+  /** The last verified baseline belongs only to this transport generation. */
+  currentBootstrap(): ClientBootstrap | undefined { return this.baseline; }
 
   async openContext(scope: ClientContextScope): Promise<StudioClientImpl> {
     this.assertOpen();
@@ -97,6 +101,7 @@ export class StudioClientImpl implements StudioClient {
             message: `Client contract mismatch: expected ${CLIENT_CONTRACT_VERSION}, received ${String(bootstrap.contractVersion)}`,
           } satisfies ClientError;
         }
+        this.baseline = bootstrap;
         this.applyAction({ type: "bootstrap.set", bootstrap, occurredAt: this.ids.now() });
         const pending = this.bufferedEvents.splice(0);
         for (const event of pending) {
@@ -134,8 +139,10 @@ export class StudioClientImpl implements StudioClient {
   async query<TName extends QueryName>(name: TName, input: QueryInput<TName>, signal?: AbortSignal): Promise<QueryResult<TName>> {
     this.assertOpen();
     signal?.throwIfAborted();
+    const generation = this.transportGeneration;
     const response = await this.transport.query({ queryName: name, input }, ...signal ? [signal] : []);
     signal?.throwIfAborted();
+    if (generation !== this.transportGeneration) throw { code: "TRANSPORT_ERROR", message: "The previous connection expired." };
     if (!response.ok) {
       throw response.error;
     }
@@ -228,6 +235,9 @@ export class StudioClientImpl implements StudioClient {
   transportLost(reason: string): void {
     if (this.closed) return;
     this.transportGeneration++;
+    this.transportUnsubscribe?.();
+    this.transportUnsubscribe = null;
+    this.baseline = undefined;
     this.bootstrapPromise = null;
     this.bootstrapping = false;
     this.bufferedEvents.length = 0;
@@ -239,6 +249,7 @@ export class StudioClientImpl implements StudioClient {
       return;
     }
     this.closed = true;
+    this.baseline = undefined;
     this.offConnection?.();
     this.applyAction({ type: "close" });
     this.transportUnsubscribe?.();
@@ -256,7 +267,9 @@ export class StudioClientImpl implements StudioClient {
 
   private ensureSubscribed(): void {
     if (this.transportUnsubscribe === null) {
+      const generation = this.transportGeneration;
       this.transportUnsubscribe = this.transport.subscribe({ scope: "all" }, (event) => {
+        if (generation !== this.transportGeneration || this.closed) return;
         if (this.bootstrapping) {
           this.bufferedEvents.push(event);
           return;

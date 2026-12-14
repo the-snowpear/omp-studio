@@ -251,6 +251,7 @@ export function createDesktopSemanticCommands(options: {
   readonly synchronizeSessionIdentity?: DesktopRuntimeSessionPort["synchronizeSessionIdentity"];
   readonly stageForkSecretTransfer?: DesktopRuntimeSessionPort["stageForkSecretTransfer"];
   readonly discardForkSecretTransfer?: DesktopRuntimeSessionPort["discardForkSecretTransfer"];
+  readonly approvalRevision?: () => number;
   readonly applyApprovalMode?: DesktopRuntimeSessionPort["applyApprovalMode"];
   readonly evacuateResident?: DesktopRuntimeSessionPort["evacuateResident"];
   readonly supportsConcurrentSessions?: boolean;
@@ -401,6 +402,7 @@ export function createDesktopSemanticCommands(options: {
     },
     deleteWorkspaceSessions,
     create: async (input) => {
+      const approvalRevision = options.approvalRevision?.();
       const kind = input?.sessionKind === undefined ? "agent" : input.sessionKind;
       if (kind !== "agent" && kind !== "chat") {
         throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择受支持的会话类型。", "Choose a supported session type."));
@@ -459,7 +461,7 @@ export function createDesktopSemanticCommands(options: {
       }
       if (kind === "agent" && input?.approvalMode !== undefined) {
         if (options.applyApprovalMode) {
-          const applied = await options.applyApprovalMode(input.approvalMode, next);
+          const applied = await options.applyApprovalMode(input.approvalMode, next, approvalRevision);
           if (applied.syncStatus !== "complete") {
             throw new StudioHostError("COMMAND_BLOCKED", desktopText("无法将所选权限模式同步到全部 Runtime 会话。", "Unable to synchronize the selected approval mode across Runtime sessions."));
           }
@@ -831,6 +833,9 @@ export function createDesktopSemanticCommands(options: {
       }
       if (isModelServicesKind(operation.kind)) return receipt.result as ModelServicesCommandResultMap[keyof ModelServicesCommandResultMap];
       if (operation.kind === "core.continue") return receipt.result as ContinueTurnOutcome;
+      if ((operation.kind === "turn.submit" || operation.kind === "core.prompt" ||
+          operation.kind === "core.steer" || operation.kind === "richText.submit") && operation.clientSubmissionId)
+        return { ...latest, submission: receipt.result as import("@omp-studio/client-contract").SubmissionReceipt };
       if (isWorkbenchOperationKind(operation.kind) || isUpgradeOperationKind(operation.kind)) return { snapshot: latest, result: receipt.result };
       if (isEvaluationOperationKind(operation.kind)) return { snapshot: latest, result: receipt.result };
       if (operation.kind === "operator.invoke") {

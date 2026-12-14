@@ -518,9 +518,9 @@ type WorkbenchInputMap = {
     Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd">;
 };
 export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, UpgradeInputMap, WorkbenchInputMap, ModelServicesCommandInputMap {
-  "turn.submit": SubmittedPrompt & TurnPreferences & { readonly sessionId: string; readonly literal?: true };
-  "core.prompt": SubmittedPrompt;
-  "core.steer": SubmittedPrompt;
+  "turn.submit": SubmittedPrompt & TurnPreferences & { readonly clientSubmissionId?: string; readonly sessionId: string; readonly literal?: true };
+  "core.prompt": SubmittedPrompt & { readonly clientSubmissionId?: string };
+  "core.steer": SubmittedPrompt & { readonly clientSubmissionId?: string };
   "core.followUp": SubmittedPrompt;
   "core.abort": EmptyInput;
   "queue.enqueue": { readonly text: string };
@@ -683,6 +683,8 @@ export interface OutboxWorktreeLaunch {
 }
 
 export interface ConversationSubmission {
+  /** Only an explicitly requested, unchanged retry may reuse a failed ID. */
+  readonly retry?: true;
   /** Deliver a quoted slash command as authored, without template or command expansion. */
   readonly literal?: true;
   readonly worktree?: DraftWorktreeIntent;
@@ -696,6 +698,11 @@ export interface ConversationSubmission {
   readonly preferences: TurnPreferences;
 }
 export interface OutboxEntry {
+  readonly revision?: number;
+  readonly attempt?: number;
+  readonly itemId?: string;
+  /** The original project stays stable when a worktree is selected. */
+  readonly sourceWorkspaceId?: WorkspaceId;
   readonly launch?: OutboxWorktreeLaunch;
   readonly id: string;
   readonly draftId?: string;
@@ -706,7 +713,7 @@ export interface OutboxEntry {
 }
 export interface OutboxControl {
   readonly id: string;
-  readonly action: "cancel" | "remove" | "resume" | WorktreeLaunchAction | "createWorktree" | "steer";
+  readonly action: "cancel" | "reconcile" | "remove" | "resume" | WorktreeLaunchAction | "createWorktree" | "steer";
   /** Identifies a submit still in transit when its cancellation reaches the Host first. */
   readonly target?: Pick<ConversationSubmission, "workspaceId" | "sessionId" | "draftId">;
 }
@@ -1104,6 +1111,15 @@ export interface SessionRewindOutcome extends SessionRewindResult {
   readonly snapshot: OperatorStateSnapshot;
 }
 
+/** A user-row receipt is independent of model completion. Absent on legacy Runtimes. */
+export interface SubmissionReceipt {
+  readonly clientSubmissionId: string;
+  readonly itemId?: string;
+  readonly delivery: "written" | "not-written" | "pending";
+  readonly duplicate?: boolean;
+  readonly error?: string;
+}
+
 export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResultMap & {
   [K in Exclude<
     keyof RuntimeCommandInputMap,
@@ -1124,7 +1140,10 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
     | "runtime.settings.set"
     | "mode.plan.review.saveAndQuit"
     | "core.continue"
+    | "turn.submit" | "core.prompt" | "core.steer"
   >]: OperatorStateSnapshot;
+} & {
+  [K in "turn.submit" | "core.prompt" | "core.steer"]: OperatorStateSnapshot & { readonly submission?: SubmissionReceipt };
 } & {
   [K in EvaluationOperation["kind"]]: EvaluationCommandOutcome;
 } & {

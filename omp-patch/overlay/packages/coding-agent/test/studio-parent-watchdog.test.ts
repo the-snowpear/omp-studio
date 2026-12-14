@@ -73,6 +73,31 @@ test("a stopped watchdog never reports a late loss", () => {
 	expect(lost).toBe(0);
 });
 
+test.skipIf(process.platform !== "win32")(
+	"the pinned Windows handle reports a forced Host exit exactly once",
+	async () => {
+		const host = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		const clock = manualClock();
+		let lost = 0;
+		const stop = watchStudioParent({ parentPid: host.pid, onLost: () => lost++, ...clock });
+		try {
+			clock.tick();
+			expect(lost).toBe(0);
+			host.kill(9);
+			await host.exited;
+			clock.tick();
+			clock.tick();
+			expect(lost).toBe(1);
+		} finally {
+			stop();
+			if (host.exitCode === null) host.kill(9);
+		}
+	},
+);
+
 test.skipIf(process.platform === "win32")(
 	"a watcher whose Host is killed exits within seconds",
 	async () => {

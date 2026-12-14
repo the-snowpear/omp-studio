@@ -11,7 +11,7 @@ function message(id: string): ConversationSubmission {
   return { workspaceId, draftId: "draft", id, prompt: { text: id }, preferences: { mode: "plan", model: "test/picked", manual: true } };
 }
 
-function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean; reply?: Promise<void>; turnVersion?: number;
+function fixture(options: { pending?: boolean; foreign?: boolean; ready?: Promise<void>; fail?: boolean; ask?: boolean; reply?: Promise<void>; turnVersion?: number;
   branch?: () => string; worktree?: boolean; warning?: boolean; checkout?: Promise<void>; failOpen?: boolean; lostRegistration?: boolean } = {}) {
   const calls: Array<{ name: string; input: unknown }> = [];
   const base = contractFixtures.bootstrap;
@@ -29,7 +29,7 @@ function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean
       },
       query: request => ({ ok: true, queryName: request.queryName, result: request.queryName === "git.repository.head" ? { branch: options.branch?.() ?? "main" } : {
         capabilities: ["turn.submit", "composer.image.stage", ...(options.ask || options.worktree ? ["worktrees.session.startPolicy"] : []),
-          ...(options.worktree ? ["worktrees.session.create", "worktrees.session.create.status", "worktrees.session.create.cancel"] : [])].map(id => ({ id, grade: "stable", version: options.turnVersion ?? 1 })),
+          ...(options.worktree ? ["worktrees.session.create", "worktrees.session.create.status", "worktrees.session.create.cancel"] : [])].map(id => ({ id, grade: "stable", version: options.turnVersion ?? 3 })),
       } } as never),
       command: async request => {
         const { requestId, commandName, input } = request;
@@ -44,17 +44,26 @@ function fixture(options: { ready?: Promise<void>; fail?: boolean; ask?: boolean
           emit({ kind: "conversation.changed", sessionId, eventSeq: 1, streamSeq: 1, update: {
             kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "sent",
             item: { kind: "message", role: "user", itemId: "sent", parentId: null, createdAt,
+              clientSubmissionId: options.foreign ? "from-another-window" : (input as { clientSubmissionId: string }).clientSubmissionId,
               content: [{ type: "text", text: (input as { text: string }).text }] },
           } });
           await options.reply;
         }
         if (commandName === "worktrees.session.create") await options.checkout;
-        const fail = options.fail && commandName === "turn.submit" || options.failOpen && commandName === "workspace.open"
+        const refused = options.fail && !options.reply && commandName === "turn.submit";
+        const fail = options.fail && options.reply && commandName === "turn.submit" || options.failOpen && commandName === "workspace.open"
           || options.lostRegistration && commandName === "worktrees.session.create";
-        if (fail) { options.fail = false; options.failOpen = false; }
+        if (fail || refused) { options.fail = false; options.failOpen = false; }
         if (!fail && commandName === "workspace.open") selected = (input as { workspaceId: WorkspaceId }).workspaceId;
         const hook = { state: options.warning ? "warning" : "succeeded", warnings: [], durationMs: 10, startedAt: 1, finishedAt: 11 };
         let result: unknown = current();
+        if (commandName === "turn.submit" && (options.turnVersion ?? 3) >= 3) {
+          const { clientSubmissionId } = input as { clientSubmissionId: string };
+          result = { ...current(), submission: refused
+            ? { clientSubmissionId, delivery: "not-written", error: "model unavailable" }
+            : options.pending ? { clientSubmissionId, delivery: "pending" }
+            : { clientSubmissionId, delivery: "written", itemId: "row-" + clientSubmissionId } };
+        }
         if (commandName === "worktrees.session.startPolicy") result = { result: { eligible: true, policy: options.ask ? "ask" : "off" } };
         if (commandName === "worktrees.session.create") result = { result: { worktree: { id: "wt", branch: "new", directory: "wt" }, workspaceId: "isolated", hook } };
         if (commandName === "worktrees.session.create.status") result = { result: { ...input, worktreeId: "wt", phase: "created", hook } };
@@ -87,7 +96,7 @@ test("literal slash text reaches only a Runtime that can suppress expansion", as
     const { coordinator, owner, calls, reached } = fixture({ turnVersion });
     t.after(() => coordinator.close());
     coordinator.submit(owner, { ...message("quote"), literal: true, prompt: { text: "/release draft" } });
-    await reached("quote", turnVersion === 1 ? "failed" : "submitted");
+    await reached("quote", turnVersion === 1 ? "failed" : "unknown");
     const turn = calls.find(row => row.name === "turn.submit");
     if (turnVersion === 1) assert.equal(turn, undefined);
     else assert.deepEqual(turn?.input, { ...message("quote").preferences, sessionId, text: "/release draft", literal: true });
@@ -191,7 +200,7 @@ test("first send and a second Enter share one session and cannot replay the firs
   coordinator.submit(owner, message("one"));
   await reached("two", "submitted");
   assert.deepEqual(calls.map(call => call.name), ["session.create", "turn.submit", "turn.submit"]);
-  assert.deepEqual(calls[1]!.input, { sessionId, text: "one", ...message("one").preferences });
+  assert.deepEqual(calls[1]!.input, { sessionId, clientSubmissionId: "one", text: "one", ...message("one").preferences });
 });
 
 test("a committed user message is never replayed when the assistant later fails", async t => {
@@ -292,4 +301,69 @@ test("cancellation cannot retract a turn after the dispatch gate", async t => {
   off();
   assert.equal(decision, "dispatching");
   assert.equal(calls.filter(row => row.name === "turn.submit").length, 1);
+});
+
+test("a different window's user message cannot confirm a dispatch, even with identical text", async t => {
+  let finish!: () => void;
+  const reply = new Promise<void>(resolve => { finish = resolve; });
+  const { coordinator, reached, owner } = fixture({ reply, foreign: true });
+  t.after(() => coordinator.close());
+  coordinator.submit(owner, message("one"));
+  await reached("one", "dispatching");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(coordinator.list()[0]?.phase, "dispatching");
+  finish();
+  await reached("one", "submitted");
+  assert.equal(coordinator.list()[0]?.itemId, "row-one");
+});
+
+test("a control transfer during preparation freezes the old queue until an explicit resume", async t => {
+  let complete!: () => void;
+  const { coordinator, owner, calls, reached } = fixture({ ready: new Promise<void>(resolve => { complete = resolve; }) });
+  t.after(() => coordinator.close());
+  coordinator.submit(owner, message("one"));
+  await new Promise(resolve => setImmediate(resolve));
+  coordinator.pauseForControlLoss();
+  complete();
+  await new Promise(resolve => setImmediate(resolve));
+  await reached("one", "paused");
+  assert.equal(calls.filter(row => row.name === "turn.submit").length, 0);
+  await coordinator.decide({}, { id: "one", action: "resume" });
+  await reached("one", "submitted");
+  assert.equal(calls.filter(row => row.name === "session.create").length, 1);
+});
+
+test("unchanged retry is idempotent, edited content needs a new id and unknown results cannot be retried", async t => {
+  const { coordinator, owner, calls, reached } = fixture({ fail: true });
+  t.after(() => coordinator.close());
+  const first = message("one");
+  coordinator.submit(owner, first);
+  await reached("one", "failed");
+  await assert.rejects(coordinator.admit(owner, { ...first, retry: true, prompt: { text: "edited" } }));
+  await coordinator.admit(owner, { ...first, retry: true });
+  await reached("one", "submitted");
+  assert.deepEqual(calls.filter(call => call.name === "turn.submit").map(call => (call.input as { clientSubmissionId: string }).clientSubmissionId), ["one", "one"]);
+  await coordinator.admit(owner, { ...first, retry: true });
+  assert.equal(calls.filter(row => row.name === "turn.submit").length, 2);
+  const legacy = fixture({ turnVersion: 2 });
+  t.after(() => legacy.coordinator.close());
+  legacy.coordinator.submit(owner, first);
+  await legacy.reached("one", "unknown");
+  await legacy.coordinator.admit(owner, { ...first, retry: true });
+  assert.equal(legacy.calls.filter(row => row.name === "turn.submit").length, 1);
+});
+
+test("a late delivery from a resident after the private submission context closes confirms only its own user row", async t => {
+  const { coordinator, reached, calls, owner } = fixture({ pending: true });
+  t.after(() => coordinator.close());
+  coordinator.submit(owner, message("late"));
+  await reached("late", "unknown");
+  const confirmation = { workspaceId, sessionId, clientSubmissionId: "late", itemId: "authority" };
+  coordinator.confirm({ ...confirmation, workspaceId: "another workspace" });
+  coordinator.confirm({ ...confirmation, sessionId: "another session" });
+  assert.equal(coordinator.list()[0]?.phase, "unknown");
+  coordinator.confirm(confirmation);
+  await reached("late", "submitted");
+  assert.equal((await coordinator.admit(owner, { ...message("late"), retry: true })).itemId, "authority");
+  assert.equal(calls.filter(call => call.name === "turn.submit").length, 1);
 });

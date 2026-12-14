@@ -5,6 +5,7 @@ import { RuntimeInstaller, writeJsonAtomic } from "@omp-studio/runtime-installer
 import { basename, join, resolve } from "node:path";
 import { redactText, type HostRuntimeDisconnect, type HostRuntimeUnavailable } from "@omp-studio/host-client-api";
 import { FileSessionLeaseStore, StudioHostError, relativeWorkspacePath, sameWorkspacePath, sweepStaleSockets, type SessionLease, type SessionLeaseStore } from "@omp-studio/studio-host";
+import type { DeliveryConfirmation } from "./conversation-coordinator.js";
 import { observeForgeUpdates } from "./forge-updates.js";
 import { IsolatedForwarder } from "./interaction-host.js";
 import { CHAT_WORKSPACE_ID, type ApprovalMode, type CommandLedgerEntry, type OperatorStateSnapshot, type RequestId, type StudioForkGrantPackage, type WorkspaceId } from "@omp-studio/studio-protocol";
@@ -35,7 +36,7 @@ interface ResidentRuntime {
   lastActivityAt: string;
   lastCommitSeq: number;
   unsubscribePublication: (() => void) | undefined;
-  unsubscribeForge: (() => void) | undefined;
+  unsubscribeConversation: (() => void) | undefined;
   heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 }
 
@@ -183,6 +184,7 @@ export function createDesktopRuntimeSessionPort(
   let lastDisconnect: HostRuntimeDisconnect | undefined;
   let sessionSink: ((session: DesktopRuntimeSession | undefined) => void) | undefined;
   const residentSinks = new Set<(change: DesktopResidentsChange) => void>();
+  const deliveries = new IsolatedForwarder<DeliveryConfirmation>();
   const forgeChanges = new IsolatedForwarder<WorkspaceId>();
   const sessionMoves = new IsolatedForwarder<{ session: DesktopRuntimeSession; workspace: ResidentRuntime["workspace"] }>();
   /**
@@ -325,12 +327,15 @@ export function createDesktopRuntimeSessionPort(
 
   const trackResidentPublication = (resident: ResidentRuntime, session: DesktopRuntimeSession): void => {
     resident.unsubscribePublication?.();
-    resident.unsubscribeForge?.();
-    resident.unsubscribeForge = undefined;
-    if (resident.sessionKind === "agent") {
-      const onForgeEvent = observeForgeUpdates(() => forgeChanges.publish(resident.workspace.workspaceId as WorkspaceId));
-      resident.unsubscribeForge = session.controller.onConversationEvent?.(forward => onForgeEvent(forward.envelope.event));
-    }
+    resident.unsubscribeConversation?.();
+    const onForgeEvent = resident.sessionKind === "agent"
+      ? observeForgeUpdates(() => forgeChanges.publish(resident.workspace.workspaceId as WorkspaceId)) : undefined;
+    resident.unsubscribeConversation = session.controller.onConversationEvent?.(({ envelope: { event } }) => {
+      onForgeEvent?.(event);
+      if (event.kind === "conversation.message.completed" && event.item.role === "user" && event.item.clientSubmissionId)
+        deliveries.publish({ workspaceId: resident.workspace.workspaceId, sessionId: event.sessionId,
+          clientSubmissionId: event.item.clientSubmissionId, itemId: event.item.itemId });
+    });
     resident.unsubscribePublication = undefined;
     resident.session = session;
     const current = session.controller.publication();
@@ -521,7 +526,7 @@ export function createDesktopRuntimeSessionPort(
       throw error;
     }
     resident.unsubscribePublication?.();
-    resident.unsubscribeForge?.();
+    resident.unsubscribeConversation?.();
     resident.unsubscribePublication = undefined;
     if (resident.heartbeatTimer !== undefined) clearInterval(resident.heartbeatTimer);
     resident.heartbeatTimer = undefined;
@@ -687,7 +692,7 @@ export function createDesktopRuntimeSessionPort(
         lastActivityAt: new Date().toISOString(),
         lastCommitSeq: 0,
         unsubscribePublication: undefined,
-        unsubscribeForge: undefined,
+        unsubscribeConversation: undefined,
         heartbeatTimer: undefined,
       };
       if (evaluation) evaluationSessions.add(snapshot.sessionId);
@@ -890,6 +895,7 @@ export function createDesktopRuntimeSessionPort(
 
   return {
     supportsConcurrentSessions: true,
+    attachSubmissionSink: listener => deliveries.subscribe(listener),
     attachForgeSink: listener => forgeChanges.subscribe(listener),
     attachSessionMoveSink: listener => sessionMoves.subscribe(listener),
     withWorkspaceMove(paths, operation) {
@@ -1350,13 +1356,21 @@ export function createDesktopRuntimeSessionPort(
         });
       });
     },
-    async applyApprovalMode(mode: ApprovalMode, source?: DesktopRuntimeSession): Promise<{
+    approvalRevision: () => approvalRevision,
+    async applyApprovalMode(mode: ApprovalMode, source?: DesktopRuntimeSession, expectedRevision?: number): Promise<{
       mode: ApprovalMode;
       syncStatus: "complete" | "partial";
       appliedSessions: number;
       failedSessions: number;
     }> {
-      return await runExclusive(() => synchronizeApprovalMode(mode, source));
+      return await runExclusive(async () => {
+        // A cold draft was prepared under an older policy. The launch path
+        // already applied the new policy. Do not overwrite it with the preset.
+        if (expectedRevision !== undefined && expectedRevision !== approvalRevision)
+          return { mode: requestedApprovalMode!, syncStatus: pendingApprovalMode ? "partial" as const : "complete" as const,
+            appliedSessions: 0, failedSessions: pendingApprovalMode ? 1 : 0 };
+        return synchronizeApprovalMode(mode, source);
+      });
     },
     isResident(sessionId: string): boolean {
       return residents.has(sessionId);

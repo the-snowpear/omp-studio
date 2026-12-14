@@ -80,6 +80,8 @@ export interface ClientBootstrap {
   readonly conversationSubmit?: true;
   /** Host can atomically arbitrate cancellation by submission id before dispatch. */
   readonly conversationCancel?: true;
+  /** Durable per-submission outcomes and explicit reconciliation at this Host. */
+  readonly conversationReconcile?: true;
   readonly literalPrompt?: true;
   readonly worktreeLaunch?: true;
   readonly contractVersion: typeof CLIENT_CONTRACT_VERSION;

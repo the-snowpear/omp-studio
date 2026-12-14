@@ -40,6 +40,7 @@ export interface LoopLimit {
 export type CoreOperation =
 	| {
 			kind: "turn.submit";
+			clientSubmissionId?: string;
 			sessionId: string;
 			text: string;
 			literal?: true;
@@ -52,11 +53,13 @@ export type CoreOperation =
 	  }
 	| {
 			kind: "core.prompt";
+			clientSubmissionId?: string;
 			text: string;
 			images?: unknown[];
 	  }
 	| {
 			kind: "core.steer";
+			clientSubmissionId?: string;
 			text: string;
 			images?: unknown[];
 	  }

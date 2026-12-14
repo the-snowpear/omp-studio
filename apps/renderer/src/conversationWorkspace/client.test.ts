@@ -1,14 +1,43 @@
 import { describe, expect, it, vi } from "vitest";
+import { StudioClientImpl, MemoryClientTransport } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { StudioClient, TokenUsageReadModel } from "@omp-studio/client-contract";
 import { createConversationClient, initializeConversationClient, resyncConversationClient } from "./client";
-import { acquireProjectReads, bindConnectionReads, bindProjectReads, conversationBodyReady, getCachedUsage, isProjectRead, readCachedUsage } from "./projectReads";
+import { onAuthorityReset, acquireProjectReads, bindConnectionReads, bindProjectReads, conversationBodyReady, getCachedUsage, isProjectRead, readCachedUsage } from "./projectReads";
 import { createConversationEngine } from "../conversation/conversationEngine";
 
 function target() {
   return { bootstrap: vi.fn(async () => structuredClone(contractFixtures.bootstrap)), subscribe: vi.fn(() => () => {}), query: vi.fn(), command: vi.fn(), close: vi.fn(), transportLost: vi.fn() } as unknown as StudioClient & { bootstrap: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> };
 }
 describe("conversation resource lifetime", () => {
+  it("retains the logical conversation across a pipe loss and releases opaque references before reading the replacement", async () => {
+    let connected!: (ready: boolean) => void;
+    let boot = structuredClone(contractFixtures.bootstrap);
+    const bootstrap = vi.fn(() => boot);
+    const transport = Object.assign(new MemoryClientTransport({ bootstrap }), {
+      onConnectionChange(listener: typeof connected) { connected = listener; return () => {}; },
+    });
+    const target = new StudioClientImpl(transport);
+    const client = createConversationClient(async () => ({ client: target, owned: true }));
+    bindConnectionReads(client, target);
+    const reset = vi.fn();
+    const off = onAuthorityReset(client, reset);
+    try {
+      await initializeConversationClient(client);
+      for (const reason of ["reconnected", "epoch"]) {
+        connected(false);
+        if (reason === "epoch") boot = { ...boot, conversationReconcile: true,
+          authority: { ...boot.authority, authorityEpoch: (boot.authority.authorityEpoch + 1) as never },
+          capabilityManifest: { ...boot.capabilityManifest, hash: "new-generation" as never } };
+        connected(true);
+        await vi.waitFor(() => expect(reset.mock.calls.at(-1)?.[0]?.reason).toBe(reason));
+        expect((await initializeConversationClient(client)).authority).toEqual(boot.authority);
+        expect(await client.query("capabilities.get", {})).toEqual(boot.capabilityManifest);
+      }
+      expect(bootstrap).toHaveBeenCalledTimes(3);
+      expect(reset).toHaveBeenCalledTimes(2);
+    } finally { off(); await client.close(); }
+  });
   it("shares readonly manifests by project and hash while keeping live Runtime manifests private", async () => {
     vi.useFakeTimers();
     const root = target(), shared = acquireProjectReads(root, "workspace" as never);

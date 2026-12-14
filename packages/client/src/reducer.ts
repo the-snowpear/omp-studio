@@ -733,7 +733,9 @@ function markPendingOutcomeUnknown(
  * Some of them intentionally stop or replace a Runtime while still in flight,
  * so a Runtime identity change cannot make their outcome ambiguous. */
 function preserveHostOwnedCommand(command: CommandState): boolean {
-  return command.commandName.startsWith("canvas.project.")
+  return command.commandName === "conversation.submit"
+    || command.commandName === "conversation.outbox.control"
+    || command.commandName.startsWith("canvas.project.")
     || command.commandName === "timeTravel.restore"
     || command.commandName === "timeTravel.settings.set"
     || command.commandName === "timeTravel.cleanup"

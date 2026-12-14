@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
-import type { ClientTransport } from "@omp-studio/client-contract";
+import { CLIENT_CONTRACT_VERSION, type ClientTransport } from "@omp-studio/client-contract";
 import {
   createProductionHostFactory,
   pendingRuntimeArtifact,
@@ -76,6 +76,11 @@ export async function startSharedHost(
     },
   });
   const composition = await factory.create();
+  let currentOwner = control.state.owner?.id;
+  const offOwner = control.subscribe(state => {
+    if (currentOwner && currentOwner !== state.owner?.id) composition.pausePendingSubmissions?.();
+    currentOwner = state.owner?.id;
+  });
   const terminals = new SharedTerminals((id) =>
     factory.resolveWorkspaceCwd(id),
   );
@@ -224,6 +229,8 @@ export async function startSharedHost(
             id,
             control: control.state,
             bundleVersion: options.bundleVersion,
+            contractVersion: CLIENT_CONTRACT_VERSION,
+            features: ["desktop.attach", "context.open", "language", "memory.credentials"],
             pid: process.pid, instanceId, authorityEpoch: composition.authority!.authorityEpoch,
             shared: Boolean(local),
           };
@@ -424,6 +431,10 @@ export async function startSharedHost(
   }
   function close(): Promise<void> {
     stopping = true;
+    if (!closing && desktop) {
+      try { desktop.publish({ kind: "host.stopping", instanceId }); }
+      catch { /* The desktop may have already detached. */ }
+    }
     clearInterval(watch);
     owner?.close();
     closing ??= (async () => {
@@ -431,6 +442,7 @@ export async function startSharedHost(
       await lan?.close();
       await local?.close();
       await terminals.close();
+      offOwner();
       await composition.shutdown();
       await channel.close();
     })();

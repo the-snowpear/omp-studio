@@ -121,10 +121,12 @@ export interface StudioHostClientFacadeOptions {
   readonly models?: HostModelsService;
   readonly conversations?: {
     readonly supportsCancel?: true;
+    readonly supportsReconcile?: true;
     list(): readonly OutboxEntry[];
-    submit(owner: object, input: ConversationSubmission): OutboxEntry;
+    admit(owner: object, input: ConversationSubmission): Promise<OutboxEntry>;
     stage(owner: object, input: QueryInput<"conversation.image.stage">): { staged: boolean };
-    control(owner: object, input: OutboxControl): OutboxEntry;
+    decide(owner: object, input: OutboxControl): Promise<OutboxEntry>;
+    releaseUploads(owner: object): void;
     subscribe(listener: (entry: OutboxEntry) => void): Unsubscribe;
     disconnect(owner: object): void;
   };
@@ -210,6 +212,8 @@ export class StudioHostClientFacade implements ClientTransport {
   readonly #options: StudioHostClientFacadeOptions;
 
   readonly #registry: CommandRegistry;
+  readonly #outboxOwner = {};
+  readonly #admissions = new Map<CommandRequestId, Promise<unknown>>();
 
   readonly #bus: HostEventBus;
 
@@ -305,6 +309,7 @@ export class StudioHostClientFacade implements ClientTransport {
     const base: ClientBootstrapBase = {
       ...(this.#options.conversations && { conversationSubmit: true as const, worktreeLaunch: true as const, literalPrompt: true as const }),
       ...(this.#options.conversations?.supportsCancel && { conversationCancel: true as const }),
+      ...(this.#options.conversations?.supportsReconcile && { conversationReconcile: true as const }),
       contractVersion: CLIENT_CONTRACT_VERSION,
       authority: { ...this.#options.authority },
       runtime: connection,
@@ -349,7 +354,7 @@ export class StudioHostClientFacade implements ClientTransport {
     if (conversations && request.queryName === "conversation.outbox.get")
       return { ok: true, queryName: request.queryName, result: conversations.list() };
     if (conversations && request.queryName === "conversation.image.stage")
-      return { ok: true, queryName: request.queryName, result: conversations.stage(this, request.input as QueryInput<"conversation.image.stage">) };
+      return { ok: true, queryName: request.queryName, result: conversations.stage(this.#outboxOwner, request.input as QueryInput<"conversation.image.stage">) };
     const domain = [this.#history, this.#models, this.#workspace, this.#evaluations].find(handler => handler.handlesQuery(request.queryName));
     return (domain ?? this.#runtime).query(request, signal) as Promise<ClientQueryResponse>;
   }
@@ -384,9 +389,9 @@ export class StudioHostClientFacade implements ClientTransport {
     }
     const conversations = this.#options.conversations;
     if (conversations && request.commandName === "conversation.submit")
-      return this.#commandLocalTask(request, () => conversations.submit(this, request.input as ConversationSubmission));
+      return this.#commandLocalTask(request, () => conversations.admit(this.#outboxOwner, request.input as ConversationSubmission));
     if (conversations && request.commandName === "conversation.outbox.control")
-      return this.#commandLocalTask(request, () => conversations.control(this, request.input as OutboxControl));
+      return this.#commandLocalTask(request, () => conversations.decide(this.#outboxOwner, request.input as OutboxControl));
     const domain = [this.#history, this.#models, this.#workspace, this.#evaluations].find(handler => handler.handlesCommand(request.commandName));
     return (domain ?? this.#runtime).command(request) as Promise<ClientCommandAccepted>;
   }
@@ -400,10 +405,25 @@ export class StudioHostClientFacade implements ClientTransport {
     const acceptedAt = this.#options.diagnostics.now();
     const replay = this.#registry.accept(request, acceptedAt);
     if (replay !== undefined) {
+      await this.#admissions.get(replay.requestId);
       this.#replayTerminal(replay, request.requestId);
       return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
     }
     const accepted = { commandName: request.commandName, requestId: request.requestId, status: "accepted" as const, acceptedAt };
+    // Accepting a submission promises a recoverable Host decision. Complete
+    // this one durable mutation before either acknowledgement leaves the Host.
+    if (request.commandName === "conversation.submit" || request.commandName === "conversation.outbox.control") {
+      const admission = Promise.resolve(execute());
+      this.#admissions.set(request.requestId, admission);
+      try {
+        const result = await admission;
+        execute = () => result;
+      } catch (error) {
+        this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName,
+          status: "failed", error: toClientError(error), observedAt: this.#options.diagnostics.now() } as CommandReceipt);
+        throw error;
+      } finally { this.#admissions.delete(request.requestId); }
+    }
     options.onAccepted?.();
     this.#bus.emit({ kind: "command.accepted", accepted });
     void (async () => {
@@ -431,13 +451,13 @@ export class StudioHostClientFacade implements ClientTransport {
     return this.#bus.subscribe(scope, listener);
   }
 
-  pauseOutbox(): void { this.#options.conversations?.disconnect(this); }
+  pauseOutbox(): void { this.#options.conversations?.disconnect(this.#outboxOwner); }
 
   /** Close the client session only: subscriptions are dropped, Host/Runtime keep running. */
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
-    this.#options.conversations?.disconnect(this);
+    this.#options.conversations?.releaseUploads(this.#outboxOwner);
     this.#readLifetime.abort();
     for (const name of SUBSCRIPTION_CLOSE_ORDER) {
       this.#subscriptions[name]?.call(this);

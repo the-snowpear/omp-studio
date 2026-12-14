@@ -318,6 +318,28 @@ export class StudioSessionArchiveReader {
     return Buffer.byteLength(JSON.stringify(page), "utf8") <= 2 * 1024 * 1024 ? page : undefined;
   }
 
+  /** Read evidence from the complete journal, including off-branch rows and
+   * rewind tombstones. Missing files and an absent row are different outcomes. */
+  async findSubmission(sessionId: string, id: string): Promise<{ itemId?: string } | undefined> {
+    try {
+      const file = await this.#locate(sessionId, true);
+      await this.#assertParentWorkspace(file, sessionId);
+      const snapshot = await this.#readSnapshot(file, sessionId, { requireCwd: true });
+      for (let i = snapshot.entries.length - 1; i >= 0; i--) {
+        const entry = snapshot.entries[i]!;
+        const user = entry.type === "message" && isRecord(entry.message) && entry.message.role === "user";
+        const row = user ? entry.message : entry.type === "custom" && entry.customType === "studio-rewound-turn" ? entry : undefined;
+        if (!isRecord(row) || row.submissionSessionId !== sessionId || row.clientSubmissionId !== id) continue;
+        const itemId = user ? entry.id : entry.data;
+        if (typeof itemId === "string") return { itemId };
+      }
+      return {};
+    } catch (error) {
+      if (error instanceof SessionArchiveError && error.code === "SESSION_NOT_FOUND") return;
+      throw error;
+    }
+  }
+
   async #transcript(input: { sessionId: string; agentId?: string }, signal?: AbortSignal) {
     if (input.agentId !== undefined) this.#assertAgentId(input.agentId);
     const parentFile = await this.#locate(input.sessionId, true);
@@ -898,7 +920,7 @@ export class StudioSessionArchiveReader {
     if (reusable && cached.branch.length === branch.length && snapshot.entries.length === captionStart) return cached.state.items;
     const state = reusable ? { items: [...cached.state.items], toolOwners: new Map(cached.state.toolOwners), modelMentions: new Map(cached.state.modelMentions) } : createProjectionState();
     const from = reusable ? cached.branch.length : 0;
-    if (!reusable || from < branch.length) await foldBranch(state, branch, from, signal);
+    if (!reusable || from < branch.length) await foldBranch(state, branch, from, snapshot.sessionId, signal);
     applyArchiveStepSummaries(state.items, branch, snapshot.entries, captionStart);
     applyArchiveJobResults(state.items, snapshot.entries, captionStart);
     this.#projectionCache.delete(path);
@@ -1671,7 +1693,7 @@ function createProjectionState(): ProjectionState {
  * 把 `branch[from..]` 折进投影状态。这是一次纯前向折叠：中间结果只有 items 与
  * toolOwners，所以追加的分支可以接着上次的状态往下折，结果和整条重折一致。
  */
-async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[], from: number, signal?: AbortSignal): Promise<void> {
+async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[], from: number, sessionId: string, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   const { items, toolOwners } = state;
   let checkpoint = Date.now();
@@ -1730,7 +1752,7 @@ async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[
       }
       continue;
     }
-    const projected = projectEntry(entry);
+    const projected = projectEntry(entry, sessionId);
     if (projected === undefined) continue;
     if (projected.kind === "message" && projected.content.length === 0) continue;
     const index = items.length;
@@ -1777,7 +1799,7 @@ function archiveCompactionMetadata(method: unknown, cold?: boolean): Pick<Extrac
   return typeof method === "string" && method ? { ...marker, method: "normal", nativeMethod: method } : marker;
 }
 
-function projectEntry(entry: ArchiveEntry): ConversationItem | undefined {
+function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem | undefined {
   const createdAt = typeof entry.timestamp === "string" ? entry.timestamp : new Date(0).toISOString();
   if (entry.type === "custom_message") {
     const role = publicArchiveConversationRole("custom", { ...entry, role: "custom" });
@@ -1809,6 +1831,8 @@ function projectEntry(entry: ArchiveEntry): ConversationItem | undefined {
       parentId: entry.parentId,
       createdAt,
       role,
+      ...(role === "user" && sessionId && message.submissionSessionId === sessionId &&
+        typeof message.clientSubmissionId === "string" && { clientSubmissionId: message.clientSubmissionId }),
       ...(turnLatency ? { turnLatency } : {}),
       content: role === "advisor" ? projectAdvisorContent(message.details, message.content) : projectContent(execution ? sessionExecutionText(message) : message.content, `tool:${entry.id}`),
       ...((execution || message.role === "custom") && message.excludeFromContext === true ? { excludeFromContext: true } : {}),

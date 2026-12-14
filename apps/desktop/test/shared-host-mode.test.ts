@@ -7,10 +7,26 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, CLIENT_CONTRACT_VERSION, type SessionId, type WorkspaceId } from "@omp-studio/client-contract";
+import { StudioClientImpl } from "@omp-studio/client";
 import { resolveDesktopHostMode } from "../src/web/host-mode.js";
 import { createStartupProgress } from "../src/startup-progress.js";
 import type { WebStatus } from "../src/web/shared.js";
+
+function nextBaseline(client: StudioClientImpl) {
+  return new Promise<void>((resolve, reject) => {
+    let interrupted = false;
+    const timer = setTimeout(() => { off(); reject(new Error("Host did not restore this view")); }, 30_000);
+    const off = client.onState(({ connection }) => {
+      if (connection.resyncRequired) interrupted = true;
+      if (interrupted && !connection.resyncRequired && connection.phase === "bootstrapped") {
+        clearTimeout(timer);
+        off();
+        resolve();
+      }
+    });
+  });
+}
 
 test("desktop host mode follows explicit overrides, LAN listeners and remembered devices", async t => {
   const stateDirectory = await mkdtemp(join(tmpdir(), "omp-web-mode-"));
@@ -115,6 +131,73 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
     await assert.rejects(factory.connection(), /stopped|停止/u);
   });
 
+  await t.test("a broken pipe restores the original writer and a killed Host rebinds every surviving context", async () => {
+    const startupProgress = createStartupProgress(() => {});
+    const factory = createSharedDesktopHostFactory(launch, { startupProgress });
+    const desktop = await factory.create();
+    const link = await factory.connection();
+    const root = new StudioClientImpl(desktop.transport);
+    const workspaceId = CHAT_WORKSPACE_ID as WorkspaceId;
+    const scope = { workspaceId, sessionId: "first" as SessionId };
+    const first = await root.openContext(scope);
+    const other = await root.openContext({ ...scope, sessionId: "second" as SessionId });
+    const closed = await root.openContext({ workspaceId });
+    try {
+      let reads = 0;
+      await factory.syncMemoryCredentials(async () => { reads++; return []; });
+      const original = { pid: link.pid, id: link.id, instanceId: link.instanceId, epoch: link.authorityEpoch };
+      assert.ok(original.pid > 0 && original.pid !== process.pid);
+      const [boot] = await Promise.all([root.bootstrap(), first.bootstrap(), other.bootstrap(), closed.bootstrap()]);
+      assert.equal(boot.authority.authorityEpoch, original.epoch);
+      const revision = startupProgress.current().revision;
+      const attached = Promise.all([root, first, other].map(nextBaseline));
+      link.peer.close();
+      assert.equal(root.getState().connection.resyncRequired, true);
+      await assert.rejects(root.command("core.abort", {}));
+      await closed.close();
+      await attached;
+      assert.equal(await factory.connection(), link);
+      assert.equal(link.pid, original.pid);
+      assert.equal(link.instanceId, original.instanceId);
+      assert.equal(link.authorityEpoch, original.epoch);
+      assert.notEqual(link.id, original.id);
+      assert.equal(reads, 2);
+      assert.ok(startupProgress.current().revision > revision);
+      assert.equal(first.getState().connection.selected?.sessionId, scope.sessionId);
+      assert.equal(other.getState().connection.selected?.sessionId, "second");
+      const recovered = Promise.all([root, first, other].map(nextBaseline));
+      const oldId = link.id;
+      process.kill(original.pid, "SIGKILL");
+      await recovered;
+      assert.notEqual(link.instanceId, original.instanceId);
+      assert.notEqual(link.authorityEpoch, original.epoch);
+      assert.notEqual(link.id, oldId);
+      assert.equal(link.control.owner?.id, link.id);
+      assert.equal(reads, 3);
+      assert.equal(first.getState().connection.authorityEpoch, link.authorityEpoch);
+      assert.equal(first.getState().connection.selected?.sessionId, scope.sessionId);
+      assert.equal(other.getState().connection.selected?.sessionId, "second");
+      assert.equal(closed.getState().connection.phase, "closed");
+      assert.ok(await other.query("projects.list", {}));
+      assert.ok(await root.query("conversation.outbox.get", {}));
+    } finally {
+      await Promise.allSettled([first.close(), other.close(), closed.close(), root.close()]);
+      await desktop.shutdown();
+    }
+  });
+
+  await t.test("closing between pipes drains the private Host without starting a replacement", async () => {
+    const factory = createSharedDesktopHostFactory(launch);
+    const desktop = await factory.create();
+    const link = await factory.connection();
+    const pid = link.pid;
+    link.peer.close();
+    await desktop.shutdown();
+    await assert.rejects(readFile(endpoint), { code: "ENOENT" });
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    await assert.rejects(factory.connection(), /stopped|停止/u);
+  });
+
   await t.test("enabling Web promotes a live desktop without changing authority or control", async () => {
     const factory = createSharedDesktopHostFactory(launch);
     const desktop = await factory.create();
@@ -127,6 +210,14 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
       assert.equal(first.origin, second.origin);
       assert.deepEqual(first.control, before);
       await observer.takeControl("Browser");
+      const window = new StudioClientImpl(desktop.transport);
+      await window.bootstrap();
+      const attached = nextBaseline(window);
+      client.peer.close();
+      await attached;
+      assert.equal(client.control.owner?.id, observer.id);
+      await assert.rejects(window.command("conversation.outbox.control", { id: "none", action: "cancel" }));
+      await window.close();
       await client.takeControlIfFree();
       assert.equal(client.control.owner?.id, observer.id, "desktop never preempts Web on attach");
       await desktop.shutdown();

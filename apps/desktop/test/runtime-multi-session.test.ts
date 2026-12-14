@@ -226,6 +226,7 @@ test("blocked foreground startup lets another context and stricter approvals thr
   });
   try {
     await port.start(context);
+    const originalPolicy = port.approvalRevision!();
     const next = port.switchSession!({ kind: "fresh" });
     await entered.promise;
     const change = port.applyApprovalMode!("always-ask");
@@ -236,7 +237,12 @@ test("blocked foreground startup lets another context and stricter approvals thr
     assert.equal(result?.[0]?.controller.publication()?.snapshot.sessionId, "peer");
     assert.equal(result?.[1].syncStatus, "complete");
     release.resolve();
-    assert.ok(await next);
+    const fresh = await next;
+    assert.ok(fresh);
+    const applied = await port.applyApprovalMode!("yolo", fresh, originalPolicy);
+    assert.equal(applied.mode, "always-ask");
+    assert.equal(applied.appliedSessions, 0);
+    assert.ok(!state.invokes.some(({ operation }) => operation.kind === "permissions.mode.set" && operation.mode === "yolo"));
     assert.ok(state.invokes.some(({ sessionId, operation }) => sessionId === "fresh-2" &&
       operation.kind === "permissions.mode.set" && operation.mode === "always-ask"));
   } finally { release.resolve(); await port.stop(); }

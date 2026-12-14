@@ -1049,6 +1049,31 @@ test("large decimal cursors advance without Number precision loss", () => {
   assert.equal(state.connection.resyncRequired, false);
 });
 
+test("a result or event from an expired pipe cannot overwrite the restored conversation, even at the same epoch", async () => {
+  let finish!: () => void;
+  const read = new Promise<void>(resolve => { finish = resolve; });
+  const listeners: Array<(event: ClientEvent) => void> = [];
+  const transport: ClientTransport = {
+    async bootstrap() { return bootstrap(); },
+    async query() { await read; return { ok: true, queryName: "session.state", result: snapshot(3, 1) } as never; },
+    async command() { throw new Error("unused"); },
+    subscribe(_, listener) { listeners.push(listener); return () => {}; },
+    async close() {},
+  };
+  const client = new StudioClientImpl(transport);
+  await client.bootstrap();
+  const late = client.query("session.state", {});
+  client.transportLost("lost pipe");
+  await client.bootstrap();
+  listeners[0]!(changed(11));
+  assert.equal(client.getState().connection.cursor, "10");
+  listeners[1]!(changed(11));
+  assert.equal(client.getState().connection.cursor, "11");
+  finish();
+  await assert.rejects(late, { code: "TRANSPORT_ERROR" });
+  await client.close();
+});
+
 test("lost SSH acknowledgement remains unknown and is not retried on reconnect", async () => {
   let calls = 0;
   const client = new StudioClientImpl(new MemoryClientTransport({

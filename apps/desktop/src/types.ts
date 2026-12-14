@@ -63,6 +63,8 @@ export interface DesktopHostComposition {
    * True while any resident session is streaming/compacting. Main-only
    * gate for the tray quit confirmation; never surfaced to the renderer.
    */
+  /** Called synchronously when an authenticated writer loses control. */
+  pausePendingSubmissions?(): void;
   isBusy(): boolean;
   /** Informational live-snapshot total; pending schedules never make isBusy true. */
   scheduledPromptsCount?(): number;

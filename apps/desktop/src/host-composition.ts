@@ -1,6 +1,7 @@
 import { createTimeTravelPort } from "./time-travel-port.js";
 import { ProjectReadServices } from "./project-read-services.js";
-import { ConversationCoordinator } from "./conversation-coordinator.js";
+import { DeliveryJournal } from "./delivery-journal.js";
+import { ConversationCoordinator, type DeliveryConfirmation } from "./conversation-coordinator.js";
 import { evaluationsFor, closeEvaluations } from "./evaluation-workspace.js";
 import { artifactLibraryForProfile } from "./artifact-library.js";
 import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
@@ -240,6 +241,7 @@ export type DesktopSessionSwitchIntent =
 
 export interface DesktopRuntimeSessionPort {
   withWorkspaceMove?(paths: WorkspaceMovePaths, operation: () => Promise<void>): Promise<void>;
+  attachSubmissionSink?(listener: (entry: DeliveryConfirmation) => void): () => void;
   attachForgeSink?(listener: (workspaceId: WorkspaceId) => void): () => void;
   attachSessionMoveSink?(listener: (move: { session: DesktopRuntimeSession; workspace: { workspaceId: string; cwd: string } }) => void): () => void;
   sessionFor?(sessionId: string, workspaceId?: string): DesktopRuntimeSession | undefined;
@@ -316,7 +318,8 @@ export interface DesktopRuntimeSessionPort {
    * per-session statistics; failures surface as `syncStatus: "partial"`
    * and are re-applied on the next activate/rebind.
    */
-  applyApprovalMode?(mode: ApprovalMode, source?: DesktopRuntimeSession): Promise<{
+  approvalRevision?(): number;
+  applyApprovalMode?(mode: ApprovalMode, source?: DesktopRuntimeSession, expectedRevision?: number): Promise<{
     mode: ApprovalMode;
     syncStatus: "complete" | "partial";
     appliedSessions: number;
@@ -1021,7 +1024,8 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
           } }),
       ...(context.runtimeSession?.applyApprovalMode === undefined
         ? {}
-        : { applyApprovalMode: (mode, source) => context.runtimeSession!.applyApprovalMode!(mode, source ?? sessionRef.current) }),
+        : { applyApprovalMode: (mode, source, expected) => context.runtimeSession!.applyApprovalMode!(mode, source ?? sessionRef.current, expected),
+            ...(context.runtimeSession.approvalRevision && { approvalRevision: context.runtimeSession.approvalRevision }) }),
       ...(context.runtimeSession?.evacuateResident === undefined
         ? {}
         : { evacuateResident: (sessionId, options) => {
@@ -1444,6 +1448,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
   readonly #endpointLease: DesktopEndpointLease;
   readonly #runtimeSession: DesktopRuntimeSessionPort | undefined;
   readonly #usageIdle: ReturnType<typeof setInterval>;
+  readonly #unsubscribeSubmissions: (() => void) | undefined;
   readonly #unsubscribeResidents: (() => void) | undefined;
   readonly #unsubscribeWorkspace: (() => void) | undefined;
   #sessionStarted: boolean;
@@ -1475,6 +1480,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     this.#usageIdle = setInterval(() => { if (!this.isBusy()) syncUsage(); }, 5 * 60_000);
     this.#usageIdle.unref();
     let active = new Set<string>();
+    this.#unsubscribeSubmissions = this.#runtimeSession?.attachSubmissionSink?.(row => this.#facadeContext.conversations.confirm(row));
     this.#unsubscribeResidents = this.#runtimeSession?.attachResidentsSink?.((change) => {
       const { terminalOutcomes, ...residents } = change;
       if (residents.residents.some(row => row.phase === "idle" && active.has(row.sessionId))) syncUsage();
@@ -1652,6 +1658,8 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
    * as the renderer thread badges); fall back to the current session
    * snapshot when the port has no broker view.
    */
+  pausePendingSubmissions() { this.#facadeContext.conversations.pauseForControlLoss(); }
+
   isBusy(): boolean {
     if (this.#facade.runtimeInstallInProgress) return true;
     const residents = this.#runtimeSession?.listResidents?.().residents;
@@ -1899,6 +1907,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     }
     await runCleanup(() => this.#facade.close());
     await runCleanup(() => startupSettled);
+    await runCleanup(() => this.#unsubscribeSubmissions?.());
     await runCleanup(() => this.#facadeContext.conversations.close());
     await runCleanup(() => closeEvaluations(this.#facadeContext.evaluationOwner));
     await runCleanup(() => this.#facadeContext.projectReads.dispose());
@@ -1980,9 +1989,22 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
       const residentTerminalOutcomes = new IsolatedForwarder<ReadonlyArray<CommandLedgerEntry>>();
       const interaction = new DesktopInteractionHost(sessionRef);
       const authority = authorityIdentityFromLease(lease);
+      const projectReads = new ProjectReadServices();
+      const journal = await DeliveryJournal.open(profileDirectory);
       const facadeContext: FacadeContext = {
-        projectReads: new ProjectReadServices(),
-        conversations: new ConversationCoordinator((scope, signal) => openSessionContext(facadeContext, scope, signal)),
+        projectReads,
+        conversations: new ConversationCoordinator(
+          (scope, signal) => openSessionContext(facadeContext, scope, signal),
+          journal,
+          async ({ workspaceId, sessionId }, id) => {
+            const cwd = workspaceId === CHAT_WORKSPACE_ID ? seams.chatWorkspace?.cwd
+              : await seams.resolveImportWorkspace?.(workspaceId) ??
+                (activeWorkspace?.workspaceId === workspaceId ? activeWorkspace.cwd : undefined);
+            if (!cwd) return;
+            return projectReads.archive(cwd).findSubmission(sessionId, id);
+          },
+          runtimeSession?.approvalRevision,
+        ),
         sessionViews: new WeakMap(),
         evaluationOwner: {},
         sessionFileOperations: new Map(),

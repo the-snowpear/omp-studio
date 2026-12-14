@@ -25,9 +25,9 @@ export interface LoopLimit {
 }
 
 export type CoreOperation =
-  | { kind: "turn.submit"; sessionId: string; text: string; literal?: true; images?: unknown[]; richText?: readonly import("./conversation").RichTextPart[]; mode?: "plan" | "goal" | "vibe"; model?: string; thinking?: string; manual?: boolean }
-  | { kind: "core.prompt"; text: string; images?: unknown[] }
-  | { kind: "core.steer"; text: string; images?: unknown[] }
+  | { kind: "turn.submit"; clientSubmissionId?: string; sessionId: string; text: string; literal?: true; images?: unknown[]; richText?: readonly import("./conversation").RichTextPart[]; mode?: "plan" | "goal" | "vibe"; model?: string; thinking?: string; manual?: boolean }
+  | { kind: "core.prompt"; clientSubmissionId?: string; text: string; images?: unknown[] }
+  | { kind: "core.steer"; clientSubmissionId?: string; text: string; images?: unknown[] }
   | { kind: "core.followUp"; text: string; images?: unknown[] }
   | { kind: "core.abort" }
   | { kind: "runtime.snapshot"; timeTravelCapture?: boolean }

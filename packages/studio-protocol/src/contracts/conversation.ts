@@ -180,6 +180,8 @@ export interface StreamingAskPreview {
 }
 
 export type ConversationMessageItem = {
+  /** Durable, source-session scoped identity of the submitted user row (turn.submit v3). */
+  clientSubmissionId?: string;
   kind: "message";
   itemId: string;
   parentId: string | null;

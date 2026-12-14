@@ -292,7 +292,7 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 | WSL / SSH 工作位置与 Headless Host | Desktop `remote/{wsl,channel,wsl-paths,manager,ipc,shared,errors,main,host,server,transport,wire,platform,authority,deploy,file-transfer,environment-installer,install,authentication,terminal}.ts`、`apps/desktop/ssh-askpass/`；Renderer `workspaces/{ExecutionTargets,ExecutionTargetPicker,CreateProjectDialog,RemoteDirectoryPickerDialog,SshConnectionForm,SshPreparationDialog,RemoteScopeNotice,SshPasswordDialog,RemoteHostLabel,RemoteHostPill}.tsx`、`workspaces/{remoteTransport,remoteStatus,remoteHostBadge,unifiedProjects}.ts`；`scripts/{bundle-remote-host,build-ssh-askpass}.mjs`；说明 [WSL 工作区](../docs/wsl-workspaces.md)、`docs/ssh-workspaces.md`、`doc/ssh-workspace-progress.md`、[跨主机项目与连接管理](ssh-remote-project-plan.md) |
 | 后台评测任务与报告 | Host `evaluation-coordinator.ts`、`evaluation-row-index.ts`；Desktop `evaluation-workspace.ts`、`host-composition.ts`（共享 `evaluationOwner`） |
 | Backend 生命周期与 Runtime 启动 | Host `host-backend.ts`、`runtime-resolver.ts`、`runtime-session-controller.ts`、`runtime-process-port.ts`、`managed-runtime-acceptance.ts`（复用指纹匹配的签名版本能力验收）；Desktop `runtime-session.ts`、`runtime-pool.ts`、`single-runtime-worker.ts`、`runtime-session-{types,shared}.ts`；`packages/runtime-installer/src/file-digests.ts` |
-| 桌面独占 Host、启动隔离与流控 | Desktop `web/{client,daemon,process-lifetime}.ts`、`remote/{wire,traffic}.ts`、`platform/windows-process.ts`；Host `managed-launch.ts`、`child-process-worker.ts`、`windows-job-object.ts`；Renderer `conversationWorkspace/projectReads.ts` 的 `onAuthorityReset`；[实测和探针](studio-responsiveness-results.md) |
+| 桌面独占 Host、启动隔离与流控 | Desktop `web/{client,daemon,logical-view,process-lifetime}.ts`、`remote/{wire,traffic}.ts`、`platform/windows-process.ts`；Host `managed-launch.ts`、`child-process-worker.ts`、`windows-job-object.ts`；Renderer `conversationWorkspace/projectReads.ts` 的 `onAuthorityReset`；[实测和探针](studio-responsiveness-results.md) |
 | Bridge / 投影 / 交互 / BTW / 确认 | Host `bridge-client.ts`、`bridge-auth.ts`、`state-projector.ts`、`runtime-projection.ts`、`interaction-adapter.ts`、`interaction-events.ts`、`btw-events.ts`、`host-confirmation.ts`；`packages/host-client-api/src/facade/runtime-events.ts` |
 | 进程隔离 / 路径同一性 / 安装态 | Host `windows-job-object.ts`、`posix-process-group.ts`、`socket-paths.ts`、`workspace-path.ts`；`packages/runtime-installer/src/{installer,signed-artifact,app-payload}.ts`；Desktop `runtime-install.ts`、`payload-root.ts`、`host-composition.ts` |
 
@@ -319,7 +319,7 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 
 | 命令 / query | 主要落点 |
 | --- | --- |
-| `conversation.submit` / `conversation.outbox.control` | `facade.ts` → `conversation-coordinator.ts` → `turn.submit` |
+| `conversation.submit` / `conversation.outbox.control` | `facade.ts` → `conversation-coordinator.ts` / `delivery-journal.ts` → `turn.submit` v3 → `services/turn-submissions.ts`，重开时经 `session-archive-reader.ts` 核对 `clientSubmissionId` |
 | `core.prompt` / `steer` / `followUp` / `abort` / `continue` | Composer → facade → overlay `services/session-control-service.ts` |
 | `queue.enqueue` | `MessageQueueBar.tsx` → 同上 |
 | `runtime.pause` / `resume` | `conversation/ActivityLine.tsx` → overlay `services/pause-service.ts` |

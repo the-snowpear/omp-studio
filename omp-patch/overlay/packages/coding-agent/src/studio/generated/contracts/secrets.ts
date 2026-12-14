@@ -63,6 +63,7 @@ export type SecretsOperation =
 	  }
 	| {
 			readonly kind: "richText.submit";
+			readonly clientSubmissionId?: string;
 			readonly sessionId: string;
 			readonly mode: "prompt" | "steer" | "followUp";
 			readonly literal?: true;

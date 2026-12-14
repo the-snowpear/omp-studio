@@ -158,6 +158,7 @@ export type StudioOperation =
 	| { kind: "core.continue" }
 	| {
 			kind: "turn.submit";
+			clientSubmissionId?: string;
 			literal?: true;
 			sessionId: string;
 			text: string;
@@ -168,8 +169,8 @@ export type StudioOperation =
 			thinking?: string;
 			manual?: boolean;
 	  }
-	| { kind: "core.prompt"; text: string; images?: unknown[] }
-	| { kind: "core.steer"; text: string; images?: unknown[] }
+	| { kind: "core.prompt"; clientSubmissionId?: string; text: string; images?: unknown[] }
+	| { kind: "core.steer"; clientSubmissionId?: string; text: string; images?: unknown[] }
 	| { kind: "core.followUp"; text: string; images?: unknown[] }
 	| { kind: "core.abort" }
 	| {
@@ -760,6 +761,13 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		}
 		return input as unknown as StudioRequest;
 	}
+	if (
+		"clientSubmissionId" in operation &&
+		operation.clientSubmissionId !== undefined &&
+		(typeof operation.clientSubmissionId !== "string" ||
+			!/^[a-zA-Z0-9:_-]{1,128}$/.test(operation.clientSubmissionId))
+	)
+		throw new StudioFrameError("Invalid client submission identity");
 	if (typeof operation.kind === "string" && isWorkbenchOperationKind(operation.kind)) {
 		try {
 			validateWorkbenchOperation(operation);
@@ -1386,6 +1394,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		}
 		case "turn.submit":
 			exactKeys(operation, [
+				"clientSubmissionId",
 				"kind",
 				"literal",
 				"sessionId",
@@ -1419,7 +1428,12 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		case "core.prompt":
 		case "core.steer":
 		case "core.followUp":
-			exactKeys(operation, ["kind", "text", "images"]);
+			exactKeys(
+				operation,
+				operation.kind === "core.followUp"
+					? ["kind", "text", "images"]
+					: ["kind", "text", "images", "clientSubmissionId"],
+			);
 			if (!nonEmptyString(operation.text)) throw new StudioFrameError("Invalid prompt text");
 			if (operation.images !== undefined) {
 				if (

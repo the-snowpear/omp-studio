@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 import type { StudioSessionArchiveReader } from "./session-archive-reader.js";
 
 export type SessionArchiveReaderPort = Pick<StudioSessionArchiveReader,
-  "readPage" | "readBlock" | "prefetch" | "readRevision" | "readCompaction" | "listPersistedAgents" | "createProbeCopy" | "readTimeTravel">;
+  "readPage" | "readBlock" | "findSubmission" | "prefetch" | "readRevision" | "readCompaction" | "listPersistedAgents" | "createProbeCopy" | "readTimeTravel">;
 export type ArchiveWorkerMethod = keyof SessionArchiveReaderPort;
 // Remote bundling supplies a content-addressed sibling; local tsc output uses .js.
 declare const __OMP_ARCHIVE_WORKER_FILE__: string | undefined;
@@ -22,6 +22,7 @@ export class SessionArchiveWorkerPool {
   reader(cwd: string): SessionArchiveReaderPort {
     return {
       readBlock: (input, signal) => this.#request(cwd, "readBlock", [input], signal),
+      findSubmission: (sessionId, id) => this.#request(cwd, "findSubmission", [sessionId, id]),
       readPage: (input, signal) => this.#request(cwd, "readPage", [input], signal),
       prefetch: sessionId => this.#request(cwd, "prefetch", [sessionId]),
       readRevision: sessionId => this.#request(cwd, "readRevision", [sessionId]),

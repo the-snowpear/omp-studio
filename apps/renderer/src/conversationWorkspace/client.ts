@@ -8,9 +8,15 @@ import { activeLanguage } from "../i18n";
 import type { ConversationRef } from "./model";
 import type { ConversationWorkspaceStore } from "./store";
 
-type StatefulClient = StudioClient & { getState?(): ClientState; onState?(listener: (state: ClientState) => void): Unsubscribe; transportLost?(reason: string): void; resync?(): Promise<ClientBootstrap> };
+type StatefulClient = StudioClient & { currentBootstrap?(): ClientBootstrap | undefined; getState?(): ClientState; onState?(listener: (state: ClientState) => void): Unsubscribe; transportLost?(reason: string): void; resync?(): Promise<ClientBootstrap> };
 const initializations = new WeakMap<StudioClient, Promise<ClientBootstrap>>();
 export function initializeConversationClient(client: StudioClient) {
+  const target = client as StatefulClient;
+  // Stateful transports refresh this baseline themselves on reconnect.
+  if (target.currentBootstrap) {
+    const current = target.currentBootstrap();
+    return current ? Promise.resolve(current) : target.bootstrap();
+  }
   let pending = initializations.get(client);
   if (!pending) {
     pending = client.bootstrap();
@@ -159,7 +165,27 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
       if (requestId) commandSessions.delete(requestId);
       for (const subscription of subscriptions) if (eventMatchesScope(event, subscription.scope)) subscription.listener(event);
     });
-    offState = value.onState?.(state => { for (const listener of stateListeners) listener(state); });
+    let previous = value.getState?.().connection;
+    offState = value.onState?.(state => {
+      const current = state.connection;
+      if (current.resyncRequired && !previous?.resyncRequired) {
+        invalidateCapabilities();
+        initializations.delete(client);
+        initializations.delete(result.client);
+        commandSessions.clear();
+      } else if (current.phase === "bootstrapped" && !current.resyncRequired && previous &&
+          (previous.resyncRequired || (previous.authorityEpoch !== null && previous.authorityEpoch !== current.authorityEpoch))) {
+        const next = value?.currentBootstrap?.();
+        if (next) {
+          initializations.set(client, Promise.resolve(next));
+          selectedSession = next.selected.sessionId;
+          selectedThread = next.selected.threadId;
+          adoptBootstrapManifest(next.capabilityManifest);
+        } else initializations.delete(client);
+      }
+      previous = current;
+      for (const listener of stateListeners) listener(state);
+    });
     return value;
   }).catch(error => { opening = undefined; throw error; });
   const client: StatefulClient = {
