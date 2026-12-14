@@ -1,4 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
+import { StudioModelAuthService } from "../src/studio/services/model-auth-service";
+import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
 import { Settings } from "../src/config/settings";
 import type { AgentSession } from "../src/session/agent-session";
 import { projectQuota, StudioAccountStatusService } from "../src/studio/services/account-status-service";
@@ -340,4 +342,89 @@ it("quota details opt in to new fields while the old status response remains rea
 		resetLabel: "regen",
 		resetsAt: 900,
 	});
+});
+
+it("attributes Google list-price costs and grounding to the right grant and reflects its shared monthly reset", async () => {
+	const provider = "google-ai-ultra",
+		model = "gemini-4-neon",
+		resetAt = Date.now() + 86400000;
+	const grants = [1, 2].map(id => ({
+		id,
+		provider,
+		credential: { type: "oauth", scope: authPolicyFor(provider)!.requiredScope },
+	}));
+	const accounts = grants.map(({ id }) => ({
+		credentialId: id,
+		position: id - 1,
+		accountId: String(id),
+		active: id === 1,
+	}));
+	const entry = (credentialId: number | undefined, total: number) => ({
+		type: "message",
+		message: { role: "assistant", provider, model, credentialId, usage: { cost: { total } } },
+	});
+	const signOut = mock(async () => ({ removed: true }));
+	const session = {
+		sessionId: "owner",
+		settings: Settings.isolated(),
+		messages: [],
+		sessionManager: { getBranchView: () => [entry(1, 1.5), entry(1, 0.5), entry(2, 0.75), entry(undefined, 10)] },
+		modelRegistry: {
+			getAvailable: () => [{ id: model, provider, webSearch: "gemini" }],
+			refreshProvider: async () => {},
+			authStorage: {
+				credentials: {
+					list: (id?: string) => (!id || id === provider ? grants : []),
+					revalidate: async () => {},
+					reload: async () => {},
+				},
+				oauth: { accounts: (id: string) => (id === provider ? accounts : []), signOut, policy: () => undefined },
+				keys: {
+					source: (id: string) => (id === provider ? { kind: "oauth" } : undefined),
+					describe: () => undefined,
+				},
+				usage: {
+					invalidate: async () => {},
+					reports: async () => [
+						{
+							provider,
+							fetchedAt: Date.now(),
+							metadata: { credentialId: 1 },
+							limits: [
+								{
+									id: "neon:tokens",
+									label: "Neon",
+									status: "exhausted",
+									amount: { unit: "percent", used: 100 },
+									scope: { provider, windowId: "allowance", modelId: model },
+									window: { id: "allowance", resetsAt: resetAt },
+								},
+							],
+						},
+					],
+				},
+			},
+		},
+		refreshScopedModels: async () => {},
+	} as unknown as AgentSession;
+	const status = new StudioAccountStatusService(session);
+	const auth = new StudioModelAuthService(session, status);
+	try {
+		const report = await status.get(true, true);
+		expect(report.accounts[0]).toMatchObject({
+			equivalentListPriceUsd: 2,
+			googleSearchGrounding: true,
+			limits: [{ equivalentListPriceUsd: 2, googleSearchGrounding: true, resetsAt: resetAt }],
+		});
+		expect(report.accounts[1]).toMatchObject({ equivalentListPriceUsd: 0.75, limits: [] });
+		expect((await auth.list("owner")).providers[0]).toMatchObject({
+			authStatus: "quota-exhausted",
+			quotaExhausted: { resetAt: new Date(resetAt).toISOString() },
+		});
+		await status.logout("owner", report.accounts[0]!.id);
+		expect(signOut).toHaveBeenCalledWith(provider, 1);
+	} finally {
+		status.dispose();
+		auth.dispose();
+	}
 });

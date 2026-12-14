@@ -4,9 +4,13 @@ import { Session } from "node:inspector/promises";
 import { DEFAULT_PROFILE_SECONDS } from "../../debug/debug-request";
 import { captureCpuProfile, collectMemoryStats } from "../../debug/profiler";
 import { collectSystemInfo } from "../../debug/system-info";
+import { PERF_REPORT_DAYS, readPerfReport } from "../../perf/report";
+import { cfgDevPerfSampling } from "../../perf/settings";
+import { abortAndRetryRequest } from "./request-diagnostics-service";
 import type { AgentSession } from "../../session/agent-session";
 import { readPredictionCounts } from "../../session/session-index";
 import type {
+	PerfSamplingReport,
 	ProcessCaptureResult,
 	ProcessCaptureKind,
 	ProcessDiagnosticsOperation,
@@ -15,6 +19,65 @@ import type {
 import { runtimeText } from "../locale";
 import { StudioMediaFiles } from "./media-files";
 import { SessionControlError } from "./session-control-service";
+
+function publicHotspot(frame: string): string {
+	// A profile frame can be a full URL, path, eval source or user-defined function name.
+	const start = frame.lastIndexOf(" (");
+	const name = start >= 0 ? frame.slice(0, start) : frame;
+	return /^[A-Za-z_$][A-Za-z0-9_$.#]{0,63}$/u.test(name) &&
+		!/^(sk[-_]|gh[pousr]_|github_pat_|AKIA|ASIA|eyJ)/iu.test(name)
+		? name
+		: "(anonymous)";
+}
+
+async function readSampling(session: AgentSession, days: number): Promise<PerfSamplingReport> {
+	const report = await readPerfReport(days);
+	const stalls = report?.stalls;
+	const busyMs = report?.threads.reduce((sum, thread) => sum + thread.busyMs, 0) ?? 0;
+	return {
+		enabled: cfgDevPerfSampling.get(session.settings),
+		days,
+		sampleCount: report?.threads.reduce((sum, thread) => sum + thread.windows, 0) ?? 0,
+		summary: {
+			totalStalls: stalls?.count ?? 0,
+			maxLagMs: stalls?.worst[0]?.ms ?? 0,
+			avgLagMs: stalls?.count ? stalls.totalMs / stalls.count : 0,
+		},
+		cpuHotspots:
+			report?.bySelf.map(({ frame, selfMs, totalMs }) => ({
+				name: publicHotspot(frame),
+				selfMs,
+				totalMs,
+				share: busyMs > 0 ? Math.min(1, selfMs / busyMs) : 0,
+			})) ?? [],
+		eventLoopStalls:
+			stalls?.byHour.map(hour => ({
+				bucketAt: new Date(hour.at).toISOString(),
+				maxLagMs: hour.maxMs,
+				p95LagMs: hour.p95Ms,
+				stallCount: hour.count,
+			})) ?? [],
+	};
+}
+
+function anonymizedSampling(report: PerfSamplingReport) {
+	const start = report.eventLoopStalls[0]?.bucketAt;
+	return {
+		days: report.days,
+		sampleCount: report.sampleCount,
+		summary: report.summary,
+		cpuHotspots: report.cpuHotspots.map(({ selfMs, totalMs, share }, index) => ({
+			name: "function-" + (index + 1),
+			selfMs,
+			totalMs,
+			share,
+		})),
+		eventLoopStalls: report.eventLoopStalls.map(({ bucketAt, ...stats }) => ({
+			hourOffset: (Date.parse(bucketAt) - Date.parse(start!)) / 3_600_000,
+			...stats,
+		})),
+	};
+}
 
 function supportsProfiler(): boolean {
 	if (!["win32", "darwin", "linux"].includes(process.platform)) return false;
@@ -45,11 +108,15 @@ export class StudioProcessDiagnosticsService {
 	}
 
 	async execute(operation: ProcessDiagnosticsOperation) {
-		if (this.session.sessionId !== operation.sessionId)
+		if ((this.session.sessionManager?.getSessionId() ?? this.session.sessionId) !== operation.sessionId)
 			throw new SessionControlError(
 				"COMMAND_BLOCKED",
 				runtimeText("Runtime 会话已变更", "The Runtime session changed"),
 			);
+		if (operation.kind === "diagnostics.request.abortAndRetry")
+			return abortAndRetryRequest(this.session, operation.agentId);
+		if (operation.kind === "diagnostics.perf.read")
+			return readSampling(this.session, operation.days ?? PERF_REPORT_DAYS);
 		if (operation.kind === "diagnostics.debug.status") {
 			const settings = this.session.settings;
 			let root = settings;
@@ -82,7 +149,10 @@ export class StudioProcessDiagnosticsService {
 				predictions,
 			} satisfies ProcessDiagnosticsStatus;
 		}
-		const { kind, seconds } = operation.capture;
+		const { kind, seconds } =
+			operation.kind === "diagnostics.perf.export"
+				? { kind: "perf" as const, seconds: undefined }
+				: operation.capture;
 		if (!this.#files || (kind === "profile" && !supportsProfiler()))
 			throw new SessionControlError(
 				"CAPABILITY_UNAVAILABLE",
@@ -97,7 +167,10 @@ export class StudioProcessDiagnosticsService {
 		try {
 			const capturedAt = Date.now();
 			let content: string;
-			if (kind === "profile") {
+			if (operation.kind === "diagnostics.perf.export") {
+				const report = await readSampling(this.session, operation.days ?? PERF_REPORT_DAYS);
+				content = JSON.stringify(anonymizedSampling(report), null, 2);
+			} else if (kind === "profile") {
 				content = (await captureCpuProfile(seconds ?? DEFAULT_PROFILE_SECONDS)).data;
 			} else {
 				const memory = collectMemoryStats();

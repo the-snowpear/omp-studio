@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientBootstrap, StudioClient } from "@omp-studio/client-contract";
 import type { ModelAuthProvider, ModelAuthProvidersResult, ModelAuthLoginResult } from "@omp-studio/studio-protocol";
-import { PREVIEW_MODEL_AUTH } from "../preview/modelServicesPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 
 export interface ModelServiceContext {
@@ -42,7 +41,11 @@ export function useModelAuth(context: ModelServiceContext, preview: boolean, vis
   }, [client, sessionId, visible, supported, preview]);
   useEffect(() => {
     generation.current++;
-    setProviders(preview ? PREVIEW_MODEL_AUTH.map(row => ({ ...row, credentials: [...row.credentials] })) : undefined);
+    setProviders(undefined);
+    const current = generation.current;
+    if (preview && visible) void import("../preview/modelServicesPreview").then(({ PREVIEW_MODEL_AUTH }) => {
+      if (current === generation.current) setProviders(PREVIEW_MODEL_AUTH.map(row => ({ ...row, credentials: [...row.credentials] })));
+    });
     setBusyProvider(undefined); setLoginStartedAt(undefined); setError("");
     if (visible) void reload();
     return () => {

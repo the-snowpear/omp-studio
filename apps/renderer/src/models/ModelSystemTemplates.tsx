@@ -1,13 +1,11 @@
+import { usePreviewMode } from "../preview/PreviewContext";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AvailableModelRecord } from "@omp-studio/client-contract";
 import type { ModelSystemTemplateBinding, ModelSystemTemplateFile, ModelSystemTemplateInspection, ModelSystemTemplateWriteResult, ModelSystemTemplatesList } from "@omp-studio/studio-protocol";
-import { CapabilityEditor } from "../capabilities/CapabilityEditor";
+import { lazyPanel } from "../DeferredPanel";
 import { AppSelect } from "../AppSelect";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
-import { usePreviewMode } from "../preview/PreviewContext";
-import { PREVIEW_SYSTEM_TEMPLATES, previewSystemTemplateInspection } from "../preview/modelServicesPreview";
-import { PREVIEW_JINJA_SYSTEM_TEMPLATE_CONTENT } from "../preview/runtimeCatalogPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { modelServiceAvailable, type ModelServiceContext } from "./useModelAuth";
 import "./modelServices.css";
@@ -45,7 +43,7 @@ export function ModelSystemTemplates({ context, visible, models = [], onDirty, o
     if (!visible || !listAvailable) return;
     const generation = epoch.current;
     try {
-      const next = preview ? PREVIEW_SYSTEM_TEMPLATES : await context.client!.query("models.systemTemplates.list", { sessionId: context.sessionId! });
+      const next = preview ? (await import("../preview/modelServicesPreview")).PREVIEW_SYSTEM_TEMPLATES : await context.client!.query("models.systemTemplates.list", { sessionId: context.sessionId! });
       if (generation === epoch.current) { setList(next); setError(""); }
     } catch (cause) { if (generation === epoch.current) setError(templateErrorMessage(cause, zhRef.current ? "无法读取系统模板配置" : "System template configuration unavailable")); }
   }, [visible, listAvailable, preview, context.client, context.sessionId]);
@@ -71,7 +69,7 @@ export function ModelSystemTemplates({ context, visible, models = [], onDirty, o
     if (!draft?.baseline || bindingDirty || lock.current) return;
     const generation = epoch.current; lock.current = true; setBusy(true); setError("");
     try {
-      const next = preview ? { pattern: draft.pattern, file: draft.file, content: PREVIEW_JINJA_SYSTEM_TEMPLATE_CONTENT, version: "preview-file-v1", exists: true, editable: true }
+      const next = preview ? { pattern: draft.pattern, file: draft.file, content: (await import("../preview/runtimeCatalogPreview")).PREVIEW_JINJA_SYSTEM_TEMPLATE_CONTENT, version: "preview-file-v1", exists: true, editable: true }
         : await context.client!.query("models.systemTemplates.file.read", { sessionId: context.sessionId!, pattern: draft.pattern });
       if (generation === epoch.current) { setFile(next); setText(next.content); }
     } catch (cause) { if (generation === epoch.current) setError(templateErrorMessage(cause, zh ? "无法打开模板文件" : "Template file could not be opened")); }
@@ -152,7 +150,7 @@ export function ModelSystemTemplateInspector({ context, selector, visible }: { c
   useEffect(() => {
     let active = true; setInspection(undefined); setError("");
     if (!visible || !selector || !available) return;
-    void (preview ? Promise.resolve(previewSystemTemplateInspection(selector)) : context.client!.query("models.systemTemplates.inspect", { sessionId: context.sessionId!, selector })).then(result => { if (active) setInspection(result); }).catch(cause => { if (active) setError(templateErrorMessage(cause, zhRef.current ? "系统提示检查不可用" : "System prompt inspection unavailable")); });
+    void (preview ? import("../preview/modelServicesPreview").then(module => module.previewSystemTemplateInspection(selector)) : context.client!.query("models.systemTemplates.inspect", { sessionId: context.sessionId!, selector })).then(result => { if (active) setInspection(result); }).catch(cause => { if (active) setError(templateErrorMessage(cause, zhRef.current ? "系统提示检查不可用" : "System prompt inspection unavailable")); });
     return () => { active = false; };
   }, [context.client, context.sessionId, visible, selector, available, preview, refresh]);
   if (!visible) return null;
@@ -167,3 +165,5 @@ export function ModelSystemTemplateInspector({ context, selector, visible }: { c
     {inspection ? <><p className="small muted">{zh ? "预览由原生 builder 按 Jinja2 子集语法和当前会话 / 工具上下文渲染，不切换模型、不发送请求，也不在客户端执行模板。" : "The native builder renders the Jinja2 subset against this session and tool context. It does not switch models, send requests or execute templates client-side."}</p>{inspection.live && !inspection.live.matchesPreview ? <p className="small muted">{zh ? "当前已应用提示与本次重渲染不同；保留原生缓存 / 当前轮次的提示绑定。" : "The applied prompt differs from this preview; native cache/current-turn prompt binding is retained."}</p> : null}<details><summary>{inspection.live ? zh ? "查看实际当前内容" : "View applied content" : zh ? "查看原生渲染内容" : "View native rendered content"}</summary><pre>{inspection.live?.content ?? inspection.preview}</pre></details>{inspection.live && !inspection.live.matchesPreview ? <details><summary>{zh ? "查看重新渲染预览" : "View rebuilt preview"}</summary><pre>{inspection.preview}</pre></details> : null}{inspection.truncated ? <p className="small muted">{zh ? "内容超过读取预算，已截断。" : "Content exceeds the read budget and is truncated."}</p> : null}</> : null}
   </section>;
 }
+
+const CapabilityEditor = lazyPanel(() => import("../capabilities/CapabilityEditor").then(module => ({ default: module.CapabilityEditor })));

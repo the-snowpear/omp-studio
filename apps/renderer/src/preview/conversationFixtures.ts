@@ -1,4 +1,5 @@
 import type {
+  ChatSystemPromptConfig,
   ConversationContentBlock,
   ConversationItem,
   ConversationRuntimeEvent,
@@ -8,6 +9,7 @@ import type {
 import type { JsonValue } from "@omp-studio/client-contract";
 import type { TimelineRow } from "../conversation/conversationViewModel";
 import { isZh } from "../i18n";
+import { previewPaths } from "./fixtures";
 import { getNativeToolGallery } from "./nativeToolGallery";
 import { getPreviewThreadItems, PreviewConversationTree } from "./conversationScenarios";
 const previewTrees = new Map<string, PreviewConversationTree>();
@@ -16,6 +18,7 @@ export function getPreviewConversationTree(threadId: string | undefined, zh: boo
   let tree = previewTrees.get(key);
   if (!tree) { tree = new PreviewConversationTree(previewConversationItems(threadId, zh), key); previewTrees.set(key, tree); }
   tree.localize(previewConversationItems(threadId, zh), zh);
+  if (key === "t1") tree.addPaths(previewPaths(zh));
   return tree;
 }
 export function registerPreviewFork(tree: PreviewConversationTree) { previewTrees.set(tree.id, tree); }
@@ -44,6 +47,7 @@ function outputString(card: { readonly [key: string]: JsonValue }): string {
 function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[], idPrefix: string): ConversationContentBlock[] {
   const blocks: ConversationContentBlock[] = [];
   for (const [index, card] of cards.entries()) {
+    const { resultData, ...args } = card;
     const name = typeof card.name === "string" ? card.name : `tool-${index}`;
     const status = typeof card.status === "string" ? card.status : "done";
     const id = `${idPrefix}-${index}`;
@@ -51,13 +55,14 @@ function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[]
       type: "toolCall",
       toolCallId: id,
       toolName: name,
-      arguments: card,
+      arguments: args,
     });
     blocks.push({
       type: "toolResult",
       toolCallId: id,
       toolName: name,
       output: outputString(card),
+      ...(resultData !== undefined ? { data: resultData } : {}),
       isError: status === "error",
     });
   }
@@ -464,6 +469,38 @@ export function previewTailInterrupted(threadId: string | undefined): boolean {
   return threadId !== undefined && PREVIEW_INTERRUPTED_THREADS.has(threadId);
 }
 
+export function previewChatSystemPrompt(threadId: string | undefined, zh: boolean): ChatSystemPromptConfig | undefined {
+  const source = threadId && (previewTrees.get(threadId)?.sourceId ?? threadId);
+  if (source === "chat-writing") return { mode: "custom", text: zh
+    ? "用亲切、准确的语气写作。语言要浅显易懂，细节详略以读者的需求为准。"
+    : "Write with warmth and precision. Use plain language and match the reader’s level of detail." };
+  if (source === "chat-ideas") return { mode: "none" };
+  return undefined;
+}
+
+function previewChatItems(threadId: string, zh: boolean): readonly ConversationItem[] | undefined {
+  let user: string;
+  let assistant: string;
+  if (threadId === "chat-writing") {
+    user = zh ? "给读书会写一封短邀请信。这次大家可以带一本想推荐的书，语气随和一点。" : "Write a short invitation to our book club. Everyone can bring a book to recommend. Keep the tone casual.";
+    assistant = zh
+      ? "周六下午，来喝杯茶、聊聊书吧！可以带一本最近喜欢的书，也可以只带着好奇心来。我们会留一点时间让大家分享，然后一起选出下个月的读物。期待见到你。"
+      : "Come by on Saturday afternoon for tea and a chat about books. Bring something you’ve enjoyed lately, or just bring your curiosity. We’ll share a few recommendations and pick next month’s book together. Hope to see you there.";
+  } else if (threadId === "chat-ideas") {
+    user = zh ? "帮我想三个适合两小时周末工作坊的主题，参加者互不认识。" : "Suggest three themes for a two-hour weekend workshop where the participants are meeting for the first time.";
+    assistant = zh
+      ? "1. **街区声音地图**。两人一组短途散步，记下听到的声音，再汇成一张地图。\n2. **身边的物件**。每人选一件随身物品，写下短故事后交换阅读。\n3. **纸上微型展览**。小组从同一套图像里挑三张，设计一场纸上展览。"
+      : "1. **A map of neighborhood sounds.** Walk in pairs, note what you hear, and combine the notes into a map.\n2. **Objects with stories.** Write about one thing you carry and trade stories with a partner.\n3. **A miniature exhibition.** In small groups, pick three images from a shared set and curate a show on paper.";
+  } else {
+    return undefined;
+  }
+  const userId = threadId + "-user";
+  return [
+    { kind: "message", itemId: userId, parentId: null, createdAt: at(2), role: "user", content: [{ type: "text", text: user }] },
+    { kind: "message", itemId: threadId + "-assistant", parentId: userId, createdAt: at(4), role: "assistant", content: [{ type: "text", text: assistant }] },
+  ];
+}
+
 /** Independent transcripts, selected through the existing preview sidebar. */
 export function previewConversationItems(threadId = "t1", zh = isZh()): readonly ConversationItem[] {
   if (threadId === "t0") return [];
@@ -471,7 +508,7 @@ export function previewConversationItems(threadId = "t1", zh = isZh()): readonly
   if (previewTailInterrupted(threadId)) return getPreviewInterruptedItems(zh);
   if (threadId === "t10") return previewGalleryItems(zh);
   if (threadId === "t15") return getPreviewContentGalleryItems(zh);
-  return getPreviewThreadItems(zh)[threadId] ?? getPreviewConvoItems(zh);
+  return previewChatItems(threadId, zh) ?? getPreviewThreadItems(zh)[threadId] ?? getPreviewConvoItems(zh);
 }
 
 export function getPreviewConvoLive(zh = isZh()): readonly ConversationRuntimeEvent[] {

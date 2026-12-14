@@ -118,8 +118,9 @@ describe("CapabilitiesPage command manifest", () => {
   it("renders only Runtime manifest commands and executes dynamic commands through the shared executor", async () => {
     const harness = createClient(manifest([entry(), entry({ id: "extension.review", name: "review", source: "extension", description: "Extension command" })]));
     renderPage(false, harness.client, executor(harness.client));
-    await waitFor(() => expect(harness.query).toHaveBeenCalledWith({ queryName: "commands.getManifest", input: {} }));
+    expect(harness.query).not.toHaveBeenCalledWith({ queryName: "commands.getManifest", input: {} });
     await runRow("only");
+    expect(harness.query).toHaveBeenCalledWith({ queryName: "commands.getManifest", input: {} });
     expect(screen.getByText("/review")).toBeTruthy();
     expect(screen.queryByText("/compact")).toBeNull();
     await waitFor(() => expect(harness.calls).toHaveLength(1));
@@ -156,7 +157,10 @@ describe("CapabilitiesPage command manifest", () => {
     await act(async () => { harness.complete(); });
     expect(harness.calls.map(request => [request.commandName, request.input]))
       .toEqual([["operator.invoke", { commandId: "builtin.compact" }], ["operator.invoke", { commandId: "builtin.commit" }]]);
-    for (const name of ["move", "session-title.ensure", "review"]) {
+    // Move can now run without a path and opens the native directory picker.
+    const move = document.querySelector<HTMLElement>('[data-name="/move"]')!;
+    expect(within(move).getByRole<HTMLButtonElement>("button", { name: "执行" }).disabled).toBe(false);
+    for (const name of ["session-title.ensure", "review"]) {
       const row = document.querySelector<HTMLElement>(`[data-name="/${name}"]`)!;
       const run = within(row).getByRole<HTMLButtonElement>("button", { name: "执行" });
       expect(run.disabled).toBe(true);

@@ -27,12 +27,23 @@ function capturePanelScroll(root: Element): PendingScrollEntry[] {
   }
   return saved;
 }
-/** Dock geometry only: streaming inside a panel body cannot move its slot. */
-const GEOMETRY = [
-  "[data-dock-slot]", "[data-dock-cards]", "[data-dock-groups]", "[data-dock-region]", "[data-dock-group]", "[data-dock-float]", "[data-dock-entry]",
-  ".dock-drag-preview", ".dock-card-region", ".dock-card-list", ".dock-card", ".dock-card-body", ".dock-groups", ".dock-group-region", ".dock-group", ".dock-group-body",
-  ".dock-left-cards", ".dock-rail-expanded", ".dock-rail-compact", ".dock-rail-overlay", ".dock-float", ".adaptive-workbench",
-].join(", ");
+function moveHost(parent: HTMLElement, element: HTMLElement) {
+  if (parent === element.parentElement) return;
+  const movable = parent as MoveTarget;
+  if (parent.isConnected && element.isConnected && element.ownerDocument === parent.ownerDocument && movable.moveBefore) {
+    movable.moveBefore(element, null);
+  } else parent.append(element);
+}
+
+function createParking(layer: HTMLElement) {
+  const doc = layer.ownerDocument;
+  const handoff = doc.createElement("div"), parking = doc.createElement("div");
+  handoff.className = "dock-handoff-layer";
+  parking.className = "dock-parking-layer";
+  parking.hidden = parking.inert = true;
+  layer.append(handoff, parking);
+  return { handoff, parking };
+}
 
 /** Intersect a rail frame's bottom corners with the scrolling viewport. */
 function railClip(width: number, height: number, left: number, top: number, right: number, bottom: number, radius: number, overlap: number) {
@@ -63,7 +74,6 @@ export class PanelHosts {
   private previewSlots = new Map<PanelId, HTMLElement>();
   private autoHeightOwners = new Map<PanelId, Set<symbol>>();
   private previewAutoHeight = new Map<PanelId, boolean>();
-  private previewToolbars = new Map<PanelId, { node: HTMLElement | null }>();
   private detachListeners = new Set<() => void>();
   private layer: HTMLElement | null = null;
   private localLayer: HTMLElement | null = null;
@@ -74,7 +84,19 @@ export class PanelHosts {
     return () => { this.localLayer = null; };
   }
   private observer: ResizeObserver | undefined;
-  private mutations: MutationObserver | undefined;
+  private externalGeometry?: MutationObserver;
+  private observeExternalSlots() {
+    this.externalGeometry?.disconnect();
+    for (const slot of this.slots.values()) {
+      if ((slot as MoveTarget).moveBefore) continue;
+      const observer = this.externalGeometry ??= new MutationObserver(this.schedule);
+      for (let node: HTMLElement | null = slot; node && node !== slot.ownerDocument.body; node = node.parentElement) {
+        observer.observe(node, { childList: true, attributes: true, attributeFilter: ["hidden", "inert", "class", "style"] });
+      }
+    }
+  }
+  private parking = new Map<Document, ReturnType<typeof createParking>>();
+  private pending = new Map<PanelId, symbol>();
   private frame = 0;
   private windows = new Map<Document, { layer: HTMLElement; dispose: () => void }>();
   get(id: PanelId): Host {
@@ -87,7 +109,7 @@ export class PanelHosts {
       if (isFocusWindowPanel(id)) element.id = `dock-${id}-content-${++nextContentId}`;
       element.inert = true;
       element.hidden = true;
-      host = { element, surface: document, surfaceSnapshot: () => host!.surface, visibility: EMPTY, toolbar: null, listeners: new Set(), subscribe: listener => { host!.listeners.add(listener); return () => { host!.listeners.delete(listener); }; }, snapshot: () => host!.visibility, toolbarSnapshot: () => this.previewToolbars.has(id) ? this.previewToolbars.get(id)!.node : host!.toolbar, signature: "0|" };
+      host = { element, surface: document, surfaceSnapshot: () => host!.surface, visibility: EMPTY, toolbar: null, listeners: new Set(), subscribe: listener => { host!.listeners.add(listener); return () => { host!.listeners.delete(listener); }; }, snapshot: () => host!.visibility, toolbarSnapshot: () => host!.toolbar, signature: "0|" };
       this.hosts.set(id, host);
       this.layer?.append(element);
     }
@@ -100,22 +122,23 @@ export class PanelHosts {
     const slot = this.slots.get(id);
     if (slot) this.observer?.unobserve(slot);
     this.slots.delete(id);
+    this.observeExternalSlots();
     this.previewSlots.delete(id);
     this.autoHeightOwners.delete(id);
     this.previewAutoHeight.delete(id);
-    this.previewToolbars.delete(id);
     delete host.pendingScroll;
     host.element.remove();
     this.hosts.delete(id);
+    this.pending.delete(id);
   }
   attach(layer: HTMLElement) {
     this.layer = layer;
+    const layers = createParking(layer);
+    this.parking.set(layer.ownerDocument, layers);
     for (const id of this.hosts.keys()) this.placeHost(id);
     this.observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(this.schedule);
     this.observer?.observe(document.documentElement);
     for (const slot of this.slots.values()) this.observer?.observe(slot);
-    this.mutations = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(this.changed);
-    this.mutations?.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden", "inert", "data-layout-overlay", "data-dock-modal", "style"] });
     layer.addEventListener("wheel", this.wheel, { passive: false });
     document.addEventListener("scroll", this.scrolled, true);
     window.addEventListener("resize", this.schedule);
@@ -123,11 +146,15 @@ export class PanelHosts {
     return () => {
       for (const listener of this.detachListeners) listener();
       const previews = [...this.previewSlots.keys()];
-      this.previewSlots.clear(); this.previewAutoHeight.clear(); this.previewToolbars.clear();
+      this.previewSlots.clear(); this.previewAutoHeight.clear();
       for (const id of previews) this.syncAutoHeight(id);
       layer.removeEventListener("wheel", this.wheel);
-      this.observer?.disconnect(); this.mutations?.disconnect();
-      this.observer = this.mutations = undefined;
+      this.observer?.disconnect();
+      this.externalGeometry?.disconnect();
+      this.observer = undefined;
+      this.pending.clear();
+      this.parking.delete(layer.ownerDocument);
+      layers.handoff.remove(); layers.parking.remove();
       document.removeEventListener("scroll", this.scrolled, true);
       window.removeEventListener("resize", this.schedule);
       cancelAnimationFrame(this.frame); this.frame = 0; this.layer = null;
@@ -135,47 +162,67 @@ export class PanelHosts {
   }
   slot(id: PanelId, node: HTMLElement) {
     this.get(id);
-    this.slots.set(id, node); this.placeHost(id); this.observer?.observe(node); this.schedule();
+    this.slots.set(id, node); this.observeExternalSlots(); this.placeHost(id); this.observer?.observe(node); this.schedule();
     return () => {
       if (this.slots.get(id) === node) {
-        // A real card collapse can hide a scrollport before the next measure,
-        // including browsers that keep the body in the external host layer.
-        if (!this.previewSlots.has(id) && node.closest(".dock-card-region-rail, .dock-rail-overlay")) this.rememberScroll(id);
-        this.slots.delete(id); this.placeHost(id);
+        this.slots.delete(id);
+        this.observeExternalSlots();
+        if (!this.previewSlots.has(id)) this.handoff(id);
       }
       this.observer?.unobserve(node); this.schedule();
     };
+  }
+  /** The actual body painted over this particular slot, not another document's copy of the panel. */
+  contentForSlot(slot: HTMLElement): HTMLElement | undefined {
+    const id = slot.dataset.dockSlot as PanelId;
+    return this.slots.get(id) === slot && !this.previewSlots.has(id) ? this.hosts.get(id)?.element : undefined;
   }
   private rememberScroll(id: PanelId): void {
     const host = this.hosts.get(id);
     if (!host || host.element.hidden || host.pendingScroll) return;
     host.pendingScroll = capturePanelScroll(host.element);
   }
+  /** Bridge the gap between layout-effect cleanup and the next slot's claim. */
+  private handoff(id: PanelId, defer: (park: () => void) => void = queueMicrotask) {
+    const host = this.hosts.get(id);
+    if (!host) return;
+    const { element, surface } = host;
+    const layers = this.parking.get(surface);
+    this.rememberScroll(id);
+    if (!layers || !element.hasAttribute("data-dock-embedded")) { this.placeHost(id); return; }
+    const token = Symbol();
+    this.pending.set(id, token);
+    const { width, height } = element.getBoundingClientRect();
+    element.style.width = (width || host.visibility.width) + "px";
+    element.style.height = (height || host.visibility.height) + "px";
+    moveHost(layers.handoff, element);
+    defer(() => {
+      if (this.pending.get(id) !== token) return;
+      this.pending.delete(id);
+      this.placeHost(id);
+      this.schedule();
+    });
+  }
+
   private placeHost(id: PanelId): void {
     const host = this.hosts.get(id);
     if (!host) return;
-    const preview = this.previewSlots.has(id);
     const slot = this.previewSlots.get(id) ?? this.slots.get(id);
-    const doc = slot?.ownerDocument ?? document;
-    // Keep the stable host layer in browsers that cannot move an iframe or
-    // active editor without reloading it.
-    const embedded = Boolean(!preview && slot?.closest(".dock-card-region-rail") && (slot as MoveTarget).moveBefore);
+    const doc = slot?.ownerDocument ?? (this.windows.has(host.surface) ? host.surface : document);
+    const embedded = !!slot && (!!(slot as MoveTarget).moveBefore || slot.classList.contains("dock-carrier-body"));
     const local = slot?.closest("[data-conversation-document]") && this.localLayer?.ownerDocument === doc ? this.localLayer : null;
-    const parent = embedded ? slot : local ?? (doc === document ? this.layer : this.windows.get(doc)?.layer);
+    const layer = local ?? (doc === document ? this.layer : this.windows.get(doc)?.layer);
+    const parent = embedded ? slot : !slot && (doc.documentElement as MoveTarget).moveBefore ? this.parking.get(doc)?.parking : layer;
     if (!parent) return;
-    const changed = host.element.parentElement !== parent || host.element.hasAttribute("data-dock-embedded") !== embedded;
-    if (host.element.parentElement !== parent) {
+    this.pending.delete(id);
+    const { element } = host;
+    if (element.parentElement !== parent || element.hasAttribute("data-dock-embedded") !== embedded) {
       this.rememberScroll(id);
-      // moveBefore preserves focus, iframe state and running media when a live
-      // panel moves between the rail and the host layer in the same document.
-      const movable = parent as MoveTarget;
-      if (parent.isConnected && host.element.isConnected && host.element.ownerDocument === doc && movable.moveBefore) movable.moveBefore(host.element, null);
-      else parent.append(host.element);
-    }
-    if (changed) {
-      host.element.toggleAttribute("data-dock-embedded", embedded);
-      if (embedded) host.element.removeAttribute("style");
+      moveHost(parent, element);
+      element.toggleAttribute("data-dock-embedded", embedded);
+      element.removeAttribute("style");
       host.signature = "";
+      if (embedded && !element.hidden && host.pendingScroll) this.restoreScroll(host);
     }
     if (host.surface !== doc) {
       host.surface = doc;
@@ -187,16 +234,21 @@ export class PanelHosts {
     const view = doc.defaultView!;
     const layer = doc.createElement("div"); layer.className = "dock-host-layer"; if (this.layer?.dataset.conversationOwner) layer.dataset.conversationOwner = this.layer.dataset.conversationOwner; doc.body.append(layer);
     const resize = new ResizeObserver(this.schedule); resize.observe(doc.documentElement);
-    const mutations = new MutationObserver(this.changed);
-    mutations.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden", "inert", "style"] });
+    this.parking.set(doc, createParking(layer));
     layer.addEventListener("wheel", this.wheel, { passive: false });
     doc.addEventListener("scroll", this.scrolled, true); doc.addEventListener("visibilitychange", this.schedule); view.addEventListener("resize", this.schedule);
     const dispose = () => {
-      for (const [id, slot] of this.slots) if (slot.ownerDocument === doc) this.slots.delete(id);
+      this.windows.delete(doc);
+      this.parking.delete(doc);
+      for (const [id, slot] of this.slots) if (slot.ownerDocument === doc) {
+        this.observer?.unobserve(slot);
+        this.slots.delete(id);
+      }
+      this.observeExternalSlots();
       for (const [id, host] of this.hosts) if (host.surface === doc) this.placeHost(id);
-      resize.disconnect(); mutations.disconnect(); layer.removeEventListener("wheel", this.wheel);
+      resize.disconnect(); layer.removeEventListener("wheel", this.wheel);
       doc.removeEventListener("scroll", this.scrolled, true); doc.removeEventListener("visibilitychange", this.schedule); view.removeEventListener("resize", this.schedule);
-      layer.remove(); this.windows.delete(doc); this.schedule();
+      layer.remove(); this.schedule();
     };
     this.windows.set(doc, { layer, dispose });
     return dispose;
@@ -230,25 +282,23 @@ export class PanelHosts {
       this.syncAutoHeight(id);
     };
   }
+  borrowToCarrier(id: PanelId, node: HTMLElement) {
+    const release = this.previewSlot(id, node);
+    this.flush();
+    return () => { release(); if (this.slots.has(id)) this.flush(); };
+  }
   previewSlot(id: PanelId, node: HTMLElement, autoHeight = false) {
     this.previewSlots.set(id, node); this.previewAutoHeight.set(id, autoHeight); this.syncAutoHeight(id);
     this.placeHost(id); this.observer?.observe(node); this.schedule();
     return () => {
       if (this.previewSlots.get(id) === node) {
-        this.previewSlots.delete(id); this.previewAutoHeight.delete(id); this.syncAutoHeight(id); this.placeHost(id);
+        this.previewSlots.delete(id); this.previewAutoHeight.delete(id); this.syncAutoHeight(id);
+        if (this.slots.has(id)) this.placeHost(id);
+        // An inactive tab has no source slot. Its drop dispatch queues React's
+        // commit after this release, so let it claim the body before the next paint.
+        else this.handoff(id, requestAnimationFrame);
       }
       this.observer?.unobserve(node); this.schedule();
-    };
-  }
-  previewToolbar(id: PanelId, node: HTMLElement | null) {
-    const host = this.get(id);
-    const lease = { node };
-    this.previewToolbars.set(id, lease);
-    for (const listener of host.listeners) listener();
-    return () => {
-      if (this.previewToolbars.get(id) !== lease) return;
-      this.previewToolbars.delete(id);
-      for (const listener of host.listeners) listener();
     };
   }
   onDetach(listener: () => void) {
@@ -256,11 +306,11 @@ export class PanelHosts {
     return () => { this.detachListeners.delete(listener); };
   }
   /** Chromium can drop alternate wheel steps at a nested scrollport's edge. */
-  attachRailScroll(list: HTMLElement): () => void {
+  attachEmbeddedScroll(list: HTMLElement): () => void {
     let remainder = 0;
     let previousHost: Element | null = null;
     const wheel = (event: WheelEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
+      const target = event.target instanceof list.ownerDocument.defaultView!.Element ? event.target : null;
       const host = target?.closest<HTMLElement>('.dock-panel-content[data-dock-embedded]');
       if (!target || !host || !event.cancelable || event.shiftKey) { remainder = 0; previousHost = null; return; }
       if (host !== previousHost) { remainder = 0; previousHost = host; }
@@ -288,7 +338,7 @@ export class PanelHosts {
   private scrolled = (event: Event) => {
     const target = event.target;
     if (target instanceof Element) {
-      if (target.closest(BODY_SELECTOR) || (target.matches('.dock-card-list[data-dock-cards="rail"]') && (target as MoveTarget).moveBefore && !this.previewSlots.size)) return;
+      if (target.closest(BODY_SELECTOR) || (target.matches('.dock-card-list') && (target as MoveTarget).moveBefore && !this.previewSlots.size)) return;
       if (target !== target.ownerDocument.documentElement && target !== target.ownerDocument.body && !this.hasSlotInside(target)) return;
     }
     this.schedule();
@@ -301,19 +351,16 @@ export class PanelHosts {
     if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0; }
     this.measure();
   };
-  private changed = (records: MutationRecord[]) => {
-    for (const record of records) {
-      const target = record.target;
-      if (target.nodeType !== 1 || (target as Element).closest(BODY_SELECTOR) || (target as Element).closest(".convo-scroll")) continue;
-      if (record.type === "attributes") {
-        if ((target as Element).matches(GEOMETRY)) { this.schedule(); return; }
-        continue;
-      }
-      for (const node of [...record.addedNodes, ...record.removedNodes]) {
-        if (node.nodeType === 1 && ((node as Element).matches(GEOMETRY) || (node as Element).querySelector(GEOMETRY))) { this.schedule(); return; }
+  private restoreScroll(host: Host) {
+    for (const position of host.pendingScroll ?? []) {
+      const node = position.ref.deref();
+      if (node && host.element.contains(node)) {
+        node.scrollTop = position.top;
+        node.scrollLeft = position.left;
       }
     }
-  };
+    delete host.pendingScroll;
+  }
   private wheel = (event: WheelEvent) => {
     if (!this.layer || event.defaultPrevented || event.ctrlKey || event.metaKey) return;
     const target = (event.target as Node | null)?.nodeType === 1 ? event.target as Element : null;
@@ -350,17 +397,25 @@ export class PanelHosts {
       return box;
     };
     for (const [id, host] of this.hosts) {
+      if (this.pending.has(id)) continue;
       const slot = this.previewSlots.get(id) ?? this.slots.get(id);
-      const preview = this.previewSlots.has(id) || !!slot?.closest(".dock-layout-preview");
+      const preview = this.previewSlots.has(id);
       const doc = slot?.ownerDocument ?? host.surface;
       const embedded = host.element.hasAttribute("data-dock-embedded");
       const rect = slot?.isConnected && !slot.closest('[inert], [hidden]') && (doc === document || !doc.hidden) ? boxOf(slot) : undefined;
       let visible = !!rect && rect.width > 0 && rect.height > 0;
       let left = rect?.left ?? 0, right = rect?.right ?? 0, top = rect?.top ?? 0, bottom = rect?.bottom ?? 0;
-      if (slot && visible && embedded) {
-        // A rail card moves and clips its embedded body natively.
-        visible = styleOf(slot).visibility !== "hidden";
-      } else if (slot && visible) {
+      if (slot && embedded) {
+        const floating = slot.closest<HTMLElement>("[data-dock-float]");
+        const container = slot.closest<HTMLElement>("[data-dock-cards], [data-dock-region]");
+        const region = floating || preview ? "float" : container?.dataset.dockCards ?? container?.dataset.dockRegion ?? "";
+        visible = visible && styleOf(slot).visibility !== "hidden";
+        readings.push({ host, visible, width: rect?.width ?? 0, height: rect?.height ?? 0, shown: visible,
+          style: "", preview, region, maximized: !!floating?.classList.contains("is-maximized"),
+          workbenchSurface: !preview && (!floating || floating.hasAttribute("data-workbench-surface")), windowId: floating?.dataset.dockWindow });
+        continue;
+      }
+      if (slot && visible) {
         for (let parent = slot.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
           const css = styleOf(parent);
           if (css.visibility === "hidden" || css.display === "none") { visible = false; break; }
@@ -376,16 +431,14 @@ export class PanelHosts {
       const fullscreen = !!slot?.closest("[data-dock-fullscreen]");
       const width = rect?.width ?? host.visibility.width;
       const height = rect?.height ?? host.visibility.height;
-      // Embedded rail hosts are clipped by the card list itself. Keep the
-      // offscreen host mounted so it can scroll back into view natively.
-      const shown = visible && (embedded || (right > left && bottom > top));
+      const shown = visible && right > left && bottom > top;
       const floating = slot?.closest<HTMLElement>("[data-dock-float]");
       const overlay = slot?.closest(".dock-rail-overlay, .dock-rail-expanded");
       // The host is portalled outside the rail's rounded frame. Account for the
       // expanded card's resize strip when matching the inner bottom corners.
       const railFrame = slot?.closest<HTMLElement>(".dock-rail-overlay, .dock-card-region-rail .dock-card");
       let railRadius = 0, railOverlap = 0;
-      if (!embedded && shown && railFrame && rect) {
+      if (shown && railFrame && rect) {
         const css = styleOf(railFrame);
         const border = Number.parseFloat(css.borderBottomWidth) || 0;
         railRadius = pixel(Math.max(0, (Number.parseFloat(css.borderBottomLeftRadius) || 0) - border));
@@ -404,7 +457,7 @@ export class PanelHosts {
       const clip = railOverlap && clippedBottom > height - railOverlap
         ? railClip(width, height, clippedLeft, clippedTop, clippedRight, clippedBottom, railRadius, railOverlap)
         : `inset(${clippedTop}px ${width - clippedRight}px ${height - clippedBottom}px ${clippedLeft}px)`;
-      const style = rect && shown && !embedded
+      const style = rect && shown
         ? `left:${rect.left}px;top:${rect.top}px;width:${width}px;height:${height}px;z-index:${z};clip-path:${clip}`
         : "";
       const workbenchSurface = !preview && (!floating || floating.hasAttribute("data-workbench-surface"));
@@ -428,16 +481,7 @@ export class PanelHosts {
       }
       // Moving a hidden scroll container resets its offsets even with moveBefore.
       // Restore them once its destination has its real size and is visible.
-      if (shown && host.pendingScroll) {
-        for (const position of host.pendingScroll) {
-          const node = position.ref.deref();
-          if (node && element.contains(node)) {
-            node.scrollTop = position.top;
-            node.scrollLeft = position.left;
-          }
-        }
-        delete host.pendingScroll;
-      }
+      if (shown && host.pendingScroll) this.restoreScroll(host);
       // Clipping a card during scroll is not a business hide.
       if (host.visibility.visible !== visible || (visible && (host.visibility.width !== width || host.visibility.height !== height))) {
         host.visibility = { visible, width: visible ? width : host.visibility.width, height: visible ? height : host.visibility.height };

@@ -1,3 +1,4 @@
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { describe, expect, it, vi } from "vitest";
 import { builtInPresets, createDefaultLayout, locatePanel } from "./model";
 import { DockStore, dockProjectKey } from "./store";
@@ -845,4 +846,40 @@ describe("per-region panel instances", () => {
     expect(layout(store).cards.files.collapsed).toBe(false);
     expect(store.getSnapshot().canUndo).toBe(undo);
   });
+});
+
+it("gives a Chat its compact context rail and restores the project's panels on return", () => {
+  const store = new DockStore(null);
+  const project = { target: "local", project: "notes", session: "agent" };
+  store.switchScope(project, false);
+  const before = store.getSnapshot().layout;
+  store.switchScope({ target: "local", project: CHAT_WORKSPACE_ID, session: "writing", draft: true }, false);
+  const chat = store.getSnapshot().layout;
+  expect(chat.rail).toMatchObject({ mode: "compact", panels: ["context"] });
+  expect(chat.left.panels).toEqual([]);
+  expect(chat.right.visible || chat.bottom.visible).toBe(false);
+  expect(store.getSnapshot().modified).toBe(false);
+
+  store.dispatch({ type: "move", panels: ["token-counter"], target: { region: "bottom" } });
+  const preset = store.savePreset("Chat tools");
+  const customized = store.getSnapshot().layout;
+  store.dispatch({ type: "hide", panels: ["token-counter"] });
+  store.resetPreset();
+  expect(store.getSnapshot().layout).toEqual(customized);
+
+  store.applyPreset("debug");
+  expect(store.getSnapshot().layout.rail.panels).toEqual(["context"]);
+  expect(store.getSnapshot().layout.bottom.groups).toEqual([]);
+  expect(locatePanel(store.getSnapshot().layout, "git")).toBeUndefined();
+  expect(store.getSnapshot().modified).toBe(false);
+  store.applyPreset("default");
+  expect(store.getSnapshot().layout).toEqual(chat);
+  store.applyPreset(preset);
+  expect(store.getSnapshot().layout).toEqual(customized);
+  store.resetFactory();
+  expect(store.getSnapshot().layout).toEqual(chat);
+
+  store.switchScope(project, false);
+  expect(store.getSnapshot().layout).toEqual(before);
+  store.dispose();
 });

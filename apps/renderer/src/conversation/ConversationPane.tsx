@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useS
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { ActivityLine } from "./ActivityLine";
+import { LeavingSlot } from "./messageMotion";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { ConversationSkeleton } from "./ConversationSkeleton";
 import { ConversationMinimap } from "./ConversationMinimap";
@@ -25,6 +26,7 @@ import type { SubagentHubTarget } from "./toolMeta";
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useConversationViewLease } from "./conversationViews";
 import { useConversationView } from "../conversationWorkspace/Context";
+import { isUnboundDraftRef } from "../conversationWorkspace/model";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { readingAnchor, useConversationReading, type ConversationReadingMemory } from "./useConversationReading";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
@@ -88,6 +90,7 @@ export function ConversationPane({
   onRetryTurn,
   retryTurnDisabledReason,
   supplement,
+  afterActivity,
   previewThreadId,
   ...treeActions
 }: ConversationTreeActionsProps & {
@@ -130,6 +133,8 @@ export function ConversationPane({
   retryTurnDisabledReason?: string;
   /** Display-only content following the transcript, captured with its switch transition. */
   supplement?: ReactNode;
+  /** Live strips under the activity line: background jobs and a stalled request. */
+  afterActivity?: ReactNode;
   previewThreadId?: string;
 }) {
   const { resolvedLanguage } = useI18n();
@@ -209,8 +214,11 @@ export function ConversationPane({
    *  同样会重建 engine，但内容照旧，跟着走过场只会白闪一下。 */
   const sessionKey = state.identity?.sessionId ?? (demo ? previewThreadId ?? "demo" : "");
   const viewOwner = conversation?.ownerKey ?? conversation?.document.id;
-  const switchKey = viewOwner ? JSON.stringify([viewOwner, sessionKey]) : sessionKey;
-  const scrollIdentity = viewOwner ? JSON.stringify([viewOwner, identityKey]) : identityKey;
+  // Both tabs present the same blank document; they do not replace a transcript.
+  const draftWelcomeKey = showWelcome && conversation && isUnboundDraftRef(conversation.document.ref)
+    ? JSON.stringify([conversation.document.id, conversation.document.ref.targetId, "draft-welcome"]) : undefined;
+  const switchKey = draftWelcomeKey ?? (viewOwner ? JSON.stringify([viewOwner, sessionKey]) : sessionKey);
+  const scrollIdentity = draftWelcomeKey ?? (viewOwner ? JSON.stringify([viewOwner, identityKey]) : identityKey);
   const reducedMotion = motionReduced();
   const painted = useRef<PaintedBody | null>(null);
   const [switchState, dispatchSwitch] = useReducer(nextConversationSwitch, IDLE_CONVERSATION_SWITCH);
@@ -340,7 +348,8 @@ export function ConversationPane({
   ) : showWelcome ? (
     <>
       {welcome}
-      {activity === undefined ? null : <ActivityLine {...activity} />}
+      <LeavingSlot key={switchKey} value={activity} className="msg-leaving">{(shown) => <ActivityLine {...shown} />}</LeavingSlot>
+      {afterActivity}
     </>
   ) : (
     <>
@@ -411,7 +420,8 @@ export function ConversationPane({
       {state.hydrateStatus === "resyncing" ? (
         <div className="convo-notice info" role="status">{zh ? "正在同步" : "Syncing"}</div>
       ) : null}
-      {activity === undefined ? null : <ActivityLine {...activity} />}
+      <LeavingSlot key={switchKey} value={activity} className="msg-leaving">{(shown) => <ActivityLine {...shown} />}</LeavingSlot>
+      {afterActivity}
     </>
   );
   // leaving 期间即使新会话已经读到，也必须继续画进入过场前捕获的旧节点；此前这里会在

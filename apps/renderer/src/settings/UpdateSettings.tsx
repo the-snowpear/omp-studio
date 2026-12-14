@@ -5,6 +5,7 @@ import { PREVIEW_UPDATE_PREFS } from "../preview/settingsPreview";
 import { SettingRow, SettingSection } from "./SettingRow";
 import { useUpdates, type UpdatePrefs } from "./updates";
 import { DesktopUpdateRecovery } from "./DesktopUpdateRecovery";
+import { InlineApplyInput, RowNote } from "./registry/rowParts";
 import type { RuntimeDemoApi, RuntimeSettingsCtl } from "./tabs";
 
 export function AdvancedTab({ demo, runtime }: { demo?: RuntimeDemoApi | undefined; runtime?: RuntimeSettingsCtl | undefined }) {
@@ -64,22 +65,25 @@ export function AdvancedTab({ demo, runtime }: { demo?: RuntimeDemoApi | undefin
           source={!available ? "unavailable" : (prefs?.mirrorPrefix ? "user" : "default")}
           {...(!available ? { reason: t("common.unavailable") } : {})}
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: 4, width: "100%", maxWidth: 360 }}>
-            <input
-              type="text"
-              className="input"
+          <div className="rs-mirror">
+            <InlineApplyInput
+              label={t("updates.mirrorLabel")}
               value={mirrorInput}
-              aria-label={t("updates.mirrorLabel")}
               placeholder="https://mirror.example.com/"
               disabled={disabled}
-              onChange={(e) => {
-                setMirrorInput(e.target.value);
+              dirty={mirrorInput.trim() !== (prefs?.mirrorPrefix ?? "")}
+              canApply={mirrorInput.trim() !== (prefs?.mirrorPrefix ?? "")}
+              invalid={mirrorError !== null}
+              applyLabel={t("common.save")}
+              onChange={(next) => {
+                setMirrorInput(next);
                 setMirrorError(null);
               }}
+              onApply={() => void handleMirrorBlur()}
+              onRevert={() => { setMirrorInput(prefs?.mirrorPrefix ?? ""); setMirrorError(null); }}
             />
-            <button type="button" className="btn small outline" disabled={disabled || mirrorInput.trim() === (prefs?.mirrorPrefix ?? "")} onClick={() => void handleMirrorBlur()}>{t("common.save")}</button>
             {mirrorError ? (
-              <span role="alert" style={{ color: "var(--red)", fontSize: "0.8rem" }}>{mirrorError}</span>
+              <RowNote tone="danger" icon="alert-c" role="alert">{mirrorError}</RowNote>
             ) : null}
           </div>
         </SettingRow>

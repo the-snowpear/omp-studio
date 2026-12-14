@@ -284,12 +284,6 @@ type ContractType_GUI_SETTING_DEFINITIONS = {
 		readonly zh: "编辑后返回诊断";
 		readonly en: "Diagnostics after edit";
 	};
-	readonly "bash.autoBackground.enabled": {
-		readonly type: "boolean";
-		readonly default: true;
-		readonly zh: "长命令自动转后台";
-		readonly en: "Background long commands";
-	};
 	readonly "bash.direnv": {
 		readonly type: "enum";
 		readonly values: readonly ["auto", "off"];
@@ -476,7 +470,7 @@ type ContractType_GUI_SETTING_DEFINITIONS = {
 	readonly "edit.mode": {
 		readonly type: "enum";
 		readonly values: readonly ["apply_patch", "hashline", "patch", "replace", "sloppy", "magic", "none"];
-		readonly default: "hashline";
+		readonly default: "sloppy";
 		readonly zh: "编辑模式";
 		readonly en: "Edit mode";
 		readonly note: "模型专属规则或环境变量可能改变实际使用的模式。";
@@ -581,12 +575,6 @@ type ContractType_GUI_SETTING_DEFINITIONS = {
 		readonly en: "Python interpreter path";
 		readonly note: "留空自动发现；已运行的内核可能需要重建。";
 		readonly noteEn: "Leave empty for discovery; a running kernel may need to be recreated.";
-	};
-	readonly "async.enabled": {
-		readonly type: "boolean";
-		readonly default: true;
-		readonly zh: "启用异步任务";
-		readonly en: "Enable asynchronous jobs";
 	};
 	readonly "async.maxJobs": {
 		readonly type: "number";

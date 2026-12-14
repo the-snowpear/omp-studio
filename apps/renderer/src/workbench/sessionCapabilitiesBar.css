@@ -1,0 +1,60 @@
+.tb-caps { position: relative; display: flex; align-items: center; min-width: 0; }
+.tb-caps-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 24px;
+  max-width: 180px;
+  padding: 0 var(--sp-6);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  animation: var(--motion-pop);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.tb-caps-pill:hover, .tb-caps-pill.open { background: var(--surface-3); color: var(--text); }
+.tb-caps-pill.tone-blue { color: var(--blue); }
+.tb-caps-pill.tone-purple { color: var(--purple); }
+.tb-caps-pill.tone-green { color: var(--green); }
+.tb-caps-pill.tone-amber { color: var(--amber); }
+.tb-caps-pill.tone-red { color: var(--red); }
+.tb-caps-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tb-caps-dot {
+  position: absolute;
+  top: 3px;
+  left: 15px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px var(--surface-2);
+  animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite;
+}
+.tb-caps-stack { display: inline-flex; align-items: center; }
+.tb-caps-chip {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--surface-2);
+  background: var(--surface-3);
+}
+.tb-caps-chip + .tb-caps-chip { margin-left: -5px; }
+.tb-caps-chip.tone-blue { color: var(--blue); background: var(--blue-soft); }
+.tb-caps-chip.tone-purple { color: var(--purple); background: var(--purple-soft); }
+.tb-caps-chip.tone-green { color: var(--green); background: var(--green-soft); }
+.tb-caps-chip.tone-amber { color: var(--amber); background: var(--amber-soft); }
+.tb-caps-chip.tone-red { color: var(--red); background: var(--red-soft); }
+.tb-caps-pill.stacked .tb-caps-dot { left: 12px; }
+.tb-caps-menu { min-width: 220px; }
+.tb-caps-menu-name.tone-red { color: var(--red); }
+@media (max-width: 900px) {
+  .tb-caps-pill .tb-caps-label { display: none; }
+  .tb-caps-pill { padding: 0 var(--sp-6); }
+}

@@ -227,7 +227,59 @@ async function mountApp({ mdi = false, previewMode = false, ...hostOptions }: Mo
   return host;
 }
 
+async function openHistoryBranches() {
+  fireEvent.click(document.querySelector('.app-rail-btn[data-route="history"]')!);
+  // Wait on the lazy catalog only. Scanning the parked transcript on each DOM
+  // mutation can starve the import while the preview stream is animating.
+  const toggle = await waitFor(() => {
+    const element = document.querySelector<HTMLButtonElement>("#pageBody .hist-branch-toggle");
+    if (!element) throw new Error("Waiting for the History branch toggle");
+    return element;
+  }, { timeout: 6000 });
+  fireEvent.click(toggle);
+  return within(screen.getByRole("tree", { name: "Session branches" }));
+}
+
 describe("full application fork routing", () => {
+  it("opens a preview path from History while the demo stream is visible without commanding the Host", async () => {
+    const host = await mountApp({ previewMode: true });
+    const history = await openHistoryBranches();
+    fireEvent.click(history.getByRole("treeitem", { name: /Different idea/ }));
+    await waitFor(() => expect(document.querySelector('[data-item-id="ph1-first"]')).toBeTruthy());
+    expect(document.querySelector(".fork-path:has(.t-path-current) .t-title")?.textContent).toContain("package.json");
+    expect(host.calls.some(call => call.name === "session.tree.navigate")).toBe(false);
+  });
+
+  it("routes a History branch through the selected workspace and reloads its exact leaf", async () => {
+    const host = await mountApp({ paths: true });
+    const history = await openHistoryBranches();
+    fireEvent.click(history.getByRole("treeitem", { name: /Investigate another approach/ }));
+    await waitFor(() => expect(document.querySelector('[data-item-id="user-second-alternative"]')).toBeTruthy());
+    expect(host.calls.filter(call => call.name === "session.tree.navigate")).toEqual([
+      expect.objectContaining({ sessionId: REWIND_SOURCE_ID, input: { targetId: "user-second-alternative", exactLeaf: true } }),
+    ]);
+  });
+
+  it.each([true, false])("previews a sidebar path, switches the exact leaf and keeps the draft (cold=%s)", async cold => {
+    const host = await mountApp({ paths: true, cold });
+    const editor = document.querySelector<HTMLElement>('.chip-composer-editor[contenteditable="true"]')!;
+    editor.textContent = "keep this draft"; fireEvent.input(editor);
+    const project = (await screen.findByText("Acceptance", { selector: ".p-name" })).closest("button")!;
+    if (project.getAttribute("aria-expanded") === "false") fireEvent.click(project);
+    await waitFor(() => expect(document.querySelector("#projectList .t-fold")).toBeTruthy());
+    const toggle = document.querySelector('#projectList .t-fold[aria-expanded="false"]');
+    if (toggle) fireEvent.click(toggle);
+    const path = await screen.findByRole("button", { name: /Preview path.*Investigate another approach/ });
+    fireEvent.click(path);
+    expect(host.calls.some(call => call.name === "session.tree.navigate")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Switch to this path" }));
+    await waitFor(() => expect(host.calls.filter(call => call.name === "session.tree.navigate").map(call => call.input))
+      .toEqual([{ targetId: "user-second-alternative", exactLeaf: true }]));
+    await waitFor(() => expect(document.querySelector('[data-item-id="user-second-alternative"]')).toBeTruthy());
+    expect(document.querySelector('.chip-composer-editor')?.textContent).toContain("keep this draft");
+    expect(host.calls.some(call => call.name === "session.rewind.execute" || call.name === "session.fork")).toBe(false);
+  });
+
   it("routes topbar and all three slash actions through confirmation without early commands", async () => {
     const host = await mountApp();
     const initialCommands = host.calls.filter(call => call.kind === "command");
@@ -256,6 +308,7 @@ describe("full application fork routing", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm fork" }));
     await waitFor(() => expect(host.calls.some(call => call.kind === "context" && (call.input as { sessionId?: string }).sessionId === "fork-1")).toBe(true));
     const draft = sessionComposerDraftBook(null, false).get("fork-1")!;
+    expect(sessionComposerDraftBook(null, false).getRecord("fork-1")?.forkedFromSessionId).toBe(REWIND_SOURCE_ID);
     expect(draftAtOpen?.images).toEqual([REWIND_SVG]);
     // The reconstructed document already carries its terminal editing spacer;
     // remounting the Composer must preserve it without adding a duplicate.
@@ -389,4 +442,21 @@ describe("full application fork routing", () => {
     expect(host.calls.filter(call => call.kind === "command")).toEqual([]);
     expect(screen.getByText("Forked and opened the new session")).toBeTruthy();
   });
+});
+
+it("rewinds a Chat transcript without presenting or restoring workspace files", async () => {
+  const confirm = vi.fn(async () => undefined);
+  render(<I18nProvider forcedLanguage="en">
+    <RewindDialog targetId="user" supported conversationOnly loadPreview={async () => preview}
+      onConfirm={confirm} onCancel={() => undefined} />
+  </I18nProvider>);
+  const apply = await screen.findByRole("button", { name: "Rewind conversation only" });
+  await waitFor(() => expect((apply as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByText(/External shell commands/)).toBeNull();
+  fireEvent.click(apply);
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith({
+    targetId: "user", restoreFiles: false, previewToken: "disk-v1",
+  }));
 });

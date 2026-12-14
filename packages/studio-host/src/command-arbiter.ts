@@ -52,6 +52,9 @@ export class StudioHostError extends Error {
 }
 
 export function classifyOperation(operation: StudioOperation): CommandConcurrency {
+  if (operation.kind === "session.move" || (operation.kind === "session.rewind.execute" && operation.stopInFlight)) return "queue-compatible";
+  if (operation.kind === "diagnostics.request.read" || operation.kind === "diagnostics.perf.read") return "read-concurrent";
+  if (operation.kind === "diagnostics.request.abortAndRetry" || operation.kind === "diagnostics.perf.export") return "queue-compatible";
   if (operation.kind === "search.credentials.list") return "read-concurrent";
   if (operation.kind === "search.credentials.set" || operation.kind === "search.credentials.remove") return "queue-compatible";
   // Observation leases and the emergency control gate must work during a turn.

@@ -13,6 +13,7 @@ import type { UserMessageEditorFill } from "./userMessageRestore";
 
 export type ForkDestination = {
   sessionId: string; sourceSessionId: string; title?: string | undefined; hasMessages?: boolean | undefined;
+  originLeafId?: string | undefined;
   keptItemIds?: readonly string[] | undefined; fill: UserMessageEditorFill; previewThreadId?: string | undefined;
 };
 export const editorFillFromOutcome = (outcome: SessionEditorRestore): UserMessageEditorFill => ({
@@ -31,9 +32,12 @@ type ForkRequest = { kind: "fork"; source: ForkSource; targetId: string | undefi
 type Request = { kind: "rewind"; targetId: string; text: string; probe: boolean } | ForkRequest;
 export function useConversationTreeActions(input: {
   client: ClientStateSource; sessionId: string | undefined; preview: boolean; marks: boolean; previewThreadId: string | undefined;
+  conversationOnly?: boolean;
   engine: ConversationEngine; mdi: boolean; streaming: boolean; rewindSupported: boolean; forkSupport: ForkSupport | undefined;
   rewindDisabledReason: string | undefined; forkDisabledReason: string | undefined;
   prepare: () => Promise<void>; fillComposer: (fill: UserMessageEditorFill) => void; clearQueued: () => void;
+  onTreeChanged?: (() => void) | undefined;
+  onOpenMap?: ((targetId: string) => void) | undefined;
   onForked: (destination: ForkDestination, mode: ForkOpenMode) => Promise<void>;
 }) {
   const { t, resolvedLanguage } = useI18n();
@@ -79,6 +83,7 @@ export function useConversationTreeActions(input: {
   }, [resolveForkSupport]);
   const forkUser = useCallback((targetId: string, text: string) => openFork("user-before", targetId, text), [openFork]);
   const forkAssistant = useCallback((targetId: string, text: string) => openFork("assistant-after", targetId, text), [openFork]);
+  const forkPath = useCallback((id: string, prompt: string) => openFork("path", id, prompt), [openFork]);
   const forkHead = useCallback(() => openFork("session-head"), [openFork]);
   const latestUser = useCallback((kind: "rewind" | "fork") => {
     const value = current.current;
@@ -89,6 +94,15 @@ export function useConversationTreeActions(input: {
     if (row?.type === "user") { if (kind === "rewind") rewind(row.itemId, row.text); else forkUser(row.itemId, row.text); }
     else showConversationActionNotice({ key: "noUser", preview: value.preview });
   }, [rewind, forkUser]);
+  // Activating a cold archive replaces its engine with a live one. A reload
+  // on the captured (disposed) engine silently leaves the old path on screen.
+  const currentTarget = (started: typeof input) => {
+    const target = current.current;
+    if (target.sessionId !== started.sessionId || target.client !== started.client || target.preview !== started.preview) {
+      throw new Error(locale.current.t("conversationTree.wrongSession"));
+    }
+    return target;
+  };
   const navigate = useCallback((leafId: string) => {
     const value = current.current;
     if (value.rewindDisabledReason || navigationBusy.current) return;
@@ -98,9 +112,11 @@ export function useConversationTreeActions(input: {
       if (value.preview) getPreviewConversationTree(value.previewThreadId, locale.current.zh).navigate(leafId);
       else {
         await value.prepare();
-        const handle = await value.client.command("session.tree.navigate", { targetId: leafId, exactLeaf: true });
-        await waitReceipt(value.client, handle.requestId);
-        await value.engine.reload();
+        const handle = await currentTarget(value).client.command("session.tree.navigate", { targetId: leafId, exactLeaf: true });
+        const outcome = await waitReceipt<SessionTreeCommandOutcome>(value.client, handle.requestId);
+        if (outcome?.cancelled) return;
+        await currentTarget(value).engine.reload();
+        currentTarget(value).onTreeChanged?.();
       }
       // Deliberately do not consume editor fill or touch queued messages/files.
       showConversationActionNotice({ key: "switched", preview: value.preview });
@@ -108,7 +124,7 @@ export function useConversationTreeActions(input: {
   }, []);
   const confirmRewind = async (operation: SessionRewindExecuteInput) => {
     const value = current.current;
-    if (value.rewindDisabledReason) throw new Error(value.rewindDisabledReason);
+    if (value.rewindDisabledReason && !(value.streaming && operation.stopInFlight)) throw new Error(value.rewindDisabledReason);
     const before = value.engine.getSnapshot().rows.find(row => row.type === "user" && row.itemId === operation.targetId);
     let fill: UserMessageEditorFill;
     let undo: (() => Promise<void>) | undefined;
@@ -120,14 +136,14 @@ export function useConversationTreeActions(input: {
       undo = async () => { tree.undo(result.rewindId); };
     } else {
       await value.prepare();
-      if (preparedRewindSupport.current ?? value.rewindSupported) {
+      if (operation.granularity || (preparedRewindSupport.current ?? value.rewindSupported)) {
         const handle = await value.client.command("session.rewind.execute", operation);
         const result = await waitReceipt<SessionRewindOutcome>(value.client, handle.requestId);
         fill = editorFillFromOutcome(result); count = result.fileRevert?.restoredPaths.length ?? 0;
         undo = async () => {
           if (value.client.getState?.().entities.snapshot?.sessionId !== value.sessionId) throw new Error(locale.current.t("conversationTree.wrongSession"));
           const handle = await value.client.command("session.rewind.undo", { rewindId: result.rewindId });
-          await waitReceipt(value.client, handle.requestId); await value.engine.reload();
+          await waitReceipt(value.client, handle.requestId); await currentTarget(value).engine.reload();
         };
       } else {
         const handle = await value.client.command("session.tree.navigate", { targetId: operation.targetId });
@@ -135,17 +151,19 @@ export function useConversationTreeActions(input: {
         if (result.cancelled) { setRequest(null); return; }
         fill = editorFillFromOutcome(result);
       }
-      await value.engine.reload();
+      await currentTarget(value).engine.reload();
     }
     if (fill.text === undefined && before?.type === "user") fill = { ...fill, text: before.text, ...(fill.richText === undefined && before.richText ? { richText: before.richText } : {}) };
-    value.fillComposer(fill); value.clearQueued(); setRequest(null);
-    showConversationActionNotice({ key: "rewound", preview: value.preview, count, ...(undo ? { action: { key: "undo" as const, run: async () => { await undo(); showConversationActionNotice({ key: "undone", preview: value.preview }); } } } : {}) });
+    const target = currentTarget(value);
+    target.onTreeChanged?.();
+    target.fillComposer(fill); target.clearQueued(); setRequest(null);
+    showConversationActionNotice({ key: "rewound", preview: value.preview, count, ...(undo ? { action: { key: "undo" as const, run: async () => { await undo(); value.onTreeChanged?.(); showConversationActionNotice({ key: "undone", preview: value.preview }); } } } : {}) });
   };
   const confirmFork = async (openMode: ForkOpenMode): Promise<false | void> => {
     if (request?.kind !== "fork") return false;
     const value = current.current;
     if (value.forkDisabledReason) throw new Error(value.forkDisabledReason);
-    const mode: SessionForkMode = request.source === "user-before" ? "before-user" : request.source === "assistant-after" ? "after-entry" : "head";
+    const mode: SessionForkMode = request.source === "user-before" ? "before-user" : request.source === "assistant-after" || request.source === "path" ? "after-entry" : "head";
     let destination: ForkDestination;
     if (value.preview) {
       const source = getPreviewConversationTree(value.previewThreadId, locale.current.zh);
@@ -172,13 +190,15 @@ export function useConversationTreeActions(input: {
       } else return false;
     }
     if (mode === "before-user" && destination.fill.text === undefined) destination.fill = { ...destination.fill, text: request.text ?? "" };
+    if (request.source === "path") destination.originLeafId = request.targetId;
     // AppShell writes the destination draft and copies retained thumbnails before opening.
     await value.onForked(destination, openMode); setRequest(null);
   };
   return {
-    rewind, forkUser, forkAssistant, forkHead, latestUser, navigate,
+    rewind, confirmRewind, forkUser, forkAssistant, forkPath, forkHead, latestUser, navigate,
     navigating,
     dialog: request?.kind === "rewind" ? <RewindDialog targetId={request.targetId} supported={input.preview || input.rewindSupported || request.probe} demo={input.preview && input.marks}
+      conversationOnly={input.conversationOnly === true}
       loadPreview={async () => {
         if (input.preview) return getPreviewConversationTree(input.previewThreadId, locale.current.zh).preview(request.targetId, locale.current.zh);
         // Runtime view reads do not wake cold historical sessions. Activate once,
@@ -192,6 +212,7 @@ export function useConversationTreeActions(input: {
         if (preparedRewindSupport.current === false) return null;
         return input.client.query("session.rewind.preview", { sessionId: input.sessionId!, targetId: request.targetId });
       }}
+      onOpenMap={input.onOpenMap ? () => { setRequest(null); input.onOpenMap?.(request.targetId); } : undefined}
       onConfirm={confirmRewind} onCancel={() => setRequest(null)} />
       : request?.kind === "fork" ? <ForkDialog source={request.source} text={request.text} mdi={input.mdi} streaming={input.streaming}
         capability={request.capability} preview={input.preview} marks={input.marks} onConfirm={confirmFork} onCancel={() => setRequest(null)} /> : null,

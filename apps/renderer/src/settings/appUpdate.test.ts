@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { UnifiedUpdateSnapshot } from "@omp-studio/runtime-installer";
+import { prepareRuntimeUpdate, receiveUnifiedUpdate, toUpdateBadge } from "./appUpdate";
 import { __resetAppUpdateForTests, applyAppUpdate, cancelAppUpdate, checkForAppUpdates, downloadAndInstallAppUpdate, getAppUpdateState, skipAppUpdate, prepareDesktopRollback } from "./appUpdate";
 import { __resetUpdatesForTests, checkForUpdates, handleProgressEvent, type UpdateProgressEvent } from "./updates";
 
@@ -189,4 +191,71 @@ it("does not save a Runtime-only version as a skipped desktop version", async ()
   await skipAppUpdate();
   expect(setUpdatePrefs).not.toHaveBeenCalled();
   expect(getAppUpdateState().updateInfo?.available).toBe(true);
+});
+
+const combined = (): UnifiedUpdateSnapshot => ({ schema: 2, checking: false,
+  app: { component: "app", currentVersion: "1", version: "2", phase: "idle" },
+  runtime: { component: "runtime", currentVersion: "18.1", version: "18.2", phase: "idle" },
+});
+
+it("returns on acceptance and tracks both components through handoff, late sizes and reuse", async () => {
+  const snap = combined();
+  receiveUnifiedUpdate(snap);
+  const downloading = { ...snap.app, phase: "downloading" as const, receivedBytes: 60, totalBytes: 100, method: "differential" as const };
+  vi.stubGlobal("ompStudioChrome", { prepareUpdates: vi.fn(async () => ({ ...snap, app: downloading })) });
+  expect(await downloadAndInstallAppUpdate()).toBe(true);
+  expect(getAppUpdateState()).toMatchObject({ downloading: true, activeComponent: "app", hasDualComponents: true, progressRatio: 0.3 });
+  const app = { ...downloading, phase: "ready" as const };
+  const runtime = { ...snap.runtime, phase: "downloading" as const, receivedBytes: 10, totalBytes: 900 };
+  receiveUnifiedUpdate({ ...snap, app, runtime });
+  expect(getAppUpdateState().progressRatio).toBeGreaterThanOrEqual(0.3);
+  expect(getAppUpdateState().activeComponent).toBe("runtime");
+  receiveUnifiedUpdate({ ...snap, app, runtime: { ...runtime, method: "reuse", receivedBytes: 0, totalBytes: 0 } });
+  expect(getAppUpdateState().progressRatio).toBe(1);
+  receiveUnifiedUpdate({ ...snap, app, runtime: { ...runtime, method: "reuse", phase: "ready" } });
+  expect(getAppUpdateState()).toMatchObject({ allTargetsReady: true, readyToApply: true, primaryPhase: "ready", downloading: false, progressRatio: undefined });
+  expect(getAppUpdateState().updateInfo?.releaseNotes).toBeUndefined();
+});
+
+it("sends only the ready component versions displayed when requesting a restart", async () => {
+  const snap = combined();
+  receiveUnifiedUpdate({ ...snap, app: { ...snap.app, phase: "ready" }, runtime: { ...snap.runtime, phase: "failed" } });
+  const applyUpdate = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal("ompStudioChrome", { applyUpdate });
+  await applyAppUpdate();
+  expect(applyUpdate).toHaveBeenCalledWith({ app: snap.app.version });
+});
+
+it.each(["failed", "cancelled"] as const)("keeps verified bytes applicable without claiming readiness when the other component is %s", phase => {
+  const snap = combined();
+  const runtime = { ...snap.runtime, phase, ...(phase === "failed" ? { message: "runtime.zip: bad checksum" } : {}) };
+  receiveUnifiedUpdate({ ...snap, app: { ...snap.app, phase: "ready" }, runtime });
+  expect(getAppUpdateState()).toMatchObject({ readyToApply: true, allTargetsReady: false, components: { runtime } });
+  expect(toUpdateBadge(getAppUpdateState())?.state).toBe(phase === "failed" ? "error" : "available");
+});
+
+it("does not announce a ready desktop over a versionless Runtime recovery failure", () => {
+  const snap = combined();
+  receiveUnifiedUpdate({ ...snap, app: { ...snap.app, phase: "ready" }, runtime: { component: "runtime", phase: "failed", errorStage: "recovery", message: "Runtime recovery failed" } });
+  expect(getAppUpdateState()).toMatchObject({ readyToApply: true, allTargetsReady: false, primaryPhase: "error" });
+});
+
+it("keeps a failed rollback in recovery without enabling restart or advertising a new release", () => {
+  const snap = combined();
+  receiveUnifiedUpdate({ ...snap, rollbackAppPending: true, rollbackAppVersion: "0.9", app: { ...snap.app, version: "0.9", phase: "failed", errorStage: "recovery", message: "Installer unavailable" } });
+  expect(getAppUpdateState()).toMatchObject({ rollbackReady: false, readyToApply: false, hasAvailableUpdate: false, applyError: "Installer unavailable" });
+  expect(toUpdateBadge(getAppUpdateState())).toBeNull();
+});
+
+it("does not overwrite a pushed terminal snapshot with an older Runtime acceptance", async () => {
+  const snap = combined();
+  receiveUnifiedUpdate(snap);
+  const prepareUpdates = vi.fn(async () => {
+    receiveUnifiedUpdate({ ...snap, runtime: { ...snap.runtime, phase: "cancelled" } });
+    return { ...snap, runtime: { ...snap.runtime, phase: "downloading" } };
+  });
+  vi.stubGlobal("ompStudioChrome", { prepareUpdates });
+  expect(await prepareRuntimeUpdate()).toBe(true);
+  expect(prepareUpdates).toHaveBeenCalledWith("runtime");
+  expect(getAppUpdateState()).toMatchObject({ downloading: false, components: { runtime: { phase: "cancelled" } } });
 });

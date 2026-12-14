@@ -198,6 +198,15 @@ function XtermScreen({
   const { settings } = useAppSettings();
   const controlling = useHostControl();
   const writable = session.targetId !== null || !api.persistent || controlling;
+  const reported = useRef<{ host: Host; cols: number; rows: number } | null>(null);
+  const reportSize = (host: Host) => {
+    if (!writable) { reported.current = null; return; }
+    const { cols, rows } = host.term;
+    const last = reported.current;
+    if (last?.host === host && last.cols === cols && last.rows === rows) return;
+    const size = reported.current = { host, cols, rows };
+    void api.resize(session.id, cols, rows).catch(() => { if (reported.current === size) reported.current = null; });
+  };
   const { onContextMenu, bindTerminal, menu } = useTerminalSurfaceMenu({
     getTerminal: () => hosts.get(session.id)?.term,
     hoveredLink,
@@ -264,7 +273,7 @@ function XtermScreen({
     const fit = () => {
       if (disposed || !active || !node || node.clientWidth === 0 || node.clientHeight === 0) return;
       host.fit?.fit();
-      if (writable) void api.resize(session.id, host.term.cols, host.term.rows).catch(() => {});
+      reportSize(host);
     };
     const frame = requestAnimationFrame(fit);
     void document.fonts?.ready.then(fit);
@@ -278,7 +287,7 @@ function XtermScreen({
     const sync = (): void => {
       try {
         host.fit?.fit();
-        if (writable) void api.resize(session.id, host.term.cols, host.term.rows).catch(() => {});
+        reportSize(host);
       } catch {
         // Fit can throw while the panel is mid-collapse.
       }

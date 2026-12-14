@@ -81,7 +81,7 @@
   border: 1px dashed var(--border-strong); color: var(--text-3);
   transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
 }
-.antigravity-step-mark .icon { width: 10px; height: 10px; stroke-width: 2.6; }
+.antigravity-step-mark .icon { width: 10px; height: 10px; }
 .antigravity-steps li.is-ok .antigravity-step-mark { border: 0; background: var(--green-soft); color: var(--green); }
 .antigravity-steps li.is-missing .antigravity-step-mark { border: 0; background: var(--amber-soft); color: var(--amber); }
 .antigravity-steps li.is-missing > span:last-child > span { color: var(--text-2); }
@@ -174,3 +174,18 @@
   .mc-availability > span { min-width: 0; overflow-wrap: anywhere; }
   .mc-pv-head-acts { flex-wrap: wrap; max-width: 100%; }
 }
+
+.model-retirement, .mc-image-budget {
+  display: flex; align-items: center; gap: var(--sp-10); flex-wrap: wrap;
+  padding: var(--sp-10) var(--sp-12); border-radius: var(--r-8); font-size: var(--fs-12);
+}
+.model-retirement { background: var(--amber-soft); color: var(--amber); overflow-wrap: anywhere; }
+.model-retirement.sunset { background: var(--red-soft); color: var(--red); }
+.model-retirement > div { flex: 1; min-width: 0; }
+.pv-card > .model-retirement { margin: 0 var(--sp-12) var(--sp-10); }
+.mc-image-budget { margin-block: var(--sp-10); background: var(--bg-subtle); border: 1px solid var(--border); }
+.mc-image-budget > .icon { color: var(--text-3); }
+.mc-image-budget > div { flex: 1 1 18rem; }
+.mc-image-budget label { font-weight: var(--fw-medium); }
+.mc-image-budget .input { width: 6rem; }
+.mc-image-budget [role="alert"] { color: var(--red); }

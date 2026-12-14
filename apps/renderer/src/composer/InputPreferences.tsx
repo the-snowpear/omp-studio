@@ -8,6 +8,7 @@ export const DEFAULT_INPUT_PREFERENCES: InputPreferences = {
   "input.confirmClear": "off",
   "input.confirmExit": "off",
   "input.confirmInterrupt": false,
+  "input.continueShortcuts": [".", "c"],
 };
 
 export const InputPreferencesContext = createContext<InputPreferences>(DEFAULT_INPUT_PREFERENCES);

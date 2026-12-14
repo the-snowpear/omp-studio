@@ -6,6 +6,7 @@ import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import type { NativePreferencesContext } from "./NativePreferencesPane";
+import "../models/sessionOptions.css";
 
 function demoAdvisorConfig(zh: boolean): AdvisorConfigView {
   return {

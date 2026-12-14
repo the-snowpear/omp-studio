@@ -77,7 +77,7 @@ function seedDraftWindow(workspaceId: WorkspaceId, draftId: string, title: strin
   windows.flush();
 }
 
-function lifecycleHost(archived = false, capabilities: typeof contractFixtures.bootstrap.capabilityManifest.capabilities = []) {
+function lifecycleHost(archived = false, capabilities: typeof contractFixtures.bootstrap.capabilityManifest.capabilities = [], promptReply?: Promise<void>) {
   const base = structuredClone(contractFixtures.bootstrap);
   const { snapshot: _snapshot, ...coldBootstrap } = base;
   const manifest = { ...base.capabilityManifest, capabilities: [...base.capabilityManifest.capabilities, ...capabilities] };
@@ -95,19 +95,26 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
   const snapshot = (sessionId = entries[0]!.sessionId) => ({ ...base.snapshot!, sessionId,
     sessionTitle: entries.find(entry => entry.sessionId === sessionId)?.title ?? "Lifecycle conversation", isStreaming: false, isCompacting: false, pendingMessages: 0 });
   const residents = { generatedAt: "2026-12-01T00:00:00.000Z", residents: [] };
+  const contexts = new Map<ClientContextScope, Set<(event: ClientEvent) => void>>();
   function transport(scope?: ClientContextScope): ClientTransport {
     const listeners = new Set<(event: ClientEvent) => void>();
+    if (scope) contexts.set(scope, listeners);
     return {
       openContext: async next => transport(next),
       bootstrap: async () => ({ ...coldBootstrap, capabilityManifest: manifest, cursor: String(cursor) as never,
         ...(!scope || scope.sessionId ? { snapshot: snapshot(scope?.sessionId) } : {}),
-        selected: { workspaceId, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}) }, residents }),
+        selected: { workspaceId: scope?.workspaceId ?? workspaceId, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}) }, residents }),
       query: async request => {
         const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
         if (request.queryName === "capabilities.get") response.result = manifest;
         if (request.queryName === "projects.list") response.result = projects();
         if (request.queryName === "residents.list") response.result = residents;
         if (request.queryName === "session.state") response.result = snapshot(scope?.sessionId);
+        if (request.queryName === "session.tree.graph") return {
+          ok: true, result: { sessionId: scope?.sessionId, activeLeafId: null, emptyBranchesFiltered: 0, supportsFineGrainedRewind: true,
+            nodes: [{ id: "fork-message", messageId: "fork-message", kind: "user", parentId: null, label: "User", preview: "Fork question",
+              createdAt: residents.generatedAt, lane: 1, branchCount: 1, onActivePath: false, ownerSessionId: entries[1]!.sessionId }] },
+        } as typeof response;
         if (request.queryName === "history.list") {
           const status = (request.input as { status?: string }).status ?? "active";
           const visible = entries.filter(entry => !deletedThreads.has(entry.threadId) && archivedThreads.has(entry.threadId) === (status === "archived"))
@@ -121,6 +128,7 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
       },
       command: async request => {
         commands.push({ name: request.commandName, input: request.input });
+        if (request.commandName === "core.prompt" && promptReply) await promptReply;
         const threadId = (request.input as { threadId?: string }).threadId;
         if (request.commandName === "session.archive") archivedThreads.add(threadId!);
         if (request.commandName === "session.unarchive") archivedThreads.delete(threadId!);
@@ -135,12 +143,20 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
         return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
       },
       subscribe: (_scope, listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-      close: async () => { listeners.clear(); },
+      close: async () => { listeners.clear(); if (scope) contexts.delete(scope); },
     };
   }
   const client = new StudioClientImpl(transport());
   clients.push(client);
-  return { client, workspaceId, entries, commands };
+  const move = (sessionId: SessionId, destination: WorkspaceId) => {
+    const event: ClientEvent = {
+      kind: "residents.changed", authorityEpoch: base.authority.authorityEpoch, cursor: String(++cursor) as ClientEvent["cursor"],
+      stateVersion: base.snapshot!.stateVersion, occurredAt: residents.generatedAt,
+      residents: { ...residents, residents: [{ sessionId, workspaceId: destination, phase: "idle", pendingMessages: 0, lastActivityAt: residents.generatedAt }] },
+    };
+    for (const listeners of contexts.values()) for (const listener of listeners) listener(event);
+  };
+  return { client, workspaceId, entries, commands, contexts, move };
 }
 async function openHistoryPage(archived = false) {
   fireEvent.click(document.querySelector<HTMLButtonElement>('.app-rail-btn[data-route="history"]')!);
@@ -329,7 +345,7 @@ describe("AppShell draft adoption and formal session switching", () => {
     clients.push(client);
     render(<App client={client} />);
     await waitFor(() => expect(document.querySelector("#composerInput")).not.toBeNull());
-    await waitFor(() => expect(screen.getByText("Existing thread")).toBeTruthy());
+    await sidebarRow("Existing thread");
 
     // Type an unsent draft in the initial draft document.
     const editor = document.querySelector<HTMLElement>("#composerInput")!;
@@ -342,7 +358,7 @@ describe("AppShell draft adoption and formal session switching", () => {
     await waitFor(() => expect(findSidebarProvisionalRow()).toBeTruthy());
 
     // Switch away to the existing formal thread.
-    fireEvent.click(screen.getByText("Existing thread"));
+    fireEvent.click((await sidebarRow("Existing thread")).querySelector(".thread")!);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
 
     // Click the provisional draft row button in the sidebar to return to the original MDI document.
@@ -509,6 +525,25 @@ describe("Composer draft persistence through desktop restart", () => {
     }
   });
 
+  it.each(["stay", "open", "automatic"])("holds the first prompt until the worktree choice is settled (%s)", async action => {
+    setupDomEnv();
+    const h = freshDraftHost();
+    h.enableWorktreeStart(action === "automatic" ? "create" : "ask");
+    seedDraftWindow(h.workspaceId, "initial", "New conversation");
+    const editor = await mountDraft(h);
+    typeDraft(editor, "Inspect the selected workspace");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    if (action !== "automatic") {
+      const choice = await screen.findByRole("dialog", { name: "New session workspace" });
+      expect(h.calls.some(call => call.name === "core.prompt")).toBe(false);
+      fireEvent.click(within(choice).getByRole("button", { name: action === "stay" ? "Stay in this workspace" : "Create and open" }));
+    }
+    await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1), { timeout: 5000 });
+    expect(h.calls.find(call => call.name === "core.prompt")?.activeSessionId).toBe(action === "stay" ? "chosen-session-1" : "chosen-session-2");
+    expect(h.calls.filter(call => call.name === "worktrees.session.create")).toHaveLength(action === "stay" ? 0 : 1);
+    expect(screen.queryByRole("dialog", { name: "New session workspace" })).toBeNull();
+  });
+
   it("keeps a newer editor draft when an earlier prepared prompt fails", async () => {
     setupDomEnv();
     const pending = Promise.withResolvers<void>();
@@ -659,6 +694,69 @@ describe("Composer draft persistence through desktop restart", () => {
     } finally {
       await act(async () => pending.resolve([draft, session]));
     }
+  });
+
+  it("opens the owner of a branch message in its own conversation context", async () => {
+    setupDomEnv();
+    vi.stubGlobal("CSS", { ...globalThis.CSS, escape: String });
+    const h = lifecycleHost(false, [{ id: "session.tree.graph", grade: "stable", version: 1, evidence: "test" }]);
+    const row = h.entries[0]!;
+    const windows = new ConversationWorkspaceStore(localStorage, false, true);
+    windows.open({ targetId: null, workspaceId: h.workspaceId, sessionId: row.sessionId, threadId: row.threadId, historyId: row.historyId }, "current", undefined, row.title);
+    windows.flush();
+    await mountDraft(h);
+    fireEvent.keyDown(window, { code: "KeyB", altKey: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Open containing session" }));
+    await waitFor(() => expect([...h.contexts.keys()]).toContainEqual({ workspaceId: h.workspaceId, sessionId: h.entries[1]!.sessionId }));
+  });
+
+  it("reopens a moved live conversation in its new project and keeps its unsent draft", async () => {
+    setupDomEnv();
+    const h = lifecycleHost();
+    const row = h.entries[0]!;
+    const destination = "moved-project" as WorkspaceId;
+    const windows = new ConversationWorkspaceStore(localStorage, false, true);
+    windows.open({ targetId: null, workspaceId: h.workspaceId, sessionId: row.sessionId, threadId: row.threadId, historyId: row.historyId }, "current", undefined, row.title);
+    windows.flush();
+    const editor = await mountDraft(h);
+    typeDraft(editor, "Keep this draft");
+    const book = sessionComposerDraftBook(null, false);
+    await waitFor(() => expect(book.getRecord(row.sessionId)?.workspaceId).toBe(h.workspaceId));
+    act(() => h.move(row.sessionId, destination));
+    await waitFor(() => expect([...h.contexts.keys()]).toContainEqual({ workspaceId: destination, sessionId: row.sessionId }));
+    await waitFor(() => expect(activeEditor()?.textContent).toBe("Keep this draft"));
+    expect(book.getRecord(row.sessionId)?.workspaceId).toBe(destination);
+    act(() => window.dispatchEvent(new Event("pagehide")));
+    const saved = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY)!);
+    expect(saved.documents.find((doc: { ref: ClientContextScope }) => doc.ref.sessionId === row.sessionId)?.ref.workspaceId).toBe(destination);
+  });
+
+  it("keeps an unconfirmed send and the next draft across reopening the conversation", async () => {
+    setupDomEnv();
+    const pending = Promise.withResolvers<void>();
+    const h = lifecycleHost(false, [], pending.promise);
+    const row = h.entries[0]!;
+    const windows = new ConversationWorkspaceStore(localStorage, false, true);
+    windows.open({ targetId: null, workspaceId: h.workspaceId, sessionId: row.sessionId, threadId: row.threadId, historyId: row.historyId }, "current", undefined, row.title);
+    windows.flush();
+    const editor = await mountDraft(h);
+    typeDraft(editor, "First message");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(h.commands.filter(call => call.name === "core.prompt")).toHaveLength(1));
+    typeDraft(editor, "Second message");
+    await act(async () => pending.reject({ code: "OUTCOME_UNKNOWN", message: "Runtime disconnected" }));
+    await screen.findByText("Previous message unconfirmed");
+    expect(editor.textContent).toBe("Second message");
+    await sessionComposerDraftBook(null, false).flush();
+    await restartDrafts();
+    const reopened = lifecycleHost();
+    const restored = await mountDraft(reopened);
+    await waitFor(() => expect(restored.textContent).toBe("Second message"));
+    fireEvent.click(await screen.findByRole("button", { name: "Message recovery 1" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Append to draft" }));
+    await waitFor(() => expect(restored.textContent).toContain("First message"));
+    expect(restored.textContent).toContain("Second message");
+    expect(reopened.commands.some(call => call.name === "core.prompt")).toBe(false);
   });
 
   it("waits for restored image bytes before sending Ctrl+Enter follow-up", async () => {

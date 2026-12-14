@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { AskImage } from "@omp-studio/studio-protocol";
 import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer";
-import { fileToPromptImage } from "../composer/ingest";
+import { fileToPromptImage, isVideoFile } from "../composer/ingest";
+import { droppedVideoPaths } from "./videoDrop";
 import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc } from "../composer/serialize";
 import { newChipId, type ComposerDoc, type ComposerNode, type ComposerSnapshot, type PromptImage } from "../composer/types";
 import { isZh, useI18n } from "../i18n";
@@ -155,10 +156,21 @@ export function AskImages({
           event.preventDefault(); event.stopPropagation();
           rememberCaret(); void add(files);
         }}
+        onDragOverCapture={event => {
+          if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        }}
         onDropCapture={event => {
           if (!event.dataTransfer.files.length) return;
           event.preventDefault(); event.stopPropagation();
-          rememberCaret(); void add(Array.from(event.dataTransfer.files));
+          if (locked || processing.current) return;
+          const files = Array.from(event.dataTransfer.files);
+          const paths = droppedVideoPaths(files);
+          if (paths.length) {
+            setError("");
+            composer.current?.insertText(paths.join("\n"));
+          }
+          rememberCaret();
+          void add(files.filter(file => !isVideoFile(file)));
         }}
         onChangeCapture={event => {
           const input = event.target as HTMLInputElement;

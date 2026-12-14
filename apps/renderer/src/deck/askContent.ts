@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from "react";
 import type { AskImage } from "@omp-studio/studio-protocol";
 import type { ComposerDoc } from "../composer/types";
 import { serializeChip } from "../composer/serialize";
@@ -244,3 +245,17 @@ export function submitAskValue(
 }
 
 export { NO_ASK_ANSWER };
+
+export function questionSummary(text: string): string {
+  const summary = text.replace(/\s+/g, " ").trim();
+  return summary.length > 120 ? summary.slice(0, 119) + "…" : summary;
+}
+
+export function askCardShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat
+    || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+    || (event.target as Element).closest("input, textarea, [contenteditable], [role=combobox], [role=listbox], [role=slider]")) return;
+  if (event.key === "k" || event.key === "ArrowUp") return "note";
+  if (event.key === "s") return "skip";
+  if (event.key === "ArrowDown") return "back";
+}

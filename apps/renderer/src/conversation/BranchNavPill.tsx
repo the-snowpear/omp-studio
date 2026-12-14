@@ -16,7 +16,7 @@ export function BranchNavPill({ nav, onNavigateBranch, branchNavigateDisabledRea
   if (nav.total < 2) return null;
   return <span className="branch-nav" aria-label={t("conversationTree.branchCount", { index: nav.index, total: nav.total })}>
     {([-1, 1] as const).map((step, i) => <span className="branch-nav-part" key={step}>
-      {i === 1 ? <span className="branch-nav-count">{nav.index} / {nav.total}</span> : null}
+      {i === 1 ? <span className="branch-nav-count">{nav.index}/{nav.total}</span> : null}
       <button type="button" aria-label={t(step === -1 ? "conversationTree.previousBranch" : "conversationTree.nextBranch")}
         data-tip={branchNavigateDisabledReason ?? t(step === -1 ? "conversationTree.previousBranch" : "conversationTree.nextBranch")}
         disabled={!onNavigateBranch || !!branchNavigateDisabledReason || nav.index + step < 1 || nav.index + step > nav.total}

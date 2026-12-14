@@ -10,7 +10,7 @@ import { AnnotationButton } from "./annotations/Annotations";
 import { createPortal } from "react-dom";
 import { useSurfaceDocument, surfaceWindow } from "./dock/SurfaceContext";
 
-import { Icon, type IconName } from "./icons";
+import { Icon, isIconName, type IconName } from "./icons";
 import { useI18n } from "./i18n";
 import { PLATFORM } from "./platform";
 import { fileManagerName } from "./platformCopy";
@@ -96,6 +96,7 @@ export function OpenWithZone({ openers, disabled, reason, onPick }: {
   const window = surfaceWindow(useSurfaceDocument());
   const [side, setSide] = useState<"right" | "left">("right");
   const zoneRef = useRef<HTMLDivElement>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
 
   const cancelClose = () => {
@@ -108,12 +109,38 @@ export function OpenWithZone({ openers, disabled, reason, onPick }: {
   useEffect(() => cancelClose, []);
 
   useLayoutEffect(() => {
-    if (!open) return;
-    const rect = zoneRef.current?.getBoundingClientRect();
-    if (rect !== undefined) {
-      setSide(rect.right + 216 <= window.innerWidth - 8 ? "right" : "left");
-    }
-  }, [open]);
+    // The top layer escapes the scrolling menu without breaking hover or outside-click containment.
+    flyoutRef.current?.showPopover();
+  }, [open, disabled]);
+
+  // Re-align when the parent menu moves, including after a window resize.
+  useLayoutEffect(() => {
+    const zone = zoneRef.current;
+    const flyout = flyoutRef.current;
+    if (!zone || !flyout) return;
+    const menu = zone.closest<HTMLElement>('[role="menu"]')!;
+    const place = () => {
+      const pad = 8;
+      const gap = 2;
+      const { left, right } = menu.getBoundingClientRect();
+      const { top } = zone.getBoundingClientRect();
+      const width = flyout.offsetWidth;
+      const room = window.innerWidth - right;
+      const toRight = room >= width + gap + pad || room >= left;
+      setSide(toRight ? "right" : "left");
+      const x = toRight ? right + gap : left - gap - width;
+      const y = Math.min(top, window.innerHeight - flyout.offsetHeight - pad);
+      flyout.style.left = `${Math.max(pad, Math.min(x, window.innerWidth - width - pad))}px`;
+      flyout.style.top = `${Math.max(pad, y)}px`;
+    };
+    place();
+    menu.addEventListener("scroll", place);
+    menu.addEventListener("animationend", place);
+    return () => {
+      menu.removeEventListener("scroll", place);
+      menu.removeEventListener("animationend", place);
+    };
+  });
 
   if (disabled) {
     return <MenuItem icon="external" disabled title={reason}>{t("shell.fileOpenWith")}</MenuItem>;
@@ -137,7 +164,7 @@ export function OpenWithZone({ openers, disabled, reason, onPick }: {
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setOpen(true)}
       >
         <Icon name="external" />
         <span>{t("shell.fileOpenWith")}</span>
@@ -145,12 +172,13 @@ export function OpenWithZone({ openers, disabled, reason, onPick }: {
       </button>
       {open
         ? (
-          <div className={`menu explorer-openwith-flyout side-${side}`} role="menu">
-            {openers.map((opener) => (
-              <MenuItem key={opener.id} onClick={() => onPick(opener.id)}>{opener.name}</MenuItem>
-            ))}
+          <div ref={flyoutRef} popover="manual" className="menu explorer-openwith-flyout" role="menu">
+            {openers.map(({ id, name }) => {
+              const icon = `ide-${id}`;
+              return <MenuItem key={id} icon={isIconName(icon) ? icon : "code"} onClick={() => onPick(id)}>{name}</MenuItem>;
+            })}
             {openers.length > 0 ? <div className="menu-sep" /> : null}
-            <MenuItem onClick={() => onPick("choose")}>{t("shell.fileOpenWithChoose")}</MenuItem>
+            <MenuItem icon="more" onClick={() => onPick("choose")}>{t("shell.fileOpenWithChoose")}</MenuItem>
           </div>
         )
         : null}

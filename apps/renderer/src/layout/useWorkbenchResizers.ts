@@ -1,4 +1,6 @@
+import { beginPointerDrag } from "../dock/pointerDrag";
 import { useLayoutEffect, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { motionReduced } from "../motion";
 import { useDockEngine } from "../dock/DockContext";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { CONVERSATION_MIN_WIDTH, panelSize, SIDE_PANEL_LIMITS } from "./workbenchLayout";
@@ -27,6 +29,21 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
     if (area !== root) observer?.observe(area);
     return () => observer?.disconnect();
   }, [panelHandle, sideOpen, panelWidth]);
+  // Sliding the right panel changes slot positions without resizing them. Fixed dock
+  // bodies must follow the margin transition, including its final resting frame.
+  useLayoutEffect(() => {
+    const panel = panelHandle?.closest<HTMLElement>(".side-panel");
+    if (!panel || !sideOpen) return;
+    const win = panel.ownerDocument.defaultView!;
+    const follow = () => {
+      dock.hosts.flush();
+      if (!motionReduced() && panel.getAnimations?.().some(animation =>
+        "transitionProperty" in animation && animation.transitionProperty === "margin-right" && animation.playState === "running"
+      )) frame = win.requestAnimationFrame(follow);
+    };
+    let frame = win.requestAnimationFrame(follow);
+    return () => win.cancelAnimationFrame(frame);
+  }, [panelHandle, sideOpen, dock.hosts]);
   // 右侧面板拖拽调宽：照左栏 sidebar-resizer 的模式，pointer capture 期间直接写
   // 元素宽度与 --panel-w（收起动画的 margin 偏移量依赖该变量），松手后提交 state。
   // 上限取当前工具区的可用宽度，给主对话保留最小阅读宽度。
@@ -39,7 +56,6 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
     document.getSelection()?.removeAllRanges();
     const panel = handle.closest(".side-panel");
     if (!(panel instanceof HTMLElement)) return;
-    handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
     const startWidth = panel.getBoundingClientRect().width;
     const { root, min, max } = panelResizeBounds(handle);
@@ -53,23 +69,17 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
       root.style.setProperty("--panel-w", `${width}px`);
       handle.setAttribute("aria-valuenow", String(Math.round(width)));
     };
-    const move = (next: PointerEvent) => {
-      next.preventDefault();
-      // 面板贴右缘：指针左移变宽、右移变窄。
-      apply(Math.min(max, Math.max(min, startWidth - (next.clientX - startX))));
-    };
-    const up = () => {
+    const finish = () => {
       handle.classList.remove("dragging");
       document.body.classList.remove("is-resizing");
       document.body.style.cursor = "";
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      onResizePanel(latest);
     };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    beginPointerDrag(event, {
+      resize: true,
+      onMove: point => { apply(Math.min(max, Math.max(min, startWidth - (point.x - startX)))); },
+      onDrop: () => { finish(); onResizePanel(latest); },
+      onCancel: () => { apply(startWidth); finish(); },
+    });
   };
   const onPanelResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const current = event.currentTarget.closest(".side-panel")?.getBoundingClientRect().width ?? panelWidth;
@@ -93,7 +103,6 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
     if (!(panel instanceof HTMLElement)) return;
     if (!bottomOpen) onBottomOpenChange(true);
     setBottomResizing(true);
-    handle.setPointerCapture(event.pointerId);
     const startY = event.clientY;
     const startHeight = panel.getBoundingClientRect().height;
     const root = handle.closest<HTMLElement>(".conversation-workspace, .adaptive-workbench") ?? document.documentElement;
@@ -107,25 +116,20 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
       root.style.setProperty("--bottom-panel-h", `${latest}px`);
       handle.setAttribute("aria-valuenow", String(latest));
     };
-    const move = (next: PointerEvent) => {
-      next.preventDefault();
-      apply(startHeight - (next.clientY - startY));
-    };
-    const up = () => {
+    const finish = () => {
       handle.classList.remove("dragging");
       panel.classList.remove("resizing");
       setBottomResizing(false);
       panel.style.height = "";
       document.body.classList.remove("is-resizing");
       document.body.style.cursor = "";
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      onResizeBottom(latest);
     };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    beginPointerDrag(event, {
+      resize: true,
+      onMove: point => { apply(startHeight - (point.y - startY)); },
+      onDrop: () => { finish(); onResizeBottom(latest); },
+      onCancel: () => { apply(startHeight); finish(); },
+    });
   };
   const onBottomResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? 60 : 20;

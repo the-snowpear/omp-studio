@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
+import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import type { ApiKeyResolver } from "@oh-my-pi/pi-ai";
 import { Settings } from "../src/config/settings";
@@ -176,7 +178,8 @@ it("uses single-use file grants for image/STT and saves native speech outputs wi
 	const { createHash, randomUUID } = await import("node:crypto");
 	const files = new StudioMediaFiles(root);
 	const models = [
-		{ ...model, id: "image", kind: "image", api: "openai-images" },
+		{ ...model, id: "image", kind: "image", api: "openai-images", compat: { extraBody: { watermark: false } } },
+		getBundledModels("antigravity-cli").find(row => row.kind === "image")!,
 		{ ...model, id: "stt", kind: "stt", api: "openai-transcriptions" },
 		{ ...model, id: "tts", kind: "tts", api: "openai-speech" },
 	];
@@ -190,8 +193,11 @@ it("uses single-use file grants for image/STT and saves native speech outputs wi
 	let speeches = 0;
 	const service = new StudioMediaService(mockSession, {
 		files,
-		generateImage: async (_model, request) => {
+		generateImage: async (selected, request) => {
 			images++;
+			if (selected.api === "openai-images")
+				expect(selected.compat).toMatchObject({ extraBody: { watermark: false } });
+			else expect(selected.api).toBe("antigravity-acp");
 			expect(request.inputImages?.[0]?.data).toBe(Buffer.from("fixture").toString("base64"));
 			return { images: [{ data: Buffer.from("output").toString("base64"), mimeType: "image/png" }], usage } as never;
 		},
@@ -229,8 +235,25 @@ it("uses single-use file grants for image/STT and saves native speech outputs wi
 	};
 	try {
 		const image = await stage("image"),
+			edit = await stage("image"),
 			audio = await stage("audio");
+		const choices = (await service.execute({ kind: "media.models", sessionId: "s" })) as {
+			models: Array<{ selector: string; parameters: string[]; extraBodySupported?: boolean }>;
+		};
+		expect(choices.models.find(row => row.selector === "mock/image")?.extraBodySupported).toBe(true);
+		const agy = choices.models.find(row => row.selector === "antigravity-cli/gemini-nano-banana-3")!;
+		expect(agy.parameters).toContain("inputArtifacts");
+		expect(agy.parameters).not.toContain("imageSize");
 		const requests = [
+			{
+				request: {
+					type: "image",
+					model: agy.selector,
+					prompt: "edit in Antigravity",
+					inputArtifacts: [edit.artifactId],
+				},
+				inputTransfers: [edit],
+			},
 			{
 				request: { type: "image", model: "mock/image", prompt: "edit", inputArtifacts: [image.artifactId] },
 				inputTransfers: [image],
@@ -263,12 +286,50 @@ it("uses single-use file grants for image/STT and saves native speech outputs wi
 			expect((await readFile(output)).length).toBeGreaterThan(0);
 			await service.execute({ kind: "media.close", sessionId: "s", id: job.id });
 		}
-		expect([images, transcripts, speeches]).toEqual([1, 1, 1]);
+		expect([images, transcripts, speeches]).toEqual([2, 1, 1]);
 		expect(await readdir(join(root, "inputs"))).toEqual([]);
 		expect(await files.readJobs("s")).toEqual([]);
 		const restarted = new StudioMediaService(mockSession, { files });
 		expect(await restarted.execute({ kind: "media.list", sessionId: "s" })).toEqual({ available: true, jobs: [] });
 		restarted.dispose();
+	} finally {
+		service.dispose();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+it("tries the Gemini API Nano Banana 3 before Antigravity for the default image role", async () => {
+	const models = ["antigravity-cli", "google"].map(provider =>
+		getBundledModels(provider).find(row => row.id === "gemini-nano-banana-3")!,
+	);
+	const root = await mkdtemp(join(tmpdir(), "studio-image-fallback-"));
+	const attempts: string[] = [];
+	const service = new StudioMediaService(
+		{
+			...session,
+			modelRegistry: { ...session.modelRegistry, getAvailable: () => models },
+		} as unknown as AgentSession,
+		{
+			files: new StudioMediaFiles(root),
+			generateImage: async selected => {
+				attempts.push(selected.provider);
+				if (selected.provider === "google") throw new ProviderHttpError("Unavailable", 503);
+				return {
+					images: [{ data: Buffer.from("output").toString("base64"), mimeType: "image/png" }],
+					usage: { cost: { total: 0 } },
+				} as never;
+			},
+		},
+	);
+	try {
+		const { job } = (await service.execute({
+			kind: "media.start",
+			sessionId: "s",
+			request: { type: "image", prompt: "generate" },
+		})) as { job: MediaJob };
+		const result = await until(service, job.id, "completed");
+		expect(attempts).toEqual(["google", "antigravity-cli"]);
+		expect(result.job.model).toBe("antigravity-cli/gemini-nano-banana-3");
 	} finally {
 		service.dispose();
 		await rm(root, { recursive: true, force: true });

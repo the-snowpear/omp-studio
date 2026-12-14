@@ -45,6 +45,117 @@ async function chooseModel() {
   await waitFor(() => expect(screen.getByRole("button", { name: "Select Model" }).hasAttribute("disabled")).toBe(false));
 }
 
+async function openColdComposer(h: ReturnType<typeof host>) {
+  const workspace = new ConversationWorkspaceStore(localStorage);
+  workspace.open({ targetId: null, workspaceId: h.workspaceId, sessionId: "previous" as never, threadId: "thread:previous" as never });
+  workspace.flush();
+  await mount(h.client);
+  fireEvent.click(document.querySelector(".new-convo-btn")!);
+  await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
+  return document.querySelector<HTMLElement>('.cw-main-conversation [contenteditable="true"]')!;
+}
+
+it("keeps a blocked first mode and its text in the draft without starting a session", async () => {
+  const response = contractFixtures.queryResponses["commands.getManifest"];
+  if (!response.ok) throw new Error("missing manifest fixture");
+  const h = host(undefined, true, { ...response.result, commands: [{ ...response.result.commands[0]!, name: "vibe", id: "builtin.vibe", availability: "blocked" }] });
+  const editor = await openColdComposer(h);
+  editor.textContent = "/vibe";
+  fireEvent.input(editor);
+  await waitFor(() => expect(screen.getByRole("option", { name: /^\/vibe/i }).getAttribute("aria-disabled")).toBe("true"));
+  editor.textContent = "/vibe keep this draft";
+  fireEvent.input(editor);
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(document.querySelector(".composer-error")?.textContent).toBeTruthy());
+  expect(editor.textContent).toBe("/vibe keep this draft");
+  expect(h.calls.some(call => ["session.create", "mode.vibe.enter", "core.prompt"].includes(call.name))).toBe(false);
+});
+
+it.each(["/vibe", "/vibe first task", "plus"])("starts the draft's own session for %s without a warm-up prompt", async action => {
+  let release!: () => void;
+  const h = host(action === "plus" ? new Promise<void>(resolve => { release = resolve; }) : undefined);
+  const editor = await openColdComposer(h);
+  editor.textContent = "/";
+  fireEvent.input(editor);
+  await screen.findByRole("option", { name: /^\/vibe\b/i });
+  expect(h.calls.some(call => call.name === "session.create")).toBe(false);
+  if (action === "plus") {
+    fireEvent.keyDown(editor, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Session Mode" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Vibe/ }));
+    await waitFor(() => expect(h.calls.some(call => call.name === "session.create")).toBe(true));
+    editor.textContent = "keep this draft until Vibe is ready";
+    fireEvent.input(editor);
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await act(async () => { release(); });
+    expect(editor.textContent).toBe("keep this draft until Vibe is ready");
+  } else {
+    editor.textContent = action;
+    fireEvent.input(editor);
+    fireEvent.keyDown(editor, { key: "Enter" });
+  }
+  const sent = () => h.calls.filter(call => ["session.create", "mode.vibe.enter", "core.prompt"].includes(call.name));
+  const withText = action === "/vibe first task";
+  await waitFor(() => expect(sent().map(call => call.name)).toEqual(withText
+    ? ["session.create", "mode.vibe.enter", "core.prompt"] : ["session.create", "mode.vibe.enter"]));
+  expect(sent()[1]?.activeSessionId).toBe("chosen-session-1");
+  if (withText) expect(sent()[2]).toMatchObject({ input: { text: "first task" }, activeSessionId: "chosen-session-1" });
+});
+
+it("does not send the first prompt to a session rebound during its mode receipt", async () => {
+  const h = host();
+  h.onBeforeModeReceipt(rebind => rebind("another-session"));
+  const editor = await openColdComposer(h);
+  editor.textContent = "/plan review this";
+  fireEvent.input(editor);
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(document.querySelector(".composer-error")?.textContent).toMatch(/session changed while sending/i));
+  expect(h.calls.find(call => call.name === "mode.plan.enter")?.activeSessionId).toBe("chosen-session-1");
+  expect(h.calls.some(call => call.name === "core.prompt")).toBe(false);
+});
+
+it("recovers a rejected mode's text and image without overwriting newer typing", async () => {
+  const h = host(), receipt = Promise.withResolvers<void>();
+  h.onBeforeModeReceipt(() => receipt.promise);
+  h.failNextCommand("mode.vibe.enter");
+  const editor = await openColdComposer(h);
+  editor.textContent = "/vibe inspect this";
+  fireEvent.input(editor);
+  const image = new File([Uint8Array.of(1, 2, 3)], "draft.png", { type: "image/png" });
+  Object.defineProperty(image, "arrayBuffer", { value: async () => Uint8Array.of(1, 2, 3).buffer });
+  const end = document.createRange(); end.selectNodeContents(editor); end.collapse(false);
+  document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(end);
+  fireEvent.paste(editor, { clipboardData: { files: [image], getData: () => "" } });
+  await waitFor(() => expect(editor.querySelector(".cm-chip-image")).not.toBeNull());
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.some(call => call.name === "mode.vibe.enter")).toBe(true));
+  editor.textContent = "next draft"; fireEvent.input(editor);
+  await act(async () => { receipt.resolve(); });
+  const restore = await screen.findByRole("button", { name: "Restore to composer" });
+  expect(editor.textContent).toBe("next draft");
+  fireEvent.click(restore);
+  expect(editor.textContent).toContain("/vibe inspect this");
+  expect(editor.querySelector(".cm-chip-image")).not.toBeNull();
+  expect(h.calls.some(call => call.name === "core.prompt")).toBe(false);
+});
+
+it("retries only the body after Vibe succeeded but the prompt failed", async () => {
+  const h = host(); h.failNextCommand("core.prompt");
+  const editor = await openColdComposer(h);
+  editor.textContent = "/vibe first task"; fireEvent.input(editor); fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(editor.textContent).toBe("first task"));
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt").map(call => call.input.text)).toEqual(["first task", "first task"]));
+  expect(h.calls.filter(call => call.name === "mode.vibe.enter")).toHaveLength(1);
+});
+
+it("uses the first /goal objective for both the persistent goal and its first prompt", async () => {
+  const h = host(); const editor = await openColdComposer(h);
+  editor.textContent = "/goal fix checkout"; fireEvent.input(editor); fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt").map(call => call.input.text)).toEqual(["fix checkout"]));
+  expect(h.calls.filter(call => call.name === "goal.create").map(call => call.input.objective)).toEqual(["fix checkout"]);
+});
+
 describe("model selection in a cold conversation", () => {
   it("keeps ordinary paste process-free and prepares the draft with its preset for a secret paste", async () => {
     const h = host();

@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent as ReactChangeEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
-import type { ClientBootstrap, HomeReadModel, SessionHistoryReadModel, StudioClient, TokenUsageReadModel, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import type { ClientBootstrap, HomeReadModel, SessionHistoryReadModel, StudioClient, TokenUsageReadModel } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "./icons";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { getPreviewActivity, getPreviewProjects } from "./preview/fixtures";
+import { previewProjectHostBadge } from "./preview/remoteProjects";
 import { waitForCommandReceipt } from "./sessionLifecycle";
 import { ActionProgressBar } from "./ActionProgressBar";
 import { formatRuntimeDisconnectCopy, formatRuntimeUnavailableCopy } from "./diagnosticsModel";
@@ -29,6 +30,8 @@ import {
 } from "./usage/tokenUsage";
 import { startUsagePolling } from "./usage/usagePolling";
 import { useAxisCrossfade, useTokenChartMorph, type TokenChartModelPts } from "./usage/useTokenChartMorph";
+import { RemoteHostPill } from "./workspaces/RemoteHostPill";
+import type { UnifiedProjectItem } from "./workspaces/unifiedProjects";
 
 import { useI18n } from "./i18n";
 
@@ -852,20 +855,26 @@ export function HomePage({
   snapshot,
   home,
   history,
-  workspaces,
+  unifiedProjects,
+  connectingProjectKey,
   client,
   onPickFolder,
-  onOpenWorkspace,
+  onNewPureChat,
+  onOpenUnifiedProject,
+  onOpenPreviewProject,
   onRoute,
 }: {
   runtime?: ClientBootstrap["runtime"];
   snapshot?: OperatorStateSnapshot;
   home?: HomeReadModel;
   history?: SessionHistoryReadModel;
-  workspaces?: WorkspaceListReadModel;
+  unifiedProjects?: readonly UnifiedProjectItem[];
+  connectingProjectKey?: string | null;
   client?: StudioClient;
+  onNewPureChat?: () => void;
   onPickFolder?: () => void;
-  onOpenWorkspace?: (workspaceId: string) => void;
+  onOpenUnifiedProject?: (project: UnifiedProjectItem) => void;
+  onOpenPreviewProject?: (projectId: string) => void;
   onRoute: (route: PageRoute) => void;
 }) {
   const { t, resolvedLanguage } = useI18n();
@@ -875,6 +884,9 @@ export function HomePage({
   if (waiting > 0) extraBits.push(t("runtime.agentsIdle", { count: waiting }));
 
   const { preview, marks } = usePreviewMode();
+  const recentProjects = useMemo(() => [...(unifiedProjects ?? [])].sort(
+    (left, right) => (right.lastOpenedAt ?? "").localeCompare(left.lastOpenedAt ?? ""),
+  ), [unifiedProjects]);
   const { profile, update, persistAvatar } = useOperatorProfile();
   const [editingProfile, setEditingProfile] = useState(false);
   const activities = (history?.entries ?? []).slice(0, 5);
@@ -965,50 +977,64 @@ export function HomePage({
               setInstallMessage(t("home.clonePending"));
             }}
           ><Icon name="branch" extra="sm" />{t("home.cloneRepo")}</button>
+          {onNewPureChat && <button className="btn outline" onClick={() => onNewPureChat()}><Icon name="message" extra="sm" />{t("pureChat.start")}</button>}
           <button className="btn outline" onClick={() => onRoute("history")}><Icon name="history" extra="sm" />{t("home.resumeRecentChat")}</button>
           <button className="btn outline" disabled data-tip={t("home.tempWorkspace")}><Icon name="flask" extra="sm" />{t("home.tempWorkspace")}</button>
         </div>
       </div>
 
-      <h3 className="home-h">{t("home.recentProjects")}</h3>
+      <h3 className="home-h home-projects-heading">
+        {t("home.recentProjects")}
+        {preview && marks ? <span className="chip gray xs">{t("common.demo")}</span> : null}
+      </h3>
       <div className="proj-grid" id="projGrid">
         {preview ? getPreviewProjects(resolvedLanguage === "zh").map((project) => (
-          <button key={project.id} className="proj-card" type="button" onClick={() => onRoute("workbench")}>
+          <button
+            key={project.id}
+            className="proj-card"
+            type="button"
+            onClick={() => onOpenPreviewProject ? onOpenPreviewProject(project.id) : onRoute("workbench")}
+          >
             <span className="pc-name"><Icon name="folder-open" /><span className="ellipsis">{project.name}</span></span>
             <span className="pc-path ellipsis">{project.path}</span>
             <span className="pc-flags">
+              {project.remote ? <RemoteHostPill size="compact" badge={previewProjectHostBadge(project.remote, resolvedLanguage === "zh")} /> : null}
               {project.running ? <span className="chip blue">{t("home.taskRunning")}</span> : <span className="chip gray">{t("home.idle")}</span>}
               {project.dirty > 0 ? <span className="chip amber">{project.dirty} {t("common.uncommitted")}</span> : null}
             </span>
             <span className="pc-foot">
               <span className="ellipsis">{project.branch} · {project.threads[0]?.title ?? ""}</span>
-              <span className="spacer" />
               <span>{project.threads[0]?.time ?? ""}</span>
             </span>
           </button>
-        )) : workspaces && workspaces.workspaces.length ? workspaces.workspaces.map((workspace) => (
-          <button
-            key={workspace.workspaceId}
-            className="proj-card"
-            type="button"
-            onClick={() => {
-              onOpenWorkspace?.(workspace.workspaceId);
-              onRoute("workbench");
-            }}
-          >
-            <span className="pc-name"><Icon name="folder-open" /><span className="ellipsis">{workspace.name}</span></span>
-            {/* Never a path: the Host registry is the only path holder. */}
-            <span className="pc-path ellipsis">—</span>
-            <span className="pc-flags">
-              {workspace.active ? <span className="chip blue">{t("home.currentProject")}</span> : <span className="chip gray">{t("home.idle")}</span>}
-            </span>
-            <span className="pc-foot">
-              <span className="ellipsis">{workspace.active ? t("home.openedAndRecentlyUsed") : t("home.recentlyUsed")}</span>
-              <span className="spacer" />
-              <span>{relativeTime(workspace.lastOpenedAt, resolvedLanguage, t)}</span>
-            </span>
-          </button>
-        )) : (
+        )) : recentProjects.length ? recentProjects.map((project) => {
+          const opening = connectingProjectKey === project.key;
+          const detail = opening ? "home.openingProject" : project.badge?.tone === "offline" ? "home.reconnectToOpenProject"
+            : project.active ? "home.openedAndRecentlyUsed" : "home.recentlyUsed";
+          return (
+            <button
+              key={project.key}
+              className="proj-card"
+              type="button"
+              data-tip={project.badge?.tooltip}
+              aria-description={project.badge?.tooltip}
+              aria-busy={opening || undefined}
+              aria-disabled={opening || undefined}
+              onClick={() => { if (!opening) onOpenUnifiedProject?.(project); }}
+            >
+              <span className="pc-name"><Icon name="folder-open" /><span className="ellipsis">{project.name}</span></span>
+              <span className="pc-path ellipsis">{project.badge ? project.root || "—" : "—"}</span>
+              <span className="pc-flags">
+                {project.badge ? <RemoteHostPill size="compact" badge={project.badge} /> : null}
+                {project.active ? <span className="chip blue">{t("home.currentProject")}</span> : <span className="chip gray">{t("home.idle")}</span>}
+              </span>
+              <span className="pc-foot">
+                <span className="ellipsis">{t(detail)}</span>
+                <span>{project.lastOpenedAt ? relativeTime(project.lastOpenedAt, resolvedLanguage, t) : ""}</span>
+              </span>
+            </button>
+          );
+        }) : (
           <div className="empty-inline">{t("home.noRecentProjects")}</div>
         )}
       </div>

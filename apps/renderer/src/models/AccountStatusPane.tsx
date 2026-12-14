@@ -1,3 +1,4 @@
+import { readWorkbench } from "../workbenchRead";
 import { WorkspaceSection } from "../workspaces/Workspace";
 import { AppSelect } from "../AppSelect";
 import { AccountBudgetTable } from "./AccountBudgetTable";
@@ -127,16 +128,9 @@ export function AccountStatusPane({
         setStatus(previewStatus);
         return;
       }
-      const handle = await client.command(
-        supports("accounts.status.details") ? "accounts.status.details" : "accounts.status",
-        { refresh },
-      );
-      const result = await waitReceipt<{ result: AccountStatusResult }>(
-        client,
-        handle.requestId,
-        45000,
-      );
-      if (epoch === generation.current) setStatus(result.result);
+      const status = await readWorkbench(client, supports("accounts.status.details") ? "accounts.status.details" : "accounts.status",
+        { refresh }, capabilities, 45000);
+      if (epoch === generation.current) setStatus(status);
     } catch (cause) {
       if (epoch === generation.current) setError({ cause, operation: "load" });
     } finally {
@@ -381,6 +375,8 @@ export function AccountStatusPane({
                 {zh ? "优先级" : "Priority"} {account.policy.priority.toLocaleString(locale)} · {zh ? "保留" : "Reserve"} {account.policy.reservePct.toLocaleString(locale)}% ({account.policy.reserveSource === "global" ? (zh ? "全局" : "global") : (zh ? "账户覆盖" : "override")}) · {policyState}
                 {account.policy.remainingPct === undefined ? "" : zh ? ` · 剩余 ${account.policy.remainingPct.toLocaleString(locale)}%` : ` · ${account.policy.remainingPct.toLocaleString(locale)}% left`}
               </p> : null}
+              {account.equivalentListPriceUsd !== undefined ? <p className="muted small">{zh ? "等效目录价格" : "Equivalent list price"} · USD {account.equivalentListPriceUsd.toFixed(2)}</p> : null}
+              {account.googleSearchGrounding ? <span className="chip xs">Google Search · {zh ? "搜索接地" : "Grounding"}</span> : null}
               {quotas(localized?.limits ?? account.limits)}
               {account.resetPolicies?.length || account.source === "oauth" ? <div className="account-resets-block">
                 <div className="account-resets-head">

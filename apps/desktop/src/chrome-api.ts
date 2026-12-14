@@ -1,6 +1,7 @@
 import { FILE_VIEWER_CHANNELS, type FileViewerDesktopApi } from "./file-viewer-shared.js";
 import { PREDICTION_CHANNELS, type PredictionAttach, type PredictionControl, type PredictionResult, type PredictionEvent } from "./prediction-shared.js";
 import { FLOAT_WINDOW_CHANNELS, type FloatWindowPrepare, type FloatWindowTicket, type FloatWindowControl, type FloatWindowEvent } from "./floating-windows-shared.js";
+import { supportsNativeFloatChrome } from "./platform/window-chrome.js";
 import { SKILLSHARE_TOKEN_CHANNEL, type SkillshareTokenReveal } from "./chrome-skillshare-shared.js";
 import { LIVE_AUDIO_CHANNELS, type LiveAudioAttach, type LiveAudioChunk, type LiveAudioResult } from "./live-audio-shared.js";
 import { DICTATION_AUDIO_CHANNELS, type DictationAudioApi, type DictationAudioAttach, type DictationAudioResult, type DictationDesktopEvent } from "./dictation-audio-shared.js";
@@ -133,6 +134,7 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
     onFloatWindow(listener: (event: FloatWindowEvent) => void): () => void { return subscribeChannel(ipcRenderer, FLOAT_WINDOW_CHANNELS.changed, listener); },
     /** Fixed at preload time; renderer code reads it through `apps/renderer/src/platform.ts`. */
     platform: chromePlatform(platform),
+    supportsFloatTopmost: supportsNativeFloatChrome(chromePlatform(platform)),
     /** macOS menu bar commands; ids outside the allowlist are dropped here. */
     onMenuCommand(listener: (command: AppMenuCommand) => void): () => void {
       return subscribeChannel<unknown>(ipcRenderer, APP_MENU_COMMAND_CHANNEL, (command) => {
@@ -165,6 +167,7 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
       available: () => ipcRenderer.invoke(MANAGED_BROWSER_CHANNELS.available) as Promise<boolean>,
       read: sessionId => ipcRenderer.invoke(MANAGED_BROWSER_CHANNELS.read, sessionId) as Promise<ManagedBrowserState>,
       execute: command => ipcRenderer.invoke(MANAGED_BROWSER_CHANNELS.execute, command) as Promise<ManagedBrowserState>,
+      snapshot: input => ipcRenderer.invoke(MANAGED_BROWSER_CHANNELS.snapshot, input) as Promise<string | null>,
       present: presentation => ipcRenderer.invoke(MANAGED_BROWSER_CHANNELS.present, presentation) as Promise<void>,
       inspect: request => ipcRenderer.invoke(MANAGED_BROWSER_CHANNELS.inspect, request) as Promise<BrowserPageInspection>,
       openRelayExtensionDirectory: directory => ipcRenderer.invoke(MANAGED_BROWSER_CHANNELS.openRelayExtensionDirectory, directory) as Promise<void>,
@@ -275,6 +278,9 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
         paths,
       }) as Promise<ReadonlyArray<ResolvedDroppedPath>>;
     },
+    pickDirectory(): Promise<string | undefined> {
+      return ipcRenderer.invoke(WORKSPACE_SHELL_IPC_CHANNELS.pickDirectory) as Promise<string | undefined>;
+    },
     pickPlanSavePath(input: { workspaceId: string }): Promise<PlanSavePathPickResult> {
       return ipcRenderer.invoke(WORKSPACE_SHELL_IPC_CHANNELS.pickPlanSavePath, input) as Promise<PlanSavePathPickResult>;
     },
@@ -347,8 +353,8 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
     startRuntime(): Promise<UpdateStartResult> {
       return ipcRenderer.invoke(CHROME_UPDATES_CHANNELS.startRuntime) as Promise<UpdateStartResult>;
     },
-    applyUpdate(): Promise<UpdateApplyResult> {
-      return ipcRenderer.invoke(CHROME_UPDATES_CHANNELS.apply) as Promise<UpdateApplyResult>;
+    applyUpdate(expected?: import("./update-coordinator.js").ReadyUpdateVersions): Promise<UpdateApplyResult> {
+      return ipcRenderer.invoke(CHROME_UPDATES_CHANNELS.apply, expected) as Promise<UpdateApplyResult>;
     },
     rollbackUpdate(): Promise<UpdateApplyResult> {
       return ipcRenderer.invoke(CHROME_UPDATES_CHANNELS.rollback) as Promise<UpdateApplyResult>;

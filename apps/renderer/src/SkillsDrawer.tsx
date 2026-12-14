@@ -570,7 +570,7 @@ export function SkillsDrawer({
                           item={slot.item}
                           added={skillAdded(slot.item)}
                           used={skillUsed(slot.item)}
-                          insertDisabled={!preview && slot.item.kind === "skill" && (onInsertSkill === undefined || (cat === "learned" && !items.some(item => item.kind === "skill" && item.name === slot.item.name && item.learned && item.loaded)))}
+                          insertDisabled={slot.item.kind === "skill" && (!onInsertSkill || (!preview && cat === "learned" && !items.some(item => item.kind === "skill" && item.name === slot.item.name && item.learned && item.loaded)))}
                           drawerOpen={open}
                           filterEpoch={filterEpoch}
                           phase={slot.phase}
@@ -915,12 +915,12 @@ function SkillCard({
           <Icon name={glyph} />
           {used && !err ? (
             <span className="sk-used-mark" aria-hidden="true" data-tip={t("skills.usedTip")}>
-              <Icon name="history" extra="sm" />
+              <Icon name="history" extra="sm" variant="bold" />
             </span>
           ) : null}
           {err && !retrying ? <span className="sk-error-mark" /> : (
             <span className="sk-added-mark" aria-hidden="true">
-              <Icon name="check" extra="sm" />
+              <Icon name="check" extra="sm" variant="bold" />
             </span>
           )}
         </span>

@@ -156,6 +156,14 @@ describe("dock layouts", () => {
     expectSingletons(layout);
   });
 
+  it("moves a folded left card below the expanded cards without changing the previous layout", () => {
+    const initial = reduce({ type: "move", panels: ["terminal"], target: { region: "left" } });
+    const folded = dockReducer(initial, { type: "card", panel: "files", collapsed: true });
+    expect(folded.left.panels).toEqual(["terminal", "files"]);
+    expect(initial.left.panels).toEqual(["files", "terminal"]);
+    expect(initial.cards.files.collapsed).toBe(false);
+  });
+
   it("adds Context below Environment in an old layout and preserves subsequent hiding or moving", () => {
     const legacy = createDefaultLayout();
     legacy.rail.panels = ["environment", "agents"];

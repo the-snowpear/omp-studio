@@ -264,8 +264,29 @@ const BOOTSTRAP: ClientBootstrap = {
   residents: RESIDENTS,
 };
 
+const TAN = {
+  tanId: "tan-fixture", agentId: AGENT_ID, name: "Queue review", work: "Inspect the failing queue test.",
+  startedAt: T0, status: "completed", completedAt: T_ACCEPTED, report: "The queue test passed on retry.",
+  followUps: [], canFollowUp: true,
+} as const;
+const BRANCH_LEAVES = [
+  { id: "leaf-a", label: "Retry", prompt: "Retry the queue test." },
+  { id: "leaf-b", label: "Inspect", prompt: "Inspect the queue implementation." },
+];
+
 const QUERY_INPUTS = {
+  "extensions.layers.get": { sessionId: SESSION_ID },
+  "secrets.session.list": { sessionId: SESSION_ID },
+  "session.handoff.local.prepare": { sessionId: SESSION_ID },
+  "loop.draftHold": { sessionId: SESSION_ID, holding: true },
+  "tan.list": { sessionId: SESSION_ID },
+  "tan.get": { sessionId: SESSION_ID, tanId: TAN.tanId },
+  "session.tree.graph": { sessionId: SESSION_ID },
+  "session.tree.compare": { sessionId: SESSION_ID, forkPointId: "fork-root", branchLeafIds: ["leaf-a", "leaf-b"] },
+  "diagnostics.request.read": { sessionId: SESSION_ID, mode: "request" },
+  "diagnostics.perf.read": { sessionId: SESSION_ID, days: 1 },
   "composer.attachment.import": { sessionId: "s", name: "paste.md", data: "" },
+  "composer.image.stage": { sessionId: "s", uploadId: "img", offset: 0, data: "AQID", final: true },
   "composer.mentions.read": { sessionId: "s", query: "" },
   "composer.preferences.get": {},
  "archive.search": { sessionId: SESSION_ID, scope: "workspace", query: "queue" },
@@ -281,6 +302,14 @@ const QUERY_INPUTS = {
   "commit.draft.release": { sessionId: SESSION_ID, draftId: "draft-fixture" },
   "history.prompts.list": { sessionId: SESSION_ID },
   "history.prompts.read": { sessionId: SESSION_ID, scope: "workspace", id: 1, revision: "0".repeat(64) },
+  "runtime.settings.get": {},
+  "settings.registry.read": { sessionId: SESSION_ID },
+  "session.speed.get": { sessionId: SESSION_ID },
+  "session.warming.get": { sessionId: SESSION_ID },
+  "models.presets.list": { sessionId: SESSION_ID },
+  "search.credentials.list": { sessionId: SESSION_ID, providers: ["test"] },
+  "accounts.status": {},
+  "accounts.status.details": {},
   "models.available.read": { sessionId: SESSION_ID },
   "models.available.release": { sessionId: SESSION_ID, snapshotId: "models-fixture" },
   "models.antigravity.readiness": { sessionId: SESSION_ID },
@@ -405,7 +434,40 @@ const QUERY_INPUTS = {
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
+  "extensions.layers.get": { ok: true, queryName: "extensions.layers.get", result: {
+    activeScope: "project", projectAvailable: true,
+    items: [{ id: "fixture-extension", name: "Example extension", source: "project", enabled: true, locked: false, globalState: "default", projectState: "enabled" }],
+  } },
+  "secrets.session.list": { ok: true, queryName: "secrets.session.list", result: { items: [{ ref: "#1", n: 1 }] } },
+  "session.handoff.local.prepare": { ok: true, queryName: "session.handoff.local.prepare", result: { sessionId: SESSION_ID, source: "local", brief: "Review the failing queue test in src/index.ts." } },
+  "loop.draftHold": { ok: true, queryName: "loop.draftHold", result: { holding: true } },
+  "tan.list": { ok: true, queryName: "tan.list", result: { items: [TAN] } },
+  "tan.get": { ok: true, queryName: "tan.get", result: { tan: TAN } },
+  "session.tree.graph": { ok: true, queryName: "session.tree.graph", result: {
+    sessionId: SESSION_ID, activeLeafId: "leaf-a", emptyBranchesFiltered: 0, supportsFineGrainedRewind: true,
+    nodes: [
+      { id: "fork-root", messageId: "fork-root", parentId: null, kind: "user", label: "Queue test", preview: "Investigate the failed queue test.", createdAt: T0, onActivePath: true, lane: 0, branchCount: 2 },
+      ...BRANCH_LEAVES.map((leaf, lane) => ({ id: leaf.id, messageId: leaf.id, parentId: "fork-root", kind: "user" as const, label: leaf.label, preview: leaf.prompt, createdAt: T_ACCEPTED, onActivePath: lane === 0, lane, branchCount: 0 })),
+    ],
+  } },
+  "session.tree.compare": { ok: true, queryName: "session.tree.compare", result: {
+    forkPointId: "fork-root",
+    branches: BRANCH_LEAVES.map(leaf => ({
+      branchLeafId: leaf.id, label: leaf.label, firstPrompt: leaf.prompt, createdAt: T_ACCEPTED,
+      entries: [{ id: leaf.id, role: "user", kind: "message", preview: leaf.prompt }],
+    })),
+  } },
+  "diagnostics.request.read": { ok: true, queryName: "diagnostics.request.read", result: {
+    sessionId: SESSION_ID, phase: "streaming", requestId: "request-fixture", keepaliveCount: 0, eventCount: 1,
+    retries: [], timeline: [{ at: Date.parse(T_ACCEPTED), kind: "first-event" }],
+  } },
+  "diagnostics.perf.read": { ok: true, queryName: "diagnostics.perf.read", result: {
+    enabled: true, days: 1, sampleCount: 1, summary: { totalStalls: 1, maxLagMs: 24, avgLagMs: 24 },
+    cpuHotspots: [{ name: "readQueue", selfMs: 4, totalMs: 8, share: 0.5 }],
+    eventLoopStalls: [{ bucketAt: T0, maxLagMs: 24, p95LagMs: 24, stallCount: 1 }],
+  } },
   "composer.attachment.import": { ok: true, queryName: "composer.attachment.import", result: { uri: "local://paste.md", path: "/workspace/paste.md" } },
+  "composer.image.stage": { ok: true, queryName: "composer.image.stage", result: { staged: true } },
   "composer.mentions.read": { ok: true, queryName: "composer.mentions.read", result: { items: [] } },
   "composer.preferences.get": { ok: true, queryName: "composer.preferences.get", result: { "paste.largeMenuThreshold": 100, "tools.approvalKeys": "default", "input.confirmClear": "off", "input.confirmExit": "off", "input.confirmInterrupt": false } },
  "archive.search": { ok: false, queryName: "archive.search", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
@@ -421,6 +483,14 @@ const QUERY_RESPONSES = {
   "commit.draft.release": { ok: true, queryName: "commit.draft.release", result: { released: false } },
   "history.prompts.list": { ok: true, queryName: "history.prompts.list", result: { sessionId: SESSION_ID, scope: "workspace", items: [], truncated: false } },
   "history.prompts.read": { ok: false, queryName: "history.prompts.read", error: { code: "CAPABILITY_UNAVAILABLE", message: "No prompt history row in this contract fixture" } },
+  "runtime.settings.get": { ok: true, queryName: "runtime.settings.get", result: { values: {} } },
+  "settings.registry.read": { ok: true, queryName: "settings.registry.read", result: { items: [], version: "1" } },
+  "session.speed.get": { ok: true, queryName: "session.speed.get", result: { model: null, selected: "normal", supported: [], fastActive: false, slowEnabled: false } },
+  "session.warming.get": { ok: true, queryName: "session.warming.get", result: { mode: "off", state: "inactive", source: "default" } },
+  "models.presets.list": { ok: true, queryName: "models.presets.list", result: { presets: [] } },
+  "search.credentials.list": { ok: true, queryName: "search.credentials.list", result: { providers: [] } },
+  "accounts.status": { ok: true, queryName: "accounts.status", result: { accounts: [], unassigned: [], refreshing: false, usageUnavailable: true, truncated: false } },
+  "accounts.status.details": { ok: true, queryName: "accounts.status.details", result: { accounts: [], unassigned: [], refreshing: false, usageUnavailable: true, truncated: false } },
   "models.available.read": { ok: true, queryName: "models.available.read", result: { sessionId: SESSION_ID, snapshotId: "models-fixture", version: "models-v1", expiresAt: 0, cursor: "models-page-1", total: 0, truncated: false, models: [] } },
   "models.available.release": { ok: true, queryName: "models.available.release", result: { released: true } },
   "models.antigravity.readiness": { ok: true, queryName: "models.antigravity.readiness", result: { providerId: "antigravity-cli", installed: false, authenticated: false, bridgeReady: false, status: "not-installed" } },

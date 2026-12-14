@@ -6,4 +6,5 @@ export interface InputPreferences {
   "input.confirmClear": InputConfirmationMode;
   "input.confirmExit": InputConfirmationMode;
   "input.confirmInterrupt": boolean;
+  "input.continueShortcuts"?: readonly string[];
 }

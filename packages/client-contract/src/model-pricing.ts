@@ -1,3 +1,4 @@
+import type { RuntimeModelPricingStatus } from "@omp-studio/studio-protocol";
 import type { ModelCostMeta, ModelLongContextPrice, ModelPricingMeta } from "./read-models.js";
 
 const RATE_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;
@@ -83,7 +84,8 @@ export function resolveModelPrice(
   pricing: ModelPricingMeta | undefined,
   timestamp = Date.now(),
   promptInputTokens = 0,
-): { cost: ModelCostMeta | undefined; period?: "peak" | "off-peak"; longContext: boolean } {
+  status?: RuntimeModelPricingStatus,
+): { cost: ModelCostMeta | undefined; pricingStatus: RuntimeModelPricingStatus; period?: "peak" | "off-peak"; longContext: boolean } {
   let cost = base;
   let threshold = pricing?.longContext;
   let effectiveFrom = -Infinity;
@@ -97,8 +99,12 @@ export function resolveModelPrice(
   const longContext = threshold !== undefined && (promptInputTokens > threshold.inputThreshold ||
     (threshold.inputThresholdInclusive === true && promptInputTokens === threshold.inputThreshold));
   if (longContext) cost = threshold;
+  // Older catalogs can supply zero-filled rates for a model with no published price.
+  // A documented rate can become zero during a discounted period without making the model free.
+  const hasPublishedRate = RATE_KEYS.some(key => (cost?.[key] ?? 0) > 0);
+  const pricingStatus = status ?? (hasPublishedRate ? "known" : "unknown");
   const schedule = pricing?.timeBased;
-  if (!schedule || (schedule.peakWindows.length === 0 && schedule.offPeakMultiplier === 1)) return { cost, longContext };
+  if (!schedule || (schedule.peakWindows.length === 0 && schedule.offPeakMultiplier === 1)) return { cost, pricingStatus, longContext };
   const date = new Date(timestamp);
   const minute = date.getUTCHours() * 60 + date.getUTCMinutes();
   const peak = schedule.peakWindows.some(window => window.weekdays.includes(date.getUTCDay()) &&
@@ -106,6 +112,7 @@ export function resolveModelPrice(
   const multiplier = peak ? 1 : schedule.offPeakMultiplier;
   return {
     cost: cost === undefined ? undefined : Object.fromEntries(RATE_KEYS.flatMap(key => cost?.[key] === undefined ? [] : [[key, cost[key] * multiplier]])),
+    pricingStatus,
     period: peak ? "peak" : "off-peak",
     longContext,
   };

@@ -14,15 +14,20 @@ export class ModelsYmlError extends Error {
   }
 }
 
-function readDocument(source: string, redact = false) {
+function readDocument(source: string) {
   const document = parseDocument(source, { prettyErrors: false, keepSourceTokens: true });
   if (document.errors[0]) throw new ModelsYmlError(document.errors[0].message);
   if (document.contents !== null && !isMap(document.contents)) {
     throw new ModelsYmlError("models.yml root must be a mapping");
   }
 
+  visitKeys(document, source, false);
+  return document;
+}
+
+function visitKeys(document: ReturnType<typeof parseDocument>, source: string, redact: boolean) {
   const providers = document.get("providers", true);
-  if (!isMap(providers)) return document;
+  if (!isMap(providers)) return;
   for (const { value: provider } of providers.items) {
     if (!isMap(provider)) continue;
     const apiKey = provider.items.find(({ key }) => isScalar(key) && key.value === "apiKey");
@@ -43,7 +48,14 @@ function readDocument(source: string, redact = false) {
       }
     }
   }
-  return document;
+}
+
+export function parseModelConfig(source: string) {
+  const document = readDocument(source);
+  const root = (document.toJS({ maxAliasCount: 0 }) ?? {}) as Record<string, YamlValue>;
+  root.providers ??= {};
+  visitKeys(document, source, true);
+  return { root, redacted: document.toString(YAML_FORMAT) };
 }
 
 export function parseModelsYml(source: string): { [key: string]: YamlValue } {
@@ -60,7 +72,9 @@ export function serializeModelsYml(root: { [key: string]: YamlValue }, source = 
 }
 
 export function redactModelsYmlText(source: string): string {
-  return readDocument(source, true).toString(YAML_FORMAT);
+  const document = readDocument(source);
+  visitKeys(document, source, true);
+  return document.toString(YAML_FORMAT);
 }
 
 export function isRedactedApiKey(value: unknown): boolean {

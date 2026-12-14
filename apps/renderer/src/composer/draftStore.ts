@@ -1,10 +1,11 @@
 /** Synchronous composer memory with boundary subscriptions and deferred storage. */
+import type { ChatSystemPromptConfig, SessionKind } from "@omp-studio/studio-protocol";
 import type { DraftSessionPreset } from "../conversationWorkspace/model";
 import { snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import type { ComposerNode, ComposerSnapshot, PromptImage } from "./types";
 import {
   __resetDraftImageHashesForTests, draftStorageKey, draftTitlePreview, evictOverBudget,
-  hasPersistableDraft as snapshotHasPersistableDraft, localizeDraftSnapshot, prepareImageBlobId, restorePersistedSnapshot,
+  hasDraftChatSettings, hasPersistableDraft as snapshotHasPersistableDraft, localizeDraftSnapshot, prepareImageBlobId, restorePersistedSnapshot,
   sanitizeDraftSnapshot, sanitizeForPersistence,
   type ComposerDraftRecord, type DraftKind, type DraftRescueEntry, type PersistedDraftBlob, type PersistedDraftRecord,
 } from "./draftSanitize";
@@ -21,8 +22,12 @@ export type DraftSetMeta = {
   readonly kind?: DraftKind | undefined;
   readonly workspaceId?: string | undefined;
   readonly boundSessionId?: string | undefined;
+  readonly forkedFromSessionId?: string | undefined;
+  readonly promptSessionId?: string | undefined;
   readonly preset?: DraftSessionPreset | undefined;
   readonly noContextFiles?: boolean | undefined;
+  readonly sessionKind?: SessionKind | undefined;
+  readonly chatSystemPrompt?: ChatSystemPromptConfig | undefined;
   readonly titlePreview?: string | undefined;
 };
 export type NewChatDraftSummary = Omit<ComposerDraftRecord, "snapshot" | "pendingBlobIds" | "kind"> & { readonly kind: "new-chat" };
@@ -38,6 +43,8 @@ export type ComposerDraftBook = {
   deleteSession(sessionId: string): void;
   deleteWorkspace(workspaceId: string, options: { includeSessions: boolean }): void;
   hasPersistableDraft(owner: string | undefined): boolean;
+  /** Protect the destination while an asynchronous view switch still owns the previous draft. */
+  prepareActivation(owner: string): void;
   setActiveOwner(owner: string | undefined): void;
   subscribePresence(listener: () => void): () => void;
   getPresenceSnapshot(): ReadonlySet<string>;
@@ -80,6 +87,10 @@ export function hasPersistableDraft(targetId: string | null, owner: string | und
   return sessionComposerDraftBook(targetId, preview).hasPersistableDraft(owner);
 }
 
+function shouldPersist(record: ComposerDraftRecord | undefined): boolean {
+  return record !== undefined && (hasDraftChatSettings(record) || snapshotHasPersistableDraft(record.snapshot));
+}
+
 function sameSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
   return left.size === right.size && [...left].every(key => right.has(key));
 }
@@ -95,6 +106,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
   const blobCache = new Map<string, PromptImage>(), blobLoads = new Map<string, Promise<ComposerSnapshot | undefined>>();
   const presenceListeners = new Set<() => void>(), newChatListeners = new Set<() => void>();
   let presence: ReadonlySet<string> = new Set(), newChats: readonly NewChatDraftSummary[] = [];
+  let pendingOwner: string | undefined;
   let activeOwner: string | undefined, localeZh = true, hydrated = preview, disposed = false;
   let managedActiveOwner = false;
   let flushTimer: ReturnType<typeof setTimeout> | undefined, titleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -124,8 +136,9 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
     const next = summaries();
     const structural = force || next.length !== newChats.length || next.some((record, index) => {
       const old = newChats[index];
-      return !old || old.key !== record.key || old.workspaceId !== record.workspaceId || old.boundSessionId !== record.boundSessionId
-        || old.noContextFiles !== record.noContextFiles || old.preset !== record.preset;
+      return !old || old.key !== record.key || old.workspaceId !== record.workspaceId || old.boundSessionId !== record.boundSessionId || old.forkedFromSessionId !== record.forkedFromSessionId
+        || old.noContextFiles !== record.noContextFiles || old.preset !== record.preset
+        || old.sessionKind !== record.sessionKind || old.chatSystemPrompt !== record.chatSystemPrompt;
     });
     if (structural) { publishNewChats(); return; }
     if (titleChanged && next.some((record, index) => record.titlePreview !== newChats[index]?.titlePreview)) {
@@ -140,7 +153,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
   };
   const markDirty = (record: ComposerDraftRecord): void => {
     const storageKey = draftStorageKey(targetId, record.kind, record.key);
-    if (snapshotHasPersistableDraft(record.snapshot)) dirty.set(storageKey, { storageKey, updatedAt: record.updatedAt, record });
+    if (shouldPersist(record)) dirty.set(storageKey, { storageKey, updatedAt: record.updatedAt, record });
     else if (dirty.has(storageKey) || persisted.has(storageKey)) dirty.set(storageKey, { storageKey, updatedAt: record.updatedAt });
     scheduleFlush();
   };
@@ -206,7 +219,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
     for (const record of drafts.values()) {
       const storageKey = draftStorageKey(targetId, record.kind, record.key);
       const stored = persisted.get(storageKey);
-      if (record.key === activeOwner || dirty.has(storageKey) || !stored || !record.snapshot.doc.nodes.some(node => node.type === "chip" && node.chip.image?.data.length)) continue;
+      if (record.key === activeOwner || record.key === pendingOwner || dirty.has(storageKey) || !stored || !record.snapshot.doc.nodes.some(node => node.type === "chip" && node.chip.image?.data.length)) continue;
       const byChip = new Map(stored.doc.nodes.flatMap(node => node.type === "chip" && node.chip.imageBlobId ? [[node.chip.id, node.chip.imageBlobId] as const] : []));
       const pending = new Set(record.pendingBlobIds), nodes = record.snapshot.doc.nodes.map(node => {
         if (node.type !== "chip" || !node.chip.image || !node.chip.image.data.length) return node;
@@ -227,15 +240,13 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
     set(owner, snapshot, meta = {}) {
       if (disposed) return;
       const key = resolveOwner(owner), previous = drafts.get(key);
-      if (deletedSessions.has(owner) || (previous?.boundSessionId && deletedSessions.has(previous.boundSessionId))) return;
+      if (deletedSessions.has(owner) || (meta.promptSessionId && deletedSessions.has(meta.promptSessionId)) || (previous?.boundSessionId && deletedSessions.has(previous.boundSessionId))) return;
       const kind = meta.kind ?? previous?.kind ?? (sessionsByDraft.has(key) ? "new-chat" : "session");
       const workspaceId = meta.workspaceId ?? previous?.workspaceId;
       const removedWorkspace = workspaceId === undefined ? undefined : removedWorkspaces.get(workspaceId);
       if (removedWorkspace !== undefined && (kind === "new-chat" || removedWorkspace)) return;
       touchedOwners.add(key);
       if (!managedActiveOwner) activeOwner = key;
-      if (snapshotIsEmpty(snapshot)) { deleteRecord(key, previous); return; }
-      prepareImages(snapshot, previous);
       const updatedAt = now();
       const pendingBlobIds = previous?.pendingBlobIds?.filter(id => snapshot.doc.nodes.some(node => node.type === "chip" && node.chip.image && imageId(node.chip.image) === id));
       const record: ComposerDraftRecord = {
@@ -243,12 +254,17 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
         ...(previous?.workspaceId === undefined ? {} : { workspaceId: previous.workspaceId }),
         ...(previous?.preset === undefined ? {} : { preset: previous.preset }),
         ...(previous?.noContextFiles === undefined ? {} : { noContextFiles: previous.noContextFiles }),
+        ...(previous?.sessionKind === undefined ? {} : { sessionKind: previous.sessionKind }),
+        ...(previous?.chatSystemPrompt === undefined ? {} : { chatSystemPrompt: previous.chatSystemPrompt }),
         ...(previous?.boundSessionId ?? sessionsByDraft.get(key) ? { boundSessionId: previous?.boundSessionId ?? sessionsByDraft.get(key) } : {}),
+        ...(previous?.forkedFromSessionId ? { forkedFromSessionId: previous.forkedFromSessionId } : {}),
         ...meta,
         kind,
         ...(pendingBlobIds?.length ? { pendingBlobIds } : {}),
         ...(kind === "new-chat" ? { titlePreview: draftTitlePreview(sanitizeDraftSnapshot(snapshot).text) } : {}),
       };
+      if (snapshotIsEmpty(snapshot) && !hasDraftChatSettings(record)) { deleteRecord(key, previous); return; }
+      prepareImages(snapshot, previous);
       if (previous && previous.kind !== kind) {
         const oldKey = draftStorageKey(targetId, previous.kind, key); dirty.set(oldKey, { storageKey: oldKey, updatedAt });
       }
@@ -273,20 +289,27 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
     promoteToHistory(sessionId) {
       const key = boundSessions.get(sessionId); if (!key) return;
       const record = drafts.get(key); deleteRecord(key, record);
-      if (record && !snapshotIsEmpty(record.snapshot)) book.set(sessionId, record.snapshot, { kind: "session", workspaceId: record.workspaceId });
+      if (record && !snapshotIsEmpty(record.snapshot)) book.set(sessionId, record.snapshot, { kind: "session", workspaceId: record.workspaceId, sessionKind: record.sessionKind });
     },
     deleteDraft(owner) { const key = resolveOwner(owner); deleteRecord(key); },
     deleteSession(sessionId) {
       deletedSessions.add(sessionId);
       const bound = boundSessions.get(sessionId); if (bound) deleteRecord(bound);
       if (drafts.has(sessionId)) deleteRecord(sessionId);
+      for (const record of drafts.values()) if (record.promptSessionId === sessionId) deleteRecord(record.key, record);
     },
     deleteWorkspace(workspaceId, { includeSessions }) {
       removedWorkspaces.set(workspaceId, (removedWorkspaces.get(workspaceId) ?? false) || includeSessions);
       for (const record of [...drafts.values()]) if (record.workspaceId === workspaceId && (record.kind === "new-chat" || includeSessions)) deleteRecord(record.key, record);
     },
-    hasPersistableDraft(owner) { return snapshotHasPersistableDraft(recordFor(owner)?.snapshot); },
-    setActiveOwner(owner) { managedActiveOwner = true; activeOwner = owner === undefined ? undefined : resolveOwner(owner); unloadInactiveImages(); },
+    hasPersistableDraft(owner) { return shouldPersist(recordFor(owner)); },
+    prepareActivation(owner) { pendingOwner = resolveOwner(owner); },
+    setActiveOwner(owner) {
+      managedActiveOwner = true;
+      activeOwner = owner === undefined ? undefined : resolveOwner(owner);
+      if (activeOwner === pendingOwner) pendingOwner = undefined;
+      unloadInactiveImages();
+    },
     subscribePresence(listener) { presenceListeners.add(listener); return () => { presenceListeners.delete(listener); }; },
     getPresenceSnapshot: () => presence,
     subscribeNewChats(listener) { newChatListeners.add(listener); return () => { newChatListeners.delete(listener); }; },
@@ -301,7 +324,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
           if (disposed) return;
           for (const stored of rows) {
             const removedWorkspace = stored.workspaceId === undefined ? undefined : removedWorkspaces.get(stored.workspaceId);
-            if (deletedSessions.has(stored.key) || (stored.boundSessionId && deletedSessions.has(stored.boundSessionId))
+            if (deletedSessions.has(stored.key) || (stored.promptSessionId && deletedSessions.has(stored.promptSessionId)) || (stored.boundSessionId && deletedSessions.has(stored.boundSessionId))
               || (removedWorkspace !== undefined && (stored.kind === "new-chat" || removedWorkspace))) {
               touchedOwners.add(stored.key); clock = Math.max(clock, stored.updatedAt);
               dirty.set(stored.storageKey, { storageKey: stored.storageKey, updatedAt: now() }); scheduleFlush(); continue;
@@ -350,7 +373,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
         // only the still-unmodified image placeholders.
         const snapshot = localizeDraftSnapshot(candidate.snapshot, localeZh);
         const next = { ...candidate, snapshot, titlePreview: current.kind === "new-chat" ? draftTitlePreview(sanitizeDraftSnapshot(snapshot).text) : current.titlePreview };
-        if (snapshotIsEmpty(snapshot)) { deleteRecord(key, current); return undefined; }
+        if (snapshotIsEmpty(snapshot) && !hasDraftChatSettings(next)) { deleteRecord(key, current); return undefined; }
         drafts.set(key, next);
         if ([...loaded.values()].some(image => image === undefined)) { const changed = { ...next, updatedAt: now() }; drafts.set(key, changed); markDirty(changed); }
         else if (dirty.has(draftStorageKey(targetId, current.kind, key))) markDirty(next);

@@ -18,6 +18,7 @@ import type {
 
 import type { OpaqueCursor } from "./conversation.js";
 import type {
+  CommandRequestId,
   EnvironmentId,
   EventCursor,
   IdempotencyKey,
@@ -109,6 +110,8 @@ export interface ClientBootstrap {
 export type ClientBootstrapBase = Omit<ClientBootstrap, "snapshot" | "stateVersion" | "cursor">;
 
 export interface CommandOptions {
+  /** Preallocated by a caller persisting the pending command before dispatch. */
+  readonly requestId?: CommandRequestId;
   /** Same key + same command must map to the same semantic input. */
   readonly idempotencyKey?: IdempotencyKey;
 }
@@ -196,9 +199,18 @@ export type {
 
 // BTW snapshot facts are protocol-owned; re-exported so surfaces and transport
 // adapters can type the side-channel without depending on studio-protocol.
+export type { TanSessionView, TanFollowUpEntry, TanStatus, SessionBranchGraph, SessionBranchComparison, SessionRewindTargetOptions } from "@omp-studio/studio-protocol";
 export type { BtwError, BtwErrorCode, BtwSnapshot, BtwStatus } from "@omp-studio/studio-protocol";
 
 export * from "./ids.js";
+export {
+  CHAT_SYSTEM_PROMPT_MAX_BYTES,
+  CHAT_WORKSPACE_ID,
+  DEFAULT_CHAT_SYSTEM_PROMPT,
+  type ChatSystemPromptConfig,
+  type ChatSystemPromptMode,
+  type SessionKind,
+} from "@omp-studio/studio-protocol";
 export * from "./read-models.js";
 export * from "./operations.js";
 export * from "./lifecycle.js";

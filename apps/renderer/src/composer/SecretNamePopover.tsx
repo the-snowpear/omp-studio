@@ -5,8 +5,8 @@ import "./secrets.css";
 
 /** The chip is already session-only before this UI opens. Dismissal never
  * restores the original paste; this form only upgrades an existing grant. */
-export function SecretNamePopover({ onSave, onClose }: { onSave(name: string): Promise<void>; onClose(): void }) {
-  const { resolvedLanguage } = useI18n();
+export function SecretNamePopover({ onSave, onClose, onNotSecret }: { onSave(name: string): Promise<void>; onClose(): void; onNotSecret?: () => Promise<void> }) {
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const name = useRef<HTMLInputElement>(null);
   const inputId = useId();
@@ -27,6 +27,10 @@ export function SecretNamePopover({ onSave, onClose }: { onSave(name: string): P
     <input ref={name} id={inputId} className="input" autoFocus autoComplete="off" spellCheck={false} maxLength={64}
       placeholder={zh ? "名称（可选）" : "Name (optional)"} disabled={busy} />
     <button type="submit" className="btn small" disabled={busy}>{zh ? "保存到保险库" : "Save to vault"}</button>
+    {onNotSecret ? <button type="button" className="btn small ghost" disabled={busy}
+      data-tip={t("r195.secrets.notSecretTip")}
+      onClick={() => { setBusy(true); setFailed(false); void onNotSecret().then(onClose, () => { setFailed(true); }).finally(() => setBusy(false)); }}>
+      {t("r195.secrets.notSecret")}</button> : null}
     <button type="button" className="icon-btn small" onClick={onClose} aria-label={zh ? "仅本会话" : "Session only"}><Icon name="x" extra="sm" /></button>
     <small role="status">{failed ? (zh ? "无法保存，仍为临时锁芯片" : "Not saved; still a session-only chip") : (zh ? "Esc / 留空：仅本会话" : "Esc / leave blank: session only")}</small>
   </form>;

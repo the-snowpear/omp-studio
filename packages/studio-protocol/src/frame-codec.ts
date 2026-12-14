@@ -17,6 +17,12 @@ export class FrameCodecError extends Error {
   }
 }
 
+export class FrameSizeError extends FrameCodecError {
+  constructor(readonly payloadBytes: number, readonly limitBytes: number) {
+    super(`Frame exceeds ${limitBytes} bytes`);
+  }
+}
+
 export function encodeFrame(
   frameId: string,
   runtimeEpoch: RuntimeEpoch,
@@ -35,7 +41,7 @@ export function encodeFrame(
   const payloadLength = LENGTH_PREFIX_BYTES + headerBytes.byteLength + bodyBytes.byteLength;
 
   if (payloadLength > maxBytes) {
-    throw new FrameCodecError(`Frame exceeds ${maxBytes} bytes`);
+    throw new FrameSizeError(payloadLength, maxBytes);
   }
 
   const frame = Buffer.allocUnsafe(LENGTH_PREFIX_BYTES + payloadLength);

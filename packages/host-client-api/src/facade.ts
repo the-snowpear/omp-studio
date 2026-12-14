@@ -24,7 +24,7 @@ import type {
   SurfaceCapabilities,
   Unsubscribe,
 } from "@omp-studio/client-contract";
-import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
 import type {
   CapabilityManifest,
   CommandLedgerEntry,
@@ -431,7 +431,7 @@ export class StudioHostClientFacade implements ClientTransport {
 
   #selection(snapshot: OperatorStateSnapshot | undefined): ClientSelection {
     const environmentId = environmentIdFor(this.#options.authority.authorityId);
-    const activeWorkspaceId = this.#workspace.lastWorkspaceModel?.activeWorkspaceId;
+    const activeWorkspaceId = snapshot?.sessionKind === "chat" ? CHAT_WORKSPACE_ID : this.#workspace.lastWorkspaceModel?.activeWorkspaceId;
     return {
       environmentId,
       ...(snapshot === undefined ? {} : { sessionId: snapshot.sessionId }),
@@ -511,7 +511,12 @@ export class StudioHostClientFacade implements ClientTransport {
     if (receipt.status === "completed" && /^(models\.|config\.)/.test(receipt.commandName)) this.#models.invalidateReads();
     if (receipt.status === "completed" && /^(models\.|skills\.|plugins\.|runtime\.install|config\.)/.test(receipt.commandName) &&
         receipt.commandName !== "skills.managed.list" && receipt.commandName !== "skills.managed.provenance") {
-      this.#options.projectReads?.invalidate();
+      const name = receipt.commandName;
+      if (name.startsWith("skills.") || name.startsWith("plugins.")) {
+        this.#options.projectReads?.invalidate("skills", "agents.definitions", "mcp");
+      } else {
+        this.#options.projectReads?.invalidate();
+      }
       this.#options.archiveTelemetry?.invalidate();
     }
     this.#terminalEmitted.add(requestId);

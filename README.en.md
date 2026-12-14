@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.16 · December 11, 2026** — Restore Composer drafts after restart, rewind or fork conversations, reference other sessions, and track activity and generation speed. This release also adds a terminal context menu and improves conversation switching, Runtime recovery and desktop window crash recovery. Bundled Runtime `19.4.3-studio.6`. [Release notes](docs/releases/v0.2.16.md)
+> **0.2.17** Start a local Chat, open SSH and WSL projects, compare forks, move conversations between projects and download updates in the background. Bundled Runtime `19.5.0-studio.13`. [Release notes](docs/releases/v0.2.17.md)
 >
 > Screenshots use this version’s app components with isolated demo data. Accounts, model names and usage figures are examples. Bring your own model accounts; no provider keys are bundled.
 
@@ -277,7 +277,7 @@ npm run omp:overlay:apply
 npm run preview
 ```
 
-On Windows you can also double-click `preview.cmd` at the repository root; macOS requires Xcode Command Line Tools first.
+On Windows, run `npm run preview` from the repository root; macOS requires Xcode Command Line Tools first.
 
 Linux supports running from source and native packaging via `npm run pack:linux`; see [Linux Client](docs/linux.md) for environment setup, installation, updates, and sandbox notes. Official desktop assets are AppImage / deb; Linux remote archives in Releases support SSH Hosts and the standalone Web workbench.
 

@@ -3,7 +3,7 @@ import type {
   RuntimeEpoch, RuntimeId, SessionId, StateVersion,
 } from "@omp-studio/client-contract";
 import type {
-  RuntimePublication, StudioBtwForward, StudioComputerForward,
+  RuntimePublication, StudioBtwForward, StudioComputerForward, StudioTanForward,
   StudioConversationForward, StudioInteractionForward, StudioTelemetryForward,
 } from "@omp-studio/studio-host";
 import { isAllowListedConversationKind } from "@omp-studio/studio-host";
@@ -18,6 +18,7 @@ function guiInteractionKey(interactionId: string, leaseGeneration: number): stri
 function connectionEquals(left: RuntimeConnection, right: RuntimeConnection): boolean {
   return (
     left.status === right.status &&
+    left.sessionBound === right.sessionBound &&
     left.classification === right.classification &&
     left.runtimeId === right.runtimeId &&
     left.runtimeEpoch === right.runtimeEpoch &&
@@ -77,6 +78,7 @@ export class RuntimeEvents {
     this.#bindConversation();
     this.#bindTelemetry();
     this.#bindBtw();
+    this.#bindTan();
     this.#bindComputer();
     this.#bindInteraction();
   }
@@ -88,7 +90,7 @@ export class RuntimeEvents {
     if (prev === undefined || connectionEquals(prev, next)) {
       return;
     }
-    if (prev.status !== "connected" || next.status !== "connected") {
+    if (prev.status !== "connected" || next.status !== "connected" || prev.sessionBound !== next.sessionBound) {
       this.#snapshotReplayRequired = true;
       this.#lastGuiInteractionKey = undefined;
     }
@@ -161,7 +163,7 @@ export class RuntimeEvents {
     this.syncRuntimeEvents();
     const version = snapshot.stateVersion;
     const currentConnection = this.#lastEmittedConnection;
-    const ready = currentConnection?.status === "connected"
+    const ready = currentConnection?.status === "connected" && currentConnection.sessionBound
       && currentConnection.runtimeId === snapshot.runtimeId
       && currentConnection.runtimeEpoch === snapshot.runtimeEpoch;
     const identityChanged =
@@ -286,6 +288,27 @@ export class RuntimeEvents {
       occurredAt: envelope.occurredAt,
       change: envelope.event,
     });
+  }
+
+  #bindTan(): void {
+    const runtime = this.#context.options.runtime;
+    const listener = ({ sessionId, envelope }: StudioTanForward) => {
+      this.syncRuntimeEvents();
+      const snapshot = this.#context.runtime.currentSnapshotRef();
+      if (!snapshot || envelope.runtimeEpoch !== snapshot.runtimeEpoch || sessionId !== snapshot.sessionId) return;
+      this.#context.bus.emit({
+        kind: "tan.changed",
+        sessionId: sessionId as SessionId,
+        eventSeq: Number(envelope.eventSeq),
+        runtimeEpoch: envelope.runtimeEpoch,
+        stateVersion: envelope.stateVersion,
+        occurredAt: envelope.occurredAt,
+        tan: envelope.event.tan,
+      });
+    };
+    this.#context.subscriptions.tan = runtime?.onTanEvent
+      ? runtime.onTanEvent(listener)
+      : this.#context.runtime.runtimeSession()?.onTanEvent?.(listener);
   }
 
   #bindBtw(): void {

@@ -36,7 +36,13 @@ async function openWorkspace(client: StudioClient, workspaceId: string, fresh: b
 }
 
 /** The Runtime independently fences the first prompt until this choice has been resolved. */
-export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(blocked: boolean): void; onOpenWorkspace?: ((workspaceId: string) => Promise<void>) | undefined }) {
+export interface DraftWorktreeChoice {
+  context: NonNullable<FeatureSettingsProps["context"]>;
+  onOpenWorkspace(workspaceId: string): Promise<void>;
+  onResolved(): void;
+}
+
+export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(blocked: boolean): void; onOpenWorkspace?: ((workspaceId: string) => Promise<void>) | undefined; onResolved?: () => void }) {
   const { preview } = usePreviewMode(), { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const [phase, setPhase] = useState<"idle" | "checking" | "ask" | "creating" | "continuing" | "failed">("idle"), [error, setError] = useState("");
   const [dismissed, setDismissed] = useState(false);
@@ -49,6 +55,12 @@ export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(
   const supported = !!props.context?.capabilities?.capabilities.some(row => row.id === "worktrees.session.startPolicy" && row.grade !== "unavailable");
   const enabled = !preview && supported && props.context?.available && props.client && props.context.sessionId;
   const gate = props.onGateChange;
+  // Dropping the gate during a rebind is not consent to send in the old workspace.
+  const finish = useCallback(() => {
+    setPhase("idle");
+    gate(false);
+    props.onResolved?.();
+  }, [gate, props.onResolved]);
   const create = useCallback(async (current: number) => {
     const sessionId = currentSessionId(props.client, props.context?.sessionId);
     if (!props.client || !sessionId || lock.current) return;
@@ -71,10 +83,10 @@ export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(
         if (movingSession.current === sessionId) movingSession.current = undefined;
       }
       if (createdWorkspace.current?.sessionId === sessionId) createdWorkspace.current = undefined;
-      if (epoch.current === current) { setPhase("idle"); gate(false); }
+      if (epoch.current === current) finish();
     } catch (cause) { if (epoch.current === current) { setPhase("failed"); setError(hostErrorMessage(cause, "Worktree creation failed")); } }
     finally { if (epoch.current === current) lock.current = false; }
-  }, [props.client, props.context?.sessionId, gate]);
+  }, [props.client, props.context?.sessionId, finish]);
   useLayoutEffect(() => {
     const activeSessionId = props.context?.sessionId;
     const operationSessionId = currentSessionId(props.client, activeSessionId);
@@ -86,7 +98,7 @@ export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(
       if (current !== epoch.current) return;
       if (createdWorkspace.current?.sessionId === operationSessionId) {
         setPhase("ask");
-      } else if (!policy.eligible || policy.policy === "off") { setPhase("idle"); gate(false); }
+      } else if (!policy.eligible || policy.policy === "off") finish();
       else if (policy.policy === "create") void create(current);
       else setPhase("ask");
     }).catch(cause => {
@@ -100,7 +112,7 @@ export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(
       setPhase("failed"); setError(message);
     });
     return () => { if (!operationSessionId || movingSession.current !== operationSessionId) { epoch.current++; gate(false); } };
-  }, [enabled, props.context?.sessionId, props.client, create, gate, policyRetry]);
+  }, [enabled, props.context?.sessionId, props.client, create, gate, finish, policyRetry]);
   useEffect(() => () => { epoch.current++; gate(false); }, [gate]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") setDismissed(true); };
@@ -113,7 +125,7 @@ export function WorktreeLaunchGate(props: FeatureSettingsProps & { onGateChange(
     const sessionId = currentSessionId(props.client, props.context?.sessionId);
     if (!props.client || !sessionId) { setPhase("idle"); gate(false); return; }
     const current = epoch.current; lock.current = true; setPhase("continuing"); setError("");
-    try { await invoke(props.client, "worktrees.session.continueHere", { sessionId }); if (epoch.current === current) { createdWorkspace.current = undefined; setPhase("idle"); gate(false); } }
+    try { await invoke(props.client, "worktrees.session.continueHere", { sessionId }); if (epoch.current === current) { createdWorkspace.current = undefined; finish(); } }
     catch (cause) { if (epoch.current === current) { setPhase("failed"); setError(hostErrorMessage(cause, "Cannot continue in this workspace")); } }
     finally { if (epoch.current === current) lock.current = false; }
   }

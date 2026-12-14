@@ -93,7 +93,8 @@ const remoteApi: RemoteApi = {
     return result.accepted;
   },
   directories: (id, path) => ipcRenderer.invoke(REMOTE_CHANNELS.directories, id, path),
-  register: (id, path) => ipcRenderer.invoke(REMOTE_CHANNELS.register, id, path),
+  register: (id, path, name) => ipcRenderer.invoke(REMOTE_CHANNELS.register, id, path, name),
+  forgetWorkspace: (id, workspaceId) => ipcRenderer.invoke(REMOTE_CHANNELS.forgetWorkspace, id, workspaceId),
   onEvent: listener => subscribeChannel(ipcRenderer, REMOTE_CHANNELS.event, listener),
   onChanged: listener => subscribeChannel(ipcRenderer, REMOTE_CHANNELS.changed, listener),
 };

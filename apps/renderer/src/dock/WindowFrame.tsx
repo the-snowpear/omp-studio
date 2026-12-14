@@ -1,3 +1,4 @@
+import { useSurfaceDocument } from "./SurfaceContext";
 import { useWindowOrder } from "./windowOrder";
 import { useRef, type HTMLAttributes, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Icon, type IconName } from "../icons";
@@ -22,6 +23,8 @@ export function WindowFrame({ title, icon, tint = "violet", titleContent, titleE
   onRectChange: (rect: DockRect) => void; onMeasure?: () => void;
   onControl: (action: "minimize" | "maximize") => void; onClose: () => void; closeLabel?: string;
 }) {
+  const surface = useSurfaceDocument();
+  const nativeControls = nativeKey && surface.documentElement.dataset.floatChrome === "native-hidden";
   const stacking = useWindowOrder(order, { id: windowId, visible: visible && !preview });
   const ownRef = useRef<HTMLDivElement>(null), frame = frameRef ?? ownRef;
   const { resolvedLanguage } = useI18n();
@@ -49,12 +52,14 @@ export function WindowFrame({ title, icon, tint = "violet", titleContent, titleE
     onFocusCapture={event => { frameProps?.onFocusCapture?.(event); if (!preview) stacking.raise(); }}
     style={{ left: bounds.x + rect.x, top: bounds.y + rect.y, width: rect.width, height: rect.height, zIndex: 31 + stacking.index * 2, ...frameProps?.style }}>
     <header className="dock-float-titlebar" tabIndex={0} onPointerDown={onTitleDrag} onContextMenu={onTitleContextMenu} onKeyDown={onTitleKeyDown}
-      onDoubleClick={event => { if (!(event.target as Element).closest("button:not([data-window-drag])")) onControl("maximize"); }}>
+      onDoubleClick={event => { if (!nativeControls && !(event.target as Element).closest("button:not([data-window-drag])")) onControl("maximize"); }}>
       <span className="dock-float-title">{titleContent ?? <><i className="dock-window-mark" aria-hidden="true"><Icon name={icon} extra="sm" /></i><span>{title}</span></>}{titleExtra}</span>
       {controls}
-      <button type="button" className="dock-icon-button" aria-label={text("最小化浮窗", "Minimize window")} data-tip={text("最小化", "Minimize")} onClick={() => onControl("minimize")}><Icon name="minimize" extra="sm" /></button>
-      {maximizeButton ?? <button type="button" className="dock-icon-button" aria-label={maximized ? text("还原浮窗", "Restore window") : text("最大化浮窗", "Maximize window")} data-tip={maximized ? text("还原", "Restore") : text("最大化", "Maximize")} onClick={() => onControl("maximize")}><Icon name={maximized ? "restore" : "maximize"} extra="sm" /></button>}
-      <button type="button" className="dock-icon-button" aria-label={closeLabel ?? text("隐藏整个浮窗", "Hide window group")} data-tip={closeLabel ?? text("隐藏整组", "Hide group")} onClick={onClose}><Icon name="x" extra="sm" /></button>
+      {!nativeControls && <>
+        <button type="button" className="dock-icon-button" aria-label={text("最小化浮窗", "Minimize window")} data-tip={text("最小化", "Minimize")} onClick={() => onControl("minimize")}><Icon name="minimize" extra="sm" /></button>
+        {maximizeButton ?? <button type="button" className="dock-icon-button" aria-label={maximized ? text("还原浮窗", "Restore window") : text("最大化浮窗", "Maximize window")} data-tip={maximized ? text("还原", "Restore") : text("最大化", "Maximize")} onClick={() => onControl("maximize")}><Icon name={maximized ? "restore" : "maximize"} extra="sm" /></button>}
+        <button type="button" className="dock-icon-button" aria-label={closeLabel ?? text("隐藏整个浮窗", "Hide window group")} data-tip={closeLabel ?? text("隐藏整组", "Hide group")} onClick={onClose}><Icon name="x" extra="sm" /></button>
+      </>}
     </header>
     {tabs}{children}{menu}
     {!nativeKey && !maximized && !locked && !preview && resizable && ["n", "e", "s", "w", "ne", "se", "sw", "nw"].map(direction => <div key={direction} className={`dock-float-resizer dock-float-resizer-${direction}`} onPointerDown={event => resize(event, direction)} aria-hidden="true" />)}

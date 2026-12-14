@@ -1,5 +1,7 @@
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { Locale } from "../i18n/types";
+import { activeLanguage, pendingDesktopLanguage } from "../i18n";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { estimateValueBytes } from "../valueBytes";
 
@@ -84,6 +86,9 @@ export function bindConnectionReads(client: StudioClient, target: StudioClient):
 }
 type CacheScope = { workspaceId?: string | undefined; sessionId?: string | undefined; locale?: string | undefined; key?: unknown };
 function cacheOwner(client: object): ConnectionReads | undefined { return bindings.get(client as ReadClient)?.owner ?? targets.get(client as StudioClient); }
+const unboundDisplay = { getSnapshot: () => 0, subscribe: (_listener: () => void) => () => {} };
+/** One authority observer per connection, shared by all mounted model pickers. */
+export function connectionDisplaySource(client?: object) { return (client && cacheOwner(client)?.displaySource) || unboundDisplay; }
 function connectionKey(owner: ConnectionReads, client: object, name: string, scope: CacheScope): string {
   return `${scope.workspaceId ?? bindings.get(client as ReadClient)?.workspaceId ?? ""}\0${name}\0${JSON.stringify([owner.authorityEpoch, scope.sessionId, scope.locale, scope.key])}`;
 }
@@ -91,6 +96,20 @@ function connectionKey(owner: ConnectionReads, client: object, name: string, sco
 export function getConnectionCached<T>(client: object, name: string, scope: CacheScope): T | undefined {
   const owner = cacheOwner(client);
   return owner?.metadata.get(connectionKey(owner, client, name, scope)) as T | undefined;
+}
+/** Only the latest independent read may publish display data. Invalidation also clears pending slots. */
+export function beginConnectionDisplay(client: object, name: string, scope: { workspaceId: string; locale: Locale }, read: Promise<unknown>, ttl: number) {
+  const owner = cacheOwner(client);
+  if (!owner) return;
+  // Bootstrap may announce the first authority epoch during this read. Compute the cache key on completion.
+  const slot = `${scope.workspaceId}\0${name}\0display:${scope.locale}`;
+  owner.pending.set(slot, read);
+  return (project?: () => unknown) => {
+    if (owner.pending.get(slot) !== read) return;
+    owner.pending.delete(slot);
+    if (project && cacheOwner(client) === owner) owner.metadata.set(connectionKey(owner, client, name, scope), project(), ttl);
+    owner.releaseRoot();
+  };
 }
 export function invalidateConnectionCached(client: object, workspaceId: string, prefix: string): void {
   const owner = cacheOwner(client);
@@ -100,14 +119,14 @@ export function invalidateConnectionCached(client: object, workspaceId: string, 
   for (const key of owner.metadata.entries.keys()) if (key.startsWith(keyPrefix)) owner.metadata.delete(key);
   for (const key of owner.pending.keys()) if (key.startsWith(keyPrefix)) owner.pending.delete(key);
 }
-export function readConnectionCached<T>(client: object, name: string, scope: CacheScope, load: () => Promise<T>, ttl: number | ((value: T) => number) = 3_000, force = false): Promise<T> {
+export function readConnectionCached<T>(client: object, name: string, scope: CacheScope, load: () => Promise<T>, ttl: number | ((value: T) => number) = 3_000, force: boolean | "revalidate" = false): Promise<T> {
   const owner = cacheOwner(client);
   if (!owner) return load();
   const key = connectionKey(owner, client, name, scope), epoch = owner.epoch;
   const cached = owner.metadata.get(key) as T | undefined;
   if (!force && cached !== undefined) return Promise.resolve(cached);
   const pending = owner.pending.get(key);
-  if (pending && !force) return pending as Promise<T>;
+  if (pending && force !== true) return pending as Promise<T>;
   owner.retainRoot();
   const task = load().then(value => {
     if (epoch === owner.epoch && owner.pending.get(key) === task) owner.metadata.set(key, value, typeof ttl === "number" ? ttl : ttl(value));
@@ -118,6 +137,41 @@ export function readConnectionCached<T>(client: object, name: string, scope: Cac
   });
   owner.pending.set(key, task);
   return task;
+}
+
+type SecondaryName = "models.get" | "skills.get" | "mcp.get" | "history.list" | "settings.registry.read" | "session.lease.read" | "stats.dashboard";
+type SecondaryScope = CacheScope & { locale: Locale };
+
+/** The route and its page share a single read, even if it finishes during page exit. */
+export function secondaryRead<K extends SecondaryName>(client: StudioClient, name: K, scope: SecondaryScope, input: QueryInput<K>) {
+  // A desktop root may open a page before it owns a conversation context.
+  if (!cacheOwner(client) && "getState" in client) connectionReads(client);
+  const key = { ...scope, key: ["secondary", input, scope.key] };
+  type Display = { data: QueryResult<K>; prefetchedUntil: number };
+  const cached = () => getConnectionCached<Display>(client, name, key);
+  const invalidate = () => {
+    const owner = cacheOwner(client);
+    if (!owner) return;
+    const slot = connectionKey(owner, client, name, key);
+    owner.metadata.delete(slot);
+    owner.pending.delete(slot);
+  };
+  const refresh = async (prefetch = false) => {
+    const sync = pendingDesktopLanguage(scope.locale);
+    if (sync) await sync;
+    const hit = cached();
+    if (!prefetch && hit && hit.prefetchedUntil > Date.now()) {
+      hit.prefetchedUntil = 0;
+      return hit.data;
+    }
+    const result = await readConnectionCached(client, name, key, async () => ({
+      data: await client.query(name, input),
+      prefetchedUntil: prefetch ? Date.now() + 2_000 : 0,
+    }), 300_000, "revalidate");
+    if (!prefetch) result.prefetchedUntil = 0;
+    return result.data;
+  };
+  return { peek: () => cached()?.data, invalidate, refresh, preload: () => { void refresh(true).catch(() => {}); } };
 }
 
 /** Pointer intent only. Aborting drops queued work and prevents late cache writes. */
@@ -182,7 +236,17 @@ class ConnectionReads {
   readonly pending = new Map<string, Promise<unknown>>();
   readonly usage = new Map<Locale, { model: TokenUsageReadModel; expires: number }>();
   readonly usagePending = new Map<Locale, Promise<TokenUsageReadModel>>();
-  #usageEpoch = 0;
+  /** Connection lifetime, separate from ordinary project metadata invalidations. */
+  generation = 0;
+  readonly #displayListeners = new Set<() => void>();
+  readonly displaySource = {
+    getSnapshot: () => this.generation,
+    subscribe: (listener: () => void) => {
+      this.#displayListeners.add(listener);
+      this.retainRoot();
+      return () => { this.#displayListeners.delete(listener); this.releaseRoot(); };
+    },
+  };
   foreground = 0;
   background: Promise<unknown> = Promise.resolve();
   prefetchSupported = true;
@@ -207,10 +271,12 @@ class ConnectionReads {
     }));
   }
   releaseRoot() {
-    if (this.usagePending.size || this.pending.size || [...this.projects.values()].some(project => project.users > 0)) return;
+    if (this.#displayListeners.size || this.usagePending.size || this.pending.size || [...this.projects.values()].some(project => project.users > 0)) return;
     clearTimeout(this.#rootTimer);
     this.#rootTimer = setTimeout(() => {
       this.#offRoot?.(); this.#offRoot = undefined;
+      // A replacement authority cannot be observed while the connection has no listeners.
+      this.invalidateMetadata();
       this.#unregister?.(); this.#unregister = undefined;
     }, 30_000);
   }
@@ -218,23 +284,39 @@ class ConnectionReads {
   invalidate() {
     this.invalidateMetadata(); this.pages.clear();
     for (const project of this.projects.values()) project.discardPendingPages();
-    this.#usageEpoch++; this.usage.clear(); this.usagePending.clear();
+    this.generation++; this.usage.clear(); this.usagePending.clear();
+    for (const listener of this.#displayListeners) listener();
   }
   observeAuthority(event: ClientEvent) {
     const authority = String(event.authorityEpoch);
     if (this.authorityEpoch !== undefined && this.authorityEpoch !== authority) this.invalidate();
     this.authorityEpoch = authority;
     if (event.kind === "resync.required") this.invalidate();
+    if (event.kind !== "command.receipt" || event.receipt.status !== "completed") return;
+    const name = event.receipt.commandName;
+    if (/^(models\.presets\.list|skills\.managed\.(list|provenance)|accounts\.status(\.details)?|settings\.registry\.read|runtime\.settings\.get)$/.test(name)) return;
+    const prefixes = /^(models\.|config\.|runtime\.install|accounts\.|(?:runtime\.)?settings\.)/.test(name)
+      ? ["models.", "accounts.", "settings.", "agents.definitions."]
+      : /^(skills\.|plugins\.)/.test(name) ? ["skills.", "mcp.", "agents.definitions.", "commands."]
+      : name.startsWith("mcp.") ? ["mcp."]
+      : name.startsWith("agents.definition.") ? ["agents.definitions."]
+      : /^(session\.(history\.|archive|unarchive|delete|create)|core\.prompt)/.test(name) ? ["history.list", "session.lease."]
+      : [];
+    if (!prefixes.length) return;
+    // Multiple workspace contexts can share the same configuration files.
+    const matches = (key: string) => prefixes.some(prefix => key.includes(`\0${prefix}`));
+    for (const key of this.metadata.entries.keys()) if (matches(key)) this.metadata.delete(key);
+    for (const key of this.pending.keys()) if (matches(key)) this.pending.delete(key);
   }
   readUsage(locale: Locale): Promise<TokenUsageReadModel> {
     const cached = this.usage.get(locale);
     if (cached && cached.expires > Date.now()) return Promise.resolve(cached.model);
     const pending = this.usagePending.get(locale);
     if (pending) return pending;
-    const epoch = this.#usageEpoch;
+    const epoch = this.generation;
     this.retainRoot();
     const task = this.target.query("usage.get", {}).then(model => {
-      if (epoch === this.#usageEpoch) this.usage.set(locale, { model, expires: Date.now() + USAGE_TTL_MS });
+      if (epoch === this.generation) this.usage.set(locale, { model, expires: Date.now() + USAGE_TTL_MS });
       return model;
     }).finally(() => {
       if (this.usagePending.get(locale) === task) this.usagePending.delete(locale);
@@ -331,7 +413,6 @@ export class ProjectReads {
     }
     if (event.kind === "command.receipt" && event.receipt.status === "completed") {
       const name = event.receipt.commandName;
-      if (/^(models\.|skills\.|plugins\.|config\.|runtime\.install)/.test(name)) this.owner.invalidateMetadata();
       if (name !== "session.titles.inspect" && /^(session\.|timeTravel\.|core\.prompt)/.test(name)) {
         this.invalidate("history.list");
         const result = event.receipt.result as { sessionId?: SessionId } | undefined;
@@ -364,14 +445,15 @@ export class ProjectReads {
     for (const key of this.owner.pending.keys()) if (key.startsWith(`${this.workspaceId}\0${prefix}`)) this.owner.pending.delete(key);
   }
   async read<K extends QueryName>(name: K, input: QueryInput<K>, background = false): Promise<QueryResult<K>> {
-    const key = `${this.workspaceId}\0${name}\0${JSON.stringify(input)}`, epoch = this.owner.epoch;
+    const locale = name === "skills.get" || name === "history.list" ? activeLanguage() : undefined;
+    const key = `${this.workspaceId}\0${name}\0${JSON.stringify([locale, input])}`, epoch = this.owner.epoch;
     const cached = this.owner.metadata.get(key);
     if (cached !== undefined) { sessionSwitchPerformance.mark("project.cache.hit"); return cached as QueryResult<K>; }
     const pending = this.owner.pending.get(key);
     if (pending) return pending as Promise<QueryResult<K>>;
     if (!background) this.owner.foreground++;
     const task = this.client().then(client => client.query(name, input)).then(result => {
-      if (epoch === this.owner.epoch) this.owner.metadata.set(key, result, metadataTtl[name] ?? 3_000);
+      if (epoch === this.owner.epoch && this.owner.pending.get(key) === task) this.owner.metadata.set(key, result, metadataTtl[name] ?? 3_000);
       return result;
     }).finally(() => {
       if (!background) this.owner.foreground--;
@@ -419,11 +501,11 @@ export class ProjectReads {
       if (signal.aborted) return;
       await wait(2000);
       if (!await idle()) return;
-      await this.read("skills.get", {}, true).catch(() => {});
+      if (this.workspaceId !== CHAT_WORKSPACE_ID) await this.read("skills.get", {}, true).catch(() => {});
       if (!await idle()) return;
       const history = await this.read("history.list", { workspaceId: this.workspaceId, limit: WARM_HISTORY_SCAN_LIMIT, status: "active" }, true);
       if (!await idle()) return;
-      await this.read("git.repository.summary", { workspaceId: this.workspaceId }, true).catch(() => {});
+      if (this.workspaceId !== CHAT_WORKSPACE_ID) await this.read("git.repository.summary", { workspaceId: this.workspaceId }, true).catch(() => {});
       if (!this.owner.prefetchSupported) return;
       let warmed = 0;
       for (const row of history.entries.slice(0, WARM_HISTORY_SCAN_LIMIT)) {

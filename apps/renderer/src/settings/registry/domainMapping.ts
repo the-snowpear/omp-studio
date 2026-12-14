@@ -39,3 +39,10 @@ export function settingsRegistryGroup(item: Pick<SettingsRegistryItem, "id" | "t
   const prefix = PREFIX_GROUPS.find(([name]) => item.id.startsWith(name));
   return prefix?.[1] ?? NATIVE_GROUPS[item.group ?? ""] ?? TAB_GROUPS[item.tab] ?? "maintenance";
 }
+
+export const registryCustomSettingIds: ReadonlySet<string> = new Set([
+  "task.steps", "task.autoParallel", "computer.enabled", "computer.display", "computer.maxWidth", "computer.maxHeight", "computer.takeover",
+  "stt.enabled", "stt.language", "stt.submitTrigger", "todo.backend", "spelling.autocomplete",
+  // Studio GUI owns unified desktop notification controls in LocalSettings; avoid rendering duplicate CLI-only toggles.
+  "completion.notify", "error.notify", "ask.notify",
+]);

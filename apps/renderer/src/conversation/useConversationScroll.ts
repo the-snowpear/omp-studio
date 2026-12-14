@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject, type UIEvent } from "react";
 import { cancelConversationReflow, isConversationReflowing, isConversationReflowScroll, registerConversationScroll } from "./conversationReflow";
 import { CONVERSATION_REVEAL } from "./conversationReveal";
+import { MOTION_MS, motionReduced } from "../motion";
 
 export const FOLLOW_THRESHOLD_PX = 72;
 export const AT_TAIL_PX = 1;
@@ -8,6 +9,12 @@ export const AT_TAIL_PX = 1;
  *  FOLLOW_THRESHOLD_PX 以内，此刻按「接近底部」回钉，贴底 writer 会在下一帧
  *  内容增长时把页面拽回底部——观感是滚一格被弹回去，滚很多下才挣脱。 */
 export const UNPIN_REPIN_GRACE_MS = 500;
+/** The tail glide closes about 63% of the remaining distance in this long: a line lands in ~3 of these. */
+const GLIDE_TAU_MS = MOTION_MS.base / 3;
+/** A conversation opening (or switching) lands at its tail at once for this long. */
+const GLIDE_AFTER_OPEN_MS = MOTION_MS.flash;
+/** Growth taller than this share of the viewport lands at once: gliding it would scroll past unread text. */
+const GLIDE_MAX_VIEWPORTS = 0.75;
 export type ScrollDirection = "up" | "down";
 export function distanceFromBottom(el: { scrollHeight: number; scrollTop: number; clientHeight: number }): number { return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight); }
 export function shouldFollow(distance: number, threshold = FOLLOW_THRESHOLD_PX): boolean { return distance <= threshold; }
@@ -130,13 +137,59 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
    * frame's pre-paint ResizeObserver window and the reader sees no intermediate
    * position.
    */
-  const stickToTail = useCallback(() => {
+  const glideFrame = useRef(0);
+  const openedAt = useRef(0);
+  const viewportHeight = useRef(0);
+  const stopGlide = useCallback(() => {
+    if (glideFrame.current !== 0) cancelAnimationFrame(glideFrame.current);
+    glideFrame.current = 0;
+  }, []);
+  /*
+   * `glide` is for content that grew while you watch (a message arriving, a
+   * line of a streaming reply, a tool card opening): the tail is caught up over
+   * a few frames instead of in one, so each new line slides in rather than
+   * jumping the text by a line height. Opening a conversation, a resized
+   * window, reflow and large insertions still land in the same frame.
+   */
+  const stickToTail = useCallback((glide = false) => {
     const el = scrollerRef.current;
     if (el === null || !pinned.current) return;
-    el.scrollTop = el.scrollHeight;
-    lastStickTop.current = el.scrollTop;
-    lastScrollTop.current = el.scrollTop;
-  }, [scrollerRef]);
+    const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+    const snap = !glide || gap <= 1 || gap > el.clientHeight * GLIDE_MAX_VIEWPORTS
+      || performance.now() - openedAt.current < GLIDE_AFTER_OPEN_MS
+      || typeof requestAnimationFrame !== "function" || motionReduced() || isConversationReflowing(el);
+    if (snap) {
+      stopGlide();
+      el.scrollTop = el.scrollHeight;
+      lastStickTop.current = el.scrollTop;
+      lastScrollTop.current = el.scrollTop;
+      return;
+    }
+    if (glideFrame.current !== 0) return;
+    let last = 0;
+    const step = (now: number) => {
+      glideFrame.current = 0;
+      if (!pinned.current || !el.isConnected) return;
+      const target = el.scrollHeight - el.clientHeight;
+      const remaining = target - el.scrollTop;
+      if (remaining <= 0.5) return;
+      const elapsed = last === 0 ? 16 : Math.min(MOTION_MS.fast, Math.max(0, now - last));
+      last = now;
+      const prevTop = el.scrollTop;
+      const move = Math.max(1, remaining * (1 - Math.exp(-elapsed / GLIDE_TAU_MS)));
+      el.scrollTop = Math.min(target, prevTop + move);
+      lastStickTop.current = el.scrollTop;
+      lastScrollTop.current = el.scrollTop;
+      // Non-integer DPI scaling (e.g. 125%/150% on Windows) can clamp scrollTop
+      // slightly below the integer `scrollHeight - clientHeight`; stop once
+      // scrollTop stops advancing so rAF never spins while idle.
+      if (el.scrollTop <= prevTop + 0.01) return;
+      if (target - el.scrollTop <= 0.5) return;
+      glideFrame.current = requestAnimationFrame(step);
+    };
+    glideFrame.current = requestAnimationFrame(step);
+  }, [scrollerRef, stopGlide]);
+  useEffect(() => stopGlide, [stopGlide]);
   /* 脱离即亮「回到最新」：读者主动离开尾部（手势/锚定/加载更早），不管之后有没有
      新内容到达，按钮都要出现——它此刻的功能是「回去的入口」，不只是「新内容提示」。
      （按钮已外发为宿主 slot，固定在输入框右上角；此处状态与 sticky 时代一致。）
@@ -159,10 +212,11 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     }
   }, [pin, scrollerRef]);
   const detachFromLatest = useCallback(() => {
+    stopGlide();
     const el = scrollerRef.current;
     if (el !== null) cancelConversationReflow(el);
     setPinned(false);
-  }, [scrollerRef, setPinned]);
+  }, [scrollerRef, setPinned, stopGlide]);
   const jumpToLatest = useCallback(() => {
     const el = scrollerRef.current;
     if (el === null) return;
@@ -225,7 +279,7 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
   /* Identity reset must run before the initial ResizeObserver stick. A reader
      may have left the previous session halfway up; the new session still opens
      at its own tail before it becomes visible. */
-  useLayoutEffect(() => { pinned.current = pin === "bottom"; setFollow(pin === "bottom"); setHasNewContent(false); anchor.current = null; lastScrollTop.current = 0; lastStickTop.current = 0; unpinnedAt.current = 0; }, [identityKey, pin]);
+  useLayoutEffect(() => { stopGlide(); openedAt.current = performance.now(); pinned.current = pin === "bottom"; setFollow(pin === "bottom"); setHasNewContent(false); anchor.current = null; lastScrollTop.current = 0; lastStickTop.current = 0; unpinnedAt.current = 0; }, [identityKey, pin, stopGlide]);
   useLayoutEffect(() => {
     const el = scrollerRef.current;
     return el === null ? undefined : registerConversationScroll(el, identityKey, () => pinned.current);
@@ -239,20 +293,23 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     // Top-pinned surfaces (welcome) open at 0 — nothing else ever writes this
     // position, so a switch away from a bottom-pinned transcript lands the
     // welcome at its top instead of wherever the transcript was scrolled.
-    if (pin === "top") el.scrollTop = 0;
+    if (pin === "top") { el.scrollTop = 0; return; }
     if (doc === null || typeof ResizeObserver !== "function") return;
     const handleResize = () => {
       if (el.scrollHeight <= el.clientHeight + 1 && !isConversationReflowing(el)) {
-        if (pin === "bottom") {
-          pinned.current = true;
-          setFollow(true);
-        }
+        pinned.current = true;
+        setFollow(true);
         setHasNewContent(false);
       }
       if (pinned.current) {
-        stickToTail();
+        // The transcript grew inside an unchanged viewport: glide. The
+        // viewport itself changed size (window, composer, panels): land.
+        const resized = el.clientHeight !== viewportHeight.current;
+        viewportHeight.current = el.clientHeight;
+        stickToTail(!resized);
       }
     };
+    viewportHeight.current = el.clientHeight;
     const observer = new ResizeObserver(handleResize);
     observer.observe(doc);
     observer.observe(el);
@@ -269,21 +326,15 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     if (pending !== null && !loadingOlder && (firstItemId(el) !== previousFirst.current || el.scrollHeight > pending.scrollHeight + 0.5)) {
       restoreAnchor(el, pending); anchor.current = null; return;
     }
-    const canScroll = el.scrollHeight > el.clientHeight + 1;
-    if (pin === "bottom" && pinned.current) {
-      stickToTail();
+    if (pin === "top") return;
+    if (pinned.current) {
+      stickToTail(!settling);
       setHasNewContent(false);
       return;
     }
     // Prepending older pages is not new content: flagging it pops "back to
     // latest" while the reader is deliberately moving away from the tail.
-    if (pin === "bottom" && !loadingOlder && anchor.current === null) {
-      if (canScroll && !pinned.current && distanceFromBottom(el) > AT_TAIL_PX) {
-        setHasNewContent(true);
-      } else {
-        setHasNewContent(false);
-      }
-    }
+    if (!loadingOlder && anchor.current === null) setHasNewContent(distanceFromBottom(el) > AT_TAIL_PX);
   }, [contentKey, itemCount, loadingOlder, pin, scrollerRef, stickToTail, settling]);
   return { follow, hasNewContent, onScroll, jumpToLatest, preparePrepend, detachFromLatest };
 }

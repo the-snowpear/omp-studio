@@ -1,5 +1,5 @@
 import type { CommandInput, CommandResult, GitLabQuery, QueryInput, QueryResult } from "@omp-studio/client-contract";
-import type { ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
+import type { ModelServicesCommandResultMap, SessionKind } from "@omp-studio/studio-protocol";
 import type { ManagedSkillSourceRegistry } from "./managed-skill-provenance.js";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "@omp-studio/client-contract";
 /**
@@ -116,6 +116,7 @@ import {
   type HostBackend,
   type RuntimePublication,
   type StudioBtwForward,
+  type StudioTanForward,
   type StudioConversationForward,
   type StudioInteractionForward,
   type StudioTelemetryForward,
@@ -320,6 +321,7 @@ export interface HostRuntimeAccess {
   readonly onConversationResync?: (listener: (reason: string) => void) => () => void;
   readonly onTelemetryEvent?: (listener: (event: StudioTelemetryForward) => void) => () => void;
   readonly onInteractionEvent?: (listener: (event: StudioInteractionForward) => void) => () => void;
+  readonly onTanEvent?: (listener: (event: StudioTanForward) => void) => () => void;
   readonly onBtwEvent?: (listener: (event: StudioBtwForward) => void) => () => void;
   /** Optional for older Runtime/composition roots; no command/receipt fallback. */
   readonly readComputer?: StudioRuntimeSessionController["readComputer"];
@@ -356,7 +358,8 @@ export type HostInvokeOutcome =
   | ModelServicesCommandResultMap[keyof ModelServicesCommandResultMap];
 
 /** One session-history row as supplied by the Host-side catalog provider. */
-export interface HostCatalogEntry {
+export interface HostCatalogEntry extends Pick<import("@omp-studio/studio-host").SessionCatalogEntry, "parentSessionId" | "rootSessionId" | "forkPointId" | "originLeafId" | "branchCount" | "branches"> {
+  readonly sessionKind?: SessionKind;
   readonly waitingForApproval?: boolean;
   readonly lastTurnError?: boolean;
   /** Opaque OMP session identity; the facade derives all public ids from it deterministically. */
@@ -374,6 +377,8 @@ export interface HostCatalogEntry {
   readonly origin?: "studio" | "cli" | "unknown";
   /** OMP v18 global session pin state; absent is treated as unpinned for old providers. */
   readonly pinned?: boolean;
+  /** Opaque identity of the session this one was forked from. */
+  readonly forkedFromSessionId?: string;
 }
 
 /**
@@ -390,11 +395,11 @@ export interface HostSessionCatalogProvider {
     readonly entry: HostCatalogEntry;
   }[]>;
   /**
-   * Resolve a thread id to its session when the session is not in any list
+   * Resolve a thread id to its session identity and kind when it is not in any list
    * view — a fresh session without a conversation message yet. Returns
    * undefined when no catalog session derives the given thread id.
    */
-  resolveThreadId?(threadId: string): Promise<string | undefined>;
+  resolveThread?(threadId: string): Promise<Pick<HostCatalogEntry, "sessionId" | "sessionKind"> | undefined>;
 }
 
 export type HostManagedSkillSources = (
@@ -523,7 +528,7 @@ export interface HostModelsService {
   setRoleStorage(input: { readonly storage: "global" | "project" }): ConfigWriteResult | Promise<ConfigWriteResult>;
   setFallback(input: ModelFallbackSetInput): ConfigWriteResult | Promise<ConfigWriteResult>;
   setProviderOrder(input: { readonly order: ReadonlyArray<string> }): ConfigWriteResult | Promise<ConfigWriteResult>;
-  writeModelsYml(input: {
+  writeModelsYml(input: { readonly fallbackImageCountBudget: number | "off" | null; readonly expectedHash?: string } | {
     readonly text: string;
     readonly expectedHash?: string;
     readonly overlay?: ModelProviderUpsertInput;
@@ -700,7 +705,7 @@ export interface HostUsageService {
    * Loopback endpoint of the native statistics dashboard. Starts the dashboard
    * when nothing is listening yet, so `available` means a server answered.
    */
-  dashboard?(): Promise<import("@omp-studio/client-contract").StatsDashboardReadModel>;
+  dashboard?(input?: QueryInput<"stats.dashboard">): Promise<QueryResult<"stats.dashboard">>;
 }
 
 /** Input accepted by the semantic interaction responder. */
@@ -763,6 +768,7 @@ export interface HostSemanticCommandService {
   invoke?(
     operation: StudioOperation,
     requestId?: CommandRequestId,
+    expectedSessionId?: string,
   ):
     | HostInvokeOutcome
     | Promise<HostInvokeOutcome>;

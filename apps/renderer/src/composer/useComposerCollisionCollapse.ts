@@ -3,28 +3,22 @@ import { useLayoutEffect, useState } from "react";
 const modes = ["full", "tools", "compact", "minimal"] as const;
 type Mode = typeof modes[number];
 type Widths = Record<Exclude<Mode, "minimal">, number>;
-const measurements = new WeakMap<HTMLElement, { signature: string; widths: Widths }>();
-
-/** Menus extend outside the toolbar. Only their triggers participate in this row. */
-function controlsSignature(items: Element[]) {
-  return JSON.stringify(items.map(item => {
-    const controls = item.matches(".cb-group, .cmp-mode-cluster") ? [...item.children]
-      : item.matches(".queue-edit") ? [item] : [item.firstElementChild];
-    return [item.className, ...controls.map(control => control && [control.className,
-      control.matches(".prompt-history, .dictation-control") ? "" : control.textContent,
-      Boolean(control.querySelector(".cmp-task-dot"))])];
-  }));
-}
 
 function measureWidths(view: Window, items: Element[], ruler: Element, current: Mode): Widths {
   const metrics = view.getComputedStyle(ruler);
   const gap = parseFloat(metrics.columnGap);
-  let full = 2 * parseFloat(metrics.paddingLeft) + (items.length - 1) * gap;
+  let full = 2 * parseFloat(metrics.paddingLeft);
   let toolsSaving = 0;
   let compactSaving = 0;
   for (const item of items) {
+    // The spacer contributes no width. Count one gap for every other control.
     if (item.classList.contains("spacer")) continue;
     let width = item.getBoundingClientRect().width;
+    if (item.matches(".cmp-shortcuts-toggle")) {
+      // Chat only needs a plus button once the three shortcuts collapse.
+      toolsSaving -= width + gap;
+      continue;
+    }
     if (item.matches(".cb-shortcuts, .cmp-mode-cluster")) {
       width = Math.max(width, item.scrollWidth);
       toolsSaving += width + gap;
@@ -48,9 +42,13 @@ function measureWidths(view: Window, items: Element[], ruler: Element, current: 
         if (model) compactSaving += width - parseFloat(metrics.width);
       }
     }
-    full += width;
+    full += width + gap;
   }
   return { full, tools: full - toolsSaving, compact: full - toolsSaving - compactSaving };
+}
+
+function collapseMode(widths: Widths, available: number): Mode {
+  return modes.find(mode => mode === "minimal" || widths[mode] <= available)!;
 }
 
 export function useComposerCollisionCollapse() {
@@ -62,22 +60,16 @@ export function useComposerCollisionCollapse() {
     const reading = bar.closest<HTMLElement>(".convo-wrap");
     let frame = 0;
     let width = 0;
+    let widths: Widths | undefined;
     const measure = () => {
       frame = 0;
       const available = width || bar.getBoundingClientRect().width;
-      const ruler = bar.querySelector(".cmp-bar-metrics");
-      if (!available || !ruler) return;
-      const items = [...bar.children];
-      const html = doc.documentElement;
-      const signature = JSON.stringify([controlsSignature(items), html.lang, html.dataset.density, html.style.cssText,
-        reading?.dataset.readingNarrow, reading?.dataset.readingShort]);
-      const current = (bar.dataset.collapse ?? "full") as Mode;
-      let cached = measurements.get(bar);
-      if (cached?.signature !== signature) {
-        cached = { signature, widths: measureWidths(view, items, ruler, current) };
-        measurements.set(bar, cached);
-      }
-      const next = modes.find(mode => mode === "minimal" || cached.widths[mode] <= available + 1)!;
+      if (!available) return;
+      const current = bar.dataset.collapse as Mode;
+      // A resize only changes the space available. Measure the controls again
+      // when their content, typography or the reading column's insets change.
+      widths ??= measureWidths(view, [...bar.children], bar.querySelector(".cmp-bar-metrics")!, current);
+      const next = collapseMode(widths, available);
       if (next === current) return;
       if (modes.indexOf(next) < modes.indexOf(current) && bar.querySelector('[aria-expanded="true"]')) return;
       bar.dataset.collapse = next;
@@ -90,18 +82,18 @@ export function useComposerCollisionCollapse() {
       if (width) schedule();
     });
     resize?.observe(bar, { box: "border-box" });
-    const mutation = new view.MutationObserver(schedule);
+    const invalidate = () => { widths = undefined; schedule(); };
+    const mutation = new view.MutationObserver(invalidate);
     mutation.observe(bar, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["class", "aria-expanded", "hidden"] });
     mutation.observe(doc.documentElement, { attributes: true, attributeFilter: ["style", "lang", "data-density"] });
     if (reading) mutation.observe(reading, { attributes: true, attributeFilter: ["data-reading-short", "data-reading-narrow"] });
-    const fontsChanged = () => { measurements.delete(bar); schedule(); };
-    doc.fonts?.addEventListener("loadingdone", fontsChanged);
+    doc.fonts?.addEventListener("loadingdone", invalidate);
     if (!resize) { view.addEventListener("resize", schedule); schedule(); }
     return () => {
       if (frame) view.cancelAnimationFrame(frame);
       resize?.disconnect();
       mutation.disconnect();
-      doc.fonts?.removeEventListener("loadingdone", fontsChanged);
+      doc.fonts?.removeEventListener("loadingdone", invalidate);
       if (!resize) view.removeEventListener("resize", schedule);
     };
   }, [bar]);

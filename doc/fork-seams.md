@@ -31,6 +31,17 @@
    - 子模块 `omp-patch/vendor/oh-my-pi`：渲染层的类型检查直接引用它的源码，不在就报 `Cannot find module '@oh-my-pi/pi-tui/html-form/…'`。子模块指针没变时，可以拿目录联接指向工作区的那一份，省一次克隆（它有 842 MB）；指针变了就 `git submodule update --init`，再按 `omp-patch/README.md` 套 overlay。
 5. 结果：`node scripts/check.mjs --only arch`、`--only desktop`、`--only renderer` 都通过；`node --test apps/desktop/dist/test/idea-git-*.test.js` 31 个全过；`npx vitest run src/ideaGit` 94 个全过。
 
+### 同步记录（2026-12-14，0.2.17 / 上游 `ba738bf0`）
+
+本次有 9 个文本冲突，全部是上游重构后 fork 接缝需要重新落位：`main.ts`、`SettingsPage.tsx`、`dock/{model,types,windowTint}.ts`、`pageIntents.ts`、`panels/registry.ts`、`AppSidebar.tsx`、`doc/feature-index.md`。处理原则是采用上游结构，再把 fork 的 IdeaGit、仓库池和「克隆到此处」接缝加回去：
+
+- dock 面板：同时保留上游新增的 `request-debug` 和 fork 的 `idea-git`。
+- 设置页：上游把面板改为 `lazyPanel`，`RepoPoolSettingsPane` 也改为懒加载。
+- `pageIntents.ts`：采用上游的 `CAP_TABS`（含 `extensions`），`SETTINGS_GROUPS` 末尾保留 `"repoPool"`。
+- `AppSidebar.tsx`：采用上游签名（新增 `historyTargets`、`updateBadge`），保留仓库池事件监听。
+- `doc/feature-index.md`：采用上游重排后的表，补 IdeaGit 与 `cloneInto` / 仓库池两行。
+- vendor 子模块指针随上游更新；合并后必须重新执行 `npm run omp:overlay:apply` 与 `npm run omp:verify:patches`。
+
 ## Explorer「克隆到此处」
 
 把远程仓库克隆到当前项目选中的目录下（没选中目录 = 项目根），不注册成新项目。
@@ -130,7 +141,7 @@
 | `packages/client-contract/src/git.ts` | `GitOperationResult` 的 `path` 之后 | `via?: "ssh" \| "http"` |
 | `apps/renderer/src/pageIntents.ts` | `SettingsGroupId`、`SETTINGS_GROUPS` | 追加 `"repoPool"`（改已有行） |
 | `apps/renderer/src/settings/catalog.ts` | 「工具与终端」之后 | `["repoPool", "branch", "仓库池", "Repository pool"]` |
-| `apps/renderer/src/SettingsPage.tsx` | `MemoryCredentialPane` 的 import 之后 | import `RepoPoolSettingsPane` |
+| `apps/renderer/src/SettingsPage.tsx` | 其他 `lazyPanel` 声明附近（上游已改为懒加载，不再有 `MemoryCredentialPane` 静态 import） | `const RepoPoolSettingsPane = lazyPanel(...)` |
 | `apps/renderer/src/SettingsPage.tsx` | `legacyGroupContent`、`groupContent` 两个 switch 末尾 | `case "repoPool"` |
 | `apps/renderer/src/SettingsPage.tsx` | 「运行设置保存到」那一行 | 仓库池组不显示该选择器（改已有行） |
 | `apps/renderer/src/sidebar/AppSidebar.tsx` | `ExplorerCloneInto` 的 import 之后 | import `REPO_POOL_SETTINGS_EVENT` |

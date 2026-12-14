@@ -1,16 +1,22 @@
 import type { CommandInput, CommandName, CommandResult, StudioClient } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
-import type { DraftSessionPreset } from "../conversationWorkspace/model";
+import type { ConversationRef, DraftSessionPreset } from "../conversationWorkspace/model";
 import { waitReceipt } from "../hostError";
 
 export const DRAFT_PRESET_MEMORY_KEY = "draft-preset";
 
-export function draftSessionInput(preset: DraftSessionPreset | undefined, noContextFiles?: boolean): CommandInput<"session.create"> {
-  return {
-    ...(noContextFiles ? { noContextFiles: true } : {}),
+export function draftSessionInput(preset: DraftSessionPreset | undefined, ref?: ConversationRef): CommandInput<"session.create"> {
+  const modelOptions = {
     ...(preset?.model ? { model: preset.model.selector } : {}),
     ...(preset?.thinking === undefined ? {} : { thinking: preset.thinking }),
-    ...(preset?.approvalMode === undefined ? {} : { approvalMode: preset.approvalMode }),
+  };
+  if (ref?.sessionKind === "chat") {
+    return { ...modelOptions, sessionKind: "chat", ...(ref.chatSystemPrompt && { chatSystemPrompt: ref.chatSystemPrompt }) };
+  }
+  return {
+    ...modelOptions,
+    ...(ref?.noContextFiles && { noContextFiles: true }),
+    ...(preset?.approvalMode && { approvalMode: preset.approvalMode }),
   };
 }
 
@@ -37,7 +43,7 @@ export async function applyDraftPreset(
     await command("session.thinking.set", { level: preset.thinking });
   }
   // Partial sync can already have applied the mode to the source session.
-  if (isCurrent() && preset.approvalMode !== undefined && (retry || snapshot.approvalMode !== preset.approvalMode)) {
+  if (snapshot.sessionKind !== "chat" && isCurrent() && preset.approvalMode !== undefined && (retry || snapshot.approvalMode !== preset.approvalMode)) {
     const result = await command("permissions.mode.set", { mode: preset.approvalMode });
     if (result.syncStatus === "partial") {
       throw new Error(zh ? "权限模式仅同步到部分 Runtime，请稍后重试。" : "Permission mode synced to only some Runtimes. Please retry.");

@@ -203,11 +203,16 @@ export class FormSession {
         notes.push({ name: field.name, question: field.question, option: spansText(option.label).replace(/\s+/g, " ").trim() || option.value, value: option.value, text, ...(images.length ? { images } : {}) });
       });
     }
-    for (const { id, name } of this.form?.cards ?? []) {
-      const verdict = this.getDraft(id).verdict;
-      if (name && typeof verdict === "boolean") {
+    for (const { id, name, question, yes, no } of this.form?.cards ?? []) {
+      if (!name) continue;
+      const { verdict, text } = this.getDraft(id);
+      if (typeof verdict === "boolean") {
         Object.defineProperty(data, name, { value: verdict, enumerable: true, configurable: true, writable: true });
       }
+      if (text.trim()) notes.push({
+        name, question, text: text.trim(),
+        ...(typeof verdict === "boolean" ? { option: verdict ? yes : no, value: verdict } : { option: "Skip" }),
+      });
     }
     return { data, ...(notes.length ? { notes } : {}), ...(timedOut ? { timedOut: true } : {}) };
   }

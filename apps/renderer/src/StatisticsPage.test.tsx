@@ -1,14 +1,16 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
+import { secondaryRead } from "./conversationWorkspace/projectReads";
 import { StatisticsPage } from "./StatisticsPage";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  window.history.replaceState(null, "", "/");
 });
 
 function clientReturning(dashboard: { available: boolean; url?: string; reason?: string }) {
@@ -35,6 +37,30 @@ it("embeds the loopback dashboard the Host reports", async () => {
   const frame = container.querySelector("iframe");
   expect(frame?.getAttribute("src")).toBe("http://127.0.0.1:3847/#/overview?range=all");
   expect(frame?.getAttribute("title")).toBe("OMP 统计面板");
+});
+
+it("keeps a failed iframe hidden, evicts the prefetched endpoint and retries against the Host", async () => {
+  const endpoint = { available: true, url: "http://127.0.0.1:3847/#/overview" };
+  const query = vi.fn().mockResolvedValueOnce(endpoint).mockResolvedValueOnce({ available: false }).mockResolvedValue(endpoint);
+  const client = { query, getState: () => ({}), subscribe: () => () => {} } as unknown as StudioClient;
+  const source = secondaryRead(client, "stats.dashboard", { locale: "zh" }, {});
+  await source.refresh(true);
+  const { container } = render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+    <StatisticsPage client={client} />
+  </PreviewModeProvider></I18nProvider>);
+  const frame = await screen.findByTitle("OMP 统计面板");
+  expect(query).toHaveBeenCalledTimes(1);
+  fireEvent.load(frame);
+  const retry = await screen.findByRole("button", { name: "重试" });
+  expect(query).toHaveBeenLastCalledWith("stats.dashboard", { probeOnly: true });
+  expect(source.peek()).toBeUndefined();
+  expect(container.querySelector("iframe")).toBeNull();
+  fireEvent.click(retry);
+  const next = await screen.findByTitle("OMP 统计面板");
+  expect(query).toHaveBeenLastCalledWith("stats.dashboard", {});
+  fireEvent.load(next);
+  await waitFor(() => expect(screen.queryByText("正在连接本机统计面板")).toBeNull());
+  expect(container.querySelector("iframe")).toBe(next);
 });
 
 it("states the reason and renders no frame when no panel answered", async () => {
@@ -89,4 +115,18 @@ it("preview never fabricates an embed and never reaches the Host", async () => {
   expect(screen.getByText(/需关闭预览后查看/)).toBeTruthy();
   expect(client.query).not.toHaveBeenCalled();
   expect(client.command).not.toHaveBeenCalled();
+});
+
+it("hides demo copy in preview when marks=false", () => {
+  window.history.replaceState(null, "", "/?preview=1&marks=off");
+  const client = clientReturning({ available: false });
+  render(
+    <I18nProvider forcedLanguage="zh">
+      <PreviewModeProvider switchEnabled>
+        <StatisticsPage client={client} />
+      </PreviewModeProvider>
+    </I18nProvider>,
+  );
+  expect(screen.queryByText(/演示/)).toBeNull();
+  expect(screen.queryByText(/关闭预览/)).toBeNull();
 });

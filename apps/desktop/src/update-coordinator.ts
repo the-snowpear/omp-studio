@@ -81,11 +81,19 @@ export interface UpdateCoordinatorOptions {
   activateOptions?: ActivateOptions;
 }
 
+const components = ["app", "runtime"] as const;
+type PrepareTarget = UpdateComponent | "all";
+export type ReadyUpdateVersions = Partial<Record<UpdateComponent, string>>;
+
 export class UpdateCoordinator {
   private journal: Journal = { schema: 2, authorized: false, pending: {}, previous: {}, watermarks: {} };
   private found: DiscoveredUpdates = {};
   private controller: AbortController | undefined;
-  private applying = false;
+  private activeTask: "check" | "prepare" | "rollback" | "apply" | undefined;
+  private activePrepareTarget: PrepareTarget | undefined;
+  private activePreparePromise: Promise<void> | undefined;
+  private suppressedAutoDownloadKey: string | undefined;
+  private disposing = false;
   private initialized = false;
   private journalInvalid = false;
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -110,7 +118,7 @@ export class UpdateCoordinator {
       rollbackAppVersion: this.journal.rollbackApp?.manifest.app?.version, rollbackAppPending: this.journal.rollbackRequested === true });
   }
   get hasRuntimeTrial(): boolean { return this.journal.runtimeTrial !== undefined; }
-  private emit(): void { this.options.snapshotChanged(this.state); }
+  private emit(): void { if (!this.disposing) this.options.snapshotChanged(this.state); }
   private save(): Promise<void> { return writeJsonAtomic(join(this.options.root, "transaction-v2.json"), this.journal); }
   private verify(value: unknown, kind?: UpdateComponent): SignedUpdateManifest { return verifyUpdateManifest(value, this.options.keys, this.options.repo, this.options.platform, kind === "app" ? this.options.linuxDesktopFormat : undefined); }
   /** A manual installation can supersede an ordinary prepared desktop update. */
@@ -302,11 +310,13 @@ export class UpdateCoordinator {
       delete this.journal.pending.app;
       delete this.journal.rollbackRequested;
       await this.restoreCompatibleRuntime();
+      this.snapshot.app = { ...this.snapshot.app, version: pending.version, phase: "failed", message, errorStage: "recovery" };
     }
+    // If nothing was replaced, initialize() restores the verified package as ready.
+    // Keep the failed install visible separately so the user can retry the same version.
     this.journal.authorized = false;
     this.journal.lastError = message;
     this.journal.lastErrorStage = "recovery";
-    this.snapshot.app = { ...this.snapshot.app, version: pending.version, phase: "failed", message, errorStage: "recovery" };
   }
 
   /**
@@ -349,9 +359,17 @@ export class UpdateCoordinator {
     if (reason) throw new Error(reason);
   }
   async check(): Promise<UnifiedUpdateSnapshot> {
-    if (this.controller || this.applying || this.journalInvalid) return this.state;
+    if (this.activeTask || this.disposing || this.journalInvalid) return this.state;
+    this.activeTask = "check";
     const controller = this.controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(new Error("Update check timed out")), 60_000);
+    try { return await this.runCheck(controller); }
+    finally { this.activeTask = undefined; this.controller = undefined; }
+  }
+
+  private async runCheck(controller: AbortController): Promise<UnifiedUpdateSnapshot> {
+    const deadline = new AbortController();
+    const timeout = setTimeout(() => deadline.abort(new Error("Update check timed out")), 60_000);
+    const signal = AbortSignal.any([controller.signal, deadline.signal]);
     this.snapshot.checking = true; this.snapshot.error = undefined; this.snapshot.errorStage = undefined; this.emit();
     try {
       const prefs = await this.options.prefs.read();
@@ -361,7 +379,7 @@ export class UpdateCoordinator {
         delete this.journal.pending.runtime;
         this.snapshot.runtime = { component: "runtime", currentVersion: this.snapshot.runtime.currentVersion, phase: "idle" };
       }
-      this.found = await discoverUpdates({ repo: this.options.repo, platform: this.options.platform, keys: this.options.keys, mirror: prefs.mirrorPrefix, channel: prefs.runtimeChannel, signal: controller.signal, watermarks: this.journal.watermarks, currentVersions: { app: this.options.appVersion, runtime: this.snapshot.runtime.currentVersion }, cacheDirectory: join(this.options.root, "catalog-cache"), ...(this.options.linuxDesktopFormat ? { linuxDesktopFormat: this.options.linuxDesktopFormat } : {}), ...(this.options.log ? { log: this.options.log } : {}), ...(this.options.fetcher ? { fetcher: this.options.fetcher } : {}) });
+      this.found = await discoverUpdates({ repo: this.options.repo, platform: this.options.platform, keys: this.options.keys, mirror: prefs.mirrorPrefix, channel: prefs.runtimeChannel, signal, watermarks: this.journal.watermarks, currentVersions: { app: this.options.appVersion, runtime: this.snapshot.runtime.currentVersion }, cacheDirectory: join(this.options.root, "catalog-cache"), ...(this.options.linuxDesktopFormat ? { linuxDesktopFormat: this.options.linuxDesktopFormat } : {}), ...(this.options.log ? { log: this.options.log } : {}), ...(this.options.fetcher ? { fetcher: this.options.fetcher } : {}) });
       for (const kind of ["app", "runtime"] as const) {
         const baseline = this.found.baselines?.[kind], release = baseline?.manifest[kind];
         if (kind === "app" && !this.options.installDesktop) continue;
@@ -390,36 +408,112 @@ export class UpdateCoordinator {
           if (!this.journal.pending[kind]) this.snapshot[kind] = { component: kind, currentVersion: current, phase: "idle" };
           continue;
         }
-        if (!this.journal.pending[kind]) this.snapshot[kind] = { ...this.snapshot[kind], version: release.version, totalBytes: release.file.size };
+        if (!this.journal.pending[kind] && this.snapshot[kind].version !== release.version) {
+          this.snapshot[kind] = { component: kind, currentVersion: current, version: release.version, totalBytes: release.file.size, phase: "idle" };
+        }
         this.snapshot.releaseNotesUrl = envelope!.manifest.releaseNotesUrl;
+      }
+      if (this.suppressedAutoDownloadKey && this.autoDownloadKey() !== this.suppressedAutoDownloadKey) {
+        this.suppressedAutoDownloadKey = undefined;
       }
       await this.save();
     } catch (error) {
-      this.snapshot.error = error instanceof Error ? error.message : String(error);
-      this.snapshot.errorStage = "check";
-      this.options.log?.write("warn", "update.check.failed", this.snapshot.error);
-    }
-    finally { clearTimeout(timeout); this.controller = undefined; this.snapshot.checking = false; this.emit(); }
+      this.found = {}; // A retry must rediscover the signed catalog, not prepare a stale candidate.
+      if (!controller.signal.aborted) {
+        this.snapshot.error = error instanceof Error ? error.message : String(error);
+        this.snapshot.errorStage = "check";
+        this.options.log?.write("warn", "update.check.failed", this.snapshot.error);
+      }
+    } finally { clearTimeout(timeout); this.snapshot.checking = false; this.emit(); }
     return this.state;
   }
 
-  async prepare(target: UpdateComponent | "all" = "all"): Promise<void> {
+  private targetsFor(target: PrepareTarget): UpdateComponent[] {
+    return components.filter(kind => {
+      const release = this.found[kind]?.manifest[kind];
+      if (!release || (target !== "all" && target !== kind)) return false;
+      if (this.options.installDesktop) return true;
+      return kind === "runtime" && (target === kind || !this.runtimeCompatibilityBlocker(release, this.options.appVersion));
+    });
+  }
+
+  private matchesPending(kind: UpdateComponent): boolean {
+    const release = this.found[kind]?.manifest[kind], pending = this.journal.pending[kind]?.manifest[kind];
+    return !!release && !!pending && release.version === pending.version && release.channel === pending.channel && release.file.sha256 === pending.file.sha256;
+  }
+
+  private autoDownloadKey(): string | undefined {
+    return this.targetsFor("all").filter(kind => !(this.matchesPending(kind) && this.snapshot[kind].phase === "ready"))
+      .map(kind => {
+        const release = this.found[kind]!.manifest[kind]!;
+        return `${kind}:${release.channel}:${release.version}:${release.file.sha256}`;
+      }).join("|") || undefined;
+  }
+
+  /** A cache miss may move work back to the desktop before the initially announced Runtime. */
+  private releaseQueuedTransfer(active: UpdateComponent): void {
+    for (const kind of components) {
+      if (kind !== active && this.snapshot[kind].phase === "downloading") this.snapshot[kind].phase = "idle";
+    }
+  }
+
+  private markDownloading(kind: UpdateComponent): void {
+    this.releaseQueuedTransfer(kind);
+    const release = this.found[kind]!.manifest[kind]!;
+    this.snapshot[kind] = { component: kind, currentVersion: this.snapshot[kind].currentVersion, version: release.version,
+      phase: "downloading", totalBytes: release.file.size };
+  }
+
+  /** IPC acknowledges ownership of the task; subsequent outcomes are snapshot events. */
+  startPrepare(target: PrepareTarget = "all"): UnifiedUpdateSnapshot {
     if (this.journalInvalid) throw new Error(this.snapshot.error);
     if (this.journal.rollbackRequested) throw new Error(desktopText("桌面回滚已准备，请重启应用完成恢复", "Desktop rollback is staged; restart the app to finish recovery"));
-    if (this.controller || this.applying) throw new Error(desktopText("已有正在进行的更新任务", "An update task is already in progress"));
-    await this.reconcileDesktopPending();
-    await this.reconcileRuntimePending();
-    if (!this.found.app && !this.found.runtime) await this.check();
-    if (this.snapshot.error) throw new Error(this.snapshot.error);
-    if (this.controller || this.applying) throw new Error(desktopText("已有正在进行的更新任务", "An update task is already in progress"));
+    if (this.activeTask === "prepare" && (this.activePrepareTarget === "all" || this.activePrepareTarget === target)) return this.state;
+    if (this.activeTask || this.disposing) throw new Error(desktopText("已有正在进行的更新任务", "An update task is already in progress"));
+    this.activeTask = "prepare";
+    this.activePrepareTarget = target;
+    this.suppressedAutoDownloadKey = undefined;
+    this.snapshot.error = undefined;
+    this.snapshot.errorStage = undefined;
     const controller = this.controller = new AbortController();
+    const first = this.targetsFor(target).find(kind => !this.matchesPending(kind));
+    if (first) this.markDownloading(first);
+    else this.snapshot.checking = !this.found.app && !this.found.runtime;
+    this.activePreparePromise = this.runPrepare(target, controller, first).finally(() => {
+      // A component may have finished its journal write while cancellation was in flight.
+      if (controller.signal.aborted && !this.disposing) this.suppressedAutoDownloadKey = this.autoDownloadKey();
+      this.activeTask = undefined;
+      this.controller = undefined;
+      this.activePrepareTarget = undefined;
+      this.activePreparePromise = undefined;
+      this.snapshot.checking = false;
+      this.emit();
+    });
+    // The waiting entry point retains the rejection; IPC observes the error via the snapshot.
+    void this.activePreparePromise.catch(() => {});
+    this.emit();
+    return this.state;
+  }
+
+  async prepare(target: PrepareTarget = "all"): Promise<void> {
+    this.startPrepare(target);
+    await this.activePreparePromise;
+  }
+
+  private async runPrepare(target: PrepareTarget, controller: AbortController, active: UpdateComponent | undefined): Promise<void> {
+    const { signal } = controller;
     try {
+      await this.reconcileDesktopPending();
+      await this.reconcileRuntimePending();
+      signal.throwIfAborted();
+      if (!this.found.app && !this.found.runtime) await this.runCheck(controller);
+      if (this.snapshot.error) throw new Error(this.snapshot.error);
+      signal.throwIfAborted();
       const prefs = await this.options.prefs.read();
-      for (const kind of ["app", "runtime"] as const) {
-        if (target !== "all" && target !== kind) continue;
-        const envelope = this.found[kind], release = envelope?.manifest[kind];
-        if (!release) continue;
-        if (kind === "app" && !this.options.installDesktop) continue;
+      for (const kind of this.targetsFor(target)) {
+        active = kind;
+        signal.throwIfAborted();
+        const envelope = this.found[kind]!, release = envelope.manifest[kind]!;
         if (kind === "app" && this.options.preflightDesktop) {
           const reason = await this.options.preflightDesktop();
           if (reason !== undefined) {
@@ -433,70 +527,96 @@ export class UpdateCoordinator {
           const targetApp = this.journal.pending.app?.manifest.app?.version ?? this.options.appVersion;
           const protocol = this.journal.pending.app?.manifest.app?.studioProtocol ?? { min: STUDIO_PROTOCOL_VERSION, max: STUDIO_PROTOCOL_VERSION };
           const reason = this.runtimeCompatibilityBlocker(release, targetApp, protocol);
-          if (reason) {
-            if (target === "all" && !this.options.installDesktop) continue;
-            throw new Error(reason);
+          if (reason) throw new Error(reason);
+        }
+        if (kind === "app" && this.options.desktopRequiresRollbackBase) {
+          const previous = this.journal.previous.app?.manifest.app;
+          if (!previous || previous.version !== this.options.appVersion) throw new Error(desktopText("找不到当前版本的签名 deb 清单，无法准备恢复包；请手动安装新版", "The signed deb catalog for the installed version is unavailable; install the new version manually"));
+          if (!await isVerifiedFile(cachedUpdatePath(this.cache, previous.file), previous.file)) {
+            this.markDownloading(kind);
+            await downloadDifferentialArtifact({ release: previous, root: this.cache, mirror: prefs.mirrorPrefix, signal, fetcher: this.options.fetcher, ...(this.options.log ? { log: this.options.log } : {}),
+              progress: (_method, receivedBytes, totalBytes) => { this.snapshot.app = { ...this.snapshot.app, receivedBytes, totalBytes, message: desktopText("正在准备当前版本的恢复包", "Preparing the current version for recovery") }; this.emit(); } });
           }
         }
-        this.snapshot[kind] = { ...this.snapshot[kind], version: release.version, phase: "downloading", message: undefined, errorStage: undefined };
+        const bundled = kind === "runtime" && release.channel === "stable" && this.journal.pending.app?.manifest.app?.bundledRuntimeVersion === release.version;
+        if (this.matchesPending(kind) && (bundled || await isVerifiedFile(cachedUpdatePath(this.cache, release.file), release.file))) {
+          Object.assign(this.snapshot[kind], { phase: "ready", message: undefined, errorStage: undefined });
+          continue;
+        }
+        this.markDownloading(kind);
         this.emit();
-        try {
-          if (kind === "app" && this.options.desktopRequiresRollbackBase) {
-            const previous = this.journal.previous.app?.manifest.app;
-            if (!previous || previous.version !== this.options.appVersion) throw new Error(desktopText("找不到当前版本的签名 deb 清单，无法准备恢复包；请手动安装新版", "The signed deb catalog for the installed version is unavailable; install the new version manually"));
-            if (!await isVerifiedFile(cachedUpdatePath(this.cache, previous.file), previous.file)) {
-              await downloadDifferentialArtifact({ release: previous, root: this.cache, mirror: prefs.mirrorPrefix, signal: controller.signal, fetcher: this.options.fetcher, ...(this.options.log ? { log: this.options.log } : {}),
-                progress: (_method, receivedBytes, totalBytes) => { this.snapshot.app = { ...this.snapshot.app, receivedBytes, totalBytes, message: desktopText("正在准备当前版本的恢复包", "Preparing the current version for recovery") }; this.emit(); } });
-            }
-          }
-          if (kind === "runtime" && release.channel === "stable" && this.journal.pending.app?.manifest.app?.bundledRuntimeVersion === release.version) {
-            this.snapshot.runtime = { ...this.snapshot.runtime, method: "reuse", receivedBytes: 0, totalBytes: 0 };
-          } else await downloadDifferentialArtifact({ release, previous: this.journal.previous[kind]?.manifest[kind], root: this.cache, mirror: prefs.mirrorPrefix, signal: controller.signal, fetcher: this.options.fetcher, differential: this.options.differential, ...(this.options.log ? { log: this.options.log } : {}),
-            progress: (method, receivedBytes, totalBytes, message) => { this.snapshot[kind] = { ...this.snapshot[kind], method, receivedBytes, totalBytes, message }; this.emit(); },
-          });
-          controller.signal.throwIfAborted();
-          this.journal.pending[kind] = envelope!;
-          await this.save();
-          this.snapshot[kind].phase = "ready";
-          if (kind === "runtime" && (await this.installer.current())?.runtimeVersion === release.version) await this.reconcileRuntimePending();
-        } catch (error) {
-          this.snapshot[kind].phase = controller.signal.aborted ? "cancelled" : "failed";
-          this.snapshot[kind].message = error instanceof Error ? error.message : String(error);
-          this.snapshot[kind].errorStage = "prepare";
-          this.options.log?.write("warn", "update.prepare.failed", `component=${kind} ${this.snapshot[kind].message}`);
-          throw error;
-        } finally { this.emit(); }
+        if (bundled) Object.assign(this.snapshot.runtime, { method: "reuse", receivedBytes: 0, totalBytes: 0 });
+        else await downloadDifferentialArtifact({ release, previous: this.journal.previous[kind]?.manifest[kind], root: this.cache, mirror: prefs.mirrorPrefix, signal, fetcher: this.options.fetcher, differential: this.options.differential, ...(this.options.log ? { log: this.options.log } : {}),
+          progress: (method, receivedBytes, totalBytes, message) => { this.snapshot[kind] = { ...this.snapshot[kind], method, receivedBytes, totalBytes, message }; this.emit(); },
+        });
+        signal.throwIfAborted();
+        this.journal.pending[kind] = envelope;
+        await this.save();
+        this.snapshot[kind].phase = "ready";
+        if (kind === "runtime" && (await this.installer.current())?.runtimeVersion === release.version) await this.reconcileRuntimePending();
+        // Publish the handoff together with the next component's start, not an intermediate all-idle frame.
       }
-    } finally { this.controller = undefined; }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (signal.aborted) {
+        const interrupted = components.find(kind => this.snapshot[kind].phase === "downloading") ?? active;
+        if (interrupted && this.snapshot[interrupted].phase !== "ready") {
+          this.snapshot[interrupted] = { ...this.snapshot[interrupted], phase: "cancelled", message: undefined, errorStage: undefined };
+        }
+      } else if (active) {
+        this.releaseQueuedTransfer(active);
+        this.snapshot[active] = { ...this.snapshot[active], phase: "failed", message, errorStage: "prepare" };
+      } else if (!this.snapshot.error) {
+        this.snapshot.error = message;
+        this.snapshot.errorStage = "prepare";
+      }
+      if (!signal.aborted) this.options.log?.write("warn", "update.prepare.failed", `component=${active ?? target} ${message}`);
+      throw error;
+    }
   }
-  cancel(): void { this.controller?.abort(new Error("Update cancelled")); }
-  async apply(): Promise<{ ok: boolean; deferred?: boolean; message?: string }> {
+
+  cancel(): void {
+    if (!this.disposing && this.activeTask === "prepare") this.suppressedAutoDownloadKey = this.autoDownloadKey();
+    this.controller?.abort(new Error("Update cancelled"));
+  }
+  async apply(expected?: ReadyUpdateVersions): Promise<{ ok: boolean; deferred?: boolean; message?: string }> {
     if (this.journalInvalid) return { ok: false, message: this.snapshot.error ?? "Invalid update journal" };
-    if (this.controller || this.applying) return { ok: false, message: desktopText("更新尚未准备完成", "Update is not ready to apply yet") };
-    this.applying = true;
+    if (this.activeTask || this.disposing) return { ok: false, message: desktopText("更新尚未准备完成", "Update is not ready to apply yet") };
+    this.activeTask = "apply";
     let stopped = false;
     try {
       await this.reconcileDesktopPending();
-      const hadRuntimePending = this.journal.pending.runtime !== undefined;
+      const hadReadyRuntime = this.snapshot.runtime.phase === "ready";
       await this.reconcileRuntimePending();
-      // A pending desktop matching this executable already runs and awaits confirmation.
-      const pendingApp = this.journal.pending.app?.manifest.app?.version === this.options.appVersion ? undefined : this.journal.pending.app;
-      if (!pendingApp && !this.journal.pending.runtime) return hadRuntimePending ? { ok: true } : { ok: false, message: desktopText("没有待应用的更新", "No pending update to apply") };
+      // A failed/cancelled replacement can leave an older verified file in the journal.
+      // Only authorize versions that are still ready and were shown when Restart was clicked.
+      const pending: Journal["pending"] = {};
+      for (const kind of components) {
+        const part = this.snapshot[kind];
+        const version = part.phase === "ready" ? part.version : undefined;
+        const envelope = this.journal.pending[kind];
+        if ((expected && expected[kind] !== version) || (version && version !== envelope?.manifest[kind]?.version)) {
+          return { ok: false, deferred: true, message: desktopText("更新版本已变化，请确认后再重启。", "The updates have changed. Review the versions before restarting.") };
+        }
+        if (version && envelope) pending[kind] = envelope;
+      }
+      const pendingApp = pending.app;
+      if (!pendingApp && !pending.runtime) return hadReadyRuntime && !this.journal.pending.runtime ? { ok: true } : { ok: false, message: desktopText("没有待应用的更新", "No pending update to apply") };
       const blocker = this.restartBlocker();
       if (blocker) throw new UpdateRestartBlockedError(blocker);
       const prefs = await this.options.prefs.read();
-      if (this.journal.pending.runtime?.manifest.runtime?.channel && this.journal.pending.runtime.manifest.runtime.channel !== prefs.runtimeChannel) throw new Error(desktopText("Runtime 通道已更改，请重新检查更新", "Runtime channel changed; check for updates again"));
+      if (pending.runtime?.manifest.runtime?.channel && pending.runtime.manifest.runtime.channel !== prefs.runtimeChannel) throw new Error(desktopText("Runtime 通道已更改，请重新检查更新", "Runtime channel changed; check for updates again"));
       for (const kind of ["app", "runtime"] as const) {
-        const envelope = kind === "app" ? pendingApp : this.journal.pending.runtime;
+        const envelope = pending[kind];
         if (!envelope) continue;
         const release = this.verify(envelope, kind).manifest[kind]!;
-        const bundled = kind === "runtime" && release.channel === "stable" && this.journal.pending.app?.manifest.app?.bundledRuntimeVersion === release.version;
+        const bundled = kind === "runtime" && release.channel === "stable" && pendingApp?.manifest.app?.bundledRuntimeVersion === release.version;
         if (!bundled && !await isVerifiedFile(cachedUpdatePath(this.cache, release.file), release.file)) throw new Error("Update checksum mismatch before apply");
       }
       // Pending components can come from different checks/preparation attempts.
       // Validate the final pair after authentication, immediately before quit.
-      const targetApp = this.journal.pending.app?.manifest.app;
-      const targetRuntime = this.journal.pending.runtime?.manifest.runtime;
+      const targetApp = pendingApp?.manifest.app;
+      const targetRuntime = pending.runtime?.manifest.runtime;
       if (targetRuntime) {
         this.assertRuntimeCompatible(targetRuntime, targetApp?.version ?? this.options.appVersion,
           targetApp?.studioProtocol);
@@ -515,9 +635,11 @@ export class UpdateCoordinator {
       delete this.journal.lastErrorStage;
       this.snapshot.error = undefined;
       this.snapshot.errorStage = undefined;
-      this.journal.authorized = true; await this.save();
-      for (const kind of ["app", "runtime"] as const) {
-        if (kind === "app" ? pendingApp : this.journal.pending.runtime) this.snapshot[kind] = { ...this.snapshot[kind], phase: "applying", message: undefined, errorStage: undefined };
+      this.journal.pending = pending;
+      this.journal.authorized = true;
+      await this.save();
+      for (const kind of components) {
+        if (pending[kind]) this.snapshot[kind] = { ...this.snapshot[kind], phase: "applying", message: undefined, errorStage: undefined };
       }
       this.emit();
       await this.options.beforeQuit(() => { stopped = true; });
@@ -564,17 +686,18 @@ export class UpdateCoordinator {
       try { await this.save(); }
       finally { if (stopped) this.options.restart(); }
       return { ok: false, message };
-    } finally { this.applying = false; }
+    } finally { this.activeTask = undefined; }
   }
   async rollbackDesktop(): Promise<{ ok: boolean; message?: string }> {
-    if (this.controller || this.applying || this.options.isBusy()) return { ok: false, message: desktopText("请先完成任务和下载", "Finish running tasks and downloads first") };
+    if (this.activeTask || this.disposing || this.options.isBusy()) return { ok: false, message: desktopText("请先完成任务和下载", "Finish running tasks and downloads first") };
     const envelope = this.journal.rollbackApp;
     if (!envelope?.manifest.app) return { ok: false, message: desktopText("没有可验证的上一桌面版本，请下载历史安装包恢复", "No verifiable previous desktop version is available; download a previous installer to recover") };
-    const app = this.verify(envelope, "app").manifest.app!;
-    const runtime = await this.installer.currentManifest();
-    if (runtime && (runtime.manifest.studioProtocol.min > app.studioProtocol.max || runtime.manifest.studioProtocol.max < app.studioProtocol.min)) return { ok: false, message: desktopText("当前 Runtime 与上一桌面不兼容，请先回滚 Runtime", "Current Runtime is incompatible with the previous desktop version; roll back the Runtime first") };
+    this.activeTask = "rollback";
     const controller = this.controller = new AbortController();
     try {
+      const app = this.verify(envelope, "app").manifest.app!;
+      const runtime = await this.installer.currentManifest();
+      if (runtime && (runtime.manifest.studioProtocol.min > app.studioProtocol.max || runtime.manifest.studioProtocol.max < app.studioProtocol.min)) return { ok: false, message: desktopText("当前 Runtime 与上一桌面不兼容，请先回滚 Runtime", "Current Runtime is incompatible with the previous desktop version; roll back the Runtime first") };
       const prefs = await this.options.prefs.read();
       await downloadDifferentialArtifact({ release: app, root: this.cache, mirror: prefs.mirrorPrefix, signal: controller.signal, fetcher: this.options.fetcher, ...(this.options.log ? { log: this.options.log } : {}), progress: () => {} });
       this.journal.pending = { app: envelope };
@@ -584,7 +707,7 @@ export class UpdateCoordinator {
       this.snapshot.app = { ...this.snapshot.app, version: app.version, phase: "ready", message: desktopText("上一版本已准备，点击重启恢复", "Previous version is staged; click Restart to recover") }; this.emit();
       return { ok: true };
     } catch (error) { return { ok: false, message: String(error) }; }
-    finally { this.controller = undefined; }
+    finally { this.controller = undefined; this.activeTask = undefined; }
   }
   /** Returns true only when Host should be recreated on the verified previous Runtime. */
   async completeStartup(ready: boolean, workspaceSelected: boolean): Promise<boolean> {
@@ -608,15 +731,24 @@ export class UpdateCoordinator {
     const tick = async () => {
       try {
         const prefs = await this.options.prefs.read();
-        if (!prefs.autoCheck || this.controller || this.applying || this.journal.rollbackRequested) return;
+        if (!prefs.autoCheck || this.disposing || this.activeTask || this.journal.rollbackRequested) return;
         await this.check();
         const latestPrefs = await this.options.prefs.read();
-        if (!this.snapshot.error && latestPrefs.autoCheck && latestPrefs.autoDownload !== false) await this.prepare();
+        if (this.disposing || this.activeTask || this.snapshot.error || !latestPrefs.autoCheck || latestPrefs.autoDownload === false) return;
+        if (!this.targetsFor("all").length) return;
+        const key = this.autoDownloadKey();
+        if (key && key === this.suppressedAutoDownloadKey) return;
+        await this.prepare();
       } catch { /* Errors are represented by snapshot; no background dialog. */ }
     };
     this.initialTimer = setTimeout(() => void tick(), 15_000);
     this.timer = setInterval(() => void tick(), 4 * 60 * 60 * 1000);
     this.initialTimer.unref(); this.timer.unref();
   }
-  dispose(): void { clearTimeout(this.initialTimer); clearInterval(this.timer); this.cancel(); }
+  dispose(): void {
+    this.disposing = true;
+    clearTimeout(this.initialTimer);
+    clearInterval(this.timer);
+    this.cancel();
+  }
 }

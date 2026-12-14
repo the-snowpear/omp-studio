@@ -257,6 +257,28 @@ test("prediction preserves Runtime failure and rejection codes", async () => {
   }
 });
 
+test("oversized requests report readable sizes and old Runtimes never receive image chunks", async () => {
+  const token = "bridge-token-images";
+  const bridge = await listenForHello(hello => helloResponse(hello, token));
+  const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token, requestTimeoutMs: 1000 });
+  try {
+    const { runtimeEpoch } = await client.connect();
+    await client.requestSnapshot();
+    await assert.rejects(client.invoke({
+      type: "studio.request", requestId: "oversized" as RequestId, runtimeEpoch,
+      operation: { kind: "core.prompt", text: "x".repeat(1024 * 1024) },
+    }), { code: "INVALID_ARGUMENT", message: /1\.01 MiB.*1 MiB/ });
+    await assert.rejects(client.readRuntimeView({
+      kind: "composer.image.stage", sessionId: "session", uploadId: "image", offset: 0, data: "AQID", final: true,
+    }), { code: "CAPABILITY_UNAVAILABLE" });
+    await client.requestSnapshot();
+    assert.equal(client.state, "ready");
+  } finally {
+    client.close();
+    await bridge.close();
+  }
+});
+
 test("Time Travel waits for Host capture and reports its failure over the same Bridge", async () => {
   const token = "time-travel-test";
   let finish!: () => void;
@@ -786,6 +808,8 @@ for (const acceptedBeforeLoss of [false, true]) {
       assert.equal(ledger.getByRequestId("request-crash")?.commandId, acceptedBeforeLoss ? "runtime-command-crash" : "request-crash");
       assert.equal(ledger.getByRequestId("request-crash")?.status, "outcome_unknown");
       assert.equal(controller.publication()?.terminalOutcomes[0]?.status, "outcome_unknown");
+      await assert.rejects(controller.invoke(request({ kind: "core.prompt", text: "hello" }, "offline")), { code: "CAPABILITY_UNAVAILABLE" });
+      assert.equal(ledger.getByRequestId("offline"), undefined);
 
       await client.reconnect();
       const recovered = await controller.refresh();

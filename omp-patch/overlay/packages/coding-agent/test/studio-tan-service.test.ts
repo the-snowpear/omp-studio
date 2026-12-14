@@ -126,6 +126,10 @@ function fixture(overrides: Partial<StudioTanPorts> = {}) {
 	} as unknown as AgentRegistry;
 
 	const ports: StudioTanPorts = {
+		resume: overrides.resume,
+		park: overrides.park,
+		save: overrides.save,
+		restore: overrides.restore,
 		parent: overrides.parent ?? parentContext(),
 		fork: track("fork", overrides.fork ?? defaultFork),
 		createAgent: track("createAgent", overrides.createAgent ?? defaultCreate),
@@ -165,6 +169,42 @@ function fixture(overrides: Partial<StudioTanPorts> = {}) {
 }
 
 describe("WP-042 StudioTanService", () => {
+	test("replies to a named tangent on its parked child, journals the reply and never wakes the parent", async () => {
+		const saved: import("../src/studio/generated/contracts/tan").TanSessionView[] = [];
+		const prompts: string[] = [];
+		const messages: AssistantMessage[] = [];
+		const f = fixture({
+			save: view => saved.push(view),
+			resume: async () =>
+				({
+					messages,
+					prompt: async (text: string) => {
+						prompts.push(text);
+						messages.push(assistant("child reply"));
+						return true;
+					},
+				}) as unknown as AgentSession,
+		});
+		const { tan } = await f.service.start("investigate", "Side question");
+		await f.runJob();
+		const done = Promise.withResolvers<void>();
+		const unsubscribe = f.service.onChange((_owner, view) => {
+			if (view.followUps[0]?.status === "completed") done.resolve();
+		});
+		const { followUpId } = f.service.followUp("parent-local", tan.tanId, "Why?");
+		await done.promise;
+		unsubscribe();
+		expect(prompts).toEqual(["Why?"]);
+		expect(f.deliverInputs()).toHaveLength(1);
+		expect(f.service.views("parent-local")[0]).toMatchObject({
+			name: "Side question",
+			status: "parked",
+			followUps: [{ id: followUpId, reply: "child reply" }],
+		});
+		const reopened = fixture({ restore: () => saved });
+		expect(reopened.service.view("parent-local", tan.tanId).followUps[0]?.reply).toBe("child reply");
+		expect(() => reopened.service.view("another-parent", tan.tanId)).toThrow();
+	});
 	test("starts a TAN: fork, create, adopt, register, deliver — in order, once each", async () => {
 		const f = fixture();
 		const result = await f.service.start("Do the thing");
@@ -212,7 +252,7 @@ describe("WP-042 StudioTanService", () => {
 		expect(f.registerArgs()[0]).toMatchObject({
 			type: "task",
 			label: "/tan Do the thing",
-			options: { ownerId: "Main", agentId: options.agentId },
+			options: { ownerId: "Main", agentId: options.agentId, request: "Do the thing" },
 		});
 		expect(f.deliverInputs()[0]).toEqual({ jobId: "job-1", work: "Do the thing" });
 	});

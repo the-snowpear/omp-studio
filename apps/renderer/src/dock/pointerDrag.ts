@@ -5,6 +5,7 @@ export type DragPoint = { x: number; y: number };
 let activeDrag: (() => void) | null = null;
 
 export function beginPointerDrag(event: ReactPointerEvent<HTMLElement>, options: {
+  resize?: boolean;
   onStart?: () => void;
   onMove: (point: DragPoint, suspended: boolean) => boolean | void;
   onDrop: (point: DragPoint) => void;
@@ -23,15 +24,21 @@ export function beginPointerDrag(event: ReactPointerEvent<HTMLElement>, options:
     if (options.onMove(point, suspended) && !finished) schedule();
   };
   const schedule = () => { if (!frame && !finished) frame = view.requestAnimationFrame(paint); };
+  const begin = () => {
+    moved = true;
+    surface.body.classList.add(options.resize ? "dock-resizing" : "dock-dragging");
+    surface.body.dataset.windowInteracting = options.resize ? "resize" : "drag";
+    try { source.setPointerCapture(event.pointerId); } catch { /* Synthetic pointers have no capture. */ }
+    source.addEventListener("lostpointercapture", interrupted);
+    view.getSelection()?.removeAllRanges();
+    options.onStart?.();
+  };
   const move = (next: PointerEvent) => {
     if (next.pointerId !== event.pointerId || finished) return;
     point = { x: next.clientX, y: next.clientY };
     suspended = PLATFORM === "darwin" ? next.metaKey : next.ctrlKey;
     if (!moved && Math.hypot(point.x - start.x, point.y - start.y) >= 6) {
-      moved = true;
-      surface.body.classList.add("dock-dragging");
-      view.getSelection()?.removeAllRanges();
-      options.onStart?.();
+      begin();
     }
     if (moved) { next.preventDefault(); schedule(); }
   };
@@ -39,11 +46,14 @@ export function beginPointerDrag(event: ReactPointerEvent<HTMLElement>, options:
     finished = true;
     view.cancelAnimationFrame(frame); frame = 0;
     if (activeDrag === cancel) activeDrag = null;
-    surface.body.classList.remove("dock-dragging");
+    source.removeEventListener("lostpointercapture", interrupted);
+    if (source.hasPointerCapture?.(event.pointerId)) source.releasePointerCapture(event.pointerId);
+    surface.body.classList.remove("dock-dragging", "dock-resizing");
+    delete surface.body.dataset.windowInteracting;
     view.removeEventListener("pointermove", move); view.removeEventListener("pointerup", up);
-    view.removeEventListener("pointercancel", cancel); view.removeEventListener("blur", cancel);
+    view.removeEventListener("pointercancel", interrupted); surface.removeEventListener("visibilitychange", hidden);
     view.removeEventListener("keydown", key, true); view.removeEventListener("keyup", key, true);
-    if (moved) {
+    if (moved && !options.resize) {
       const suppress = (click: MouseEvent) => {
         const target = click.target as Node;
         const control = (target as Element).closest?.("button, a, input, select, textarea");
@@ -74,9 +84,12 @@ export function beginPointerDrag(event: ReactPointerEvent<HTMLElement>, options:
     suspended = PLATFORM === "darwin" ? next.metaKey : next.ctrlKey;
     schedule();
   };
+  const interrupted = (next: PointerEvent) => { if (next.pointerId === event.pointerId) cancel(); };
+  const hidden = () => { if (surface.hidden) cancel(); };
   activeDrag = cancel;
   view.addEventListener("pointermove", move); view.addEventListener("pointerup", up);
-  view.addEventListener("pointercancel", cancel); view.addEventListener("blur", cancel);
+  view.addEventListener("pointercancel", interrupted); surface.addEventListener("visibilitychange", hidden);
   view.addEventListener("keydown", key, true); view.addEventListener("keyup", key, true);
+  if (options.resize) begin();
   return { cancel, schedule };
 }

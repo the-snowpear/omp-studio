@@ -73,6 +73,8 @@ export function projectAvailableRuntimeModel(model: Model, discovery?: ProviderD
 					},
 				}
 			: {}),
+		...(typeof model.int === "number" && Number.isFinite(model.int) ? { intelligenceScore: model.int } : {}),
+		...(model.api === "openai-images" ? { extraBodySupported: true } : {}),
 		cost: tokenCost(cost),
 		pricingStatus: getModelPricingStatus(model),
 		...(cost.longContext || cost.timeBased
@@ -176,15 +178,36 @@ export class StudioModelRosterService {
 		return registry;
 	}
 
+	#syncScope(registry: ModelRegistry, sessionId: string) {
+		const scope = JSON.stringify([
+			sessionId,
+			registry.authStorage.credentials.generation,
+			this.session.settings.revision,
+			registry.mirrorInputs().settings?.revision,
+		]);
+		if (scope !== this.#scope) {
+			this.#snapshots.clear();
+			this.#version = crypto.randomUUID();
+			this.#scope = scope;
+		}
+	}
+
 	async available(operation: ModelAvailableOperation): Promise<ModelAvailablePage | { released: boolean }> {
 		validateModelAvailableOperation(operation);
 		const registry = this.#current(operation.sessionId);
 		if (operation.kind === "models.available.release")
 			return { released: this.#snapshots.release(operation.sessionId, operation.snapshotId) };
 
-		// Native local-only refresh follows external credentials/config without issuing a model request.
-		await registry.authStorage.credentials.poll();
-		await registry.refreshIfStale();
+		// Only ordinary continuation pages can trust the in-memory generation. A final
+		// proof must also see credentials and models.yml written outside this process.
+		if (!operation.cursor || operation.limit === 0) {
+			await registry.authStorage.credentials.poll();
+			await registry.refreshIfStale(true);
+		}
+		if (operation.cursor) {
+			this.#syncScope(this.#current(operation.sessionId), operation.sessionId);
+			return this.#snapshots.read(operation.sessionId, this.#version, operation.cursor, operation.limit === 0);
+		}
 		const authGeneration = registry.authStorage.credentials.generation;
 		if (this.#preparedAuthGeneration !== authGeneration) {
 			await registry.hydrateCredentialScopedModelCaches();
@@ -195,18 +218,7 @@ export class StudioModelRosterService {
 			authGeneration !== registry.authStorage.credentials.generation
 		)
 			throw new SessionControlError("COMMAND_BLOCKED", "Model credentials changed; read the catalog again", true);
-		const scope = JSON.stringify([
-			operation.sessionId,
-			authGeneration,
-			this.session.settings.revision,
-			registry.mirrorInputs().settings?.revision,
-		]);
-		if (scope !== this.#scope) {
-			this.#snapshots.clear();
-			this.#version = crypto.randomUUID();
-			this.#scope = scope;
-		}
-		if (operation.cursor) return this.#snapshots.read(operation.sessionId, this.#version, operation.cursor);
+		this.#syncScope(registry, operation.sessionId);
 		const available = operation.providers
 			? registry.getAvailableForProviders(new Set(operation.providers), "all")
 			: registry.getAvailable("all");

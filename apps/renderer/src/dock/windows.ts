@@ -1,3 +1,4 @@
+import { sameValue } from "./equality";
 import type { DockPinMode, DockRect } from "./types";
 import { WindowFocusStore } from "./windowOrder";
 import { snapCells, snapCellCount, snapSurfaceSize, snapTree, WINDOW_MINIMUM, type WindowSnapLayout, type WindowSnapTarget, type SnapNode, type WindowMinimums } from "./snap";
@@ -35,7 +36,7 @@ export class WorkbenchWindows {
   }
   patch(id: string, patch: Partial<WorkbenchWindow>) {
     const record = this.get(id);
-    if (!record || Object.entries(patch).every(([key, value]) => JSON.stringify(record[key as keyof WorkbenchWindow]) === JSON.stringify(value))) return;
+    if (!record || Object.entries(patch).every(([key, value]) => sameValue(record[key as keyof WorkbenchWindow], value))) return;
     this.publish({ ...this.state, records: this.state.records.map(value => value.id === id ? { ...value, ...patch } : value) });
   }
   remove(id: string) {
@@ -145,7 +146,7 @@ export class WorkbenchWindows {
       const empty = cells.map((rect, cell) => ({ rect, cell })).filter(value => !members[value.cell]).sort((first, second) => second.rect.width * second.rect.height - first.rect.width * first.rect.height || opposite(second.rect) - opposite(first.rect) || first.rect.y - second.rect.y || first.rect.x - second.rect.x);
       if (empty[0]) members[empty[0].cell] = main.id;
     }
-    const records = this.state.records.map(record => Object.values(members).includes(record.id) ? { ...record, placement: "float" as const, minimized: false, maximized: false, restoreSnap: undefined } : record);
+    const records = this.state.records.map(record => Object.values(members).includes(record.id) && (record.placement !== "float" || record.minimized || record.maximized || record.restoreSnap) ? { ...record, placement: "float" as const, minimized: false, maximized: false, restoreSnap: undefined } : record);
     const empty = Array.from({ length: snapCellCount(target.template) }, (_, cell) => cell).find(cell => !members[cell]);
     const candidates = records.some(record => record.placement !== "native" && !Object.values(members).includes(record.id));
     return { records, snap: { template: target.template, tree, members }, assist: candidates && empty !== undefined ? empty : null };

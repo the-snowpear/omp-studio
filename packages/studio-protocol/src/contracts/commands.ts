@@ -1,3 +1,4 @@
+import type { SessionRewindTargetOptions } from "./session-tree.js";
 import type { RuntimeViewOperation } from "./runtime-views.js";
 import type { ModelServicesOperation } from "./model-services.js";
 import type { SessionOwnerOperation } from "./session-owner";
@@ -8,7 +9,8 @@ import type { UpgradeOperation } from "./runtime-upgrade";
 import type { AgentOperation, JobOperation } from "./agents-jobs";
 import type { EvaluationOperation } from "./evaluation";
 import type { RichTextPart, SessionTranscriptRead } from "./conversation";
-import type { CommandId, InteractionId } from "./ids";
+import type { CommandId, InteractionId, WorkspaceId } from "./ids";
+import type { SessionKind } from "./session-kind";
 import type { RemoteInteractionResponse } from "./interactions";
 import type { LoopCondition, SessionThinkingSelector } from "./state";
 import type {
@@ -42,6 +44,13 @@ export interface SessionEditorImage {
   readonly data: string;
 }
 
+/** One-use reference to bytes staged in the target Runtime session. */
+export interface StagedPromptImage {
+  readonly type: "stagedImage";
+  readonly mimeType: SessionEditorImage["mimeType"];
+  readonly uploadId: string;
+}
+
 /** Receipt-only editor content; image bytes never enter the public transcript. */
 export interface SessionEditorRestore {
   readonly editorText?: string;
@@ -60,7 +69,7 @@ export interface SessionForkResult extends SessionEditorRestore {
   readonly keptItemIds?: readonly string[];
 }
 
-export interface SessionRewindExecuteInput {
+export interface SessionRewindExecuteInput extends SessionRewindTargetOptions {
   readonly targetId: string;
   readonly restoreFiles: boolean;
   readonly selectedPaths?: readonly string[];
@@ -78,6 +87,7 @@ export interface SessionRewindResult extends SessionEditorRestore {
   readonly previousLeafId: string | null;
   readonly newLeafId: string | null;
   readonly undone?: boolean;
+  readonly reopenAsk?: { readonly toolCallId: string; readonly html: string };
   readonly fileRevert?: {
     readonly restoredPaths: readonly string[];
     readonly skippedPaths: readonly string[];
@@ -85,10 +95,11 @@ export interface SessionRewindResult extends SessionEditorRestore {
 }
 
 export type SessionOperation =
+  | { kind: "session.execute"; sessionId: string; language: "bash" | "python"; code: string; excludeFromContext: boolean }
   | { kind: "queue.enqueue"; text: string }
   | { kind: "session.clearContext" }
   | { kind: "session.drop" }
-  | { kind: "session.fork"; mode?: SessionForkMode; targetId?: string }
+  | { kind: "session.fork"; mode?: SessionForkMode; targetId?: string; targetWorkspaceId?: WorkspaceId; targetSessionKind?: SessionKind; studioTargetCwd?: string }
   | ({ kind: "session.rewind.execute" } & SessionRewindExecuteInput)
   | ({ kind: "session.rewind.undo" } & SessionRewindUndoInput)
   | { kind: "session.handoff"; customInstructions?: string }
@@ -163,7 +174,7 @@ export type CompositeOperation =
   | { kind: "btw.ask"; question: string; images?: import("./runtime-upgrade.js").BtwImage[]; command?: { name: string; arguments: string } }
   | { kind: "btw.abort"; ephemeralId: string }
   | { kind: "btw.branch"; branchToken: string }
-  | { kind: "tan.start"; work: string }
+  | { kind: "tan.start"; work: string; name?: string }
   | { kind: "omfg.generate"; complaint: string }
   | { kind: "omfg.amend"; candidateId: string; feedback: string }
   | {

@@ -16,6 +16,8 @@ function validPreferenceValue<K extends keyof InputPreferences>(key: K, value: u
     case "input.confirmClear":
     case "input.confirmExit":
       return typeof value === "string" && CONFIRM_MODES.has(value as InputConfirmationMode);
+    case "input.continueShortcuts":
+      return Array.isArray(value) && value.every(key => key === "." || key === "c");
     case "input.confirmInterrupt":
       return typeof value === "boolean";
   }
@@ -31,6 +33,7 @@ export async function readInputPreferences(cwd?: string): Promise<InputPreferenc
     "input.confirmClear": "off",
     "input.confirmExit": "off",
     "input.confirmInterrupt": false,
+    "input.continueShortcuts": [".", "c"],
   };
   for (const path of paths) {
     let text: string;

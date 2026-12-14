@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DockStore } from "./store";
 import { locatePanel } from "./model";
-import { agentPanelId, type DiagramPanelId, type DockScope, type FilePanelId, type PanelId } from "./types";
+import { agentPanelId, tanPanelId, type DiagramPanelId, type DockScope, type FilePanelId, type PanelId } from "./types";
 
 const first: DockScope = { target: "local", project: "one", session: "a" };
 afterEach(() => window.dispatchEvent(new Event("pagehide")));
@@ -49,6 +49,17 @@ describe("floating window pin behavior", () => {
     restored.setPin(id, "none");
     expect(restored.getSnapshot().layout.floats.find(group => group.id === id)?.panels).toEqual([scout, reviewer]);
     restored.flush();
+  });
+  it("retains a tangent's owner after unpinning its window in another conversation", () => {
+    const { store, float } = setup();
+    const descriptor = { sessionId: "a", tanId: "thread" };
+    const panel = tanPanelId(descriptor.sessionId, descriptor.tanId);
+    store.dispatch({ type: "tan-open", panel, descriptor });
+    store.setPin(float([panel]).id, "workspace");
+    store.switchScope(second, false);
+    store.setPin(pinned(store)[0]!.id, "none");
+    expect(store.getSnapshot().layout.tanViews[panel]).toEqual(descriptor);
+    store.dispose();
   });
   it("writes back and restores mixed file and diagram pins before returning them to another session", () => {
     const { store, storage, float } = setup();

@@ -66,6 +66,14 @@ outputs/
 /一键启动生产版.cmd
 /启动预览.cmd
 
+# Local-only tools, prototypes, and notes; not product repository content
+/.oil-ui/
+/ui_reference/
+/采集会话切换.cmd
+/preview.cmd
+/release-notes-0.1.1.md
+/todo.txt
+
 # Architecture review packs / extracted archives (local working notes, not product code)
 architecture_review_v2_work/
 
@@ -75,9 +83,6 @@ architecture_review_v2_work/
 
 # Root scratch HTML exports (timestamp-named dumps such as 202609231523.html)
 /[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*.html
-
-# UI experiment dumps (not the ver1/ver2 design reference)
-ui_reference/test/
 
 # Local visual QA notes (often contain machine-specific paths)
 doc/qa/

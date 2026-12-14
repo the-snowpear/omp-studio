@@ -3,8 +3,6 @@ import { providerDraftApi, type StudioClient } from "@omp-studio/client-contract
 import { useI18n } from "../../i18n";
 import { usePreviewMode } from "../../preview/PreviewContext";
 import { hostErrorMessage } from "../../hostError";
-import { previewModelAdaptation } from "../../preview/modelAdaptationPreview";
-import { createPreviewFetchedModels } from "../../preview/modelConfigFixtures";
 import { candidatesToEntries, mergeImportedModels, toCandidates, type FetchedModelCandidate } from "../fetchedModels";
 import { editorTestSecret, parseHeaders } from "./drafts";
 import { runProbe } from "./commands";
@@ -61,13 +59,13 @@ export function useProviderDiscovery({ client, editorState, catalogVersion, setE
           ...(model.cost ? { cost: model.cost } : {}),
         };
         const input = { providerId, api, modelId: model.id, name: model.name, endpoint, ...(catalogVersion ? { catalogVersion } : {}) };
-        const result = preview ? previewModelAdaptation(input) : await client.query("models.adaptation.resolve", input).catch(() => undefined);
+        const result = preview ? (await import("../../preview/modelAdaptationPreview")).previewModelAdaptation(input) : await client.query("models.adaptation.resolve", input).catch(() => undefined);
         return [model.id, result] as const;
       }));
       return new Map(matches.filter((pair): pair is readonly [string, import("@omp-studio/client-contract").ModelAdaptationResult] => pair[1] !== undefined));
     };
     if (preview) {
-      const demo = createPreviewFetchedModels();
+      const demo = (await import("../../preview/modelConfigFixtures")).createPreviewFetchedModels();
       const matches = await adaptFetched(demo);
       if (!stillCurrent()) return;
       setCandidates(toCandidates(demo, draft.models, [], matches));

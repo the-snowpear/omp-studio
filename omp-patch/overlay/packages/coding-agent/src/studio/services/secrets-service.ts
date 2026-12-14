@@ -80,6 +80,22 @@ export class StudioSecretsService {
 					if (at < text.length) richText.push(text.slice(at));
 					return { detected: spans.length > 0, richText, atoms };
 				}
+				case "secrets.session.list": {
+					const items = (this.session.obfuscator?.getNamedSecrets() ?? []).flatMap(({ ephemeral, n }) =>
+						ephemeral && n !== undefined ? [{ ref: "#" + n, n }] : [],
+					);
+					return { items };
+				}
+				case "secrets.session.remove": {
+					const number = typeof operation.ref === "number" ? operation.ref : Number(operation.ref.slice(1));
+					if (!(await this.session.removeEphemeralSecret(number, checkOwner))) {
+						throw new SessionControlError(
+							"INVALID_ARGUMENT",
+							runtimeText("未找到该会话秘密。", "Session secret not found."),
+						);
+					}
+					return { removed: true, ref: "#" + number };
+				}
 				case "secrets.listMeta": {
 					if (operation.optIn === true) this.#vaultSession = operation.sessionId;
 					if (operation.optIn === false) this.#vaultSession = undefined;

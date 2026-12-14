@@ -6,6 +6,7 @@ import { Icon } from "../icons";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewNamedSecrets } from "../preview/secretsPreview";
 import { SettingSection } from "./SettingRow";
+import { SessionSecretsList } from "./SessionSecretsList";
 import "../composer/secrets.css";
 
 export function NamedSecretsPane({ channel: explicit }: { channel?: SecretsChannel }) {
@@ -95,5 +96,6 @@ export function NamedSecretsPane({ channel: explicit }: { channel?: SecretsChann
     </>}
     {!channel && !preview ? <p className="muted small">{zh ? "连接会话后可用" : "Available after connecting a session"}</p> : optedIn && !vault ? <p className="muted small">{zh ? "系统钥匙串不可用，未写入明文；粘贴的秘密仅保留在会话内。" : "OS keychain unavailable. Nothing is stored as plaintext; pasted secrets stay session-only."}</p> : null}
     {failed ? <p role="alert" className="muted small">{zh ? "秘密操作未完成；不会显示或保留秘密值。" : "Secret operation did not complete; values are never displayed or retained."}</p> : null}
+    <SessionSecretsList channel={channel} preview={preview} />
   </SettingSection>;
 }

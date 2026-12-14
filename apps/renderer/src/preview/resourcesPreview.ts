@@ -80,6 +80,7 @@ export function createPreviewLocalFiles(zh = isZh()): PreviewLocalFile[] {
 
 export const PREVIEW_RESOURCE_EXAMPLES = {
   git: "git://",
+  proc: "proc://build/streams/0",
   session: "session://",
   local: PREVIEW_RESOURCE.uri,
   omp: "omp://docs",
@@ -108,6 +109,9 @@ export function readPreviewResource(uri: string, offset = 0, version?: string, z
     text = uri === "git://" ? (zh ? "# Git 状态\n\n当前工作区干净。\n\n- 分支：main\n- 最近提交：`git://commit/abcdef123456`\n- 分支详情：`git://branch/main`\n" : "# Git status\n\nThe current workspace is clean.\n\n- Branch: main\n- Latest commit: `git://commit/abcdef123456`\n- Branch details: `git://branch/main`\n")
       : (zh ? `# Git 资源\n\n地址：\`${uri}\`\n\n请在真实模式中读取 Runtime 返回的仓库内容。` : `# Git resource\n\nAddress: \`${uri}\`\n\nThe Runtime supplies the repository content in real mode.`);
     resourceVersion = "a".repeat(64);
+  } else if (uri === PREVIEW_RESOURCE_EXAMPLES.proc) {
+    text = "npm run typecheck\n> tsc --noEmit\n0 errors, 0 warnings";
+    resourceVersion = "8".repeat(64);
   } else if (uri.startsWith("session://")) {
     text = uri === "session://" ? (zh ? "# 最近会话\n\n- 会话：`session://01JDEMO0000000000000000000` · Workspace migration\n" : "# Recent sessions\n\n- Session: `session://01JDEMO0000000000000000000` · Workspace migration\n")
       : (zh ? `# 会话记录\n\n地址：\`${uri}\`\n\n此记录只读。` : `# Session transcript\n\nAddress: \`${uri}\`\n\nThis transcript is read-only.`);

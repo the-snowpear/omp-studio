@@ -5,6 +5,8 @@ import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { EvaluationPage } from "./EvaluationPage";
+import { EvaluationResults } from "./EvaluationResults";
+import type { EvaluationRecord } from "@omp-studio/studio-protocol";
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -110,4 +112,49 @@ it("keeps a working memory draft during zh → en → zh", async () => {
   expect(screen.getByLabelText<HTMLInputElement>("Starting list length").value).toBe("16");
   rerender(page("zh"));
   expect(screen.getByLabelText<HTMLInputElement>("起始名单长度").value).toBe("16");
+});
+
+it("keeps RatchetChart ticks inside plot bounds on constant values and respects direction=lower", () => {
+  const flatRecord = {
+    id: "eval-flat",
+    title: "Lower latency ratchet",
+    state: "completed",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    completed: 2,
+    total: 2,
+    failed: 0,
+    cost: 0.02,
+    spec: { kind: "ratchet", flow: "router", metric: "latency_ms", direction: "lower", assist: false },
+    detail: { best: { variant: "v1" } },
+    metrics: [
+      { id: "v0", label: "Baseline", state: "baseline", completed: 1, total: 1, failed: 0, metrics: { train: 0.8, test: 0.8 } },
+    ],
+  } as unknown as EvaluationRecord;
+
+  const { container, rerender } = render(
+    <EvaluationResults record={flatRecord} page={{ rows: [], offset: 0, nextOffset: 0, total: 0 }} t={(_cn, en) => en} />,
+  );
+  const gridLines = Array.from(container.querySelectorAll<SVGLineElement>(".eval-chart-grid"));
+  expect(gridLines.length).toBe(3);
+  for (const line of gridLines) {
+    const y = Number(line.getAttribute("y1"));
+    expect(y).toBeGreaterThanOrEqual(0);
+    expect(y).toBeLessThanOrEqual(100);
+  }
+
+  const lowerRecord = {
+    ...flatRecord,
+    metrics: [
+      { id: "v0", label: "Baseline", state: "baseline", completed: 1, total: 1, failed: 0, metrics: { train: 1.0, test: 1.0 } },
+      { id: "v1", label: "Round 1", state: "keep", completed: 1, total: 1, failed: 0, metrics: { train: 0.6, test: 0.65 } },
+    ],
+  } as unknown as EvaluationRecord;
+  rerender(
+    <EvaluationResults record={lowerRecord} page={{ rows: [], offset: 0, nextOffset: 0, total: 0 }} t={(_cn, en) => en} />,
+  );
+  // Negative delta for direction="lower" is an improvement ("up"), and lower cell gets .is-best.
+  expect(container.querySelector(".eval-trend-best em")?.className).toBe("up");
+  const bestCells = Array.from(container.querySelectorAll("td.is-best")).map((cell) => cell.textContent?.trim());
+  expect(bestCells).toEqual(["0.6", "0.65"]);
 });

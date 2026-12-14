@@ -2,6 +2,7 @@ import { SessionCompressionPane } from "./diagnostics/SessionCompressionPane";
 import { WorkspaceRecoveryPane } from "./diagnostics/WorkspaceRecoveryPane";
 import { NativeMaintenancePane } from "./diagnostics/NativeMaintenancePane";
 import { ProcessDiagnosticsPane } from "./diagnostics/ProcessDiagnosticsPane";
+import { PerfDiagnosticsPane } from "./diagnostics/PerfDiagnosticsPane";
 import { WorkspacePanel } from "./workspaces/Workspace";
 import { PageTabBar } from "./PageTabBar";
 import type { NativePreferencesContext } from "./settings/NativePreferencesPane";
@@ -42,6 +43,7 @@ import { fileManagerName } from "./platformCopy";
 import { PLATFORM } from "./platform";
 import { ensureRuntimeConnection } from "./runtimeEnsure";
 import { isUpdateCheckTimeout, queryWithTimeout } from "./updateCheck";
+import { displayUpdateMessage, getAppUpdateState, prepareRuntimeUpdate } from "./settings/appUpdate";
 import { checkForUpdates, downloadUpdateToReady, fetchUpdatePrefs, useUpdates } from "./settings/updates";
 import { hostErrorMessage } from "./hostError";
 
@@ -83,9 +85,10 @@ const PREVIEW_CYCLE: ReadonlyArray<{ id: PreviewDiagScenario; labelKey: string }
   { id: "blocked", labelKey: "diagnostics.previewUpdateBlocked" },
 ];
 
-function useNotice(): [notice: { text: string; icon: IconName } | null, show: (text: string, icon?: IconName) => void, dismiss: () => void] {
-  const [notice, setNotice] = useState<{ text: string; icon: IconName } | null>(null);
-  const show = useCallback((text: string, icon: IconName = "info") => setNotice({ text, icon }), []);
+type NoticeText = string | { key: string };
+function useNotice(): [notice: { text: NoticeText; icon: IconName } | null, show: (text: NoticeText, icon?: IconName) => void, dismiss: () => void] {
+  const [notice, setNotice] = useState<{ text: NoticeText; icon: IconName } | null>(null);
+  const show = useCallback((text: NoticeText, icon: IconName = "info") => setNotice({ text, icon }), []);
   const dismiss = useCallback(() => setNotice(null), []);
   return [notice, show, dismiss];
 }
@@ -559,14 +562,16 @@ export function DiagnosticsPage({
     }
     if (kind === "update" && updates.state.check?.runtime.plan === "available") {
       const chrome = globalThis.ompStudioChrome;
-      if (chrome?.prepareUpdates && await chrome.getUpdateSnapshot?.().catch(() => null)) {
-        try {
-          beginAction({ kind, label: t("updates.downloading"), step: 1, steps: 2 });
-          await chrome.prepareUpdates("runtime");
-          show(t("updates.readyToApply"), "check");
-        } catch (error) { show(error instanceof Error ? error.message : t("diagnostics.installFailed"), "alert-c"); }
-        finally { setBusy(null); }
-        return;
+      if (chrome?.prepareUpdates) {
+        beginAction({ kind, label: t("updates.downloading"), step: 1, steps: 2 });
+        const accepted = await prepareRuntimeUpdate();
+        setBusy(null);
+        if (accepted !== null) {
+          const { downloadError, checkError, applyError } = getAppUpdateState();
+          if (accepted) show({ key: "updates.backgroundDownloadStarted" }, "download");
+          else show(downloadError ?? checkError ?? applyError ?? { key: "diagnostics.installFailed" }, "alert-c");
+          return;
+        }
       }
       if (chrome && typeof chrome.startRuntime === "function") {
         beginAction({
@@ -923,6 +928,7 @@ export function DiagnosticsPage({
 
       <ProcessMemoryPanel enabled={workspaceTab === "runtime"} preview={preview} demo={preview && marks} />
       <ProcessDiagnosticsPane active={workspaceTab === "runtime"} client={client} context={nativeContext} />
+      <PerfDiagnosticsPane client={client} sessionId={nativeContext?.sessionId} visible={workspaceTab === "runtime"} />
       <WorkspaceRecoveryPane client={recoveryClient ?? client} {...(onOpenRecoveryWorkspace ? { onOpenWorkspace: onOpenRecoveryWorkspace } : {})} {...(onChooseRemoteWorkspace ? { onChooseRemoteWorkspace } : {})} />
 
       <SessionBuildList
@@ -1130,7 +1136,7 @@ export function DiagnosticsPage({
       </details>
 
       <p className="dx-foot"><span className="dx-foot-dot" aria-hidden="true" />{t("diagnostics.lastChecked", { time: formatCheckedAt(viewDiag?.generatedAt, translate) })}</p>
-      <ToastHost message={notice?.text ?? null} icon={notice?.icon ?? "info"} onDismiss={dismissNotice} />
+      <ToastHost message={displayUpdateMessage(notice?.text ?? null, t)} icon={notice?.icon ?? "info"} onDismiss={dismissNotice} />
 </WorkspacePanel>
 <WorkspacePanel id="diagnostics-workspace" name="maintenance" active={workspaceTab==="maintenance"}><div className="mx-page"><NativeMaintenancePane client={client} sessionId={nativeContext?.sessionId} available={nativeContext?.available??false} capabilities={nativeContext?.capabilities} active={workspaceTab==="maintenance"}/><SessionCompressionPane client={client} context={nativeContext} visible={workspaceTab==="maintenance"} /></div></WorkspacePanel>
     </div>

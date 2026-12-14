@@ -18,6 +18,7 @@ import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REVEAL, revealMountedConversationItem, type ConversationRevealRequest } from "./conversationReveal";
 import { ConversationVirtualList } from "./ConversationVirtualList";
+import { MessageArrivalProvider, useMessageArrivals } from "./messageMotion";
 import type { ConversationTreeActionsProps } from "./BranchNavPill";
 import { usePreviewMode } from "../preview/PreviewContext";
 
@@ -353,6 +354,7 @@ export function ConvoTranscript({
     return result;
   }, [planLink, structureToken]);
   const visualItems = useMemo(() => renderItems(rows), [shapeToken]);
+  const arrivals = useMessageArrivals(rows, shapeToken, stateScopeKey);
   const revealRef = useRef<((index: number, mounted: () => void) => void) | null>(null);
   const revealData = useRef({ rows, visualItems });
   revealData.current = { rows, visualItems };
@@ -545,14 +547,16 @@ export function ConvoTranscript({
           <span className="chip gray xs">{zh ? "演示" : "Demo"}</span>
         </div>
       ) : null}
-      <ConversationVirtualList
-        key={rowHeightPanelKey}
-        {...(rowHeightPanelKey === undefined ? {} : { rowHeightPanelKey })}
-        revealRef={revealRef}
-        {...(scrollerRef === undefined || demo ? {} : { scrollerRef })}
-        itemKeys={itemKeys}
-        renderItem={renderItem}
-      />
+      <MessageArrivalProvider arrivals={arrivals}>
+        <ConversationVirtualList
+          key={rowHeightPanelKey}
+          {...(rowHeightPanelKey === undefined ? {} : { rowHeightPanelKey })}
+          revealRef={revealRef}
+          {...(scrollerRef === undefined || demo ? {} : { scrollerRef })}
+          itemKeys={itemKeys}
+          renderItem={renderItem}
+        />
+      </MessageArrivalProvider>
       {planLink !== undefined && planLink.attachEvenWithoutPropose === true && latestAssistant < 0 ? (
         <PlanCreatedCard
           title={planLink.title ?? "Plan"}

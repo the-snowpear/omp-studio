@@ -154,6 +154,23 @@ it("makes Other reachable from radio keys, keeps option notes attached and sends
   ] }));
 });
 
+it("inserts a browser video filename into native Other and option notes without replacing surrounding text", async () => {
+  const interaction = pending(PREVIEW_FORM_SHORT);
+  render(<InteractionDeck interaction={interaction} readForm={() => Promise.resolve(PREVIEW_FORM_SHORT)} onRespond={vi.fn()} disabled={false} />);
+  const drop = (field: HTMLInputElement | HTMLTextAreaElement) => {
+    fireEvent.change(field, { target: { value: "see here" } });
+    field.setSelectionRange(4, 8);
+    fireEvent.drop(field, { dataTransfer: { files: [new File([""], "clip.webm")] } });
+    expect(field.value).toBe("see clip.webm");
+  };
+  fireEvent.keyDown(await screen.findByRole("radio", { name: /^做成设置项/ }), { key: "End" });
+  drop(await screen.findByRole<HTMLInputElement>("textbox", { name: /^Other/ }));
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  fireEvent.click(screen.getByRole("radio", { name: "默认关" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加附注：默认关" }));
+  drop(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "附注：默认关" }));
+});
+
 it("pages loose questions with their context and opens the invalid page on submission", async () => {
   const decay = PREVIEW_FORM_LONG.fields[2]!;
   const threshold = PREVIEW_FORM_LONG.fields[3]!;
@@ -215,13 +232,44 @@ it("keeps authored card labels and boolean decisions across language changes", a
   await waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith("submit", { data: { inertia: true, precision: false } }));
 });
 
+it("attaches native card notes to the verdict or skip and keeps them on back navigation", async () => {
+  const dto = getPreviewFormCards(false);
+  const respond = vi.fn(() => Promise.resolve(true));
+  render(<InteractionDeck interaction={pending(dto)} readForm={() => Promise.resolve(dto)} onRespond={respond} disabled={false} />);
+  const first = await screen.findByRole("button", { name: "Use it" });
+  fireEvent.click(first);
+  fireEvent.keyDown(first, { key: "k" });
+  const note = screen.getByRole("textbox", { name: "卡片备注" });
+  expect(document.activeElement).toBe(note);
+  fireEvent.change(note, { target: { value: "Keep it" } });
+  fireEvent.keyDown(note, { key: "s" });
+  expect(screen.getByRole("textbox", { name: "卡片备注" })).toBe(note);
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  const second = screen.getByRole("button", { name: "Leave off" });
+  fireEvent.keyDown(second, { key: "ArrowUp" });
+  fireEvent.change(document.activeElement!, { target: { value: "Later" } });
+  fireEvent.keyDown(second, { key: "s" });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Use it" }), { key: "ArrowDown" });
+  expect(screen.getByRole("button", { name: "跳过" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "卡片备注" }).value).toBe("Later");
+  fireEvent.click(screen.getByRole("button", { name: /Keep gliding/ }));
+  expect(first.getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelector(".form-stack-summary")?.getAttribute("data-tip")).toBe(dto.cards![0]!.question);
+  fireEvent.click(screen.getByRole("button", { name: /核对答案/ }));
+  fireEvent.click(screen.getByRole("button", { name: "提交" }));
+  await waitFor(() => expect(respond).toHaveBeenCalledWith("submit", { data: { inertia: true }, notes: [
+    { name: "inertia", question: dto.cards![0]!.question, option: "Use it", value: true, text: "Keep it" },
+    { name: "precision", question: dto.cards![1]!.question, option: "Skip", text: "Later" },
+  ] }));
+});
+
 it("keeps the preview card and its selection while translating it with marks off", async () => {
   window.history.replaceState(null, "", "?preview=1&marks=off");
   const view = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled>
     <PreviewDeck />
   </PreviewModeProvider></I18nProvider>;
   const { rerender } = render(view("zh"));
-  fireEvent.click(screen.getByRole("button", { name: "关闭计划" }));
+  fireEvent.click(await screen.findByRole("button", { name: "关闭计划" }, { timeout: 5000 }));
   fireEvent.click(await screen.findByRole("button", { name: "下一个请求" }));
   fireEvent.click(screen.getByRole("button", { name: "下一个请求" }));
   const yes = await screen.findByRole("button", { name: "采用" });

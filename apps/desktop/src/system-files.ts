@@ -104,7 +104,7 @@ export function createSystemFileService({ registry, knownFolders, trash }: Syste
   async function directoryPath(input: SystemListInput): Promise<string> {
     if (input.workspaceId !== undefined) {
       const workspace = registry.get(input.workspaceId);
-      if (!workspace) throw new Error("unknown workspace id");
+      if (!workspace || workspace.managed === "chat") throw new Error("unknown workspace id");
       const root = await realpath(workspace.canonicalPath);
       const requested = input.path ?? "";
       if (requested.includes("\0") || isAbsolute(requested)) throw new Error("workspace file path must be relative");

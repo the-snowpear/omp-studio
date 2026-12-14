@@ -1,15 +1,18 @@
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
+import { createDraftId } from "../composer/draftStore";
 import { useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { SessionTitleMark } from "../history/SessionTitleMark";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { MenuItem } from "../menus";
 import { formatShortcut, SHORTCUTS } from "../keyboard/shortcuts";
-import { useDock } from "../dock/DockContext";
+import { useDockEngine, useDockSelector } from "../dock/DockContext";
 import { DockToolsButton } from "../dock/DockMenus";
 import { PanelGlyph, closePanels, definitionFor } from "../dock/panelChrome";
 import { floatTitle } from "../dock/workbenchGeometry";
 import { conversationWindowTint, panelWindowTint, type WindowTint } from "../dock/windowTint";
 import { isConversationPanelId, type PanelId } from "../dock/types";
+import { RemoteHostPill } from "../workspaces/RemoteHostPill";
 import type { ToolTabInfo } from "./hosts";
 import type { ConversationWorkspaceStore } from "./store";
 
@@ -45,8 +48,8 @@ export function WindowTabs({ store, addSlot }: { store: ConversationWorkspaceSto
       const title = info?.title || state.documents.find(doc => doc.id === record.content.documentId)?.title || text("新对话", "New conversation");
       const marked = info?.titleRow?.state === "available" && !!info.titleRow.card && info.titleRow.title === title;
       return [{
-        key: `conversation:${record.id}`, tint: conversationWindowTint(record.content.documentId, store), minimized: record.minimized, title, label: [title, info?.status?.label, where].filter(Boolean).join(" · "),
-        mark: <>{native ? <Icon name="external" extra="sm" /> : marked ? null : <Icon name="message" extra="sm" />}{marked ? <SessionTitleMark row={info!.titleRow} title={title} /> : null}</>,
+        key: `conversation:${record.id}`, tint: conversationWindowTint(record.content.documentId, store), minimized: record.minimized, title, label: [info?.remoteBadge?.name, title, info?.status?.label, where].filter(Boolean).join(" · "),
+        mark: <>{info?.remoteBadge ? <RemoteHostPill badge={info.remoteBadge} size="compact" /> : null}{native ? <Icon name="external" extra="sm" /> : marked ? null : <Icon name="message" extra="sm" />}{marked ? <SessionTitleMark row={info!.titleRow} title={title} /> : null}</>,
         extra: info?.status ? <span className={`cw-window-status ${info.status.tone}`} aria-hidden="true"><span className="dot" /></span> : null,
         closeLabel: text(`关闭 ${title}`, `Close ${title}`), closeTip: text("关闭对话视图", "Close conversation view"),
         focus: () => store.focus(record.id), close: () => store.close(record.id),
@@ -111,10 +114,20 @@ export function WindowTabs({ store, addSlot }: { store: ConversationWorkspaceSto
 }
 
 /** Inside a conversation's dock: publishes its tool windows to the window tab bar. */
+function useToolGroups() {
+  return useDockSelector(state => state.layout.floats.filter(group => !isConversationPanelId(group.id)), (a, b) =>
+    a.length === b.length && a.every((group, i) => {
+      const other = b[i]!;
+      return group.id === other.id && group.active === other.active && group.panels.length === other.panels.length
+        && group.panels.every((panel, j) => panel === other.panels[j]);
+    }));
+}
+
 export function ToolWindowTabs({ workspace, documentId }: { workspace: ConversationWorkspaceStore; documentId: string }) {
-  const { layout, definitions, store, conversationTitle } = useDock();
+  const { definitions, store, conversationTitle } = useDockEngine();
+  const floats = useToolGroups();
   const text = useText();
-  const tabs = layout.floats.filter(group => !isConversationPanelId(group.id)).map((group): ToolTabInfo => {
+  const tabs = floats.map((group): ToolTabInfo => {
     const definition = definitionFor(definitions, group.active);
     const several = group.panels.length > 1, pages = group.panels.some(panel => definitionFor(definitions, panel).close);
     return {
@@ -133,14 +146,33 @@ export function ToolWindowTabs({ workspace, documentId }: { workspace: Conversat
 /** The window tab bar's +, lent by the active conversation's dock: the sidebar's 「新建标签」 menu with 新建对话 on top.
     A picked tool moves into a window of its own, which is its new tab. */
 export function WindowTabAdd({ workspace }: { workspace: ConversationWorkspaceStore }) {
-  const { layout, store, preferences } = useDock();
+  const { store } = useDockEngine();
+  const preferences = useDockSelector(state => state.preferences);
+  const floats = useToolGroups();
   const text = useText();
-  const windowed = layout.floats.filter(group => !isConversationPanelId(group.id)).flatMap(group => group.panels);
+  const owner = workspace.documentFor(workspace.getSnapshot().activeViewId);
+  const catalog = workspace.catalog(owner?.ref.targetId ?? null);
+  const chatAvailable = !owner?.ref.targetId && (workspace.demo || !!catalog?.chatWorkspaceId);
+  const windowed = floats.flatMap(group => group.panels);
   const pick = (panel: PanelId) => {
     // A locked layout keeps every tool where it is, so the tool opens there instead.
     if (!preferences.locked) store.dispatch({ type: "move", panels: [panel], target: { region: "float", rect: workspace.nextWindowRect(TOOL_WINDOW) } });
     store.dispatch({ type: "open", panel });
   };
+  const openProjectWindow = () => {
+    const workspaceId = owner?.ref.workspaceId === CHAT_WORKSPACE_ID
+      ? owner.ref.agentWorkspaceId ?? catalog?.workspaces[0]?.workspaceId
+      : owner?.ref.workspaceId;
+    workspace.open({ targetId: owner?.ref.targetId ?? null, workspaceId, sessionKind: "agent", draftId: createDraftId() }, "float", workspace.nextWindowRect());
+  };
   return <DockToolsButton className="cw-tab-add" label={text("新建标签", "New tab")} exclude={windowed} onPick={pick}
-    leading={close => <><MenuItem icon="message" kbd={formatShortcut(SHORTCUTS.newChat)} onClick={() => { close(); workspace.openNewWindow(); }}>{text("新建对话", "New conversation")}</MenuItem><div className="menu-sep" /></>} />;
+    leading={close => <>
+      <MenuItem icon="message" kbd={formatShortcut(SHORTCUTS.newChat)} onClick={() => { close(); openProjectWindow(); }}>
+        {text("新建项目对话", "New project conversation")}
+      </MenuItem>
+      {chatAvailable && <MenuItem icon="message" onClick={() => { close(); workspace.shellBridge.getSnapshot()?.sidebar.chrome.onNewPureChat?.(); }}>
+        {text("新建纯对话", "New chat")}
+      </MenuItem>}
+      <div className="menu-sep" />
+    </>} />;
 }

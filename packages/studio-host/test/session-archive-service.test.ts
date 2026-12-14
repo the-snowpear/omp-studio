@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, rename, rm, utimes, writeFile } from "node:fs/pr
 import { readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import test from "node:test";
 
 import { SessionArchiveServiceError, StudioSessionArchiveService } from "../src/index.js";
@@ -79,6 +79,7 @@ test("archive moves the session (gzip) and artifacts into the cold-archive tree,
   const seed = await fixture();
   try {
     const svc = service(seed);
+    const original = await readFile(seed.sessionFile);
     const result = await svc.archive("session-a");
     assert.deepEqual(result, { sessionId: "session-a", archived: true });
 
@@ -87,15 +88,35 @@ test("archive moves the session (gzip) and artifacts into the cold-archive tree,
     assert.ok(!(await exists(seed.sessionFile)), "original session file is gone");
     const artifacts = join(seed.archiveRoot, "--project--", "2026-08-16T10-00-00-000Z_session-a");
     assert.ok(await exists(join(artifacts, "tool-output.txt")), "artifacts moved with the session");
-    assert.equal(gunzipSync(await readFile(gz)).toString("utf8").includes('"session-a"'), true, "gzip round-trips the JSONL");
+    assert.deepEqual(gunzipSync(await readFile(gz)), original);
 
     const restored = await svc.unarchive("session-a");
     assert.deepEqual(restored, { sessionId: "session-a", archived: false });
     assert.ok(await exists(seed.sessionFile), "session file is restored");
+    assert.deepEqual(await readFile(seed.sessionFile), original);
     assert.ok(!(await exists(gz)), "compressed member is removed");
     assert.ok(await exists(join(seed.artifactsDir, "tool-output.txt")), "artifacts are restored");
     const files = await readdir(join(seed.archiveRoot, "--project--"));
     assert.deepEqual(files, [], "archive tree is empty again");
+  } finally {
+    await rm(seed.root, { recursive: true, force: true });
+  }
+});
+
+test("renamed and replaced archive members still protect duplicate identities", async () => {
+  const seed = await fixture();
+  try {
+    const svc = service(seed);
+    await mkdir(seed.archiveRoot, { recursive: true });
+    const file = join(seed.archiveRoot, "imported.jsonl.gz");
+    const member = gzipSync(await readFile(seed.sessionFile));
+    await writeFile(file, member);
+    await assert.rejects(svc.archive("session-a"), { code: "SESSION_ALREADY_ARCHIVED" });
+    await writeFile(join(seed.archiveRoot, "copy.jsonl.gz"), member);
+    await assert.rejects(svc.archive("session-a"), { code: "SESSION_DUPLICATE" });
+    await rm(join(seed.archiveRoot, "copy.jsonl.gz"));
+    await writeFile(file, gzipSync(JSON.stringify({ type: "session", id: "other", cwd: seed.workspace })));
+    assert.deepEqual(await svc.archive("session-a"), { sessionId: "session-a", archived: true });
   } finally {
     await rm(seed.root, { recursive: true, force: true });
   }

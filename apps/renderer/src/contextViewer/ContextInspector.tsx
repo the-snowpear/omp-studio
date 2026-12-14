@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { ContextCategoryId, ContextEntrySummary, ContextViewIndex, ContextViewSourceMarker } from "@omp-studio/studio-protocol";
 import { hostErrorMessage } from "../hostError";
@@ -6,6 +6,8 @@ import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { formatCapturedAt } from "./contextViewMath";
+import { useConversationView } from "../conversationWorkspace/Context";
+import { previewChatInspector } from "../preview/chatModePreview";
 import { PREVIEW_CONTEXT_VIEW, previewContextEntries, previewContextText, previewContextSourceMarkers } from "../preview/contextViewPreview";
 import { ContextCategoryList } from "./ContextCategoryList";
 import { ContextEntryList } from "./ContextEntryList";
@@ -45,6 +47,10 @@ export function ContextInspector({
   const { preview, marks } = usePreviewMode();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
+  const ref = useConversationView()?.document.ref;
+  const chat = useMemo(() => opened && preview && ref?.sessionKind === "chat"
+    ? previewChatInspector(sourceKey, ref.chatSystemPrompt, zh) : undefined,
+  [opened, preview, ref?.sessionKind, sourceKey, ref?.chatSystemPrompt, zh]);
   const previewLocale = preview ? resolvedLanguage : "";
   const surface = useSurfaceDocument();
   const narrow = width < 900;
@@ -100,9 +106,10 @@ export function ContextInspector({
     setReading(false);
     if (!opened) return;
     if (preview) {
-      setSnapshot({ key: snapshotKey, index: PREVIEW_CONTEXT_VIEW });
+      const index = chat?.index ?? PREVIEW_CONTEXT_VIEW;
+      setSnapshot({ key: snapshotKey, index });
       setPhase("ready");
-      setCategory(PREVIEW_CONTEXT_VIEW.categories.find(item => item.openable !== false && item.entries > 0)?.id ?? "system-prompt");
+      setCategory(index.categories.find(item => item.openable !== false && item.entries > 0)?.id ?? "system-prompt");
       return;
     }
     if (!sessionId) {
@@ -142,7 +149,7 @@ export function ContextInspector({
           .catch(() => {});
     };
     // `t` is read once per open on purpose: a language switch must not re-sample the history.
-  }, [opened, preview, sessionId, sourceKey, client, attempt, available, unavailableReason, previewLocale]);
+  }, [opened, preview, sessionId, sourceKey, client, attempt, available, unavailableReason, previewLocale, chat]);
 
   const read = async (entry: ContextEntrySummary, offset?: number) => {
     if (!index) return;
@@ -159,7 +166,7 @@ export function ContextInspector({
     setError("");
     try {
       if (preview) {
-        const text = previewContextText(category, entry, zh);
+        const text = chat ? entry.preview ?? "" : previewContextText(category, entry, zh);
         if (generation !== bodyGeneration.current) return;
         setBody(previous => (offset === undefined ? text : previous + text));
         const markers = previewContextSourceMarkers(entry).map(marker => ({ ...marker, start: marker.start + (offset ?? 0), end: marker.end + (offset ?? 0) }));
@@ -213,7 +220,7 @@ export function ContextInspector({
       const matches = (entry: ContextEntrySummary) =>
         !query || `${entry.label} ${entry.info ?? ""} ${entry.path ?? ""} ${entry.preview ?? ""}`.toLowerCase().includes(query);
       if (preview) {
-        const all = previewContextEntries(category, zh);
+        const all = chat ? chat.rows.get(category) ?? [] : previewContextEntries(category, zh);
         // A search spans the whole category, matching the service.
         const rows = (query ? all : childKey ? all.filter(entry => entry.childKey === childKey) : all).filter(matches);
         if (generation !== listGeneration.current) return;

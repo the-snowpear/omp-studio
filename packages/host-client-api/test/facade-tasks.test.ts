@@ -11,7 +11,7 @@ import type {
   WorkspaceId,
 } from "@omp-studio/client-contract";
 import { StudioHostError, type HostBackend, type EvaluationCoordinator, type StudioRuntimeSessionController, type RuntimePublication } from "@omp-studio/studio-host";
-import type { CommandId, EvaluationRecord, InteractionId, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { CommandId, EvaluationRecord, InteractionId, OperatorStateSnapshot, RuntimeViewOperation } from "@omp-studio/studio-protocol";
 import {
   StudioHostClientFacade,
   createDefaultHostDiagnosticsFactory,
@@ -126,6 +126,32 @@ for (const fail of [false, true]) {
     } finally { finish(); await facade.close(); }
   });
 }
+
+test("workbench reads preserve the requested session across a switch and default unscoped reads to the active session", async () => {
+  const operations: RuntimeViewOperation[] = [];
+  const session = {
+    readRuntimeView: async (operation: RuntimeViewOperation) => {
+      operations.push(operation);
+      if (operation.sessionId !== snapshot.sessionId) throw new StudioHostError("COMMAND_BLOCKED", "Session changed");
+      return { values: {} };
+    },
+    onConversationEvent: () => () => {}, onConversationResync: () => () => {},
+  } as unknown as StudioRuntimeSessionController;
+  const facade = makeFacade({
+    runtime: { hello: () => ({ runtimeId: "runtime", runtimeEpoch: 3, classification: "managed" }),
+      snapshot: () => snapshot, currentSession: () => session },
+  });
+  try {
+    const stale = await facade.query({ queryName: "models.presets.list", input: { sessionId: "previous" } });
+    assert.equal(stale.ok, false);
+    assert.deepEqual(stale.error, { code: "INVALID_ARGUMENT", message: "Session changed" });
+    assert.ok((await facade.query({ queryName: "runtime.settings.get", input: {} })).ok);
+    assert.deepEqual(operations, [
+      { kind: "runtime.views.workbenchRead", sessionId: "previous", read: { kind: "models.presets.list", sessionId: "previous" } },
+      { kind: "runtime.views.workbenchRead", sessionId: snapshot.sessionId, read: { kind: "runtime.settings.get" } },
+    ]);
+  } finally { await facade.close(); }
+});
 
 for (const code of ["BUSY_STREAMING", "BUSY_COMPACTING", "REWIND_CONFLICT", "CAPABILITY_UNAVAILABLE"] as const) for (const ledgerFirst of [false, true]) {
   test(`rewind query and ${ledgerFirst ? "ledger-first" : "task"} receipts preserve ${code} from the Runtime`, async () => {
@@ -310,4 +336,70 @@ test("Evaluation reads and notifications stay scoped to their job, while actions
     assert.deepEqual(calls, [{ read: "eval" }, page, input]);
   } finally { await facade.close(); }
   assert.equal(listeners.size, 0);
+});
+
+test("request and perf reads return only to their caller and reject unadvertised diagnostic capabilities", async () => {
+  const sessionId = snapshot.sessionId;
+  const calls: unknown[] = [];
+  const events: ClientEvent[] = [];
+  let enabled = false;
+  const perf = { enabled: true, days: 2, sampleCount: 0, summary:{totalStalls:0, maxLagMs:0,avgLagMs:0},cpuHotspots:[],eventLoopStalls:[] };
+  const session = {
+    readRuntimeView: async (operation: object) => { calls.push(operation);return {sessionId,agentId:"Main/advisor",phase:"idle",keepaliveCount:0,eventCount:0,retries:[],timeline:[],rawSseLines:["data: [DONE]"]}; },
+    invoke: async ({ operation }: {operation: object}) => { calls.push(operation); return { status:"completed",result:perf }; },
+    onConversationEvent:()=>()=>{},onConversationResync:()=>()=>{},
+  } as unknown as StudioRuntimeSessionController;
+  const facade=makeFacade({ capabilityManifest:()=>({profile:"limited",generatedAt:"2026-12-12T00:00:00Z",hash:"diagnostics",capabilities:enabled ? ["diagnostics.request.read","diagnostics.perf.read"].map(id=>({id,grade:"stable" as const,version:1,evidence:"test"})):[]}),
+    runtime:{hello:()=>({runtimeId:"runtime",runtimeEpoch:3,classification:"managed"}),snapshot:()=>snapshot,currentSession:()=>session} });
+  try {
+    facade.subscribe({scope:"all"},event=>events.push(event));
+    const stream = {queryName:"diagnostics.request.read",input:{sessionId,agentId:"Main/advisor",mode:"raw-sse",cursor:5}} as const;
+    const performance = {queryName:"diagnostics.perf.read",input:{sessionId,days:2}} as const;
+    for (const request of [stream,performance]) {
+      const response=await facade.query(request);
+      assert.ok(!response.ok && response.error.code === "CAPABILITY_UNAVAILABLE");
+    }
+    assert.equal(calls.length,0);
+    enabled=true;
+    assert.ok((await facade.query(stream)).ok);
+    assert.deepEqual(await facade.query(performance), {ok:true,queryName:"diagnostics.perf.read",result:perf});
+    assert.deepEqual(calls,[{kind:stream.queryName,...stream.input},{kind:performance.queryName,...performance.input}]);
+    assert.equal(events.length,0);
+  } finally { await facade.close(); }
+});
+
+test("an older Runtime ignores draft holds and reports unavailable optional branch views", async () => {
+  const facade = makeFacade({});
+  const sessionId = snapshot.sessionId;
+  assert.deepEqual(await facade.query({ queryName: "loop.draftHold", input: { sessionId, holding: true } }), {
+    ok: true, queryName: "loop.draftHold", result: { holding: false },
+  });
+  const graph = await facade.query({ queryName: "session.tree.graph", input: { sessionId } });
+  assert.equal(graph.ok, false);
+  if (!graph.ok) assert.equal(graph.error.code, "CAPABILITY_UNAVAILABLE");
+  const rewind = await facade.query({ queryName: "session.rewind.preview", input: { sessionId, targetId: "entry", summarizeBranch: true } });
+  assert.equal(rewind.ok, false);
+  if (!rewind.ok) assert.equal(rewind.error.code, "CAPABILITY_UNAVAILABLE");
+  await facade.close();
+});
+
+test("the branch graph counts catalog-only forks once at their recorded fork point", async () => {
+  const node = { id: "prompt", messageId: "prompt", parentId: null, kind: "user", label: "User", preview: "Pick a path",
+    createdAt: "2026-10-30T00:00:00Z", lane: 0, onActivePath: true, branchCount: 2, forkedSessionIds: ["live-fork"] };
+  const session = { readRuntimeView: async () => ({ sessionId: snapshot.sessionId, activeLeafId: node.id, nodes: [node],
+    emptyBranchesFiltered: 0, supportsFineGrainedRewind: true }), onConversationEvent: () => () => {}, onConversationResync: () => () => {} } as unknown as StudioRuntimeSessionController;
+  const catalogRow = { parentSessionId: snapshot.sessionId, forkPointId: node.id, modifiedAt: node.createdAt, status: "active" as const, messageCount: 1 };
+  const facade = makeFacade({
+    capabilityManifest: () => ({ profile: "limited", generatedAt: node.createdAt, hash: "graph", capabilities: [
+      { id: "session.tree.graph", grade: "stable", version: 1, evidence: "test" },
+    ] }),
+    runtime: { hello: () => ({ runtimeId: "runtime", runtimeEpoch: 3, classification: "managed" }), snapshot: () => snapshot, currentSession: () => session },
+    catalog: { list: () => [{ ...catalogRow, sessionId: "live-fork" }, { ...catalogRow, sessionId: "archived-fork", status: "archived" },
+      { ...catalogRow, sessionId: "unrelated", parentSessionId: "other-session" }] },
+  });
+  try {
+    const graph = await facade.query({ queryName: "session.tree.graph", input: { sessionId: snapshot.sessionId } });
+    assert.ok(graph.ok);
+    assert.deepEqual(graph.result.nodes, [{ ...node, branchCount: 3, forkedSessionIds: ["live-fork", "archived-fork"] }]);
+  } finally { await facade.close(); }
 });

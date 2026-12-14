@@ -5,6 +5,7 @@ import type { ComposerSnapshot } from "./types";
 
 const DRAFT_PUBLISH_MS = 140;
 const standalone = {};
+const isBlank = (draft: ComposerSnapshot) => !draft.text && !draft.images.length && !draft.doc.nodes.length;
 
 /** Only empty/content, image and capsule boundaries need an immediate render. */
 function draftStatus(snapshot: ComposerSnapshot): number {
@@ -34,7 +35,11 @@ export function useComposerDraft(
   }, [timer]);
 
   const publishDraft = useCallback((next: ComposerSnapshot, immediate = false) => {
+    const previous = draftLive.current;
     draftLive.current = next;
+    // Rebinding an already blank editor is not typing. Don't schedule a
+    // trailing synchronous workbench render in the middle of its transition.
+    if (!immediate && !timer.current && isBlank(previous) && isBlank(next)) return;
     cancel();
     const status = draftStatus(next);
     if (immediate || status !== publishedStatus.current) {

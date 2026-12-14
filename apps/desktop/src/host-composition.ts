@@ -5,7 +5,7 @@ import { artifactLibraryForProfile } from "./artifact-library.js";
 import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
 import { timeTravelService } from "./time-travel-service.js";
 import { randomUUID } from "node:crypto";
-import type { WorkspaceId, WorkspaceListReadModel, SessionId } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type WorkspaceId, type WorkspaceListReadModel, type SessionId } from "@omp-studio/client-contract";
 import type { ThreadId } from "@omp-studio/studio-protocol";
 import { desktopText, getDesktopLanguage } from "./desktop-language-shared.js";
 
@@ -114,6 +114,7 @@ import {
   type RuntimeResolution,
   type RuntimeResolverEnvironment,
   type StudioBtwForward,
+  type StudioTanForward,
   type StudioComputerForward,
   type StudioConversationForward,
   type StudioTelemetryForward,
@@ -133,9 +134,11 @@ import { runProjectMoveRuntime, supportsProjectMove } from "./project-move-runti
 import type {
   ApprovalMode,
   CapabilityManifest,
+  ChatSystemPromptConfig,
   CommandLedgerEntry,
   OperatorCommandManifest,
   RuntimePreference,
+  SessionKind,
   StudioAgentSnapshot,
 } from "@omp-studio/studio-protocol";
 
@@ -154,7 +157,8 @@ import { createDesktopSemanticCommands, createWorkspaceSessionCatalog } from "./
 import type { DesktopHostComposition, DesktopRuntimeStatus } from "./types.js";
 import { UpdateRestartBlockedError, updateRestartBlockerForSnapshot } from "./update-restart.js";
 import { DesktopRuntimeStartup } from "./runtime-startup.js";
-import { SessionWorkspaceConflictError } from "./runtime-session-shared.js";
+import type { DesktopChatWorkspace } from "./runtime-session-types.js";
+import { boundSessionSnapshot, SessionWorkspaceConflictError } from "./runtime-session-shared.js";
 
 /** Default Runtime resolution preference for the P1 managed slice. */
 const DEFAULT_RUNTIME_PREFERENCE: RuntimePreference = { kind: "managed" };
@@ -231,16 +235,17 @@ export interface DesktopRuntimeSessionContext {
 /** Main-only launch intent. A prepared workspace is registered by the execution service, never a client path. */
 export type DesktopSessionSwitchIntent =
   | { kind: "resume"; sessionId: string; model?: string; resumeWorkspace?: { workspaceId: string; cwd: string }; allowRelocation?: boolean }
-  | { kind: "fresh"; noContextFiles?: boolean; model?: string; preset?: string; sessionId?: string };
+  | { kind: "fresh"; noContextFiles?: boolean; model?: string; preset?: string; sessionId?: string; sessionKind?: SessionKind; chatSystemPrompt?: ChatSystemPromptConfig };
 
 export interface DesktopRuntimeSessionPort {
   withWorkspaceMove?(paths: WorkspaceMovePaths, operation: () => Promise<void>): Promise<void>;
   attachForgeSink?(listener: (workspaceId: WorkspaceId) => void): () => void;
+  attachSessionMoveSink?(listener: (move: { session: DesktopRuntimeSession; workspace: { workspaceId: string; cwd: string } }) => void): () => void;
   sessionFor?(sessionId: string, workspaceId?: string): DesktopRuntimeSession | undefined;
   /** Synchronous read-only borrow within the requested workspace. */
   connectedSessionForWorkspace?(workspaceId: string): DesktopRuntimeSession | undefined;
   /** Await legacy in-process fork/branch identity adoption and transfer the writer lease. */
-  synchronizeSessionIdentity?(session: DesktopRuntimeSession): Promise<void>;
+  synchronizeSessionIdentity?(session: DesktopRuntimeSession, movedTo?: { workspaceId: string; cwd: string }): Promise<void>;
   /** Main-only, one-shot secret handoff staged before the public fork receipt. */
   stageForkSecretTransfer?(source: DesktopRuntimeSession, newSessionId: string): Promise<void>;
   discardForkSecretTransfer?(sessionId: string): void;
@@ -356,6 +361,8 @@ export interface DesktopRuntimeSessionPort {
 
 /** Facade seam providers; every optional slot fails closed when absent. */
 export interface DesktopFacadeSeams {
+  readonly chatWorkspace?: DesktopChatWorkspace;
+  readonly resolveForkWorkspace?: (workspaceId: WorkspaceId) => Promise<string | undefined>;
   readonly canvas?: import("@omp-studio/host-client-api").HostCanvasService;
   readonly capabilityManifest?: HostManifestProvider<CapabilityManifest>;
   readonly commandManifest?: HostManifestProvider<OperatorCommandManifest>;
@@ -510,6 +517,7 @@ function createSessionForwarders() {
     conversationResync: new IsolatedForwarder<string>(),
     telemetryEvents: new IsolatedForwarder<StudioTelemetryForward>(),
     btwEvents: new IsolatedForwarder<StudioBtwForward>(),
+    tanEvents: new IsolatedForwarder<StudioTanForward>(),
     computerEvents: new IsolatedForwarder<StudioComputerForward>(),
   };
 }
@@ -532,6 +540,7 @@ function bindSessionStreams(
     controller.onConversationEvent?.(event => targetForwarders.conversationEvents.publish(event)),
     controller.onConversationResync?.(reason => targetForwarders.conversationResync.publish(reason)),
     controller.onTelemetryEvent?.(event => targetForwarders.telemetryEvents.publish(event)),
+    controller.onTanEvent?.(event => targetForwarders.tanEvents.publish(event)),
     controller.onBtwEvent?.(event => targetForwarders.btwEvents.publish(event)),
     controller.onComputerEvent?.(event => targetForwarders.computerEvents.publish(event)),
   ];
@@ -810,7 +819,27 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
   const seams = context.seams;
   const projectAdapters = projectAdapterFactories(context.backend, seams);
   const sessionRef = context.sessionRef;
-  const catalog = seams.catalog ?? createWorkspaceSessionCatalog(() => context.workspaceCwd.current);
+  const workspaceCatalog = seams.catalog ?? createWorkspaceSessionCatalog(() => context.workspaceCwd.current);
+  const chatWorkspace = seams.chatWorkspace;
+  const isChatContext = () => chatWorkspace !== undefined && (
+    context.selectedWorkspace.current?.workspaceId === CHAT_WORKSPACE_ID ||
+    sessionRef.current?.controller.publication()?.snapshot.sessionKind === "chat"
+  );
+  const workspaceId = () => isChatContext() ? CHAT_WORKSPACE_ID : context.selectedWorkspace.current?.workspaceId;
+  const projectCwd = () => isChatContext() ? undefined : context.workspaceCwd.current;
+  const chatCatalog = chatWorkspace === undefined ? undefined : createWorkspaceSessionCatalog(() => chatWorkspace.cwd);
+  const catalog: HostSessionCatalogProvider = chatCatalog === undefined ? workspaceCatalog : {
+    ...workspaceCatalog,
+    async list(input) {
+      if (input?.workspaceId !== undefined || !isChatContext()) return await workspaceCatalog.list(input);
+      return (await chatCatalog.list()).map(entry => ({ ...entry, sessionKind: "chat" as const }));
+    },
+    async resolveThread(threadId) {
+      if (!isChatContext()) return await workspaceCatalog.resolveThread?.(threadId);
+      const match = await chatCatalog.resolveThread!(threadId);
+      return match && { ...match, sessionKind: "chat" };
+    },
+  };
   const residents: HostResidentsService = seams.residents ?? {
     list: () =>
       context.runtimeSession?.listResidents?.() ?? {
@@ -934,20 +963,26 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     seams.commands ??
     createDesktopSemanticCommands({
       mediaFiles: runtimeMediaFilesForLibrary(artifactLibraryForProfile(context.profileDirectory)),
-      mediaWorkspaceId: () => context.seams.getActiveWorkspace?.()?.workspaceId,
+      mediaWorkspaceId: workspaceId,
+      ...(chatWorkspace === undefined ? {} : { chatWorkspace: {
+        get cwd() { return chatWorkspace.cwd; },
+        resolveThreadId: async threadId => {
+          if (isChatContext()) return undefined;
+          const resident = context.runtimeSession?.listResidents?.().residents.find(row =>
+            row.workspaceId === CHAT_WORKSPACE_ID && threadIdFor(row.sessionId) === threadId);
+          return resident?.sessionId ?? (await chatCatalog!.resolveThread!(threadId))?.sessionId;
+        },
+      } }),
+      ...(seams.resolveForkWorkspace ? { resolveForkWorkspace: seams.resolveForkWorkspace } : {}),
       ...(seams.resolveImportWorkspace ? { resolveImportWorkspace: seams.resolveImportWorkspace } : {}),
       ...(seams.registerImportedWorkspace ? { registerImportedWorkspace: seams.registerImportedWorkspace } : {}),
       sessionRef,
       catalog,
-      resolveResidentSessionId: (threadId) => {
-        const residents = context.runtimeSession?.listResidents?.().residents;
-        if (residents !== undefined) {
-          const match = residents.find((r) =>
-            r.workspaceId === context.selectedWorkspace.current?.workspaceId && threadIdFor(r.sessionId) === threadId,
-          );
-          if (match !== undefined) return match.sessionId;
-        }
-        return undefined;
+      resolveResidentSession: (threadId) => {
+        const id = workspaceId();
+        return context.runtimeSession?.listResidents?.().residents.find(row =>
+          row.workspaceId === id && threadIdFor(row.sessionId) === threadId,
+        );
       },
       archive: currentArchiveService,
       deleteService: currentDeleteService,
@@ -970,7 +1005,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
         discardForkSecretTransfer: sessionId => context.runtimeSession!.discardForkSecretTransfer!(sessionId),
       }),
       ...(context.runtimeSession?.synchronizeSessionIdentity === undefined ? {} : {
-        synchronizeSessionIdentity: session => context.runtimeSession!.synchronizeSessionIdentity!(session),
+        synchronizeSessionIdentity: (session, movedTo) => context.runtimeSession!.synchronizeSessionIdentity!(session, movedTo),
       }),
       ...(context.runtimeSession?.switchSession === undefined
         ? {}
@@ -1020,7 +1055,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     },
     reader: currentArchiveReader,
     assertIdle: () => {
-      const activeWorkspaceId = context.selectedWorkspace.current?.workspaceId;
+      const activeWorkspaceId = workspaceId();
       const snapshot = sessionRef.current?.controller.publication()?.snapshot;
       if (snapshot?.isStreaming || snapshot?.isCompacting || snapshot?.jobs.some(job => job.status === "running" || job.status === "queued") || snapshot?.agents.some(agent => ["starting", "running", "reviving"].includes(agent.status)) || context.runtimeSession?.listResidents?.().residents.some(row => row.workspaceId === activeWorkspaceId && row.phase !== "idle")) throw new Error("Wait for the workspace's running sessions and jobs to finish before restoring");
     },
@@ -1082,7 +1117,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
         const resolved = await seams.resolveImportWorkspace?.(id);
         if (resolved) return resolved;
         const active = seams.getActiveWorkspace?.();
-        return active?.workspaceId === id ? active.cwd : undefined;
+        return id !== CHAT_WORKSPACE_ID && active?.workspaceId === id ? active.cwd : undefined;
       },
     }),
     models:
@@ -1090,13 +1125,13 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       context.projectReads.scoped("models", () => context.workspaceCwd.current, projectAdapters.models),
     extensibility:
       seams.extensibility ??
-      context.projectReads.scoped("skills", () => context.workspaceCwd.current, projectAdapters.skills),
+      context.projectReads.scoped("skills", projectCwd, projectAdapters.skills),
     mcp:
       seams.mcp ??
-      context.projectReads.scoped("mcp", () => context.workspaceCwd.current, projectAdapters.mcp),
+      context.projectReads.scoped("mcp", projectCwd, projectAdapters.mcp),
     agentDefinitions:
       seams.agentDefinitions ??
-      context.projectReads.scoped("agents", () => context.workspaceCwd.current, projectAdapters.agents),
+      context.projectReads.scoped("agents", projectCwd, projectAdapters.agents),
     ...(seams.workspaces === undefined ? {} : { workspaces: seams.workspaces }),
     ...(seams.workspaceFiles === undefined ? {} : { workspaceFiles: seams.workspaceFiles }),
     ...(seams.systemFiles === undefined ? {} : { systemFiles: seams.systemFiles }),
@@ -1118,9 +1153,9 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     runtime: {
       currentSession: () => sessionRef.current?.controller,
       readModelSession: () => {
-        const workspaceId = context.selectedWorkspace.current?.workspaceId;
-        if (workspaceId === undefined) return undefined;
-        const candidate = context.runtimeSession?.connectedSessionForWorkspace?.(workspaceId);
+        const id = workspaceId();
+        if (id === undefined) return undefined;
+        const candidate = context.runtimeSession?.connectedSessionForWorkspace?.(id);
         const hello = candidate?.hello();
         const snapshot = candidate?.controller.publication()?.snapshot;
         if (!candidate || !hello || !snapshot) return undefined;
@@ -1144,12 +1179,13 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       ensure: async (input) => {
         await ensureInstalledRuntime(context, input);
       },
-      snapshot: () => sessionRef.current?.controller.publication()?.snapshot,
+      snapshot: () => boundSessionSnapshot(sessionRef.current),
       messagesCursor: () => sessionRef.current?.controller.messagesCursor?.(),
       onPublication: (listener) => context.publications.subscribe(listener),
       onConversationEvent: (listener) => context.conversationEvents.subscribe(listener),
       onConversationResync: (listener) => context.conversationResync.subscribe(listener),
       onTelemetryEvent: (listener) => context.telemetryEvents.subscribe(listener),
+      onTanEvent: listener => context.tanEvents.subscribe(listener),
       onBtwEvent: (listener) => context.btwEvents.subscribe(listener),
       onComputerEvent: (listener) => context.computerEvents.subscribe(listener),
       onInteractionEvent: (listener) => context.interaction.subscribe(listener),
@@ -1165,6 +1201,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   const pool = root.runtimeSession;
   if (!pool?.openContextSession || !pool.sessionFor) throw new Error("This Host needs an update to open concurrent conversations.");
   const resolveWorkspace = async (workspaceId: string) => {
+    if (workspaceId === CHAT_WORKSPACE_ID && root.seams.chatWorkspace) return { workspaceId, cwd: root.seams.chatWorkspace.cwd };
     const cwd = await root.seams.resolveImportWorkspace?.(workspaceId)
       ?? (root.selectedWorkspace.current?.workspaceId === workspaceId ? root.selectedWorkspace.current.cwd : undefined);
     if (!cwd) throw new Error("Unknown workspace id");
@@ -1199,24 +1236,31 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   };
   const open = async (intent: DesktopSessionSwitchIntent, input?: { readonly force?: boolean }) => {
     startup.assertOpen();
-    const selected = workspace.current;
-    if (!selected) throw new Error(desktopText("请先选择项目", "Choose a project first"));
+    let workspaceId = workspace.current?.workspaceId;
+    if (intent.kind === "fresh") {
+      if (intent.sessionKind === "chat") workspaceId = CHAT_WORKSPACE_ID;
+      else if (workspaceId === CHAT_WORKSPACE_ID) workspaceId = root.selectedWorkspace.current?.workspaceId;
+    } else if (intent.resumeWorkspace) {
+      workspaceId = intent.resumeWorkspace.workspaceId;
+    }
+    if (!workspaceId) throw new Error(desktopText("请先选择项目", "Choose a project first"));
     const generation = startup.generation;
     // A context may outlive removal of its managed workspace. Never recover a
     // Worker from the stale cwd captured when that context was opened.
-    const target = await resolveWorkspace(selected.workspaceId);
+    const target = await resolveWorkspace(workspaceId);
     if (startup.closing) throw new Error("desktop host composition is closed");
     if (generation !== startup.generation) throw new Error(desktopText("会话启动期间切换了项目", "Project changed while opening the session"));
     root.runtimeTouched.current = true;
     try {
-      const session = await pool.openContextSession!(target, intent, input);
+      const resolvedIntent = intent.kind === "resume" && intent.resumeWorkspace ? { ...intent, resumeWorkspace: target } : intent;
+      const session = await pool.openContextSession!(target, resolvedIntent, input);
       if (startup.closing) throw new Error("desktop host composition is closed");
       if (generation !== startup.generation) throw new Error(desktopText("会话启动期间切换了项目", "Project changed while opening the session"));
       if (!session) throw new Error(pool.lastUnavailable?.()?.reason ?? "Runtime did not become ready");
-      if (intent.kind === "resume" && intent.resumeWorkspace) {
-        workspace.current = intent.resumeWorkspace;
-        context.workspaceCwd.current = intent.resumeWorkspace.cwd;
-      }
+      workspace.current = target.workspaceId === CHAT_WORKSPACE_ID && root.seams.chatWorkspace
+        ? { ...target, cwd: root.seams.chatWorkspace.cwd }
+        : target;
+      context.workspaceCwd.current = workspace.current.cwd;
       context.lastUnavailable.current = undefined;
       clearDisconnect(context.lastDisconnect);
       bind(session);
@@ -1256,7 +1300,10 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     bindSession: { current: bind },
     runtimeSession: { ...pool,
       switchSession: open,
-      ensure: input => open(wanted ? { kind: "resume", sessionId: wanted } : { kind: "fresh" }, input),
+      ensure: input => open(wanted ? { kind: "resume", sessionId: wanted } : {
+        kind: "fresh",
+        ...(workspace.current?.workspaceId === CHAT_WORKSPACE_ID ? { sessionKind: "chat" } : {}),
+      }, input),
     },
     seams: { ...root.seams,
       getActiveWorkspace: () => workspace.current,
@@ -1300,6 +1347,14 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   };
   bindResident();
   const offResidents = pool.attachResidentsSink?.(bindResident);
+  const offSessionMove = pool.attachSessionMoveSink?.(({ session, workspace: next }) => {
+    // Only a view already bound to this Worker follows it. An unbound view
+    // with the same session ID in another project must stay in its own scope.
+    if (startup.closing || sessionRef.current !== session) return;
+    startup.changeWorkspace();
+    workspace.current = next;
+    context.workspaceCwd.current = next.cwd;
+  });
   const offMove = root.projectReads.onMoved(paths => {
     if (!workspace.current) return;
     const suffix = relativeWorkspacePath(paths.source, workspace.current.cwd);
@@ -1322,6 +1377,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     async close() {
       await startup.close();
       offResidents?.();
+      offSessionMove?.();
       offMove();
       detachSessionStreams?.();
       detachSessionStreams = undefined;
@@ -1401,6 +1457,12 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     this.#facadeContext.bindSession.current = (session) => {
       if (!this.#facadeContext.startup.canPublish || this.#shutdownStarted) return;
       this.#sessionRef.current = session;
+      const context = this.#facadeContext;
+      if (context.seams.chatWorkspace) {
+        context.workspaceCwd.current = session?.controller.publication()?.snapshot.sessionKind === "chat"
+          ? context.seams.chatWorkspace.cwd
+          : context.selectedWorkspace.current?.cwd ?? context.seams.getWorkspaceCwd?.();
+      }
       this.#sessionStarted = this.#sessionStarted || session !== undefined;
       this.#status = session === undefined ? "read-only" : "ready";
       rememberUnavailable(this.#facadeContext.lastUnavailable, session, this.#runtimeSession);

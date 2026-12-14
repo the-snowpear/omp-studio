@@ -1,0 +1,69 @@
+# Renderer、统一窗口与对话流架构
+
+本文是 [架构总览](../architecture.md) 的前端专题，说明 `apps/renderer` 中最容易发生职责交叠的六大核心子系统及其唯一权威边界。
+
+---
+
+## 1. 统一窗口几何与 Dock 投影
+
+OMP Studio 支持主对话拖出、贴边/贴角吸附、递归分屏、侧栏/底栏停靠、浮窗 Pin 与桌面独立系统窗口。为防止几何状态分裂，严格遵守**单权威 + 只读投影**结构：
+
+- **唯一几何权威**：`apps/renderer/src/dock/windows.ts`（`WorkbenchWindows`）唯一持有对话窗口与工具窗口的几何、递归分割树、停靠分区、吸附热区与恢复位置。
+- **只读投影层**：`dock/`（`DockRegions`、`WindowFrame`、`MinimizedCapsule`）与 `conversationWorkspace/` 仅消费投影结果，不在组件内部另建平行几何状态。
+- **稳定宿主（Stable Host）**：拖动、折叠主导航、对话停靠到工具区（`conversation:` 面板）或弹出独立系统窗口（`NativeFloat`）时，复用同一个底层内容宿主，避免卸载重挂导致终端断连、草稿丢失或滚动位置重置。
+- **面板注册**：所有工具面板统一在 `apps/renderer/src/panels/registry.ts` 声明，并在 `dock/toolGroups.ts` 分类。
+
+---
+
+## 2. 对话数据流、虚拟化与切换稳态
+
+```mermaid
+flowchart LR
+  Host["Host 事件 / 归档分页"] --> Client["@omp-studio/client<br/>reducer.ts (仅推进 cursor)"]
+  Host --> Source["conversationSource.ts<br/>(先订阅后打开 + watermark 去重)"]
+  Source --> Store["conversationStore.ts<br/>(有界 2,000 items / 24 MiB)"]
+  Store --> VM["conversationViewModel.ts<br/>(RAF 合并 + 按行标脏)"]
+  VM --> VList["ConversationVirtualList.tsx<br/>(@tanstack/react-virtual)"]
+```
+
+- **内存有界**：`conversationStore.ts` 限制最多 2,000 条记录 / 24 MiB（单条 live block 256 KiB、tool output 64 KiB），超长输出通过 `SpillLink` 走分页资源查看器。
+- **流式 Markdown 隔离**：正文拆分为不可变 `frozen` 前缀（复用有界 HAST 缓存：256 项 / 8 MiB）与 `pending` 尾部；未闭合代码围栏直接走安全 `<pre><code>`，生产环境由 lowlight Worker 异步高亮，Mermaid 流式期降级、收尾后串行渲染。
+- **虚拟化与跟底**：`@tanstack/react-virtual` 动态测高（缓存上限 8,192 行，首次未测先挂尾 20 行）；唯一 `ResizeObserver` 负责自动跟底，用户手势上滚即脱离。
+- **会话切换稳态（`conversationSwitchPhase.ts`）**：切换会话采用 `leaving`（保留旧 DOM 防白屏）→ `settling`（隐身测量两帧稳定行高）→ 淡入，消除闪烁与跳动。
+
+---
+
+## 3. Chip Composer、草稿持久化与秘密隔离
+
+- **草稿与附件分离存储**：`composer/draftPersistence.ts` 将结构化草稿记录与二进制附件分离存入 IndexedDB（`omp-studio-drafts`），300ms 节流落盘并带 `pagehide` 急救槽，支持应用重启恢复。
+- **秘密隔离**：草稿落盘前自动剥离临时秘密（`draftSanitize.ts`）；粘贴命中秘密时按需加载上游纯检测器，并用绑定会话的锁芯片承载，绝不把明文秘密写入通用草稿或预览。
+- **目标会话防串话**：流式期间本地排队发送由 `composer/dispatch.ts` 严格绑定目标 `sessionId`，切换会话不会误发到错误对话。
+- **图片身份守恒**：图片批注与显示标签（`图N` / `ImgN`）在编辑与语言切换时保持原身份，序列化标记仍为 `[图N]` 且读取兼容两种格式。
+
+---
+
+## 4. 预览模式（Preview Mode）隔离原则
+
+- **唯一开关**：`apps/renderer/src/preview/mode.ts` 中的 `PREVIEW_MODE_SWITCH_ENABLED`（发布版为 `false`），仅允许 `preview/` 目录读取（由 `architecture.test.mjs` 守护）。
+- **严格互斥**：
+  - `preview === true`：所有读表面使用 `apps/renderer/src/preview/` 的静态 fixture 覆盖真实快照；写表面（Composer、终端、审批等）仍走真实 API；`marks === false` 时隐藏所有演示标记。
+  - `preview === false`：仅渲染 Host 真值或诚实空态，**严禁在真值为空时回退到 mock**。
+- **安全约束**：fixture HTML 仅允许来自本模块静态字符串，严禁对 Host 或用户输入使用 `dangerouslySetInnerHTML`。
+
+---
+
+## 5. 动效、光效与性能档位（L1 / L2 / L3）
+
+- **唯一动效源**：时长与曲线定义在 `styles/tokens.css`（Motion 段），模式定义在 `styles/motion.css`，JS 计时器与 WAAPI 复用 `src/motion.ts` 的同一组数值（由 `scripts/check-renderer-motion.mjs` 强制校验一致）。
+- **减弱动效与低配降级**：
+  - `data-perf-tier~="L1"` 统一收口减弱动效（过渡为 `0s`，代码不得只依赖 `transitionend` 收尾，必须先查 `motionReduced()`）。
+  - `L2` / `L3`（`perf/tiers.css`）逐步关闭光效（`data-light`）与高开销合成层。
+- **控件与布局约束**：普通单选下拉统一使用 `AppSelect`（`scripts/check-renderer-selects.mjs` 守护）；宽窄版切换优先使用 `layout/useWideLayout.ts`（ResizeObserver + 24px 回差，跨阈值不重挂 DOM）或 CSS 容器查询。
+
+---
+
+## 6. 国际化与跨进程语言同步
+
+- **动态读取**：所有组件从 `useI18n()` 读取当前语言，helper 显式接收 `resolvedLanguage` / `zh`，禁止在模块加载时固化文案。
+- **缓存隔离与释放**：派生菜单、搜索目录与已翻译缓存按语言区分或在切换时失效，旧语言异步请求返回不得覆盖当前语言缓存。
+- **跨进程链路**：通过 `studio.locale` / `desktop.language` 同步至 Desktop Main、已运行的 Runtime 与 SSH 远端（在认证与能力协商后同步，旧端未声明能力时不发送）。详见 [国际化指南](../localization.md)。

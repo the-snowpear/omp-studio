@@ -229,7 +229,7 @@ export function FetchedModelsPanel({
                     onChange={() => setCandidates(togglePicked(candidates, item.id))}
                   />
                   <span className={`mc-fetch-check${item.picked ? " on" : ""}`} aria-hidden="true">
-                    {item.picked ? <Icon name="check" extra="sm" /> : null}
+                    {item.picked ? <Icon name="check" extra="sm" variant="bold" /> : null}
                   </span>
                   <span className="mc-fetch-identity">
                     <span className="mc-fetch-title-line">

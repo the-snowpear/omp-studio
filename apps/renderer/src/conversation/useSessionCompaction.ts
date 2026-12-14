@@ -49,7 +49,6 @@ export function useSessionCompaction({ client, sessionId, threadId, liveSessionI
       if (preview) value = previewSessionCompaction(sessionId, contextWindow ?? 0, parseSessionCompactionInput(input));
       else {
         await ensureSelectedSessionActive(client, {
-          ...(liveSessionId ? { activeSessionId: liveSessionId as SessionId } : {}),
           selectedSessionId: sessionId as SessionId,
           ...(threadId ? { selectedThreadId: threadId } : {}),
         });

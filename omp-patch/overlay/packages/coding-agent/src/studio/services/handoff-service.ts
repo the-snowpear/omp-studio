@@ -1,3 +1,5 @@
+import { localHandoff } from "../../session/compaction/local-handoff";
+import { runtimeText } from "../locale";
 import { StudioDomainError } from "../domain-error";
 import type { AgentSession } from "../../session/agent-session";
 
@@ -26,6 +28,51 @@ export class StudioHandoffService {
 	}
 
 	constructor(private readonly session: AgentSession) {}
+
+	prepareLocal(customInstructions?: string) {
+		const manager = this.session.sessionManager;
+		const brief = localHandoff(manager.getBranchView(), manager.getCwd());
+		if (!brief)
+			throw new StudioHandoffError(
+				"COMMAND_BLOCKED",
+				runtimeText("没有可交接的任务。", "No recorded task to hand off."),
+			);
+		return {
+			sessionId: this.session.sessionId,
+			source: "local" as const,
+			brief: [brief, customInstructions?.trim()].filter(Boolean).join("\n\n"),
+		};
+	}
+
+	async commitLocal(brief: string) {
+		const sessionId = this.session.sessionId;
+		if (this.session.isStreaming)
+			throw new StudioHandoffError(
+				"BUSY_STREAMING",
+				runtimeText("请等当前回合结束。", "Wait for the current turn to finish."),
+			);
+		if (
+			this.session.isCompacting ||
+			this.session.isBackgroundCompacting ||
+			StudioHandoffService.running(this.session)
+		) {
+			throw new StudioHandoffError("BUSY_COMPACTING", runtimeText("会话正在压缩。", "The session is compacting."));
+		}
+		if (!(await this.session.newSession({ parentSession: this.session.sessionFile }))) {
+			throw new StudioHandoffError(
+				"COMMAND_BLOCKED",
+				runtimeText("已取消本地交接。", "Local handoff was cancelled."),
+			);
+		}
+		await this.session.sendCustomMessage({
+			customType: "local-handoff",
+			content: brief,
+			display: true,
+			attribution: "user",
+		});
+		await this.session.sessionManager.ensureOnDisk();
+		return { handedOff: true, sessionId, newSessionId: this.session.sessionId };
+	}
 
 	/**
 	 * Compact the active session with the native background handoff method.

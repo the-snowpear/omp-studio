@@ -12,7 +12,7 @@
   font-size: var(--fs-11); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; line-height: 1;
   transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
-.step-node .icon { width: 11px; height: 11px; stroke-width: 2.2; }
+.step-node .icon { width: 11px; height: 11px; }
 .step-node.is-done { border-color: transparent; background: var(--green-soft); color: var(--green); }
 .step-node.is-active { border-color: var(--accent); background: var(--accent); color: var(--text-on-accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .step-node.is-failed { border-color: transparent; background: var(--red-soft); color: var(--red); }

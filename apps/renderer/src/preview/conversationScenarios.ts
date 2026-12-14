@@ -15,7 +15,7 @@ export class PreviewConversationTree {
   private undoLeaves = new Map<string, string | null>();
   private serial = 0;
   private changed = false;
-  constructor(items: readonly ConversationItem[], public readonly id: string) {
+  constructor(items: readonly ConversationItem[], public readonly id: string, readonly sourceId = id) {
     for (const item of items) this.nodes.set(item.itemId, item);
     this.leaf = items.at(-1)?.itemId ?? null;
     const user = [...items].reverse().find(item => item.kind === "message" && item.role === "user");
@@ -29,9 +29,17 @@ export class PreviewConversationTree {
     for (const item of items) if (this.nodes.has(item.itemId)) this.nodes.set(item.itemId, item);
     for (const [id, item] of this.nodes) if (id.endsWith("-alternative") && item.kind === "message") this.nodes.set(id, { ...item, content: [text(zh ? "采用另一种方案，先分析，再修改。" : "Try another approach: analyze first, then make changes.")] });
   }
+  addPaths(paths: readonly import("@omp-studio/client-contract").SessionHistoryBranchSummary[]) {
+    for (const path of paths) {
+      if (path.isActive || !path.leafId) continue;
+      this.nodes.set(path.leafId, { kind: "message", itemId: path.leafId, role: "user",
+        parentId: "preview-extension-notice", createdAt: path.lastActiveAt, content: [text(path.firstPrompt)] });
+    }
+  }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private publish() { this.changed = true; for (const listener of this.listeners) listener(); }
   get untouched() { return !this.changed; }
+  currentLeaf = () => this.leaf;
   private branch(leaf = this.leaf): ConversationItem[] {
     const result: ConversationItem[] = [], seen = new Set<string>();
     while (leaf && !seen.has(leaf)) { seen.add(leaf); const item = this.nodes.get(leaf); if (!item) break; result.unshift(item); leaf = item.parentId; }
@@ -87,7 +95,7 @@ export class PreviewConversationTree {
     const target = targetId ? this.nodes.get(targetId) : undefined;
     const leaf = mode === "head" ? this.leaf : mode === "before-user" ? target?.parentId ?? null : target?.itemId ?? null;
     const items = this.branch(leaf);
-    const tree = new PreviewConversationTree([], `preview-fork-${crypto.randomUUID()}`);
+    const tree = new PreviewConversationTree([], `preview-fork-${crypto.randomUUID()}`, this.sourceId);
     tree.nodes = new Map(items.map(item => [item.itemId, item])); tree.leaf = leaf; tree.changed = true;
     return { tree, keptItemIds: items.map(item => item.itemId), ...(mode === "before-user" && targetId ? this.editor(targetId) : {}) };
   }

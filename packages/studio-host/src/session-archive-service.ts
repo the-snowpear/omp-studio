@@ -4,7 +4,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 
-import { GzipFileError, readGunzipCapped, readGunzipPrefix } from "./gzip-file.js";
+import { GzipFileError, readGunzipCapped } from "./gzip-file.js";
+import { readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
 import { defaultOmpArchiveRoot, defaultOmpSessionsRoot } from "./session-catalog.js";
 import { sameWorkspacePath } from "./workspace-path.js";
 
@@ -15,7 +16,6 @@ const DEFAULT_GC_LOCK_STALE_MS = 60 * 60 * 1000;
 const SESSION_SUFFIX = ".jsonl";
 const COMPRESSED_SESSION_SUFFIX = ".jsonl.gz";
 const GC_LOCK_NAME = "gc.lock";
-const HEADER_PREFIX_BYTES = 64 * 1024;
 /** Tail bytes read to recover the transcript's last-active timestamp. */
 const TAIL_SCAN_BYTES = 1024 * 1024;
 /** Suffix for a source renamed out of discovery while its destination lands. */
@@ -66,6 +66,16 @@ export interface SessionArchiveMoveResult {
   readonly archived: boolean;
 }
 
+// Short-lived workspace contexts scan the same archive. Cache only successful
+// header reads, keyed by absolute path and the configured decompression limit.
+const archiveHeaders = new Map<string, {
+  readonly mtimeMs: number;
+  readonly ctimeMs: number;
+  readonly size: number;
+  readonly ino: number;
+  readonly header: { id: string; cwd?: string };
+}>();
+
 interface LocatedSession {
   readonly path: string;
   readonly cwd?: string;
@@ -73,7 +83,7 @@ interface LocatedSession {
 
 /**
  * Host-owned single-session archive aligned with `omp gc`'s cold archive:
- * `.jsonl` becomes `.jsonl.gz` (level 9) under `<agentDir>/archive/sessions`
+ * `.jsonl` becomes `.jsonl.gz` under `<agentDir>/archive/sessions`
  * with the sessions-relative layout and the artifacts directory preserved.
  * Moves stage the source under an undiscoverable name before the destination
  * lands, so no failure leaves one session visible in both trees; every move
@@ -117,15 +127,20 @@ export class StudioSessionArchiveService {
     if (sessionId.length === 0) throw new SessionArchiveServiceError("SESSION_NOT_FOUND", "Session id is required");
     await this.#assertGcLockIdle();
     await this.#assertNotResident(sessionId);
-    if ((await this.#findInArchive(sessionId)) !== undefined) {
-      throw new SessionArchiveServiceError("SESSION_ALREADY_ARCHIVED", "Session is already archived");
+    const source = await this.#findInSessions(sessionId).catch(async error => {
+      // Replays take precedence even when a newer plain tree is ambiguous.
+      await this.#assertNotArchived(sessionId);
+      throw error;
+    });
+    if (!source) {
+      await this.#assertNotArchived(sessionId);
+      throw new SessionArchiveServiceError("SESSION_NOT_FOUND", "Session is not available in the sessions tree");
     }
-    const source = await this.#locateUnique(
-      await this.#listSessionsTree(),
-      (file) => readPlainSessionHeader(file),
-      sessionId,
-      "Session is not available in the sessions tree",
-    );
+    const relativePath = relative(this.#sessionsRoot, source.path);
+    const destSession = join(this.#archiveRoot, `${relativePath}.gz`);
+    const legacyDestSession = join(this.#archiveRoot, relativePath);
+    const occupied = await pathExists(destSession) || await pathExists(legacyDestSession);
+    await this.#assertNotArchived(sessionId);
     this.#assertWorkspace(source);
 
     const metadata = await lstat(source.path).catch(() => undefined);
@@ -142,12 +157,9 @@ export class StudioSessionArchiveService {
       );
     }
 
-    const relativePath = relative(this.#sessionsRoot, source.path);
-    const destSession = join(this.#archiveRoot, `${relativePath}.gz`);
-    const legacyDestSession = join(this.#archiveRoot, relativePath);
     const sourceArtifacts = artifactsPathFor(source.path);
     const destArtifacts = artifactsPathFor(destSession);
-    if ((await pathExists(destSession)) || (await pathExists(legacyDestSession))) {
+    if (occupied || await pathExists(destSession) || await pathExists(legacyDestSession)) {
       throw new SessionArchiveServiceError("DESTINATION_EXISTS", "Archive destination already exists");
     }
     if ((await pathExists(sourceArtifacts)) && (await pathExists(destArtifacts))) {
@@ -177,12 +189,8 @@ export class StudioSessionArchiveService {
     if (sessionId.length === 0) throw new SessionArchiveServiceError("SESSION_NOT_FOUND", "Session id is required");
     await this.#assertGcLockIdle();
     await this.#assertNotResident(sessionId);
-    const source = await this.#locateUnique(
-      await this.#listArchiveTree(),
-      (file) => readGzSessionHeader(file, this.#maxSessionBytes),
-      sessionId,
-      "Session is not available in the archive tree",
-    );
+    const source = await this.#findInArchive(sessionId);
+    if (!source) throw new SessionArchiveServiceError("SESSION_NOT_FOUND", "Session is not available in the archive tree");
     if ((await this.#findInSessions(sessionId)) !== undefined) {
       throw new SessionArchiveServiceError("DESTINATION_EXISTS", "Session already exists in the sessions tree");
     }
@@ -256,22 +264,16 @@ export class StudioSessionArchiveService {
     return await findOne(files, (file) => readPlainSessionHeader(file), sessionId);
   }
 
-  async #findInArchive(sessionId: string): Promise<LocatedSession | undefined> {
-    const files = await this.#listArchiveTree();
-    return await findOne(files, (file) => readGzSessionHeader(file, this.#maxSessionBytes), sessionId);
+  async #assertNotArchived(sessionId: string): Promise<void> {
+    if (await this.#findInArchive(sessionId)) {
+      throw new SessionArchiveServiceError("SESSION_ALREADY_ARCHIVED", "Session is already archived");
+    }
   }
 
-  async #locateUnique(
-    files: string[],
-    readHeader: (file: string) => Promise<{ id: string; cwd?: string } | undefined>,
-    sessionId: string,
-    notFoundMessage: string,
-  ): Promise<LocatedSession> {
-    const located = await findOne(files, readHeader, sessionId);
-    if (located === undefined) {
-      throw new SessionArchiveServiceError("SESSION_NOT_FOUND", notFoundMessage);
-    }
-    return located;
+  async #findInArchive(sessionId: string): Promise<LocatedSession | undefined> {
+    // An imported file may not carry its id in the name. Check every header
+    // identity to distinguish one archived copy from ambiguous duplicates.
+    return findOne(await this.#listArchiveTree(), file => readGzSessionHeader(file, this.#maxSessionBytes), sessionId);
   }
 
   async #gzipMove(from: string, to: string): Promise<void> {
@@ -281,7 +283,7 @@ export class StudioSessionArchiveService {
     const tail = await readPlainSessionTail(from, TAIL_SCAN_BYTES);
     const temp = `${to}.${process.pid}.${Date.now()}.tmp`;
     try {
-      await pipeline(createReadStream(from), createGzip({ level: 9 }), createWriteStream(temp, { mode: 0o600 }));
+      await pipeline(createReadStream(from), createGzip(), createWriteStream(temp, { mode: 0o600 }));
     } catch (error) {
       await rm(temp, { force: true });
       throw error;
@@ -474,14 +476,8 @@ async function readPlainSessionHeader(file: string): Promise<{ id: string; cwd?:
   try {
     const metadata = await lstat(file);
     if (!metadata.isFile() || metadata.isSymbolicLink()) return undefined;
-    const handle = await open(file, "r");
-    try {
-      const buffer = Buffer.alloc(Math.min(HEADER_PREFIX_BYTES, metadata.size));
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      return parseSessionHeaderFromText(buffer.subarray(0, bytesRead).toString("utf8"));
-    } finally {
-      await handle.close();
-    }
+    const prefix = await readSessionHeaderPrefix(file, Math.min(SESSION_HEADER_PREFIX_BYTES, metadata.size), metadata.size);
+    return parseSessionHeaderFromText(prefix);
   } catch {
     return undefined;
   }
@@ -489,8 +485,21 @@ async function readPlainSessionHeader(file: string): Promise<{ id: string; cwd?:
 
 async function readGzSessionHeader(file: string, maxSessionBytes: number): Promise<{ id: string; cwd?: string } | undefined> {
   try {
-    const prefix = await readGunzipPrefix(file, HEADER_PREFIX_BYTES, maxSessionBytes);
-    return parseSessionHeaderFromText(prefix.toString("utf8"));
+    const stat = await lstat(file);
+    if (!stat.isFile()) return undefined;
+    // Moves restore transcript mtime, so check replacement and in-place writes too.
+    const { mtimeMs, ctimeMs, size, ino } = stat;
+    const key = `${maxSessionBytes}:${file}`;
+    const cached = archiveHeaders.get(key);
+    if (cached && cached.mtimeMs === mtimeMs && cached.ctimeMs === ctimeMs && cached.size === size && cached.ino === ino) {
+      return cached.header;
+    }
+    const header = parseSessionHeaderFromText(await readSessionHeaderPrefix(file, SESSION_HEADER_PREFIX_BYTES, maxSessionBytes));
+    if (header) {
+      if (archiveHeaders.size >= DEFAULT_SCAN_FILES) archiveHeaders.clear();
+      archiveHeaders.set(key, { mtimeMs, ctimeMs, size, ino, header });
+    }
+    return header;
   } catch {
     return undefined;
   }

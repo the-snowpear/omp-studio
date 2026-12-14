@@ -14,6 +14,7 @@
 
 import type {
   BtwSnapshot,
+  TanSessionView,
   ComputerWorkspaceChange,
   ConversationRuntimeEvent,
   OperatorStateSnapshot,
@@ -279,6 +280,12 @@ export type ClientEvent =
       readonly sessionId: SessionId;
       readonly eventSeq: number;
       readonly snapshot: BtwSnapshot;
+    })
+  | (ClientEventBase & {
+      readonly kind: "tan.changed";
+      readonly sessionId: SessionId;
+      readonly eventSeq: number;
+      readonly tan: TanSessionView;
     });
 
 /** What subset of the event stream a subscription requests. */

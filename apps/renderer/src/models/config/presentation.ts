@@ -1,10 +1,13 @@
+import type { ModelProviderStatus } from "@omp-studio/client-contract";
 
-
-export const STATUS_META: Record<string, { label: string; chip: string; dot: string }> = {
+type DisplayStatus = ModelProviderStatus | "unverified" | "no-models";
+export const STATUS_META: Record<DisplayStatus, { label: string; chip: string; dot: string }> = {
   available: { label: "Available", chip: "green", dot: "green" },
   "not-authenticated": { label: "Not Authenticated", chip: "amber", dot: "amber" },
   disabled: { label: "Disabled", chip: "gray", dot: "" },
   offline: { label: "Offline", chip: "red", dot: "red" },
+  unverified: { label: "Unverified", chip: "gray", dot: "gray" },
+  "no-models": { label: "No available models", chip: "amber", dot: "amber" },
   "auth-expired": { label: "Authentication Expired", chip: "amber", dot: "amber" },
   "config-error": { label: "Configuration Error", chip: "red", dot: "red" },
   "connection-failed": { label: "Connection Failed", chip: "red", dot: "red" },

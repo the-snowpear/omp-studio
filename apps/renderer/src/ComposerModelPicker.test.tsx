@@ -79,7 +79,7 @@ it("typed and pasted model selectors honor literal IDs before speed and thinking
   expect(choose).toHaveBeenCalledTimes(4);
 });
 
-it("shares the preview speed between model suffixes and the speed control", () => {
+it("shares the preview speed between model suffixes and the speed control", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   const onRun = vi.fn(async () => true);
   const client = { command: vi.fn() } as unknown as StudioClient;
@@ -101,6 +101,7 @@ it("shares the preview speed between model suffixes and the speed control", () =
   };
   const speed = screen.getByRole("combobox", { name: "Service speed" });
   const badge = screen.getByLabelText("Current service speed");
+  await screen.findByRole("button", { name: "Select Model", busy: false });
   selectModel("anthropic/claude-opus-4.8:fast");
   expect(speed.textContent).toBe("Fast");
   expect(badge.textContent).toBe("fast");

@@ -1,15 +1,19 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, realpath, rm, rename } from "node:fs/promises";
+import { createServer } from "node:net";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import process from "node:process";
 
 import { bundlePreload } from "./preload-bundle.mjs";
+import { ensureWorktreeDependencies, ensureWorktreeSubmodule, isLinkedWorktree } from "./setup-worktree.mjs";
 
 const root = process.cwd();
 const previewHost = "127.0.0.1";
-const previewPort = process.env.OMP_PREVIEW_PORT ?? "5173";
-const previewUrl = `http://${previewHost}:${previewPort}`;
+const explicitPreviewPort = process.env.OMP_PREVIEW_PORT;
+const defaultPreviewPort = 5173;
+let previewPort = explicitPreviewPort ?? String(defaultPreviewPort);
+let previewUrl = `http://${previewHost}:${previewPort}`;
 const previewAumid = "com.ompstudio.desktop.preview";
 /**
  * 生产预览（OMP_PREVIEW_MODE=production）必须复现已安装形态：改名的 exe
@@ -26,7 +30,37 @@ const production = process.env.OMP_PREVIEW_MODE === "production";
  */
 const previewData = process.env.OMP_PREVIEW_DATA === "1";
 /** 渲染层入口地址；预览数据时带上强制预览与隐藏提示的查询串。 */
-const rendererEntryUrl = previewData ? `${previewUrl}/?preview=1&marks=off` : previewUrl;
+function rendererEntryUrl() {
+  return previewData ? `${previewUrl}/?preview=1&marks=off` : previewUrl;
+}
+
+function isPortAvailable(host, port) {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.unref();
+    server.once("error", () => resolve(false));
+    server.once("listening", () => {
+      server.close(() => resolve(true));
+    });
+    server.listen(port, host);
+  });
+}
+
+async function resolvePreviewPort() {
+  if (explicitPreviewPort) {
+    return explicitPreviewPort;
+  }
+  for (let offset = 0; offset < 30; offset += 1) {
+    const candidate = defaultPreviewPort + offset;
+    if (await isPortAvailable(previewHost, candidate)) {
+      if (offset > 0) {
+        console.log(`[preview] Port ${defaultPreviewPort} is in use; using available port ${candidate}.`);
+      }
+      return String(candidate);
+    }
+  }
+  throw new Error(`No available preview port found in range ${defaultPreviewPort}-${defaultPreviewPort + 29}.`);
+}
 // A Homebrew or nvm Node on macOS keeps npm outside dirname(node); `npm run` names the CLI it runs.
 const npmCli = process.env.OMP_NPM_CLI
   ?? (process.platform === "win32" ? undefined : process.env.npm_execpath)
@@ -320,8 +354,14 @@ async function main() {
   if (process.platform !== "win32" && process.platform !== "darwin" && process.platform !== "linux") {
     throw new Error("The current preview launcher supports Windows, macOS and Linux Electron builds.");
   }
+
+  ensureWorktreeSubmodule(root);
   if (!existsSync(join(root, "node_modules", "electron", "package.json"))) {
-    throw new Error("Dependencies are missing. Run `npm install` once, then retry.");
+    if (isLinkedWorktree(root)) {
+      ensureWorktreeDependencies(root);
+    } else {
+      throw new Error("Dependencies are missing. Run `npm install` once, then retry.");
+    }
   }
 
   if (production && previewData) {
@@ -400,6 +440,8 @@ async function main() {
    */
   let renderer = null;
   if (!production) {
+    previewPort = await resolvePreviewPort();
+    previewUrl = `http://${previewHost}:${previewPort}`;
     console.log(`[preview] Starting Renderer dev server at ${previewUrl}...`);
     renderer = start(process.execPath, [npmCli,
       "run",
@@ -424,7 +466,7 @@ async function main() {
       ...process.env,
       OMP_APP_USER_MODEL_ID: previewAumid,
       ...(runtime ? { OMP_PRODUCTION_PREVIEW_STATE: runtime.stateDirectory } : {}),
-      ...(production ? {} : { OMP_RENDERER_DEV_URL: rendererEntryUrl }),
+      ...(production ? {} : { OMP_RENDERER_DEV_URL: rendererEntryUrl() }),
     },
   });
 

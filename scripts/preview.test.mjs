@@ -16,6 +16,10 @@ const npmCli = process.env.OMP_NPM_CLI
 test("preview repairs incomplete dependencies and command links without rerunning existing install scripts", { timeout: 60_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "studio-preview-commands-"));
   t.after(() => rm(root, { recursive: true, force: true }));
+  // The launcher checks the vendor checkout before repairing npm command links.
+  const vendor = join(root, "omp-patch", "vendor", "oh-my-pi");
+  await mkdir(vendor, { recursive: true });
+  await writeFile(join(vendor, "package.json"), "{}");
   await writeFile(join(root, "package.json"), JSON.stringify({
     name: "preview-command-regression",
     version: "1.0.0",

@@ -1,5 +1,5 @@
 /**
- * Pure TypeScript 16×16 RGBA PNG encoder for Windows taskbar overlay badges and
+ * Pure TypeScript 32×32 RGBA PNG encoder for Windows taskbar overlay badges and
  * status indicator dots (Electron-free, zero native/external image dependencies).
  *
  * Uses Node's built-in `zlib.deflateSync` so generated buffers feed directly into
@@ -26,19 +26,110 @@ const TONE_FILL: Record<BadgeTone, Rgba> = {
 const WHITE: Rgba = { r: 255, g: 255, b: 255, a: 255 };
 const RING: Rgba = { r: 255, g: 255, b: 255, a: 235 };
 
-// Compact 3×5 pixel glyphs for digits 1..9, "+", "!"
+// Crisp 5×7 pixel glyphs for digits 1..9, "+", "!"
+const GLYPH_WIDTH = 5;
+const GLYPH_HEIGHT = 7;
+
 const GLYPHS: Readonly<Record<string, readonly string[]>> = {
-  "1": ["010", "110", "010", "010", "111"],
-  "2": ["111", "001", "111", "100", "111"],
-  "3": ["111", "001", "011", "001", "111"],
-  "4": ["101", "101", "111", "001", "001"],
-  "5": ["111", "100", "111", "001", "111"],
-  "6": ["111", "100", "111", "101", "111"],
-  "7": ["111", "001", "010", "010", "010"],
-  "8": ["111", "101", "111", "101", "111"],
-  "9": ["111", "101", "111", "001", "111"],
-  "+": ["000", "010", "111", "010", "000"],
-  "!": ["010", "010", "010", "000", "010"],
+  "1": [
+    "00100",
+    "01100",
+    "10100",
+    "00100",
+    "00100",
+    "00100",
+    "11111",
+  ],
+  "2": [
+    "01110",
+    "10001",
+    "00001",
+    "00110",
+    "01000",
+    "10000",
+    "11111",
+  ],
+  "3": [
+    "01110",
+    "10001",
+    "00001",
+    "00110",
+    "00001",
+    "10001",
+    "01110",
+  ],
+  "4": [
+    "00010",
+    "00110",
+    "01010",
+    "10010",
+    "11111",
+    "00010",
+    "00010",
+  ],
+  "5": [
+    "11111",
+    "10000",
+    "11110",
+    "00001",
+    "00001",
+    "10001",
+    "01110",
+  ],
+  "6": [
+    "01110",
+    "10000",
+    "11110",
+    "10001",
+    "10001",
+    "10001",
+    "01110",
+  ],
+  "7": [
+    "11111",
+    "00001",
+    "00010",
+    "00100",
+    "01000",
+    "01000",
+    "01000",
+  ],
+  "8": [
+    "01110",
+    "10001",
+    "10001",
+    "01110",
+    "10001",
+    "10001",
+    "01110",
+  ],
+  "9": [
+    "01110",
+    "10001",
+    "10001",
+    "01111",
+    "00001",
+    "00010",
+    "01100",
+  ],
+  "+": [
+    "00000",
+    "00100",
+    "00100",
+    "11111",
+    "00100",
+    "00100",
+    "00000",
+  ],
+  "!": [
+    "00100",
+    "00100",
+    "00100",
+    "00100",
+    "00100",
+    "00000",
+    "00100",
+  ],
 };
 
 const CRC_TABLE = (() => {
@@ -112,11 +203,11 @@ function blendPixel(buf: Uint8Array, width: number, x: number, y: number, color:
   buf[idx + 3] = Math.round(outA * 255);
 }
 
-function drawGlyph(buf: Uint8Array, size: number, text: string, scale = 1): void {
+function drawGlyph(buf: Uint8Array, size: number, text: string, scale: number): void {
   const chars = [...text].filter((c) => GLYPHS[c] !== undefined);
   if (chars.length === 0) return;
-  const glyphW = 3 * scale;
-  const glyphH = 5 * scale;
+  const glyphW = GLYPH_WIDTH * scale;
+  const glyphH = GLYPH_HEIGHT * scale;
   const gap = chars.length > 1 ? scale : 0;
   const totalW = chars.length * glyphW + (chars.length - 1) * gap;
   const startX = Math.round((size - totalW) / 2);
@@ -125,9 +216,9 @@ function drawGlyph(buf: Uint8Array, size: number, text: string, scale = 1): void
   for (let i = 0; i < chars.length; i += 1) {
     const bitmap = GLYPHS[chars[i]!]!;
     const baseX = startX + i * (glyphW + gap);
-    for (let gy = 0; gy < 5; gy += 1) {
+    for (let gy = 0; gy < GLYPH_HEIGHT; gy += 1) {
       const row = bitmap[gy]!;
-      for (let gx = 0; gx < 3; gx += 1) {
+      for (let gx = 0; gx < GLYPH_WIDTH; gx += 1) {
         if (row[gx] !== "1") continue;
         for (let sy = 0; sy < scale; sy += 1) {
           for (let sx = 0; sx < scale; sx += 1) {
@@ -142,8 +233,8 @@ function drawGlyph(buf: Uint8Array, size: number, text: string, scale = 1): void
 const badgeCache = new Map<string, Buffer>();
 
 /**
- * Renders a 16×16 antialiased circular taskbar overlay badge PNG.
- * `count`: 0 renders a clean status dot (or `!` for error); 1..9 renders the digit; 10+ renders `9+`.
+ * Renders a 32×32 antialiased circular taskbar overlay badge PNG.
+ * `count`: 0 renders a plain solid status dot (or `!` for error); 1..9 renders a bold digit; 10+ renders `9+`.
  */
 export function renderTaskbarOverlayPng(tone: BadgeTone, count = 0): Buffer {
   const label = count <= 0 ? (tone === "error" ? "!" : "") : count > 9 ? "9+" : String(count);
@@ -151,35 +242,24 @@ export function renderTaskbarOverlayPng(tone: BadgeTone, count = 0): Buffer {
   const cached = badgeCache.get(key);
   if (cached !== undefined) return cached;
 
-  const size = 16;
+  const size = 32;
   const buf = new Uint8Array(size * size * 4);
   const fill = TONE_FILL[tone];
   const center = (size - 1) / 2;
-  const outerR = 7.4;
-  const innerR = 6.2;
+  const radius = label.length > 0 ? 15.2 : 12.5;
 
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       const dist = Math.hypot(x - center, y - center);
-      if (dist <= innerR) {
-        blendPixel(buf, size, x, y, fill);
-      } else if (dist <= outerR) {
-        const edge = dist > outerR - 0.8 ? Math.max(0, (outerR - dist) / 0.8) : 1;
-        blendPixel(buf, size, x, y, RING, edge);
+      if (dist <= radius) {
+        const edge = dist > radius - 1 ? Math.max(0, radius - dist) : 1;
+        blendPixel(buf, size, x, y, fill, edge);
       }
     }
   }
 
   if (label.length > 0) {
-    drawGlyph(buf, size, label, 1);
-  } else {
-    // Subtle inner highlight dot for active running state.
-    for (let y = 6; y <= 9; y += 1) {
-      for (let x = 6; x <= 9; x += 1) {
-        const dist = Math.hypot(x - center, y - center);
-        if (dist <= 2.1) blendPixel(buf, size, x, y, WHITE, 0.9);
-      }
-    }
+    drawGlyph(buf, size, label, label.length === 1 ? 3 : 2);
   }
 
   const png = encodeRgbaPng(size, size, buf);

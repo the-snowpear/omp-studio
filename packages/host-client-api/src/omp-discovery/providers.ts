@@ -12,10 +12,32 @@ import {
   listClaudePluginRoots,
 } from "./helpers.js";
 import { getAgentDir } from "./paths.js";
-import { listOmpPluginRoots, listSettingsExtensionRoots, resolvePluginSkillDirs } from "./plugin-roots.js";
+import { listOmpPluginRoots, listSettingsExtensionRoots, readJson, resolvePluginSkillDirs } from "./plugin-roots.js";
 import { classifyAgentPluginRoot, legacyProviderAllowed } from "./agent-plugin.js";
 import { hostText } from "../locale.js";
 import type { LoadContext, DiscoveredSkill, DiscoveryWarning } from "./types.js";
+
+function once<T>(run: () => Promise<T>) {
+  let pending: Promise<T> | undefined;
+  return () => pending ??= run();
+}
+
+/** One invocation owns the filesystem promises. A later refresh always rescans. */
+export function discoveryScan({ home, cwd }: LoadContext) {
+  const files = new Map<string, Promise<unknown>>();
+  return {
+    home, cwd,
+    repo: once(() => findRepoRoot(cwd, home)),
+    omp: once(() => listOmpPluginRoots(home, cwd)),
+    claude: once(() => listClaudePluginRoots(home, cwd)),
+    extensions: once(() => listSettingsExtensionRoots(home, cwd)),
+    json(file: string) {
+      if (!files.has(file)) files.set(file, readJson(file));
+      return files.get(file)!;
+    },
+  };
+}
+type DiscoveryScanContext = ReturnType<typeof discoveryScan>;
 
 export interface ProviderResult {
   readonly skills: DiscoveredSkill[];
@@ -42,12 +64,12 @@ function providerLabel(providerId: string): string {
  * - Project: walk up from cwd to repoRoot, scan <dir>/.omp/skills at each ancestor
  * - User: ~/.omp/agent/skills (profile-scoped)
  */
-export async function loadNativeSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadNativeSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const allSkills: DiscoveredSkill[] = [];
   const allWarnings: DiscoveryWarning[] = [];
 
   // Find repo root (for ancestor traversal)
-  const repoRoot = await findRepoRoot(ctx.cwd, ctx.home);
+  const repoRoot = await ctx.repo();
 
   // Project-level: walk up from cwd to repoRoot
   const ancestors = getAncestorDirs(ctx.cwd, repoRoot, ctx.home);
@@ -87,7 +109,7 @@ export async function loadNativeSkills(ctx: LoadContext): Promise<ProviderResult
  * Managed skills provider (priority 5):
  * - User: ~/.omp/agent/managed-skills
  */
-export async function loadManagedSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadManagedSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const dir = path.join(getAgentDir(ctx.home), "managed-skills");
   const { skills, warnings } = await scanSkillsFromDir({
     dir,
@@ -107,11 +129,11 @@ export async function loadManagedSkills(ctx: LoadContext): Promise<ProviderResul
  *   extension directories: scan <root>/skills. Agent Plugins roots are
  *   exclusive to the agent-plugins provider.
  */
-export async function loadOmpPluginsSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadOmpPluginsSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const allSkills: DiscoveredSkill[] = [];
   const allWarnings: DiscoveryWarning[] = [];
 
-  const { roots, warnings } = await listOmpPluginRoots(ctx.home, ctx.cwd);
+  const { roots, warnings } = await ctx.omp();
   allWarnings.push(...warnings);
 
   const scanRoots: Array<{ dir: string; scope: "workspace" | "global" | "builtin" }> = [];
@@ -120,7 +142,7 @@ export async function loadOmpPluginsSkills(ctx: LoadContext): Promise<ProviderRe
     if (!(await legacyProviderAllowed(root.root, "skills"))) continue;
     scanRoots.push({ dir: path.join(root.root, "skills"), scope: "builtin" });
   }
-  for (const ext of await listSettingsExtensionRoots(ctx.home, ctx.cwd)) {
+  for (const ext of await ctx.extensions()) {
     if (!(await legacyProviderAllowed(ext.path, "skills"))) continue;
     scanRoots.push({ dir: path.join(ext.path, "skills"), scope: ext.level === "project" ? "workspace" : "builtin" });
   }
@@ -147,11 +169,11 @@ export async function loadOmpPluginsSkills(ctx: LoadContext): Promise<ProviderRe
  * - Project: walk up from cwd to repoRoot, scan <dir>/.claude/skills at each ancestor
  * - User: ~/.claude/skills
  */
-export async function loadClaudeSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadClaudeSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const allSkills: DiscoveredSkill[] = [];
   const allWarnings: DiscoveryWarning[] = [];
 
-  const repoRoot = await findRepoRoot(ctx.cwd, ctx.home);
+  const repoRoot = await ctx.repo();
 
   // Project-level: walk up from cwd to repoRoot
   const ancestors = getAncestorDirs(ctx.cwd, repoRoot, ctx.home);
@@ -193,14 +215,14 @@ export async function loadClaudeSkills(ctx: LoadContext): Promise<ProviderResult
  *   settings extension dirs. Only roots whose root plugin.json targets the
  *   Agent Plugins schema contribute skills (exclusive to this provider).
  */
-export async function loadAgentPluginsSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadAgentPluginsSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const allSkills: DiscoveredSkill[] = [];
   const allWarnings: DiscoveryWarning[] = [];
 
   const candidates: Array<{ path: string; scope: "workspace" | "builtin" }> = [];
   const seen = new Set<string>();
 
-  const { roots: marketplaceRoots, warnings: marketplaceWarnings } = await listClaudePluginRoots(ctx.home, ctx.cwd);
+  const { roots: marketplaceRoots, warnings: marketplaceWarnings } = await ctx.claude();
   allWarnings.push(...marketplaceWarnings);
   for (const root of marketplaceRoots) {
     if (!root.enabled) continue;
@@ -209,7 +231,7 @@ export async function loadAgentPluginsSkills(ctx: LoadContext): Promise<Provider
     candidates.push({ path: root.path, scope: root.scope === "project" ? "workspace" : "builtin" });
   }
 
-  const { roots: ompRoots, warnings: ompWarnings } = await listOmpPluginRoots(ctx.home, ctx.cwd);
+  const { roots: ompRoots, warnings: ompWarnings } = await ctx.omp();
   allWarnings.push(...ompWarnings);
   for (const root of ompRoots) {
     if (!root.enabled) continue;
@@ -218,7 +240,7 @@ export async function loadAgentPluginsSkills(ctx: LoadContext): Promise<Provider
     candidates.push({ path: root.root, scope: root.scope === "project" ? "workspace" : "builtin" });
   }
 
-  for (const ext of await listSettingsExtensionRoots(ctx.home, ctx.cwd)) {
+  for (const ext of await ctx.extensions()) {
     if (seen.has(ext.path)) continue;
     seen.add(ext.path);
     candidates.push({ path: ext.path, scope: ext.level === "project" ? "workspace" : "builtin" });
@@ -255,17 +277,17 @@ export async function loadAgentPluginsSkills(ctx: LoadContext): Promise<Provider
  * - Each marketplace root's skills/ (includeSelf) plus any skills paths
  *   declared in .claude-plugin/plugin.json.
  */
-export async function loadClaudePluginsSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadClaudePluginsSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const allSkills: DiscoveredSkill[] = [];
   const allWarnings: DiscoveryWarning[] = [];
 
-  const { roots, warnings } = await listClaudePluginRoots(ctx.home, ctx.cwd);
+  const { roots, warnings } = await ctx.claude();
   allWarnings.push(...warnings);
 
   for (const root of roots) {
     if (!root.enabled) continue;
     if (!(await legacyProviderAllowed(root.path, "skills"))) continue;
-    const dirs = await resolvePluginSkillDirs(root.path, allWarnings);
+    const dirs = await resolvePluginSkillDirs(root.path, allWarnings, ctx.json);
     for (const dir of dirs) {
       const { skills, warnings: scanWarnings } = await scanSkillsFromDir({
         dir,
@@ -290,7 +312,7 @@ export async function loadClaudePluginsSkills(ctx: LoadContext): Promise<Provide
  * - Project: <cwd>/.codex/skills (cwd only, no ancestor walk)
  * - User: ~/.codex/skills
  */
-export async function loadCodexSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadCodexSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const allSkills: DiscoveredSkill[] = [];
   const allWarnings: DiscoveryWarning[] = [];
 
@@ -330,7 +352,7 @@ export async function loadCodexSkills(ctx: LoadContext): Promise<ProviderResult>
  * - Project: <cwd>/.opencode/skills (cwd only)
  * - User: ~/.config/opencode/skills
  */
-export async function loadOpencodeSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadOpencodeSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const allSkills: DiscoveredSkill[] = [];
   const allWarnings: DiscoveryWarning[] = [];
 
@@ -369,7 +391,7 @@ export async function loadOpencodeSkills(ctx: LoadContext): Promise<ProviderResu
  * GitHub provider (priority 30):
  * - Project: <cwd>/.github/skills (requireDescription: true)
  */
-export async function loadGithubSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadGithubSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const dir = path.join(ctx.cwd, ".github", "skills");
   const { skills, warnings } = await scanSkillsFromDir({
     dir,
@@ -388,11 +410,11 @@ export async function loadGithubSkills(ctx: LoadContext): Promise<ProviderResult
  * - Project: walk up, scan <dir>/.agent/skills and <dir>/.agents/skills at each ancestor
  * - User: ~/.agent/skills, ~/.agents/skills
  */
-export async function loadAgentsSkills(ctx: LoadContext): Promise<ProviderResult> {
+export async function loadAgentsSkills(ctx: DiscoveryScanContext): Promise<ProviderResult> {
   const allSkills: DiscoveredSkill[] = [];
   const allWarnings: DiscoveryWarning[] = [];
 
-  const repoRoot = await findRepoRoot(ctx.cwd, ctx.home);
+  const repoRoot = await ctx.repo();
   const ancestors = getAncestorDirs(ctx.cwd, repoRoot, ctx.home);
 
   // Project-level: .agent and .agents at each ancestor

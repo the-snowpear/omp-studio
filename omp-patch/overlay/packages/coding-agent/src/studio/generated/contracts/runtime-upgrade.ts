@@ -8,7 +8,7 @@ export interface BtwImage {
 }
 
 /** Typed capabilities added with the OMP 18.2 migration. Kept wire-only. */
-export type ForeignSource = "claude" | "codex";
+export type ForeignSource = "claude" | "codex" | "agy";
 
 export type RuntimeAuthProvider = "typesafe" | "exa" | "ollama-cloud";
 
@@ -36,6 +36,7 @@ export type UpgradeOperation =
 	| {
 			kind: "session.import.list";
 			source: ForeignSource;
+			scope?: "project" | "all";
 	  }
 	| {
 			kind: "session.import.preview";
@@ -48,6 +49,9 @@ export type UpgradeOperation =
 			sourceId: string;
 			fallbackCwd?: string;
 			fallbackWorkspaceId?: string;
+			targetWorkspaceId?: string;
+			targetCwd?: string;
+			triggerTurn?: false;
 	  }
 	| {
 			kind: "runtime.auth.get";
@@ -107,6 +111,9 @@ export interface ForeignSessionSummary {
 	title: string;
 	directoryName: string;
 	cwdExists: boolean;
+	matchesCurrentProject?: boolean;
+	model?: string;
+	thinkingLevel?: string;
 	modifiedAt: string;
 	messageCount?: number;
 	firstMessage?: string;

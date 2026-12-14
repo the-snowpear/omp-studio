@@ -1,0 +1,33 @@
+.rdp { display: flex; flex-direction: column; gap: var(--sp-10); height: 100%; min-height: 0; padding: var(--sp-10) var(--sp-12); font-size: var(--fs-12); color: var(--text-2); }
+.rdp-bar { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; }
+.rdp-spacer { flex: 1; }
+.rdp-follow { display: inline-flex; align-items: center; gap: var(--sp-4); color: var(--text-3); cursor: pointer; }
+.rdp-lines {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  padding: var(--sp-8) var(--sp-10);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--bg-inset);
+  color: var(--text-2);
+  line-height: 1.55;
+}
+.rdp-line { white-space: pre-wrap; overflow-wrap: anywhere; animation: var(--motion-fade); }
+.rdp-line.ev { color: var(--purple); }
+.rdp-line.data { color: var(--text); }
+.rdp-trunc { margin-top: var(--sp-6); color: var(--amber); }
+.rdp-summary { display: flex; flex-direction: column; gap: var(--sp-14); overflow: auto; min-height: 0; animation: var(--motion-reveal); }
+.rdp-summary section { display: flex; flex-direction: column; gap: var(--sp-6); }
+.rdp-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-8) var(--sp-14); margin: 0; }
+.rdp-facts > div { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.rdp-facts dt { color: var(--text-3); font-size: var(--fs-11); }
+.rdp-facts dd { margin: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rdp-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-4); }
+.rdp-list li { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; }
+.rdp-at { flex: none; width: 64px; color: var(--text-3); }
+.rdp-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.rdp-headers { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0; }
+.rdp-headers > div { display: flex; gap: var(--sp-10); min-width: 0; }
+.rdp-headers dt { flex: none; width: 40%; max-width: 220px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+.rdp-headers dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--text); }

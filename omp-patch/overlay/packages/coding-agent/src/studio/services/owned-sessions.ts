@@ -4,7 +4,8 @@ import type { AgentSession } from "../../session/agent-session";
 /** Agent identities proven by the registry's parent chain, including parked descendants. */
 function ownedRefs(session: AgentSession): AgentRef[] {
 	const registry = AgentRegistry.global();
-	const main = registry.list().find(ref => ref.session?.sessionManager.getSessionId() === session.sessionId);
+	const sessionId = session.sessionManager?.getSessionId() ?? session.sessionId;
+	const main = registry.list().find(ref => ref.session?.sessionManager.getSessionId() === sessionId);
 	if (!main) return [];
 	return registry.list().filter(candidate => {
 		const seen = new Set<string>();

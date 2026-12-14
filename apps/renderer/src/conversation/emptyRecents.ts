@@ -76,6 +76,7 @@ export function relativeTime(iso: string, now = Date.now(), lang: "zh" | "en" = 
 
 export function collectHistoryRecents(input: {
   readonly entries: readonly SessionHistoryEntry[];
+  readonly hiddenIds?: ReadonlySet<string> | undefined;
   readonly projectName: string;
   readonly runningSessionId?: string;
   readonly waitingSessionId?: string;
@@ -84,7 +85,8 @@ export function collectHistoryRecents(input: {
 }): EmptyRecentRow[] {
   const lang = input.lang ?? "zh";
   return input.entries
-    .filter((entry) => entry.status !== "archived")
+    .filter(entry => entry.status !== "archived" && !input.hiddenIds?.has(entry.historyId)
+      && !input.hiddenIds?.has(entry.sessionId ?? ""))
     .slice()
     .sort((left, right) => Date.parse(right.lastActiveAt) - Date.parse(left.lastActiveAt))
     .slice(0, RECENT_LIMIT)

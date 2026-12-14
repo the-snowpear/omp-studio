@@ -6,6 +6,7 @@ import {
   createWorkspaceFileIndex,
   followWorkspaceFileIndex,
   filterMentions,
+  loadAbsoluteFileMentions,
   loadMentions,
   previewMentions,
   type WorkspaceEntry,
@@ -22,19 +23,33 @@ describe("filterMentions", () => {
   });
 });
 
+it("uses global skills for a cold composer and only Runtime skills for a bound session", async () => {
+  const query = vi.fn(async (name: string) => name === "skills.get"
+    ? { skills: [{ name: "global-review", enabled: true }] } : { agents: [] });
+  const command = vi.fn(async () => ({ requestId: "skills" }));
+  const client = { query, command, getState: () => ({ commands: {
+    skills: { status: "completed", result: { result: { skills: [{ name: "runtime-review" }] } } },
+  } }) } as unknown as StudioClient;
+  expect((await loadMentions(client, "@", "review")).map(row => row.name)).toEqual(["global-review"]);
+  query.mockClear();
+  expect((await loadMentions(client, "@", "review", undefined, "saved")).map(row => row.name)).toEqual(["runtime-review"]);
+  expect(command).toHaveBeenCalledWith("session.skills.list", { sessionId: "saved" });
+  expect(query).not.toHaveBeenCalledWith("skills.get", {});
+});
+
 describe("previewMentions", () => {
-  it("does not treat / as a skill mention; @ lists agents plus workspace paths", () => {
-    expect(previewMentions("/", "commit")).toEqual([]);
-    expect(previewMentions("@", "review").some((item) => item.name === "code-reviewer")).toBe(true);
-    const kinds = new Set(previewMentions("@", "").map((item) => item.kind));
+  it("does not treat / as a skill mention; @ lists agents plus workspace paths", async () => {
+    expect((await previewMentions("/", "commit"))).toEqual([]);
+    expect((await previewMentions("@", "review")).some((item) => item.name === "code-reviewer")).toBe(true);
+    const kinds = new Set((await previewMentions("@", "")).map((item) => item.kind));
     expect(kinds.has("agent")).toBe(true);
     expect(kinds.has("file")).toBe(true);
     expect(kinds.has("dir")).toBe(true);
     expect(kinds.has("skill")).toBe(false);
   });
 
-  it("includes matching skills only after the user types a query", () => {
-    expect(previewMentions("@", "commit").some((item) => item.name === "commit-msg")).toBe(true);
+  it("includes matching skills only after the user types a query", async () => {
+    expect((await previewMentions("@", "commit")).some((item) => item.name === "commit-msg")).toBe(true);
   });
 });
 
@@ -214,4 +229,23 @@ describe("loadMentions model triggers", () => {
 
     expect(calls()).toBe(1);
   });
+});
+
+
+it("completes Chat file references from only the typed absolute directory", async () => {
+  const list = vi.fn(async () => [
+    { name: "Report 2026.pdf", type: "file" as const, path: "D:/Research files/Report 2026.pdf" },
+    { name: "Reports", type: "dir" as const, path: "D:/Research files/Reports" },
+    { name: "other.docx", type: "file" as const, path: "D:/Research files/other.docx" },
+  ]);
+  expect(await loadAbsoluteFileMentions("Research files/Rep", list)).toEqual([]);
+  expect(list).not.toHaveBeenCalled();
+  const candidates = await loadAbsoluteFileMentions('"D:/Research files/Rep', list);
+  expect(list).toHaveBeenCalledWith("D:/Research files/");
+  expect(await loadAbsoluteFileMentions('"~/Research files/Rep', list)).toEqual(candidates);
+  expect(list).toHaveBeenLastCalledWith("~/Research files/");
+  expect(candidates).toMatchObject([
+    { kind: "file", path: "D:/Research files/Report 2026.pdf" },
+    { kind: "dir", appendSpace: false, insertText: '@"D:/Research files/Reports/' },
+  ]);
 });

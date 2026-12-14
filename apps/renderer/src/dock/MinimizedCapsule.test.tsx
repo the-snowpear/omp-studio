@@ -69,6 +69,8 @@ describe("minimized capsule dragging", () => {
     move(button, 280, 220);
     move(button, 450, 300, false);
     fireEvent.blur(window);
+    expect(document.body.classList.contains("dock-dragging")).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
     expect(pointOf(button)).toEqual({ x: 280, y: 220 });
     move(button, 500, 400, false);
     view.unmount();

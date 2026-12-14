@@ -18,6 +18,7 @@ type ResourceProps = { client: StudioClient; sessionId: string | undefined; avai
 type Scheme = keyof typeof PREVIEW_RESOURCE_EXAMPLES;
 const PROTOCOLS: { scheme: Scheme; icon: IconName; title: [string, string]; description: [string, string] }[] = [
   { scheme: "git", icon: "branch", title: ["Git 资源", "Git resources"], description: ["读取当前工作区的 Git 状态、提交、分支和标签。", "Read Git status, commits, branches and tags from the current workspace."] },
+  { scheme: "proc", icon: "console", title: ["后台作业", "Background jobs"], description: ["查看当前会话的作业及输出。用 proc://作业名/streams 列出可读的输出流。", "Inspect jobs in this session. Use proc://job-id/streams to list available output streams."] },
   { scheme: "session", icon: "message", title: ["会话历史", "Session history"], description: ["读取当前项目的历史会话列表或指定会话记录。", "Read recent sessions for this project or a specific session transcript."] },
   { scheme: "local", icon: "folder", title: ["会话文件", "Session files"], description: ["读取当前会话的 local:// 文件。需要修改时，请使用「本地文件」页签。", "Read files owned by the current session. To edit an existing text file, use Local files."] },
   { scheme: "omp", icon: "book", title: ["内置文档", "Built-in documentation"], description: ["omp:// 或 omp://docs 读取 Runtime 内置文档索引，不是会话文件目录。", "omp:// or omp://docs reads the Runtime's built-in documentation index, not a session file directory."] },
@@ -58,7 +59,7 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
   const lock = useRef(false);
   const logStyles = useRef(new Map<number, LogStyle>());
   const protocol = PROTOCOLS.find(item => uri.trim().startsWith(`${item.scheme}://`));
-  const hasTarget = !!protocol && (protocol.scheme === "omp" || protocol.scheme === "mr" || protocol.scheme === "git" || protocol.scheme === "session" || uri.trim().length > protocol.scheme.length + 3);
+  const hasTarget = !!protocol && (protocol.scheme === "proc" || protocol.scheme === "omp" || protocol.scheme === "mr" || protocol.scheme === "git" || protocol.scheme === "session" || uri.trim().length > protocol.scheme.length + 3);
   const targetUri = initialUri ?? uri;
   const resourceScheme = targetUri.split(":", 1)[0];
   const mergeRequest = resourceScheme === "mr";

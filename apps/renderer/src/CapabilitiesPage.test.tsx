@@ -11,6 +11,7 @@ import type {
 } from "@omp-studio/client-contract";
 import type { StudioSlashCommand } from "./composer/commands";
 import { CapabilitiesPage, setCapIntent } from "./CapabilitiesPage";
+import { getAppSettings, updateAppSettings } from "./settings/appSettings";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
@@ -171,18 +172,33 @@ function renderPage(options: {
 describe("CapabilitiesPage", () => {
   it("updates MCP instructions through the owning scope and disables old Host records", async () => {
     const client=fakeClient({servers:[mcpServer({instructions:true,instructionsWritable:true}),mcpServer({name:"legacy"})]});
-    renderPage({preview:false,client});await waitFor(()=>expect(client.query).toHaveBeenCalledWith("mcp.get",{}));
+    renderPage({preview:false,client});
+    expect(client.query).not.toHaveBeenCalledWith("mcp.get", {});
     fireEvent.click(screen.getByRole("tab",{name:/^MCP/}));
-    fireEvent.click(screen.getByRole("switch",{name:"启用 MCP 服务器指令：filesystem"}));
+    fireEvent.click(await screen.findByRole("switch",{name:"启用 MCP 服务器指令：filesystem"}));
     await waitFor(()=>expect(client.command).toHaveBeenCalledWith("mcp.setInstructions",{name:"filesystem",scope:"user",enabled:false}));
     expect((screen.getByRole("switch",{name:"启用 MCP 服务器指令：legacy"}) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("keeps preview MCP instructions local", async () => {
-    const client=renderPage({preview:true});fireEvent.click(screen.getByRole("tab",{name:/^MCP/}));
-    const toggle=screen.getAllByRole("switch",{name:/^启用 MCP 服务器指令：/})[0]!;fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");expect(client.command).not.toHaveBeenCalled();expect(client.query).not.toHaveBeenCalled();
+  it("keeps preview MCP instructions local across live language changes", () => {
+    const client = fakeClient({});
+    window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+    const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <PreviewModeProvider switchEnabled><CapabilitiesPage client={client} /></PreviewModeProvider>
+    </I18nProvider>;
+    const view = render(page("zh"));
+    fireEvent.click(screen.getByRole("tab", { name: /^MCP/ }));
+    const toggle = screen.getAllByRole("switch", { name: /^启用 MCP 服务器指令：/ })[0]!;
+    fireEvent.click(toggle);
+    view.rerender(page("en"));
+    expect(screen.getAllByRole("switch", { name: /^Enable MCP server instructions/ })[0]).toBe(toggle);
+    view.rerender(page("zh"));
+    expect(screen.getAllByRole("switch", { name: /^启用 MCP 服务器指令：/ })[0]).toBe(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(client.command).not.toHaveBeenCalled();
+    expect(client.query).not.toHaveBeenCalled();
   });
+
   it("opens a skill directory in preview without calling Host", async () => {
     const client = renderPage({ preview: true });
     fireEvent.click(screen.getByRole("button", { name: "打开来源目录：mermaid-verify" }));
@@ -283,7 +299,7 @@ describe("CapabilitiesPage", () => {
     expect(within(other).getByRole<HTMLButtonElement>("button", { name: "打开来源目录：audit" }).disabled).toBe(true);
   });
 
-  it("preserves the learned badge and relocalizes plugin and managed sources without rereading inventory", async () => {
+  it("preserves the learned badge and relocalizes plugin and managed sources while refreshing inventory", async () => {
     const path = "/home/x/.omp/agent/managed-skills/remember/SKILL.md";
     const claudePluginPath = "/home/x/.claude/plugins/market/skills/deploy/SKILL.md";
     const client = fakeClient({
@@ -318,7 +334,44 @@ describe("CapabilitiesPage", () => {
     rerender(page("zh"));
     expect(row.getByText("托管")).toBeTruthy();
     expect(claudeRow.getByText("Claude 插件")).toBeTruthy();
-    expect(client.query.mock.calls.filter(([kind]) => kind === "skills.get")).toHaveLength(1);
+    expect(client.query.mock.calls.filter(([kind]) => kind === "skills.get")).toHaveLength(3);
+    expect(client.query).not.toHaveBeenCalledWith("mcp.get", {});
+  });
+
+  it("waits for Main before caching localized Host reasons across zh → en → zh", async () => {
+    const client = fakeClient();
+    const previous = getAppSettings().language;
+    const original = globalThis.ompStudioChrome;
+    let host = "zh", finishEnglish!: () => void;
+    const english = new Promise<void>(resolve => { finishEnglish = resolve; });
+    const setLanguage = vi.fn(async (locale: string) => {
+      if (locale === "en") await english;
+      host = locale;
+    });
+    globalThis.ompStudioChrome = { ...original, setLanguage } as typeof original;
+    client.query.mockImplementation(async () => ({
+      skills: [], plugins: [], warnings: [], generatedAt: T0,
+      unavailableReason: host === "zh" ? "技能目录不可用" : "Skill directory unavailable",
+    }));
+    try {
+      localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+      updateAppSettings({ language: "zh" });
+      render(<I18nProvider><PreviewModeProvider switchEnabled><CapabilitiesPage client={client} /></PreviewModeProvider></I18nProvider>);
+      expect(await screen.findByText("技能目录不可用")).toBeTruthy();
+      act(() => updateAppSettings({ language: "en" }));
+      expect(setLanguage).toHaveBeenLastCalledWith("en");
+      expect(client.query).toHaveBeenCalledTimes(1);
+      finishEnglish();
+      expect(await screen.findByText("Skill directory unavailable")).toBeTruthy();
+      act(() => updateAppSettings({ language: "zh" }));
+      expect(await screen.findByText("技能目录不可用")).toBeTruthy();
+      expect(client.query).toHaveBeenCalledTimes(3);
+    } finally {
+      finishEnglish();
+      cleanup();
+      globalThis.ompStudioChrome = original;
+      updateAppSettings({ language: previous });
+    }
   });
 
   it("merges Windows case-insensitive and macOS /private paths and stays compatible with older Hosts without fileId", async () => {
@@ -448,7 +501,7 @@ describe("CapabilitiesPage", () => {
     await waitFor(() => expect(client.command).toHaveBeenCalledWith("skills.revealRoot", { scope: "user" }));
 
     fireEvent.click(screen.getByRole("tab", { name: /^MCP/ }));
-    fireEvent.click(screen.getByRole("button", { name: "测试连接：filesystem" }));
+    fireEvent.click(await screen.findByRole("button", { name: "测试连接：filesystem" }));
     await waitFor(() => expect(client.command).toHaveBeenCalledWith("mcp.test", { name: "filesystem", scope: "user" }));
     expect(await screen.findByText("已连接（2 个工具）")).toBeTruthy();
 
@@ -469,9 +522,8 @@ describe("CapabilitiesPage", () => {
       holdTest,
     });
     renderPage({ preview: false, client });
-    await waitFor(() => expect(client.query).toHaveBeenCalledWith("mcp.get", {}));
     fireEvent.click(screen.getByRole("tab", { name: /^MCP/ }));
-    fireEvent.click(screen.getByRole("button", { name: "测试连接：filesystem" }));
+    fireEvent.click(await screen.findByRole("button", { name: "测试连接：filesystem" }));
     expect(await screen.findByText("正在测试 filesystem…")).toBeTruthy();
     expect(screen.queryByText("已连接（2 个工具）")).toBeNull();
     release();

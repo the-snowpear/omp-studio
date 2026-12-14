@@ -7,6 +7,7 @@ import type {
   ClientQueryResponse,
   CommandName,
   HomeReadModel,
+  QueryInput,
   QueryName,
   SessionHistoryEntry,
   SessionHistoryReadModel,
@@ -116,7 +117,7 @@ export class HistoryFacade {
             result: { available: false, reason: hostText("本机统计面板未接入。", "Local stats dashboard is not wired up.") },
           } as ClientQueryResponse;
         }
-        return { ok: true, queryName: request.queryName, result: await usage.dashboard() } as ClientQueryResponse;
+        return { ok: true, queryName: request.queryName, result: await usage.dashboard(request.input as QueryInput<"stats.dashboard">) } as ClientQueryResponse;
       }
       case "session.transcript.read": {
         const result = await this.#queryTranscript(request.input as { readonly cursor?: OpaqueCursor; readonly limit?: number });
@@ -237,9 +238,22 @@ export class HistoryFacade {
     const sessionId = entry.sessionId as SessionId;
     return {
       historyId: historyIdFor(entry.sessionId),
+      ...(entry.parentSessionId && { parentSessionId: entry.parentSessionId as SessionId }),
+      ...(entry.rootSessionId && { rootSessionId: entry.rootSessionId as SessionId }),
+      ...(entry.forkPointId && { forkPointId: entry.forkPointId }),
+      ...(entry.originLeafId && { originLeafId: entry.originLeafId }),
+      ...(entry.branchCount !== undefined && { branchCount: entry.branchCount }),
+      ...(entry.branches && { branches: entry.branches.map(({ sessionId: branchSession, ...branch }) => ({
+        ...branch,
+        ...(branchSession !== undefined && { sessionId: branchSession as SessionId }),
+        isActive: branch.leafId ? branch.isActive : branchSession === this.#context.runtime.currentSnapshotRef()?.sessionId,
+        firstPrompt: sanitizeDisplayText(branch.firstPrompt, 240) ?? "",
+        lastActiveAt: branch.lastActiveAt || entry.lastActivityAt || entry.modifiedAt,
+      })) }),
       threadId: threadIdFor(entry.sessionId),
       environmentId: environmentIdFor(this.#context.options.authority.authorityId),
       ...(entry.sessionId.length === 0 ? {} : { sessionId }),
+      ...(entry.sessionKind === undefined ? {} : { sessionKind: entry.sessionKind }),
       ...(title === undefined ? {} : { title }),
       ...(summary === undefined ? {} : { summary }),
       startedAt: entry.createdAt ?? entry.modifiedAt,
@@ -249,6 +263,7 @@ export class HistoryFacade {
       ...(entry.pinned === undefined ? {} : { pinned: entry.pinned }),
       ...(entry.waitingForApproval === undefined ? {} : { waitingForApproval: entry.waitingForApproval }),
       ...(entry.lastTurnError === undefined ? {} : { lastTurnError: entry.lastTurnError }),
+      ...(entry.forkedFromSessionId === undefined ? {} : { forkedFromSessionId: entry.forkedFromSessionId as SessionId }),
     };
   }
 

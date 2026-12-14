@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { resetPreviewUpdate } from "./updatePreview";
+import { closeAppUpdateDialog } from "../settings/updateDialogState";
 import {
   PREVIEW_MODE_SWITCH_ENABLED,
   previewMarksHidden,
@@ -49,6 +51,10 @@ export function PreviewModeProvider({
     document.documentElement.setAttribute("data-preview", preview ? "on" : "off");
     document.documentElement.setAttribute("data-preview-marks", marks ? "on" : "off");
   }, [marks, preview]);
+
+  useEffect(() => {
+    if (preview) return () => { resetPreviewUpdate(); closeAppUpdateDialog(); };
+  }, [preview]);
 
   const setPreview = useCallback((next: boolean) => {
     if (!switchEnabled) return;

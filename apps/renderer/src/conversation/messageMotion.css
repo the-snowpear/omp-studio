@@ -1,0 +1,113 @@
+/* Message arrivals (messageMotion.tsx, streamingInk.ts).
+   Durations and curves come from the Motion tokens; the flight itself runs on
+   WAAPI with the same numbers from motion.ts. */
+
+/* ---------- Your message: the flight from the composer --------------------- */
+.msg-flight {
+  position: fixed;
+  z-index: var(--z-fab);
+  pointer-events: none;
+}
+.msg-flight-probe {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.msg-flight-x,
+.msg-flight-y {
+  position: absolute;
+  inset: 0;
+}
+/* A copy of the bubble, inside an `.ev-user` so the bubble's own rules apply. */
+.msg-flight-skin {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.ev-user.msg-flight-skin > .ev-body {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+/* The draft as it was typed, lifted off the composer. */
+.msg-flight-lift {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+/* The row stays in the layout (the transcript makes room for it) but is not
+   painted until the copy lands on it. */
+.ev-user[data-motion="flight"] { visibility: hidden; }
+.ev-user[data-motion="landed"] > .ev-head { animation: var(--motion-fade); }
+
+/* A message that arrived from elsewhere (another window, a queued follow-up)
+   settles in from its tail corner. */
+.ev-user[data-motion="arrive"] > .ev-copy-host,
+.ev-user[data-motion="arrive"] > .ev-body {
+  --bloom-from: 0.92;
+  transform-origin: 100% 100%;
+  animation: omp-bloom-in var(--dur-slow) var(--ease-spring) backwards;
+}
+.ev-user[data-motion="arrive"] > .ev-head { animation: var(--motion-fade); }
+
+/* ---------- A reply arriving --------------------------------------------------
+   The avatar settles in on a spring, the name and time follow it, then the
+   first block rises into place. After that the run is `live`: tool lines
+   still unfold as they join it, and the reply text inks in (streamingInk.ts). */
+.ev-assistant[data-motion="arrive"] > .ev-head .role-badge {
+  --bloom-from: 0.35;
+  animation: omp-bloom-in var(--dur-slower) var(--ease-spring) backwards;
+}
+.ev-assistant[data-motion="arrive"] > .ev-head > * {
+  animation: var(--motion-reveal);
+  animation-delay: var(--stagger);
+}
+.ev-assistant[data-motion="arrive"] > .ev-head > :first-child { animation-delay: 0s; }
+.ev-assistant[data-motion="arrive"] > :not(.ev-head) {
+  animation: var(--motion-reveal);
+  animation-delay: calc(var(--stagger) * 2);
+}
+/* Each tool line of a live chain unfolds under the one before it. */
+.ev-assistant[data-motion] .tl-item { animation: var(--motion-unfold); }
+
+/* ---------- Streaming text: ink ---------------------------------------------
+   Four steps from faint to full; streamingInk.ts moves each new run of
+   characters one step per quarter of --dur-slow. */
+::highlight(omp-ink-1) { color: color-mix(in srgb, var(--text) 12%, transparent); }
+::highlight(omp-ink-2) { color: color-mix(in srgb, var(--text) 36%, transparent); }
+::highlight(omp-ink-3) { color: color-mix(in srgb, var(--text) 62%, transparent); }
+::highlight(omp-ink-4) { color: color-mix(in srgb, var(--text) 84%, transparent); }
+
+/* ---------- Leaving: the activity line ---------------------------------------
+   When the run ends the line fades and its row folds shut, so the transcript
+   above settles down by its height over --dur-slow instead of in one frame. */
+.msg-leaving {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: var(--motion-fade);
+  transition:
+    grid-template-rows var(--dur-slow) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+.msg-leaving > .msg-leaving-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.msg-leaving[data-leaving] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}

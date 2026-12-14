@@ -51,14 +51,16 @@ export async function imageFileToIcon(file: File): Promise<string> {
  * its choice in the form until it is saved; existing providers write straight
  * to the local store.
  */
-export function ProviderIconEditor({ subject, value, onChange, fallback }: {
+export function ProviderIconEditor({ subject, value: draft, storedId, onChange, fallback }: {
   subject: ProviderIconSubject;
+  storedId?: string | undefined;
   value: ProviderIconPref | undefined;
   onChange: (next: ProviderIconPref | null) => void;
   fallback?: ReactNode;
 }) {
   const { t } = useI18n();
   const { store, state } = useProviderIcons();
+  const value = storedId ? state.prefs[storedId] : draft;
   const fileRef = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
   const [uploadError, setUploadError] = useState<"uploadTooLarge" | "uploadFailed" | null>(null);

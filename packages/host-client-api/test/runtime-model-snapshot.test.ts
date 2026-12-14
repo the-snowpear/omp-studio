@@ -76,6 +76,42 @@ test("auth changes during pagination restart the complete snapshot without prese
   assert.equal(runtime.leases.size, 0);
 });
 
+test("a final zero-row proof catches an external change after the last continuation", async () => {
+  const runtime = new ModelRuntime(), reads = new RuntimeModelSnapshotReads();
+  runtime.beforeRead = operation => {
+    if (operation.kind === "models.available.read" && operation.limit === 0 && runtime.opened === 1) {
+      runtime.version = "generation-b";
+      runtime.rows = [row("replacement")];
+    }
+  };
+  const result = await reads.read(runtime.target(), () => config(), new AbortController().signal);
+  assert.deepEqual(result.availableModels.map(model => model.id), ["replacement"]);
+  assert.equal(runtime.leases.size, 0);
+});
+
+for (const change of ["abort", "switch"] as const) {
+  test(`a joined model read stays verified after the first caller's ${change}`, async () => {
+    const reads = new RuntimeModelSnapshotReads(), runtime = new ModelRuntime();
+    const lifetime = new AbortController(), gate = deferred<ModelConfigReadModel>();
+    let current = true;
+    const first = reads.read({ ...runtime.target(), isCurrent: () => current }, () => gate.promise, lifetime.signal);
+    const rejected = assert.rejects(first, change === "abort" ? { name: "AbortError" } : { code: "STALE_EPOCH" });
+    if (change === "switch") await tick(); // Exercise both sides of first-page publication.
+    const joined = reads.read(runtime.target(), () => config("independent"), new AbortController().signal);
+    await tick();
+    assert.equal(runtime.opened, 1);
+    if (change === "abort") lifetime.abort();
+    else current = false;
+    gate.resolve(config("old"));
+    await rejected;
+    const result = await joined;
+    assert.equal(result.availability?.status, "verified");
+    assert.equal(result.generatedConfigYml, "independent");
+    assert.equal(runtime.opened, 2);
+    assert.equal(runtime.leases.size, 0);
+  });
+}
+
 test("only same-generation ongoing requests merge; external auth changes and sequential reads bypass them", async () => {
   const runtime = new ModelRuntime(), reads = new RuntimeModelSnapshotReads();
   const firstConfig = deferred<ModelConfigReadModel>(), nextConfig = deferred<ModelConfigReadModel>();

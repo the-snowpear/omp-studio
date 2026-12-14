@@ -194,7 +194,7 @@ export class SshRemoteTransport implements ClientTransport {
   }
   query<T extends QueryName>(request: ClientQueryRequest<T>): Promise<ClientQueryResponse<T>> { return this.peer.request("query", request); }
   command<T extends CommandName>(request: ClientCommandRequest<T>): Promise<ClientCommandAccepted<T>> { return this.peer.request("command", request); }
-  registerWorkspace(path: string): Promise<WorkspaceListReadModel> { return this.peer.request("workspace.register", { path }); }
+  registerWorkspace(path: string, name?: string): Promise<WorkspaceListReadModel> { return this.peer.request("workspace.register", { path, name }); }
   subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): Unsubscribe {
     if (this.#closed) throw this.#closed;
     const filtered = (event: ClientEvent): void => { if (eventMatchesScope(event, scope)) listener(event); };

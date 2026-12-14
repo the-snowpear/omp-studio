@@ -12,7 +12,6 @@ OMP Studio 是 OMP Runtime / AgentSession 的桌面控制台（Windows、macOS A
 - `omp-patch/overlay/`：Studio 自有的 Runtime 源码（`packages/coding-agent/src/studio/**` 与 `studio-*` 测试），上游没有这些路径，按普通源码维护。
 - `omp-patch/patches/`：接缝补丁，只包含对上游已有文件的改动，按上游子系统分组。
 - `omp-patch/vendor/oh-my-pi/`：上游 OMP submodule，overlay 与接缝补丁施加于其工作区。
-- `ui_reference/`：界面参考，不是运行时产品代码。
 - `backup/`：历史备份；不应作为实现或测试输入。
 
 Host 诊断日志：`%APPDATA%\omp-studio\logs\host-YYYY-MM-DD.log`；macOS：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-DD.log`
@@ -93,7 +92,7 @@ Renderer 有全局 **预览模式**（顶栏右上角「预览」开关，三个
 ### 接入步骤（新页面 / 改页面时照做）
 
 1. 用 `usePreviewMode()`（`apps/renderer/src/preview/PreviewContext.tsx`）读 `preview`；需要按真实页面呈现时再读 `marks`。
-2. 演示数据放 `apps/renderer/src/preview/fixtures.ts`，或已有的 `hubPreview.ts` / `skillsPreview.ts` / `capabilitiesPreview.ts`。优先复用 ver1 `ui_reference/ver1/assets/js/mock-data.js` 里同名块，不要另起一套故事。
+2. 演示数据放 `apps/renderer/src/preview/fixtures.ts`，或已有的 `hubPreview.ts` / `skillsPreview.ts` / `capabilitiesPreview.ts`。优先复用当前预览模块里的 fixture，保持场景一致，不依赖已移出仓库的旧原型。
 3. 可复用的壳组件放 `apps/renderer/src/preview/surfaces.tsx`；页面里 `preview ? <FixtureUI /> : <真实或诚实空态 />`。
 4. 预览面带「演示」标记；`marks === false` 时（`?marks=off` 的「启动预览版」）所有演示标记、演示专用提示和 toast 都不显示，页面按真实产品呈现。fixture HTML 只来自本模块静态字符串，不要 `dangerouslySetInnerHTML` Host / 用户输入。
 5. 演示按钮只改本地 UI，不调 Host、不写 reducer、不伪造 `SurfaceCapabilities`。

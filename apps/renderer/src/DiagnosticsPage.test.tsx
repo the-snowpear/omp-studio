@@ -7,11 +7,13 @@ import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { UPDATE_CHECK_TIMEOUT_MS } from "./updateCheck";
+import { __resetAppUpdateForTests } from "./settings/appUpdate";
 import { __resetUpdatesForTests, type UpdateProgressEvent } from "./settings/updates";
 
 afterEach(() => {
   cleanup();
   __resetUpdatesForTests();
+  __resetAppUpdateForTests();
   vi.useRealTimers();
   window.localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY);
   window.sessionStorage.removeItem(DIAGNOSTICS_INTENT_KEY);
@@ -200,6 +202,21 @@ describe("Runtime installation handoff", () => {
     fireEvent.click(screen.getByRole("button", { name: "从本地文件安装…" }));
     await waitFor(() => expect(command).toHaveBeenCalledWith("runtime.install", { channel: runtimeChannel }));
     await waitFor(() => expect(screen.getByText("托管 Runtime 已安装")).toBeTruthy());
+  });
+
+  it("acknowledges a Runtime background download without announcing readiness or installing", async () => {
+    const { client, command, environment } = installHarness();
+    const runtime = { component: "runtime" as const, version: "2.0.0", phase: "idle" as const };
+    const snapshot = { schema: 2 as const, checking: false, app: { component: "app" as const, phase: "idle" as const }, runtime };
+    const prepareUpdates = vi.fn(async () => ({ ...snapshot, runtime: { ...runtime, phase: "downloading" as const } }));
+    window.ompStudioChrome = { getUpdatePrefs: async () => installPrefs, getUpdateSnapshot: async () => snapshot, prepareUpdates } as never;
+    __resetUpdatesForTests({ check: { checkedAt: new Date().toISOString(), app: { plan: "none" }, runtime: { plan: "available", runtimeVersion: "2.0.0" } } });
+    renderPage({ preview: false, client, environment });
+    fireEvent.click(screen.getByRole("button", { name: "更新" }));
+    expect(await screen.findByText(/已开始后台下载 Runtime 更新/)).toBeTruthy();
+    expect(prepareUpdates).toHaveBeenCalledWith("runtime");
+    expect(screen.queryByText(/更新已验证，可在准备好重启时应用/)).toBeNull();
+    expect(command).not.toHaveBeenCalled();
   });
 
   it("keeps the downloaded artifact channel even when preferences now select stable", async () => {

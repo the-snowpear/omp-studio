@@ -2,8 +2,11 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClientEvent } from "@omp-studio/client-contract";
+import type { ComponentUpdateState, UnifiedUpdateSnapshot } from "@omp-studio/runtime-installer";
+import { __resetAppUpdateForTests, receiveUnifiedUpdate } from "../settings/appUpdate";
+import { closeAppUpdateDialog, isAppUpdateDialogOpen, openAppUpdateDialog } from "../settings/updateDialogState";
 import { I18nProvider } from "../i18n";
-import { PreviewModeProvider } from "../preview/PreviewContext";
+import { PreviewModeProvider, usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { DEFAULT_APP_SETTINGS, __resetAppSettingsForTests, getAppSettings, updateAppSettings } from "../settings/appSettings";
 import { LocalSettings } from "../settings/LocalSettings";
@@ -11,15 +14,19 @@ import type { SettingsCtl } from "../settings/tabs";
 import {
   __resetAskConfirmationNoticeForTests,
   notifyAskConfirmation,
+  notifyBackgroundTaskEvent,
   notifyPlanReview,
   notifyTaskCompleted,
   notifyTurnError,
 } from "../settings/desktopNotice";
 import { notifyFromEvent } from "../workbench/shellState";
 import { GlobalToastStack, ToastHost, pushGlobalToast } from "../ToastHost";
+import { AppUpdateDialogHost } from "../AppUpdateDialogHost";
+import { getPreviewUpdate } from "../preview/updatePreview";
 import { ActivityCenter } from "./ActivityCenter";
 import { DesktopShellBridge } from "./DesktopShellBridge";
-import { activityHub } from "./activityStore";
+import { activityHub, type DesktopAttentionSnapshot, type DesktopShellAction } from "./activityStore";
+import { SERVICE_DISMISSAL_PREFIX } from "./serviceDismissals";
 import { useActivityCoordinator, type ActivityCoordinatorInput } from "./useActivityCoordinator";
 
 beforeEach(() => {
@@ -32,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  for (const key of Object.keys(localStorage)) if (key.startsWith(SERVICE_DISMISSAL_PREFIX)) localStorage.removeItem(key);
   activityHub.resetForTests();
   vi.restoreAllMocks();
 });
@@ -145,6 +153,46 @@ describe("ActivityCenter & unified notification hub", () => {
     // Background task states are localized in zh (not raw English "ready" / "running").
     expect(screen.getByText("就绪")).toBeTruthy();
     expect(screen.queryByText("ready")).toBeNull();
+  });
+
+  it("keeps a preview dismissal local across live language changes", () => {
+    localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+    const ui = (lang: "zh" | "en") => <PreviewModeProvider switchEnabled>
+      <I18nProvider forcedLanguage={lang}><ActivityCenter /></I18nProvider>
+    </PreviewModeProvider>;
+    const view = render(ui("zh"));
+    fireEvent.click(screen.getByRole("button", { name: /后台活动与通知/ }));
+    expect(screen.getByRole("button", { name: "忽略「worker-queue」的本次失败" })).toBeTruthy();
+    view.rerender(ui("en"));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss failure for worker-queue" }));
+    view.rerender(ui("zh"));
+    expect(screen.queryByText("worker-queue")).toBeNull();
+    expect(screen.getByText("vite dev")).toBeTruthy();
+    expect(Object.keys(localStorage).some(key => key.startsWith(SERVICE_DISMISSAL_PREFIX))).toBe(false);
+  });
+
+  it("acknowledges the matching failure only and suppresses delayed notices from the same launch", () => {
+    const failed = {
+      scopeKey: "local:ws", workspaceId: "ws", targetId: null, key: "service:web%3A1:dev",
+      kind: "service", label: "dev", state: "failed", active: false, failed: true,
+    } as const;
+    const remote = { ...failed, scopeKey: "ssh:ws", targetId: "ssh" };
+    const other = { ...failed, scopeKey: "local:other", workspaceId: "other" };
+    const job = { ...failed, kind: "job", key: "job:dev:1" } as const;
+    activityHub.setBackgroundTaskScope(failed.scopeKey, [failed, job]);
+    activityHub.setBackgroundTaskScope(remote.scopeKey, [remote]);
+    activityHub.setBackgroundTaskScope(other.scopeKey, [other]);
+    for (const task of [failed, remote, other, job]) {
+      activityHub.pushNotification({ kind: "backgroundTask", title: "Failed",
+        target: { targetId: task.targetId, workspaceId: task.workspaceId, focusKind: "background-task", itemKey: task.key } });
+    }
+    activityHub.dismissFailedService(failed);
+    notifyBackgroundTaskEvent({ zh: true, workspaceId: "ws" }, failed);
+    const snapshot = activityHub.getSnapshot();
+    expect(snapshot.backgroundTasks).toEqual([job, remote, other]);
+    expect(snapshot.errorCount).toBe(3);
+    expect(snapshot.inbox.map(item => item.read)).toEqual([false, false, false, true]);
+    expect(snapshot.unreadCount).toBe(3);
   });
 
   it("dedupes duplicate command.receipt failures across MDI windows and enforces sliding cooldown on turn completion", () => {
@@ -356,7 +404,15 @@ describe("ActivityCenter & unified notification hub", () => {
         </PreviewModeProvider>,
       );
 
-      fireEvent.click(screen.getByRole("button", { name: /后台活动与通知/ }));
+      const trigger = screen.getByRole("button", { name: "后台活动与通知" });
+      expect(trigger.querySelector(".ac-trigger-badges")).toBeNull();
+      fireEvent.click(trigger);
+      expect(screen.getByText("后台任务与服务")).toBeTruthy();
+      act(() => activityHub.setSessionScope("target:local", [
+        { key: "target:local:s-1", sessionId: "s-1", workspaceId: "ws-1", targetId: null, title: "Local", phase: "running" },
+      ]));
+      expect(trigger.getAttribute("aria-label")).toContain("1 项运行中");
+      expect(trigger.querySelector(".ac-trigger-badges")?.textContent).toBe("1");
       fireEvent.click(screen.getByText("remote-build"));
       expect(navigated[0]).toMatchObject({ targetId: "ssh-1", workspaceId: "ws-r", sessionId: "s-r", panel: "jobs", focusKind: "background-task", itemKey: "job:remote-build:1" });
 
@@ -366,6 +422,259 @@ describe("ActivityCenter & unified notification hub", () => {
     } finally {
       unregister();
     }
+  });
+});
+
+describe("real update activity and ready reminders", () => {
+  const ready = { phase: "ready" } as const;
+  const transfer = { phase: "downloading", method: "full", receivedBytes: 40, totalBytes: 100 } as const;
+  const runtime = { version: "18.0.0-studio.2" };
+
+  function pushUpdate(app: Partial<ComponentUpdateState>, rt: Partial<ComponentUpdateState> = {},
+    rollback: Pick<UnifiedUpdateSnapshot, "rollbackAppPending" | "rollbackAppVersion"> = {}) {
+    act(() => receiveUnifiedUpdate({ schema: 2, checking: false, ...rollback,
+      app: { component: "app", currentVersion: "1.0.0", version: "2.0.0", phase: "idle", ...app },
+      runtime: { component: "runtime", phase: "idle", ...rt },
+    }));
+  }
+
+  function mountUpdates(focused = true) {
+    vi.spyOn(document, "hasFocus").mockReturnValue(focused);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const notify = vi.fn(async () => true), cancelUpdate = vi.fn(async () => {});
+    const syncAttention = vi.fn(async (_snapshot: DesktopAttentionSnapshot) => {});
+    const onShellAction = vi.fn((_listener: (action: DesktopShellAction) => void) => () => {});
+    vi.stubGlobal("ompStudioChrome", { notify, cancelUpdate, syncAttention, onShellAction });
+    const ui = (language: "zh" | "en") => (
+      <PreviewModeProvider switchEnabled={false}>
+        <I18nProvider forcedLanguage={language}><DesktopShellBridge /><ActivityCenter /><GlobalToastStack /></I18nProvider>
+      </PreviewModeProvider>
+    );
+    const view = render(ui("zh"));
+    const expectQuiet = () => {
+      expect(document.querySelector(".toast")).toBeNull();
+      expect(activityHub.getSnapshot().inbox).toHaveLength(0);
+      expect(notify).not.toHaveBeenCalled();
+    };
+    return { notify, cancelUpdate, syncAttention, onShellAction, expectQuiet,
+      language: (lang: "zh" | "en") => view.rerender(ui(lang)) };
+  }
+
+  const openCenter = () => fireEvent.click(screen.getByRole("button", { name: /后台活动与通知|Activity & notifications/i }));
+  function cardButton(selector = ".ac-update-card-main") {
+    const button = screen.getByRole("dialog").querySelector<HTMLButtonElement>(selector);
+    expect(button, selector).toBeInstanceOf(HTMLButtonElement);
+    return button!;
+  }
+
+  beforeEach(() => { __resetAppUpdateForTests(); closeAppUpdateDialog(); vi.useFakeTimers(); });
+  afterEach(() => {
+    cleanup(); // Unmount consumers before draining any transient Toast timers.
+    vi.runAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals();
+    closeAppUpdateDialog(); __resetAppUpdateForTests();
+  });
+
+  it("shows a cold ready transaction without announcing it and never lists a rollback as a new update", () => {
+    const { expectQuiet } = mountUpdates();
+    pushUpdate(ready); // First Main snapshot arrives after the bridge has mounted.
+    openCenter();
+    expect(activityHub.getSnapshot().updateProgress?.phase).toBe("ready");
+    expect(cardButton().textContent).toMatch(/就绪/);
+    expect(document.querySelector(".ac-update-cancel")).toBeNull();
+    expectQuiet();
+    fireEvent.click(cardButton());
+    expect(isAppUpdateDialogOpen()).toBe(true);
+    act(closeAppUpdateDialog);
+
+    pushUpdate({ phase: "idle", version: undefined });
+    pushUpdate({ ...ready, version: "0.9.0" }, {}, { rollbackAppPending: true, rollbackAppVersion: "0.9.0" });
+    openCenter();
+    expect(activityHub.getSnapshot().updateProgress).toBeNull();
+    expect(document.querySelector(".ac-update-card-main")).toBeNull();
+    expectQuiet();
+  });
+
+  it("translates both components on the mounted card and separates cancel from opening update details", () => {
+    const { cancelUpdate, language, expectQuiet } = mountUpdates();
+    pushUpdate(ready, { ...runtime, ...transfer });
+    const trigger = screen.getByRole("button", { name: /后台活动与通知/ });
+    expect(trigger.getAttribute("aria-label")).toMatch(/更新|下载/);
+    fireEvent.click(trigger);
+    const chinese = cardButton().textContent;
+    expect(chinese).toMatch(/桌面应用.*就绪/u);
+    expect(chinese).toMatch(/Runtime.*下载/u);
+    language("en");
+    expect(cardButton().textContent).toMatch(/Desktop app.*Ready/i);
+    expect(cardButton().textContent).toMatch(/Runtime.*Downloading/i);
+    language("zh");
+    expect(cardButton().textContent).toBe(chinese);
+    expect(activityHub.toDesktopAttentionSnapshot().progressRatio).toBeGreaterThan(0);
+
+    fireEvent.click(cardButton(".ac-update-cancel"));
+    expect(cancelUpdate).toHaveBeenCalledOnce();
+    expect(isAppUpdateDialogOpen()).toBe(false);
+    expect(screen.getByRole("dialog", { name: "后台活动与通知中心" })).toBeTruthy();
+    pushUpdate(ready, { ...runtime, phase: "cancelled" });
+    expect(activityHub.getSnapshot().updateProgress?.phase).not.toBe("ready");
+    expect(activityHub.toDesktopAttentionSnapshot().progressRatio).toBeUndefined();
+    expectQuiet();
+
+    pushUpdate(ready, { ...runtime, ...transfer });
+    fireEvent.click(cardButton());
+    expect(isAppUpdateDialogOpen()).toBe(true);
+    expect(screen.queryByRole("dialog", { name: "后台活动与通知中心" })).toBeNull();
+    expect(cancelUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("retains a partial failure for review, clears taskbar progress, and keeps an open dialog quiet on retry", () => {
+    const { syncAttention, expectQuiet } = mountUpdates(false);
+    pushUpdate(ready, { ...runtime, ...transfer });
+    expect(syncAttention.mock.lastCall?.[0].progressRatio).toBeGreaterThan(0);
+    pushUpdate(ready, { ...runtime, phase: "failed", errorStage: "prepare", message: "runtime.zip checksum mismatch" });
+    expect(activityHub.getSnapshot().updateProgress?.phase).toBe("failed");
+    expect(syncAttention.mock.lastCall?.[0].progressRatio).toBeUndefined();
+    openCenter();
+    expect(cardButton().textContent).toContain("runtime.zip checksum mismatch");
+    expect(document.querySelector(".ac-update-cancel")).toBeNull();
+    expectQuiet();
+    fireEvent.click(cardButton());
+    expect(isAppUpdateDialogOpen()).toBe(true);
+
+    pushUpdate(ready, { ...runtime, ...transfer });
+    expect(syncAttention.mock.lastCall?.[0].progressRatio).toBeGreaterThan(0);
+    pushUpdate(ready, { ...runtime, ...ready });
+    expect(activityHub.getSnapshot().updateProgress?.phase).toBe("ready");
+    expect(syncAttention.mock.lastCall?.[0].progressRatio).toBeUndefined();
+    act(closeAppUpdateDialog);
+    expectQuiet();
+  });
+
+  it("does not replay a foreground ready reminder after the already-open update dialog closes", () => {
+    const { expectQuiet } = mountUpdates();
+    pushUpdate(transfer);
+    act(openAppUpdateDialog);
+    pushUpdate(ready);
+    expect(activityHub.getSnapshot().updateProgress?.phase).toBe("ready");
+    expectQuiet();
+    act(closeAppUpdateDialog);
+    pushUpdate(ready);
+    expectQuiet();
+  });
+
+  it("routes a foreground ready transition to an actionable Toast and Inbox just once per version pair", () => {
+    const { notify } = mountUpdates();
+    pushUpdate(ready, { ...runtime, ...transfer });
+    pushUpdate(ready, { ...runtime, ...ready });
+    const { inbox } = activityHub.getSnapshot();
+    expect(inbox).toHaveLength(1);
+    expect(inbox[0]).toMatchObject({ kind: "update", target: { focusKind: "app-update", itemKey: expect.stringContaining(runtime.version) } });
+    fireEvent.click(screen.getByRole("button", { name: "查看更新" }));
+    expect(isAppUpdateDialogOpen()).toBe(true);
+    act(closeAppUpdateDialog);
+    openCenter();
+    fireEvent.click(screen.getByRole("tab", { name: /通知记录/ }));
+    fireEvent.click(screen.getByText(inbox[0]!.title));
+    expect(activityHub.getSnapshot().inbox[0]?.read).toBe(true);
+    expect(isAppUpdateDialogOpen()).toBe(true);
+    act(closeAppUpdateDialog);
+
+    act(() => { vi.advanceTimersByTime(4 * 60 * 60 * 1000); });
+    pushUpdate(ready, { ...runtime, ...transfer });
+    pushUpdate(ready, { ...runtime, ...ready });
+    expect(activityHub.getSnapshot().inbox).toHaveLength(1);
+    expect(document.querySelector(".toast")).toBeNull();
+    const newer = { version: "18.0.0-studio.3" };
+    pushUpdate(ready, { ...newer, ...transfer });
+    pushUpdate(ready, { ...newer, ...ready });
+    expect(activityHub.getSnapshot().inbox).toHaveLength(2);
+    expect(activityHub.getSnapshot().inbox[0]?.target?.itemKey).toContain(newer.version);
+    expect(screen.getByRole("button", { name: "查看更新" })).toBeTruthy();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("records a background update but only sends its OS deep link outside DND (DND=%s)", dnd => {
+    const { notify, onShellAction } = mountUpdates(false);
+    act(() => updateAppSettings({ notifyDoNotDisturb: dnd, notifyTaskDone: false }));
+    pushUpdate(transfer);
+    pushUpdate(ready);
+    const target = { focusKind: "app-update", itemKey: "app:2.0.0" } as const;
+    expect(activityHub.getSnapshot().inbox).toMatchObject([{ kind: "update", target }]);
+    expect(document.querySelector(".toast")).toBeNull();
+    if (dnd) {
+      expect(notify).not.toHaveBeenCalled();
+    } else {
+      expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "update", target }));
+      expect(isAppUpdateDialogOpen()).toBe(false);
+      act(() => onShellAction.mock.calls[0]![0]({ kind: "navigate", target }));
+      expect(isAppUpdateDialogOpen()).toBe(true); // No MDI document navigator is mounted.
+    }
+  });
+
+  it("never projects a retained ready or failed card's last ratio onto the taskbar", () => {
+    for (const phase of ["downloading", "verifying", "applying", "ready", "failed"] as const) {
+      activityHub.setUpdateProgress({ phase, label: "Update", ratio: 0.4 });
+      expect(activityHub.toDesktopAttentionSnapshot().progressRatio).toBe(phase === "ready" || phase === "failed" ? undefined : 0.4);
+    }
+  });
+});
+
+describe("shared preview update", () => {
+  function ExitPreview() {
+    const mode = usePreviewMode();
+    return <button onClick={() => mode.setPreview(false)}>Exit fixture</button>;
+  }
+  const ui = (lang: "zh" | "en") => <PreviewModeProvider switchEnabled><I18nProvider forcedLanguage={lang}>
+    <AppUpdateDialogHost /><ActivityCenter /><DesktopShellBridge /><GlobalToastStack /><ExitPreview />
+  </I18nProvider></PreviewModeProvider>;
+  beforeEach(() => { vi.useFakeTimers(); closeAppUpdateDialog(); localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1"); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("continues after dismissal, cancels from the card, then reopens from the ready Toast and Inbox without IPC", async () => {
+    window.history.replaceState({}, "", "/?preview=1&marks=off");
+    const prepareUpdates = vi.fn(), cancelUpdate = vi.fn(), notify = vi.fn();
+    vi.stubGlobal("ompStudioChrome", { prepareUpdates, cancelUpdate, notify });
+    const view = render(ui("zh"));
+    const downloadInBackground = async () => {
+      act(openAppUpdateDialog);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "下载更新" })));
+      fireEvent.click(screen.getByRole("button", { name: "后台下载" }));
+      expect(isAppUpdateDialogOpen()).toBe(false);
+    };
+    await downloadInBackground();
+    fireEvent.click(screen.getByRole("button", { name: /后台活动与通知/ }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(getPreviewUpdate().state.primaryPhase).toBe("available");
+    expect(isAppUpdateDialogOpen()).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /后台活动与通知/ }));
+    await downloadInBackground();
+    act(() => vi.advanceTimersByTime(600));
+    view.rerender(ui("en"));
+    expect(screen.getByRole("button", { name: /Activity & notifications/i }).getAttribute("aria-label")).toMatch(/Downloading.*%/i);
+    view.rerender(ui("zh"));
+    act(() => vi.advanceTimersByTime(1000));
+    expect(getPreviewUpdate().inboxItems).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "查看更新" }));
+    expect(screen.getByRole("button", { name: "重启更新" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "稍后提醒" }));
+    fireEvent.click(screen.getByRole("button", { name: /后台活动与通知/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /通知记录/ }));
+    fireEvent.click(screen.getByText("新版本更新已就绪"));
+    expect(isAppUpdateDialogOpen()).toBe(true);
+    expect(getPreviewUpdate().inboxItems[0]?.read).toBe(true);
+    expect(document.body.textContent).not.toMatch(/演示|\bDemo\b/);
+    expect(activityHub.getSnapshot().inbox).toHaveLength(0);
+    for (const api of [prepareUpdates, cancelUpdate, notify]) expect(api).not.toHaveBeenCalled();
+  });
+
+  it("drops outstanding timers when leaving preview, not when closing its dialog", async () => {
+    render(ui("en"));
+    act(openAppUpdateDialog);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Download update" })));
+    fireEvent.click(screen.getByRole("button", { name: "Download in background" }));
+    expect(getPreviewUpdate().state.downloading).toBe(true);
+    fireEvent.click(screen.getByText("Exit fixture"));
+    act(() => vi.advanceTimersByTime(3000));
+    expect(getPreviewUpdate()).toMatchObject({ state: { primaryPhase: "available" }, toast: null, inboxItems: [] });
   });
 });
 

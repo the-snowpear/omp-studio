@@ -1,6 +1,8 @@
 import { ArchiveActivityPane } from "../history/ArchiveExplorer";
+// The archive pane is shared with History; its styles ship with that page, so load them here too.
+import "../history/archive.css";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type AnimationEvent, type CSSProperties } from "react";
 import type {
   ClientBootstrap,
   ClientInteraction,
@@ -20,7 +22,6 @@ import type {
 } from "@omp-studio/studio-protocol";
 import {
   WorkspaceDialog,
-  WorkspaceEmpty,
   WorkspaceStatus,
 } from "../workspaces/Workspace";
 import { PageTabBar } from "../PageTabBar";
@@ -28,10 +29,10 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { InteractionDeck } from "../InteractionDeck";
-import { Icon } from "../icons";
+import { Icon, type IconName } from "../icons";
 import { EvaluationConfig } from "./EvaluationConfig";
 import { startEvaluationPolling } from "./evaluationPolling";
-import { EvaluationResults, EvaluationComparison } from "./EvaluationResults";
+import { EvaluationResults, EvaluationComparison, ModelBadge, ProgressRing } from "./EvaluationResults";
 import {
   evaluationNames,
   evaluationDescriptions,
@@ -56,6 +57,18 @@ type EvaluationCommand =
   | "evaluations.respond"
   | "evaluations.openWorkspace";
 type ViewRecord = EvaluationRecord & { clientInteraction?: ClientInteraction };
+type CSSVars = CSSProperties & Record<`--${string}`, string | number>;
+type RunTone = "accent" | "green" | "amber" | "red" | "neutral";
+
+/** One glyph per evaluation kind: the tab, the page title and the run card share it. */
+const KIND_ICONS: Record<EvaluationKind, IconName> = {
+  benchmark: "zap",
+  instruction: "tool-list",
+  "wm-bench": "brain",
+  "size-bench": "layers",
+  judgment: "check",
+  ratchet: "rotate",
+};
 
 const EVALUATION_ERRORS = {
   context: ["评测工作区不可用", "Evaluation workspace unavailable"],
@@ -291,7 +304,10 @@ export function EvaluationPage({
           : await client.query("evaluations.rows", { id, offset, limit: 30 });
         if (active) setPage(result);
       } catch (cause) {
-        if (active) setError({ cause, kind: "read" });
+        if (active) {
+          setRecord((current) => (current && current.spec.kind !== tab ? undefined : current));
+          setError({ cause, kind: "read" });
+        }
       }
     };
     let stop: (() => void) | undefined;
@@ -539,6 +555,79 @@ export function EvaluationPage({
   const canStartRatchet =
     record?.spec.kind === "ratchet" &&
     ["inputs", "grader", "plan"].every((stage) => approvals[stage] === "current");
+  const approvedCount = (["inputs", "grader", "plan"] as const).filter((stage) => approvals[stage] === "current").length;
+  const nextStage = (["inputs", "grader", "plan"] as const).find((stage) => approvals[stage] !== "current");
+  const runTone: RunTone = !record
+    ? "neutral"
+    : record.clientInteraction
+      ? "amber"
+      : working
+        ? "accent"
+        : ["failed", "error", "interrupted"].includes(record.state)
+          ? "red"
+          : ["partial", "cancelled"].includes(record.state) || record.failed > 0
+            ? "amber"
+            : ["completed", "complete"].includes(record.state)
+              ? "green"
+              : "neutral";
+  const runSubjects: Array<{ kind: "model" | "fact"; label: string; value: string }> = !record
+    ? []
+    : "models" in record.spec
+      ? record.spec.models.map((value) => ({ kind: "model" as const, label: "", value }))
+      : record.spec.kind === "judgment"
+        ? [
+            ...(typeof record.detail.model === "string" ? [{ kind: "model" as const, label: "", value: record.detail.model }] : []),
+            { kind: "fact" as const, label: t("样本", "Items"), value: String(record.spec.items.length) },
+            { kind: "fact" as const, label: t("问题", "Questions"), value: String(Object.keys(record.spec.questions).length) },
+          ]
+        : record.spec.kind === "ratchet"
+          ? [
+              { kind: "fact" as const, label: t("流程", "Flow"), value: record.spec.flow || "—" },
+              { kind: "fact" as const, label: t("指标", "Metric"), value: `${record.spec.metric} ${record.spec.direction === "lower" ? "↓" : "↑"}` },
+            ]
+          : [];
+  const nativeState = asObject(record?.detail.nativeState);
+  const ratchetFacts =
+    record?.spec.kind === "ratchet"
+      ? [
+          {
+            label: t("训练／留出", "Train / held-out"),
+            value: `${Array.isArray(nativeState.train_ids) ? nativeState.train_ids.length : "—"} / ${Array.isArray(nativeState.test_ids) ? nativeState.test_ids.length : "—"}`,
+          },
+          { label: t("轮次上限", "Round limit"), value: String(record.spec.roundsLimit ?? "—") },
+          { label: t("费用上限", "Cost limit"), value: record.spec.costLimit === undefined ? "—" : `$${record.spec.costLimit}` },
+        ]
+      : [];
+  const actionNotes: string[] = [];
+  if (record?.replayable === false)
+    actionNotes.push(
+      t(
+        "旧报告缺少原始输入，可查看和导出。",
+        "Legacy report has no original inputs; viewing and export remain available.",
+      ),
+    );
+  if (record?.spec.kind === "ratchet" && !working && !canStartRatchet)
+    actionNotes.push(
+      t("完成三项原生审批后，才能启动迭代或运行试评。", "Approve all three stages before starting an iteration or a pilot."),
+    );
+  if (record && (!compare || compare.id === record.id))
+    actionNotes.push(
+      compare
+        ? t("对比报告：所选报告就是当前报告，请在「历史记录」中另选一份。", "Compare: the selected report is this one. Choose another in History.")
+        : t("对比报告：先在「历史记录」中选择一份要对比的报告。", "Compare: choose a report to compare in History first."),
+    );
+  // Tabs are siblings: the next pane drifts in from the side the user moved towards.
+  // Drop the entrance class on completion so it does not retain a permanent z-index stacking context.
+  const [tabDir, setTabDir] = useState<"fwd" | "back" | "">("");
+  const paneClass = tabDir ? ` tab-pane-enter-${tabDir}` : "";
+  const clearTabAnim = (event: AnimationEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && event.animationName === "omp-enter") {
+      setTabDir("");
+    }
+  };
+  // A real read for the new tab is still in flight: hold a skeleton rather than
+  // the previous tab's report under the new title.
+  const staleRecord = !preview && !!record && record.spec.kind !== tab;
   const shownPage =
     page && filter
       ? {
@@ -558,6 +647,7 @@ export function EvaluationPage({
         value={tab}
         onChange={(value) => {
           pendingIntentRef.current = undefined;
+          setTabDir(EVALUATION_KINDS.indexOf(value) >= EVALUATION_KINDS.indexOf(tab) ? "fwd" : "back");
           setTab(value);
           setSelected(undefined);
           setOffset(0);
@@ -571,18 +661,24 @@ export function EvaluationPage({
         items={EVALUATION_KINDS.map((kind) => ({
           id: kind,
           label: names[kind],
-          icon: kind === "judgment" ? "check" : "pulse",
+          icon: KIND_ICONS[kind],
         }))}
       />
       <section role="tabpanel" id={`evaluation-${tab}-panel`} aria-labelledby={`evaluation-${tab}`}>
         <header className="eval-header">
-          <div>
-            <div className="eval-eyebrow">
-              OMP {context?.runtimeVersion ?? record?.runtimeVersion ?? ""}
-              {preview && marks ? <span className="eval-tag">{t("演示", "Demo")}</span> : null}
+          <div className={`eval-header-copy${paneClass}`} key={tab}>
+            <span className="eval-tile xl tone-accent" aria-hidden="true">
+              <Icon name={KIND_ICONS[tab]} />
+            </span>
+            <div>
+              <div className="eval-eyebrow">
+                <i className="eval-dot accent" />
+                OMP {context?.runtimeVersion ?? record?.runtimeVersion ?? ""}
+                {preview && marks ? <span className="eval-tag">{t("演示", "Demo")}</span> : null}
+              </div>
+              <h2>{names[tab]}</h2>
+              <p>{descriptions[tab]}</p>
             </div>
-            <h2>{names[tab]}</h2>
-            <p>{descriptions[tab]}</p>
           </div>
           <div className="eval-header-actions">
             <button className={`btn ${archiveActivity ? "primary" : "outline"}`} aria-pressed={archiveActivity} onClick={() => setArchiveActivity(value => !value)}><Icon name="chart" extra="sm" />{t("归档调用分析", "Archive call analysis")}</button>
@@ -607,9 +703,10 @@ export function EvaluationPage({
             </button>
           </div>
         </header>
-        {archiveActivity ? <section className="eval-archive-activity" aria-label={t("归档调用分析", "Archive call analysis")}><header><strong>{t("归档调用分析", "Archive call analysis")}</strong><span>{t("当前工作区已归档会话中的工具调用、错误与转录搜索。", "Tool calls, errors and transcript search across archived sessions in this workspace.")}</span></header><ArchiveActivityPane client={client} sessionId={sessionId} scope="workspace" active available={context?.available === true} /></section> : null}
+        {archiveActivity ? <section className="eval-archive-activity" aria-label={t("归档调用分析", "Archive call analysis")}><header className="eval-board-title"><span className="eval-tile tone-accent" aria-hidden="true"><Icon name="chart" /></span><span><strong>{t("归档调用分析", "Archive call analysis")}</strong><small>{t("当前工作区已归档会话中的工具调用、错误与转录搜索。", "Tool calls, errors and transcript search across archived sessions in this workspace.")}</small></span></header><ArchiveActivityPane client={client} sessionId={sessionId} scope="workspace" active available={context?.available === true} /></section> : null}
         {error ? (
           <div className="eval-message error" role="alert">
+            <Icon name="alert-c" />
             {typeof error === "string" ? error : hostErrorMessage(error.cause, t(...EVALUATION_ERRORS[error.kind]))}
             <button
               className="btn small"
@@ -631,11 +728,13 @@ export function EvaluationPage({
         ) : null}
         {notice ? (
           <p className="eval-message" role="status">
+            <Icon name="check" />
             {notice}
           </p>
         ) : null}
         {!preview && !context?.available ? (
           <div className="eval-message">
+            <Icon name="plug" />
             <span>
               {context?.reason ??
                 (!workspaceId
@@ -650,11 +749,12 @@ export function EvaluationPage({
             </button>
           </div>
         ) : null}
+        <div className={`eval-pane${paneClass}`} key={tab} onAnimationEnd={clearTabAnim}>
         {draft ? (
           <div className="eval-create">
-            <div className="eval-toolbar">
+            <div className="eval-toolbar eval-create-head">
               <button
-                className="btn small"
+                className="btn small outline"
                 onClick={() => {
                   setDraft(undefined);
                   setRevising(false);
@@ -663,18 +763,29 @@ export function EvaluationPage({
                   if (working) setRefresh((n) => n + 1);
                 }}
               >
+                <Icon name="chevron-l" />
                 {t("返回结果", "Back to results")}
               </button>
-              <span className="eval-hint">
+              <span className="eval-chip">
+                <Icon name={sourceId ? "history" : "draft-pencil"} />
                 {sourceId
                   ? t("按历史配置创建或修订", "Based on saved configuration")
                   : t("草稿会在当前窗口保留", "Draft retained in this window")}
               </span>
             </div>
-            <label className="eval-field eval-name">
-              <span>{t("评测名称", "Evaluation name")}</span>
-              <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
-            </label>
+            <section className="eval-create-hero">
+              <span className="eval-tile lg tone-accent" aria-hidden="true">
+                <Icon name={KIND_ICONS[tab]} />
+              </span>
+              <label className="eval-field eval-name">
+                <span>{t("评测名称", "Evaluation name")}</span>
+                <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
+              </label>
+              <span className="eval-create-kind">
+                <small>{revising ? t("修订", "Revision") : sourceId ? t("复跑", "Rerun") : t("新建", "New")}</small>
+                {names[tab]}
+              </span>
+            </section>
             <EvaluationConfig
               key={`${tab}:${sourceId ?? "new"}`}
               spec={draft}
@@ -688,6 +799,7 @@ export function EvaluationPage({
             />
             <div className="eval-config-footer">
               <span>
+                <Icon name="info" />
                 {t(
                   "只有主动填写的参数会覆盖原生默认。",
                   "Only explicit values override native defaults.",
@@ -698,6 +810,7 @@ export function EvaluationPage({
                 disabled={busy || (!preview && !context?.available)}
                 onClick={review}
               >
+                <Icon name={revising ? "save" : "check"} />
                 {busy
                   ? t("正在准备…", "Preparing…")
                   : revising
@@ -706,246 +819,372 @@ export function EvaluationPage({
               </button>
             </div>
           </div>
-        ) : record ? (
-          <>
-            <div className="eval-run-heading">
-              <div>
-                <h3>{record.title}</h3>
-                <span className="eval-hint">
-                  {new Date(record.createdAt).toLocaleString()} ·{" "}
-                  {record.saveError ? t("保存待重试", "Save pending") : t("自动保存", "Autosaved")}
-                </span>
+        ) : staleRecord ? (
+          <div className="eval-run-stack" aria-busy="true">
+            <div className="eval-run eval-skeleton" role="status" aria-label={t("正在读取评测", "Loading evaluation")}>
+              <span className="eval-skel w40" />
+              <span className="eval-skel w25" />
+              <div className="eval-skel-grid">
+                {[0, 1, 2, 3].map((i) => <span key={i} className="eval-skel block" />)}
               </div>
-              <WorkspaceStatus state={record.state} />
             </div>
-            {record.error ? (
-              <p className="eval-message error" role="alert">
-                {record.error}
-              </p>
-            ) : null}
-            {record.saveError ? (
-              <p className="eval-message error" role="alert">
-                {record.saveError}
-              </p>
-            ) : null}
-            <dl className="eval-overview">
-              <div>
-                <dt>
-                  {record.spec.kind === "ratchet"
-                    ? t("评测轮次", "Rounds")
-                    : t("已完成", "Completed")}
-                </dt>
-                <dd>
-                  {record.completed}
-                  <small> / {record.total || "—"}</small>
-                </dd>
-              </div>
-              <div>
-                <dt>{t("失败", "Failed")}</dt>
-                <dd className={record.failed ? "eval-error" : ""}>{record.failed}</dd>
-              </div>
-              <div>
-                <dt>{t("已记录费用", "Recorded cost")}</dt>
-                <dd>{record.cost === null ? "—" : `$${record.cost.toFixed(4)}`}</dd>
-              </div>
-              <div>
-                <dt>{t("运行状态", "Run status")}</dt>
-                <dd className="eval-status-text">
-                  {record.clientInteraction
-                    ? t("等待你的审查", "Awaiting review")
-                    : working
-                      ? t("后台运行中", "Running in background")
-                      : t("结果已保留", "Results retained")}
-                </dd>
-              </div>
-            </dl>
-            {working ? (
-              <progress
-                className="eval-progress"
-                aria-label={t("评测进度", "Evaluation progress")}
-                max={record.total || 1}
-                {...(record.total ? { value: record.completed } : {})}
-              />
-            ) : null}
-            {record.clientInteraction ? (
-              <div className="eval-approval">
-                <InteractionDeck
-                  interaction={record.clientInteraction}
-                  disabled={busy}
-                  onRespond={async (decision, value) => {
-                    try {
-                      await invoke("evaluations.respond", {
-                        id: record.id,
-                        interactionId: record.clientInteraction!.interactionId,
-                        leaseGeneration: record.clientInteraction!.leaseGeneration,
-                        decision,
-                        ...(value === undefined ? {} : { value }),
-                      });
-                      setRefresh((n) => n + 1);
-                      return true;
-                    } catch (cause) {
-                      setError(hostErrorMessage(cause, "Cannot submit review"));
-                      return false;
-                    }
-                  }}
-                />
-              </div>
-            ) : null}
-            {record.spec.kind === "ratchet" ? (
-              <div className="eval-approval-stages">
-                {(["inputs", "grader", "plan"] as const).map((stage, index) => (
-                  <div key={stage}>
-                    <span
-                      className={`eval-stage-index${approvals[stage] === "current" ? " complete" : ""}`}
-                    >
-                      {approvals[stage] === "current" ? "✓" : index + 1}
-                    </span>
-                    <span>
-                      <strong>
-                        {stage === "inputs"
-                          ? t("输入与划分", "Inputs and split")
-                          : stage === "grader"
-                            ? t("评分器", "Grader")
-                            : t("计划与边界", "Plan and limits")}
-                      </strong>
-                      <small>
-                        {approvals[stage] === "current"
-                          ? t("已确认", "Approved")
-                          : approvals[stage] === "stale"
-                            ? t("材料已变化", "Material changed")
-                            : t("待审查", "Needs review")}
-                      </small>
-                    </span>
-                    <button
-                      className="btn small"
-                      disabled={
-                        busy || working || !!record.clientInteraction || !record.detail.nativeState
-                      }
-                      onClick={() => control({ action: "approve", stage })}
-                    >
-                      {t("审查", "Review")}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            <div className="eval-toolbar eval-run-actions">
-              {working ? (
-                <button
-                  className="btn outline danger"
-                  disabled={busy || record.state === "cancelling"}
-                  onClick={() => control({ action: "cancel" })}
-                >
-                  {t("停止评测", "Stop evaluation")}
-                </button>
-              ) : (
-                <button
-                  className="btn outline"
-                  disabled={record.replayable === false}
-                  onClick={rerun}
-                >
-                  {t("按此配置复跑", "Run again")}
-                </button>
-              )}
-              {record.spec.kind === "judgment" && record.failed > 0 ? (
-                <button
-                  className="btn outline"
-                  disabled={busy || working || record.replayable === false}
-                  onClick={retryFailed}
-                >
-                  {t("重试失败项", "Retry failed items")}
-                </button>
-              ) : null}
-              {record.replayable === false ? (
-                <span className="eval-hint">
-                  {t(
-                    "旧报告缺少原始输入，可查看和导出。",
-                    "Legacy report has no original inputs; viewing and export remain available.",
-                  )}
+          </div>
+        ) : record ? (
+          <div className="eval-run-stack" key={record.id}>
+            <section
+              className={`eval-run tone-${runTone}`}
+              data-working={working || undefined}
+              aria-label={record.title}
+            >
+              <span className="eval-run-light" aria-hidden="true" />
+              <div className="eval-run-heading">
+                <span className={`eval-tile lg tone-${runTone}`} aria-hidden="true">
+                  <Icon name={KIND_ICONS[record.spec.kind]} />
                 </span>
-              ) : null}
-              {record.spec.kind === "ratchet" ? (
-                <>
-                  <button
-                    className="btn primary"
-                    disabled={busy || working || !canStartRatchet}
-                    onClick={() => setPendingAction("start")}
-                  >
-                    {t("启动／继续迭代", "Start / continue")}
-                  </button>
-                  <button
-                    className="btn"
-                    disabled={busy || working || !canStartRatchet}
-                    onClick={() => setPendingAction("pilot")}
-                  >
-                    {t("运行一次基线／试评", "Run baseline / pilot")}
-                  </button>
-                  <button
-                    className="btn"
-                    disabled={busy || working}
-                    onClick={() => {
-                      setDraft(structuredClone(record.spec));
-                      setTitle(record.title);
-                      setSourceId(record.id);
-                      setRevising(true);
-                    }}
-                  >
-                    {t("修改材料与计划", "Revise setup")}
-                  </button>
-                </>
-              ) : null}
-              <details className="eval-export">
-                <summary className="btn outline">{t("导出报告", "Export")}</summary>
-                <div>
-                  {(["json", "csv", "html"] as const).map((format) => (
-                    <button
-                      className="btn small"
-                      key={format}
-                      disabled={busy}
-                      onClick={() => exportReport(format)}
-                    >
-                      {format.toUpperCase()}
-                    </button>
-                  ))}
-                  {record.spec.kind === "ratchet" ? (
-                    <button
-                      className="btn small"
-                      disabled={busy || !record.detail.patchAvailable}
-                      onClick={() => exportReport("patch")}
-                    >
-                      {t("最佳版本补丁", "Best-version patch")}
-                    </button>
+                <div className="eval-run-copy">
+                  <h3>{record.title}</h3>
+                  <span className="eval-hint">
+                    <Icon name="clock" extra="sm" />
+                    {new Date(record.createdAt).toLocaleString()} ·{" "}
+                    {record.saveError ? t("保存待重试", "Save pending") : t("自动保存", "Autosaved")}
+                  </span>
+                  {runSubjects.length ? (
+                    <div className="eval-run-subjects">
+                      {runSubjects.map((subject, index) =>
+                        subject.kind === "model" ? (
+                          <ModelBadge key={`${subject.kind}:${subject.value}:${index}`} selector={subject.value} compact />
+                        ) : (
+                          <span key={`${subject.kind}:${subject.label}:${index}`} className="eval-subject">
+                            <small>{subject.label}</small>
+                            {subject.value}
+                          </span>
+                        ),
+                      )}
+                    </div>
                   ) : null}
                 </div>
-              </details>
-              <button
-                className="btn"
-                disabled={!compare || compare.id === record.id}
-                onClick={() => setCompareOpen(true)}
-              >
-                {t("对比报告", "Compare")}
-              </button>
-              <span className="eval-hint">
-                {working ? t("离开页面不会停止当前任务", "Navigation does not stop this run") : ""}
-              </span>
-            </div>
+                <span className={`eval-state-pill tone-${runTone}`}>
+                  <WorkspaceStatus state={record.state} />
+                </span>
+              </div>
+              {record.error ? (
+                <p className="eval-message error" role="alert">
+                  <Icon name="alert-c" />
+                  {record.error}
+                </p>
+              ) : null}
+              {record.saveError ? (
+                <p className="eval-message error" role="alert">
+                  <Icon name="alert-c" />
+                  {record.saveError}
+                </p>
+              ) : null}
+              <dl className="eval-overview">
+                <div className="eval-stat eval-stat-progress" style={{ "--i": 0 } as CSSVars}>
+                  <ProgressRing
+                    value={record.completed}
+                    max={record.total}
+                    tone={record.failed ? "amber" : !working && record.total > 0 && record.completed >= record.total ? "green" : "accent"}
+                  />
+                  <span>
+                    <dt>
+                      {record.spec.kind === "ratchet"
+                        ? t("评测轮次", "Rounds")
+                        : t("已完成", "Completed")}
+                    </dt>
+                    <dd>
+                      {record.completed}
+                      <small> / {record.total || "—"}</small>
+                    </dd>
+                  </span>
+                </div>
+                <div className={`eval-stat${record.failed ? " is-bad" : ""}`} style={{ "--i": 1 } as CSSVars}>
+                  <dt>{t("失败", "Failed")}</dt>
+                  <dd className={record.failed ? "eval-error" : ""}>{record.failed}</dd>
+                  <span className="eval-stat-note">
+                    <i className={`eval-dot ${record.failed ? "red" : "green"}`} />
+                    {record.failed
+                      ? record.total > 0
+                        ? t(
+                            `占 ${Math.min(100, Math.round((record.failed / record.total) * 100))}%`,
+                            `${Math.min(100, Math.round((record.failed / record.total) * 100))}% of total`,
+                          )
+                        : t(`${record.failed} 次失败`, `${record.failed} failed`)
+                      : t("没有失败请求", "No failed requests")}
+                  </span>
+                </div>
+                <div className="eval-stat" style={{ "--i": 2 } as CSSVars}>
+                  <dt>{t("已记录费用", "Recorded cost")}</dt>
+                  <dd>{record.cost === null ? "—" : `$${record.cost.toFixed(4)}`}</dd>
+                  <span className="eval-stat-note">
+                    {record.cost !== null && record.completed > 0
+                      ? t(`每项约 $${(record.cost / record.completed).toFixed(4)}`, `≈ $${(record.cost / record.completed).toFixed(4)} each`)
+                      : t("价格缺失时显示未知", "Unknown when prices are missing")}
+                  </span>
+                </div>
+                <div className="eval-stat" style={{ "--i": 3 } as CSSVars}>
+                  <dt>{t("运行状态", "Run status")}</dt>
+                  <dd className="eval-status-text">
+                    <i className={`eval-dot ${record.clientInteraction ? "amber pulse" : working ? "accent pulse" : runTone === "red" ? "red" : runTone === "amber" ? "amber" : "green"}`} />
+                    {record.clientInteraction
+                      ? t("等待你的审查", "Awaiting review")
+                      : working
+                        ? t("后台运行中", "Running in background")
+                        : t("结果已保留", "Results retained")}
+                  </dd>
+                  <span className="eval-stat-note">
+                    {working
+                      ? t("离开页面不会停止当前任务", "Navigation does not stop this run")
+                      : record.runtimeVersion
+                        ? `OMP ${record.runtimeVersion}`
+                        : t("结果自动保存在此工作区", "Saved in this workspace")}
+                  </span>
+                </div>
+              </dl>
+              {working ? (
+                <div className="eval-progress-line">
+                  <progress
+                    className="eval-progress"
+                    aria-label={t("评测进度", "Evaluation progress")}
+                    max={record.total || 1}
+                    {...(record.total ? { value: record.completed } : {})}
+                  />
+                  <span className="eval-progress-fill" style={{ "--p": record.total ? record.completed / record.total : 0 } as CSSVars} aria-hidden="true" />
+                </div>
+              ) : null}
+              {record.clientInteraction ? (
+                <div className="eval-approval">
+                  <InteractionDeck
+                    interaction={record.clientInteraction}
+                    disabled={busy}
+                    onRespond={async (decision, value) => {
+                      try {
+                        await invoke("evaluations.respond", {
+                          id: record.id,
+                          interactionId: record.clientInteraction!.interactionId,
+                          leaseGeneration: record.clientInteraction!.leaseGeneration,
+                          decision,
+                          ...(value === undefined ? {} : { value }),
+                        });
+                        setRefresh((n) => n + 1);
+                        return true;
+                      } catch (cause) {
+                        setError(hostErrorMessage(cause, "Cannot submit review"));
+                        return false;
+                      }
+                    }}
+                  />
+                </div>
+              ) : null}
+              <div className="eval-toolbar eval-run-actions">
+                <div className="eval-action-group">
+                  {working ? (
+                    <button
+                      className="btn outline danger"
+                      disabled={busy || record.state === "cancelling"}
+                      onClick={() => control({ action: "cancel" })}
+                    >
+                      <Icon name="stop" />
+                      {t("停止评测", "Stop evaluation")}
+                    </button>
+                  ) : (
+                    <button
+                      className={`btn ${record.spec.kind === "ratchet" ? "outline" : "primary"}`}
+                      disabled={record.replayable === false}
+                      onClick={rerun}
+                    >
+                      <Icon name="refresh" />
+                      {t("按此配置复跑", "Run again")}
+                    </button>
+                  )}
+                  {record.spec.kind === "judgment" && record.failed > 0 ? (
+                    <button
+                      className="btn outline"
+                      disabled={busy || working || record.replayable === false}
+                      onClick={retryFailed}
+                    >
+                      <Icon name="rotate" />
+                      {t("重试失败项", "Retry failed items")}
+                    </button>
+                  ) : null}
+                  {record.spec.kind === "ratchet" ? (
+                    <>
+                      <button
+                        className="btn primary"
+                        disabled={busy || working || !canStartRatchet}
+                        onClick={() => setPendingAction("start")}
+                      >
+                        <Icon name="play" />
+                        {t("启动／继续迭代", "Start / continue")}
+                      </button>
+                      <button
+                        className="btn outline"
+                        disabled={busy || working || !canStartRatchet}
+                        onClick={() => setPendingAction("pilot")}
+                      >
+                        <Icon name="flask" />
+                        {t("运行一次基线／试评", "Run baseline / pilot")}
+                      </button>
+                      <button
+                        className="btn"
+                        disabled={busy || working}
+                        onClick={() => {
+                          setDraft(structuredClone(record.spec));
+                          setTitle(record.title);
+                          setSourceId(record.id);
+                          setRevising(true);
+                        }}
+                      >
+                        <Icon name="pencil" />
+                        {t("修改材料与计划", "Revise setup")}
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+                <div className="eval-action-group end">
+                  <details className="eval-export">
+                    <summary className="btn outline" data-marker="none">
+                      <Icon name="export" />
+                      {t("导出报告", "Export")}
+                      <Icon name="chevron-d" extra="eval-disclosure" />
+                    </summary>
+                    <div role="group" aria-label={t("导出格式", "Export format")}>
+                      {(["json", "csv", "html"] as const).map((format) => (
+                        <button
+                          className="btn small"
+                          key={format}
+                          disabled={busy}
+                          onClick={() => exportReport(format)}
+                        >
+                          <Icon name={format === "html" ? "globe" : format === "csv" ? "table" : "code"} />
+                          {format.toUpperCase()}
+                        </button>
+                      ))}
+                      {record.spec.kind === "ratchet" ? (
+                        <button
+                          className="btn small"
+                          disabled={busy || !record.detail.patchAvailable}
+                          onClick={() => exportReport("patch")}
+                        >
+                          <Icon name="diff" />
+                          {t("最佳版本补丁", "Best-version patch")}
+                        </button>
+                      ) : null}
+                    </div>
+                  </details>
+                  <button
+                    className="btn outline"
+                    disabled={!compare || compare.id === record.id}
+                    onClick={() => setCompareOpen(true)}
+                  >
+                    <Icon name="columns" />
+                    {t("对比报告", "Compare")}
+                  </button>
+                </div>
+              </div>
+              {actionNotes.length ? (
+                <ul className="eval-action-notes">
+                  {actionNotes.map((note) => (
+                    <li key={note}>
+                      <Icon name="info" />
+                      {note}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
             {record.spec.kind === "ratchet" ? (
-              <details className="eval-advanced">
+              <section className="eval-stepper-card" aria-label={t("原生审批", "Native approvals")}>
+                <header className="eval-board-head">
+                  <span className="eval-board-title">
+                    <span className="eval-tile tone-accent" aria-hidden="true"><Icon name="shield" /></span>
+                    <span>
+                      <strong>{t("原生审批", "Native approvals")}</strong>
+                      <small>
+                        {t(
+                          `已确认 ${approvedCount} / 3 · 全部确认后才能启动迭代`,
+                          `${approvedCount} of 3 approved · all three are required to start`,
+                        )}
+                      </small>
+                    </span>
+                  </span>
+                  <span className="eval-subject-row">
+                    {ratchetFacts.map((fact) => (
+                      <span key={fact.label} className="eval-subject">
+                        <small>{fact.label}</small>
+                        {fact.value}
+                      </span>
+                    ))}
+                  </span>
+                </header>
+                <ol className="eval-approval-stages">
+                  {(["inputs", "grader", "plan"] as const).map((stage, index) => {
+                    const reviewDisabled = busy || working || !!record.clientInteraction || !record.detail.nativeState;
+                    const state =
+                      approvals[stage] === "current"
+                        ? "done"
+                        : approvals[stage] === "stale"
+                          ? "stale"
+                          : stage === nextStage && !reviewDisabled
+                            ? "next"
+                            : "todo";
+                    return (
+                      <li key={stage} className={`eval-step ${state}`} style={{ "--i": index } as CSSVars}>
+                        <div className="eval-step-track">
+                          <span
+                            className={`eval-stage-index${approvals[stage] === "current" ? " complete" : ""}`}
+                          >
+                            {approvals[stage] === "current" ? <Icon name="check" /> : index + 1}
+                          </span>
+                          {index < 2 ? <i className="eval-step-line" aria-hidden="true" /> : null}
+                        </div>
+                        <span className="eval-step-copy">
+                          <strong>
+                            {stage === "inputs"
+                              ? t("输入与划分", "Inputs and split")
+                              : stage === "grader"
+                                ? t("评分器", "Grader")
+                                : t("计划与边界", "Plan and limits")}
+                          </strong>
+                          <small>
+                            {approvals[stage] === "current"
+                              ? t("已确认", "Approved")
+                              : approvals[stage] === "stale"
+                                ? t("材料已变化", "Material changed")
+                                : t("待审查", "Needs review")}
+                          </small>
+                        </span>
+                        <button
+                          className={`btn small ${state === "done" ? "" : "outline"}`}
+                          disabled={reviewDisabled}
+                          onClick={() => control({ action: "approve", stage })}
+                        >
+                          {t("审查", "Review")}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </section>
+            ) : null}
+            {record.spec.kind === "ratchet" ? (
+              <details className="eval-advanced eval-disclosure-card">
                 <summary>{t("隔离工作区与恢复信息", "Isolation and recovery")}</summary>
-                <p className="mono">{String(record.detail.workspace ?? "—")}</p>
+                <p className="mono eval-path">{String(record.detail.workspace ?? "—")}</p>
                 <div className="eval-toolbar">
                   <button
-                    className="btn small"
+                    className="btn small outline"
                     onClick={() =>
                       void action(async () => {
                         if (!preview) await invoke("evaluations.openWorkspace", { id: record.id });
                       })
                     }
                   >
+                    <Icon name="folder-open" />
                     {t("打开隔离工作区", "Open isolated workspace")}
                   </button>
                   <button
-                    className="btn small"
+                    className="btn small outline"
                     disabled={!record.detail.patchAvailable}
                     onClick={() =>
                       void action(async (currentEpoch) => {
@@ -978,6 +1217,7 @@ export function EvaluationPage({
                       })
                     }
                   >
+                    <Icon name="diff" />
                     {t("查看最佳版本差异", "View best-version diff")}
                   </button>
                 </div>
@@ -989,40 +1229,52 @@ export function EvaluationPage({
                 </p>
               </details>
             ) : null}
+            <EvaluationResults
+              key={record.id}
+              record={record}
+              page={shownPage}
+              t={t}
+              toolbar={
             <div className="eval-filter">
-              <input
-                className="input"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder={t("筛选当前页结果", "Filter results on this page")}
-                aria-label={t("筛选结果", "Filter results")}
-              />
-              <span className="eval-hint">
+              <label className="eval-search">
+                <Icon name="search" />
+                <input
+                  className="input"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder={t("筛选当前页结果", "Filter results on this page")}
+                  aria-label={t("筛选结果", "Filter results")}
+                />
+              </label>
+              <span className="eval-count">
                 {page
                   ? `${page.offset + (page.rows.length ? 1 : 0)}–${page.nextOffset} / ${page.total}`
                   : ""}
               </span>
             </div>
-            <EvaluationResults key={record.id} record={record} page={shownPage} t={t} />
+              }
+            />
             <div className="eval-pagination">
               <button
-                className="btn small"
+                className="btn small outline"
                 disabled={offset === 0}
                 onClick={() => setOffset(Math.max(0, offset - 30))}
               >
+                <Icon name="chevron-l" />
                 {t("上一页", "Previous")}
               </button>
-              <span>
+              <span className="mono">
                 {page
                   ? `${page.offset + (page.rows.length ? 1 : 0)}–${page.nextOffset} / ${page.total}`
                   : ""}
               </span>
               <button
-                className="btn small"
+                className="btn small outline"
                 disabled={!page || page.nextOffset >= page.total}
                 onClick={() => setOffset(page!.nextOffset)}
               >
                 {t("下一页", "Next")}
+                <Icon name="chevron-r" />
               </button>
             </div>
             <LazyJsonDetails
@@ -1035,15 +1287,30 @@ export function EvaluationPage({
                 details: record.detail,
               })}
             />
-          </>
+          </div>
         ) : (
-          <WorkspaceEmpty title={t("还没有评测记录", "No evaluations yet")} icon="pulse">
-            {t(
-              "从原生工作负载开始，结果会自动保存在此工作区。",
-              "Start with a native workload. Results are saved automatically for this workspace.",
-            )}
-          </WorkspaceEmpty>
+          <div className="eval-empty">
+            <span className="eval-empty-mark" aria-hidden="true">
+              <Icon name={KIND_ICONS[tab]} />
+            </span>
+            <strong>{t("还没有评测记录", "No evaluations yet")}</strong>
+            <p>
+              {t(
+                "从原生工作负载开始，结果会自动保存在此工作区。",
+                "Start with a native workload. Results are saved automatically for this workspace.",
+              )}
+            </p>
+            <button
+              className="btn primary"
+              disabled={busy || (!preview && !context?.available)}
+              onClick={create}
+            >
+              <Icon name="plus" />
+              {t("开始第一次评测", "Start first evaluation")}
+            </button>
+          </div>
         )}
+        </div>
       </section>
       {patchText !== undefined ? (
         <WorkspaceDialog
@@ -1157,7 +1424,7 @@ export function EvaluationPage({
           onClose={() => setHistory(false)}
         >
           <input
-            className="input"
+            className="input eval-history-search"
             aria-label={t("搜索历史", "Search history")}
             placeholder={t("搜索名称或 ID", "Search name or ID")}
             value={search}
@@ -1167,8 +1434,8 @@ export function EvaluationPage({
             }}
           />
           <div className="eval-history-list">
-            {historyRows.map((r) => (
-              <div key={r.id}>
+            {historyRows.map((r, index) => (
+              <div key={r.id} className={r.id === record?.id ? "current" : undefined} style={{ "--i": Math.min(index, 8) } as CSSVars}>
                 <button
                   onClick={() => {
                     pendingIntentRef.current = undefined;
@@ -1180,10 +1447,15 @@ export function EvaluationPage({
                     setHistory(false);
                   }}
                 >
-                  <strong>{r.title}</strong>
-                  <small>
-                    {new Date(r.createdAt).toLocaleString()} · {r.completed}/{r.total}
-                  </small>
+                  <span className="eval-tile tone-accent" aria-hidden="true">
+                    <Icon name={KIND_ICONS[r.spec.kind]} />
+                  </span>
+                  <span>
+                    <strong>{r.title}</strong>
+                    <small>
+                      {new Date(r.createdAt).toLocaleString()} · {r.completed}/{r.total}
+                    </small>
+                  </span>
                 </button>
                 <WorkspaceStatus state={r.state} />
                 <button

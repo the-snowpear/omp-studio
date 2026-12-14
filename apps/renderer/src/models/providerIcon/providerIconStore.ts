@@ -12,7 +12,6 @@
 
 import { useSyncExternalStore } from "react";
 import { usePreviewMode } from "../../preview/PreviewContext";
-import { previewProviderIconSeed } from "../../preview/modelConfigFixtures";
 import { siteIconKey, siteIconUrl, wantsSiteIcon, type ProviderIconPref, type ProviderIconSubject } from "./providerIconModel";
 
 export interface SiteIconEntry {
@@ -93,17 +92,28 @@ export class ProviderIconStore {
     for (const listener of this.#listeners) listener();
   }
 
+  #pendingWrite?: ReturnType<typeof setTimeout>;
+
   #set(next: ProviderIconState, persist = true): void {
     this.#state = next;
     if (persist && this.#persist) {
-      try {
-        const { prefs, sites, directory } = next;
-        globalThis.localStorage?.setItem(PROVIDER_ICON_STORAGE_KEY, JSON.stringify({ prefs, sites, directory }));
-      } catch {
-        // Storage full or unavailable: the choice still applies for this session.
-      }
+      clearTimeout(this.#pendingWrite);
+      this.#persistState();
     }
     this.#emit();
+  }
+
+  #persistState(): void {
+    try {
+      const { prefs, sites, directory } = this.#state;
+      globalThis.localStorage?.setItem(PROVIDER_ICON_STORAGE_KEY, JSON.stringify({ prefs, sites, directory }));
+    } catch {
+      // Storage full or unavailable: the choice still applies for this session.
+    }
+  }
+
+  seedSites(sites: ProviderIconState["sites"]) {
+    if (!this.#persist) this.#set({ ...this.#state, sites });
   }
 
   setPref(id: string, pref: ProviderIconPref | null): void {
@@ -170,7 +180,11 @@ export class ProviderIconStore {
           sites = Object.fromEntries(Object.entries(sites).filter(([origin]) => !oldest.includes(origin)));
         }
       }
-      this.#set({ ...this.#state, sites, fetching }, entry !== undefined);
+      this.#set({ ...this.#state, sites, fetching }, false);
+      if (entry && this.#persist) {
+        clearTimeout(this.#pendingWrite);
+        this.#pendingWrite = setTimeout(() => this.#persistState(), 200);
+      }
       return entry;
     });
     this.#inFlight.set(key, request);
@@ -184,7 +198,10 @@ let previewStore: ProviderIconStore | undefined;
 export function providerIconStore(preview: boolean): ProviderIconStore {
   if (preview) {
     // Preview edits stay in memory and fetch nothing; the fixture supplies site icons.
-    previewStore ??= new ProviderIconStore({ persist: false, seed: { ...EMPTY, ...previewProviderIconSeed() }, fetcher: () => undefined });
+    if (!previewStore) {
+      const store = previewStore = new ProviderIconStore({ persist: false, fetcher: () => undefined });
+      void import("../../preview/modelConfigFixtures").then(module => store.seedSites(module.previewProviderIconSeed().sites));
+    }
     return previewStore;
   }
   realStore ??= new ProviderIconStore({ persist: true });

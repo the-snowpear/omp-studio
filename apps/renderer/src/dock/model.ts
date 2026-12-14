@@ -1,5 +1,6 @@
+import { sameValue as same, shallowEqual } from "./equality";
 import { pickLocale } from "../i18n";
-import { isDiagramPanelId, type DiagramPanelId } from "./types";
+import { isDiagramPanelId, isTanPanelId, type DiagramPanelId, type TanPanelId } from "./types";
 import { isFilePanelId, isFocusWindowPanel, isRepeatablePanelId, isScopedPanelId, panelBaseId, scopedPanelId, type FilePanelId, type FilePanelDescriptor, PANEL_IDS, agentPanelId, browserPagePanelId, isAgentPanelId, isBrowserPagePanelId, isConversationPanelId, type AgentPanelId, type AgentPanelTarget, type BrowserPagePanelId, type DockAction, type DockFloat, type DockGroup, type DockLayout, type DockLocation, type DockPreset, type DockRect, type DockTarget, type PanelId, type ScopedPanelId } from "./types";
 
 const FLOAT_RECT: DockRect = { x: 80, y: 60, width: 560, height: 400 };
@@ -8,8 +9,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 const number = (value: unknown, fallback: number) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const bool = (value: unknown, fallback: boolean) => typeof value === "boolean" ? value : fallback;
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const DYNAMIC_VIEW_KEYS = ["fileViews", "diagramViews"] as const;
+const DYNAMIC_VIEW_KEYS = ["fileViews", "diagramViews", "tanViews"] as const;
 type DynamicViews = Pick<DockLayout, typeof DYNAMIC_VIEW_KEYS[number]>;
 
 /** Dynamic views carry their descriptors with them, including when a pin lends them to another layout. */
@@ -18,7 +18,7 @@ export function dynamicViewDescriptors(sources: readonly Partial<DynamicViews>[]
     const merged = Object.assign({}, ...records) as Record<string, Descriptor>;
     return panels ? Object.fromEntries(panels.flatMap(id => merged[id] ? [[id, merged[id]!]] : [])) : merged;
   };
-  return { fileViews: merge(sources.map(source => source.fileViews)), diagramViews: merge(sources.map(source => source.diagramViews)) };
+  return { fileViews: merge(sources.map(source => source.fileViews)), diagramViews: merge(sources.map(source => source.diagramViews)), tanViews: merge(sources.map(source => source.tanViews)) };
 }
 
 export function createDefaultLayout(): DockLayout {
@@ -30,14 +30,23 @@ export function createDefaultLayout(): DockLayout {
     right: { visible: false, size: 480, ratio: 0.5, groups: [] },
     bottom: { visible: false, expanded: false, size: 240, ratio: 0.5, groups: [{ id: "bottom-main", panels: ["terminal", "problems", "tests", "output", "logs", "pvlogs"], active: "logs" }] },
     floats: [],
-    hidden: { changes: { region: "right", groupId: "right-main", index: 0 }, git: { region: "right", groupId: "right-main", index: 1 }, browser: { region: "right", groupId: "right-main", index: 2 }, computer: { region: "right", groupId: "right-main", index: 3 }, commit: { region: "right", groupId: "right-main", index: 4 }, disassembler: { region: "right" }, "disassembler-quick": { region: "rail" }, btw: { region: "float", rect: { ...FLOAT_RECT } }, "agent-detail": { region: "right" }, "context-viewer": { region: "float" }, annotations: { region: "float" }, "local-files": { region: "float" }, "spill-output": { region: "float" }, "token-counter": { region: "float", rect: { x: 120, y: 90, width: 420, height: 460 } }, "file-browser": { region: "float", rect: { x: 96, y: 64, width: 960, height: 600 } }, "idea-git": { region: "bottom", groupId: "bottom-main", index: 6 } }, // [fork-seam] IdeaGit 默认关闭，重开时回到底部面板，见 doc/fork-seams.md
+    hidden: { changes: { region: "right", groupId: "right-main", index: 0 }, git: { region: "right", groupId: "right-main", index: 1 }, browser: { region: "right", groupId: "right-main", index: 2 }, computer: { region: "right", groupId: "right-main", index: 3 }, commit: { region: "right", groupId: "right-main", index: 4 }, disassembler: { region: "right" }, "disassembler-quick": { region: "rail" }, btw: { region: "float", rect: { ...FLOAT_RECT } }, "agent-detail": { region: "right" }, "context-viewer": { region: "float" }, annotations: { region: "float" }, "local-files": { region: "float" }, "spill-output": { region: "float" }, "token-counter": { region: "float", rect: { x: 120, y: 90, width: 420, height: 460 } }, "file-browser": { region: "float", rect: { x: 96, y: 64, width: 960, height: 600 } }, "request-debug": { region: "float", rect: { x: 120, y: 80, width: 720, height: 520 } }, "idea-git": { region: "bottom", groupId: "bottom-main", index: 6 } }, // [fork-seam] IdeaGit 默认关闭，重开时回到底部面板，见 doc/fork-seams.md
     cards: Object.fromEntries(PANEL_IDS.map(id => [id, { collapsed: id === "context" || id === "git-quick" || id === "agents", height: id === "browser" || id === "computer" ? 320 : id === "terminal" ? 240 : null }])) as DockLayout["cards"],
     agentPanels: {},
     browserPages: {},
     fileViews: {},
     diagramViews: {},
+    tanViews: {},
     presetId: "default",
   };
+}
+
+export function createChatLayout(): DockLayout {
+  const layout = createDefaultLayout();
+  layout.left.panels = [];
+  layout.rail = { ...layout.rail, panels: ["context"], mode: "compact", lastMode: "compact" };
+  layout.bottom.groups = [];
+  return layout;
 }
 
 /** Hidden panels deliberately have no live location; their return address is in hidden. */
@@ -64,6 +73,7 @@ function copy(layout: DockLayout): DockLayout {
     ...layout,
     fileViews: { ...layout.fileViews },
     diagramViews: { ...layout.diagramViews },
+    tanViews: { ...layout.tanViews },
     left: { ...layout.left, panels: [...layout.left.panels] },
     rail: { ...layout.rail, panels: [...layout.rail.panels] },
     right: { ...layout.right, groups: layout.right.groups.map(group => ({ ...group, panels: [...group.panels] })) },
@@ -176,11 +186,11 @@ function clean(layout: DockLayout): void {
 
 export function removePanels(layout: DockLayout, panels: PanelId[]): DockLayout {
   if (!panels.length) return layout;
-  const next = copy(layout);
+  const next = relocation(layout);
   remove(next, panels);
   for (const id of panels) delete next.cards[id];
   clean(next);
-  return next;
+  return shareLayout(layout, next);
 }
 
 const isEmpty = (layout: DockLayout, region: "right" | "bottom"): boolean => layout[region].groups.length === 0;
@@ -352,10 +362,69 @@ export function panelsAtDockTarget(panels: readonly PanelId[], target: DockTarge
   return target.region === "rail" ? [...new Set(panels.map(panel => RAIL_CARDS.find(([full]) => full === panel)?.[1] ?? panel))] : [...panels];
 }
 
+/** Only relocation edits several containers at once. Descriptors and individual
+ * card settings remain shared until the corresponding operation writes them. */
+function relocation(layout: DockLayout): DockLayout {
+  const group = <T extends DockGroup>(value: T) => ({ ...value, panels: [...value.panels] });
+  return {
+    ...layout, hidden: { ...layout.hidden }, cards: { ...layout.cards },
+    left: { ...layout.left, panels: [...layout.left.panels] },
+    rail: { ...layout.rail, panels: [...layout.rail.panels] },
+    right: { ...layout.right, groups: layout.right.groups.map(group) },
+    bottom: { ...layout.bottom, groups: layout.bottom.groups.map(group) },
+    floats: layout.floats.map(group),
+  };
+}
+
+function draft(layout: DockLayout, action: DockAction): DockLayout {
+  switch (action.type) {
+    case "region": case "resize": return { ...layout, [action.region]: { ...layout[action.region] } };
+    case "bottomExpanded": return { ...layout, bottom: { ...layout.bottom } };
+    case "railMode": return { ...layout, rail: { ...layout.rail } };
+    case "raise": return { ...layout, floats: [...layout.floats] };
+    case "float": return { ...layout, floats: layout.floats.map(group => group.id === action.groupId ? { ...group } : group) };
+    case "activate": {
+      const change = <T extends DockGroup>(group: T) => group.id === action.groupId ? { ...group } : group;
+      for (const region of ["right", "bottom"] as const) {
+        if (layout[region].groups.some(group => group.id === action.groupId)) {
+          return { ...layout, [region]: { ...layout[region], groups: layout[region].groups.map(change) } };
+        }
+      }
+      return { ...layout, floats: layout.floats.map(change) };
+    }
+    case "card": return { ...layout, cards: { ...layout.cards, [action.panel]: { ...layout.cards[action.panel] } } };
+    case "left-card-shares": {
+      const cards = { ...layout.cards };
+      for (const id of layout.left.panels) if (action.shares[id] !== undefined) cards[id] = { ...cards[id]! };
+      return { ...layout, cards };
+    }
+    case "agent-focus": case "browser-page-focus": return { ...layout };
+    case "agent-open": return { ...layout, cards: { ...layout.cards }, hidden: { ...layout.hidden }, agentPanels: { ...layout.agentPanels } };
+    case "file-state": return { ...layout, fileViews: { ...layout.fileViews } };
+    case "file-open": case "diagram-open": case "tan-open": {
+      const family = action.type === "file-open" ? "fileViews" : action.type === "tan-open" ? "tanViews" : "diagramViews";
+      return { ...layout, cards: { ...layout.cards }, hidden: { ...layout.hidden }, [family]: { ...layout[family] } };
+    }
+    case "file-close": return { ...relocation(layout), fileViews: { ...layout.fileViews } };
+    case "tan-close": return { ...relocation(layout), tanViews: { ...layout.tanViews } };
+    case "diagram-close": return { ...relocation(layout), diagramViews: { ...layout.diagramViews } };
+    case "browser-page-open": case "browser-page-close": return { ...relocation(layout), browserPages: { ...layout.browserPages } };
+    default: return relocation(layout);
+  }
+}
+
+export function shareLayout(before: DockLayout, next: DockLayout): DockLayout {
+  if (before === next) return before;
+  for (const key of ["left", "right", "bottom", "rail", "floats", "hidden", "cards", "agentPanels", "fileViews", "diagramViews", "tanViews", "browserPages"] as const) {
+    if (before[key] !== next[key] && same(before[key], next[key])) Object.assign(next, { [key]: before[key] });
+  }
+  return shallowEqual(before, next) ? before : next;
+}
+
 export function dockReducer(layout: DockLayout, action: DockAction, locked = false): DockLayout {
   if (locked && (action.type === "move" || action.type === "resize" || action.type === "left-card-shares")) return layout;
   if (action.type === "apply") return same(layout, action.layout) ? layout : copy(action.layout);
-  const next = copy(layout);
+  const next = draft(layout, action);
   switch (action.type) {
     case "move": {
       // A quick card can reopen its full workspace in the original location.
@@ -418,6 +487,18 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       }
       return dockReducer(next, { type: "open", panel: action.panel }, locked);
     }
+    case "tan-open": {
+      next.tanViews[action.panel] = { ...next.tanViews[action.panel], ...action.descriptor };
+      next.cards[action.panel] ??= { collapsed: false, height: null };
+      if (!locatePanel(next, action.panel) && !next.hidden[action.panel]) next.hidden[action.panel] = { region: "float", groupId: `float-${action.panel}`, rect: action.rect ?? { x: 120, y: 80, width: 520, height: 560 } };
+      return dockReducer(next, { type: "open", panel: action.panel }, locked);
+    }
+    case "tan-close": {
+      remove(next, action.panels);
+      for (const id of action.panels) { delete next.tanViews[id]; delete next.cards[id]; }
+      clean(next);
+      break;
+    }
     case "file-close":
     case "diagram-close": {
       remove(next, action.panels);
@@ -448,7 +529,7 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
         next.lastBrowserPage = panel;
         const location = locatePanel(next, panel);
         if (location) reveal(next, location, panel);
-        next.cards[panel]!.collapsed = false;
+        next.cards[panel] = { ...next.cards[panel]!, collapsed: false };
       }
       break;
     }
@@ -501,7 +582,7 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
         location = locatePanel(next, action.panel);
       }
       if (location) reveal(next, location, action.panel);
-      next.cards[action.panel]!.collapsed = false;
+      next.cards[action.panel] = { ...next.cards[action.panel]!, collapsed: false };
       break;
     }
     case "reveal": {
@@ -509,7 +590,7 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       if (!location) break;
       reveal(next, location, action.panel);
       next.cards[action.panel] ??= { collapsed: false, height: null };
-      next.cards[action.panel]!.collapsed = false;
+      next.cards[action.panel] = { ...next.cards[action.panel]!, collapsed: false };
       break;
     }
     case "activate": {
@@ -531,7 +612,10 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       break;
     case "card": {
       const card = next.cards[action.panel]!;
-      if (action.collapsed !== undefined) card.collapsed = action.collapsed;
+      if (action.collapsed !== undefined) {
+        card.collapsed = action.collapsed;
+        if (next.left.panels.includes(action.panel)) next.left = { ...next.left, panels: [...next.left.panels] };
+      }
       if (!locked && action.height !== undefined) {
         card.height = action.height === null ? null : Math.max(action.panel === "terminal" ? 240 : 80, action.height);
         if (action.height === null) delete card.leftShare;
@@ -574,9 +658,11 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
   // Only the committed result is judged; move() reorders inside a region and
   // briefly empties it on the way, so settling there would drop live regions.
   // Folding moves only the title down; the remaining panes reclaim the body space.
-  next.left.panels.sort((a, b) => Number(next.cards[a]!.collapsed) - Number(next.cards[b]!.collapsed));
-  settle(next, layout);
-  return same(layout, next) ? layout : next;
+  if (next.left.panels !== layout.left.panels) {
+    next.left.panels.sort((a, b) => Number(next.cards[a]!.collapsed) - Number(next.cards[b]!.collapsed));
+    settle(next, layout);
+  }
+  return shareLayout(layout, next);
 }
 
 /** A preset remembers an Agent landing place, never session-specific identities. */
@@ -654,9 +740,10 @@ export function applyBrowserPagePreset(preset: DockLayout, current: DockLayout):
 
 /** Presets and the "modified" baseline never carry per-session Agents or pages. */
 export const instancePresetLayout = (layout: DockLayout): DockLayout => {
-  const result = removePanels(browserPagePresetLayout(agentPresetLayout(layout)), Object.keys(layout.cards).filter(id => isConversationPanelId(id) || isFilePanelId(id) || isDiagramPanelId(id)));
+  const result = removePanels(browserPagePresetLayout(agentPresetLayout(layout)), Object.keys(layout.cards).filter(id => isConversationPanelId(id) || isFilePanelId(id) || isDiagramPanelId(id) || isTanPanelId(id)));
   result.fileViews = {};
   result.diagramViews = {};
+  result.tanViews = {};
   return result;
 };
 /** Presets and layout undo retain live views and their latest state, never resurrect closed subjects. */
@@ -664,11 +751,12 @@ export function preserveDynamicViews(layout: DockLayout, current: DockLayout, fa
   let result = copy(layout);
   for (const family of families) {
     const closed = Object.keys(result[family]).filter(id => !current[family][id]);
-    if (closed.length > 0) result = dockReducer(result, family === "fileViews" ? { type: "file-close", panels: closed as FilePanelId[] } : { type: "diagram-close", panels: closed as DiagramPanelId[] });
+    if (closed.length > 0) result = dockReducer(result, family === "fileViews" ? { type: "file-close", panels: closed as FilePanelId[] } : family === "tanViews" ? { type: "tan-close", panels: closed as TanPanelId[] } : { type: "diagram-close", panels: closed as DiagramPanelId[] });
     for (const id of Object.keys(current[family]) as PanelId[]) {
       if (result[family][id]) { Object.assign(result[family], { [id]: current[family][id]! }); continue; }
       result = dockReducer(result, family === "fileViews"
         ? { type: "file-open", panel: id as FilePanelId, descriptor: current.fileViews[id]! }
+        : family === "tanViews" ? { type: "tan-open", panel: id as TanPanelId, descriptor: current.tanViews[id]! }
         : { type: "diagram-open", panel: id as DiagramPanelId, descriptor: current.diagramViews[id]! });
       const location = locatePanel(current, id) ?? current.hidden[id];
       if (location) result = dockReducer(result, { type: "move", panels: [id], target: location });
@@ -763,7 +851,11 @@ export function normalizeLayout(value: unknown): DockLayout {
     const descriptor = record(value);
     if (isDiagramPanelId(id) && typeof descriptor.code === "string") layout.diagramViews[id] = { code: descriptor.code };
   }
-  const validPanel = (id: unknown): id is PanelId => isPanel(id) || typeof id === "string" && (isAgentPanelId(id) && !!layout.agentPanels[id] || isBrowserPagePanelId(id) && !!layout.browserPages[id] || isConversationPanelId(id) || isFilePanelId(id) && !!layout.fileViews[id] || isDiagramPanelId(id) && !!layout.diagramViews[id] || isScopedPanelId(id));
+  for (const [id, value] of Object.entries(record(raw.tanViews))) {
+    const descriptor = record(value);
+    if (isTanPanelId(id) && typeof descriptor.sessionId === "string" && typeof descriptor.tanId === "string") layout.tanViews[id] = { sessionId: descriptor.sessionId, tanId: descriptor.tanId, ...(typeof descriptor.name === "string" ? { name: descriptor.name } : {}) };
+  }
+  const validPanel = (id: unknown): id is PanelId => isPanel(id) || typeof id === "string" && (isAgentPanelId(id) && !!layout.agentPanels[id] || isBrowserPagePanelId(id) && !!layout.browserPages[id] || isConversationPanelId(id) || isFilePanelId(id) && !!layout.fileViews[id] || isDiagramPanelId(id) && !!layout.diagramViews[id] || isTanPanelId(id) && !!layout.tanViews[id] || isScopedPanelId(id));
   const seen = new Set<PanelId>();
   const ids = new Set<string>();
   const panels = (value: unknown): PanelId[] => Array.isArray(value) ? value.map(id => id === "ida" ? "disassembler" : id).filter((id): id is PanelId => {
@@ -887,6 +979,10 @@ export function normalizeLayout(value: unknown): DockLayout {
   }
   if (typeof raw.lastBrowserPage === "string" && isBrowserPagePanelId(raw.lastBrowserPage) && layout.browserPages[raw.lastBrowserPage]) layout.lastBrowserPage = raw.lastBrowserPage;
   for (const id of Object.keys(layout.fileViews) as FilePanelId[]) {
+    layout.cards[id] = { collapsed: false, height: null };
+    if (!locatePanel(layout, id)) layout.hidden[id] = { region: "float", groupId: `float-${id}` };
+  }
+  for (const id of Object.keys(layout.tanViews) as TanPanelId[]) {
     layout.cards[id] = { collapsed: false, height: null };
     if (!locatePanel(layout, id)) layout.hidden[id] = { region: "float", groupId: `float-${id}` };
   }

@@ -23,8 +23,6 @@ import { AskTool } from "@oh-my-pi/pi-coding-agent/tools/ask";
 import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
 
 const BASE_SETTINGS = {
-	"async.enabled": false,
-	"bash.autoBackground.enabled": false,
 	"bashInterceptor.enabled": false,
 } as const;
 

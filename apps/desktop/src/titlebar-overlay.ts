@@ -47,6 +47,7 @@ export function applyTitleBarOverlay(
 
 export function registerTitleBarOverlayIpc(options: {
   readonly isTrustedSender: (sender: Pick<WebContents, "isDestroyed" | "getURL">) => boolean;
+  readonly onTheme?: (sender: WebContents, payload: TitlebarThemePayload) => void;
   readonly hasTitleBarOverlay?: (sender: WebContents) => boolean;
 }): () => void {
   ipcMain.removeHandler(TITLEBAR_OVERLAY_CHANNEL);
@@ -59,6 +60,7 @@ export function registerTitleBarOverlayIpc(options: {
     applyTitleBarOverlay(window, payload, process.platform, {
       overlay: options.hasTitleBarOverlay ? options.hasTitleBarOverlay(event.sender) : true,
     });
+    options.onTheme?.(event.sender, payload);
   });
   return () => {
     ipcMain.removeHandler(TITLEBAR_OVERLAY_CHANNEL);

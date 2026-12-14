@@ -82,6 +82,14 @@ export function translate(locale: Locale, key: string, params?: TranslationParam
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
+// Desktop language belongs to this window. Never cache a Host response under
+// the next locale while Main is still processing its language change.
+let pendingSync: { locale: Locale; ready: Promise<void> } | undefined;
+
+export function pendingDesktopLanguage(locale: Locale) {
+  return pendingSync?.locale === locale ? pendingSync.ready : undefined;
+}
+
 export function I18nProvider({ children, forcedLanguage }: { children: ReactNode; forcedLanguage?: AppLanguage }) {
   const { settings, update } = useAppSettings();
   const language = forcedLanguage ?? settings.language;
@@ -92,9 +100,15 @@ export function I18nProvider({ children, forcedLanguage }: { children: ReactNode
       document.documentElement.lang = resolvedLanguage === "zh" ? "zh-CN" : "en";
       document.title = resolvedLanguage === "zh" ? "OMP Studio — 工作台" : "OMP Studio — Workbench";
     }
-    if (forcedLanguage === undefined) {
-      void globalThis.ompStudioChrome?.setLanguage?.(resolvedLanguage);
-    }
+    if (forcedLanguage !== undefined) return;
+    const task = globalThis.ompStudioChrome?.setLanguage?.(resolvedLanguage);
+    if (!task) return;
+    const lifetime = new AbortController();
+    const sync = { locale: resolvedLanguage, ready: task.then(() => lifetime.signal.throwIfAborted()) };
+    pendingSync = sync;
+    const clear = () => { if (pendingSync === sync) pendingSync = undefined; };
+    void sync.ready.then(clear, clear);
+    return () => { lifetime.abort(); clear(); };
   }, [resolvedLanguage, forcedLanguage]);
 
   const value = useMemo<I18nContextValue>(() => {

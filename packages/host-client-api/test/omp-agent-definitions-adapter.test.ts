@@ -245,3 +245,28 @@ describe("createOmpAgentDefinitionsService", () => {
     }
   });
 });
+
+test("retains per-agent allowlists across legacy edits and updates only the selected policy", async () => {
+  const home = await mkdtemp(join(tmpdir(), "omp-agent-policies-"));
+  try {
+    const service = createOmpAgentDefinitionsService({ home });
+    const definition = { scope: "user" as const, name: "tester", description: "Test the queue", systemPrompt: "Run tests." };
+    await service.upsert({ ...definition, skillsAllowlist: [], mcpServers: ["docs"] });
+    await service.upsert({ ...definition, description: "Test the updated queue" });
+    await service.configure({ name: "tester", mcpOverride: "none", cacheRetention: "long", maxIdleAgents: 3, pendingJobs: "block" });
+    await service.configure({ name: "scout", mcpOverride: ["code"] });
+    const policies = await service.get();
+    assert.equal(policies.pendingJobs, "block");
+    assert.equal(policies.maxIdleAgents, 3);
+    const tester = policies.agents.find(agent => agent.name === "tester")!;
+    assert.deepEqual(tester.skillsAllowlist, []);
+    assert.deepEqual(tester.mcpServers, ["docs"]);
+    assert.equal(tester.mcpOverride, "none");
+    assert.equal(tester.cacheRetention, "long");
+    await service.configure({ name: "tester", mcpOverride: null, cacheRetention: null });
+    assert.deepEqual((await service.get()).agents.find(agent => agent.name === "scout")?.mcpOverride, ["code"]);
+    assert.equal((await service.get()).agents.find(agent => agent.name === "tester")?.mcpOverride, undefined);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

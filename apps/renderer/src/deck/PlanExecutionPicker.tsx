@@ -16,7 +16,7 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { ProviderGlyph, ROLE_ICONS, ROLE_TINTS } from "../models/modelPresentation";
-import { MODEL_THINKING } from "../preview/modelConfigFixtures";
+import { MODEL_THINKING } from "../models/config/modelOptions";
 import "./planExecution.css";
 
 const ROLE_LABELS_ZH: Readonly<Record<string, string>> = {

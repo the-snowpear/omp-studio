@@ -3,6 +3,7 @@ import { expect, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientBootstrap, ClientContextScope, ClientEvent, ClientTransport, CommandInput, ConversationMessageItem, ModelConfigReadModel, QueryInput, SessionHistoryReadModel, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import type { OperatorCommandManifest } from "@omp-studio/studio-protocol";
 import { App } from "../App";
 import { __resetAppSettingsForTests } from "../settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "../settings/startupNotice";
@@ -14,16 +15,19 @@ export async function closeConversationTestClients() {
   for (const client of clients.splice(0)) await client.close();
 }
 
-export function host(createReady?: Promise<void>, atomicPreset = true) {
+export function host(createReady?: Promise<void>, atomicPreset = true, coldManifest?: OperatorCommandManifest) {
   const fixture = structuredClone(contractFixtures.bootstrap);
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
   const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
   const secretPasteSessions: string[] = [];
+  const secretMetaReads: QueryInput<"secrets.listMeta">[] = [];
+  let namedSecrets: readonly string[] | undefined;
   let contextReady: Promise<void> | undefined;
   let bootstrapReady: Promise<void> | undefined;
   let history: SessionHistoryReadModel = { entries: [], total: 0 };
   let workspaces: WorkspaceListReadModel = { workspaces: [], activeWorkspaceId: workspaceId };
   let failCommand: string | undefined;
+  let beforeModeReceipt: ((rebind: (sessionId: string) => void) => Promise<void> | void) | undefined;
   const modelsResponse = contractFixtures.queryResponses["models.get"];
   if (!modelsResponse.ok) throw new Error("models fixture");
   const models: ModelConfigReadModel = {
@@ -33,9 +37,10 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
   };
   const manifest = { ...fixture.capabilityManifest, capabilities: [
     ...fixture.capabilityManifest.capabilities,
-    { id: "session.model.set", grade: "stable" as const, version: 1, evidence: "test" },
+    ...["session.model.set", "mode.plan.enter", "mode.vibe.enter", "goal.create"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
   ] };
   let fresh = 0;
+  let worktreePolicy: "ask" | "create" | undefined;
   function transport(scope?: ClientContextScope): ClientTransport {
     let current: ClientBootstrap = scope ? (() => {
       const { snapshot, stateVersion, cursor, residents, ...base } = fixture;
@@ -46,14 +51,18 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
     let cursor = 0;
     let streamSeq = 0;
     const messages: ConversationMessageItem[] = [];
+    let worktreeDecision: string | undefined;
     const listeners = new Set<(event: ClientEvent) => void>();
     const emit = (event: object) => {
       const value = { ...event, authorityEpoch: fixture.authority.authorityEpoch, cursor: String(++cursor), occurredAt: new Date().toISOString() } as ClientEvent;
       for (const listener of listeners) listener(value);
     };
-    const publishModel = (model = selector, preset?: CommandInput<"session.create">) => {
-      const sessionId = current.snapshot?.sessionId ?? scope?.sessionId ?? `chosen-session-${++fresh}`;
-      const snapshot = { ...fixture.snapshot!, sessionId: sessionId as never, runtimeId: `runtime:${sessionId}` as never,
+    const publishModel = (model = selector, preset?: CommandInput<"session.create">, rebindTo?: string) => {
+      const sessionId = rebindTo ?? current.snapshot?.sessionId ?? scope?.sessionId ?? `chosen-session-${++fresh}`;
+      // A session rebind in this transport keeps the worker and its pending receipts.
+      // Only a cold transport needs to establish a new Runtime identity.
+      const runtimeId = current.snapshot?.runtimeId ?? `runtime:${sessionId}` as never;
+      const snapshot = { ...fixture.snapshot!, sessionId: sessionId as never, runtimeId,
         stateVersion: ((current.snapshot?.stateVersion ?? 0) + 1) as never,
         model: {
           selector: model, provider: "test", id: "chosen",
@@ -75,6 +84,15 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
       openContext: async next => { await contextReady; return transport(next); },
       subscribe: (_scope, listener) => { listeners.add(listener); return () => listeners.delete(listener); },
       query: async request => {
+        if (request.queryName === "secrets.listMeta" && namedSecrets) {
+          const input = request.input as QueryInput<"secrets.listMeta">;
+          expect(input.sessionId).toBe(current.snapshot?.sessionId);
+          secretMetaReads.push(input);
+          return { ok: true, queryName: request.queryName, result: {
+            optedIn: input.optIn === true, vaultAvailable: true,
+            entries: namedSecrets.map(id => ({ id, createdAt: 1, updatedAt: 1 })),
+          } };
+        }
         if (request.queryName === "secrets.detectPaste") {
           const { sessionId } = request.input as QueryInput<"secrets.detectPaste">;
           expect(sessionId).toBe(current.snapshot?.sessionId);
@@ -86,6 +104,10 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
         if (request.queryName === "capabilities.get") return { ok: true, queryName: request.queryName, result: current.capabilityManifest };
         if (request.queryName === "models.get") return { ok: true, queryName: request.queryName, result: models };
         const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
+        if (request.queryName === "commands.getManifest") {
+          if (!current.snapshot) response.result = coldManifest ?? { ...response.result, upstreamCommit: "", commands: [] };
+          else response.result.commands.push(...["vibe", "plan", "goal"].map(name => ({ ...response.result.commands[0], name, id: `builtin.${name}` })));
+        }
         if (request.queryName === "history.list") response.result = history;
         if (request.queryName === "projects.list") response.result = workspaces;
         if (request.queryName === "conversation.open") {
@@ -101,6 +123,9 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
       command: async request => {
         calls.push({ name: request.commandName, input: request.input, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}), ...(current.snapshot ? { activeSessionId: current.snapshot.sessionId } : {}) });
         if (request.commandName === "session.create") await createReady;
+        if (["mode.vibe.enter", "mode.plan.enter", "goal.create"].includes(request.commandName)) {
+          await beforeModeReceipt?.(id => { publishModel(selector, undefined, id); });
+        }
         if (failCommand === request.commandName) {
           failCommand = undefined;
           emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName, status: "failed", error: { code: "INVALID_ARGUMENT", message: "Could not apply preference" }, observedAt: new Date().toISOString() } });
@@ -109,6 +134,18 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
         let result: unknown = request.commandName === "session.create" || request.commandName === "session.resume" || request.commandName === "session.model.set"
           ? publishModel((request.input as { model?: string; selector?: string }).model ?? (request.input as { selector?: string }).selector, atomicPreset ? request.input as CommandInput<"session.create"> : undefined)
           : {};
+        if (request.commandName === "worktrees.session.continueHere") worktreeDecision = current.snapshot?.sessionId;
+        if (request.commandName === "worktrees.session.startPolicy") {
+          result = { result: { eligible: workspaces.activeWorkspaceId === workspaceId && worktreeDecision !== current.snapshot?.sessionId, policy: worktreePolicy } };
+        }
+        if (request.commandName === "worktrees.session.create") result = { result: { workspaceId: "isolated" } };
+        if (request.commandName === "workspace.open" && worktreePolicy) {
+          const isolated = "isolated" as typeof workspaceId;
+          workspaces = { activeWorkspaceId: isolated, workspaces: [{ workspaceId: isolated, name: "Worktree", active: true, lastOpenedAt: "2026-12-01T00:00:00.000Z" }] };
+          result = workspaces;
+          const { snapshot: _, ...cold } = current;
+          current = { ...cold, selected: { workspaceId: isolated } };
+        }
         if (request.commandName === "session.thinking.set" || request.commandName === "permissions.mode.set") {
           const snapshot = current.snapshot!;
           const active = {
@@ -128,6 +165,10 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
           }
           current = { ...current, snapshot: active, stateVersion: active.stateVersion };
           emit({ kind: "snapshot", snapshot: active });
+        }
+        if (request.commandName === "operator.invoke") {
+          const { commandId, arguments: title } = request.input as CommandInput<"operator.invoke">;
+          if (commandId === "builtin.rename") result = { snapshot: { ...current.snapshot!, sessionTitle: title } };
         }
         if (request.commandName === "core.prompt") {
           const sessionId = current.snapshot!.sessionId, turnId = `turn:${messages.length}`;
@@ -159,11 +200,17 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
   const client = new StudioClientImpl(transport());
   clients.push(client);
   return {
-    client, calls, workspaceId, secretPasteSessions,
+    client, calls, workspaceId, secretPasteSessions, secretMetaReads,
+    enableWorktreeStart(policy: "ask" | "create") {
+      worktreePolicy = policy;
+      manifest.capabilities.push({ id: "worktrees.session.startPolicy", grade: "stable", version: 1, evidence: "test" });
+    },
+    setNamedSecrets: (ids: readonly string[]) => { namedSecrets = ids; },
     delayContext: (pending: Promise<void>) => { contextReady = pending; },
     delayBootstrap: (pending: Promise<void>) => { bootstrapReady = pending; },
     setHistory: (next: SessionHistoryReadModel) => { history = next; },
     setWorkspaces: (next: WorkspaceListReadModel) => { workspaces = next; },
+    onBeforeModeReceipt: (work: NonNullable<typeof beforeModeReceipt>) => { beforeModeReceipt = work; },
     failNextCommand: (name: string) => { failCommand = name; },
   };
 }

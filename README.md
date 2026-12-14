@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.16 · 2026-12-11** — Composer 草稿重启恢复、会话回退与非破坏性分叉、会话引用、活动中心、生成速度图表及终端右键菜单。改进对话切换、Runtime 启动恢复和桌面窗口崩溃恢复。内置 Runtime 为 `19.4.3-studio.6`。[本版发布说明](docs/releases/v0.2.16.md)
+> **0.2.17** 新增本机纯对话、SSH 和 WSL 项目入口、分叉树与路径对比。支持跨项目移动会话和后台下载更新。内置 Runtime `19.5.0-studio.13`。[本版发布说明](docs/releases/v0.2.17.md)
 >
 > 截图使用本版本实际组件与隔离演示数据；账户、模型名和用量为示例。使用时配置自己的模型账户，应用不内置供应商密钥。
 
@@ -277,7 +277,7 @@ npm run omp:overlay:apply
 npm run preview
 ```
 
-Windows 也可以直接双击仓库根目录的 `preview.cmd`；macOS 需要先安装 Xcode Command Line Tools。
+Windows 从仓库根目录运行上面的 `npm run preview` 即可启动；macOS 需要先安装 Xcode Command Line Tools。
 
 Linux 支持源码运行与 `npm run pack:linux` 原生打包；环境、安装、更新与沙箱说明见 [Linux 客户端](docs/linux.md)。正式桌面附件为 AppImage / deb；Release 中的 Linux remote 压缩包用于 SSH Host 与独立 Web 工作台。
 
