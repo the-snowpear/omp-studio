@@ -148,6 +148,17 @@
   -webkit-app-region: no-drag;
 }
 
+.startup-notice { display: flex; font-variant-numeric: tabular-nums; }
+.startup-notice .np-label {
+  max-width: min(200px, 22vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.startup-notice .startup-meter { margin-top: var(--sp-8); }
+@media (max-width: 760px) {
+  .startup-notice .np-label { display: none; }
+}
+
 .preview-switch {
   height: 22px;
   padding: 0 10px;

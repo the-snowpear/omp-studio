@@ -27,6 +27,29 @@ test("worker verification preserves complete file digests, prefixes and the fina
   await rm(file); // The returned result must not leave a file handle held by the Worker.
 });
 
+test("stream and worker report actual cumulative bytes without affecting the digest or retaining the file", async context => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-file-progress-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "runtime.bin");
+  const block = 1024 * 1024;
+  const content = Buffer.alloc(32 * block + 17, 0x41);
+  await writeFile(file, content);
+  const expected = await readFileDigests(file);
+  assert.equal(expected.bytes, content.length);
+  for (const scan of [readFileDigests, readFileDigestsInWorker]) {
+    const readings: number[] = [];
+    const result = await scan(file, [""], bytes => {
+      readings.push(bytes);
+      throw new Error("observer unavailable");
+    });
+    assert.deepEqual(result, expected);
+    assert.equal(readings[0], block);
+    assert.equal(readings.at(-1), content.length);
+    assert.ok(readings.every((value, i) => i === 0 || value > readings[i - 1]!));
+  }
+  await rm(file);
+});
+
 test("worker read failures propagate and a later verification can still succeed", async context => {
   const directory = await mkdtemp(join(tmpdir(), "omp-file-digests-"));
   context.after(() => rm(directory, { recursive: true, force: true }));

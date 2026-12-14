@@ -36,6 +36,7 @@ import {
 } from "./terminal-shared.js";
 import { REMOTE_CHANNELS, type RemoteApi } from "./remote/shared.js";
 import { createOmpStudioChromeApi, subscribeChannel } from "./chrome-api.js";
+import { STARTUP_CHANNELS, type OmpStudioStartupApi } from "./startup-progress-shared.js";
 import { createPerfProfileApi } from "./perf-profile-shared.js";
 
 /**
@@ -105,6 +106,10 @@ contextBridge.exposeInMainWorld("ompStudioMobileAccess", Object.freeze({
   revoke: () => ipcRenderer.invoke(MOBILE_ACCESS_CHANNELS.revoke),
   exportCertificate: () => ipcRenderer.invoke(MOBILE_ACCESS_CHANNELS.exportCertificate),
 } satisfies MobileAccessApi));
+contextBridge.exposeInMainWorld("ompStudioStartup", Object.freeze<OmpStudioStartupApi>({
+  getSnapshot: () => ipcRenderer.invoke(STARTUP_CHANNELS.snapshot),
+  onChanged: listener => subscribeChannel(ipcRenderer, STARTUP_CHANNELS.changed, listener),
+}));
 // P0-6: read-only GPU/low-spec profile. `cached` is read synchronously at
 // preload time (sendSync) so the Renderer can pick its first-paint policy
 // without waiting for an IPC round-trip; there is no write method.

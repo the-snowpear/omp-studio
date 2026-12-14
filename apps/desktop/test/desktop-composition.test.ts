@@ -57,6 +57,8 @@ import { InMemorySessionLeaseStore, WorkspaceRegistry } from "@omp-studio/studio
 import { runtimeEntrypointFor } from "@omp-studio/runtime-installer";
 import { UpdateRestartBlockedError } from "../src/update-restart.js";
 import { completeDesktopRuntimeTrial } from "../src/runtime-startup.js";
+import { createProductionHostFactory } from "../src/host-factory.js";
+import { createStartupProgress } from "../src/startup-progress.js";
 
 const UPSTREAM_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const T0 = "2026-08-12T00:00:00.000Z";
@@ -327,6 +329,7 @@ function deferred<T>() {
 
 async function withPendingStartup(run: (fixture: {
   composition: DesktopHostComposition;
+  stages: string[];
   resolveProbe(): void;
   session: ReturnType<typeof fakeSessionPort>;
   lock: ReturnType<typeof fakeAuthorityLock>;
@@ -341,6 +344,7 @@ async function withPendingStartup(run: (fixture: {
       const lock = fakeAuthorityLock();
       const endpoint = fakePrivateEndpoint();
       const workspace = { workspaceId: "ws-a", cwd: profileDirectory };
+      const stages: string[] = [];
       const composition = await createDesktopHostComposition({
         platform: fakePlatform(profileDirectory).port,
         authorityLock: lock.port,
@@ -349,20 +353,32 @@ async function withPendingStartup(run: (fixture: {
         deferredRuntime: true,
         resolver: { probe: { probe: async (...args) => { await gate.promise; return fullParityProbe().probe(...args); } } },
         preference: { kind: "system", executable: executablePath, allowLimited: false },
-        facade: { getActiveWorkspace: () => workspace },
+        facade: { getActiveWorkspace: () => workspace, reportStartup: stage => stages.push(stage) },
       });
-      try { await run({ composition, resolveProbe: () => gate.resolve(), session, lock, endpoint, workspace }); }
+      try { await run({ composition, stages, resolveProbe: () => gate.resolve(), session, lock, endpoint, workspace }); }
       finally { gate.resolve(); await composition.whenRuntimeReady?.(); await composition.shutdown(); }
     });
   });
 }
 
+test("production startup reports a rejected prerequisite without starting Host work or wrapping the error", async () => {
+  const stages: string[] = [];
+  const failure = new Error("startup transaction failed");
+  const factory = createProductionHostFactory({
+    beforeCreate: async () => { throw failure; },
+    reportStartup: stage => stages.push(stage),
+  });
+  await assert.rejects(factory.create(), error => error === failure);
+  assert.deepEqual(stages, ["failed"]);
+});
+
 test("deferred bootstrap is honest connecting and the same facade connects without ensure relaunch", async () => {
   let ensures = 0;
-  await withPendingStartup(async ({ composition, resolveProbe, session }) => {
+  await withPendingStartup(async ({ composition, resolveProbe, session, stages }) => {
     const facade = composition.facade;
     const initial = await facade.bootstrap();
     assert.equal(initial.runtime.status, "connecting");
+    assert.deepEqual(stages, ["resolve"]);
     assert.equal(initial.runtime.runtimeId, undefined);
     assert.equal("snapshot" in initial, false);
     const environment = await facade.query({ queryName: "environment.get", input: {} });
@@ -387,11 +403,13 @@ test("deferred bootstrap is honest connecting and the same facade connects witho
     assert.equal(ensures, 0);
     assert.deepEqual(connections, ["connected"]);
     assert.equal(receipts.length, 2);
+    await composition.reload();
+    assert.deepEqual(stages, ["resolve", "launch", "settled"]);
   }, port => { port.ensure = async () => { ensures++; return undefined; }; });
 });
 
 test("deferred startup failure publishes unavailable without a publication", async () => {
-  await withPendingStartup(async ({ composition, resolveProbe }) => {
+  await withPendingStartup(async ({ composition, resolveProbe, stages }) => {
     const states: string[] = [];
     composition.facade.subscribe({ scope: "all" }, event => {
       if (event.kind === "runtime.changed") states.push(event.connection.status);
@@ -403,13 +421,34 @@ test("deferred startup failure publishes unavailable without a publication", asy
     assert.equal(failed.runtime.status, "unavailable");
     assert.equal(failed.runtime.unavailableCode, "launch-failed");
     assert.deepEqual(states, ["unavailable"]);
+    assert.deepEqual(stages, ["resolve", "launch", "failed"]);
   }, port => { port.start = async () => { throw new Error("test Runtime failure"); }; });
 });
+
+for (const outcome of ["ready", "empty", "unusable"] as const) {
+  test(`deferred startup reports only a real retry and ends on its result (${outcome})`, async () => {
+    let retries = 0;
+    await withPendingStartup(async ({ composition, resolveProbe, stages }) => {
+      resolveProbe();
+      await composition.whenRuntimeReady?.();
+      assert.equal(retries, outcome === "unusable" ? 0 : 1);
+      assert.equal(composition.status, outcome === "ready" ? "ready" : "read-only");
+      assert.deepEqual(stages, outcome === "unusable" ? ["resolve", "launch", "failed"]
+        : ["resolve", "launch", "retry", outcome === "ready" ? "settled" : "failed"]);
+    }, port => {
+      const start = port.start;
+      let context: DesktopRuntimeSessionContext;
+      port.start = async input => { context = input; return undefined; };
+      port.ensure = async () => { retries++; return outcome === "ready" ? start(context) : undefined; };
+      if (outcome === "unusable") port.lastUnavailable = () => ({ code: "workspace-unusable", reason: "missing" });
+    });
+  });
+}
 
 test("shutdown waits for in-flight launch and stops it before releasing authority", async () => {
   const launched = deferred<void>();
   const finishLaunch = deferred<void>();
-  await withPendingStartup(async ({ composition, resolveProbe, session, lock, endpoint }) => {
+  await withPendingStartup(async ({ composition, resolveProbe, session, lock, endpoint, stages }) => {
     const connections: string[] = [];
     composition.facade.subscribe({ scope: "all" }, event => { if (event.kind === "runtime.changed") connections.push(event.connection.status); });
     resolveProbe();
@@ -423,6 +462,7 @@ test("shutdown waits for in-flight launch and stops it before releasing authorit
     assert.ok(session.calls.includes("session.stop"));
     assert.equal(lock.released, true);
     assert.deepEqual(connections, []);
+    assert.deepEqual(stages, ["resolve", "launch"]);
   }, port => {
     const start = port.start;
     port.start = async context => { launched.resolve(); await finishLaunch.promise; return start(context); };
@@ -433,7 +473,7 @@ test("workspace switch during launch cannot bind the old bootstrap target", asyn
   const launched = deferred<void>();
   const finishLaunch = deferred<void>();
   let rebinds = 0;
-  await withPendingStartup(async ({ composition, resolveProbe, workspace }) => {
+  await withPendingStartup(async ({ composition, resolveProbe, workspace, stages }) => {
     const ids: Array<string | undefined> = [];
     composition.facade.subscribe({ scope: "all" }, event => { if (event.kind === "runtime.changed") ids.push(event.connection.runtimeId); });
     resolveProbe();
@@ -444,6 +484,7 @@ test("workspace switch during launch cannot bind the old bootstrap target", asyn
     assert.equal(rebinds, 1);
     assert.equal((await composition.facade.bootstrap()).runtime.runtimeId, undefined);
     assert.ok(!ids.includes(HELLO_VIEW.runtimeId));
+    assert.deepEqual(stages, ["resolve", "launch", "settled"]);
   }, port => {
     const start = port.start;
     port.start = async context => { launched.resolve(); await finishLaunch.promise; return start(context); };
@@ -453,7 +494,7 @@ test("workspace switch during launch cannot bind the old bootstrap target", asyn
 
 test("session switches queued for an obsolete workspace fail instead of selecting it", async () => {
   let switches = 0;
-  await withPendingStartup(async ({ composition, resolveProbe, workspace }) => {
+  await withPendingStartup(async ({ composition, resolveProbe, workspace, stages }) => {
     const receipts: Array<{ requestId: string; status: string }> = [];
     composition.facade.subscribe({ scope: "all" }, event => {
       if (event.kind === "command.receipt") receipts.push(event.receipt);
@@ -465,6 +506,7 @@ test("session switches queued for an obsolete workspace fail instead of selectin
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(switches, 0);
     assert.ok(receipts.some(receipt => receipt.requestId === "old-create" && receipt.status === "failed"));
+    assert.deepEqual(stages, ["resolve", "settled"]);
   }, port => { port.switchSession = async () => { switches++; return undefined; }; port.rebind = async () => undefined; });
 });
 
@@ -482,9 +524,12 @@ test("Runtime maintenance waits for startup before resolving the installed versi
 
 test("Runtime trial waits for startup terminal success or failure", async () => {
   for (const fail of [false, true]) {
-    await withPendingStartup(async ({ composition, resolveProbe }) => {
+    await withPendingStartup(async ({ composition, resolveProbe, stages }) => {
       const outcomes: boolean[] = [];
-      const trial = completeDesktopRuntimeTrial(composition, async ready => { outcomes.push(ready); }, true);
+      const trial = completeDesktopRuntimeTrial(composition, async ready => {
+        assert.equal(stages.at(-1), ready ? "settled" : "failed");
+        outcomes.push(ready);
+      }, true);
       await new Promise(resolve => setImmediate(resolve));
       assert.deepEqual(outcomes, []);
       resolveProbe();
@@ -1086,6 +1131,7 @@ test("a not-ready session port yields a read-only composition without a fake sna
   await withTempProfile(async (profileDirectory) => {
     await withTempExecutable(async (executablePath) => {
       const session = fakeSessionPort({ ready: false });
+      const stages: string[] = [];
       const composition = await createDesktopHostComposition({
         platform: fakePlatform(profileDirectory).port,
         authorityLock: fakeAuthorityLock().port,
@@ -1093,8 +1139,12 @@ test("a not-ready session port yields a read-only composition without a fake sna
         runtimeSession: session.port,
         resolver: { probe: fullParityProbe() },
         preference: { kind: "system", executable: executablePath, allowLimited: false },
+        deferredRuntime: true,
+        facade: { reportStartup: stage => stages.push(stage) },
       });
       try {
+        await composition.whenRuntimeReady?.();
+        assert.deepEqual(stages, ["resolve", "settled"]);
         assert.equal(composition.status, "read-only");
         assert.deepEqual(session.calls, ["session.start"]);
         const bootstrap = await composition.facade.bootstrap();
@@ -1108,7 +1158,9 @@ test("a not-ready session port yields a read-only composition without a fake sna
 test("without a runtime session port the composition stays read-only even with a trusted resolution", async () => {
   await withTempProfile(async (profileDirectory) => {
     await withTempExecutable(async (executablePath) => {
+      const stages: string[] = [];
       const composition = await createDesktopHostComposition({
+        facade: { reportStartup: stage => stages.push(stage) },
         platform: fakePlatform(profileDirectory).port,
         authorityLock: fakeAuthorityLock().port,
         privateEndpoint: fakePrivateEndpoint().port,
@@ -1120,6 +1172,7 @@ test("without a runtime session port the composition stays read-only even with a
         const bootstrap = await composition.facade.bootstrap();
         assertWithoutSnapshot(bootstrap);
         assert.equal(bootstrap.runtime.unavailableCode, "not-wired");
+        assert.deepEqual(stages, ["resolve", "failed"]);
       } finally { await composition.shutdown(); }
     });
   });
@@ -1183,7 +1236,10 @@ async function writeSignedRuntimeArtifact(profileDirectory: string) {
 test("startup exposes activation failure and quarantine path through bootstrap diagnostics", async () => {
   await withTempProfile(async (profileDirectory) => {
     const { artifact, publicKey } = await writeSignedRuntimeArtifact(profileDirectory);
+    const stages: string[] = [];
+    const progress = createStartupProgress(({ stage }) => stages.push(stage));
     const composition = await createDesktopHostComposition({
+      facade: { reportStartup: progress.report },
       platform: fakePlatform(profileDirectory).port,
       authorityLock: fakeAuthorityLock().port,
       privateEndpoint: fakePrivateEndpoint().port,
@@ -1197,8 +1253,35 @@ test("startup exposes activation failure and quarantine path through bootstrap d
       const bootstrap = await composition.facade.bootstrap();
       assert.match(bootstrap.runtime.unavailableReason ?? "", /EACCES/);
       assert.match(bootstrap.runtime.unavailableReason ?? "", /\.quarantine-/);
+      assert.deepEqual(stages, ["check", "source", "copy", "staged", "activationCheck", "selfCheck", "failed", "resolve", "failed"]);
     } finally { await composition.shutdown(); }
   });
+});
+
+test("failed bundled activation is recorded before a successful fallback connection", async () => {
+  await withTempProfile(async profileDirectory => withTempExecutable(async executablePath => {
+    const { artifact, publicKey } = await writeSignedRuntimeArtifact(profileDirectory);
+    const progress = createStartupProgress(() => {});
+    const composition = await createDesktopHostComposition({
+      platform: fakePlatform(profileDirectory).port,
+      authorityLock: fakeAuthorityLock().port,
+      privateEndpoint: fakePrivateEndpoint().port,
+      runtimeSession: fakeSessionPort({ ready: true }).port,
+      resolver: { probe: fullParityProbe() },
+      preference: { kind: "system", executable: executablePath, allowLimited: false },
+      installer: { trustedKeys: { "test-key": publicKey.export({ type: "spki", format: "pem" }) } },
+      managedInstall: {
+        seedOnStart: true, locateArtifact: async () => artifact,
+        activateOptions: { selfCheck: { run: async () => { throw new Error("bundled runtime failed"); } } },
+      },
+      facade: { getActiveWorkspace: () => ({ workspaceId: "ws-a", cwd: profileDirectory }), reportStartup: progress.report },
+    });
+    try {
+      assert.equal(composition.status, "ready");
+      assert.deepEqual(progress.current().history.slice(-4), ["selfCheck", "failed", "resolve", "launch"]);
+      assert.equal(progress.current().stage, "settled");
+    } finally { await composition.shutdown(); }
+  }));
 });
 
 for (const rejectedContext of [false, true]) {
@@ -1286,6 +1369,7 @@ test("managedInstall.prepareStaging reaches the installer when the keys come fro
     await writeFile(join(keys, "trusted-public.pem"), publicKey.export({ type: "spki", format: "pem" }));
     await writeFile(join(keys, "trusted-keys.json"), JSON.stringify({ schema: 1, activeKeyId: "test-key", keys: { "test-key": "trusted-public.pem" } }));
     const staged: string[] = [];
+    const startupStages: string[] = [];
     const composition = await createDesktopHostComposition({
       platform: fakePlatform(profileDirectory).port,
       authorityLock: fakeAuthorityLock().port,
@@ -1303,7 +1387,10 @@ test("managedInstall.prepareStaging reaches the installer when the keys come fro
         activateOptions: { selfCheck: { run: async () => undefined } },
         prepareStaging: async (directory) => { staged.push(directory); },
       },
-      facade: { getActiveWorkspace: () => ({ workspaceId: "ws-0001", cwd: profileDirectory }) },
+      facade: {
+        getActiveWorkspace: () => ({ workspaceId: "ws-0001", cwd: profileDirectory }),
+        reportStartup: stage => startupStages.push(stage),
+      },
     });
     const events: Array<{ kind: string; receipt?: { status: string; error?: { message: string } } }> = [];
     composition.facade.subscribe({ scope: "all" }, (event) => events.push(event));
@@ -1317,6 +1404,7 @@ test("managedInstall.prepareStaging reaches the installer when the keys come fro
       assert.equal(receipt?.status, "completed", receipt?.error?.message);
       assert.equal(staged.length, 1);
       assert.match(basename(staged[0]!), /^\.staging-/u);
+      assert.deepEqual(startupStages, ["resolve", "failed"]);
     } finally { await composition.shutdown(); }
   });
 });

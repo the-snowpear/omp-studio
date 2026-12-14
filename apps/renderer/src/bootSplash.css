@@ -1,7 +1,7 @@
 @import "./styles/tokens.css";
 
 /* Startup splash: painted by index.html before the workbench bundle runs.
-   No mark, no words — a small accretion disk of light. Five orbits share one
+   A small accretion disk of light. Five orbits share one
    plane tilted away from the viewer; a comet runs round each, faster the
    closer it is to the core, so the figure never lines up the same way twice.
    The plane sways slowly in 3D, a ripple spreads across it from the core, an
@@ -248,6 +248,95 @@
 }
 
 /* ---------- Status ------------------------------------------------------- */
+
+.boot-status-group { display: contents; }
+.boot-progress:not([hidden]) {
+  position: absolute;
+  top: calc(50% + var(--boot-size) / 2 + 16px);
+  width: min(304px, 100vw - 48px);
+  display: grid;
+  gap: var(--sp-8);
+  font-size: var(--fs-14);
+  font-variant-numeric: tabular-nums;
+}
+.boot-heading, .boot-progress-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-8);
+}
+.boot-heading:has(.boot-title:empty), .boot-details-row:has(details[hidden]),
+.boot-progress details[open] .boot-show, .boot-progress details:not([open]) .boot-hide,
+:root[data-boot-splash="failed"] .boot-progress { display: none; }
+.boot-title { font-size: var(--fs-16); font-weight: var(--fw-semibold); line-height: 1.35; text-wrap: balance; }
+.boot-step, .boot-value, .boot-details-row { font-size: var(--fs-12); color: var(--text-2); }
+.boot-step, .boot-value { flex: none; }
+.boot-value { color: var(--text); font-weight: var(--fw-semibold); }
+.boot-details-row { position: relative; }
+.boot-elapsed { position: absolute; top: 5px; left: 0; }
+.boot-progress summary {
+  width: fit-content;
+  margin-left: auto;
+  padding: 5px 0;
+  border-radius: var(--r-4);
+  color: var(--text);
+  cursor: pointer;
+}
+.boot-progress summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.boot-progress ol, .startup-steps {
+  max-height: 24vh;
+  overflow: auto;
+  margin: var(--sp-8) 0 0;
+  padding: 0 0 0 24px;
+  line-height: 1.9;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.boot-progress li[aria-current], .startup-steps li[aria-current] { color: var(--text); font-weight: var(--fw-semibold); }
+.boot-progress li[aria-current]::marker, .startup-steps li[aria-current]::marker { color: var(--accent); }
+.startup-meter:not([hidden]) {
+  display: flex;
+  height: 4px;
+  border-radius: var(--r-full);
+  gap: 4px;
+  --rail: color-mix(in srgb, var(--text) 13%, transparent);
+  --fill: linear-gradient(90deg, var(--boot-ink-1, var(--accent)), var(--boot-ink-2, var(--blue)));
+}
+.startup-meter > span { flex: 1; border-radius: inherit; overflow: hidden; background: var(--rail); }
+.startup-meter[data-kind="bytes"] { background: var(--rail); }
+.startup-meter[data-kind="bytes"] > span {
+  background: var(--fill);
+  transform-origin: left;
+  transition: transform var(--dur) var(--ease);
+}
+.startup-meter > .past { background: var(--boot-ink-1, var(--accent)); }
+.startup-meter > .current { background: color-mix(in srgb, var(--accent) 40%, transparent); }
+.startup-meter > .current::after, .startup-meter[data-kind="unknown"] > span::after {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--fill);
+  mask-image: linear-gradient(90deg, transparent, black 40% 60%, transparent);
+  animation: omp-sweep var(--loop-pulse) var(--ease-loop) infinite;
+}
+:root[data-boot-splash] #omp-boot-splash:has(.boot-progress:not([hidden]) details[open]) {
+  --boot-size: min(200px, 30vmin);
+  align-content: safe center;
+  overflow-y: auto;
+  gap: 16px;
+  padding: 40px 0;
+}
+.boot-progress:has(details[open]):not([hidden]) { position: static; }
+@media (max-height: 640px) {
+  :root[data-boot-splash] #omp-boot-splash:has(.boot-progress:not([hidden])) {
+    --boot-size: min(200px, 30vmin);
+    align-content: safe center;
+    overflow-y: auto;
+    gap: 16px;
+    padding: 40px 0;
+  }
+  .boot-progress:not([hidden]) { position: static; }
+}
 
 /* Read to assistive tech while booting; shown only when booting fails. */
 .boot-status {

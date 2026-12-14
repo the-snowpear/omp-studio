@@ -106,8 +106,10 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
       const { value } = await lines[Symbol.asyncIterator]().next();
       assert.ok(value, stderr || "Host exited before publishing its address");
       const { origin } = JSON.parse(value) as WebStatus;
-      const factory = createSharedDesktopHostFactory(launch);
+      const stages: string[] = [];
+      const factory = createSharedDesktopHostFactory(launch, { reportStartup: stage => stages.push(stage) });
       const desktop = await factory.create();
+      assert.deepEqual(stages, ["settled"]);
       try {
         assert.equal((await (await factory.connection()).call<WebStatus>("status")).origin, origin);
         assert.equal((await activeArtifactLibrary().state()).writable, true);

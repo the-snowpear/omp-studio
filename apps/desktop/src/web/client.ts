@@ -330,7 +330,11 @@ export function createSharedDesktopHostFactory(
         await result.call("desktop.attach");
         await result.initialize(true);
         inProcessHost = result.inProcessHost;
-        if (!result.inProcessHost) await result.call("language", getDesktopLanguage());
+        if (!result.inProcessHost) {
+          await result.call("language", getDesktopLanguage());
+          // A standalone Host owns its own runtime; only attachment is observable here.
+          hooks.reportStartup?.("settled");
+        }
       } catch (error) {
         offLanguage?.();
         await result.close();
@@ -355,6 +359,7 @@ export function createSharedDesktopHostFactory(
       return result;
     })().catch(error => {
       connecting = undefined;
+      hooks.reportStartup?.("failed");
       throw error;
     }));
   const refresh = async (client: SharedHostConnection) => {

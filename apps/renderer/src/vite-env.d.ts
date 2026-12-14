@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import type { StudioClient } from "@omp-studio/client-contract";
+import type { OmpStudioStartupApi } from "../../desktop/src/startup-progress-shared";
 import type { OmpStudioDesktopApi, MobileAccessApi } from "@omp-studio/transport-desktop";
 
 declare global {
@@ -32,6 +33,7 @@ declare global {
    * entry then degrades to L0 instead of guessing a machine class.
    */
   var ompStudioPerf: import("../../desktop/src/perf-profile-shared").OmpStudioPerfApi | undefined;
+  var ompStudioStartup: OmpStudioStartupApi | undefined;
 
   /**
    * Window-chrome helpers (not the Host transport). Theme sync talks to the

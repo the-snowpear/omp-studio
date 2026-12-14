@@ -10,6 +10,7 @@ import { RuntimeInstaller, createRuntimeArchive, updateSigningBytes, type Compon
 import { STUDIO_PROTOCOL_VERSION } from "@omp-studio/studio-protocol";
 
 import { UpdateCoordinator, type DesktopInstallOutcome, type UpdateCoordinatorOptions } from "../src/update-coordinator.js";
+import type { ReportStartup } from "../src/startup-progress-shared.js";
 import { DEFAULT_UPDATE_PREFS } from "../src/update-prefs-store.js";
 
 const PLATFORM = "darwin-arm64";
@@ -55,6 +56,7 @@ function fetcher(releases: SignedUpdateManifest[]): typeof fetch {
 }
 
 interface Harness {
+  readonly startup: Parameters<ReportStartup>[];
   readonly installs: { path: string; version: string }[];
   quits: number;
   restarts: number;
@@ -64,6 +66,7 @@ interface Harness {
 async function harness(releases: SignedUpdateManifest[], runtimeRoot?: string): Promise<{ root: string; journal: () => Promise<Record<string, any>>; h: Harness }> {
   const root = await mkdtemp(join(tmpdir(), "omp-update-mac-"));
   const h: Harness = {
+    startup: [],
     installs: [],
     quits: 0,
     restarts: 0,
@@ -75,6 +78,7 @@ async function harness(releases: SignedUpdateManifest[], runtimeRoot?: string): 
         restart: () => { h.restarts++; }, quit: () => { h.quits++; },
         fetcher: fetcher(releases), desktopCommit: "confirmed", trackAppBaselineWithoutBase: true,
         activateOptions: { selfCheck: { run: async () => {} } },
+        reportStartup: (...event) => h.startup.push(event),
         ...extra,
       };
     },
@@ -93,15 +97,18 @@ test("a macOS desktop update commits only once the new version confirms it is he
   await installFromV1(h);
   assert.deepEqual(h.installs.map((install) => install.version), ["2.0.0"]);
   assert.equal(h.quits, 1);
+  assert.deepEqual(h.startup, []);
 
   const v2 = new UpdateCoordinator(h.options("2.0.0"));
   await v2.initialize();
   assert.equal(v2.state.app.phase, "verifying");
+  assert.deepEqual(h.startup, [["confirm", "update"]]);
   assert.equal((await journal()).pending.app.manifest.app.version, "2.0.0", "still revocable by the swap helper");
   assert.deepEqual(await v2.apply(), { ok: false, message: "No pending update to apply" }, "the running version is never installed again");
   assert.equal(h.installs.length, 1);
 
   await v2.confirmDesktopStartup();
+  assert.deepEqual(h.startup, [["confirm", "update"]], "renderer confirmation must not restart startup progress");
   const saved = await journal();
   assert.equal(saved.pending.app, undefined);
   assert.equal(saved.previous.app.manifest.app.version, "2.0.0");
@@ -118,6 +125,7 @@ test("a prepared update survives a restart before it is applied", async () => {
   const later = new UpdateCoordinator(h.options("1.0.0"));
   await later.initialize();
   assert.equal(later.state.app.phase, "ready", "the journaled catalog still verifies");
+  assert.deepEqual(h.startup, []);
   assert.equal((await journal()).pending.app.manifest.app.version, "2.0.0");
   assert.deepEqual(await later.apply(), { ok: true });
   assert.deepEqual(h.installs.map((install) => install.version), ["2.0.0"]);
@@ -131,6 +139,7 @@ test("a version the helper had to swap back is dropped and that exact file is ne
   const back = new UpdateCoordinator(h.options("1.0.0", { desktopInstallOutcome: async () => outcome }));
   await back.initialize();
   assert.equal(back.state.app.phase, "failed");
+  assert.deepEqual(h.startup, [["failed"]], "no previous Runtime was needed");
   assert.match(back.state.app.message ?? "", /已恢复上一版本/u);
   const saved = await journal();
   assert.equal(saved.pending.app, undefined);
@@ -216,6 +225,9 @@ test("a Runtime prepared with the desktop activates when the new desktop starts,
   await v2.initialize();
   assert.equal((await installer.current())?.runtimeVersion, "18.0.0-studio.2");
   assert.equal(v2.state.app.phase, "verifying");
+  assert.deepEqual(h.startup.map(([stage]) => stage), [
+    "confirm", "archive", "extract", "packageCheck", "source", "copy", "staged", "activationCheck", "selfCheck", "activate",
+  ]);
 });
 
 test("after a swap-back, a Runtime the restored desktop cannot talk to is rolled back too", async () => {
@@ -234,4 +246,5 @@ test("after a swap-back, a Runtime the restored desktop cannot talk to is rolled
   const back = new UpdateCoordinator(h.options("1.0.0", { desktopInstallOutcome: async () => ({ status: "rolled-back", version: "2.0.0", message: "新版本启动后异常退出，已恢复上一版本" }) }));
   await back.initialize();
   assert.equal((await installer.current())?.runtimeVersion, "18.0.0-studio.1");
+  assert.deepEqual(h.startup, [["failed"], ["restore", "recovery"]]);
 });

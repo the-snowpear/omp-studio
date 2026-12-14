@@ -18,6 +18,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopPaths, packagedResourcePaths, resolveDesktopPaths } from "./platform/desktop-paths.js";
+import type { ReportStartup } from "./startup-progress-shared.js";
+import { installReporter } from "./startup-progress.js";
 
 import type { HostRuntimeInstallProbe, HostRuntimeInstallService } from "@omp-studio/host-client-api";
 import type { RuntimeChannel, RuntimeInstallState, SignatureStatus } from "@omp-studio/client-contract";
@@ -477,6 +479,7 @@ export interface SeedManagedRuntimeBackend {
  */
 export async function seedManagedRuntimeFromArtifact(options: {
   readonly backend: SeedManagedRuntimeBackend;
+  readonly reportStartup?: ReportStartup;
   readonly platform: string;
   readonly hasTrustedKey: boolean;
   readonly channel?: RuntimeChannel;
@@ -512,11 +515,14 @@ export async function seedManagedRuntimeFromArtifact(options: {
   // Cold startup can repair a referenced version from a migrated profile
   // before this Host starts any Runtime workers.
   const migrating = current !== undefined && matchingCurrent === undefined;
-  const manifest = await options.backend.install(artifactDirectory, migrating ? { allowReferencedRepair: true } : undefined);
+  const repair = migrating ? { allowReferencedRepair: true } : undefined;
+  const onProgress = options.reportStartup && installReporter(options.reportStartup);
+  options.reportStartup?.("source", current === undefined ? "install" : "update");
+  const manifest = await options.backend.install(artifactDirectory, onProgress ? { ...repair, onProgress } : repair);
   if (manifest.channel !== channel) {
     throw new Error(`Managed Runtime artifact channel mismatch: expected ${channel}`);
   }
-  await options.backend.activate(manifest.runtimeVersion, options.activateOptions);
+  await options.backend.activate(manifest.runtimeVersion, onProgress ? { ...options.activateOptions, onProgress } : options.activateOptions);
   return "seeded";
 }
 

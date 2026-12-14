@@ -22,7 +22,7 @@ import { desktopConversationViews } from "../desktop-performance.js";
 import { readListenerConfig } from "./host-mode.js";
 
 export type SharedHostDesktopHooks = Pick<ProductionHostOptions,
-  "pickDirectory" | "openUrl" | "revealDirectory" | "systemFiles" | "onPtyInputWait" | "memoryCredentials"
+  "pickDirectory" | "openUrl" | "revealDirectory" | "systemFiles" | "onPtyInputWait" | "memoryCredentials" | "reportStartup"
 >;
 
 export async function startSharedHost(
