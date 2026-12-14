@@ -1,10 +1,10 @@
 import type { ReactNode, PointerEvent } from "react";
 import type { IconName } from "../icons";
 
-export const PANEL_IDS = ["files", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw", "request-debug", "idea-git"] as const; // [fork-seam] IdeaGit 面板，见 doc/fork-seams.md
+export const PANEL_IDS = ["files", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw", "request-debug", "idea-git", "idea-git-diff", "clone-into"] as const; // [fork-seam] IdeaGit 面板与它的差异窗口，以及 fork 自有的克隆窗口，见 doc/fork-seams.md
 export type FixedPanelId = typeof PANEL_IDS[number];
 /** Tools opened from the conversation first appear in a centered, focused window. */
-export const isFocusWindowPanel = (id: PanelId) => id === "context-viewer" || id === "annotations" || id === "local-files" || id === "spill-output";
+export const isFocusWindowPanel = (id: PanelId) => id === "context-viewer" || id === "annotations" || id === "local-files" || id === "spill-output" || id === "idea-git-diff" || id === "clone-into";
 /** Tools that may be open once per dock region; a second region gets its own instance. */
 export const REPEATABLE_PANEL_IDS = ["files", "file-browser", "changes", "git", "agents", "jobs", "environment", "token-counter", "problems", "tests", "output", "logs", "pvlogs"] as const;
 export type RepeatablePanelId = typeof REPEATABLE_PANEL_IDS[number];
@@ -138,5 +138,5 @@ export type PanelGlyph = { image?: string | undefined; state?: "busy" | "error" 
 /** Closing ends the panel's subject (a web page) instead of hiding the tool. */
 export type PanelClose = { run: () => void; label: string; tip: string; pending?: boolean | undefined; pendingTip?: string | undefined };
 export type PanelContentAdapter = { attach: (slot: HTMLElement, preview: boolean) => () => void; drag: (event: PointerEvent<HTMLElement>) => void; activate: () => void };
-export type PanelDefinition = { chatCompatible?: boolean; id: PanelId; title: string; menuTitle?: string; icon: IconName; /** An agent tab's agent: its mark is that agent's avatar. */ agentId?: string; meter?: boolean; minHeight?: number; initialHeight?: number; detail?: string; status?: string; stale?: boolean; compactLabel?: string; glyph?: PanelGlyph | undefined; close?: PanelClose | undefined; content?: PanelContentAdapter; render?: (visibility: PanelVisibility) => ReactNode };
+export type PanelDefinition = { chatCompatible?: boolean; /** Opened by its owner, never offered in tool menus or the launcher. */ internal?: boolean; id: PanelId; title: string; menuTitle?: string; icon: IconName; /** An agent tab's agent: its mark is that agent's avatar. */ agentId?: string; meter?: boolean; minHeight?: number; initialHeight?: number; detail?: string; status?: string; stale?: boolean; compactLabel?: string; glyph?: PanelGlyph | undefined; close?: PanelClose | undefined; content?: PanelContentAdapter; render?: (visibility: PanelVisibility) => ReactNode };
 export type DockSnapshot = { layout: DockLayout; preferences: DockPreferences; presets: DockPreset[]; scope: DockScope; preview: boolean; modalPanel: PanelId | null; canUndo: boolean; canRedo: boolean; modified: boolean };

@@ -75,12 +75,31 @@ export function ChangeDelta({ add, del }: { add: number; del: number }) {
   );
 }
 
-export function DiffLine({ line, split }: { line: ChangesDiffLine; split: boolean }) {
+export function DiffLine({ line, split, kind, current, edge, changeStart, onClick }: {
+  line: ChangesDiffLine;
+  split: boolean;
+  /** 原始差异行的类型（`add` / `delete` / `context`）：差异导航和测试用。 */
+  kind?: string | undefined;
+  /** 差异导航用：这一行属于选中的那一处差异。 */
+  current?: boolean | undefined;
+  /** `top` / `bottom`：这一处差异的头一行、末一行。 */
+  edge?: string | undefined;
+  /** 这一处差异的第一行：差异导航滚到它。 */
+  changeStart?: number | undefined;
+  onClick?: (() => void) | undefined;
+}) {
   if (line.kind === "collapse") {
     return <div className="dl collapse"><Icon name="chevron-ud" extra="sm" /> {line.label}</div>;
   }
   const cls = line.mark === "+" ? "add" : line.mark === "-" ? "del" : "";
   const mark = line.mark === "+" ? "+" : line.mark === "-" ? "−" : " ";
+  const props = {
+    "data-kind": kind,
+    "data-current": current ? "" : undefined,
+    "data-edge": edge,
+    "data-change-start": changeStart,
+    onClick,
+  };
   if (split) {
     const left = line.mark !== "+"
       ? <div className="half"><span className="ln">{line.oldLn}</span><span className="lc">{line.text}</span></div>
@@ -88,10 +107,10 @@ export function DiffLine({ line, split }: { line: ChangesDiffLine; split: boolea
     const right = line.mark !== "-"
       ? <div className="half"><span className="ln">{line.newLn}</span><span className="lc">{line.text}</span></div>
       : <div className="half"><span className="ln" /><span className="lc" /></div>;
-    return <div className={`dl ${cls}`}>{left}{right}</div>;
+    return <div className={`dl ${cls}`} {...props}>{left}{right}</div>;
   }
   return (
-    <div className={`dl ${cls}`}>
+    <div className={`dl ${cls}`} {...props}>
       <span className="ln">{line.oldLn}</span>
       <span className="ln">{line.newLn}</span>
       <span className="dm" aria-hidden="true">{mark}</span>

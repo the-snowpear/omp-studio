@@ -15,6 +15,8 @@ const PANEL_ZH_LABELS: Record<string, { title?: string; menuTitle?: string }> = 
   "spill-output": { title: "完整输出" },
   "token-counter": { title: "Token 计数", menuTitle: "离线 Token 计数" },
   "request-debug": { title: "请求调试", menuTitle: "请求调试 · Request debug" },
+  "idea-git-diff": { title: "差异" },
+  "clone-into": { title: "克隆 Git 仓库" },
 };
 
 export function localizePanelDefinition(definition: PanelDefinition, zh: boolean): PanelDefinition {
@@ -53,4 +55,6 @@ export const WORKBENCH_PANELS: readonly PanelDefinition[] = [
   { id: "btw", chatCompatible: true, title: "BTW", icon: "sparkles", initialHeight: 360 },
   { id: "request-debug", title: "Request debug", icon: "console", minHeight: 240, initialHeight: 480 },
   { id: "idea-git", title: "IdeaGit", icon: "branch", minHeight: 320, initialHeight: 480 }, // [fork-seam] IdeaGit 停靠面板，见 doc/fork-seams.md
+  { id: "idea-git-diff", internal: true, title: "Diff", menuTitle: "Diff", icon: "diff", minHeight: 280, initialHeight: 640 }, // [fork-seam] IdeaGit 的差异窗口，只由面板打开
+  { id: "clone-into", internal: true, title: "Clone Git repository", menuTitle: "Clone Git repository", icon: "branch", minHeight: 320, initialHeight: 720 }, // [fork-seam] 克隆到此处窗口，只由 Explorer 打开
 ];

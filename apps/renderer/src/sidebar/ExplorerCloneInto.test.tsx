@@ -1,7 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { RepoPoolApi, RepoPoolEntry } from "../../../desktop/src/repo-pool-shared";
+import { DockProvider } from "../dock/DockContext";
+import { DockFloatingLayer } from "../dock/DockRegions";
 import { I18nProvider } from "../i18n";
+import { WORKBENCH_PANELS } from "../panels/registry";
 import { PreviewSurface } from "../preview/PreviewContext";
 import { gitClientDouble } from "../test/gitClientDouble";
 import { ExplorerCloneInto } from "./ExplorerCloneInto";
@@ -11,21 +14,34 @@ const HTTP = (name: string) => `http://git.example.invalid/platform/${name}.git`
 const POOL: RepoPoolEntry[] = ["alpha", "bravo", "charlie", "delta"].map((name) => ({ id: name, name, urlSsh: SSH(name), urlHttp: HTTP(name) }));
 const workspaceId = "workspace-1";
 
-afterEach(() => { cleanup(); globalThis.ompStudioRepoPool = undefined; });
+afterEach(() => { cleanup(); flush(); frame.clear(); globalThis.ompStudioRepoPool = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+let frame = new Map<number, FrameRequestCallback>(), nextFrame = 0;
+function flush() { act(() => { const batch = frame; frame = new Map(); batch.forEach(fn => fn(0)); }); }
 function mount(element: React.ReactNode, preview = false) {
-  return render(<I18nProvider forcedLanguage="zh">{preview ? <PreviewSurface preview>{element}</PreviewSurface> : element}</I18nProvider>);
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { const id = ++nextFrame; frame.set(id, fn); return id; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { frame.delete(id); });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("adaptive-workbench") ? new DOMRect(0, 0, 1200, 800) : new DOMRect(0, 0, 600, 400);
+  });
+  const content = preview ? <PreviewSurface preview>{element}</PreviewSurface> : element;
+  return render(<I18nProvider forcedLanguage="zh"><DockProvider definitions={WORKBENCH_PANELS}><div className="adaptive-workbench" />{content}<DockFloatingLayer /></DockProvider></I18nProvider>);
 }
 
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 /** 页脚按钮：弹窗标题栏也有一个「关闭」，同名时取最后一个。 */
-const footerButton = (name: string) => within(screen.getByRole("dialog")).getAllByRole("button", { name }).at(-1) as HTMLButtonElement;
+const content = () => document.querySelector<HTMLElement>(".clone-into-content")!;
+const footerButton = (name: string) => within(content()).getByRole("button", { name }) as HTMLButtonElement;
 const textbox = (name: string) => screen.getByRole("textbox", { name }) as HTMLInputElement;
 const picker = () => screen.getByRole("combobox", { name: "仓库" }) as HTMLInputElement;
 
 /** 打开弹窗、手输一个地址，可带目录名和分支。 */
 function submit(repository: string, folder = "", from = "", to = "") {
   fireEvent.click(button("克隆到此处"));
+  flush(); flush();
   fireEvent.change(picker(), { target: { value: repository } });
   if (folder) fireEvent.change(textbox("目录名"), { target: { value: folder } });
   if (from) fireEvent.change(textbox("From 分支名"), { target: { value: from } });
@@ -36,6 +52,7 @@ function submit(repository: string, folder = "", from = "", to = "") {
 /** 打开弹窗并从仓库池勾选几个仓库。 */
 async function pick(...names: string[]) {
   fireEvent.click(button("克隆到此处"));
+  flush(); flush();
   fireEvent.focus(picker());
   const list = await screen.findByRole("listbox");
   for (const name of names) fireEvent.click(within(list).getByRole("option", { name: new RegExp(name) }));
@@ -93,7 +110,7 @@ it("keeps a failed clone open with the Host message", async () => {
   submit("https://example.invalid/acme/widgets.git");
   await vi.waitFor(() => expect(listeners.size).toBe(1));
   settle({ requestId: "request-1", status: "failed", error: { code: "INTERNAL_ERROR", message: "The clone destination is outside the project" } });
-  await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("失败：The clone destination is outside the project"));
+  await waitFor(() => expect(content().textContent).toContain("失败：The clone destination is outside the project"));
   expect(footerButton("关闭")).toBeTruthy();
   expect(onCreated).not.toHaveBeenCalled();
   expect(command).toHaveBeenCalledTimes(1);
@@ -164,7 +181,7 @@ it("keeps the dialog open with per-row errors when one repository fails while th
   settle({ requestId: "request-1", status: "failed", error: { code: "INTERNAL_ERROR", message: "Remote branch 'develop' not found in upstream origin" } });
   settle({ requestId: "request-2", status: "completed", result: { operation: "cloneInto", message: "Repository cloned", path: "libs/bravo", via: "ssh" } });
   await waitFor(() => expect(screen.getByRole("status").textContent).toBe("克隆结束：成功 1，失败 1，已取消 0"));
-  expect(screen.getByRole("dialog").textContent).toContain("失败：Remote branch 'develop' not found in upstream origin");
+  expect(content().textContent).toContain("失败：Remote branch 'develop' not found in upstream origin");
   expect(footerButton("关闭")).toBeTruthy();
   expect(onCreated).not.toHaveBeenCalled();
   expect(command).toHaveBeenCalledTimes(2);

@@ -1,7 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import type { RepoPoolEntry } from "../../../desktop/src/repo-pool-shared";
-import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import type { I18nContextValue } from "../i18n/types";
@@ -61,7 +59,6 @@ export function CloneIntoDialog({ parentPath, rows, busy, error, onConfirm, onCa
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const doc = useSurfaceDocument();
   const pool = useRepoPoolEntries();
   const id = useId();
   const [repositories, setRepositories] = useState<readonly RepoPoolEntry[]>([]);
@@ -80,34 +77,22 @@ export function CloneIntoDialog({ parentPath, rows, busy, error, onConfirm, onCa
   const finished = rows !== undefined && !busy && rows.some((row) => row.status !== "done");
   const locked = busy || finished;
   const ofStatus = (status: CloneIntoRow["status"]): number => rows?.filter((row) => row.status === status).length ?? 0;
-  useLayoutEffect(() => {
-    const previous = doc.activeElement as HTMLElement | null;
-    picker.current?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
-  }, [doc]);
-  useLayoutEffect(() => { if (busy) form.current?.focus(); else if (doc.activeElement === form.current) picker.current?.focus(); }, [busy, doc]);
+  // 窗口已经给了标题栏、Esc 和 Tab 圈定；内容只管字段和批量进度。
+  useLayoutEffect(() => { picker.current?.focus(); }, []);
+  useLayoutEffect(() => { if (busy) form.current?.focus(); }, [busy]);
 
-  return createPortal(<div className="modal-backdrop create-project-backdrop" onMouseDown={busy ? undefined : onClose}>
-    <form ref={form} tabIndex={-1} className="modal create-project-modal clone-into-dialog" role="dialog"
-      aria-modal="true" aria-busy={busy} aria-labelledby={id + "-title"} aria-describedby={id + "-destination"}
-      onMouseDown={event => event.stopPropagation()}
+  return <form ref={form} tabIndex={-1} className="clone-into-dialog clone-into-content" aria-busy={busy}
+      aria-labelledby={id + "-title"} aria-describedby={id + "-destination"}
       onSubmit={event => {
         event.preventDefault();
         if (!locked && ready) onConfirm({ repositories, url: typedUrl, directoryName: directoryName.trim(), fromBranch: fromBranch.trim(), toBranch: toBranch.trim() });
       }}
       onKeyDown={event => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          if (busy) onCancelClone(); else onClose();
-        }
-        if (event.key !== "Tab") return;
-        const controls = event.currentTarget.querySelectorAll<HTMLElement>("button:enabled, input:enabled");
-        const first = controls[0];
-        const last = controls[controls.length - 1];
-        if (!first || (event.shiftKey ? doc.activeElement === first : doc.activeElement === last)) {
-          event.preventDefault();
-          (event.shiftKey ? last : first)?.focus();
-        }
+        // 停靠层的 Esc 关窗口；忙的时候先中止在途克隆，不直接关掉。
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        if (busy) { event.preventDefault(); onCancelClone(); }
+        else onClose();
       }}>
       <div className="create-project-head clone-into-head">
         <span className="clone-into-icon" aria-hidden="true"><Icon name="branch" /></span>
@@ -115,7 +100,6 @@ export function CloneIntoDialog({ parentPath, rows, busy, error, onConfirm, onCa
           <h2 id={id + "-title"}>{t("forkExt.cloneInto.dialogTitle")}</h2>
           <p id={id + "-destination"} className="create-branch-sub">{t("forkExt.cloneInto.destination", { path: parentPath ?? t("forkExt.cloneInto.projectRoot") })}</p>
         </div>
-        <button type="button" className="icon-btn" aria-label={t("common.close")} disabled={busy} onClick={onClose}><Icon name="x" /></button>
       </div>
       <div className="create-project-body">
         <div className="clone-into-fields">
@@ -195,6 +179,5 @@ export function CloneIntoDialog({ parentPath, rows, busy, error, onConfirm, onCa
           </>
         )}
       </div>
-    </form>
-  </div>, doc.body);
+    </form>;
 }

@@ -1,14 +1,15 @@
-import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps } from "react";
 
 import type { IdeaGitChange, IdeaGitDiff } from "../../../../desktop/src/idea-git-shared";
-import { AppSelect } from "../../AppSelect";
+import { ChangeDelta, DiffDisplayMode, FileStat } from "../../conversation/ChangesPanel";
+import { splitDisplayPath } from "../../conversation/toolMeta";
 import { useSurfaceDocument } from "../../dock/SurfaceContext";
+import { fileTypeOf, iconNameFor, isSensitive } from "../../explorer-types";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { PLATFORM } from "../../platform";
 import type { DiffViewerMode } from "../layout";
-import { buildDiffModel, type DiffChange } from "./diffModel";
+import { buildDiffModel } from "./diffModel";
 import { DiffView } from "./DiffView";
 import { useIdeaGitDiff, type IdeaGitQueryRead } from "./useIdeaGitQuery";
 
@@ -31,13 +32,12 @@ interface DiffDialogProps {
   readonly file: IdeaGitChange;
   /** 这个提交的全部变更文件，按树的顺序：比较上一个、下一个文件在它们之间走。 */
   readonly files: readonly IdeaGitChange[];
-  /** 换一个文件看：对话框不关。 */
+  /** 换一个文件看：窗口不关。 */
   readonly onFile: (file: IdeaGitChange) => void;
   readonly viewer: DiffViewerMode;
   readonly onViewer: (mode: DiffViewerMode) => void;
-  /** 面板打开着才读。 */
+  /** 窗口打开着才读；关掉就不再取。 */
   readonly visible: boolean;
-  readonly onClose: () => void;
 }
 
 interface DiffBrowserProps {
@@ -50,12 +50,14 @@ interface DiffBrowserProps {
 }
 
 /** IDEA 默认键位：F7 / Shift+F7 换差异；Alt+Shift+←/→ 换文件（macOS 是 Ctrl+Shift）。 */
-function stepKey(event: KeyboardEvent<HTMLElement>): Direction | undefined {
+type KeyEvent = Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">;
+
+function stepKey(event: KeyEvent): Direction | undefined {
   if (event.key !== "F7" || event.altKey || event.ctrlKey || event.metaKey) return undefined;
   return event.shiftKey ? -1 : 1;
 }
 
-function fileKey(event: KeyboardEvent<HTMLElement>, mac: boolean): Direction | undefined {
+function fileKey(event: KeyEvent, mac: boolean): Direction | undefined {
   const modifier = mac ? event.ctrlKey && !event.altKey : event.altKey && !event.ctrlKey;
   if (!event.shiftKey || !modifier || event.metaKey) return undefined;
   return event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : undefined;
@@ -64,13 +66,22 @@ function fileKey(event: KeyboardEvent<HTMLElement>, mac: boolean): Direction | u
 /** 这个文件现在能不能看：读出来了、不是二进制、也没因为太大没取到。 */
 const ready = (diff: IdeaGitQueryRead<IdeaGitDiff>): boolean => diff.state === "ready" && diff.data !== undefined && !diff.data.truncated && !diff.data.binary;
 
-const NO_CHANGES: readonly DiffChange[] = [];
+/** 提交里的变更状态和 Changes 面板用的是同一套标记。 */
+type FileStatStatus = ComponentProps<typeof FileStat>["status"];
+
+function treeStatus(status: IdeaGitChange["status"]): FileStatStatus {
+  if (status === "added" || status === "modified" || status === "deleted" || status === "renamed") return status;
+  if (status === "copied") return "renamed";
+  if (status === "unmerged") return "conflicted";
+  return undefined;
+}
 
 /**
- * [fork] 差异对话框里跟着文件走的那部分：工具栏和差异视图。照 IDEA 的 Repository Diff：
+ * [fork] 差异窗口里跟着文件走的那部分：工具栏、文件头和差异视图。照 IDEA 的 Repository Diff：
  * - 上一个、下一个差异在本文件里走，头尾不绕回去；到了头尾再有上一个、下一个文件时，先提示「再按一次」，再按一次才换文件。
  * - 比较上一个、下一个文件直接换；只有一个文件时这两个按钮不出现，头尾上不能按。
  * - 换了文件：从「比较下一个文件」来的看第一处差异，按差异走过来的是下一处看第一处、上一处看最后一处。
+ * 版面沿用 Changes 面板：同样的 `.ch-toolbar`、`.ch-detail-head`、`.dl` 行和分段式查看器，不另起一套 diff 外观。
  */
 const DiffBrowser = forwardRef<DiffBrowserHandle, DiffBrowserProps>(function DiffBrowser({ diff, file, files, onFile, viewer, onViewer }, ref) {
   const { t } = useI18n();
@@ -130,27 +141,35 @@ const DiffBrowser = forwardRef<DiffBrowserHandle, DiffBrowserProps>(function Dif
     : count === 0 ? t("forkExt.ideaGit.noDifferences")
     : count === 1 ? t("forkExt.ideaGit.oneDifference")
     : t("forkExt.ideaGit.differenceCount", { count });
+  const display = splitDisplayPath(file.path);
+  const ftype = fileTypeOf(display.name);
+  const label = file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`;
+  const addition = file.additions ?? 0;
+  const deletion = file.deletions ?? 0;
 
   return (
-    <div className="idea-git-diff-browser">
-      <div className="idea-git-diff-toolbar" role="toolbar" aria-label={t("forkExt.ideaGit.diffToolbar")}>
+    <div className="idea-git-diff-window">
+      <div className="ch-toolbar idea-git-diff-toolbar" role="toolbar" aria-label={t("forkExt.ideaGit.diffToolbar")}>
         <button type="button" className="icon-btn small" aria-label={previousDifference} data-tip={`${previousDifference} · Shift+F7`} disabled={!canStep(-1) && !canFile(-1)} onClick={() => step(-1)}><Icon name="arrow-u" /></button>
         <button type="button" className="icon-btn small" aria-label={nextDifference} data-tip={`${nextDifference} · F7`} disabled={!canStep(1) && !canFile(1)} onClick={() => step(1)}><Icon name="arrow-d" /></button>
-        {/* 只有一个文件时没有上一个、下一个文件可比，这两个按钮不出现（IDEA 也是这样）。 */}
-        {files.length > 1 ? (
-          <>
-            <span className="idea-git-diff-toolbar-sep" aria-hidden="true" />
-            <button type="button" className="icon-btn small" aria-label={previousFile} data-tip={`${previousFile} · ${fileShortcut(-1)}`} disabled={!canFile(-1)} onClick={() => goFile(-1)}><Icon name="arrow-l" /></button>
-            <button type="button" className="icon-btn small" aria-label={nextFile} data-tip={`${nextFile} · ${fileShortcut(1)}`} disabled={!canFile(1)} onClick={() => goFile(1)}><Icon name="arrow-r" /></button>
-          </>
-        ) : null}
         <span className="idea-git-diff-toolbar-sep" aria-hidden="true" />
-        <AppSelect className="select idea-git-diff-viewer" aria-label={t("forkExt.ideaGit.viewer")} value={viewer} onChange={event => onViewer(event.target.value === "unified" ? "unified" : "side")}>
-          <option value="side">{t("forkExt.ideaGit.sideBySideViewer")}</option>
-          <option value="unified">{t("forkExt.ideaGit.unifiedViewer")}</option>
-        </AppSelect>
+        <button type="button" className="icon-btn small" aria-label={previousFile} data-tip={`${previousFile} · ${fileShortcut(-1)}`} disabled={!canFile(-1)} onClick={() => goFile(-1)}><Icon name="arrow-l" /></button>
+        <button type="button" className="icon-btn small" aria-label={nextFile} data-tip={`${nextFile} · ${fileShortcut(1)}`} disabled={!canFile(1)} onClick={() => goFile(1)}><Icon name="arrow-r" /></button>
         <span className="idea-git-diff-status" role="status">{status}</span>
+        <span className="spacer" />
+        <DiffDisplayMode split={viewer === "side"} onSplit={next => onViewer(next ? "side" : "unified")} />
       </div>
+      <header className="ch-detail-head idea-git-diff-head" data-ftype={ftype ?? undefined} data-secret={isSensitive(display.name) || undefined}>
+        <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(ftype, display.name)} /></span>
+        <span className="ch-detail-title">
+          <span className="ch-detail-name" title={label}>{display.name}</span>
+          <FileStat status={treeStatus(file.status)} />
+          {display.dir ? <span className="ch-detail-dir">{display.dir}</span> : null}
+        </span>
+        <ChangeDelta add={addition} del={deletion} />
+        <span className="spacer" />
+        {files.length > 1 ? <span className="ch-detail-position">{position + 1} / {files.length}</span> : null}
+      </header>
       <DiffView key={file.path} diff={diff} model={model} mode={viewer} current={current} scrollTo={entered} onCurrent={index => setSelection({ file: file.path, index })} />
       {hint === undefined ? null : (
         <p className="idea-git-diff-hint" role="status" data-side={hint < 0 ? "prev" : "next"}>{t(hint < 0 ? "forkExt.ideaGit.pressAgainPrevious" : "forkExt.ideaGit.pressAgainNext")}</p>
@@ -160,69 +179,25 @@ const DiffBrowser = forwardRef<DiffBrowserHandle, DiffBrowserProps>(function Dif
 });
 
 /**
- * [fork] 选中提交里一个文件的差异，放在对话框里看：点变更文件树里的文件打开，Esc、点外面或「关闭」关掉。
- * 写法和写操作的对话框（actions/ActionDialog.tsx）一样：画在面板所在的文档里，打开时焦点落在「关闭」上，关掉后回到原来的地方，Tab 出不去。
- * 工具栏照 IDEA 的 Repository Diff（见 DiffBrowser）；差异跟着对话框读，关掉就不再取。
+ * [fork] 选中提交里一个文件的差异。窗口由停靠层给（`idea-git-diff` 面板是聚焦浮窗，带原生标题栏、
+ * 拖动、缩放、Esc 关闭和焦点循环），这里只放内容。工具栏照 IDEA 的 Repository Diff（见 DiffBrowser）；
+ * 差异跟着窗口读，关掉就不再取。
  */
-export function DiffDialog({ repositoryRoot, oid, file, files, onFile, viewer, onViewer, visible, onClose }: DiffDialogProps) {
-  const { t } = useI18n();
+export function DiffDialog({ repositoryRoot, oid, file, files, onFile, viewer, onViewer, visible }: DiffDialogProps) {
   const doc = useSurfaceDocument();
-  const titleId = useId();
-  const fileId = useId();
-  const close = useRef<HTMLButtonElement>(null);
   const browser = useRef<DiffBrowserHandle>(null);
   const diff = useIdeaGitDiff(repositoryRoot, oid, file.path, file.oldPath, visible);
-  // 改名的文件把原路径也写上。
-  const label = file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`;
-  const onKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    }
-    const step = stepKey(event);
-    const goFile = fileKey(event, PLATFORM === "darwin");
-    if (step !== undefined) { event.preventDefault(); browser.current?.step(step); }
-    if (goFile !== undefined) { event.preventDefault(); browser.current?.goFile(goFile); }
-    if (event.key !== "Tab") return;
-    // 「关闭」、工具栏和差异的滚动区之间循环。
-    const controls = event.currentTarget.querySelectorAll<HTMLElement>("button:enabled, input:enabled, [tabindex='0']");
-    const first = controls[0];
-    const last = controls[controls.length - 1];
-    if (first === undefined || last === undefined) event.preventDefault();
-    else if (event.shiftKey && doc.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first.focus(); }
-  };
-  useLayoutEffect(() => {
-    const lastFocused = doc.activeElement as HTMLElement | null;
-    close.current?.focus();
-    return () => { if (lastFocused?.isConnected) lastFocused.focus(); };
+  // 快捷键挂在窗口所在的文档上：标题栏的按钮拿焦点时也要管用。
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      const step = stepKey(event);
+      const goFile = fileKey(event, PLATFORM === "darwin");
+      if (step !== undefined) { event.preventDefault(); browser.current?.step(step); }
+      if (goFile !== undefined) { event.preventDefault(); browser.current?.goFile(goFile); }
+    };
+    doc.addEventListener("keydown", onKey, true);
+    return () => doc.removeEventListener("keydown", onKey, true);
   }, [doc]);
 
-  // 遮罩上标 data-dock-modal：标签组全屏时 Esc 归这个对话框，全屏不跟着退出（DockFullscreen 只在没有弹层时才用 Esc 退出）。
-  return createPortal(
-    <div className="modal-backdrop create-project-backdrop" role="presentation" data-dock-modal="idea-git-diff" onMouseDown={onClose}>
-      <section
-        tabIndex={-1}
-        className="modal create-project-modal idea-git-diff-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={fileId}
-        onMouseDown={event => event.stopPropagation()}
-        onKeyDown={onKey}
-      >
-        <div className="create-project-head">
-          <div>
-            <span className="create-project-kicker">{t("forkExt.ideaGit.title")}</span>
-            <h2 id={titleId}>{t("forkExt.ideaGit.diffTitle")}</h2>
-            <p className="create-branch-sub idea-git-ellipsis" id={fileId} title={label}>{label}</p>
-          </div>
-          <button ref={close} type="button" className="icon-btn" aria-label={t("common.close")} onClick={onClose}><Icon name="x" /></button>
-        </div>
-        <DiffBrowser ref={browser} diff={diff} file={file} files={files} onFile={onFile} viewer={viewer} onViewer={onViewer} />
-      </section>
-    </div>,
-    doc.body,
-  );
+  return <DiffBrowser ref={browser} diff={diff} file={file} files={files} onFile={onFile} viewer={viewer} onViewer={onViewer} />;
 }

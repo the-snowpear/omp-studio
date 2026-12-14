@@ -168,3 +168,19 @@ it("keeps the text in view when a row has more lanes than the pane can show, and
   // 泳道画不下的那个提交，节点落在最右边一条泳道上，不会整个看不见。
   expect(graph.querySelector("circle")!.getAttribute("cx")).toBe(String(42 * 20 + 10));
 });
+
+it("resizes the log columns from the header handles and reports the widths", async () => {
+  sizedViewport();
+  const onColumns = vi.fn();
+  const columns = { graph: 80, hash: 62, repository: 88, summary: 240, author: 96, date: 64 };
+  const { container } = renderPane({ columns, onColumns });
+  await screen.findAllByRole("treeitem");
+  const summary = container.querySelector<HTMLElement>('[role="separator"][aria-label="调整列宽 说明"]')!;
+  fireEvent.keyDown(summary, { key: "ArrowRight" });
+  expect(onColumns).toHaveBeenLastCalledWith({ ...columns, summary: 256 });
+  fireEvent.keyDown(summary, { key: "ArrowLeft" });
+  expect(onColumns).toHaveBeenLastCalledWith({ ...columns, summary: 240 });
+  // 双击回到自适应：列宽交回给样式，不再记在本机。
+  fireEvent.doubleClick(summary);
+  expect(onColumns).toHaveBeenLastCalledWith(undefined);
+});

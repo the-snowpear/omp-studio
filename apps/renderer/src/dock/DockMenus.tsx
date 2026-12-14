@@ -93,7 +93,7 @@ export function DockPresetNameForm({ initialName = "", onSave, onCancel }: { ini
 function DockToolItems({ onClose, onPick, exclude }: { onClose?: (() => void) | undefined; onPick?: ((panel: PanelId) => void) | undefined; exclude?: readonly PanelId[] | undefined }) {
   const { layout, definitions, store, agentCatalog, scope } = useDock();
   const copy = useDockCopy();
-  const available = definitions.filter(panel => panel.id !== "agent-detail" && !isInstancePanelId(panel.id) && !isScopedPanelId(panel.id) && !exclude?.includes(panel.id));
+  const available = definitions.filter(panel => !panel.internal && panel.id !== "agent-detail" && !isInstancePanelId(panel.id) && !isScopedPanelId(panel.id) && !exclude?.includes(panel.id));
   const byId = new Map(available.map(panel => [panel.id, panel]));
   const entries = agentCatalog?.entries ?? [];
   const known = Object.entries(layout.agentPanels).filter(([, descriptor]) => !entries.some(entry => entry.agentId === descriptor.target.agentId));

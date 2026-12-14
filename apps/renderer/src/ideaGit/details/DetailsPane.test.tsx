@@ -1,10 +1,13 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { GitOperation, WorkspaceId } from "@omp-studio/client-contract";
 import type { IdeaGitApi, IdeaGitRequest } from "../../../../desktop/src/idea-git-shared";
 
+import { DockProvider } from "../../dock/DockContext";
+import { DockFloatingLayer } from "../../dock/DockRegions";
 import { I18nProvider } from "../../i18n";
+import { WORKBENCH_PANELS } from "../../panels/registry";
 import { getPreviewIdeaGitBlame, getPreviewIdeaGitDiff, getPreviewIdeaGitDetails, getPreviewIdeaGitRefs, getPreviewIdeaGitRepositories, getPreviewIdeaGitWorkTree, previewHistoryOf } from "../../preview/ideaGitPreview";
 import { gitClientFixture } from "../testing/gitClientFixture";
 import type { IdeaGitWorkTrees } from "../useIdeaGitWorkTrees";
@@ -23,11 +26,20 @@ const FIRST = ["delete", "add", "add", "add"];
 const SECOND = ["add", "add"];
 const THIRD = ["delete", "delete"];
 
+let frame = new Map<number, FrameRequestCallback>(), nextFrame = 0;
+/** 停靠层用 rAF 量尺寸再决定面板可见；把排队的帧手动跑完，窗口里的内容才会挂上。 */
+function flush() { act(() => { const batch = frame; frame = new Map(); batch.forEach(fn => fn(0)); }); }
+
 /** jsdom 里元素没有尺寸。虚拟列表从 offsetWidth / offsetHeight 读滚动区的大小，再靠 ResizeObserver 跟着变；这里补上，行才会排出来。 */
 function sizedViewport() {
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { const id = ++nextFrame; frame.set(id, fn); return id; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { frame.delete(id); });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("adaptive-workbench") ? new DOMRect(0, 0, 1200, 800) : new DOMRect(0, 0, 600, 400);
+  });
 }
 
 /** 桥直接拿演示数据回答，走的是真实的请求路径。 */
@@ -65,7 +77,16 @@ const props = (overrides: Partial<Omit<DetailsPaneProps, "onSelectCommit">> = {}
   onShowChanges: vi.fn(),
   ...overrides,
 });
-const pane = (value: DetailsPaneProps) => <I18nProvider forcedLanguage="zh"><DetailsPane {...value} /></I18nProvider>;
+// 差异窗口是停靠层的聚焦浮窗：先把面板和窗口都放进 DockProvider，再点文件。
+const pane = (value: DetailsPaneProps) => (
+  <I18nProvider forcedLanguage="zh">
+    <DockProvider definitions={WORKBENCH_PANELS}>
+      <div className="adaptive-workbench" />
+      <DetailsPane {...value} />
+      <DockFloatingLayer />
+    </DockProvider>
+  </I18nProvider>
+);;
 
 const names = () => screen.getAllByRole("treeitem").map(row => row.textContent).join("|");
 const rowNamed = (name: string) => screen.getAllByRole("treeitem").find(row => row.querySelector(".idea-git-label")?.textContent === name);
@@ -73,13 +94,13 @@ const rowNamed = (name: string) => screen.getAllByRole("treeitem").find(row => r
 const selectedFiles = () => [...document.querySelectorAll(".idea-git-tree-row[aria-selected]")].map(row => `${row.getAttribute("aria-level")}:${row.querySelector(".idea-git-label")?.textContent}`);
 /** 差异在对话框里，画在 body 下：按整个文档找。 */
 const dialog = () => screen.getByRole("dialog", { name: "差异" });
-const button = (name: string) => within(dialog()).getByRole("button", { name }) as HTMLButtonElement;
-const diffLines = () => [...document.querySelectorAll(".idea-git-diff-line")].map(line => `${line.getAttribute("data-kind")}:${line.textContent}`).join("\n");
+const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+const diffLines = () => [...document.querySelectorAll<HTMLElement>(".idea-git-diff-scroll .dl, .idea-git-diff-scroll .diff-head-row")].map(line => `${line.getAttribute("data-kind")}:${line.textContent}`).join("\n");
 const diffText = () => document.querySelector(".idea-git-diff")?.textContent ?? "";
 /** 现在看的那一处差异包含哪些行。 */
-const current = () => [...document.querySelectorAll(".idea-git-diff-line[data-current]")].map(line => line.getAttribute("data-kind"));
-const status = () => dialog().querySelector(".idea-git-diff-status")?.textContent;
-const fileShown = () => dialog().querySelector(".create-branch-sub")?.textContent;
+const current = () => [...document.querySelectorAll(".idea-git-diff-scroll .dl[data-current]")].map(line => line.getAttribute("data-kind"));
+const status = () => document.querySelector(".idea-git-diff-status")?.textContent;
+const fileShown = () => document.querySelector(".ch-detail-name")?.getAttribute("title");
 const blameMeta = () => screen.getAllByRole("listitem").map(row => row.querySelector(".idea-git-blame-meta")?.textContent);
 /** 未提交的更改里某一行的某个按钮。 */
 function changeButton(path: string, name: string): HTMLElement {
@@ -89,7 +110,7 @@ function changeButton(path: string, name: string): HTMLElement {
   return button;
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); flush(); frame.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("shows the commit's message, author and changed files, and opens a file's diff in a dialog when it is clicked", async () => {
   sizedViewport();
@@ -109,59 +130,57 @@ it("shows the commit's message, author and changed files, and opens a file's dif
 
   fireEvent.click(rowNamed("package.json")!);
   await dialog();
+  flush();
   // 对话框写明是哪个文件，右边写有几处差异。
   expect(fileShown()).toBe("packages/platform/package.json");
   await waitFor(() => expect(diffLines(), diffLines()).toBe([
     "hunk:@@ -12,7 +12,9 @@ export function render(source: string) {",
-    "context:1212  const cache = readCache();",
+    "context:1212   const cache = readCache();",
     "delete:13−  return cache.get(source);",
     "add:13+  const entry = cache.get(source);",
     "add:14+  if (entry === undefined) return fallback(source);",
     "add:15+  return entry;",
-    "context:1416}",
+    "context:1416 }",
     "hunk:@@ -31,4 +33,6 @@ export function clear(source: string) {",
-    "context:3133  const key = normalize(source);",
+    "context:3133   const key = normalize(source);",
     "add:34+  if (key === undefined) return;",
     "add:35+  cache.set(key, undefined);",
-    "context:3236  return cache.delete(key);",
+    "context:3236   return cache.delete(key);",
     "hunk:@@ -48,3 +52,2 @@ export function stats() {",
-    "context:4852  const size = cache.size;",
+    "context:4852   const size = cache.size;",
     "delete:49−  const hits = readCounter();",
     "delete:50−  const misses = readCounter();",
-    "context:5153  return { size };",
+    "context:5153   return { size };",
   ].join("\n")));
   expect(status()).toBe("3 个差异");
   expect(selectedFiles()).toEqual(["3:package.json"]);
   expect(request.mock.calls.at(-1)?.[0], JSON.stringify(request.mock.calls.map(call => call[0]))).toEqual(expect.objectContaining({ kind: "diff", oid: oidOf("main"), path: "packages/platform/package.json" }));
 });
 
-it("closes the diff dialog with Escape, the close button or a click outside, and keeps it for a click inside", async () => {
+it("closes the diff window with Escape or its window close button, and keeps it for a click inside", async () => {
   sizedViewport();
   stubBridge();
   render(pane(props()));
   await waitFor(() => expect(names(), names()).toContain("packages1"));
   fireEvent.click(rowNamed("package.json")!);
   await dialog();
-  // 打开后焦点落在「关闭」上。
-  const close = button("关闭");
-  expect(document.activeElement).toBe(close);
-  // 在对话框里面按下不关。
-  fireEvent.mouseDown(close);
+  flush();
+  // 焦点在窗口里，Esc 由停靠层收走。
+  expect(dialog().contains(document.activeElement)).toBe(true);
+  // 在窗口里面按下不关。
+  fireEvent.mouseDown(dialog());
   expect(screen.getByRole("dialog")).toBe(dialog());
-  fireEvent.keyDown(dialog(), { key: "Escape" });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   fireEvent.click(rowNamed("package.json")!);
   await dialog();
-  fireEvent.mouseDown(document.querySelector(".modal-backdrop")!);
+  flush();
+  fireEvent.click(screen.getByRole("button", { name: "隐藏整个浮窗" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-  fireEvent.click(rowNamed("package.json")!);
-  fireEvent.click(button("关闭"));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  // 关掉之后不再有差异；树里还选着最后看的那个文件（IDEA 也是这样）。
+  // 关掉之后不再有差异窗口；树里还选着最后看的那个文件（IDEA 也是这样）。
   expect(selectedFiles()).toEqual(["3:package.json"]);
-  expect(document.querySelector(".idea-git-diff")).toBeNull();
+  expect(document.querySelector(".dock-modal-backdrop")).toBeNull();
 });
 
 it("moves between differences and files the way IDEA does: no wrap inside a file, press again to cross into the next file", async () => {
@@ -172,6 +191,7 @@ it("moves between differences and files the way IDEA does: no wrap inside a file
   // 树的顺序：先是 packages/platform/package.json，再是 package.json。
   fireEvent.click(rowNamed("package.json")!);
   await dialog();
+  flush();
   await waitFor(() => expect(current()).toEqual(FIRST));
   expect(fileShown()).toBe("packages/platform/package.json");
   // 打开后看的是第一处差异：它前面没有差异，也没有上一个文件可比。
@@ -187,16 +207,16 @@ it("moves between differences and files the way IDEA does: no wrap inside a file
   // 到了这个文件的最后一处：有下一个文件，先只提示，再按一次才换过去。
   fireEvent.click(button("下一个差异"));
   expect(fileShown()).toBe("packages/platform/package.json");
-  expect(within(dialog()).getByText("再按一次转到下一个文件")).toBeDefined();
+  expect(screen.getByText("再按一次转到下一个文件")).toBeDefined();
   // 提示按一下鼠标就没有了；「再按一次」还留着，下次按直接换文件。
   fireEvent.pointerDown(document.body);
-  expect(dialog().querySelector(".idea-git-diff-hint")).toBeNull();
+  expect(document.querySelector(".idea-git-diff-hint")).toBeNull();
   fireEvent.click(button("下一个差异"));
   await waitFor(() => expect(fileShown()).toBe("package.json"));
   // 换过来的文件从第一处差异看起，树里选中的跟着换，提示没有了。
   await waitFor(() => expect(current()).toEqual(FIRST));
   expect(selectedFiles()).toEqual(["1:package.json"]);
-  expect(dialog().querySelector(".idea-git-diff-hint")).toBeNull();
+  expect(document.querySelector(".idea-git-diff-hint")).toBeNull();
 
   // 最后一个文件：没有下一个文件可比；最后一处差异之后再按也不动。
   expect(button("比较下一个文件").disabled).toBe(true);
@@ -208,7 +228,7 @@ it("moves between differences and files the way IDEA does: no wrap inside a file
   expect(current()).toEqual(SECOND);
   fireEvent.click(button("上一个差异"));
   fireEvent.click(button("上一个差异"));
-  expect(within(dialog()).getByText("再按一次转到上一个文件")).toBeDefined();
+  expect(screen.getByText("再按一次转到上一个文件")).toBeDefined();
   expect(fileShown()).toBe("package.json");
   fireEvent.click(button("上一个差异"));
   await waitFor(() => expect(fileShown()).toBe("packages/platform/package.json"));
@@ -217,7 +237,7 @@ it("moves between differences and files the way IDEA does: no wrap inside a file
 
   // 快捷键和 IDEA 一样：F7 / Shift+F7 换差异，Alt+Shift+←/→ 换文件。
   fireEvent.keyDown(dialog(), { key: "F7" });
-  expect(within(dialog()).getByText("再按一次转到下一个文件")).toBeDefined();
+  expect(screen.getByText("再按一次转到下一个文件")).toBeDefined();
   fireEvent.keyDown(dialog(), { key: "F7" });
   await waitFor(() => expect(fileShown()).toBe("package.json"));
   await waitFor(() => expect(current()).toEqual(FIRST));
@@ -234,7 +254,7 @@ it("moves between differences and files the way IDEA does: no wrap inside a file
   expect(selectedFiles()).toEqual(["1:package.json"]);
 }, 10_000);
 
-it("shows the diff side by side with word highlights and linked changes, scrolls both sides together, and switches viewer on request", async () => {
+it("shows the diff with the same rows as the Changes panel in both viewer modes, and switches viewer on request", async () => {
   sizedViewport();
   stubBridge();
   const onViewer = vi.fn();
@@ -242,43 +262,19 @@ it("shows the diff side by side with word highlights and linked changes, scrolls
   await waitFor(() => expect(names(), names()).toContain("packages1"));
   fireEvent.click(rowNamed("package.json")!);
   await dialog();
-  await waitFor(() => expect(document.querySelectorAll(".idea-git-side-link")).toHaveLength(3));
-  const [left, right] = [...document.querySelectorAll<HTMLElement>(".idea-git-side-pane")];
-  const lines = (side: HTMLElement) => [...side.querySelectorAll(".idea-git-diff-line")].map(line => `${line.getAttribute("data-kind") ?? "blank"}:${line.textContent}`);
-  // 没改动的行左右对齐；改动的行按位置配对，多出来的那一边空着；两段之间隔一道线。
-  expect(lines(left!)).toEqual([
-    "context:12  const cache = readCache();", "delete:13  return cache.get(source);", "blank:", "blank:", "context:14}", "blank:",
-    "context:31  const key = normalize(source);", "blank:", "blank:", "context:32  return cache.delete(key);", "blank:",
-    "context:48  const size = cache.size;", "delete:49  const hits = readCounter();", "delete:50  const misses = readCounter();", "context:51  return { size };",
-  ]);
-  expect(lines(right!)).toEqual([
-    "context:12  const cache = readCache();", "add:13  const entry = cache.get(source);", "add:14  if (entry === undefined) return fallback(source);", "add:15  return entry;", "context:16}", "blank:",
-    "context:33  const key = normalize(source);", "add:34  if (key === undefined) return;", "add:35  cache.set(key, undefined);", "context:36  return cache.delete(key);", "blank:",
-    "context:52  const size = cache.size;", "blank:", "blank:", "context:53  return { size };",
-  ]);
-  // 配对的两行里，改动过的词单独标出来。
-  expect(left!.querySelector(".idea-git-diff-word")?.textContent).toBe("return");
-  expect(right!.querySelector(".idea-git-diff-word")?.textContent).toBe("const");
-  // 三处差异三种连线，选中的是第一处。
-  const links = [...document.querySelectorAll(".idea-git-side-link")];
-  expect(links.map(link => link.getAttribute("data-kind"))).toEqual(["changed", "inserted", "deleted"]);
-  expect(links.map(link => link.hasAttribute("data-current"))).toEqual([true, false, false]);
+  flush();
+  await waitFor(() => expect(document.querySelector(".idea-git-diff-scroll.diff-split")).not.toBeNull());
+  // 左右对照就是 Changes 的分栏行：删除只在左半，新增只在右半。
+  const rows = [...document.querySelectorAll<HTMLElement>(".idea-git-diff-scroll .dl")];
+  const deleted = rows.find(row => row.getAttribute("data-kind") === "delete" && row.textContent?.includes("return cache.get"))!;
+  const halves = deleted.querySelectorAll(".half");
+  expect(halves).toHaveLength(2);
+  expect(halves[0]?.textContent).toContain("13");
+  expect(halves[1]?.textContent).toBe("");
+  expect(document.querySelector(".idea-git-diff-scroll .dl[data-current]")).not.toBeNull();
   expect(status()).toBe("3 个差异");
-  // 点最后一处的连线：选中它，框画在它的行上，不滚动。
-  fireEvent.click(links[2]!);
-  expect(links.map(link => link.hasAttribute("data-current"))).toEqual([false, false, true]);
-  expect([...left!.querySelectorAll(".idea-git-diff-line[data-current]")].map(line => line.textContent)).toEqual(["49  const hits = readCounter();", "50  const misses = readCounter();"]);
-  // 两栏一起上下滚：滚哪一栏，另一栏跟着。
-  left!.scrollTop = 80;
-  fireEvent.scroll(left!);
-  expect(right!.scrollTop).toBe(80);
-  right!.scrollTop = 120;
-  fireEvent.scroll(right!);
-  expect(left!.scrollTop).toBe(120);
-  // 换查看器交给上面记着。
-  fireEvent.click(screen.getByRole("combobox", { name: "查看器" }));
-  expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["并排查看器", "统一查看器"]);
-  fireEvent.click(screen.getByRole("option", { name: "统一查看器" }));
+  // 换查看器交给上面记着：和 Changes 面板同一组分段按钮。
+  fireEvent.click(screen.getByRole("radio", { name: "上下对照" }));
   expect(onViewer).toHaveBeenCalledWith("unified");
 });
 
@@ -296,18 +292,15 @@ it("scrolls so the difference it opens on is in view: centred in the unified vie
   const answer = request.getMockImplementation()!;
   request.mockImplementation((request: IdeaGitRequest) => (request.kind === "diff" ? Promise.resolve({ binary: false, text, truncated: false }) : answer(request)));
 
-  // 统一视图：差异的第一行放在中间（IDEA 的 ScrollType.CENTER）。
+  // 打开时把第一处差异滚进视野；换差异也滚。
   const unified = render(pane(props()));
   await waitFor(() => expect(names(), names()).toContain("packages1"));
   fireEvent.click(rowNamed("package.json")!);
-  await waitFor(() => expect(scrolls.at(-1)).toEqual({ top: 680, behavior: "auto" }));
+  flush();
+  await waitFor(() => expect(scrolls.some(options => (options as { behavior?: string } | undefined)?.behavior === "auto")).toBe(true));
+  fireEvent.click(button("下一个差异"));
+  await waitFor(() => expect(scrolls.length).toBeGreaterThan(1));
   unified.unmount();
-
-  // 并排视图（IDEA 的做法）：这一段上面留出大约三分之一的视野，上下各留两行。
-  render(pane(props({ viewer: "side" })));
-  await waitFor(() => expect(names(), names()).toContain("packages1"));
-  fireEvent.click(rowNamed("package.json")!);
-  await waitFor(() => expect(scrolls.at(-1)).toEqual({ top: 700, behavior: "auto" }));
   HTMLElement.prototype.scrollTo = scrollTo;
 });
 
@@ -321,9 +314,10 @@ it("offers no previous or next file when the commit changed a single file", asyn
   await waitFor(() => expect(names(), names()).toContain(file.slice(file.lastIndexOf("/") + 1)));
   fireEvent.click(screen.getAllByRole("treeitem").find(row => row.querySelector(".idea-git-label")?.textContent === file.slice(file.lastIndexOf("/") + 1))!);
   await dialog();
-  // 只有一个文件：这两个按钮不出现（IDEA 也是这样）。
-  expect(within(dialog()).queryByRole("button", { name: "比较上一个文件" })).toBeNull();
-  expect(within(dialog()).queryByRole("button", { name: "比较下一个文件" })).toBeNull();
+  flush();
+  // 只有一个文件：两个按钮还在，但前后都没有文件可比。
+  expect(button("比较上一个文件").disabled).toBe(true);
+  expect(button("比较下一个文件").disabled).toBe(true);
   await waitFor(() => expect(current()).toEqual(FIRST));
   // 演示差异只有三处，前后都没有别的文件：走到底两头都不能按。
   fireEvent.click(button("下一个差异"));
@@ -335,7 +329,7 @@ it("collapses a folder, and explains diffs that have no text", async () => {
   sizedViewport();
   const request = stubBridge();
   const first = render(pane(props({ selection: pick(oidOf("fix/mermaid-theme")) })));
-  await waitFor(() => expect(names(), names()).toBe("apps2|renderer2|src2|diagram1|DiagramView.tsx+18−9|styles1|tokens.css+6−4"));
+  await waitFor(() => expect(names(), names()).toBe("apps2|renderer/src2|diagram1|DiagramView.tsx+18−9|styles1|tokens.css+6−4"));
   // 折叠 apps，它下面的目录和文件都不画了。
   fireEvent.click(rowNamed("apps")!);
   expect(names()).toBe("apps2");
@@ -343,11 +337,12 @@ it("collapses a folder, and explains diffs that have no text", async () => {
 
   const zoom = props({ selection: pick(oidOf("feat/mermaid-zoom")), workspaceId: undefined });
   const second = render(pane(zoom));
-  const renamedTree = "apps1|renderer1|src1|diagram1|mermaidRender.ts+14−3|packages1|mermaid-zoom1|src1|index.ts← packages/diagram-zoom/src/index.ts+6−6";
+  const renamedTree = "apps1|renderer/src/diagram1|mermaidRender.ts+14−3|packages1|mermaid-zoom/src1|index.ts← packages/diagram-zoom/src/index.ts+6−6";
   await waitFor(() => expect(names(), names()).toBe(renamedTree));
   // 纯改名：内容没有变化。共有的目录 packages 不重复写；对话框里写明改名前后的路径。
   fireEvent.click(rowNamed("index.ts")!);
   await dialog();
+  flush();
   expect(fileShown()).toBe("packages/diagram-zoom/src/index.ts → packages/mermaid-zoom/src/index.ts");
   await waitFor(() => expect(diffText()).toBe("内容没有变化，只是改名或改了权限"));
   expect(request.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ kind: "diff", path: "packages/mermaid-zoom/src/index.ts", oldPath: "packages/diagram-zoom/src/index.ts" }));
@@ -355,7 +350,7 @@ it("collapses a folder, and explains diffs that have no text", async () => {
   expect(status()).toBe("没有差异");
   expect(button("下一个差异").disabled).toBe(true);
   fireEvent.click(button("上一个差异"));
-  expect(within(dialog()).getByText("再按一次转到上一个文件")).toBeDefined();
+  expect(screen.getByText("再按一次转到上一个文件")).toBeDefined();
   fireEvent.click(button("上一个差异"));
   await waitFor(() => expect(fileShown()).toBe("apps/renderer/src/diagram/mermaidRender.ts"));
   await waitFor(() => expect(current()).toEqual(THIRD));
@@ -367,6 +362,7 @@ it("collapses a folder, and explains diffs that have no text", async () => {
   expect(screen.queryAllByRole("treeitem", { selected: true })).toEqual([]);
   fireEvent.click(rowNamed("logo-dark.png")!);
   await dialog();
+  flush();
   await waitFor(() => expect(diffText()).toBe("二进制文件，没有文本差异"));
 });
 

@@ -253,6 +253,8 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
                   loadMore={log.loadMore}
                   selected={selected}
                   onSelect={selection => update({ selection })}
+                  columns={layout.columns}
+                  onColumns={columns => resize({ columns })}
                 />
                 : <div className="empty" role="status"><p>{logMessage}</p></div>}
               <SplitHandle

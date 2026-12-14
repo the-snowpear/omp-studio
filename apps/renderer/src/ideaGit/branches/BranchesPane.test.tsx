@@ -261,3 +261,18 @@ it("keeps branches and tags as plain rows when actions are not available, and st
     unmount();
   }
 });
+
+it("filters the branch tree by keyword and keeps the folders that lead to a match", () => {
+  const { container } = view([unit]);
+  const [local, remote, tags] = sections(container);
+  const filter = screen.getByRole("searchbox", { name: "筛选分支" });
+  fireEvent.change(filter, { target: { value: "zoom" } });
+  expect(within(local).queryByText("main")).toBeNull();
+  expect(within(local).getByText("feat")).toBeDefined();
+  expect(within(local).getByText("zoom")).toBeDefined();
+  expect(within(remote).getByText("feat")).toBeDefined();
+  expect(within(tags).getByText("没有匹配的分支")).toBeDefined();
+  fireEvent.change(filter, { target: { value: "v1" } });
+  expect(within(local).getByText("没有匹配的分支")).toBeDefined();
+  expect(within(tags).getByText("v1")).toBeDefined();
+});

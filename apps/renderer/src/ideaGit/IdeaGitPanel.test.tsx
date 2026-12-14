@@ -5,7 +5,10 @@ import type { ReactNode } from "react";
 import type { ClientEvent, GitFileChange, GitOperation, GitRepositoryReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { IdeaGitApi, IdeaGitBlame, IdeaGitRequest, IdeaGitRepositoryUnit } from "../../../desktop/src/idea-git-shared";
 
+import { DockProvider } from "../dock/DockContext";
+import { DockFloatingLayer } from "../dock/DockRegions";
 import { I18nProvider } from "../i18n";
+import { WORKBENCH_PANELS } from "../panels/registry";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { getPreviewIdeaGitBlame, getPreviewIdeaGitDiff, getPreviewIdeaGitDetails, getPreviewIdeaGitLog, getPreviewIdeaGitRefs, getPreviewIdeaGitRepositories } from "../preview/ideaGitPreview";
@@ -24,10 +27,17 @@ const untracked: GitFileChange = { path: "notes.md", index: "unmodified", worktr
 const ok = (operation: GitOperation) => Promise.resolve({ operation: operation.kind, message: `${operation.kind} completed` });
 
 /** jsdom 里元素没有尺寸。虚拟列表从 offsetWidth / offsetHeight 读滚动区的大小，再靠 ResizeObserver 跟着变；这里补上，行才会排出来。 */
+let frame = new Map<number, FrameRequestCallback>(), nextFrame = 0;
+function flush() { act(() => { const batch = frame; frame = new Map(); batch.forEach(fn => fn(0)); }); }
 function sizedViewport() {
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { const id = ++nextFrame; frame.set(id, fn); return id; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { frame.delete(id); });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1200);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("adaptive-workbench") ? new DOMRect(0, 0, 1200, 800) : new DOMRect(0, 0, 600, 400);
+  });
 }
 
 /** 桥直接拿演示数据回答，走的是真实的请求路径：发现只报根仓库，日志按窗口返回。 */
@@ -53,11 +63,11 @@ function workTree(changes: readonly GitFileChange[], operation?: GitRepositoryRe
 
 /** jsdom 不排版。手柄的形状决定它是竖是横：按 `width`×`height` 给它，别的元素都当作 600×400。 */
 const handleShape = (width: number, height: number) => vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-  return (this.classList.contains("idea-git-split") ? { width, height } : { width: 600, height: 400 }) as DOMRect;
+  return this.classList.contains("idea-git-split") ? new DOMRect(0, 0, width, height) : new DOMRect(0, 0, 600, 400);
 });
 
 const zh = (pane: ReactNode) => <I18nProvider forcedLanguage="zh">{pane}</I18nProvider>;
-const panel = (client: ClientStateSource) => <IdeaGitPanel client={client} workspaceId={workspaceId} repositoryRoot={root} visible />;
+const panel = (client: ClientStateSource) => <DockProvider definitions={WORKBENCH_PANELS}><div className="adaptive-workbench" /><IdeaGitPanel client={client} workspaceId={workspaceId} repositoryRoot={root} visible /><DockFloatingLayer /></DockProvider>;
 const previewPanel = (client: ClientStateSource) => zh(<PreviewModeProvider switchEnabled>{panel(client)}</PreviewModeProvider>);
 const menuItems = () => (screen.getAllByRole("menuitem") as HTMLElement[]).map(item => item.textContent);
 const groups = () => screen.getAllByRole("group").map(group => group.getAttribute("aria-label"));
@@ -67,7 +77,7 @@ const discoveries = (request: ReturnType<typeof stubBridge>) => request.mock.cal
 /** 左栏里名字叫 `name` 的那一行（文件夹下面的叶子只显示自己这一段名字）。 */
 const branchRow = (name: string) => screen.getByText(name, { selector: ".idea-git-label" }).closest<HTMLElement>(".idea-git-row")!;
 
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); flush(); frame.clear(); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("runs an operation from a branch row's menu end to end, then redoes the discovery and rereads the working tree", async () => {
   sizedViewport();
@@ -147,7 +157,7 @@ it("has no head row: Refresh sits at the end of the filter row, and the details 
   expect(refreshButton.closest(".idea-git-filters")).not.toBeNull();
   // 右栏一直在：没有选中提交时是未提交的更改，两根手柄都在。
   expect(document.querySelector(".idea-git-details")).not.toBeNull();
-  expect(screen.getAllByRole("separator")).toHaveLength(2);
+  expect([...document.querySelectorAll(".idea-git-split")]).toHaveLength(2);
 
   // 「刷新」重做发现、重读提交日志。
   const logs = request.mock.calls.filter(call => call[0].kind === "log").length;
@@ -319,10 +329,10 @@ it("resizes the panes from the handles between them, and remembers the sizes", a
   // 差异对话框默认并排；在里面换成统一查看器，也记在这里，下次打开还是统一。
   fireEvent.click(screen.getAllByRole("treeitem").find(element => element.textContent?.includes("package.json"))!);
   const diff = await screen.findByRole("dialog", { name: "差异" });
-  await waitFor(() => expect(document.querySelector(".idea-git-side")).not.toBeNull());
-  fireEvent.click(within(diff).getByRole("combobox", { name: "查看器" }));
-  fireEvent.click(screen.getByRole("option", { name: "统一查看器" }));
-  await waitFor(() => expect(document.querySelector(".idea-git-side")).toBeNull());
+  flush(); flush();
+  await waitFor(() => expect(document.querySelector(".idea-git-diff-scroll.diff-split")).not.toBeNull());
+  fireEvent.click(screen.getByRole("radio", { name: "上下对照" }));
+  await waitFor(() => expect(document.querySelector(".idea-git-diff-scroll.diff-split")).toBeNull());
   expect(JSON.parse(localStorage.getItem("omp.ideaGit.layout") ?? "{}")).toMatchObject({ viewer: "unified" });
 }, 10_000);
 
@@ -401,7 +411,7 @@ it("forgets the selected commit when the workspace changes to another repository
   sizedViewport();
   stubBridge();
   const setup = gitClientFixture(ok, async () => workTree([modified]));
-  const pane = (repositoryRoot: string) => zh(<IdeaGitPanel client={setup.client} workspaceId={workspaceId} repositoryRoot={repositoryRoot} visible />);
+  const pane = (repositoryRoot: string) => zh(<DockProvider definitions={WORKBENCH_PANELS}><div className="adaptive-workbench" /><IdeaGitPanel client={setup.client} workspaceId={workspaceId} repositoryRoot={repositoryRoot} visible /><DockFloatingLayer /></DockProvider>);
   const view = render(pane(root));
   const [, current] = await waitFor(() => logRows());
   fireEvent.click(current!);

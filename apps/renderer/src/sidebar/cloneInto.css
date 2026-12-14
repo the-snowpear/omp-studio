@@ -1,9 +1,11 @@
-/* Explorer「克隆到此处」对话框（CloneIntoDialog.tsx）。弹窗外壳复用上游的
-   create-project-* 类；本文件只定义 fork 自有的内部排版。
-   外壳宽度、标题栏间距用两条类名，才能盖过 workbench.css 里的 .create-project-*，
-   不依赖两个样式表的加载顺序（同 MoveProjectDialog 的 .project-move-dialog）。 */
-.create-project-modal.clone-into-dialog { width: min(540px, calc(100vw - 48px)); }
-.create-project-modal.clone-into-dialog:focus { outline: none; }
+/* Explorer「克隆到此处」窗口（CloneIntoDialog.tsx）。外壳是停靠层的聚焦浮窗（原生标题栏、
+   拖动、缩放、Esc 和焦点循环）；本文件只定义 fork 自有的内部排版。
+   内容占满浮窗：仓库多选的下拉和两栏面板跟着变宽，仓库名不用挤在 540px 里。 */
+.clone-into-dialog.clone-into-content { display: flex; flex-direction: column; height: auto; min-height: 0; }
+.clone-into-dialog:focus { outline: none; }
+/* 内容按自然高度排，窗口按它算高；批量行很多时由窗口上限和停靠层兜底，不在常规表单里出滚动条。 */
+.clone-into-content .create-project-body { flex: 0 0 auto; min-height: 0; }
+.clone-into-content .create-project-foot { flex: none; }
 .create-project-head.clone-into-head { align-items: flex-start; gap: var(--sp-14); }
 .clone-into-dialog .create-project-head h2 { margin: 0; font-size: calc(20px * var(--text-font-scale)); }
 .clone-into-icon {

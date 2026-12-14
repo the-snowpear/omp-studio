@@ -120,7 +120,7 @@ export function DockLauncher({ region, expanded, onExpand, fullscreen, onFullscr
 }) {
   const { definitions, layout, store, preferences, scope } = useDock();
   const copy = useDockCopy();
-  const available = definitions.filter(definition => definition.id !== "agent-detail" && !isInstancePanelId(definition.id) && !isScopedPanelId(definition.id));
+  const available = definitions.filter(definition => !definition.internal && definition.id !== "agent-detail" && !isInstancePanelId(definition.id) && !isScopedPanelId(definition.id));
   const byId = new Map(available.map(definition => [definition.id, definition]));
   const primary = PRIMARY.flatMap(id => byId.get(id) ?? []);
   const grouped = TOOL_GROUPS.flatMap(group => group.panels);

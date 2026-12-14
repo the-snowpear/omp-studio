@@ -68,8 +68,8 @@
 | `apps/desktop/src/git-clone-into.ts` | Host 实现：校验、解析目标目录、执行 `git clone` 与 From / To 分支步骤 |
 | `apps/desktop/test/git-clone-into.test.ts` | Host 测试 |
 | `apps/renderer/src/sidebar/ExplorerCloneInto.tsx` | 工具栏按钮与流程状态 |
-| `apps/renderer/src/sidebar/CloneIntoDialog.tsx` | 对话框 |
-| `apps/renderer/src/sidebar/cloneInto.css` | 对话框内部样式 |
+| `apps/renderer/src/sidebar/CloneIntoDialog.tsx` | 「克隆到此处」窗口内容（停靠层聚焦浮窗 `clone-into` 的内容，原生标题栏、Esc、焦点循环由停靠层给） |
+| `apps/renderer/src/sidebar/cloneInto.css` | 窗口内部样式；内容占满浮窗，仓库多选下拉跟着变宽 |
 | `apps/renderer/src/sidebar/cloneIntoProject.ts` | 发命令、等回执、取消 |
 | `apps/renderer/src/test/gitClientDouble.ts` | 测试用的 Git 命令客户端替身 |
 | `apps/renderer/src/sidebar/{cloneIntoProject,CloneIntoDialog,ExplorerCloneInto}.test.*` | 界面测试 |
@@ -231,9 +231,9 @@
 | `apps/renderer/src/ideaGit/SplitHandle.tsx`、`layout.ts` | 两栏之间的拖动手柄：拖动、方向键、Enter 或双击回默认；上下排时同一根手柄改的是高度。各栏拖过之后的大小、差异对话框用并排还是统一查看器都记在本机（`omp.ideaGit.layout`） |
 | `apps/renderer/src/ideaGit/useIdeaGitRepositories.ts`、`units.ts` | 发现：预览读演示数据，真实经桥找出日志单元；上游的仓库变化通知、手动刷新、面板可见时重做发现（面板自己的写操作做完时上游也会通知，面板不再自己重扫一遍），`changed` 通道只重读变了的单元的引用、并通知面板重读未提交的更改；发现之后让引擎盯住这些单元。`units.ts` 给当前仓库和显示用的名字 |
 | `apps/renderer/src/ideaGit/useIdeaGitWorkTrees.ts` | 各个仓库的上游读模型（`git.repository.get` 带 `repositoryPath`），给未提交的更改和写操作的对话框用 |
-| `apps/renderer/src/ideaGit/branches/{BranchesPane.tsx,branchTree.ts}` | 分支树；右键一行给出针对它的操作（本地分支可以推送到它的上游所在的远程），双击一行让提交日志只看它能到达的提交，并把这一行标出来。右键分组的标题给出不针对某个具体引用的操作（本地分支：新建分支、贮藏三项；远程分支：抓取、拉取、添加远程；标签：新建标签），右键某个远程那一行给出只对它的抓取、改地址、删除；一个远程都没有时「远程分支」这一组也留着 |
+| `apps/renderer/src/ideaGit/branches/{BranchesPane.tsx,branchTree.ts}` | 分支树；顶上按关键词筛选（匹配完整引用名，保留通向匹配项的目录）；右键一行给出针对它的操作（本地分支可以推送到它的上游所在的远程），双击一行让提交日志只看它能到达的提交，并把这一行标出来。右键分组的标题给出不针对某个具体引用的操作（本地分支：新建分支、贮藏三项；远程分支：抓取、拉取、添加远程；标签：新建标签），右键某个远程那一行给出只对它的抓取、改地址、删除；一个远程都没有时「远程分支」这一组也留着 |
 | `apps/renderer/src/ideaGit/log/*` | 提交日志：按窗口累加（`useIdeaGitLog.ts`，合并时间线一个窗口），摊成提交行（`logRows.ts`），虚拟列表和提交图 |
-| `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树；点文件弹出对话框看 Diff，提交说明和变更文件之间能拖动；没有选中提交时放未提交的更改，一个单元里能写的不止一个 worktree 时在上面换操作目标。`DiffDialog.tsx` 的工具栏照 IDEA 的 Repository Diff：上一个、下一个差异，比较上一个、下一个文件，并排、统一两种查看器；`DiffView.tsx` 画两种视图，`diffModel.ts` 把统一差异整理成一处处的差异和并排的行，`wordDiff.ts` 按词比出改动过的字 |
+| `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树；点文件在停靠层的聚焦浮窗（`idea-git-diff` 面板）里看 Diff，提交说明和变更文件之间能拖动；没有选中提交时放未提交的更改，一个单元里能写的不止一个 worktree 时在上面换操作目标。`DiffDialog.tsx` 的工具栏照 IDEA 的 Repository Diff：上一个、下一个差异，比较上一个、下一个文件，并排、统一两种查看器；窗口本身用原生标题栏、拖动、缩放、Esc 和焦点循环。版面沿用 Changes 面板的 `.ch-toolbar`、`.ch-detail-head`、`.dl` 行和词级 `mark`；`DiffView.tsx` 画两种视图，`diffModel.ts` 把统一差异整理成一处处的差异和并排的行，`wordDiff.ts` 按词比出改动过的字。变更文件树按 IDEA 的紧凑目录树合并单链目录；日志表头每列可拖宽，宽度记在 `omp.ideaGit.layout` 的 `columns` 里 |
 | `apps/renderer/src/ideaGit/blame/BlameView.tsx` | 逐行归属视图。入口：未提交的更改每一行的「归属」 |
 | `apps/renderer/src/ideaGit/filters/*` | 过滤栏和过滤状态。仓库过滤的弹层最上面是「全选」，跟着各个仓库的复选框走（全勾、全不勾、勾了一部分是不定）；按住 Ctrl 单击一个仓库只留它一个。一个都不勾时三栏都写「没有勾选仓库」 |
 | `apps/renderer/src/ideaGit/actions/*` | 写操作：操作定义（`operations.ts`）、对话框（可能落在几个仓库上时先选仓库；一个单元里能写的不止一个 worktree 时选操作目标）、流程（`useGitAction.ts`，逐个仓库执行、逐个汇报）。`gitExecute.ts` 是唯一调用上游写入口的文件。入口在具体的分支、标签、提交上，也在左栏分组的标题和某个远程那一行的右键菜单里 |
@@ -248,7 +248,7 @@
 除样式类和词典键外，改名都会被类型检查发现。
 
 - **Host**：`git-process.ts` 的 `HostProcessRunner`、`HostProcessError`，只在 `idea-git-process.ts` 里用。
-- **界面**：`dock/PanelRegistration.tsx` 的 `PanelRegistration`；`DeferredPanel.tsx` 的 `lazyPanel`；`preview/PreviewContext.tsx` 的 `usePreviewMode`；`hostError.ts` 的 `hostErrorMessage`、`waitReceipt`；`workbench/types.ts` 的 `ClientStateSource`；`fileBrowser/FileBrowserChrome.tsx` 的 `Popover`、`MenuEntries`、`MenuEntry`；`AppSelect.tsx` 的 `AppSelect`；`dock/SurfaceContext.tsx` 的 `useSurfaceDocument`；`WorkbenchCanvas.tsx` 里的 `client`、`activeWorkspace`；`client-contract` 的 `WorkspaceRecord.root`、`GitOperation`、`GitOperationResult`、`GitRepositoryReadModel`、`git.repository.get` 查询、`git.repository.changed` 事件、`client.subscribe`。
+- **界面**：`dock/PanelRegistration.tsx` 的 `PanelRegistration`；`dock/DockContext.tsx` 的 `useDockEngine`；`DeferredPanel.tsx` 的 `lazyPanel`；`preview/PreviewContext.tsx` 的 `usePreviewMode`；`hostError.ts` 的 `hostErrorMessage`、`waitReceipt`；`workbench/types.ts` 的 `ClientStateSource`；`fileBrowser/FileBrowserChrome.tsx` 的 `Popover`、`MenuEntries`、`MenuEntry`；`AppSelect.tsx` 的 `AppSelect`；`dock/SurfaceContext.tsx` 的 `useSurfaceDocument`；`conversation/ChangesPanel.tsx` 的 `FileStat`、`ChangeDelta`、`DiffDisplayMode`；`conversation/toolMeta.ts` 的 `splitDisplayPath`；`explorer-types.ts` 的 `fileTypeOf`、`iconNameFor`、`isSensitive`；`WorkbenchCanvas.tsx` 里的 `client`、`activeWorkspace`；`client-contract` 的 `WorkspaceRecord.root`、`GitOperation`、`GitOperationResult`、`GitRepositoryReadModel`、`git.repository.get` 查询、`git.repository.changed` 事件、`client.subscribe`。
 - **上游接缝（多仓库）**：`GitExecuteInput.repositoryPath`、`git.repository.get` 输入的 `repositoryPath`；`git-service.ts` 里 `#executeQueued` 对 `#readRepository` / `#assertRevision` 的调用方式。上游改这几处时接缝会冲突，合并后跑 `node --test apps/desktop/dist/test/idea-git-repository-path.test.js`。
 - **样式（不会报错，只会掉样式）**：`styles/` 里的 `btn`、`input`、`select`、`modal-backdrop`、`create-project-*`、`create-branch-*`、`icon-btn`、`spinner`；`dock/dock.css` 的 `.dock-panel-content` 和它的 `data-panel`、`data-dock-region`、`data-dock-auto-height` 属性（IdeaGit 靠它们在侧栏里占满高度，见 `ideaGit.css`）；词典键 `common.cancel`、`common.close`、`common.demo`。
 - **检查**：`scripts/check.mjs` 的 `staticChecks`、`plan.arch`。

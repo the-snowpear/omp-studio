@@ -1,8 +1,10 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { WorkspaceId } from "@omp-studio/client-contract";
 
 import type { IdeaGitChange, IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
 import { AppSelect } from "../../AppSelect";
+import { useDockEngine } from "../../dock/DockContext";
+import { PanelRegistration } from "../../dock/PanelRegistration";
 import type { MenuEntry } from "../../fileBrowser/FileBrowserChrome";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
@@ -62,8 +64,8 @@ export interface DetailsPaneProps {
   readonly onShowChanges: () => void;
 }
 
-/** 选中的变更文件，记着它属于哪个提交：差异按它读，换了提交就不再选中。 */
-type Picked = IdeaGitChange & { readonly oid: string };
+/** 选中的变更文件，记着它属于哪个提交和单元：差异按它读，换了提交或工作区就不再选中。 */
+type Picked = IdeaGitChange & { readonly oid: string; readonly repositoryRoot: string | undefined };
 
 interface UncommittedProps {
   readonly client: ClientStateSource;
@@ -142,14 +144,15 @@ function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, t
 }
 
 /**
- * [fork] 右栏：选中提交的说明、变更文件和针对它的操作；点文件弹出对话框看它的差异，说明和变更文件之间能拖动。
+ * [fork] 右栏：选中提交的说明、变更文件和针对它的操作；点文件在 `idea-git-diff` 聚焦浮窗里看它的差异，说明和变更文件之间能拖动。
  * 选中的提交是「单元 + 提交号」：详情、差异都用那个单元的根目录去读（从哪个 worktree 读都一样），操作也只落在那个单元上。
  * 没有选中提交时是未提交的更改，每一行可以点「归属」。
- * 点开的文件记着是哪个提交的：换了提交，对话框就关掉。关掉之后树里还选着最后看的那个文件。
+ * 点开的文件记着是哪个提交：换了提交，窗口就关掉。关掉之后树里还选着最后看的那个文件。
  */
 export function DetailsPane({ client, workspaceId, units, selection, changesUnit, onChangesUnit, target, onTarget, messageHeight, onMessageHeight, viewer, onViewer, visible, workTrees, actionsEnabled, onChanged, onSelectCommit, onShowChanges }: DetailsPaneProps) {
   const { t, resolvedLanguage } = useI18n();
   const actions = useActions();
+  const { store } = useDockEngine();
   const names = useMemo(() => unitNames(units), [units]);
   // 选中的提交所属的单元；它已经不参与了（被仓库过滤筛掉）就当作没有选中。
   const selectedUnit = selection?.unit;
@@ -161,7 +164,14 @@ export function DetailsPane({ client, workspaceId, units, selection, changesUnit
   const [viewing, setViewing] = useState<Picked | undefined>(undefined);
   const pickedHere = picked !== undefined && picked.oid === oid ? picked : undefined;
   const change = viewing !== undefined && viewing.oid === oid ? viewing : undefined;
-  // 这个提交的全部变更文件，按树的顺序：对话框里比较上一个、下一个文件在它们之间走。
+  // 换了提交或工作区：窗口里的差异已经不属于它，关掉（和换文件不同，换文件窗口不关）。
+  useEffect(() => {
+    if (viewing === undefined) return;
+    if (viewing.oid === oid && viewing.repositoryRoot === repositoryRoot) return;
+    setViewing(undefined);
+    store.dispatch({ type: "hide", panels: ["idea-git-diff"] });
+  }, [oid, repositoryRoot, store, viewing]);
+  // 这个提交的全部变更文件，按树的顺序：窗口里比较上一个、下一个文件在它们之间走。
   const files = useMemo(() => (details.data === undefined ? NO_CHANGES : changeRows(details.data.changes, OPEN).flatMap(row => (row.change === undefined ? [] : [row.change]))), [details.data]);
   // 未提交的更改看哪个仓库：选了的那个，没有就当前仓库。
   const changes = (changesUnit === undefined ? undefined : units.find(unit => unit.key === changesUnit)) ?? currentUnit(units);
@@ -223,24 +233,30 @@ export function DetailsPane({ client, workspaceId, units, selection, changesUnit
           <ChangesTree
             changes={data.changes.length > 0 ? data.changes : NO_CHANGES}
             selected={pickedHere?.path}
-            onSelect={entry => { const next = { ...entry, oid: data.oid }; setPicked(next); setViewing(next); }}
+            onSelect={entry => {
+              const next = { ...entry, oid: data.oid, repositoryRoot };
+              setPicked(next);
+              setViewing(next);
+              store.dispatch({ type: "open", panel: "idea-git-diff" });
+            }}
           />
         )}
       </section>
-      {change === undefined ? null : (
-        <DiffDialog
-          repositoryRoot={repositoryRoot}
-          oid={change.oid}
-          file={change}
-          files={files}
-          // 在对话框里换了文件：树里选中的也跟着换，关掉之后选的就是最后看的那个。
-          onFile={next => { const moved = { ...next, oid: change.oid }; setPicked(moved); setViewing(moved); }}
-          viewer={viewer}
-          onViewer={onViewer}
-          visible={visible}
-          onClose={() => setViewing(undefined)}
-        />
-      )}
+      <PanelRegistration panels={{
+        "idea-git-diff": visibility => change === undefined ? null : (
+          <DiffDialog
+            repositoryRoot={change.repositoryRoot}
+            oid={change.oid}
+            file={change}
+            files={files}
+            // 在窗口里换了文件：树里选中的也跟着换，关掉之后选的就是最后看的那个。
+            onFile={next => { const moved = { ...next, oid: change.oid, repositoryRoot: change.repositoryRoot }; setPicked(moved); setViewing(moved); }}
+            viewer={viewer}
+            onViewer={onViewer}
+            visible={visibility.visible}
+          />
+        ),
+      }} />
     </div>
   );
 }

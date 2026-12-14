@@ -9,6 +9,18 @@ import { ACTIONS, type ActionId, type ActionTarget, type ActionValues } from "..
 import { currentUnit, unitNames } from "../units";
 import { branchLabel, buildBranchTree, type BranchGrouping, type BranchLeaf, type BranchOrigin, type BranchTreeNode } from "./branchTree";
 
+/** 关键词只筛叶子；目录、远程、仓库节点留着，只要底下还有匹配的分支、标签。 */
+function pruneTree(nodes: readonly BranchTreeNode[], needle: string): readonly BranchTreeNode[] {
+  if (needle === "") return nodes;
+  const kept: BranchTreeNode[] = [];
+  for (const node of nodes) {
+    if (node.kind === "leaf") { if (node.name.toLocaleLowerCase().includes(needle)) kept.push(node); continue; }
+    const children = pruneTree(node.children, needle);
+    if (children.length > 0) kept.push({ ...node, children });
+  }
+  return kept;
+}
+
 interface BranchesPaneProps {
   /** 参与的单元，保持发现顺序。 */
   readonly units: readonly IdeaGitRepositoryUnit[];
@@ -231,6 +243,13 @@ export function BranchesPane({ units, grouping, onGrouping, shown, onShow }: Bra
   // 演示模式没有桌面桥，写操作一律不开放。
   const writable = actions?.enabled === true ? actions : undefined;
   const tree = useMemo(() => buildBranchTree(units, grouping), [units, grouping]);
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLocaleLowerCase();
+  const shownTree = useMemo(() => needle === "" ? tree : {
+    local: pruneTree(tree.local, needle),
+    remote: pruneTree(tree.remote, needle),
+    tags: pruneTree(tree.tags, needle),
+  }, [tree, needle]);
   const names = useMemo(() => unitNames(units), [units]);
   // 推送时默认用哪个远程：各单元的远程，按发现的顺序。
   const remotes = useMemo(() => [...new Set(units.flatMap(unit => unit.refs.remotes))], [units]);
@@ -274,6 +293,14 @@ export function BranchesPane({ units, grouping, onGrouping, shown, onShow }: Bra
     <div className="idea-git-branches">
       <div className="idea-git-pane-head">
         <span className="idea-git-title">{t("forkExt.ideaGit.branchesTitle")}</span>
+        <input
+          type="search"
+          className="input idea-git-filter-branches"
+          value={query}
+          aria-label={t("forkExt.ideaGit.filterBranches")}
+          placeholder={t("forkExt.ideaGit.filterBranches")}
+          onChange={event => setQuery(event.target.value)}
+        />
         {units.length > 1 ? (
           <AppSelect className="select" aria-label={t("forkExt.ideaGit.groupingTitle")} value={grouping} onChange={event => onGrouping(event.target.value as BranchGrouping)}>
             <option value="none">{t("forkExt.ideaGit.groupingNone")}</option>
@@ -292,22 +319,22 @@ export function BranchesPane({ units, grouping, onGrouping, shown, onShow }: Bra
             <span className="idea-git-detail">{unit.refs.head.oid?.slice(0, 7)}</span>
           </div>
         ))}
-        {tree.local.length > 0
-          ? tree.local.map((node, index) => <TreeNode key={`${branchLabel(node)}:${index}`} node={node} depth={0} icon="branch" {...leafProps} openMenu={pick} openRemote={openRemote} />)
-          : <p className="idea-git-hint">{units.every(unit => unit.refs.head.oid === undefined) ? t("forkExt.ideaGit.noCommits") : t("forkExt.ideaGit.noBranches")}</p>}
+        {shownTree.local.length > 0
+          ? shownTree.local.map((node, index) => <TreeNode key={`${branchLabel(node)}:${index}`} node={node} depth={0} icon="branch" {...leafProps} openMenu={pick} openRemote={openRemote} />)
+          : <p className="idea-git-hint">{needle !== "" ? t("forkExt.ideaGit.noBranchMatches") : units.every(unit => unit.refs.head.oid === undefined) ? t("forkExt.ideaGit.noCommits") : t("forkExt.ideaGit.noBranches")}</p>}
       </section>
       {/* 一个远程都没有时这一组也留着：「添加远程」从这里进。 */}
       <section className="idea-git-section">
         <SectionTitle icon="globe" label={t("forkExt.ideaGit.remoteBranches")} hint={titleHint} entries={titles?.remote} onOpen={openTitle} />
-        {tree.remote.length > 0
-          ? tree.remote.map((node, index) => <TreeNode key={`${branchLabel(node)}:${index}`} node={node} depth={0} icon="branch" {...leafProps} openMenu={remotePick} openRemote={openRemote} />)
-          : <p className="idea-git-hint">{t("forkExt.ideaGit.noRemotes")}</p>}
+        {shownTree.remote.length > 0
+          ? shownTree.remote.map((node, index) => <TreeNode key={`${branchLabel(node)}:${index}`} node={node} depth={0} icon="branch" {...leafProps} openMenu={remotePick} openRemote={openRemote} />)
+          : <p className="idea-git-hint">{needle !== "" ? t("forkExt.ideaGit.noBranchMatches") : t("forkExt.ideaGit.noRemotes")}</p>}
       </section>
       <section className="idea-git-section">
         <SectionTitle icon="tag" label={t("forkExt.ideaGit.tags")} hint={titleHint} entries={titles?.tags} onOpen={openTitle} />
-        {tree.tags.length > 0
-          ? tree.tags.map((node, index) => <TreeNode key={`${branchLabel(node)}:${index}`} node={node} depth={0} icon="tag" {...leafProps} openMenu={tagPick} openRemote={openRemote} />)
-          : <p className="idea-git-hint">{t("forkExt.ideaGit.noTags")}</p>}
+        {shownTree.tags.length > 0
+          ? shownTree.tags.map((node, index) => <TreeNode key={`${branchLabel(node)}:${index}`} node={node} depth={0} icon="tag" {...leafProps} openMenu={tagPick} openRemote={openRemote} />)
+          : <p className="idea-git-hint">{needle !== "" ? t("forkExt.ideaGit.noBranchMatches") : t("forkExt.ideaGit.noTags")}</p>}
       </section>
       {menu === undefined ? null : (
         <Popover {...("point" in menu.where ? { point: menu.where.point } : { anchor: menu.where.anchor })} onClose={() => setMenu(undefined)} label={menu.label}>

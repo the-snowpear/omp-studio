@@ -25,6 +25,13 @@ export const CHANGES_MIN = 72;
 /** 差异对话框的查看器：并排（IDEA 在提交日志里默认用的那种）或者统一。 */
 export type DiffViewerMode = "side" | "unified";
 
+/** 提交日志的列；每列都能拖宽。`graph` 是按侧泳道算出来的，默认不写死。 */
+export type LogColumn = "graph" | "hash" | "repository" | "summary" | "author" | "date";
+export type LogColumnWidths = Readonly<Record<LogColumn, number>>;
+export const LOG_COLUMNS: readonly LogColumn[] = ["graph", "hash", "repository", "summary", "author", "date"];
+export const LOG_COLUMN_MIN = 32;
+export const LOG_COLUMN_DEFAULTS: LogColumnWidths = { graph: 80, hash: 62, repository: 88, summary: 260, author: 96, date: 64 };
+
 export interface IdeaGitLayout {
   readonly branches: number;
   readonly details: number;
@@ -32,6 +39,8 @@ export interface IdeaGitLayout {
   readonly stackedDetails: number;
   readonly message: number;
   readonly viewer: DiffViewerMode;
+  /** 拖过提交日志的列之后才有；没拖过时按内容的宽窄自适应。 */
+  readonly columns?: LogColumnWidths | undefined;
 }
 
 const DEFAULTS: IdeaGitLayout = {
@@ -40,11 +49,19 @@ const DEFAULTS: IdeaGitLayout = {
 
 const size = (value: unknown, fallback: number): number => (typeof value === "number" && Number.isFinite(value) ? Math.min(LIMIT, Math.max(0, Math.round(value))) : fallback);
 
+function columns(value: unknown): LogColumnWidths | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (!LOG_COLUMNS.some(column => typeof raw[column] === "number")) return undefined;
+  return Object.fromEntries(LOG_COLUMNS.map(column => [column, Math.max(LOG_COLUMN_MIN, size(raw[column], LOG_COLUMN_DEFAULTS[column]))])) as LogColumnWidths;
+}
+
 export function readIdeaGitLayout(): IdeaGitLayout {
   try {
     const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
     const stored: unknown = raw ? JSON.parse(raw) : undefined;
     if (typeof stored !== "object" || stored === null) return DEFAULTS;
+    const logColumns = columns(Reflect.get(stored, "columns"));
     return {
       branches: size(Reflect.get(stored, "branches"), BRANCHES_DEFAULT),
       details: size(Reflect.get(stored, "details"), DETAILS_DEFAULT),
@@ -52,6 +69,7 @@ export function readIdeaGitLayout(): IdeaGitLayout {
       stackedDetails: size(Reflect.get(stored, "stackedDetails"), STACKED_DETAILS_DEFAULT),
       message: size(Reflect.get(stored, "message"), MESSAGE_DEFAULT),
       viewer: Reflect.get(stored, "viewer") === "unified" ? "unified" : "side",
+      ...(logColumns === undefined ? {} : { columns: logColumns }),
     };
   } catch {
     return DEFAULTS;

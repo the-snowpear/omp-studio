@@ -5,7 +5,7 @@
 .idea-git-demo { padding: 0 var(--sp-6); border-radius: var(--r-6); background: var(--amber-soft); color: var(--text-2); font-size: var(--fs-11); }
 
 /* 紧凑的一档：高 24px、12px 字，和同一行的小按钮、提交行一个尺度。过滤栏、分支栏和右栏顶上的下拉、对话框里选操作目标和选查看器的下拉都用它。 */
-.idea-git-filters .input, .idea-git-filters .select, .idea-git-pane-head .select, .idea-git-uncommitted-head .select, .idea-git-dialog-repository > .select, .idea-git-diff-toolbar .select {
+.idea-git-filters .input, .idea-git-filters .select, .idea-git-pane-head .select, .idea-git-pane-head .input, .idea-git-uncommitted-head .select, .idea-git-dialog-repository > .select, .idea-git-diff-toolbar .select {
   height: 24px;
   padding: 0 var(--sp-8);
   border-color: var(--border);
@@ -13,6 +13,8 @@
   background: var(--bg-inset);
   font-size: var(--fs-12);
 }
+/* 分支筛选框：和同一行的分组下拉一样高，尽量占满剩下的宽。 */
+.idea-git-pane-head .idea-git-filter-branches { flex: 1 1 auto; width: auto; min-width: 0; }
 
 /* 过滤栏（filters/FilterBar.tsx）。 */
 .idea-git-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); flex: none; }
@@ -72,9 +74,32 @@
 .idea-git-hint { margin: 0; padding-inline-start: var(--sp-6); color: var(--text-3); font-size: var(--fs-12); }
 
 /* 中栏：提交日志（log/LogPane.tsx）。行高 28px 就是 graphGeometry.ts 的 ROW_HEIGHT；最小宽度由面板给，手柄拖到这里就停。 */
-.idea-git-log { flex: 1 1 0; min-width: var(--idea-git-log-min); min-height: 0; overflow: auto; outline: none; color: var(--text-1); font-size: var(--fs-12); }
-.idea-git-log:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.idea-git-log { flex: 1 1 0; display: flex; flex-direction: column; min-width: var(--idea-git-log-min); min-height: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-12); }
+.idea-git-log-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; outline: none; }
+.idea-git-log-scroll:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .idea-git-body > .empty { flex: 1 1 0; min-width: var(--idea-git-log-min); min-height: 0; overflow: auto; }
+/* 表头：列名 + 每列右边的拖宽手柄。行和表头共用同一套列宽。
+   外面这层裁掉溢出，滚动行时把它的 scrollLeft 对上，标题行就跟着左右滚。 */
+.idea-git-log-head-scroll { flex: none; overflow: hidden; }
+.idea-git-log-head {
+  display: grid;
+  min-width: 100%;
+  align-items: stretch;
+  height: 24px;
+  box-sizing: border-box;
+  padding-inline-end: var(--sp-8);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.idea-git-log-col { position: relative; display: flex; align-items: center; min-width: 0; padding-inline: var(--sp-6); }
+.idea-git-log-col-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.idea-git-log-col-handle { position: absolute; top: 0; right: -3px; z-index: 2; width: 7px; height: 100%; cursor: col-resize; touch-action: none; outline: none; }
+.idea-git-log-col-handle::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 3px; width: 1px; background: var(--border-strong); }
+.idea-git-log-col-handle:hover::before, .idea-git-log-col-handle:focus-visible::before, .idea-git-log-col-handle.dragging::before { background: var(--accent-border); width: 2px; }
+.idea-git-log-head { grid-template-columns: var(--idea-git-log-columns, calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px)); }
+.idea-git-log-head[data-repository] { grid-template-columns: var(--idea-git-log-columns, calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px 88px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px)); }
 .idea-git-log-body { position: relative; }
 .idea-git-commit {
   position: absolute;
@@ -83,7 +108,7 @@
   height: 28px;
   display: grid;
   /* 作者、日期两栏挤的时候可以让出一点给说明；graphGeometry.ts 算泳道宽度时按最宽的那头留。 */
-  grid-template-columns: calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px);
+  grid-template-columns: var(--idea-git-log-columns, calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px));
   align-items: center;
   padding-inline-end: var(--sp-8);
   white-space: nowrap;
@@ -92,6 +117,8 @@
 .idea-git-commit:hover { background: var(--surface-hover); }
 .idea-git-commit[data-selected] { background: var(--selection); }
 
+/* 拖窄了提交图这一列时把画不下的线裁掉，不压到提交号上。 */
+.idea-git-graph-cell { display: flex; align-items: center; min-width: 0; overflow: hidden; }
 .idea-git-graph { display: block; }
 .idea-git-line { fill: none; stroke: currentColor; stroke-width: 2; }
 .idea-git-node { fill: currentColor; }
@@ -157,50 +184,23 @@
 .idea-git-counts [data-sign="del"] { color: var(--red); }
 .idea-git-old-path { overflow: hidden; max-width: 180px; color: var(--text-3); text-overflow: ellipsis; }
 
-/* 一个文件的差异（details/DiffView.tsx）：统一视图是一栏，并排视图是两栏加中间的分隔带。行高 20px 写在 DiffView.tsx 里。 */
-.idea-git-diff { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; }
-.idea-git-diff-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; outline: none; }
-.idea-git-diff-body { position: relative; min-width: max-content; font-family: var(--font-mono); font-size: var(--fs-11); }
-.idea-git-diff-line { position: absolute; left: 0; display: flex; height: 20px; line-height: 20px; white-space: pre; }
-.idea-git-diff-line[data-kind="add"] { background: var(--green-soft); }
-.idea-git-diff-line[data-kind="delete"] { background: var(--red-soft); }
-.idea-git-diff-line[data-kind="hunk"] { color: var(--text-3); background: var(--surface-2); }
-.idea-git-diff-no { flex: none; width: 44px; padding-inline-end: var(--sp-6); color: var(--text-3); text-align: end; user-select: none; }
-.idea-git-diff-mark { flex: none; width: 14px; color: var(--text-3); user-select: none; }
-.idea-git-diff-hunk { font-weight: 600; }
-/* 改动的行铺满一栏的宽，往右滚了也铺到视野的右边缘（滚过的距离记在栏的 --idea-git-scroll-left 上）；点一行是选中它所在的那处差异。 */
-.idea-git-diff-line { min-width: calc(100% + var(--idea-git-scroll-left, 0px)); }
-.idea-git-diff-text { flex: 1 1 auto; min-width: 0; }
-/* 和另一边比着改动过的词：在整行的底色上再深一层。 */
-.idea-git-diff-word { border-radius: var(--r-4); background: color-mix(in srgb, var(--green) 26%, transparent); }
-.idea-git-diff-word[data-kind="delete"] { background: color-mix(in srgb, var(--red) 26%, transparent); }
-/* 选中的那一处差异画一个框：左右两条线每一行都有，上下两条线只在头一行、末一行。 */
-.idea-git-diff-line[data-current]::after { content: ""; position: absolute; z-index: 2; inset: 0; pointer-events: none; border-inline: 1px solid var(--accent-border); }
-.idea-git-diff-line[data-current][data-edge~="top"]::after { border-top: 1px solid var(--accent-border); }
-.idea-git-diff-line[data-current][data-edge~="bottom"]::after { border-bottom: 1px solid var(--accent-border); }
-/* 并排视图（DiffView.tsx）：左边旧文件、右边新文件，一起上下滚，各自左右滚；行号贴在左边不跟着左右滚。
-   改动的行只给行号和文字上色，行本身不上色，行号才盖得住底下的字。 */
-.idea-git-side { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
-.idea-git-side-pane { flex: 1 1 0; min-width: 0; }
-.idea-git-side-pane .idea-git-diff-line[data-kind] { background: none; }
-.idea-git-side-pane .idea-git-diff-no { z-index: 1; padding-inline-start: var(--sp-8); background-color: var(--surface); position: sticky; left: 0; }
-.idea-git-side-pane .idea-git-diff-line[data-kind="add"] > .idea-git-diff-no { background-image: linear-gradient(var(--diff-add-bg), var(--diff-add-bg)); }
-.idea-git-side-pane .idea-git-diff-line[data-kind="delete"] > .idea-git-diff-no { background-image: linear-gradient(var(--diff-del-bg), var(--diff-del-bg)); }
-.idea-git-side-pane .idea-git-diff-line[data-kind="add"] > .idea-git-diff-text { background: var(--diff-add-bg); }
-.idea-git-side-pane .idea-git-diff-line[data-kind="delete"] > .idea-git-diff-text { background: var(--diff-del-bg); }
-/* 两段之间省略的没改动的行：一道线。 */
-.idea-git-side-gap { flex: 1 1 auto; align-self: center; height: 0; margin-inline: var(--sp-8); border-top: 1px solid var(--border); }
-/* 中间的分隔带：两边的改动用线连起来，纯删除、纯新增收成一个三角；选中的那一处填上底色。 */
-.idea-git-side-divider { position: relative; flex: none; width: 28px; overflow: hidden; border-inline: 1px solid var(--border-subtle); }
-.idea-git-side-links { position: absolute; inset: 0; width: 100%; height: 100%; }
-.idea-git-side-link { fill: none; stroke: var(--green); stroke-width: 1; cursor: pointer; pointer-events: stroke; }
-.idea-git-side-link[data-kind="deleted"] { stroke: var(--red); }
-.idea-git-side-link[data-current] { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke-width: 2; }
-/* 差异对话框里的工具栏（details/DiffDialog.tsx）：照 IDEA，左边是四个导航按钮和查看器，右边写有几处差异。 */
-.idea-git-diff-browser { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; }
-.idea-git-diff-toolbar { display: flex; flex: none; align-items: center; gap: var(--sp-4); padding: var(--sp-4) 0 var(--sp-8); border-top: 1px solid var(--border-subtle); }
+/* 一个文件的差异（details/DiffView.tsx）：内容和 Changes 面板共用同一套
+   `.ch-file-diff` / `.ch-file-diff-inner` / `.diff-head-row` / `.dl`。这里只补窗口布局和
+   「当前这一处差异」的框。 */
+.idea-git-diff-window { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; }
+.idea-git-diff-toolbar { flex: none; }
 .idea-git-diff-toolbar-sep { flex: none; width: 1px; height: 16px; margin-inline: var(--sp-4); background: var(--border); }
-.idea-git-diff-status { margin-inline-start: auto; padding-inline-end: var(--sp-4); color: var(--text-3); font-size: var(--fs-12); white-space: nowrap; }
+.idea-git-diff-status { color: var(--text-3); font-size: var(--fs-12); white-space: nowrap; }
+.idea-git-diff-head { flex: none; }
+.idea-git-diff { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; }
+/* `.ch-file-diff` 在 Changes 里是 360px 的卡片；窗口里占满剩下的高，字号用 Changes 宽版的 12px。 */
+.idea-git-diff-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; outline: none; }
+.idea-git-diff-scroll.ch-file-diff { max-height: none; font-size: var(--fs-12); }
+/* 选中的那一处差异画一个框：左右两条线每一行都有，上下两条线只在头一行、末一行。 */
+.idea-git-diff-scroll .dl[data-current] { position: relative; }
+.idea-git-diff-scroll .dl[data-current]::after { content: ""; position: absolute; z-index: 2; inset: 0; pointer-events: none; border-inline: 1px solid var(--accent-border); }
+.idea-git-diff-scroll .dl[data-current][data-edge~="top"]::after { border-top: 1px solid var(--accent-border); }
+.idea-git-diff-scroll .dl[data-current][data-edge~="bottom"]::after { border-bottom: 1px solid var(--accent-border); }
 /* 到了文件的头尾：「再按一次转到下一个文件」。下一个贴在差异的下方，上一个贴在上方（IDEA 也是这样）。 */
 .idea-git-diff-hint { position: absolute; z-index: 3; margin: 0; padding: var(--sp-2) var(--sp-8); border: 1px solid var(--border); border-radius: var(--r-6); background: var(--surface); color: var(--text-1); font-size: var(--fs-12); pointer-events: none; transform: translateX(-50%); left: 50%; }
 .idea-git-diff-hint[data-side="next"] { bottom: var(--sp-16); }
@@ -215,11 +215,6 @@
 .idea-git-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .modal.idea-git-dialog { width: 480px; max-width: calc(100vw - 32px); }
-/* 选中文件的差异放在对话框里看（details/DiffDialog.tsx）：比写操作的对话框大，差异在里面滚动。 */
-.create-project-modal.idea-git-diff-dialog { display: flex; flex-direction: column; width: min(1180px, calc(100vw - 48px)); height: min(720px, calc(100dvh - 48px)); }
-.idea-git-diff-dialog .create-project-head { flex: none; padding: var(--sp-16) var(--sp-20) var(--sp-12); }
-.idea-git-diff-dialog .create-project-head h2 { margin-top: 0; font-size: calc(18px * var(--text-font-scale)); }
-.idea-git-diff-dialog .create-project-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 0 var(--sp-20) var(--sp-16); }
 .idea-git-dialog-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: center; gap: var(--sp-8); margin-bottom: var(--sp-8); }
 .idea-git-dialog-row:has(.idea-git-check) { grid-template-columns: minmax(0, 1fr); }
 .idea-git-dialog-row label { color: var(--text-2); font-size: var(--fs-12); }
@@ -265,7 +260,7 @@
 .idea-git-check-all { padding-bottom: var(--sp-4); margin-bottom: var(--sp-2); border-bottom: 1px solid var(--border-subtle); font-weight: 600; }
 
 /* 合并时间线里的仓库列：88px，和 graphGeometry.ts 的 REPOSITORY_COLUMN 一致。 */
-.idea-git-commit[data-repository] { grid-template-columns: calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px 88px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px); }
+.idea-git-commit[data-repository] { grid-template-columns: var(--idea-git-log-columns, calc(var(--idea-git-lanes, 1) * 20px + var(--sp-8)) 62px 88px minmax(80px, 1fr) minmax(72px, 112px) minmax(52px, 64px)); }
 .idea-git-repository { overflow: hidden; color: var(--text-2); font-size: var(--fs-11); text-overflow: ellipsis; }
 
 /* 写操作先选仓库（actions/ActionDialog.tsx）；一个单元里能写的不止一个 worktree 时，旁边选操作目标（adrs/008）。 */

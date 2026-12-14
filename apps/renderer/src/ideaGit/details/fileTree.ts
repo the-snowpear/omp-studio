@@ -47,8 +47,20 @@ export function changeRows(changes: readonly IdeaGitChange[], collapsed: Readonl
   const rows: ChangeRow[] = [];
   const walk = (directory: Directory, depth: number): void => {
     for (const child of [...directory.directories.values()].sort(byName)) {
-      rows.push({ path: child.path, name: child.name, depth, change: undefined, count: child.count });
-      if (!collapsed.has(child.path)) walk(child, depth + 1);
+      // 和 IDEA 的紧凑目录树一样：只有一层子目录、自己又不直接放文件的目录，跟子目录合成一行（`main/java/com/...`）。
+      // 顶层目录不合并：源码根（`src`、`test`）单独一行，展开后才是完整的包路径。
+      let merged = child;
+      let name = child.name;
+      if (depth > 0) {
+        while (merged.files.length === 0 && merged.directories.size === 1) {
+          const [only] = merged.directories.values();
+          if (only === undefined) break;
+          merged = only;
+          name += `/${only.name}`;
+        }
+      }
+      rows.push({ path: merged.path, name, depth, change: undefined, count: merged.count });
+      if (!collapsed.has(merged.path)) walk(merged, depth + 1);
     }
     for (const entry of [...directory.files].sort(byName)) rows.push({ path: entry.change.path, name: entry.name, depth, change: entry.change, count: 0 });
   };
