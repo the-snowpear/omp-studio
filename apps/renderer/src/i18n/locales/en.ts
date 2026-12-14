@@ -4,8 +4,14 @@ import type { LocaleDictionary } from "./zh";
 export const en: LocaleDictionary = {
   chatComposer: chatComposerEn,
   content: {
+    part: { text: "Text", thinking: "Thinking", arguments: "Tool arguments", output: "Tool output", data: "Result data" },
+    continue: "Load more of this message", expand: "Show full content", collapse: "Collapse content", openDocument: "Open in a separate window",
+    readOnly: "Read only", copyPage: "Copy this page", previousPage: "Previous page", nextPage: "Next page", page: "Page {page}",
+    range: "Bytes {from}–{to} of {total}", changed: "Content changed. Reading from the first page.",
+    loading: "Loading…", retry: "Retry", cancel: "Cancel reading", close: "Close content window", resume: "Restore content window",
+    failed: "Content could not be loaded", redacted: "Redacted and unavailable", binary: "Binary image omitted", lost: "Original content unavailable",
     wrap: "Wrap lines", noWrap: "Turn off wrapping", fold: "Collapse code", unfold: "Show all {count} lines",
-    copyCode: "Copy code", copyCommand: "Copy command", copyFailed: "Copy failed", streaming: "Streaming",
+    copyFull: "Copy full content", copyCode: "Copy code", copyCommand: "Copy command", copyFailed: "Copy failed", streaming: "Streaming",
     copyMarkdown: "Copy Markdown table", copyTsv: "Copy tab-separated data", preview: "Preview",
     svgTitle: "SVG figure", chartTitle: "Table chart", saveSvg: "Download SVG", savePng: "Export PNG", exportFailed: "Export failed",
     canvas: { theme: "Follow theme", light: "Light canvas", grid: "Checkerboard canvas" },

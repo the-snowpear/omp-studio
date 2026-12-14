@@ -7,6 +7,7 @@ import { mermaidQueue } from "./conversation/LazyMermaid";
 import { performanceOptions } from "./performanceOptions";
 import { createConversationEngine } from "./conversation/conversationEngine";
 import { createSubagentConversationEngine } from "./conversation/subagentConversationEngine";
+import { expandedBlocksCache, INLINE_BLOCK_BYTES } from "./content/expandedBlocksCache";
 import { collectRendererResources } from "./rendererResources";
 import { ConversationPane } from "./conversation/ConversationPane";
 import { ConversationStore } from "./conversation/conversationStore";
@@ -110,7 +111,18 @@ export const renderWorkHarness = {
       .filter(([key]) => !key.startsWith("content.") || key === "content.active"));
     const before = retained();
     const peaks: Record<string, number> = {};
+    // Cross the shared 16 MiB limit while keeping a single conversation visible.
+    const owner = {};
+    const sessions = Array.from({ length: 10 }, (_, index) => expandedBlocksCache.scope(owner, String(index)));
+    const release = expandedBlocksCache.retain(sessions[0]!);
+    const keys: string[] = [];
     for (let i = 0; i < 50; i++) {
+      const scope = sessions[i % sessions.length]!;
+      for (let field = 0; field < 2; field++) {
+        const key = scope + ":" + i + ":" + field;
+        keys.push(key);
+        expandedBlocksCache.put(scope, key, key.padEnd(INLINE_BLOCK_BYTES, "."));
+      }
       const main = createConversationEngine({ preview: true, client: null, identity: null, canRead: true, runtimeConnected: false,
         previewItems: [{ kind: "message", itemId: `a${i}`, parentId: null, role: "assistant", createdAt: "now", content: [{ type: "text", text: `Synthetic lifecycle fixture **${i}**` }] }] });
       const child = createSubagentConversationEngine({ preview: true, client: null, target: { agentId: "child", toolCallId: "tool" }, runtimeConnected: false,
@@ -126,7 +138,10 @@ export const renderWorkHarness = {
       }
       if (main.getSnapshot().rows.length !== 0 || child.getSnapshot().rows.length !== 0) throw new Error("disposed engine retained rows");
     }
-    return { before, after: retained(), peaks };
+    const activeRetained = expandedBlocksCache.get(keys[0]!) !== undefined && expandedBlocksCache.get(keys[2]!) === undefined;
+    release();
+    for (const key of keys) expandedBlocksCache.remove(key);
+    return { before, after: retained(), peaks, activeRetained };
   },
   background(action: "start" | "feed" | "read" | "stop") {
     if (action === "start") {

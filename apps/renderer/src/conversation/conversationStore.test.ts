@@ -28,6 +28,73 @@ function create(session = "session") {
   return { sessionId, frames, store: new ConversationStore({ target: { sessionId }, identity: { sessionId }, generation: 1, scheduler: frames.frame }) };
 }
 
+it("continues thousands of paired tools in place without consuming history or duplicating live results", () => {
+  const { store, sessionId, frames } = create();
+  const calls = Array.from({ length: 2800 }, (_, i) => ({
+    type: "toolCall" as const, toolName: "bash", toolCallId: "call-" + i,
+  }));
+  const results = calls.map(({ toolCallId }) => ({ type: "toolResult" as const, isError: false, toolCallId, output: "done" }));
+  const first = { itemId: "owner", blockIndex: 1500, version: "part1" };
+  const next = { ...first, blockIndex: calls.length, version: "part2" };
+  const header = item("owner", "assistant", "");
+  const base = { headCursor: "head" as never, hasMoreBefore: false };
+  const before = item("ask", "user", "start");
+  store.hydrate({ ...base, olderCursor: "old" as never, hasMoreBefore: true,
+    items: [before, { ...header, content: calls.slice(0, first.blockIndex), contentCursor: first }] });
+  store.applyEvent({ kind: "conversation.tool.started", sessionId, turnId: "t", messageId: "owner", toolName: "bash",
+    toolCallId: calls[0]!.toolCallId, startedAt: "now" });
+  store.applyEvent({ kind: "conversation.tool.completed", sessionId, turnId: "t", toolCallId: calls[0]!.toolCallId,
+    completedAt: "now", result: results[0]! });
+  frames.flush();
+  const part = { ...base, items: [{ ...header, content: calls.slice(first.blockIndex), contentCursor: next }] };
+  store.mergeContent({ ...first, version: "another-branch" }, part);
+  expect(store.getSnapshot().rows[1]?.contentCursor).toEqual(first);
+  store.mergeContent(first, part);
+  store.mergeContent(first, part);
+  expect(store.getSnapshot().rows[1]?.contentCursor).toEqual(next);
+  const tail = { ...base, items: [{ ...header, content: results }] };
+  store.mergeContent(next, tail);
+  store.mergeContent(next, tail);
+  const { rows, state } = store.getSnapshot();
+  expect(rows).toHaveLength(2);
+  expect(rows[1]?.contentCursor).toBeUndefined();
+  expect(state.olderCursor).toBe("old");
+  expect(state.hasMoreBefore).toBe(true);
+  const row = rows[1];
+  const segment = row?.type === "assistant" ? row.segments[0] : undefined;
+  expect(segment?.type === "batch" && segment.tools.length).toBe(calls.length);
+  expect(segment?.type === "batch" && segment.tools.every(tool => tool.result?.toolCallId === tool.toolCallId)).toBe(true);
+  const merged = state.items[1];
+  expect(merged?.kind === "message" && merged.content.length).toBe(calls.length * 2);
+  store.dispose();
+});
+
+it("keeps recovery addresses on reply bodies, thinking and both fields of a tool result", () => {
+  const { store } = create();
+  const body = { ...item("owner", "assistant", ""), content: [
+    { type: "text", text: "first" }, { type: "thinking", text: "partial", truncated: true },
+    { type: "toolCall", toolName: "write", toolCallId: "reply", presentation: "reply", arguments: { content: "answer" }, truncated: true },
+    { type: "toolCall", toolName: "bash", toolCallId: "shell" },
+    { type: "toolResult", toolCallId: "shell", output: "hidden", isError: false, data: { replies: ["partial"] },
+      omissions: { output: { state: "redacted" }, data: { state: "deferred", ref: {
+        source: "archive", ref: "archive.opaque", totalBytes: 5500, part: "data", version: "v1",
+      } } } },
+  ] } satisfies ConversationMessageItem;
+  store.hydrate({ headCursor: "h" as never, hasMoreBefore: false, items: [body] });
+  const row = store.getSnapshot().rows[0];
+  expect(row).toMatchObject({ type: "assistant", segments: [
+    { type: "text" },
+    { type: "thinking", omittedFields: [{ location: { itemId: "owner", blockIndex: 1, part: "thinking" } }] },
+    { type: "text", text: "answer", omittedFields: [{ location: { toolCallId: "reply", part: "arguments" }, presentation: "reply" }] },
+    { type: "batch", tools: [{ omittedFields: [
+      { location: { toolCallId: "shell", part: "output" }, omission: { state: "redacted" } },
+      { location: { toolCallId: "shell", part: "data" }, omission: { state: "deferred" } },
+    ] }] },
+    { type: "text", text: "partial", omittedFields: [{ presentation: "replies" }] },
+  ] });
+  store.dispose();
+});
+
 it.each(["result", "nested call", "oversized latest", "aborted owner"] as const)("enforces the history budget when folding a %s", scenario => {
   const frames = scheduler(), sessionId = "session" as SessionId, turnId = "turn";
   const store = new ConversationStore({ target: { sessionId }, identity: { sessionId }, generation: 1, scheduler: frames.frame, maxBytes: 8192 });

@@ -13,6 +13,7 @@ import { isRasterBase64 } from "../terminalGraphics";
 export type ToolKind = string;
 
 export type ThinkView = {
+  readonly omittedFields?: readonly import("../content/blockReader").OmittedField[];
   readonly key: string;
   readonly text: string;
   readonly truncated?: boolean;

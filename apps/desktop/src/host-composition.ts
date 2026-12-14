@@ -125,7 +125,6 @@ import {
   StudioSessionDeleteService,
   FileSessionLeaseStore,
   defaultOmpAgentDir,
-  type SessionArchiveReadInput,
   type SessionPersistedAgentRecord,
 } from "@omp-studio/studio-host";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -910,15 +909,8 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       if (context.runtimeSession?.isResident?.(sessionId)) return undefined;
       return await currentArchiveReader().prefetch(sessionId) as ConversationTranscriptReadPage | undefined;
     },
-    readPage: async (input: {
-      readonly sessionId: string;
-      readonly agentId?: string;
-      readonly cursor?: string;
-      readonly limit?: number;
-    }, signal?: AbortSignal) => {
-      const page = await currentArchiveReader().readPage(input as unknown as SessionArchiveReadInput, signal);
-      return page as unknown as ConversationTranscriptReadPage;
-    },
+    readBlock: (input, signal) => currentArchiveReader().readBlock(input, signal),
+    readPage: (input, signal) => currentArchiveReader().readPage(input, signal),
     listPersistedAgents: async (sessionId: string) =>
       (await currentArchiveReader().listPersistedAgents(sessionId)).map(toPersistedStudioAgent),
     readRevision: async (sessionId: string) => await currentArchiveReader().readRevision(sessionId),

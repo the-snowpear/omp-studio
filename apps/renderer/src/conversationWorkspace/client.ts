@@ -107,7 +107,7 @@ export async function openReadyConversation(store: ConversationWorkspaceStore, t
 }
 
 function firstTranscriptPage(input: QueryInput<"session.transcript.readPage">): boolean {
-  return !input.cursor && !input.agentId && (input.limit ?? CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) === CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT;
+  return !input.cursor && !input.contentCursor && !input.agentId && (input.limit ?? CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) === CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT;
 }
 
 export function createConversationClient(open: () => Promise<{ client: StudioClient; owned: boolean; project?: ProjectReads; releaseProject?: () => void }>, waitForBody = false, cachedProject?: ProjectReads, allowRootProject = false, archive?: { target: StudioClient; workspaceId: import("@omp-studio/client-contract").WorkspaceId; sessionId?: import("@omp-studio/client-contract").SessionId }): StatefulClient {
@@ -223,7 +223,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
         const useProjectCache = name !== "projects.list"
           && (name !== "history.list" || (input as { workspaceId?: string }).workspaceId !== undefined);
         if (project && useProjectCache && isProjectRead(name)) return project.read(name, input);
-        const foreground = project && (name === "session.transcript.readPage" || name === "conversation.open") ? project.owner : undefined;
+        const foreground = project && (name === "session.transcript.readPage" || name === "session.transcript.readBlock" || name === "conversation.open") ? project.owner : undefined;
         if (foreground) foreground.foreground++;
         try {
           if (project && name === "session.transcript.readPage") {

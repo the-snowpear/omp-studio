@@ -33,6 +33,8 @@ import type { SessionManager } from "../../session/session-manager";
 import { StudioAgentConversationService } from "../services/agent-conversation-service";
 import { StudioBtwService } from "../services/btw-service";
 import { StudioCommandManifestService } from "../services/command-manifest-service";
+import { DeferredProjectionStore } from "../services/deferred-projection-store";
+import { publicToolCallId } from "../services/conversation-sanitizer";
 import { ConversationLiveProjector } from "../services/conversation-live-projector";
 import { ConversationProjectorHub } from "../services/conversation-projector-hub";
 import { createRuntimePerformanceSampler } from "../services/runtime-performance";
@@ -225,13 +227,19 @@ export function createStudioRuntimeServices({
 	const { agents, jobs } = createStudioAgentServices(session, registry, interaction, toolSession);
 	workbench.agentHub = agents;
 	workbench.views.agentPeersReader = () => agents.listPeers();
+	const projections = new DeferredProjectionStore();
 	const transcript = new StudioSessionTranscriptService(() => ({
+		projections,
 		runtimeEpoch: bridgeConfig.runtimeEpoch as number,
 		sessionId: session.sessionManager.getSessionId(),
 		sessionManager: session.sessionManager,
 		toolResult: toolCallId => mainConversation.toolResult(session.sessionManager.getSessionId(), toolCallId),
 	}));
-	const createConversationProjector = (target: AgentViewSession, runtimeEpoch: number): ConversationLiveProjector => {
+	const createConversationProjector = (
+		target: AgentViewSession,
+		runtimeEpoch: number,
+		agentId?: string,
+	): ConversationLiveProjector => {
 		const currentTarget = (): AgentViewSession => {
 			if ("current" in target && typeof target.current === "function") {
 				return target.current();
@@ -243,6 +251,24 @@ export function createStudioRuntimeServices({
 			return isLocalAgentSession(resolved) ? resolved.sessionManager : undefined;
 		};
 		const projector = new ConversationLiveProjector({
+			projections,
+			...(agentId && { agentId, parentSessionId: session.sessionManager.getSessionId() }),
+			persistedLeaf: () => currentTarget().sessionManager.getLeafId(),
+			settleProjection: async () => {
+				const owner = currentTarget();
+				if (isLocalAgentSession(owner)) await owner.settleInFlightMessagePersistence();
+				const branch = owner.sessionManager.getBranch();
+				const ids = new Set(branch.map(entry => entry.id));
+				const tools = new Set(
+					branch.flatMap(entry =>
+						entry.type === "message" && entry.message.role === "toolResult"
+							? [publicToolCallId(entry.message.toolCallId, "").id]
+							: [],
+					),
+				);
+				return (id, field) =>
+					ids.has(id) && (!field?.toolCallId || field.part === "arguments" || tools.has(field.toolCallId));
+			},
 			branchNav: (id, message) => {
 				const manager = localManager();
 				return manager ? completedMessageBranchNav(manager, id, message) : undefined;
@@ -318,10 +344,12 @@ export function createStudioRuntimeServices({
 		createChild: ref =>
 			ref.session === null || !isAgentViewSession(ref.session)
 				? undefined
-				: createConversationProjector(ref.session, bridgeConfig.runtimeEpoch as number),
+				: createConversationProjector(ref.session, bridgeConfig.runtimeEpoch as number, ref.id),
 	});
 	const agentConversation = new StudioAgentConversationService({
 		registry,
+		projections,
+		parentSessionId: () => session.sessionManager.getSessionId(),
 		toolResult: sessionId => toolCallId => conversation.toolResult(sessionId, toolCallId),
 		runtimeEpoch: () => bridgeConfig.runtimeEpoch as number,
 	});
@@ -449,6 +477,7 @@ export function createStudioRuntimeServices({
 			unsubscribeWorkerRevive();
 			unsubscribeLoopPause();
 			conversation.dispose();
+			projections.clear();
 			if (typeof session.sessionManager.clearReservedMessageIds === "function") {
 				session.sessionManager.clearReservedMessageIds();
 			}

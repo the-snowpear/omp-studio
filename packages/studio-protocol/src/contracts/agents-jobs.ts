@@ -1,5 +1,5 @@
 import type { AgentId, Generation, JobId, OpaqueCursor } from "./ids";
-import type { RichTextPart } from "./conversation";
+import type { RichTextPart, TranscriptContentCursor } from "./conversation";
 import type { JobWidgetView } from "./runtime-features";
 import type { JobActionsView } from "./job-actions";
 
@@ -226,7 +226,7 @@ export type AgentOperation =
   | { kind: "agent.revive"; agentId: AgentId; expectedGeneration: Generation }
   | { kind: "agent.release"; agentId: AgentId; expectedGeneration: Generation }
   | { kind: "agent.transcript.read"; agentId: AgentId; cursor?: OpaqueCursor; limit?: number }
-  | { kind: "agent.conversation.read"; agentId: AgentId; cursor?: OpaqueCursor; limit?: number }
+  | { kind: "agent.conversation.read"; agentId: AgentId; cursor?: OpaqueCursor; contentCursor?: TranscriptContentCursor; limit?: number }
   | { kind: "agent.subscribe"; level: "progress" | "events" };
 
 export type JobOperation =

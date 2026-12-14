@@ -40,7 +40,7 @@ const QUERY_NAMES: ReadonlySet<QueryName> = new Set([
   "history.locate", "history.list", "residents.list",
   "session.state", "home.get", "usage.get",
   "stats.dashboard", "session.transcript.read", "agent.transcript.read",
-  "agent.conversation.read", "session.transcript.readPage", "session.transcript.prefetch",
+  "agent.conversation.read", "session.transcript.readPage", "session.transcript.readBlock", "session.transcript.prefetch",
   "session.agents.list", "session.telemetry.read", "session.compaction.read",
 ]);
 
@@ -120,7 +120,7 @@ export class HistoryFacade {
         return { ok: true, queryName: request.queryName, result: await usage.dashboard(request.input as QueryInput<"stats.dashboard">) } as ClientQueryResponse;
       }
       case "session.transcript.read": {
-        const result = await this.#queryTranscript(request.input as { readonly cursor?: OpaqueCursor; readonly limit?: number });
+        const result = await this.#queryTranscript(request.input as QueryInput<"session.transcript.read">);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "agent.transcript.read": {
@@ -128,7 +128,11 @@ export class HistoryFacade {
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "agent.conversation.read": {
-        const result = await this.#queryAgentConversation(request.input as { readonly agentId: string; readonly cursor?: OpaqueCursor; readonly limit?: number });
+        const result = await this.#queryAgentConversation(request.input as QueryInput<"agent.conversation.read">);
+        return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
+      }
+      case "session.transcript.readBlock": {
+        const result = await this.#readBlock(request.input as QueryInput<"session.transcript.readBlock">, signal);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "session.transcript.readPage": {
@@ -325,10 +329,49 @@ export class HistoryFacade {
     return service.get();
   }
 
-  async #queryTranscript(input: {
-    readonly cursor?: OpaqueCursor;
-    readonly limit?: number;
-  }): Promise<ConversationTranscriptPage> {
+  async #readBlock(input: QueryInput<"session.transcript.readBlock">, signal?: AbortSignal) {
+    const { runtime, options, readLifetime } = this.#context;
+    const lifetime = signal ? AbortSignal.any([signal, readLifetime.signal]) : readLifetime.signal;
+    lifetime.throwIfAborted();
+    const snapshot = runtime.currentSnapshotRef();
+    const controller = runtime.runtimeSession();
+    const reader = options.runtime?.readBlock ?? controller?.readBlock?.bind(controller);
+    const online = reader && snapshot && snapshot.sessionId === input?.sessionId &&
+      (await runtime.queryCapabilities()).capabilities.some(entry => entry.id === "session.transcript.readBlock" && entry.grade !== "unavailable");
+    // A handle is meaningful to exactly one authority. The client retains the
+    // public locator and can resume at the old offset after a source change.
+    const switched = () => clientError("CURSOR_STALE", hostText("内容来源已更改。", "The content source changed."));
+    if (online) {
+      if (typeof input.ref === "string" && input.ref.startsWith("archive.")) throw switched();
+      try {
+        return await reader(input, lifetime);
+      } catch (cause) {
+        lifetime.throwIfAborted();
+        const error = cause as { code?: string; details?: { reason?: string } };
+        if (error.details?.reason === "block_unavailable") throw unavailableError(hostText("原内容已不可用。", "The original content is unavailable."));
+        if (!["CAPABILITY_UNAVAILABLE", "CONNECTION_FAILED", "OUTCOME_UNKNOWN", "RUNTIME_EPOCH_STALE"].includes(error.code ?? "")) {
+          throw toClientError(cause);
+        }
+      }
+    }
+    if (typeof input?.ref === "string" && input.ref.startsWith("runtime.")) throw switched();
+    if (!options.archive?.readBlock) throw unavailableError(hostText("当前连接无法回读内容。", "Content retrieval is unavailable for this connection."));
+    try {
+      return await options.archive.readBlock(input, lifetime);
+    } catch (cause) {
+      lifetime.throwIfAborted();
+      const code = (cause as { code?: string })?.code;
+      if (code === "WORKSPACE_MISMATCH" || code === "CURSOR_INVALID") {
+        throw clientError("INVALID_ARGUMENT", hostText("无法访问该会话内容。", "The requested session is outside the current scope."));
+      }
+      if (code === "SESSION_NOT_FOUND" || code === "AGENT_NOT_FOUND" || code === "UNAVAILABLE") {
+        throw unavailableError(hostText("原内容已不可用。", "The original content is unavailable."));
+      }
+      throw toClientError(cause);
+    }
+  }
+
+  async #queryTranscript(input: QueryInput<"session.transcript.read">): Promise<ConversationTranscriptPage> {
     if (!this.#context.runtime.hasSnapshot()) {
       throw unavailableError("session.transcript.read requires a connected Runtime");
     }
@@ -351,12 +394,7 @@ export class HistoryFacade {
     return page;
   }
 
-  async #queryArchiveTranscript(input: {
-    readonly sessionId: SessionId;
-    readonly agentId?: string;
-    readonly cursor?: OpaqueCursor;
-    readonly limit?: number;
-  }, signal?: AbortSignal): Promise<ConversationTranscriptReadPage> {
+  async #queryArchiveTranscript(input: QueryInput<"session.transcript.readPage">, signal?: AbortSignal): Promise<ConversationTranscriptReadPage> {
     const archive = this.#context.options.archive;
     if (archive === undefined) {
       throw unavailableError("session.transcript.readPage is not available");
@@ -415,11 +453,7 @@ export class HistoryFacade {
     }
   }
 
-  async #queryAgentConversation(input: {
-    readonly agentId: string;
-    readonly cursor?: OpaqueCursor;
-    readonly limit?: number;
-  }): Promise<ConversationTranscriptPage> {
+  async #queryAgentConversation(input: QueryInput<"agent.conversation.read">): Promise<ConversationTranscriptPage> {
     if (!this.#context.runtime.hasSnapshot()) {
       throw unavailableError("agent.conversation.read requires a connected Runtime");
     }

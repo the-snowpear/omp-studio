@@ -1,9 +1,45 @@
 import type { WorkTapeDetails } from "./generated/contracts/work-tape";
-import type {
-	StreamingAskPreview,
-	TurnLatencyMeta,
-	SkippedFallbackModel,
-	RefusalDumpSummary,
+import { StudioDomainError } from "./domain-error";
+import {
+	CONVERSATION_LIMITS,
+	CONTENT_PARTS,
+	READ_BLOCK_MAX_ENCODED_BYTES,
+	READ_BLOCK_MIN_ENCODED_BYTES,
+	type ConversationContentBlock,
+	type ConversationMessageItem,
+	type ConversationItem,
+	type ConversationCompactionItem,
+	type ConversationRole,
+	type ConversationMessageError,
+	type ConversationToolProgress,
+	type ConversationToolImage,
+	type JsonValue,
+	type StreamingAskPreview,
+	type SessionTranscriptReadBlockInput,
+	type TranscriptContentCursor,
+} from "./generated/contracts/conversation";
+export { CONVERSATION_LIMITS };
+export type {
+	ConversationContentBlock,
+	ConversationMessageItem,
+	ConversationItem,
+	ConversationCompactionItem,
+	ConversationRole,
+	ConversationMessageError,
+	ConversationToolProgress,
+	ConversationToolImage,
+	JsonValue,
+	SessionTranscriptReadBlockInput,
+	TranscriptContentCursor,
+};
+export type {
+	JsonPrimitive,
+	ConversationResetBoundaryItem,
+	ContentOmissions,
+	ContentOmission,
+	ContentLocation,
+	DeferredContentRef,
+	SessionTranscriptReadBlockResult,
 } from "./generated/contracts/conversation";
 export class StudioConversationError extends Error {
 	constructor(message: string) {
@@ -11,97 +47,6 @@ export class StudioConversationError extends Error {
 		this.name = "StudioConversationError";
 	}
 }
-
-export type JsonPrimitive = string | number | boolean | null;
-export type JsonValue = JsonPrimitive | readonly JsonValue[] | { readonly [key: string]: JsonValue };
-export type ConversationRole = "user" | "assistant" | "system" | "extension" | "advisor";
-/** MCP `notifications/progress`: `progress` of an optional `total`, with an optional phase message. */
-export interface ConversationToolImage {
-	readonly type: "image";
-	readonly mimeType: string;
-	readonly data: string;
-	readonly width?: number;
-	readonly height?: number;
-}
-
-export interface ConversationToolProgress {
-	progress: number;
-	total?: number;
-	message?: string;
-}
-
-export type ConversationContentBlock =
-	| { type: "text"; text: string; truncated?: boolean; advisor?: string; severity?: "nit" | "concern" | "blocker" }
-	| { type: "thinking"; text: string; truncated?: boolean }
-	| {
-			type: "toolCall";
-			presentation?: "reply";
-			toolCallId: string;
-			toolName: string;
-			arguments?: JsonValue;
-			truncated?: boolean;
-	  }
-	| {
-			type: "toolResult";
-			toolCallId: string;
-			toolName?: string;
-			output?: string;
-			data?: JsonValue;
-			isError: boolean;
-			truncated?: boolean;
-	  };
-
-export type ConversationMessageItem = {
-	kind: "message";
-	itemId: string;
-	parentId: string | null;
-	createdAt: string;
-	role: ConversationRole;
-	content: readonly ConversationContentBlock[];
-	excludeFromContext?: boolean;
-	asyncNotify?: boolean;
-	stepSummary?: string;
-	turnLatency?: TurnLatencyMeta;
-	branchNav?: { readonly index: number; readonly total: number; readonly siblingLeaves: readonly string[] };
-};
-
-export type ConversationCompactionItem = {
-	kind: "compaction";
-	itemId: string;
-	parentId: string | null;
-	createdAt: string;
-	summary: string;
-	method?: "spotlight" | "shake" | "normal" | "handoff" | "idle";
-	nativeMethod?: string;
-	cold?: boolean;
-	shortSummary?: string;
-	warning?: string;
-};
-
-export type ConversationResetBoundaryItem = {
-	kind: "resetBoundary";
-	itemId: string;
-	parentId: string | null;
-	createdAt: string;
-};
-
-export type ConversationItem = ConversationMessageItem | ConversationCompactionItem | ConversationResetBoundaryItem;
-
-/**
- * Why an assistant turn produced nothing. `provider`/`model` matter as much as
- * the text: a gateway that advertises a model through discovery but refuses to
- * serve it is only diagnosable from the pair that was actually requested.
- */
-export type ConversationMessageError = {
-	message: string;
-	skippedFallbackModels?: readonly SkippedFallbackModel[];
-	refusalDump?: RefusalDumpSummary;
-	source?: "provider" | "agentLoop";
-	/** Provider HTTP status when the failure came from a request. */
-	status?: number;
-	provider?: string;
-	model?: string;
-};
 
 export interface ConversationTranscriptPage {
 	runtimeEpoch: number;
@@ -144,23 +89,10 @@ export function conversationRedactKey(key: string): boolean {
 }
 
 /** Runtime dispatcher allow-list. session.history is advertised only after the reader exists. */
-export const STUDIO_CONVERSATION_DISPATCH_ALLOW_LIST = [SESSION_TRANSCRIPT_READ_KIND] as const;
-
-export const CONVERSATION_LIMITS = {
-	TRANSCRIPT_LIMIT_MIN: 1,
-	TRANSCRIPT_LIMIT_MAX: 100,
-	TRANSCRIPT_LIMIT_DEFAULT: 50,
-	TEXT_BLOCK_MAX_BYTES: 256 * 1024,
-	JSON_VALUE_MAX_BYTES: 256 * 1024,
-	JSON_VALUE_MAX_DEPTH: 12,
-	PAGE_MAX_BYTES: 768 * 1024,
-	CURSOR_MAX_CHARS: 1024,
-	ITEM_ID_MAX_CHARS: 256,
-	TOOL_NAME_MAX_CHARS: 256,
-	NOTICE_MESSAGE_MAX_CHARS: 16 * 1024,
-	DELTA_MAX_BYTES: 32 * 1024,
-	COMPACTION_SUMMARY_MAX_BYTES: 256 * 1024,
-} as const;
+export const STUDIO_CONVERSATION_DISPATCH_ALLOW_LIST = [
+	SESSION_TRANSCRIPT_READ_KIND,
+	"session.transcript.readBlock",
+] as const;
 
 export type ConversationRuntimeEvent =
 	| {
@@ -178,6 +110,7 @@ export type ConversationRuntimeEvent =
 			messageId: string;
 			blockId: string;
 			blockType: "text" | "thinking";
+			updateMode?: "append" | "replace";
 			delta: string;
 	  }
 	| {
@@ -256,6 +189,57 @@ function record(value: unknown): Record<string, unknown> {
 
 function nonEmptyString(value: unknown): value is string {
 	return typeof value === "string" && value.length > 0;
+}
+
+/** Called by the read dispatcher so bad requests get an INVALID_ARGUMENT receipt
+ * without tearing down an otherwise healthy authenticated connection. */
+export function parseSessionTranscriptReadBlockInput(value: unknown): SessionTranscriptReadBlockInput {
+	const input = value as SessionTranscriptReadBlockInput;
+	const id = (text: unknown) => nonEmptyString(text) && text.length <= 512 && !text.includes("\0");
+	const invalid = () => new StudioDomainError("INVALID_ARGUMENT", "Invalid transcript block request");
+	if (
+		!input ||
+		!id(input.sessionId) ||
+		(input.agentId !== undefined && !id(input.agentId)) ||
+		(input.childSessionId !== undefined && (!input.agentId || !id(input.childSessionId))) ||
+		(input.offset !== undefined && (!Number.isSafeInteger(input.offset) || input.offset < 0)) ||
+		(input.maxEncodedBytes !== undefined &&
+			(!Number.isSafeInteger(input.maxEncodedBytes) ||
+				input.maxEncodedBytes < READ_BLOCK_MIN_ENCODED_BYTES ||
+				input.maxEncodedBytes > READ_BLOCK_MAX_ENCODED_BYTES))
+	)
+		throw invalid();
+	const at = input.relocate;
+	if (at !== undefined) {
+		if (
+			!at ||
+			input.ref !== undefined ||
+			input.version !== undefined ||
+			!id(at.itemId) ||
+			!CONTENT_PARTS.includes(at.part) ||
+			(at.previousVersion !== undefined && !id(at.previousVersion)) ||
+			(at.toolCallId !== undefined && !id(at.toolCallId)) ||
+			(at.blockIndex !== undefined && (!Number.isSafeInteger(at.blockIndex) || at.blockIndex < 0)) ||
+			(at.blockIndex === undefined && at.toolCallId === undefined)
+		)
+			throw invalid();
+	} else if (!nonEmptyString(input.ref) || input.ref.length > 8192 || !id(input.version)) throw invalid();
+	return input;
+}
+
+export function parseContentCursor(cursor: TranscriptContentCursor | undefined, older: unknown) {
+	if (
+		cursor !== undefined &&
+		(older !== undefined ||
+			!cursor ||
+			!nonEmptyString(cursor.itemId) ||
+			!nonEmptyString(cursor.version) ||
+			!Number.isSafeInteger(cursor.blockIndex) ||
+			cursor.blockIndex <= 0)
+	) {
+		throw new StudioDomainError("INVALID_ARGUMENT", "Invalid transcript content cursor");
+	}
+	return cursor;
 }
 
 export function parseOpaqueConversationCursor(value: unknown): string {

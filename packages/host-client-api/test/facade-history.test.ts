@@ -135,3 +135,53 @@ test("history.locate prefers a case-insensitive exact ID match over longer prefi
     await facade.close();
   }
 });
+
+test("content reads negotiate the current session and never forward a handle to another authority", async () => {
+  const sessionId = "active" as SessionId;
+  let connected = true, supported = true;
+  const sent: string[] = [];
+  const result = (source: "runtime" | "archive") => ({
+    source, ref: source + ".ref", version: "v1", part: "text" as const, text: "ok", offset: 0, totalBytes: 2, truncated: false,
+  });
+  const facade = new StudioHostClientFacade({
+    authority: { authorityId: "id" as PublicAuthorityIdentity["authorityId"], authorityEpoch: 1 as PublicAuthorityIdentity["authorityEpoch"] },
+    platform: "win32", arch: "x64", backend: {} as HostBackend,
+    runtime: {
+      hello: () => connected ? { runtimeId: "runtime", runtimeEpoch: 3, classification: "managed" } : undefined,
+      snapshot: () => connected ? { sessionId, runtimeEpoch: 3 } as import("@omp-studio/studio-protocol").OperatorStateSnapshot : undefined,
+      readBlock: async input => { sent.push("live:" + (input.ref ?? "locate")); return result("runtime"); },
+    },
+    capabilityManifest: () => ({ profile: "limited", hash: "test", generatedAt: "now", capabilities: supported ?
+      [{ id: "session.transcript.readBlock", version: 1, grade: "stable", evidence: "test" }] : [] }),
+    archive: {
+      readPage: async () => { throw new Error("not a page"); },
+      readBlock: async (input, signal) => {
+        sent.push("archive:" + (input.ref ?? "locate"));
+        signal.throwIfAborted();
+        return result("archive");
+      },
+    },
+    commandManifest: () => undefined, catalog: { list: () => [] }, diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async () => ({ status: "installed", signature: "verified" }),
+  });
+  const read = (input: import("@omp-studio/client-contract").QueryInput<"session.transcript.readBlock">, signal?: AbortSignal) =>
+    facade.query({ queryName: "session.transcript.readBlock", input }, signal);
+  const locate = { sessionId, relocate: { itemId: "m", blockIndex: 0, part: "text" as const } };
+  try {
+    const online = await read(locate);
+    assert.ok(online.ok && online.result.source === "runtime");
+    connected = false;
+    const stale = await read({ sessionId, ref: "runtime.ref", version: "v1" });
+    assert.ok(!stale.ok && stale.error.code === "CURSOR_STALE");
+    const archive = await read(locate);
+    assert.ok(archive.ok && archive.result.source === "archive");
+    connected = true;
+    supported = false;
+    assert.ok((await read(locate)).ok);
+    supported = true;
+    const switched = await read({ sessionId, ref: "archive.ref", version: "v1" });
+    assert.ok(!switched.ok && switched.error.code === "CURSOR_STALE");
+    await read(locate, AbortSignal.abort());
+    assert.deepEqual(sent, ["live:locate", "archive:locate", "archive:locate"]);
+  } finally { await facade.close(); }
+});

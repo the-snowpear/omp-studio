@@ -1,3 +1,4 @@
+import { TruncatedBlockBar } from "../content";
 import { ShellView } from "./ShellView";
 import { JsonTree } from "./JsonTree";
 import { useI18n } from "../i18n";
@@ -2008,7 +2009,7 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
     <DefaultBody tool={tool} />;
   return (
     <ToolCardLive.Provider value={live}>
-      {tool.truncated === true ? <TruncationMark /> : null}
+      {tool.omittedFields?.length ? <TruncatedBlockBar fields={tool.omittedFields} /> : tool.truncated ? <TruncationMark /> : null}
       {declineNotice?.kind === "redirect" ? <aside className="tc-policy-notice" role="status" aria-label={t("toolInterceptor.redirect")}>
         <span className="tc-policy-icon" aria-hidden="true"><Icon name="steering" extra="sm" /></span>
         <div className="tc-policy-copy">

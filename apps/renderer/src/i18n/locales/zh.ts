@@ -4,8 +4,14 @@ type DeepString<T> = { readonly [K in keyof T]: T[K] extends string ? string : D
 const zhRaw = {
   chatComposer: chatComposerZh,
   content: {
+    part: { text: "正文", thinking: "思考", arguments: "工具参数", output: "工具输出", data: "结果数据" },
+    continue: "继续读取此消息", expand: "展开完整内容", collapse: "收起全文", openDocument: "在独立窗口查看",
+    readOnly: "只读", copyPage: "复制本页", previousPage: "上一页", nextPage: "下一页", page: "第 {page} 页",
+    range: "{from}–{to} 字节，共 {total} 字节", changed: "内容已更新，已从首页重新读取",
+    loading: "正在读取…", retry: "重试", cancel: "取消读取", close: "关闭内容窗口", resume: "还原内容窗口",
+    failed: "当前无法读取内容", redacted: "已脱敏，不可恢复", binary: "未包含二进制图像", lost: "原内容已不可用",
     wrap: "自动折行", noWrap: "关闭自动折行", fold: "收起代码", unfold: "展开全部 {count} 行",
-    copyCode: "复制代码", copyCommand: "复制命令", copyFailed: "复制失败", streaming: "流式输出中",
+    copyFull: "复制全文", copyCode: "复制代码", copyCommand: "复制命令", copyFailed: "复制失败", streaming: "流式输出中",
     copyMarkdown: "复制 Markdown 表格", copyTsv: "复制制表符分隔的数据", preview: "查看预览",
     svgTitle: "SVG 图形", chartTitle: "表格图表", saveSvg: "下载 SVG", savePng: "导出 PNG", exportFailed: "导出失败",
     canvas: { theme: "跟随主题", light: "浅色画布", grid: "棋盘格画布" },

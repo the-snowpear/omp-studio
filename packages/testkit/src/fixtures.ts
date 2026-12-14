@@ -392,6 +392,7 @@ const QUERY_INPUTS = {
   "agent.transcript.read": { agentId: AGENT_ID, limit: 50 },
   "agent.conversation.read": { agentId: AGENT_ID, limit: 50 },
   "session.transcript.readPage": { sessionId: SESSION_ID, limit: 50 },
+  "session.transcript.readBlock": { sessionId: SESSION_ID, relocate: { itemId: "m-1", blockIndex: 0, part: "text" } },
   "session.transcript.prefetch": { sessionId: SESSION_ID },
   "session.agents.list": { sessionId: SESSION_ID },
   "session.telemetry.read": { sessionId: SESSION_ID },
@@ -719,6 +720,10 @@ const QUERY_RESPONSES = {
     result: { sessionId: SESSION_ID, source: "live", semantics: "current-live", telemetry: { sessionId: SESSION_ID, capturedAt: "2026-08-16T00:00:00.000Z", tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 }, context: null } },
   },
   "session.transcript.prefetch": { ok: true, queryName: "session.transcript.prefetch", result: { status: "skipped" } },
+  "session.transcript.readBlock": {
+    ok: true, queryName: "session.transcript.readBlock",
+    result: { source: "archive", ref: "archive.fixture", version: "1", text: "hello", part: "text", offset: 0, truncated: false, totalBytes: 5 },
+  },
   "session.transcript.readPage": {
     ok: true,
     queryName: "session.transcript.readPage",

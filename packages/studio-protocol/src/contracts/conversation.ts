@@ -28,7 +28,70 @@ export interface ConversationAtomReference {
 }
 export type ConversationAtomReferences = Readonly<Record<string, ConversationAtomReference>>;
 
-export type ConversationContentBlock =
+export const CONTENT_PARTS = ["text", "thinking", "arguments", "output", "data"] as const;
+export type ContentPart = typeof CONTENT_PARTS[number];
+export type UnavailableReason = "binary_image" | "source_missing" | "evicted" | "unsupported";
+
+export interface DeferredContentRef {
+  readonly ref: string;
+  readonly version: string;
+  readonly totalBytes: number;
+  readonly part: ContentPart;
+  readonly source: "runtime" | "archive";
+}
+
+export type ContentOmission =
+  | { readonly state: "deferred"; readonly ref: DeferredContentRef }
+  | { readonly state: "unavailable"; readonly reason: UnavailableReason; readonly ref?: never }
+  | { readonly state: "redacted"; readonly ref?: never };
+export type ContentOmissions = Partial<Record<ContentPart, ContentOmission>>;
+
+/** Structural continuation of one public item, independent of the history cursor. */
+export interface TranscriptContentCursor {
+  readonly itemId: string;
+  readonly blockIndex: number;
+  readonly version: string;
+}
+
+export interface ContentLocation {
+  readonly itemId: string;
+  readonly blockIndex?: number;
+  readonly toolCallId?: string;
+  readonly part: ContentPart;
+}
+
+export const READ_BLOCK_MIN_ENCODED_BYTES = 16 * 1024;
+export const READ_BLOCK_DEFAULT_ENCODED_BYTES = 384 * 1024;
+export const READ_BLOCK_MAX_ENCODED_BYTES = 512 * 1024;
+
+export interface SessionTranscriptReadBlockBase {
+  readonly sessionId: SessionId;
+  readonly agentId?: AgentId;
+  readonly childSessionId?: SessionId;
+  /** UTF-8 byte offset in the public projection, never in its JSON envelope. */
+  readonly offset?: number;
+  readonly maxEncodedBytes?: number;
+}
+export interface SessionTranscriptReadBlockByRef extends SessionTranscriptReadBlockBase {
+  readonly ref: string;
+  readonly version: string;
+  readonly relocate?: never;
+}
+export interface SessionTranscriptReadBlockByRelocate extends SessionTranscriptReadBlockBase {
+  readonly relocate: ContentLocation & { readonly previousVersion?: string };
+  readonly ref?: never;
+  readonly version?: never;
+}
+export type SessionTranscriptReadBlockInput = SessionTranscriptReadBlockByRef | SessionTranscriptReadBlockByRelocate;
+export interface SessionTranscriptReadBlockResult extends DeferredContentRef {
+  readonly text: string;
+  readonly offset: number;
+  readonly nextOffset?: number;
+  readonly truncated: boolean;
+  readonly restartedFromZero?: true;
+}
+
+export type ConversationContentBlock = { omissions?: ContentOmissions } & (
   | { type: "text"; text: string; richText?: readonly RichTextPart[]; atomReferences?: ConversationAtomReferences; truncated?: boolean; advisor?: string; severity?: "nit" | "concern" | "blocker" }
   | { type: "thinking"; text: string; truncated?: boolean }
   | {
@@ -47,7 +110,8 @@ export type ConversationContentBlock =
       data?: JsonValue;
       isError: boolean;
       truncated?: boolean;
-    };
+    }
+);
 
 /** One-based index; each sibling resolves to its latest active content leaf. */
 export interface ConversationBranchNav {
@@ -122,6 +186,7 @@ export type ConversationMessageItem = {
   createdAt: string;
   role: ConversationRole;
   content: readonly ConversationContentBlock[];
+  contentCursor?: TranscriptContentCursor;
   richText?: readonly RichTextPart[];
   atomReferences?: ConversationAtomReferences;
   excludeFromContext?: boolean;
@@ -279,6 +344,7 @@ export const SESSION_TRANSCRIPT_READ_CONCURRENCY = "read-concurrent" as const;
 
 export type SessionTranscriptRead = {
   kind: typeof SESSION_TRANSCRIPT_READ_KIND;
+  contentCursor?: TranscriptContentCursor;
   cursor?: OpaqueCursor;
   limit?: number;
 };
@@ -307,11 +373,8 @@ export const CONVERSATION_CURSOR_NAMESPACE = "session.transcript.v1" as const;
 
 /**
  * Frozen size and safety limits. Projectors and tests must import these
- * rather than scattering magic numbers. Truncation of oversized native
- * content is a Runtime sanitizer concern (Commit B) and must set
- * `truncated: true`. The trust-boundary parsers below **reject** over-limit
- * public payloads so a buggy projector cannot pass a frame that exceeds the
- * Bridge budget.
+ * rather than scattering magic numbers. The live text window and JSON caps
+ * bound partial updates. Completed messages and pages use transcript-budget.
  */
 export const CONVERSATION_LIMITS = {
   TRANSCRIPT_LIMIT_MIN: 1,

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { SessionId } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
-import { createSubagentConversationEngine, subagentEngineInput, type SubagentConversationClient, type SubagentConversationSnapshot } from "./subagentConversationEngine";
+import { createSubagentConversationEngine, subagentEngineInput, type SubagentConversationClient, type SubagentConversationEngine, type SubagentConversationSnapshot } from "./subagentConversationEngine";
 import type { SubagentHubTarget } from "./toolMeta";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 
-export type UseSubagentConversationResult = SubagentConversationSnapshot & { loadOlder: () => void };
+export type UseSubagentConversationResult = SubagentConversationSnapshot & { loadOlder: () => void; loadContent: SubagentConversationEngine["loadContent"] };
 export function useSubagentConversation(input: { readonly preview: boolean; readonly previewStream?: boolean; readonly client: SubagentConversationClient | null; readonly target: SubagentHubTarget | null; readonly runtimeConnected: boolean; readonly parentSessionId?: SessionId; readonly liveSessionId?: SessionId; readonly visible?: boolean; readonly agentGeneration?: number }): UseSubagentConversationResult {
   const { resolvedLanguage } = useI18n();
   const previewLocale = input.preview ? resolvedLanguage : "";
@@ -22,5 +22,5 @@ export function useSubagentConversation(input: { readonly preview: boolean; read
   const snapshot = useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
   const current = useRef(engine); current.current = engine;
   const loadOlder = useRef(() => { void current.current.loadOlder(); }).current;
-  return { ...snapshot, loadOlder };
+  return { ...snapshot, loadOlder, loadContent: engine.loadContent };
 }

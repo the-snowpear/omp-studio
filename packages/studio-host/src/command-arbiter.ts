@@ -45,6 +45,7 @@ export class StudioHostError extends Error {
   constructor(
     readonly code: StudioErrorCode,
     message: string,
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "StudioHostError";
@@ -71,6 +72,7 @@ export function classifyOperation(operation: StudioOperation): CommandConcurrenc
     operation.kind === "agent.conversation.read" ||
     operation.kind === "agent.peers.list" ||
     operation.kind === SESSION_TRANSCRIPT_READ_KIND ||
+    operation.kind === "session.transcript.readBlock" ||
     operation.kind === "job.list" ||
     operation.kind === "job.get" ||
     operation.kind === "video.metadata" ||

@@ -98,6 +98,7 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"session.taskModel.set",
 	"session.history",
 	"session.transcript.read",
+	"session.transcript.readBlock",
 	"operator.manifest.get",
 	"operator.invoke",
 	"permissions.mode.set",

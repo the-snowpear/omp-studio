@@ -25,6 +25,27 @@ describe("createConversationEngine", () => {
     await engine.reload(); expect(query).toHaveBeenCalledTimes(2); engine.dispose();
   });
 
+  it.each([true, false])("reloads a rewritten row instead of retrying an expired structural cursor (live=%s)", async live => {
+    const contentCursor = { itemId: "user", blockIndex: 1, version: "before" };
+    const partial = { ...page, items: [{ ...page.items[0], contentCursor }] };
+    const query = vi.fn().mockResolvedValueOnce(live ? { ...opened, page: partial } : partial)
+      .mockRejectedValueOnce({ code: "CURSOR_STALE", message: "updated" })
+      .mockResolvedValueOnce(live ? opened : page);
+    const engine = createConversationEngine({ preview: false, client: client(query), identity: { sessionId, runtimeEpoch: epoch },
+      canRead: true, runtimeConnected: live, previewItems: [] });
+    try {
+      engine.start();
+      await vi.waitFor(() => expect(engine.getSnapshot().rows[0]?.contentCursor).toEqual(contentCursor));
+      const signal = new AbortController().signal;
+      await engine.loadContent(contentCursor, signal);
+      expect(query.mock.calls[1]).toEqual([live ? "session.transcript.read" : "session.transcript.readPage",
+        live ? { contentCursor } : { sessionId, contentCursor }, signal]);
+      expect(engine.getSnapshot().rows[0]?.contentCursor).toBeUndefined();
+      expect(engine.getSnapshot().rows).toHaveLength(1);
+      expect(query).toHaveBeenCalledTimes(3);
+    } finally { engine.dispose(); }
+  });
+
   it.each(["page", "error"])("ignores a pre-rewind open %s after the branch reload completes", async kind => {
     let resolveOld!: (page: ConversationOpenResult) => void;
     let rejectOld!: (error: unknown) => void;

@@ -269,7 +269,9 @@ export interface HostRuntimeAccess {
    * Optional test/composition seam. When omitted, the facade calls
    * `currentSession()?.readTranscript` / `session.readTranscript`.
    */
+  readonly readBlock?: (input: QueryInput<"session.transcript.readBlock">, signal: AbortSignal) => Promise<QueryResult<"session.transcript.readBlock">>;
   readonly readTranscript?: (input: {
+    readonly contentCursor?: import("@omp-studio/studio-protocol").TranscriptContentCursor;
     readonly cursor?: OpaqueCursor;
     readonly limit?: number;
   }) => Promise<ConversationTranscriptPage>;
@@ -287,6 +289,7 @@ export interface HostRuntimeAccess {
    * facade calls `currentSession()?.readAgentConversation`.
    */
   readonly readAgentConversation?: (input: {
+    readonly contentCursor?: import("@omp-studio/studio-protocol").TranscriptContentCursor;
     readonly agentId: string;
     readonly cursor?: OpaqueCursor;
     readonly limit?: number;
@@ -410,7 +413,9 @@ export type HostManagedSkillSources = (
 export interface HostSessionArchiveProvider {
   prefetch?(sessionId: string): Promise<ConversationTranscriptReadPage | undefined>;
   readCompaction?(sessionId: string): Promise<import("@omp-studio/studio-protocol").SessionCompactionRead>;
+  readBlock?(input: QueryInput<"session.transcript.readBlock">, signal: AbortSignal): Promise<QueryResult<"session.transcript.readBlock">>;
   readPage(input: {
+    readonly contentCursor?: import("@omp-studio/studio-protocol").TranscriptContentCursor;
     readonly sessionId: string;
     readonly agentId?: string;
     readonly cursor?: OpaqueCursor;

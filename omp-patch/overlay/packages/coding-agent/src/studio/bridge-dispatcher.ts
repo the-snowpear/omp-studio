@@ -21,6 +21,7 @@ import { StudioRemoteInteractionPort } from "./services/interaction-port";
 import { StudioPauseError } from "./services/pause-service";
 import { StudioPermissionControlService } from "./services/permission-control-service";
 import { captureStudioSessionInput, SessionControlService } from "./services/session-control-service";
+import { parseSessionTranscriptReadBlockInput } from "./conversation-protocol";
 import { StudioSessionTranscriptService } from "./services/session-transcript-service";
 import { expandSkillPrompts } from "./services/skill-prompt-expansion";
 import type { StudioStateProjector } from "./state-projector";
@@ -334,12 +335,12 @@ export class StudioBridgeDispatcher {
 			}
 			return;
 		}
-		if (operation.kind === "session.transcript.read") {
-			this.#dispatchTranscriptRead(request, send);
-			return;
-		}
-		if (operation.kind === "agent.conversation.read") {
-			void this.#dispatchAgentConversationRead(request, send);
+		if (
+			operation.kind === "session.transcript.read" ||
+			operation.kind === "session.transcript.readBlock" ||
+			operation.kind === "agent.conversation.read"
+		) {
+			void this.#dispatchTranscriptRead(request, send);
 			return;
 		}
 		if (operation.kind === "interaction.respond") {
@@ -595,42 +596,24 @@ export class StudioBridgeDispatcher {
 		return this.#executeSessionOperation(operation, commandId);
 	}
 
-	#dispatchTranscriptRead(request: StudioRequest, send: StudioBridgeSend): void {
+	async #dispatchTranscriptRead(request: StudioRequest, send: StudioBridgeSend): Promise<void> {
 		const operation = request.operation;
-		if (operation.kind !== "session.transcript.read") return;
-		const commandId = crypto.randomUUID();
 		try {
 			if (request.runtimeEpoch !== this.runtime.runtimeEpoch) {
 				throw new StudioRuntimeCommandError("RUNTIME_EPOCH_STALE", "Runtime epoch is stale");
 			}
-			const result = this.#transcript.read({ cursor: operation.cursor, limit: operation.limit });
-			send(`receipt-completed:${commandId}`, {
-				type: "studio.receipt",
-				requestId: request.requestId,
-				commandId,
-				runtimeEpoch: this.runtime.runtimeEpoch,
-				stateVersion: this.projector.stateVersion,
-				status: "completed",
-				result,
-			});
-		} catch (error) {
-			this.#reject(request, protocolError(error), send, false);
-		}
-	}
-
-	async #dispatchAgentConversationRead(request: StudioRequest, send: StudioBridgeSend): Promise<void> {
-		const operation = request.operation;
-		if (operation.kind !== "agent.conversation.read") return;
-		const commandId = crypto.randomUUID();
-		try {
-			if (request.runtimeEpoch !== this.runtime.runtimeEpoch) {
-				throw new StudioRuntimeCommandError("RUNTIME_EPOCH_STALE", "Runtime epoch is stale");
-			}
-			const result = await this.runtime.services.agentConversation.read({
-				agentId: operation.agentId,
-				...(operation.cursor === undefined ? {} : { cursor: operation.cursor }),
-				...(operation.limit === undefined ? {} : { limit: operation.limit }),
-			});
+			let result;
+			if (operation.kind === "session.transcript.readBlock") {
+				const input = parseSessionTranscriptReadBlockInput(operation);
+				result = input.agentId
+					? await this.runtime.services.agentConversation.readBlock(input)
+					: this.#transcript.readBlock(input);
+			} else if (operation.kind === "agent.conversation.read") {
+				result = await this.runtime.services.agentConversation.read(operation);
+			} else if (operation.kind === "session.transcript.read") {
+				result = this.#transcript.read(operation);
+			} else return;
+			const commandId = crypto.randomUUID();
 			send(`receipt-completed:${commandId}`, {
 				type: "studio.receipt",
 				requestId: request.requestId,

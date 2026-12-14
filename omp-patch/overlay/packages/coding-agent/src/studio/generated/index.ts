@@ -82,6 +82,7 @@ export * as tan from "./contracts/tan";
 export * as telemetry from "./contracts/telemetry";
 export * as timeTravel from "./contracts/time-travel";
 export * as todoBackend from "./contracts/todo-backend";
+export * as transcriptBudget from "./contracts/transcript-budget";
 export * as webmcp from "./contracts/webmcp";
 export * as workTape from "./contracts/work-tape";
 export * as workbench from "./contracts/workbench";

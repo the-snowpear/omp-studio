@@ -1,3 +1,4 @@
+import { DeferredProjectionStore } from "../src/studio/services/deferred-projection-store";
 import { describe, expect, spyOn, test } from "bun:test";
 import * as os from "node:os";
 import * as modelMentionSyntax from "@oh-my-pi/pi-coding-agent/session/model-mention-syntax";
@@ -478,14 +479,18 @@ describe("StudioSessionTranscriptService", () => {
 	test("huge tool results are truncated and stay within the page byte budget", () => {
 		using tempDir = TempDir.createSync("@omp-studio-transcript-huge-");
 		const manager = SessionManager.create(tempDir.path(), tempDir.path());
-		const huge = "x".repeat(CONVERSATION_LIMITS.JSON_VALUE_MAX_BYTES + 4096);
+		const huge = "x".repeat(CONVERSATION_LIMITS.PAGE_MAX_BYTES + 4096);
 		manager.appendMessage(toolResult("call-huge", "Bash", huge, false));
 		const page = serviceFor(manager).read();
 		const block =
 			page.items[0] && page.items[0].kind === "message"
 				? page.items[0].content.find(item => item.type === "toolResult")
 				: undefined;
-		expect(block).toMatchObject({ type: "toolResult", truncated: true });
+		expect(block).toMatchObject({
+			type: "toolResult",
+			truncated: true,
+			omissions: { output: { state: "deferred" } },
+		});
 		expect(new TextEncoder().encode(JSON.stringify(page)).byteLength).toBeLessThanOrEqual(
 			CONVERSATION_LIMITS.PAGE_MAX_BYTES,
 		);
@@ -884,4 +889,63 @@ test("a persisted step caption belongs to its assistant, and a cold-compaction m
 	expect(items).toHaveLength(2);
 	expect(items[0]).toMatchObject({ itemId: "step", stepSummary: "Read the file" });
 	expect(items[1]).toMatchObject({ itemId: "compact", method: "spotlight", cold: true });
+});
+
+test("deferred text falls back after memory eviction, follows appends, and cannot cross a rewind", async () => {
+	const manager = SessionManager.inMemory();
+	const projections = new DeferredProjectionStore(1024 * 1024);
+	const scope = {
+		sessionId: manager.getSessionId() as import("../src/studio/generated/contracts/ids").SessionId,
+		runtimeEpoch: 3,
+	};
+	const service = new StudioSessionTranscriptService(() => ({ ...scope, projections, sessionManager: manager }));
+	const text = "x".repeat(900_000);
+	const add = (value: string) => {
+		const id = manager.appendMessage(userMessage(value));
+		const item = service.read({ limit: 1 }).items[0];
+		const omitted = item?.kind === "message" && item.content[0]?.omissions?.text;
+		if (item?.kind !== "message" || !omitted || omitted.state !== "deferred")
+			throw new Error("Expected a recoverable field");
+		projections.retain(scope, { ...item, content: [{ type: "text", text: value }] }, item, id);
+		return omitted.ref;
+	};
+	try {
+		const parent = manager.appendMessage(userMessage("before"));
+		const ref = add(text);
+		projections.confirm(scope, () => true);
+		expect(projections.diagnostics.persisted).toBe(1);
+		add("y" + text);
+		expect(projections.diagnostics).toMatchObject({ pending: 1, persisted: 0 });
+		const input = { sessionId: scope.sessionId, ref: ref.ref, version: ref.version, offset: 840_000 };
+		expect(service.readBlock(input).text).toBe(text.slice(input.offset));
+		manager.branch(parent);
+		expect(() => service.readBlock(input)).toThrow(/changed/);
+	} finally {
+		projections.clear();
+		await manager.close();
+	}
+});
+
+test("tool argument redaction has no recovery path, and a large public RichText body is serialized once", async () => {
+	const manager = SessionManager.inMemory();
+	try {
+		const text = "hello".repeat(80_000);
+		manager.appendMessage({ ...userMessage(text), richText: [{ type: "md", data: text }] });
+		const itemId = manager.appendMessage(
+			assistantMessage([
+				{ type: "toolCall", id: "private", name: "read", arguments: { password: "do-not-publish", path: "notes" } },
+			]),
+		);
+		const service = serviceFor(manager);
+		const page = service.read();
+		expect(JSON.stringify(page)).not.toContain("do-not-publish");
+		expect(JSON.stringify(page).split(text)).toHaveLength(2);
+		expect(page.items[1]).toMatchObject({ content: [{ omissions: { arguments: { state: "redacted" } } }] });
+		const sessionId = manager.getSessionId() as import("../src/studio/generated/contracts/ids").SessionId;
+		expect(() =>
+			service.readBlock({ sessionId, relocate: { itemId, part: "arguments", toolCallId: "private" } }),
+		).toThrow(/unavailable/);
+	} finally {
+		await manager.close();
+	}
 });

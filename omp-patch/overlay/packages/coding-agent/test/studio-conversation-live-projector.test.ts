@@ -1,3 +1,6 @@
+import { StudioSessionTranscriptService } from "../src/studio/services/session-transcript-service";
+import type { SessionId } from "../src/studio/generated/contracts/ids";
+import { DeferredProjectionStore } from "../src/studio/services/deferred-projection-store";
 import { describe, expect, test } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, AssistantMessageEvent, UserMessage } from "@oh-my-pi/pi-ai";
@@ -451,7 +454,7 @@ describe("ConversationLiveProjector", () => {
 		);
 	});
 
-	test("caps a growing live block before publishing or retaining more than the item limit", () => {
+	test("caps a growing delta window and restores the full public text on completion", () => {
 		const { projector, events } = createProjector();
 		const huge = "x".repeat(CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES + 32);
 		const message = assistant([{ type: "text", text: huge }]);
@@ -467,8 +470,7 @@ describe("ConversationLiveProjector", () => {
 		expect(completed?.kind === "conversation.message.completed" && completed.item.content).toEqual([
 			{
 				type: "text",
-				text: "x".repeat(CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES),
-				truncated: true,
+				text: huge,
 			},
 		]);
 	});
@@ -677,7 +679,7 @@ describe("ConversationLiveProjector", () => {
 		const hugeDone = events.find(
 			event => event.kind === "conversation.tool.completed" && event.toolCallId === "call-huge",
 		);
-		expect(hugeDone?.kind === "conversation.tool.completed" && hugeDone.result.truncated).toBe(true);
+		expect(hugeDone?.kind === "conversation.tool.completed" && hugeDone.result.output).toBe(huge);
 		expect(wireAll(events).length).toBe(events.length);
 		expect(diagnostics.length).toBeGreaterThanOrEqual(0);
 	});
@@ -1406,4 +1408,115 @@ test("a late step caption updates its original assistant row", async () => {
 		item: { itemId: "m1", stepSummary: "Checked the file" },
 	});
 	projector.dispose();
+});
+
+test("bounded live completions are readable from the subscriber before any session write", () => {
+	const { projector, events } = createProjector();
+	const service = new StudioSessionTranscriptService(() => ({
+		sessionId: projector.sessionId,
+		runtimeEpoch: projector.runtimeEpoch,
+		projections: projector.projections,
+		sessionManager: { getSessionId: () => projector.sessionId, getLeafId: () => null, getBranch: () => [] },
+	}));
+	const bodies = Array.from({ length: 6 }, (_, i) => String(i) + "😺".repeat(50 * 1024));
+	const message = assistant(bodies.map(text => ({ type: "text", text })));
+	const immediate: string[] = [];
+	const sessionId = projector.sessionId as SessionId;
+	projector.onEvent(event => {
+		if (event.kind !== "conversation.message.completed") return;
+		for (const block of event.item.content) {
+			const omission = block.omissions?.text;
+			if (omission?.state !== "deferred") continue;
+			const { ref, version } = omission.ref;
+			immediate.push(service.readBlock({ sessionId, ref, version }).text);
+		}
+	});
+	try {
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "message_start", message });
+		projector.project({ type: "message_end", message });
+		expect(immediate).toEqual(bodies);
+		expect(projector.projections.diagnostics.pending).toBe(6);
+		expect(
+			events.every(event => Buffer.byteLength(JSON.stringify(event)) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES),
+		).toBe(true);
+	} finally {
+		projector.dispose();
+	}
+	expect(projector.projections.diagnostics.bytes).toBe(0);
+});
+
+test("a tool completion is independently recoverable and spilled data survives until confirmation", () => {
+	const projections = new DeferredProjectionStore(1024);
+	const events: ConversationRuntimeEvent[] = [];
+	const sessionId = "pending" as SessionId;
+	const projector = new ConversationLiveProjector({
+		sessionId,
+		runtimeEpoch: 1,
+		reserveMessageId: () => "m",
+		projections,
+	});
+	projector.onEvent(event => events.push(event));
+	const service = new StudioSessionTranscriptService(() => ({
+		sessionId,
+		runtimeEpoch: 1,
+		projections,
+		sessionManager: { getSessionId: () => sessionId, getLeafId: () => null, getBranch: () => [] },
+	}));
+	const output = "中文\\\n".repeat(100_000);
+	const details = { summary: "Read", rows: "x".repeat(900_000) };
+	try {
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "tool_execution_start", toolCallId: "read", toolName: "Read", args: {} });
+		projector.project({
+			type: "tool_execution_end",
+			toolCallId: "read",
+			toolName: "Read",
+			result: {
+				content: [{ type: "text", text: output }],
+				details,
+			},
+			isError: false,
+		});
+		const event = events.find(e => e.kind === "conversation.tool.completed");
+		if (event?.kind !== "conversation.tool.completed") throw new Error("Missing completion");
+		expect(Buffer.byteLength(JSON.stringify(event))).toBeLessThanOrEqual(CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+		expect(projections.diagnostics).toMatchObject({ spilled: 2, pending: 2, bytes: 0 });
+		for (const part of ["output", "data"] as const) {
+			const omitted = event.result.omissions?.[part];
+			if (omitted?.state !== "deferred") throw new Error("Missing projection");
+			const { ref, version } = omitted.ref;
+			let offset = 0,
+				body = "";
+			for (;;) {
+				const chunk = service.readBlock({ sessionId, ref, version, offset });
+				body += chunk.text;
+				if (!chunk.truncated) break;
+				expect(chunk.nextOffset).toBeGreaterThan(offset);
+				offset = chunk.nextOffset!;
+			}
+			expect(body).toBe(part === "output" ? output : JSON.stringify(details));
+		}
+		projections.confirm({ sessionId, runtimeEpoch: 1 }, () => true);
+		expect(projections.diagnostics.spilled).toBe(0);
+	} finally {
+		projector.dispose();
+	}
+});
+
+test("a corrected escaped delta stays in budget and only the first chunk replaces the old text", () => {
+	const { projector, events } = createProjector();
+	const value = "\u0001".repeat(240_000);
+	const message = assistant([{ type: "text", text: value }]);
+	try {
+		projector.project({ type: "message_start", message });
+		projector.project(update(message, { type: "text_end", contentIndex: 0, content: value, partial: message }));
+		const deltas = events.filter(e => e.kind === "conversation.message.delta");
+		expect(deltas[0]?.updateMode).toBe("replace");
+		expect(deltas.slice(1).every(e => e.updateMode === "append")).toBe(true);
+		expect(deltas.map(e => e.delta).join("")).toBe(value);
+		expect(deltas.every(e => Buffer.byteLength(JSON.stringify(e)) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES)).toBe(true);
+	} finally {
+		projector.dispose();
+	}
 });

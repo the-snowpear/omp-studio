@@ -2,13 +2,20 @@ import { StudioDomainError } from "../domain-error";
 import { isAgentViewSession } from "../../session/agent-session-handle";
 import type { AgentRegistryApi } from "../../registry/agent-registry";
 import { randomBytes } from "node:crypto";
-import type { AgentRef, AgentRegistry } from "../../registry/agent-registry";
+import type { AgentRef } from "../../registry/agent-registry";
 import { type FileEntry, resolveSessionLeafId, type SessionEntry } from "../../session/session-entries";
 import { loadEntriesFromFile } from "../../session/session-loader";
-import type { ConversationTranscriptPage } from "../conversation-protocol";
+import type { DeferredProjectionStore } from "./deferred-projection-store";
+import type {
+	ConversationTranscriptPage,
+	SessionTranscriptReadBlockInput,
+	TranscriptContentCursor,
+} from "../conversation-protocol";
 import {
 	type StudioToolResultResolver,
 	readConversationTranscriptPage,
+	readConversationTranscriptBlock,
+	type ConversationTranscriptSource,
 	StudioSessionTranscriptError,
 } from "./session-transcript-service";
 
@@ -97,13 +104,20 @@ export class StudioAgentConversationService {
 	#unsubscribeRegistry: (() => void) | undefined;
 	readonly #toolResult: ((sessionId: string) => StudioToolResultResolver) | undefined;
 
+	readonly #projections?: DeferredProjectionStore;
+	readonly #parentSessionId?: () => string;
+
 	constructor(options: {
+		projections?: DeferredProjectionStore;
+		parentSessionId?: () => string;
 		registry: AgentRegistryApi;
 		runtimeEpoch: () => number;
 		loadEntries?: StudioAgentConversationLoadEntries;
 		toolResult?: (sessionId: string) => StudioToolResultResolver;
 	}) {
 		this.#registry = options.registry;
+		this.#parentSessionId = options.parentSessionId;
+		this.#projections = options.projections;
 		this.#toolResult = options.toolResult;
 		this.#runtimeEpoch = options.runtimeEpoch;
 		this.#loadEntries = options.loadEntries ?? loadEntriesFromFile;
@@ -118,7 +132,8 @@ export class StudioAgentConversationService {
 		this.#secrets.clear();
 	}
 
-	async read(args: { agentId: string; cursor?: string; limit?: number }): Promise<ConversationTranscriptPage> {
+	async #source(args: { agentId: string }): Promise<ConversationTranscriptSource> {
+		const parentSessionId = this.#parentSessionId?.();
 		if (typeof args.agentId !== "string" || args.agentId.length === 0) {
 			throw new StudioAgentConversationError("INVALID_ARGUMENT", "Agent id is invalid");
 		}
@@ -127,7 +142,6 @@ export class StudioAgentConversationService {
 		if (!Number.isSafeInteger(runtimeEpoch) || runtimeEpoch <= 0) {
 			throw new StudioAgentConversationError("INVALID_ARGUMENT", "Invalid runtime epoch");
 		}
-		const secret = this.#secretFor(args.agentId);
 		let source: { sessionId: string; branchLeafId: string; branch: readonly SessionEntry[] };
 		try {
 			source = captured.session
@@ -140,18 +154,35 @@ export class StudioAgentConversationService {
 			throw new StudioAgentConversationError("TRANSCRIPT_UNAVAILABLE", "Agent conversation could not be read");
 		}
 		this.#assertUnchanged(args.agentId, captured);
+		if (parentSessionId !== this.#parentSessionId?.())
+			throw new StudioAgentConversationError("CURSOR_STALE", "Agent parent changed");
+		return {
+			...source,
+			runtimeEpoch,
+			agentId: args.agentId,
+			parentSessionId,
+			projections: this.#projections,
+			...(captured.session && this.#toolResult ? { toolResult: this.#toolResult(source.sessionId) } : {}),
+		};
+	}
+
+	async readBlock(input: SessionTranscriptReadBlockInput) {
+		if (!input.agentId || input.sessionId !== this.#parentSessionId?.()) {
+			throw new StudioAgentConversationError("INVALID_ARGUMENT", "Agent scope does not match the active parent");
+		}
+		const source = await this.#source({ agentId: input.agentId });
+		return readConversationTranscriptBlock(source, input, this.#secretFor(input.agentId));
+	}
+
+	async read(args: {
+		agentId: string;
+		cursor?: string;
+		limit?: number;
+		contentCursor?: TranscriptContentCursor;
+	}): Promise<ConversationTranscriptPage> {
+		const source = await this.#source(args);
 		try {
-			return readConversationTranscriptPage(
-				{
-					runtimeEpoch,
-					sessionId: source.sessionId,
-					branchLeafId: source.branchLeafId,
-					branch: source.branch,
-					...(captured.session && this.#toolResult ? { toolResult: this.#toolResult(source.sessionId) } : {}),
-				},
-				{ cursor: args.cursor, limit: args.limit },
-				secret,
-			);
+			return readConversationTranscriptPage(source, args, this.#secretFor(args.agentId));
 		} catch (error) {
 			if (error instanceof StudioSessionTranscriptError) {
 				if (error.code === "CURSOR_STALE") {

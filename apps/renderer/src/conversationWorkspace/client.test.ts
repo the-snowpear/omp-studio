@@ -60,6 +60,29 @@ describe("conversation resource lifetime", () => {
     } finally { opened.resolve({ client: view, owned: true }); await client.close(); await vi.runAllTimersAsync(); vi.useRealTimers(); }
   });
 
+  it("does not replace the cached first page when continuing one message", async () => {
+    vi.useFakeTimers();
+    const root = target(), reader = target(), owned = target();
+    const response = contractFixtures.queryResponses["session.transcript.readPage"];
+    if (!response.ok) throw new Error("fixture");
+    const page = response.result, { sessionId } = page;
+    const workspaceId = "workspace" as never;
+    Object.assign(root, { openContext: vi.fn(async () => reader) });
+    const shared = acquireProjectReads(root, workspaceId);
+    const client = createConversationClient(async () => ({ client: owned, owned: true }), true, undefined, false, { target: root, workspaceId, sessionId });
+    try {
+      const tail = { ...page, items: page.items.slice(-1) };
+      vi.mocked(reader.query).mockResolvedValueOnce(page as never).mockResolvedValueOnce(tail as never);
+      await client.query("session.transcript.readPage", { sessionId });
+      const contentCursor = { itemId: page.items.at(-1)!.itemId, blockIndex: 12, version: "v1" };
+      const signal = new AbortController().signal;
+      const continuation = await client.query("session.transcript.readPage", { sessionId, contentCursor }, signal);
+      expect(continuation.items).toEqual(tail.items);
+      expect(reader.query).toHaveBeenLastCalledWith("session.transcript.readPage", { sessionId, contentCursor }, signal);
+      expect(shared.reads.page(sessionId)?.items).toEqual(page.items);
+    } finally { await client.close(); shared.release(); await vi.runAllTimersAsync(); vi.useRealTimers(); }
+  });
+
   it("closing before either context opens cancels the late archive read and releases both clients", async () => {
     vi.useFakeTimers();
     const root = target(), reader = target(), view = target();

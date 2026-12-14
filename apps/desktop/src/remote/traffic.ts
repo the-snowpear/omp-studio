@@ -15,7 +15,7 @@ const lanes = ["control", "normal", "bulk"] as const;
 export type Lane = typeof lanes[number];
 
 const bulkReads = new Set([
-  "session.transcript.readPage", "session.transcript.readBlock", "session.transcript.read",
+  "session.transcript.readPage", "session.transcript.readBlock", "session.transcript.read", "agent.conversation.read",
   "conversation.image.stage", "workspace.file.read", "fs.file.read", "artifacts.append", "artifacts.readText",
   "terminals.list", "evaluations.rows",
 ]);

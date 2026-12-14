@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { CommandExecutionContext } from "../conversation/CommandBlock";
@@ -77,7 +77,8 @@ it("prevents tool, user, file and forge content from inheriting terminal privile
 
 it("copies selected math as one TeX source, including partial selections inside KaTeX", async () => {
   const view = render(<ContentView text={"before $a*b*c$ after\n\n\\[y^2\\]"} />);
-  await waitFor(() => expect(view.container.querySelectorAll("annotation")).toHaveLength(2));
+  await vi.dynamicImportSettled();
+  expect(view.container.querySelectorAll("annotation")).toHaveLength(2);
   const raw = view.container.querySelector(".katex-html .mord")!;
   const range = document.createRange();
   range.selectNodeContents(raw);

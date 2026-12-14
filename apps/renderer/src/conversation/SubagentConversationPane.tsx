@@ -6,7 +6,7 @@ import { ChipComposer } from "../composer/ChipComposer";
 import type { MentionCandidate } from "../composer/types";
 import { Icon } from "../icons";
 import { MessageQueueBar } from "../MessageQueueBar";
-import { MessagePreset } from "../content";
+import { MessagePreset, TranscriptContentProvider } from "../content";
 import { ConvoTranscript } from "./ConvoTranscript";
 import {
   findSubagentComposerAgent,
@@ -188,7 +188,11 @@ function SubagentConversationSurface({
               <p>{zh ? "正在读取子 Agent 对话…" : "Loading subagent conversation…"}</p>
             </div>
           ) : (
-            <RuntimeToolProvider client={client} actions={sendClient} sessionId={liveSessionId} sourceSessionId={snapshot.state.identity?.sessionId} agentId={parentSessionId !== undefined && parentSessionId === liveSessionId ? target.agentId : undefined} enabled={visible && (preview || runtimeConnected)}><MessagePreset.Provider value="subagent"><ConvoTranscript scrollerRef={scrollerRef} rows={snapshot.rows} {...(snapshot.state.identity && { sessionId: snapshot.state.identity.sessionId })} stateScopeKey={snapshot.state.identity?.sessionId ?? target.agentId} {...(snapshot.demo ? { demo: true } : {})} /></MessagePreset.Provider></RuntimeToolProvider>
+            <RuntimeToolProvider client={client} actions={sendClient} sessionId={liveSessionId} sourceSessionId={snapshot.state.identity?.sessionId} agentId={parentSessionId !== undefined && parentSessionId === liveSessionId ? target.agentId : undefined} enabled={visible && (preview || runtimeConnected)}><TranscriptContentProvider
+              client={preview ? null : client} sessionId={parentSessionId ?? liveSessionId} agentId={target.agentId}
+              childSessionId={snapshot.state.identity?.sessionId} visible={visible} live={runtimeConnected} loadContent={snapshot.loadContent}>
+              <MessagePreset.Provider value="subagent"><ConvoTranscript scrollerRef={scrollerRef} rows={snapshot.rows} {...(snapshot.state.identity && { sessionId: snapshot.state.identity.sessionId })} stateScopeKey={snapshot.state.identity?.sessionId ?? target.agentId} {...(snapshot.demo ? { demo: true } : {})} /></MessagePreset.Provider>
+            </TranscriptContentProvider></RuntimeToolProvider>
           )}
           {state.hydrateStatus === "resyncing" ? (
             <div className="convo-notice info" role="status">{zh ? "正在同步" : "Syncing"}</div>

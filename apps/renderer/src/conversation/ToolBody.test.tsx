@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { installHighlightWorker } from "../test/highlightWorker";
+import { flushHighlightWorker, installHighlightWorker } from "../test/highlightWorker";
 import { ToolBody, TOOL_ROWS_MAX } from "./ToolBody";
 import { SpillViewer } from "./SpillLink";
 import { CHUNK_LINES } from "./textChunks";
@@ -379,7 +379,8 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
-    await waitFor(() => expect(container.querySelector(".lx .syn-keyword")).toBeTruthy());
+    await flushHighlightWorker();
+    expect(container.querySelector(".lx .syn-keyword")).toBeTruthy();
     const lines = [...container.querySelectorAll(".tc-code .cl")];
     expect(lines.map((row) => row.querySelector(".ln")?.textContent)).toEqual(["1", "2", "3"]);
     expect(lines[0]?.querySelector(".lx .syn-comment")?.textContent).toBe("/* line 1");
@@ -411,7 +412,8 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
-    await waitFor(() => expect(container.querySelector(".tc-diff .dl.add .syn-string")).toBeTruthy());
+    await flushHighlightWorker();
+    expect(container.querySelector(".tc-diff .dl.add .syn-string")).toBeTruthy();
     const delRow = container.querySelector(".tc-diff .dl.del .lc");
     const addRow = container.querySelector(".tc-diff .dl.add .lc");
     expect(delRow?.querySelector(".syn-keyword")?.textContent).toBe("const");
@@ -432,7 +434,8 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
-    await waitFor(() => expect(bashView.container.querySelector(".c-cmd [class*=syn-]")).toBeTruthy());
+    await flushHighlightWorker();
+    expect(bashView.container.querySelector(".c-cmd [class*=syn-]")).toBeTruthy();
     const cmd = bashView.container.querySelector(".c-cmd");
     expect(cmd?.textContent).toBe("$ npm run check -- --only renderer");
     expect(cmd?.querySelector("[class*='syn-']")).not.toBeNull();
@@ -456,7 +459,8 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
-    await waitFor(() => expect(evalView.container.querySelector(".ev-cell .tc-code .syn-keyword")).toBeTruthy());
+    await flushHighlightWorker();
+    expect(evalView.container.querySelector(".ev-cell .tc-code .syn-keyword")).toBeTruthy();
     expect(evalView.container.querySelector(".ev-cell .tc-code .syn-keyword")?.textContent).toBe("def");
     expect(evalView.container.querySelector(".ev-cell .tc-code .syn-literal")?.textContent).toBe("True");
     evalView.unmount();
@@ -483,7 +487,8 @@ describe("ToolBody: 代码视图语法高亮", () => {
         }}
       />,
     );
-    await waitFor(() => expect(grepView.container.querySelector(".tt-hit .m-text .syn-keyword")).toBeTruthy());
+    await flushHighlightWorker();
+    expect(grepView.container.querySelector(".tt-hit .m-text .syn-keyword")).toBeTruthy();
     const hits = [...grepView.container.querySelectorAll(".tt-hit .m-text")];
     expect(hits).toHaveLength(2);
     expect(hits[1]?.querySelector(".syn-keyword")?.textContent).toBe("export");

@@ -4,7 +4,7 @@ import { MarkdownText } from "./markdown";
 import { CommandBlockProvider, CommandExecutionContext } from "./CommandBlock";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { TerminalSessionsProvider, useTerminalStore, type TerminalSessions } from "../terminalSessions";
-import { installHighlightWorker } from "../test/highlightWorker";
+import { flushHighlightWorker, installHighlightWorker } from "../test/highlightWorker";
 import { computeHighlight } from "../highlight/compute";
 
 const dock = vi.hoisted(() => ({ dispatch: vi.fn() }));
@@ -67,7 +67,8 @@ it("highlights PowerShell aliases in both worker and Markdown paths", async () =
     expect(tokens.some(token => token.type === "span")).toBe(true);
     const view = render(<MarkdownText text={'```' + language + '\n' + code + '\n```'} />);
     expect(view.container.querySelector("pre")?.textContent).toBe(code + "\n");
-    await waitFor(() => expect(view.container.querySelector("[class*=syn-]")).not.toBeNull());
+    await flushHighlightWorker();
+    expect(view.container.querySelector("[class*=syn-]")).not.toBeNull();
     view.unmount();
   }
 });

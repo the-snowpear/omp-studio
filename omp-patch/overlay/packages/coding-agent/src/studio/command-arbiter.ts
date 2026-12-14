@@ -53,6 +53,7 @@ const CONCURRENT_WITH_LEASE_OPERATION_KINDS = new Set<string>([
 	"agent.revive",
 	"agent.release",
 	"agent.transcript.read",
+	"session.transcript.readBlock",
 	"agent.subscribe",
 	"job.list",
 	"job.get",

@@ -1,3 +1,4 @@
+import { TruncatedBlockBar } from "../content";
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type PointerEvent as ReactPointerEvent } from "react";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
@@ -228,9 +229,10 @@ function useLazyExpand(open: boolean, instant = false): { readonly mounted: bool
  * 一张思考卡。`memo` 是必需的而不是优化：流式期间链尾那条 assistant 行每帧换对
  * 象，整条链会跟着重渲染，而卡片自己的 `think` 在绝大多数帧里没变。
  */
-const ThinkCard = memo(function ThinkCard({ preview, full, truncated, open, streaming = false, follow = false, instant = false, onToggle, slot, itemKey, band = 0 }: {
+const ThinkCard = memo(function ThinkCard({ preview, full, truncated, omittedFields, open, streaming = false, follow = false, instant = false, onToggle, slot, itemKey, band = 0 }: {
   preview?: string;
   full: string;
+  omittedFields?: ThinkView["omittedFields"];
   truncated?: boolean;
   open: boolean;
   streaming?: boolean;
@@ -266,8 +268,9 @@ const ThinkCard = memo(function ThinkCard({ preview, full, truncated, open, stre
       <div className="tl-card think-card">
         <div className="tl-card-motion-inner">
           <ToolCardScroll follow={follow} className="think-scroll">
-            {truncated === true ? <TruncationMark /> : null}
-            {body}
+            {omittedFields?.length && mounted ? <TruncatedBlockBar fields={omittedFields}
+              renderFull={text => <MarkdownText preset="tool-output" text={text} historical />}>{body}</TruncatedBlockBar>
+              : <>{truncated === true ? <TruncationMark /> : null}{body}</>}
           </ToolCardScroll>
         </div>
       </div>
@@ -297,6 +300,7 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
         slot={slot}
         {...(preview === undefined ? {} : { preview })}
         full={full}
+        omittedFields={tool.omittedFields}
         {...(tool.truncated === true ? { truncated: true } : {})}
         open={open}
         streaming={tool.status === "running"}
@@ -578,6 +582,7 @@ export function BatchChain({
         band={bands[index] ?? 0}
         itemKey={item.think.key}
         full={item.think.text}
+        omittedFields={item.think.omittedFields}
         {...(item.think.truncated === true ? { truncated: true } : {})}
         open={itemOpen(slot)}
         streaming={liveTail && slot === activeKey}

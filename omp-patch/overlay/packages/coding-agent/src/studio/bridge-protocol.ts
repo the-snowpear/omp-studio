@@ -30,6 +30,8 @@ import type { GenerationSpeedTelemetry } from "./generated/contracts/telemetry";
 import {
 	CONVERSATION_LIMITS,
 	type ConversationRuntimeEvent,
+	type SessionTranscriptReadBlockInput,
+	type TranscriptContentCursor,
 	SESSION_TRANSCRIPT_READ_KIND,
 } from "./conversation-protocol";
 import type { StudioBtwSnapshot } from "./services/btw-service";
@@ -135,8 +137,10 @@ export type StudioOperation =
 	| { kind: "session.thinking.set"; level: string }
 	| { kind: "session.taskModel.set"; selector: string | null }
 	| { kind: "session.tree.get" }
+	| ({ kind: "session.transcript.readBlock" } & SessionTranscriptReadBlockInput)
 	| {
 			kind: "session.transcript.read";
+			contentCursor?: TranscriptContentCursor;
 			cursor?: string;
 			limit?: number;
 	  }
@@ -229,7 +233,13 @@ export type StudioOperation =
 	| { kind: "agent.revive"; agentId: string; expectedGeneration: number }
 	| { kind: "agent.release"; agentId: string; expectedGeneration: number }
 	| { kind: "agent.transcript.read"; agentId: string; cursor?: string; limit?: number }
-	| { kind: "agent.conversation.read"; agentId: string; cursor?: string; limit?: number }
+	| {
+			kind: "agent.conversation.read";
+			agentId: string;
+			cursor?: string;
+			contentCursor?: TranscriptContentCursor;
+			limit?: number;
+	  }
 	| { kind: "agent.subscribe"; level: "progress" | "events" }
 	| { kind: "job.list"; ownerAgentId?: string; includeRecent?: boolean }
 	| { kind: "job.get"; jobId: string }
@@ -1166,7 +1176,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			}
 			break;
 		case "agent.conversation.read":
-			exactKeys(operation, ["kind", "agentId", "cursor", "limit"]);
+			exactKeys(operation, ["kind", "agentId", "cursor", "contentCursor", "limit"]);
 			if (!validAgentId(operation.agentId)) throw new StudioFrameError("Invalid agent id");
 			if (
 				operation.cursor !== undefined &&
@@ -1184,8 +1194,11 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				throw new StudioFrameError("Invalid transcript limit");
 			}
 			break;
+		case "session.transcript.readBlock":
+			// The conversation dispatcher validates the operation before resolving any target.
+			break;
 		case SESSION_TRANSCRIPT_READ_KIND:
-			exactKeys(operation, ["kind", "cursor", "limit"]);
+			exactKeys(operation, ["kind", "cursor", "contentCursor", "limit"]);
 			if (
 				operation.cursor !== undefined &&
 				(!nonEmptyString(operation.cursor) ||

@@ -1,0 +1,135 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { StudioClient } from "@omp-studio/client-contract";
+import type { DeferredContentRef, SessionTranscriptReadBlockInput } from "@omp-studio/studio-protocol";
+import { I18nProvider } from "../i18n";
+import { TranscriptContentProvider } from "./TranscriptContent";
+import { TruncatedBlockBar } from "./blocks/TruncatedBlockBar";
+import type { BlockPage, OmittedField } from "./blockReader";
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const location = { itemId: "owner", toolCallId: "tool", part: "output" } as const;
+const ref: DeferredContentRef = { source: "runtime", ref: "runtime.opaque", version: "version", totalBytes: 400000, part: "output" };
+const field: OmittedField = { location, omission: { state: "deferred", ref } };
+
+function connection() {
+  const state = (authorityEpoch: number, resyncRequired = false) => ({ connection: { phase: "bootstrapped", authorityEpoch, resyncRequired } });
+  let notify: ((value: ReturnType<typeof state>) => void) | undefined;
+  const query = vi.fn(async (_name: string, input: SessionTranscriptReadBlockInput, _signal: AbortSignal): Promise<BlockPage> =>
+    input.offset ? { ...ref, text: "second page", offset: input.offset, truncated: false }
+      : { ...ref, text: "first page", offset: 0, nextOffset: 10000, truncated: true });
+  const client = {
+    query, subscribe: () => () => {}, getState: () => state(19),
+    onState(listener: typeof notify) { notify = listener; return () => { notify = undefined; }; },
+  } as unknown as StudioClient;
+  return { client, query, announce: (epoch: number, resync = false) => act(() => notify?.(state(epoch, resync))) };
+}
+
+function view(client: StudioClient | null, fields: OmittedField[] = [field], language: "zh" | "en" = "zh", live = true, session = "parent") {
+  return <I18nProvider forcedLanguage={language}>
+    <TranscriptContentProvider client={client} sessionId={session} agentId="agent" childSessionId="child" visible live={live} loadContent={async () => {}}>
+      <TruncatedBlockBar fields={fields}><p>preview</p></TruncatedBlockBar>
+    </TranscriptContentProvider>
+  </I18nProvider>;
+}
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("resumes a read-only child window across epoch changes, same-epoch reconnect and archive failover", async () => {
+  const { client, query, announce } = connection();
+  const writeText = vi.fn();
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const mounted = render(view(client));
+  click("在独立窗口查看");
+  await screen.findByText("first page");
+  expect(query.mock.calls[0]).toMatchObject(["session.transcript.readBlock", {
+    sessionId: "parent", agentId: "agent", childSessionId: "child", ref: "runtime.opaque", version: "version",
+  }, expect.anything()]);
+  click("下一页");
+  await screen.findByText("second page");
+  expect(screen.queryByText("first page")).toBeNull();
+  click("关闭自动折行");
+  mounted.rerender(view(client, [field], "en"));
+  expect(screen.getByRole("button", { name: "Wrap lines" })).toBeDefined();
+  expect(screen.getByText("Page 2")).toBeDefined();
+  click("Copy this page");
+  expect(writeText).toHaveBeenCalledWith("second page");
+  click("Minimize window");
+  click("Restore content window");
+  expect(query).toHaveBeenCalledTimes(2);
+  mounted.rerender(view(client));
+  announce(2);
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(3));
+  const relocated = { sessionId: "parent", agentId: "agent", childSessionId: "child", offset: 10000,
+    relocate: { ...location, previousVersion: "version" } };
+  expect(query.mock.calls[2]![1]).toMatchObject(relocated);
+  expect(query.mock.calls[2]![1].ref).toBeUndefined();
+  announce(2, true);
+  announce(2);
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(4));
+  expect(query.mock.calls[3]![1]).toMatchObject(relocated);
+  query.mockResolvedValueOnce({ ...ref, source: "archive", ref: "archive.new", version: "replacement",
+    offset: 0, text: "<img src='https://example.invalid/'>", truncated: false, restartedFromZero: true });
+  mounted.rerender(view(client, [field], "zh", false));
+  await screen.findByText("内容已更新，已从首页重新读取");
+  expect(query.mock.calls[4]![1]).toMatchObject(relocated);
+  expect(screen.getByText("第 1 页")).toBeDefined();
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(screen.queryByText("second page")).toBeNull();
+  expect(screen.getByRole("button", { name: "上一页" }).hasAttribute("disabled")).toBe(true);
+  click("关闭内容窗口");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("cancels an obsolete page and never displays a late response after changing sessions", async () => {
+  const { client, query } = connection();
+  const pending = Promise.withResolvers<BlockPage>();
+  query.mockReturnValueOnce(pending.promise);
+  const mounted = render(view(client));
+  click("在独立窗口查看");
+  await screen.findByText("正在读取…");
+  mounted.rerender(view(client, [field], "zh", true, "elsewhere"));
+  expect(query.mock.calls[0]![2].aborted).toBe(true);
+  await act(async () => { pending.resolve({ ...ref, text: "late response", offset: 0, truncated: false }); });
+  expect(screen.queryByText("late response")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(query).toHaveBeenCalledTimes(1);
+});
+
+it("keeps cached inline expansions live, and relocates legacy rows without a token", async () => {
+  const { client, query, announce } = connection();
+  const small = { ...ref, totalBytes: 12 };
+  query.mockResolvedValue({ ...small, offset: 0, text: "full content", truncated: false });
+  const fields: OmittedField[] = [{ location, omission: { state: "deferred", ref: small } }];
+  const mounted = render(view(client, fields));
+  click("展开完整内容");
+  await screen.findByText("full content");
+  expect(screen.queryByText("preview")).toBeNull();
+  click("收起全文");
+  expect(screen.getByText("preview")).toBeDefined();
+  click("展开完整内容");
+  expect(screen.getByText("full content")).toBeDefined();
+  expect(query).toHaveBeenCalledTimes(1);
+  query.mockResolvedValueOnce({ ...small, offset: 0, version: "revised", text: "new response", truncated: false, restartedFromZero: true });
+  announce(20);
+  await screen.findByText("new response");
+  expect(query.mock.calls[1]![1].relocate).toMatchObject(location);
+  mounted.rerender(view(client, [{ location }]));
+  click("展开完整内容");
+  await screen.findByText("full content");
+  expect(query.mock.calls[2]![1].relocate).toEqual(location);
+});
+
+it("exposes no read action for unavailable and redacted fields or demo data", () => {
+  const { client, query } = connection();
+  const mounted = render(view(client, [
+    { location, omission: { state: "redacted" } },
+    { location: { ...location, part: "data" }, omission: { state: "unavailable", reason: "binary_image" } },
+  ]));
+  expect(screen.getByText(/已脱敏/)).toBeDefined();
+  expect(screen.getByText(/未包含二进制图像/)).toBeDefined();
+  expect(screen.queryByRole("button")).toBeNull();
+  mounted.rerender(view(null));
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(query).not.toHaveBeenCalled();
+});

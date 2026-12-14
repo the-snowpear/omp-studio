@@ -1,3 +1,5 @@
+import { fieldLocation, type ContentPart, type TranscriptContentCursor } from "@omp-studio/studio-protocol";
+import type { OmittedField } from "../content/blockReader";
 import type {
   ConversationCompactionItem,
   ConversationContentBlock,
@@ -37,19 +39,40 @@ export type ConversationState = {
   readonly restoringThumbs?: ReadonlySet<string>;
   readonly compacting?: { readonly action: string }; readonly messageErrors?: { readonly [messageId: string]: ConversationMessageError };
 };
-export type ToolView = LiveOutput & { readonly parentToolCallId?: string; readonly presentation?: "reply" | undefined; readonly replies?: readonly string[] | undefined; readonly toolCallId: string; readonly toolName: string; readonly arguments?: JsonValue; readonly output?: string; readonly result?: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly status: ToolStatus; readonly truncated?: boolean; readonly progress?: ToolProgress };
-export type AssistantSegment =
+type ContentState = { readonly omittedFields?: readonly OmittedField[]; readonly contentCursor?: TranscriptContentCursor };
+
+/** Keep the address from the original projection, before the timeline coalesces
+ * messages, tool groups or consecutive thinking blocks. */
+export function omittedFields(itemId: string, block: ConversationContentBlock, index: number): OmittedField[] {
+  if (!block.omissions && !block.truncated) return [];
+  const legacy = block.type === "toolCall" ? "arguments" : block.type === "toolResult" ?
+    block.output === undefined && block.data !== undefined ? "data" : "output" : block.type;
+  const parts = block.omissions ? Object.keys(block.omissions) as ContentPart[] : [legacy] as ContentPart[];
+  return parts.map(part => ({
+    location: fieldLocation(itemId, block, index, part), omission: block.omissions?.[part],
+    ...(part === "arguments" && block.type === "toolCall" && block.presentation === "reply" && { presentation: "reply" as const }),
+    ...(part === "data" && block.type === "toolResult" && Array.isArray(jsonRecord(block.data)?.replies) && { presentation: "replies" as const }),
+  }));
+}
+
+function bodyState(item: ConversationMessageItem): ContentState {
+  const fields = item.content.flatMap((block, index) => block.type === "text" ? omittedFields(item.itemId, block, index) : []);
+  return { ...(fields.length && { omittedFields: fields }), ...(item.contentCursor && { contentCursor: item.contentCursor }) };
+}
+
+export type ToolView = LiveOutput & ContentState & { readonly parentToolCallId?: string; readonly presentation?: "reply" | undefined; readonly replies?: readonly string[] | undefined; readonly toolCallId: string; readonly toolName: string; readonly arguments?: JsonValue; readonly output?: string; readonly result?: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly status: ToolStatus; readonly truncated?: boolean; readonly progress?: ToolProgress };
+export type AssistantSegment = ContentState & (
   | { readonly type: "text"; readonly key: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences; readonly truncated?: boolean; readonly streaming?: boolean }
   | { readonly type: "thinking"; readonly key: string; readonly text: string; readonly truncated?: boolean }
-  | { readonly type: "batch"; readonly key: string; readonly tools: readonly ToolView[] };
-export type TimelineRow =
+  | { readonly type: "batch"; readonly key: string; readonly tools: readonly ToolView[] });
+export type TimelineRow = ContentState & (
   | { readonly type: "user"; readonly historical?: boolean; readonly branchNav?: ConversationBranchNav; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[]; readonly restoringThumbs?: true }
   | { readonly type: "extension"; readonly historical?: boolean; readonly excludeFromContext?: boolean; readonly asyncNotify?: boolean; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences }
   | { readonly type: "advisor"; readonly itemId: string; readonly createdAt: string; readonly notes: readonly Extract<ConversationContentBlock, { type: "text" }>[] }
   | { readonly type: "assistant"; readonly stepSummary?: string; readonly turnLatency?: TurnLatencyMeta; readonly branchNav?: ConversationBranchNav; readonly persisted?: boolean; readonly itemId: string; readonly createdAt: string; readonly segments: readonly AssistantSegment[]; readonly status: "streaming" | "completed" | "aborted" | "error"; readonly presentation?: "process" | "reply"; readonly turnId?: string; readonly turnOpen?: boolean; readonly error?: ConversationMessageError }
   | { readonly type: "compaction"; readonly item: ConversationCompactionItem }
   | { readonly type: "compacting"; readonly action?: string }
-  | { readonly type: "resetBoundary"; readonly item: ConversationResetBoundaryItem };
+  | { readonly type: "resetBoundary"; readonly item: ConversationResetBoundaryItem });
 
 export const COMPACTING_ROW_ID = "compacting";
 const EMPTY_MESSAGE_PROTOCOL_PLACEHOLDER = "[System: Empty message content sanitised to satisfy protocol]";
@@ -154,7 +177,7 @@ export function toolResultStatus(result: Extract<ConversationContentBlock, { typ
   const state = backgroundToolState(result);
   return state === "unknown" ? "missing" : state === "cancelled" ? "aborted" : state === "running" ? "running" : state === "failed" || result.isError ? "failed" : "succeeded";
 }
-function toolViews(content: readonly ConversationContentBlock[], live: readonly LiveTool[], turnOpen: boolean): readonly ToolView[] {
+function toolViews(itemId: string, content: readonly ConversationContentBlock[], live: readonly LiveTool[], turnOpen: boolean): readonly ToolView[] {
   // Object keys that happen to be numeric are enumerated numerically, not in
   // invocation order. The store's ordinal also survives out-of-order completion.
   live = [...live].sort((a, b) => (a.invocationOrder ?? 0) - (b.invocationOrder ?? 0));
@@ -166,7 +189,9 @@ function toolViews(content: readonly ConversationContentBlock[], live: readonly 
     const parentToolCallId = liveTool?.parentToolCallId ?? (call as typeof call & { parentToolCallId?: string }).parentToolCallId;
     const result = backgroundToolState(persistedResult) || backgroundToolState(liveTool?.result) ? liveTool?.result ?? persistedResult : persistedResult ?? liveTool?.result;
     const status = liveTool && backgroundToolState(result) ? liveTool.status : result !== undefined ? toolResultStatus(result) : liveTool?.status ?? (turnOpen ? "running" : "missing");
+    const fields = [...omittedFields(itemId, call, 0), ...(result ? omittedFields(itemId, result, 0) : [])];
     return {
+      ...(fields.length && { omittedFields: fields }),
       presentation: liveTool?.presentation ?? call.presentation,
       replies: liveTool?.replies,
       toolCallId: call.toolCallId,
@@ -183,11 +208,14 @@ function toolViews(content: readonly ConversationContentBlock[], live: readonly 
     };
   });
   const known = new Set(persisted.map((tool) => tool.toolCallId));
-  return [...persisted, ...live.filter((tool) => !known.has(tool.toolCallId))];
+  return [...persisted, ...live.filter((tool) => !known.has(tool.toolCallId)).map(tool => {
+    if (!tool.result?.truncated && !tool.result?.omissions) return tool;
+    return { ...tool, omittedFields: omittedFields(itemId, tool.result, 0) };
+  })];
 }
-function assistantSegments(content: readonly ConversationContentBlock[], liveTools: readonly LiveTool[], turnOpen: boolean, streaming = false, itemAtomReferences?: ConversationAtomReferences): readonly AssistantSegment[] {
+function assistantSegments(itemId: string, content: readonly ConversationContentBlock[], liveTools: readonly LiveTool[], turnOpen: boolean, streaming = false, itemAtomReferences?: ConversationAtomReferences): readonly AssistantSegment[] {
   const segments: AssistantSegment[] = [];
-  const tools = toolViews(content, liveTools, turnOpen), byId = new Map(tools.map(tool => [tool.toolCallId, tool]));
+  const tools = toolViews(itemId, content, liveTools, turnOpen), byId = new Map(tools.map(tool => [tool.toolCallId, tool]));
   const seen = new Set<string>();
   let batch: ToolView[] = [];
   const flush = () => { if (batch.length) { segments.push({ type: "batch", key: `tools-${batch.map(tool => tool.toolCallId).join("-")}`, tools: batch }); batch = []; } };
@@ -196,7 +224,7 @@ function assistantSegments(content: readonly ConversationContentBlock[], liveToo
     if (tool.presentation === "reply") {
       flush();
       const text = tool.status === "running" ? tool.output ?? jsonString(jsonRecord(tool.arguments)?.content) ?? "" : jsonString(jsonRecord(tool.arguments)?.content) ?? tool.output ?? "";
-      if (text) segments.push({ type: "text", key: `reply-${tool.toolCallId}`, text, ...(tool.status === "running" ? { streaming: true } : {}), ...(tool.truncated ? { truncated: true } : {}) });
+      if (text || tool.omittedFields?.length) segments.push({ type: "text", key: `reply-${tool.toolCallId}`, text, ...(tool.omittedFields && { omittedFields: tool.omittedFields }), ...(tool.status === "running" ? { streaming: true } : {}), ...(tool.truncated ? { truncated: true } : {}) });
       if (tool.result?.isError) { batch.push(tool); flush(); }
       return;
     }
@@ -204,18 +232,24 @@ function assistantSegments(content: readonly ConversationContentBlock[], liveToo
     const raw = jsonRecord(tool.result?.data)?.replies;
     const persisted = Array.isArray(raw) ? raw.filter((value): value is string => typeof value === "string") : [];
     const replies = persisted.length >= (tool.replies?.length ?? 0) ? persisted : tool.replies ?? [];
-    if (replies.length) {
+    const deferred = tool.omittedFields?.filter(field => field.presentation === "replies");
+    if (deferred?.length) {
       flush();
-      for (const [index, text] of replies.entries()) segments.push({ type: "text", key: `reply-${tool.toolCallId}-${index}`, text, ...(tool.truncated ? { truncated: true } : {}) });
+      segments.push({ type: "text", key: `reply-${tool.toolCallId}-0`, text: replies.join("\n\n"), omittedFields: deferred });
+    } else if (replies.length) {
+      flush();
+      for (const [index, text] of replies.entries()) segments.push({ type: "text", key: `reply-${tool.toolCallId}-${index}`, text });
     }
   };
   for (let index = 0; index < content.length; index++) {
     const block = content[index]!;
-    if (block.type === "text" && !isEmptyAssistantText(block.text)) {
+    const recover = !streaming && (block.type === "text" || block.type === "thinking") && (block.omissions || block.truncated)
+      ? { omittedFields: omittedFields(itemId, block, index) } : {};
+    if (block.type === "text" && (!isEmptyAssistantText(block.text) || block.omissions)) {
       const atomReferences = block.atomReferences ?? itemAtomReferences;
-      flush(); segments.push({ type: "text", key: `text-${index}`, text: block.text, ...(atomReferences === undefined ? {} : { atomReferences }), ...(block.truncated ? { truncated: true } : {}), ...(streaming ? { streaming: true } : {}) });
+      flush(); segments.push({ type: "text", key: `text-${index}`, text: block.text, ...recover, ...(atomReferences === undefined ? {} : { atomReferences }), ...(block.truncated ? { truncated: true } : {}), ...(streaming ? { streaming: true } : {}) });
     } else if (block.type === "thinking") {
-      flush(); segments.push({ type: "thinking", key: `thinking-${index}`, text: block.text, ...(block.truncated ? { truncated: true } : {}) });
+      flush(); segments.push({ type: "thinking", key: `thinking-${index}`, text: block.text, ...recover, ...(block.truncated ? { truncated: true } : {}) });
     } else if (block.type === "toolCall") {
       const tool = byId.get(block.toolCallId); if (tool && !seen.has(tool.toolCallId)) appendTool(tool);
     }
@@ -233,17 +267,17 @@ function liveToolsByMessage(state: ConversationState): Map<string, LiveTool[]> {
 
 function persistedTimelineRow(state: ConversationState, item: ConversationItem, tools: readonly LiveTool[], cache: TimelineRowCache, turnId?: string): TimelineRow {
   if (item.kind === "compaction" || item.kind === "resetBoundary") return cachedRow(cache, item.itemId, [item], () => item.kind === "compaction" ? { type: "compaction", item } : { type: "resetBoundary", item });
-  if (item.role === "extension" || item.asyncNotify) return cachedRow(cache, item.itemId, [item], () => ({ type: "extension", historical: true, ...(item.excludeFromContext ? { excludeFromContext: true } : {}), ...(item.asyncNotify ? { asyncNotify: true } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }) }));
+  if (item.role === "extension" || item.asyncNotify) return cachedRow(cache, item.itemId, [item], () => ({ type: "extension", ...bodyState(item), historical: true, ...(item.excludeFromContext ? { excludeFromContext: true } : {}), ...(item.asyncNotify ? { asyncNotify: true } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }) }));
   if (item.role === "advisor") return cachedRow(cache, item.itemId, [item], () => ({
-    type: "advisor", itemId: item.itemId, createdAt: item.createdAt, notes: item.content.filter(block => block.type === "text"),
+    type: "advisor", ...(item.contentCursor && { contentCursor: item.contentCursor }), itemId: item.itemId, createdAt: item.createdAt, notes: item.content.filter(block => block.type === "text"),
   }));
   if (item.role === "user") {
     const doc = state.userDisplays[item.itemId]; const thumbs = state.userThumbs[item.itemId];
     const restoringThumbs = state.restoringThumbs?.has(item.itemId) === true;
-    return cachedRow(cache, item.itemId, [item, doc, thumbs, restoringThumbs, turnId], () => ({ type: "user", historical: true, ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(restoringThumbs && { restoringThumbs: true as const }), ...(thumbs === undefined ? {} : { thumbs }) }));
+    return cachedRow(cache, item.itemId, [item, doc, thumbs, restoringThumbs, turnId], () => ({ type: "user", ...bodyState(item), historical: true, ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(restoringThumbs && { restoringThumbs: true as const }), ...(thumbs === undefined ? {} : { thumbs }) }));
   }
   const turnOpen = state.openTurnItems[item.itemId] !== undefined; const error = state.messageErrors?.[item.itemId];
-  return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error, turnId], () => ({ type: "assistant", persisted: true, ...(item.stepSummary ? { stepSummary: item.stepSummary } : {}), ...(item.turnLatency ? { turnLatency: item.turnLatency } : {}), ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(item.content, tools, turnOpen, false, item.atomReferences), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnId === undefined ? {} : { turnId }), ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }));
+  return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error, turnId], () => ({ type: "assistant", ...(item.contentCursor && { contentCursor: item.contentCursor }), persisted: true, ...(item.stepSummary ? { stepSummary: item.stepSummary } : {}), ...(item.turnLatency ? { turnLatency: item.turnLatency } : {}), ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(item.itemId, item.content, tools, turnOpen, false, item.atomReferences), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnId === undefined ? {} : { turnId }), ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }));
 }
 
 export function buildPersistedTimelineRow(state: ConversationState, item: ConversationItem, cache: TimelineRowCache = new Map(), turnId?: string): TimelineRow {
@@ -274,7 +308,7 @@ export function buildTransientTimeline(state: ConversationState, persistedIds: R
       continue;
     }
     const tools = liveByMessage.get(messageId) ?? []; const content: ConversationContentBlock[] = message.blocks.map((block) => ({ type: block.blockType, text: block.text, ...(block.truncated ? { truncated: true } : {}) }));
-    rows.push(cachedRow(cache, messageId, [message, ...tools], () => message.role === "user" ? { type: "user", itemId: message.messageId, createdAt: message.createdAt, text: message.blocks.filter((block) => block.blockType === "text").map((block) => block.text).join("\n"), turnId: message.turnId } : { type: "assistant", itemId: message.messageId, createdAt: message.createdAt, segments: assistantSegments(content, tools, !message.aborted, !message.aborted), status: message.aborted ? "aborted" : "streaming", presentation: "process", turnId: message.turnId, ...(!message.aborted ? { turnOpen: true } : {}) }));
+    rows.push(cachedRow(cache, messageId, [message, ...tools], () => message.role === "user" ? { type: "user", itemId: message.messageId, createdAt: message.createdAt, text: message.blocks.filter((block) => block.blockType === "text").map((block) => block.text).join("\n"), turnId: message.turnId } : { type: "assistant", itemId: message.messageId, createdAt: message.createdAt, segments: assistantSegments(messageId, content, tools, !message.aborted, !message.aborted), status: message.aborted ? "aborted" : "streaming", presentation: "process", turnId: message.turnId, ...(!message.aborted ? { turnOpen: true } : {}) }));
   }
   for (const pending of state.pendingUsers) rows.push(cachedRow(cache, `pending:${pending.requestId}`, [pending], () => ({ type: "user", itemId: `pending:${pending.requestId}`, createdAt: "", text: pending.text, pending: pending.status, requestId: pending.requestId, ...(pending.error === undefined ? {} : { error: pending.error }), ...(pending.doc === undefined ? {} : { doc: pending.doc }) })));
   if (state.compacting !== undefined) rows.push(cachedRow(cache, COMPACTING_ROW_ID, [state.compacting.action], () => ({ type: "compacting", ...(state.compacting?.action ? { action: state.compacting.action } : {}) })));

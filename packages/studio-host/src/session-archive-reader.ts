@@ -4,7 +4,9 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 import {
-  CONVERSATION_LIMITS,
+  CONVERSATION_LIMITS, CONTENT_PARTS, READ_BLOCK_MAX_ENCODED_BYTES, READ_BLOCK_MIN_ENCODED_BYTES,
+  fitTranscriptFrame, matchesContentCursor, locatePublicField, projectionAuthority, readBlockSlice, transcriptPageStart,
+  type SessionTranscriptReadBlockInput, type SessionTranscriptReadBlockResult, type TranscriptContentCursor, type ContentOmission,
   readSessionCompactionThreshold,
   type SessionCompactionRead,
   conversationRedactKey,
@@ -50,6 +52,7 @@ export interface SessionArchiveReadInput {
   /** When set, read that persisted child transcript next to the parent session file. */
   readonly agentId?: string;
   readonly cursor?: OpaqueCursor;
+  readonly contentCursor?: TranscriptContentCursor;
   readonly limit?: number;
 }
 
@@ -115,6 +118,8 @@ export interface SessionArchiveProbeCopy extends SessionArchiveRevision {
 }
 
 export type SessionArchiveErrorCode =
+  | "INVALID_ARGUMENT"
+  | "UNAVAILABLE"
   | "SESSION_NOT_FOUND"
   | "AGENT_NOT_FOUND"
   | "SESSION_DUPLICATE"
@@ -313,6 +318,57 @@ export class StudioSessionArchiveReader {
     return Buffer.byteLength(JSON.stringify(page), "utf8") <= 2 * 1024 * 1024 ? page : undefined;
   }
 
+  async #transcript(input: { sessionId: string; agentId?: string }, signal?: AbortSignal) {
+    if (input.agentId !== undefined) this.#assertAgentId(input.agentId);
+    const parentFile = await this.#locate(input.sessionId, true);
+    await this.#assertParentWorkspace(parentFile, input.sessionId);
+    const located = input.agentId === undefined
+      ? { path: parentFile, sessionId: input.sessionId }
+      : await this.#locatePersistedAgent(parentFile, input.agentId);
+    const snapshot = await this.#readSnapshot(located.path, located.sessionId, {
+      requireCwd: input.agentId === undefined, ...(signal && { signal }),
+    });
+    const items = await this.#projectedItems(located.path, snapshot, signal);
+    signal?.throwIfAborted();
+    const authority = projectionAuthority("archive", [this.#allowedCwd, input.sessionId, input.agentId ?? "", snapshot.sessionId],
+      value => createHash("sha256").update(value).digest("base64url"),
+      value => createHmac("sha256", this.#cursorSecret).update(value).digest("base64url"),
+      (a, b) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b)));
+    return { snapshot, items, authority };
+  }
+
+  async readBlock(input: SessionTranscriptReadBlockInput, signal?: AbortSignal): Promise<SessionTranscriptReadBlockResult> {
+    signal?.throwIfAborted();
+    const id = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 512 && !value.includes("\0");
+    const invalid = () => new SessionArchiveError("INVALID_ARGUMENT", "Invalid transcript block request");
+    if (!input || !id(input.sessionId) || (input.agentId !== undefined && !id(input.agentId)) ||
+      (input.childSessionId !== undefined && (!input.agentId || !id(input.childSessionId))) ||
+      (input.offset !== undefined && (!Number.isSafeInteger(input.offset) || input.offset < 0)) ||
+      (input.maxEncodedBytes !== undefined && (!Number.isSafeInteger(input.maxEncodedBytes) ||
+        input.maxEncodedBytes < READ_BLOCK_MIN_ENCODED_BYTES || input.maxEncodedBytes > READ_BLOCK_MAX_ENCODED_BYTES))) throw invalid();
+    const at = input.relocate;
+    if (at !== undefined) {
+      if (!at || input.ref !== undefined || input.version !== undefined || !id(at.itemId) || !CONTENT_PARTS.includes(at.part) ||
+        (at.previousVersion !== undefined && !id(at.previousVersion)) ||
+        (at.toolCallId !== undefined && !id(at.toolCallId)) ||
+        (at.blockIndex !== undefined && (!Number.isSafeInteger(at.blockIndex) || at.blockIndex < 0)) ||
+        (at.blockIndex === undefined && at.toolCallId === undefined)) throw invalid();
+    } else if (typeof input.ref !== "string" || !input.ref || input.ref.length > 8192 || !id(input.version)) throw invalid();
+    const { items, authority, snapshot } = await this.#transcript(input, signal);
+    if (input.childSessionId !== undefined && input.childSessionId !== snapshot.sessionId) throw invalid();
+    const location = input.relocate ?? authority.resolve(input.ref, input.version);
+    if (!location) throw new SessionArchiveError("CURSOR_STALE", "Transcript reference expired or belongs to another source");
+    const item = items.find(candidate => candidate.itemId === location.itemId);
+    if (!item && input.ref) throw new SessionArchiveError("CURSOR_STALE", "Transcript entry left the active branch");
+    const field = item?.kind === "message" ? locatePublicField(item, location) : undefined;
+    if (!field) throw new SessionArchiveError("UNAVAILABLE", "Public content is unavailable");
+    const ref = authority.reference(field.location, field.text);
+    if (input.ref && ref.version !== input.version) throw new SessionArchiveError("CURSOR_STALE", "Transcript content changed");
+    const slice = readBlockSlice(ref, Buffer.from(field.text), input);
+    if (!slice) throw invalid();
+    return slice;
+  }
+
   async readPage(input: SessionArchiveReadInput, signal?: AbortSignal): Promise<SessionArchiveTranscriptPage> {
     signal?.throwIfAborted();
     if (input.sessionId.length === 0) throw new SessionArchiveError("SESSION_NOT_FOUND", "Session id is required");
@@ -324,18 +380,7 @@ export class StudioSessionArchiveReader {
     ) {
       throw new SessionArchiveError("CURSOR_INVALID", "Transcript limit is invalid");
     }
-    if (input.agentId !== undefined) this.#assertAgentId(input.agentId);
-    const parentFile = await this.#locate(input.sessionId, true);
-    await this.#assertParentWorkspace(parentFile, input.sessionId);
-    const located =
-      input.agentId === undefined
-        ? { path: parentFile, sessionId: input.sessionId }
-        : await this.#locatePersistedAgent(parentFile, input.agentId);
-    const snapshot = await this.#readSnapshot(located.path, located.sessionId, {
-      requireCwd: input.agentId === undefined,
-      ...(signal ? { signal } : {}),
-    });
-    const items = await this.#projectedItems(located.path, snapshot, signal);
+    const { snapshot, items, authority } = await this.#transcript(input, signal);
     const navigation = snapshot.navigation ??= projectArchiveBranchNavigation(snapshot.entries, snapshot.branchLeafId);
     let endExclusive = items.length;
     if (input.cursor !== undefined) {
@@ -357,57 +402,33 @@ export class StudioSessionArchiveReader {
         endExclusive = boundaryIndex;
       }
     }
-    const start = selectArchivePageStart(items, endExclusive, limit);
-    let pageItems = items.slice(start, endExclusive).map(item => {
+    const cursor = input.contentCursor;
+    if (cursor !== undefined && (input.cursor !== undefined || !cursor || typeof cursor.itemId !== "string" ||
+      typeof cursor.version !== "string" || !Number.isSafeInteger(cursor.blockIndex) || cursor.blockIndex <= 0)) {
+      throw new SessionArchiveError("INVALID_ARGUMENT", "Invalid transcript content cursor");
+    }
+    const start = cursor ? items.findIndex(item => item.itemId === cursor.itemId) : transcriptPageStart(items, endExclusive, limit);
+    if (cursor && !matchesContentCursor(items[start], cursor, authority)) {
+      throw new SessionArchiveError("CURSOR_STALE", "Transcript structure has changed");
+    }
+    const selected = items.slice(start, cursor ? start + 1 : endExclusive).map(item => {
       const branchNav = navigation.branches.get(item.itemId);
       return item.kind === "message" && branchNav !== undefined ? { ...item, branchNav } : item;
     });
-    let hasMoreBefore = start > 0;
     const cursorBase = {
-      sessionId: snapshot.sessionId,
-      transcriptRevision: snapshot.transcriptRevision,
-      branchLeafId: snapshot.branchLeafId ?? "",
+      sessionId: snapshot.sessionId, transcriptRevision: snapshot.transcriptRevision, branchLeafId: snapshot.branchLeafId ?? "",
     };
-    const headCursor = this.#encodeCursor({
-      ...cursorBase,
-      boundary: items.at(-1)?.itemId ?? "",
-    });
-    const pageOf = (): SessionArchiveTranscriptPage => ({
-      sessionId: snapshot.sessionId as SessionId,
-      transcriptRevision: snapshot.transcriptRevision,
-      branchLeafId: snapshot.branchLeafId,
-      ...(navigation.rootBranchNav ? { rootBranchNav: navigation.rootBranchNav } : {}),
-      items: pageItems,
-      ...(hasMoreBefore && pageItems[0] !== undefined
-        ? { olderCursor: this.#encodeCursor({ ...cursorBase, boundary: pageItems[0].itemId }) }
-        : {}),
-      headCursor,
-      hasMoreBefore,
-    });
-    // The transport rejects pages above PAGE_MAX_BYTES. Compact oversized
-    // payloads across the selected window before dropping a leading item: an
-    // assistant/tool shell is more useful than a page that starts midway
-    // through the tool chain. Mirrors the online transcript service.
-    let page = pageOf();
-    let oversized = exceedsPageByteLimit(page);
-    if (oversized) {
-      for (const maxPayloadBytes of PAGE_PAYLOAD_BYTE_STEPS) {
-        pageItems = pageItems.map((item) => shrinkItem(item, maxPayloadBytes));
-        page = pageOf();
-        oversized = exceedsPageByteLimit(page);
-        if (!oversized) break;
-      }
-    }
-    while (oversized && pageItems.length > 1) {
-      pageItems = pageItems.slice(1);
-      hasMoreBefore = true;
-      page = pageOf();
-      oversized = exceedsPageByteLimit(page);
-    }
-    if (oversized && pageItems.length === 1) {
-      pageItems = [shrinkItem(pageItems[0]!, PAGE_PAYLOAD_BYTE_STEPS.at(-1)!)];
-      page = pageOf();
-    }
+    const headCursor = this.#encodeCursor({ ...cursorBase, boundary: items.at(-1)?.itemId ?? "" });
+    const page = fitTranscriptFrame(selected, (pageItems, trimmed): SessionArchiveTranscriptPage => {
+      const hasMoreBefore = !cursor && (trimmed || start > 0);
+      return {
+        sessionId: snapshot.sessionId as SessionId, transcriptRevision: snapshot.transcriptRevision,
+        branchLeafId: snapshot.branchLeafId, ...(navigation.rootBranchNav && { rootBranchNav: navigation.rootBranchNav }),
+        items: pageItems, headCursor, hasMoreBefore,
+        ...(hasMoreBefore && pageItems[0] && { olderCursor: this.#encodeCursor({ ...cursorBase, boundary: pageItems[0].itemId }) }),
+      };
+    }, authority, cursor?.blockIndex);
+    if (!page) throw new SessionArchiveError("SESSION_CORRUPT", "Transcript identity exceeds the page budget");
     return page;
   }
 
@@ -1299,27 +1320,6 @@ function fileVersion(stat: { dev: number | bigint; ino: number | bigint; size: n
   return `${String(stat.dev)}:${String(stat.ino)}:${String(stat.size)}:${String(stat.mtimeMs)}`;
 }
 
-/** Upper bound includes UTF-8 and JSON escaping, without scanning string contents. */
-function estimateJsonBytes(value: unknown): number {
-  if (typeof value === "string") return value.length * 6 + 2;
-  if (value === null || typeof value !== "object") return 24;
-  let bytes = 2;
-  if (Array.isArray(value)) {
-    for (const entry of value) bytes += estimateJsonBytes(entry) + 1;
-  } else {
-    for (const key of Object.keys(value)) {
-      const entry = (value as Record<string, unknown>)[key];
-      if (entry !== undefined) bytes += key.length * 6 + 4 + estimateJsonBytes(entry);
-    }
-  }
-  return bytes;
-}
-
-function exceedsPageByteLimit(page: SessionArchiveTranscriptPage): boolean {
-  if (estimateJsonBytes(page) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES * 0.75) return false;
-  return Buffer.byteLength(JSON.stringify(page), "utf8") > CONVERSATION_LIMITS.PAGE_MAX_BYTES;
-}
-
 function samePaths(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((path, index) => path === right[index]);
 }
@@ -1529,24 +1529,6 @@ export function projectArchiveBranchNavigation(
     return { branches, rootBranchNav: { total: roots.length, latestLeafId } };
   }
   return { branches };
-}
-
-function isArchiveTurnBoundaryItem(item: ConversationItem): boolean {
-  return item.kind === "compaction" || item.kind === "resetBoundary" || item.role === "user";
-}
-
-function selectArchivePageStart(items: readonly ConversationItem[], endExclusive: number, limit: number): number {
-  const rawStart = Math.max(0, endExclusive - limit);
-  if (rawStart === 0 || rawStart >= endExclusive || isArchiveTurnBoundaryItem(items[rawStart]!)) return rawStart;
-  const maxCount = limit >= CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT ? CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_MAX : limit;
-  const minStart = Math.max(0, endExclusive - maxCount);
-  for (let index = rawStart - 1; index >= minStart; index -= 1) {
-    if (isArchiveTurnBoundaryItem(items[index]!)) return index;
-  }
-  for (let index = rawStart + 1; index < endExclusive; index += 1) {
-    if (isArchiveTurnBoundaryItem(items[index]!)) return index;
-  }
-  return rawStart;
 }
 
 function archiveEntryLeafId(entry: ArchiveEntry): string | null {
@@ -1857,9 +1839,7 @@ function projectAdvisorContent(details: unknown, content: unknown): Conversation
   if (isRecord(details) && Array.isArray(details.notes)) {
     for (const note of details.notes) {
       if (!isRecord(note) || typeof note.note !== "string") continue;
-      const { text, truncated } = sanitizeText(note.note, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-      const block: (typeof blocks)[number] = { type: "text", text };
-      if (truncated) block.truncated = true;
+      const block: (typeof blocks)[number] = { type: "text", text: shortenHomePath(note.note) };
       if (typeof note.advisor === "string") block.advisor = sanitizeText(note.advisor, CONVERSATION_LIMITS.ITEM_ID_MAX_CHARS).text;
       if (note.severity === "nit" || note.severity === "concern" || note.severity === "blocker") block.severity = note.severity;
       blocks.push(block);
@@ -1873,24 +1853,19 @@ function projectAdvisorContent(details: unknown, content: unknown): Conversation
 }
 
 function projectContent(value: unknown, fallbackPrefix: string): ConversationContentBlock[] {
-  if (typeof value === "string") {
-    const text = sanitizeText(value, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-    return [{ type: "text", text: text.text, ...(text.truncated ? { truncated: true } : {}) }];
-  }
+  if (typeof value === "string") return [{ type: "text", text: shortenHomePath(value) }];
   if (!Array.isArray(value)) return [];
   const blocks: ConversationContentBlock[] = [];
   for (const item of value) {
     if (!isRecord(item)) continue;
     if (item.type === "text" && typeof item.text === "string") {
-      const text = sanitizeText(item.text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-      blocks.push({ type: "text", text: text.text, ...(text.truncated ? { truncated: true } : {}) });
+      blocks.push({ type: "text", text: shortenHomePath(item.text) });
     } else if (item.type === "thinking" && typeof item.thinking === "string") {
-      const text = sanitizeText(item.thinking, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-      blocks.push({ type: "thinking", text: text.text, ...(text.truncated ? { truncated: true } : {}) });
+      blocks.push({ type: "thinking", text: shortenHomePath(item.thinking) });
     } else if (item.type === "toolCall" && typeof item.id === "string" && typeof item.name === "string") {
       const publicId = publicConversationToolCallId(item.id, `${fallbackPrefix}:${blocks.length}`);
       const toolName = sanitizeText(item.name, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS);
-      const args = projectBoundedJson(item.arguments);
+      const args = projectPublicJson(item.arguments);
       const truncated = publicId.truncated || toolName.truncated || args.truncated;
       const rawTarget = isRecord(item.arguments)
         ? (typeof item.arguments.path === "string" ? item.arguments.path : item.arguments.file_path)
@@ -1902,12 +1877,13 @@ function projectContent(value: unknown, fallbackPrefix: string): ConversationCon
         toolName: toolName.text.length > 0 ? toolName.text : "tool",
         ...(isReplyWrite ? { presentation: "reply" } : {}),
         ...(args.value === undefined ? {} : { arguments: args.value }),
+        ...(args.omission && { omissions: { arguments: args.omission } }),
         ...(truncated ? { truncated: true } : {}),
       });
     } else if (item.type === "image") {
       // Binary content never crosses the read plane; the online transcript
       // service emits the same empty truncated marker for image blocks.
-      blocks.push({ type: "text", text: "", truncated: true });
+      blocks.push({ type: "text", text: "", truncated: true, omissions: { text: { state: "unavailable", reason: "binary_image" } } });
     }
   }
   return blocks;
@@ -1926,15 +1902,14 @@ function projectToolResult(
       else if (isRecord(item) && item.type === "image") omittedBinary = true;
     }
   }
-  const output = sanitizeText(outputs.join("\n"), CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-  const details = projectBoundedJson(workTapeResultDetails(message.details));
+  const output = shortenHomePath(outputs.join("\n"));
+  const details = projectPublicJson(workTapeResultDetails(message.details));
   const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
   const publicId = publicConversationToolCallId(rawId, fallbackToolCallId);
   const nameSource = typeof message.toolName === "string" ? message.toolName : undefined;
   const toolName =
     nameSource === undefined ? undefined : sanitizeText(nameSource, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS);
   let truncated =
-    output.truncated ||
     details.truncated ||
     publicId.truncated ||
     toolName?.truncated === true ||
@@ -1945,9 +1920,11 @@ function projectToolResult(
     isError: message.isError === true,
   };
   if (toolName !== undefined && toolName.text.length > 0) mapped.toolName = toolName.text;
-  if (output.text.length > 0) mapped.output = output.text;
+  if (output) mapped.output = output;
+  if (details.omission) mapped.omissions = { data: details.omission };
   if (omittedBinary) {
     mapped.data = { omitted: "image" };
+    mapped.omissions ??= { data: { state: "unavailable", reason: "binary_image" } };
     truncated = true;
   }
   if (details.value !== undefined) {
@@ -1963,37 +1940,32 @@ function projectToolResult(
   return mapped;
 }
 
-/** Byte-bounded JSON projection shared by toolCall arguments and toolResult details. */
-function projectBoundedJson(value: unknown): { readonly value?: JsonValue; readonly truncated: boolean } {
+/** Sanitization is irreversible. Size deferral happens later, on the whole frame. */
+function projectPublicJson(value: unknown): { value?: JsonValue; truncated: boolean; omission?: ContentOmission } {
   if (value === undefined) return { truncated: false };
-  const sanitized = sanitizeJson(value, 0);
-  if (sanitized === undefined) return { truncated: true };
-  try {
-    if (Buffer.byteLength(JSON.stringify(sanitized), "utf8") > CONVERSATION_LIMITS.JSON_VALUE_MAX_BYTES) {
-      return { value: { truncated: true }, truncated: true };
+  let omission: ContentOmission | undefined;
+  function sanitize(input: unknown, depth: number): JsonValue {
+    if (depth > CONVERSATION_LIMITS.JSON_VALUE_MAX_DEPTH) {
+      omission ??= { state: "unavailable", reason: "unsupported" };
+      return null;
     }
-  } catch {
-    return { value: { truncated: true }, truncated: true };
-  }
-  return { value: sanitized, truncated: false };
-}
-
-function sanitizeJson(value: unknown, depth: number): JsonValue | undefined {
-  if (depth > CONVERSATION_LIMITS.JSON_VALUE_MAX_DEPTH) return { truncated: true };
-  if (typeof value === "string") return shortenHomePath(value);
-  if (value === null || typeof value === "boolean") return value;
-  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
-  if (Array.isArray(value)) return value.map((item) => sanitizeJson(item, depth + 1) ?? null);
-  if (!isRecord(value)) return undefined;
-  const result: Record<string, JsonValue> = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (conversationRedactKey(key)) result[key] = "[redacted]";
-    else {
-      const safe = sanitizeJson(item, depth + 1);
-      if (safe !== undefined) result[key] = safe;
+    if (typeof input === "string") return shortenHomePath(input);
+    if (input === null || typeof input === "boolean" || typeof input === "number") return input;
+    if (Array.isArray(input)) return input.map(item => sanitize(item, depth + 1));
+    if (!isRecord(input)) return null;
+    const result: Record<string, JsonValue> = {};
+    for (const [key, item] of Object.entries(input)) {
+      if (conversationRedactKey(key)) {
+        result[key] = "[redacted]";
+        omission = { state: "redacted" };
+      } else if (key !== "__proto__" && item !== undefined) {
+        result[key] = sanitize(item, depth + 1);
+      }
     }
+    return result;
   }
-  return result;
+  const projected = sanitize(value, 1);
+  return { value: projected, truncated: !!omission, ...(omission && { omission }) };
 }
 
 function truncateText(value: string, maxBytes: number): { text: string; truncated: boolean } {
@@ -2021,69 +1993,6 @@ function shortenHomePath(filePath: string, homeDir = homedir()): string {
 
 function sanitizeText(value: string, maxBytes: number): { text: string; truncated: boolean } {
   return truncateText(shortenHomePath(value), maxBytes);
-}
-
-const PAGE_PAYLOAD_BYTE_STEPS = [64 * 1024, 16 * 1024, 4 * 1024, 1024, 256] as const;
-
-function compactJson(value: JsonValue, maxBytes: number): JsonValue {
-  try {
-    if (Buffer.byteLength(JSON.stringify(value), "utf8") <= maxBytes) return value;
-  } catch {
-    // Projected JSON should already be serializable; fail closed if it is not.
-  }
-  return { truncated: true };
-}
-
-/** Reduce large payloads while preserving item and tool association shells. */
-function shrinkItem(item: ConversationItem, maxPayloadBytes: number): ConversationItem {
-  if (item.kind === "message") {
-    let changed = false;
-    const content = item.content.map((block) => {
-      if (block.type === "text" || block.type === "thinking") {
-        const text = truncateText(block.text, Math.min(maxPayloadBytes, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES));
-        if (!text.truncated) return block;
-        changed = true;
-        return { ...block, text: text.text, truncated: true };
-      }
-      if (block.type === "toolCall") {
-        if (block.arguments === undefined) return block;
-        const args = compactJson(block.arguments, maxPayloadBytes);
-        if (args === block.arguments) return block;
-        changed = true;
-        return { ...block, arguments: args, truncated: true };
-      }
-      const output = block.output === undefined
-        ? undefined
-        : truncateText(block.output, Math.min(maxPayloadBytes, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES));
-      const data = block.data === undefined ? undefined : compactJson(block.data, maxPayloadBytes);
-      if (output?.truncated !== true && data === block.data) return block;
-      changed = true;
-      return {
-        ...block,
-        ...(output === undefined ? {} : { output: output.text }),
-        ...(data === undefined ? {} : { data }),
-        truncated: true,
-      };
-    });
-    if (!changed) return item;
-    return {
-      ...item,
-      content,
-    };
-  }
-  if (item.kind === "compaction") {
-    const summary = truncateText(item.summary, maxPayloadBytes);
-    const shortSummary = item.shortSummary === undefined ? undefined : truncateText(item.shortSummary, maxPayloadBytes);
-    const warning = item.warning === undefined ? undefined : truncateText(item.warning, maxPayloadBytes);
-    if (!summary.truncated && shortSummary?.truncated !== true && warning?.truncated !== true) return item;
-    return {
-      ...item,
-      summary: summary.text.length > 0 ? summary.text : " ",
-      ...(shortSummary === undefined ? {} : { shortSummary: shortSummary.text }),
-      ...(warning === undefined ? {} : { warning: warning.text }),
-    };
-  }
-  return item;
 }
 
 function sameWorkspace(left: string, right: string): boolean {

@@ -11,6 +11,7 @@ import {
 	CONVERSATION_LIMITS,
 	conversationRedactKey,
 	type ConversationContentBlock,
+	type ContentOmission,
 	type JsonValue,
 } from "../conversation-protocol";
 
@@ -97,9 +98,7 @@ export function hasAdvisorContent(details: unknown, content: unknown): boolean {
 export function projectAdvisorContent(details: unknown, content: unknown): ConversationContentBlock[] {
 	const blocks: Extract<ConversationContentBlock, { type: "text" }>[] = [];
 	for (const note of advisorNoteRecords(details)) {
-		const { text, truncated } = sanitizePublicText(note.note as string, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-		const block: (typeof blocks)[number] = { type: "text", text };
-		if (truncated) block.truncated = true;
+		const block: (typeof blocks)[number] = { type: "text", text: shortenHomePath(note.note as string) };
 		if (typeof note.advisor === "string")
 			block.advisor = sanitizePublicText(note.advisor, CONVERSATION_LIMITS.ITEM_ID_MAX_CHARS).text;
 		if (note.severity === "nit" || note.severity === "concern" || note.severity === "blocker")
@@ -110,8 +109,7 @@ export function projectAdvisorContent(details: unknown, content: unknown): Conve
 	// Older sessions may only carry a text body.
 	const body = advisorFallbackBody(content);
 	if (!body) return [];
-	const { text, truncated } = sanitizePublicText(body, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-	return [{ type: "text", text, ...(truncated ? { truncated: true } : {}) }];
+	return [{ type: "text", text: shortenHomePath(body) }];
 }
 
 function isPlainObject(value: object): boolean {
@@ -134,12 +132,13 @@ function sanitizeJsonWalk(
 	maxDepth: number,
 	seen: Set<object>,
 	homeDir: string,
+	redaction?: { found: boolean },
 ): SanitizeJsonResult {
 	if (depth > maxDepth) return { value: null, truncated: true };
 	if (value === null || typeof value === "boolean") return { value, truncated: false };
 	if (typeof value === "string") {
 		const shortened = shortenHomePath(value, homeDir);
-		return { value: shortened, truncated: shortened !== value };
+		return { value: shortened, truncated: false };
 	}
 	if (typeof value === "number") {
 		if (!Number.isFinite(value)) return { value: null, truncated: true };
@@ -153,7 +152,7 @@ function sanitizeJsonWalk(
 			let truncated = false;
 			const items: JsonValue[] = [];
 			for (const item of value) {
-				const next = sanitizeJsonWalk(item, depth + 1, maxDepth, seen, homeDir);
+				const next = sanitizeJsonWalk(item, depth + 1, maxDepth, seen, homeDir, redaction);
 				truncated = truncated || next.truncated;
 				if (next.value !== undefined) items.push(next.value);
 				else truncated = true;
@@ -169,12 +168,14 @@ function sanitizeJsonWalk(
 		let truncated = false;
 		const record: Record<string, JsonValue> = {};
 		for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+			if (key === "__proto__") continue;
 			if (redactKey(key)) {
+				if (redaction) redaction.found = true;
 				record[key] = REDACTED;
 				truncated = true;
 				continue;
 			}
-			const next = sanitizeJsonWalk(item, depth + 1, maxDepth, seen, homeDir);
+			const next = sanitizeJsonWalk(item, depth + 1, maxDepth, seen, homeDir, redaction);
 			truncated = truncated || next.truncated;
 			if (next.value !== undefined) record[key] = next.value;
 			else truncated = true;
@@ -183,6 +184,25 @@ function sanitizeJsonWalk(
 	} finally {
 		seen.delete(value);
 	}
+}
+
+/** Completion/history keep the full public value. Only the frame allocator may defer it. */
+export function publicJsonProjection(value: unknown): SanitizeJsonResult & { omission?: ContentOmission } {
+	if (value === undefined) return { value: undefined, truncated: false };
+	const redaction = { found: false };
+	const projected = sanitizeJsonWalk(
+		value,
+		1,
+		CONVERSATION_LIMITS.JSON_VALUE_MAX_DEPTH,
+		new Set(),
+		os.homedir(),
+		redaction,
+	);
+	if (!projected.truncated) return projected;
+	return {
+		...projected,
+		omission: redaction.found ? { state: "redacted" } : { state: "unavailable", reason: "unsupported" },
+	};
 }
 
 function collectStrings(
@@ -248,12 +268,18 @@ export function sanitizeJsonValue(
 
 export function sanitizeToolArguments(
 	value: unknown,
-	options: { maxBytes?: number; maxDepth?: number; homeDir?: string } = {},
-): { arguments?: JsonValue; truncated: boolean } {
+	options: { maxBytes?: number; maxDepth?: number; homeDir?: string; complete?: boolean } = {},
+): { arguments?: JsonValue; truncated: boolean; omission?: ContentOmission } {
 	if (value === undefined) return { truncated: false };
-	const sanitized = sanitizeJsonValue(value, options);
+	const sanitized: ReturnType<typeof publicJsonProjection> = options.complete
+		? publicJsonProjection(value)
+		: sanitizeJsonValue(value, options);
 	if (sanitized.value === undefined) return { truncated: true };
-	return { arguments: sanitized.value, truncated: sanitized.truncated };
+	return {
+		arguments: sanitized.value,
+		truncated: sanitized.truncated,
+		...(sanitized.omission && { omission: sanitized.omission }),
+	};
 }
 
 /** FNV-1a 32-bit hex. Must match `@omp-studio/studio-protocol` `fnv1aHex`. */

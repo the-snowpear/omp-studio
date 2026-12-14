@@ -10,7 +10,8 @@ import { useAppSettings, type ToolActivityDetail } from "../settings/appSettings
 import { useI18n } from "../i18n";
 import { BatchChain, type ChainItem } from "./BatchChain";
 import { TruncationMark } from "./ToolBody";
-import { MessagePreset } from "../content";
+import { ContentContinuation, MessagePreset, TruncatedBlockBar } from "../content";
+import { omittedFields as fieldsForBlock } from "./conversationViewModel";
 import { MarkdownText } from "./markdown";
 import { TurnDiffCard } from "./TurnDiffCard";
 import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
@@ -34,6 +35,7 @@ function MessageBody({
   sessionId,
   streaming,
   truncated,
+  omittedFields,
   magicKeywords,
   copyText,
   restore,
@@ -47,6 +49,7 @@ function MessageBody({
   sessionId?: string;
   streaming?: boolean;
   truncated?: boolean;
+  omittedFields?: AssistantSegment["omittedFields"];
   magicKeywords?: boolean;
   copyText?: string;
   restore?: {
@@ -61,17 +64,21 @@ function MessageBody({
   };
 }) {
   const preset = useContext(MessagePreset);
-  const body = (
+  const preview = (
     <MarkdownText preset={preset}
       text={text}
       historical={historical}
       {...(atomReferences === undefined ? {} : { atomReferences })}
       {...(sessionId === undefined ? {} : { sessionId })}
       {...(streaming === true ? { streaming: true } : {})}
-      {...(truncated === true ? { truncated: true, mark: <TruncationMark /> } : {})}
+      {...(!omittedFields?.length && truncated === true ? { truncated: true, mark: <TruncationMark /> } : {})}
       {...(magicKeywords === true ? { magicKeywords: true } : {})}
     />
   );
+  const body = omittedFields?.length ? <TruncatedBlockBar fields={omittedFields}
+    renderFull={full => <MarkdownText preset={preset} historical text={full} {...(sessionId && { sessionId })} {...(atomReferences && { atomReferences })} />}>
+    {preview}
+  </TruncatedBlockBar> : preview;
   if (restore !== undefined || branch !== undefined) {
     return (
       <div className="ev-copy-host">
@@ -122,8 +129,9 @@ function AdvisorMessage({ row, open: controlledOpen, onToggle }: {
           <span>{formatTime(row.createdAt)}</span>
           <MessageCopyButton text={`${noteLabel(note)}\n${note.text}`} />
         </div>
-        <div className="ev-advisor-text">{note.text}{note.truncated && <TruncationMark />}</div>
+        <div className="ev-advisor-text">{note.omissions || note.truncated ? <TruncatedBlockBar fields={fieldsForBlock(row.itemId, note, index)}>{note.text}</TruncatedBlockBar> : note.text}</div>
       </aside>)}
+    {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
   </div>;
 
   const source = row.notes[0]?.advisor;
@@ -157,9 +165,10 @@ function AdvisorMessage({ row, open: controlledOpen, onToggle }: {
           <span className="ev-advisor-note-label">{[note.advisor, note.severity && t(`conversation.advisorSeverity.${note.severity}`)].filter(Boolean).join(" · ")}</span>
           <MessageCopyButton text={`${noteLabel(note)}\n${note.text}`} />
         </div>
-        <div className="ev-advisor-text">{note.text}{note.truncated && <TruncationMark />}</div>
+        <div className="ev-advisor-text">{note.omissions || note.truncated ? <TruncatedBlockBar fields={fieldsForBlock(row.itemId, note, index)}>{note.text}</TruncatedBlockBar> : note.text}</div>
       </li>)}</ol> : null}
     </div>
+    {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
   </aside>;
 }
 
@@ -408,6 +417,7 @@ function renderAssistantSegments(
         <MessageBody
           key={`body-${bodyCount}`}
           text={segment.text}
+          omittedFields={segment.omittedFields}
           treeActions={options.replyActions?.get(segment)}
           historical={options.isHistory(segment) && segment.streaming !== true}
           {...(segment.atomReferences === undefined ? {} : { atomReferences: segment.atomReferences })}
@@ -461,10 +471,11 @@ function renderAssistantSegments(
       if (process.type === "thinking") {
         const text = process.text.trim();
         if (text.length > 0 && items.some((item) => item.kind === "tool")) flushChain(false);
-        if (showThinking && text.length > 0) {
+        if (showThinking && (text.length > 0 || process.omittedFields?.length)) {
+          if (pendingThink?.omittedFields || process.omittedFields) flushThink();
           pendingThink =
             pendingThink === undefined
-              ? { key: process.key, text, ...(process.truncated === true ? { truncated: true } : {}) }
+              ? { key: process.key, text, ...(process.omittedFields && { omittedFields: process.omittedFields }), ...(process.truncated === true ? { truncated: true } : {}) }
               : {
                   key: pendingThink.key,
                   text: `${pendingThink.text}\n\n${text}`,
@@ -600,9 +611,10 @@ function AssistantRunViewInner({
     );
   });
   const errors = entries.map((entry) => entry.row.error === undefined ? null : <ProviderErrorDetail key={`error-${entry.row.itemId}`} error={entry.row.error} />);
+  const continuations = entries.map(({ row }) => row.contentCursor && <ContentContinuation key={row.itemId} cursor={row.contentCursor} />);
   const orphanBranchActions = entries.filter(entry => entry.row.branchNav && !entry.row.segments.some(segment => segment.type === "text")).map(entry => <div className="ev-msg-actions" key={`branches-${entry.row.itemId}`}><AssistantTreeActions row={entry.row} {...treeActions} /></div>);
   if (gallery) {
-    return <div data-item-id={first.row.itemId}>{renderAssistantSegments(segments, { expandAll: true, standalone: true, ...displayOptions })}{orphanBranchActions}{errors}{plans}{changes}{retryTurn === undefined ? null : (
+    return <div data-item-id={first.row.itemId}>{renderAssistantSegments(segments, { expandAll: true, standalone: true, ...displayOptions })}{continuations}{orphanBranchActions}{errors}{plans}{changes}{retryTurn === undefined ? null : (
       <div className="ev-msg-actions ev-retry-actions">
         <button
           type="button"
@@ -639,7 +651,7 @@ function AssistantRunViewInner({
         ...displayOptions,
         ...(!process && last.row.status !== "streaming" ? { allowCopy: true } : {}),
       })}
-      {orphanBranchActions}
+      {continuations}{orphanBranchActions}
       {errors}
       {plans}
       {changes}
@@ -788,7 +800,8 @@ export const ConversationItemView = memo(function ConversationItemView({
   if (row.type === "advisor") return <AdvisorMessage row={row} {...(advisorOpen === undefined ? {} : { open: advisorOpen })} {...(onToggleAdvisor === undefined ? {} : { onToggle: onToggleAdvisor })} />;
   if (row.type === "extension") return <div className="ev ev-extension" data-item-id={row.itemId}>
     <div className="ev-head"><span className="who">{row.asyncNotify ? resolvedLanguage === "zh" ? "后台输出通知" : "Background output" : resolvedLanguage === "zh" ? "扩展通知" : "Extension notice"}</span>{row.excludeFromContext && <span className="chip gray xs ev-context-excluded" data-tip={resolvedLanguage === "zh" ? "这条消息只显示在界面里，模型看不到" : "Shown here only. The model does not see this message."}><Icon name="eye-off" extra="xs" />{resolvedLanguage === "zh" ? "仅界面可见" : "UI only"}</span>}<span>{formatTime(row.createdAt)}</span></div>
-    <MessageBody text={row.text} historical={row.historical === true} copyText={row.text} {...(row.atomReferences === undefined ? {} : { atomReferences: row.atomReferences })} {...(sessionId === undefined ? {} : { sessionId })} />
+    <MessageBody text={row.text} omittedFields={row.omittedFields} historical={row.historical === true} copyText={row.text} {...(row.atomReferences === undefined ? {} : { atomReferences: row.atomReferences })} {...(sessionId === undefined ? {} : { sessionId })} />
+    {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
   </div>;
   if (row.type === "user") {
     const committed = isCommittedUserRow(row);
@@ -812,6 +825,30 @@ export const ConversationItemView = memo(function ConversationItemView({
             onBranch: () => onBranchUserMessage(row.itemId, row.text),
           }
         : undefined;
+    const body = (text: string, full = false) => <UserMessageBody
+        text={text}
+        historical={full || row.historical === true}
+        magicKeywords
+        {...(full || row.doc === undefined ? {} : { doc: row.doc })}
+        {...(full || row.richText === undefined ? {} : { richText: row.richText })}
+        {...(sessionId === undefined ? {} : { sessionId })}
+        {...(row.thumbs === undefined ? {} : { thumbs: row.thumbs })}
+        restoringThumbs={row.restoringThumbs === true}
+        {...(text.length > 0 ? { copyText: text } : {})}
+        {...(restore === undefined && branch === undefined && text.length === 0
+          ? {}
+          : {
+              actions: (copyRich: CopyRichMessage) => (
+                <MessageUserActions
+                  nav={row.branchNav ? <BranchNavPill nav={row.branchNav} {...treeActions} /> : null}
+                  text={text}
+                  copyRich={copyRich}
+                  {...(restore === undefined ? {} : { restore })}
+                  {...(branch === undefined ? {} : { branch })}
+                />
+              ),
+            })}
+      />;
     return (
       <UserArrival className="ev ev-user" itemId={row.itemId} draft={row.doc}>
         <div className="ev-head">
@@ -820,30 +857,10 @@ export const ConversationItemView = memo(function ConversationItemView({
           {row.pending === "pending" ? <span className="chip gray xs">{resolvedLanguage === "zh" ? "发送中" : "Sending"}</span> : null}
           {row.pending === "failed" ? <span className="chip red xs">{resolvedLanguage === "zh" ? "发送失败" : "Failed"}</span> : null}
         </div>
-        <UserMessageBody
-          text={row.text}
-          historical={row.historical === true}
-          magicKeywords
-          {...(row.doc === undefined ? {} : { doc: row.doc })}
-          {...(row.richText === undefined ? {} : { richText: row.richText })}
-          {...(sessionId === undefined ? {} : { sessionId })}
-          {...(row.thumbs === undefined ? {} : { thumbs: row.thumbs })}
-          restoringThumbs={row.restoringThumbs === true}
-          {...(row.text.length > 0 ? { copyText: row.text } : {})}
-          {...(restore === undefined && branch === undefined && row.text.length === 0
-            ? {}
-            : {
-                actions: (copyRich: CopyRichMessage) => (
-                  <MessageUserActions
-                    nav={row.branchNav ? <BranchNavPill nav={row.branchNav} {...treeActions} /> : null}
-                    text={row.text}
-                    copyRich={copyRich}
-                    {...(restore === undefined ? {} : { restore })}
-                    {...(branch === undefined ? {} : { branch })}
-                  />
-                ),
-              })}
-        />
+        {row.omittedFields?.length ? <TruncatedBlockBar fields={row.omittedFields} renderFull={text => body(text, true)}>
+          {body(row.text)}
+        </TruncatedBlockBar> : body(row.text)}
+        {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
         {row.pending === "failed" && row.requestId && onRestore ? (
           <div className="err-actions">
             {row.error ? <span className="muted small">{row.error}</span> : null}
@@ -897,6 +914,7 @@ export const ConversationItemView = memo(function ConversationItemView({
       return (
         <div data-item-id={row.itemId}>
           {renderAssistantSegments(row.segments, { expandAll: true, standalone: true, ...displayOptions })}
+          {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
           {row.stepSummary ? <p className="muted small">{row.stepSummary}</p> : null}
           {row.error ? <ProviderErrorDetail error={row.error} /> : null}
           {createdPlan}
@@ -927,6 +945,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           ...displayOptions,
           ...(!process && row.status !== "streaming" ? { allowCopy: true } : {}),
         })}
+        {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
         {row.stepSummary ? <p className="muted small">{row.stepSummary}</p> : null}
         {row.error ? <ProviderErrorDetail error={row.error} /> : null}
         {createdPlan}

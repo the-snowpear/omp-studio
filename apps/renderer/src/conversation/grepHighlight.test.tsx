@@ -1,6 +1,6 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { installHighlightWorker } from "../test/highlightWorker";
+import { flushHighlightWorker, installHighlightWorker } from "../test/highlightWorker";
 import { getNativeToolGallery } from "../preview/nativeToolGallery";
 import type { ToolView } from "./conversationViewModel";
 import { findGrepMatches, type GrepMatchRequest } from "./grepMatches";
@@ -31,7 +31,8 @@ describe("Grep result highlighting", () => {
     const view = render(<ToolBody tool={grep({ pattern: "const result = 7" }, { matches: [{ file: "a.ts", line: 2, text }] })} />);
     await waitFor(() => expect(markedText(view.container)).toBe("const result = 7"));
     expect(view.container.querySelector(".m-text")?.textContent).toBe(text);
-    await waitFor(() => expect(view.container.querySelector(".syn-keyword mark")?.textContent).toBe("const"));
+    await flushHighlightWorker();
+    expect(view.container.querySelector(".syn-keyword mark")?.textContent).toBe("const");
     expect(view.container.querySelector(".syn-number mark")?.textContent).toBe("7");
   });
 

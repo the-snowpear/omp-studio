@@ -1,7 +1,12 @@
 import { projectWorkTape, workTapeResultDetails, type WorkTapeDetails } from "../generated/contracts/work-tape";
 import { parseImageMetadata } from "@oh-my-pi/pi-utils";
-import { CONVERSATION_LIMITS, type ConversationToolImage, type JsonValue } from "../conversation-protocol";
-import { sanitizeJsonValue, utf8ByteLength } from "./conversation-sanitizer";
+import {
+	CONVERSATION_LIMITS,
+	type ConversationToolImage,
+	type JsonValue,
+	type ContentOmission,
+} from "../conversation-protocol";
+import { publicJsonProjection, sanitizeJsonValue, utf8ByteLength } from "./conversation-sanitizer";
 
 const MEDIA_BUDGET = 192 * 1024;
 const MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -10,7 +15,14 @@ const MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"
 export function projectToolMedia(
 	content: unknown,
 	rawDetails: unknown,
-): { data?: JsonValue; images?: ConversationToolImage[]; workTape?: WorkTapeDetails; truncated: boolean } {
+	partial = false,
+): {
+	data?: JsonValue;
+	omission?: ContentOmission;
+	images?: ConversationToolImage[];
+	workTape?: WorkTapeDetails;
+	truncated: boolean;
+} {
 	const media: JsonValue[] = [];
 	const images: ConversationToolImage[] = [];
 	let bytes = 0;
@@ -70,10 +82,13 @@ export function projectToolMedia(
 	const tape = projectWorkTape(rawDetails);
 	const workTape = Object.keys(tape).length ? tape : undefined;
 	rawDetails = workTapeResultDetails(rawDetails, tape);
-	const details = sanitizeJsonValue(rawDetails, { maxBytes: CONVERSATION_LIMITS.JSON_VALUE_MAX_BYTES - bytes - 1024 });
+	const details: ReturnType<typeof publicJsonProjection> = partial
+		? sanitizeJsonValue(rawDetails, { maxBytes: CONVERSATION_LIMITS.JSON_VALUE_MAX_BYTES - bytes - 1024 })
+		: publicJsonProjection(rawDetails);
 	if (media.length === 0 && omitted === 0)
 		return {
 			...(details.value === undefined ? {} : { data: details.value }),
+			...(details.omission && { omission: details.omission }),
 			...(workTape ? { workTape } : {}),
 			truncated: rawDetails !== undefined && details.truncated,
 		};
@@ -88,6 +103,11 @@ export function projectToolMedia(
 	if (omitted > 0) data.mediaOmitted = omitted;
 	return {
 		data,
+		...(details.omission
+			? { omission: details.omission }
+			: omitted
+				? { omission: { state: "unavailable" as const, reason: "binary_image" as const } }
+				: {}),
 		...(workTape ? { workTape } : {}),
 		...(images.length ? { images } : {}),
 		truncated: omitted > 0 || (rawDetails !== undefined && details.truncated),

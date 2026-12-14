@@ -39,6 +39,9 @@ import type {
   JobId,
   CapabilityManifest,
   ConversationTranscriptPage,
+  TranscriptContentCursor,
+  SessionTranscriptReadBlockInput,
+  SessionTranscriptReadBlockResult,
   ConversationOpenResult,
   ConversationTarget,
   OpaqueCursor,
@@ -188,11 +191,14 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
   "stats.dashboard": { readonly probeOnly?: boolean };
   /** Latest page plus bounded live recovery state for a main or child conversation. */
   "conversation.open": { readonly target: ConversationTarget; readonly limit?: number };
-  "session.transcript.read": { readonly cursor?: OpaqueCursor; readonly limit?: number };
+  "session.transcript.read": { readonly contentCursor?: TranscriptContentCursor; readonly cursor?: OpaqueCursor; readonly limit?: number };
   "agent.transcript.read": { readonly agentId: AgentId; readonly cursor?: OpaqueCursor; readonly limit?: number };
-  "agent.conversation.read": { readonly agentId: AgentId; readonly cursor?: OpaqueCursor; readonly limit?: number };
+  "agent.conversation.read": { readonly agentId: AgentId; readonly contentCursor?: TranscriptContentCursor; readonly cursor?: OpaqueCursor; readonly limit?: number };
+  /** One public field, resolved by the current Runtime or archive authority. */
+  "session.transcript.readBlock": SessionTranscriptReadBlockInput;
   /** Runtime-independent persisted transcript page for an explicit session. */
   "session.transcript.readPage": {
+    readonly contentCursor?: TranscriptContentCursor;
     readonly sessionId: SessionId;
     /** When set, read that persisted child next to the parent session file. */
     readonly agentId?: AgentId;
@@ -303,6 +309,7 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
   "agent.conversation.read": ConversationTranscriptPage;
   /** Persisted transcript page. Available independently of Runtime residency. */
   "session.transcript.readPage": ConversationTranscriptReadPage;
+  "session.transcript.readBlock": SessionTranscriptReadBlockResult;
   "session.transcript.prefetch": { readonly status: "ready"; readonly page: ConversationTranscriptReadPage } | { readonly status: "skipped" };
   /** Persisted child-agent roster for an explicit parent session. */
   "session.agents.list": { readonly sessionId: SessionId; readonly agents: readonly StudioAgentSnapshot[] };

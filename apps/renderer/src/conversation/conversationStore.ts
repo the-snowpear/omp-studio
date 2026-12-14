@@ -1,6 +1,7 @@
 import type {
   ConversationItem,
   ConversationMessageItem,
+  TranscriptContentCursor,
   ConversationMessageError,
   ConversationRuntimeEvent,
   ConversationTranscriptPage,
@@ -368,6 +369,20 @@ export class ConversationStore {
     this.settlePendingFromItems();
     this.reserveThumbs();
     if (watermark !== undefined) this.lastStreamSeq = Math.max(this.lastStreamSeq ?? 0, watermark);
+    this.publishNow();
+  }
+
+  /** A continuation belongs to a row already present. It must not advance history,
+   * replace another item, or re-append a response that arrived twice. */
+  mergeContent(cursor: TranscriptContentCursor, page: ConversationPage): void {
+    if (this.disposed) return;
+    const item = this.items.find(entry => entry.itemId === cursor.itemId);
+    const next = page.items.find(entry => entry.itemId === cursor.itemId);
+    if (item?.kind !== "message" || next?.kind !== "message" ||
+      item.contentCursor?.version !== cursor.version || item.contentCursor.blockIndex !== cursor.blockIndex) return;
+    const { contentCursor: _previous, ...base } = item;
+    this.upsertItem({ ...base, content: [...item.content.slice(0, cursor.blockIndex), ...next.content],
+      ...(next.contentCursor && { contentCursor: next.contentCursor }) });
     this.publishNow();
   }
 
