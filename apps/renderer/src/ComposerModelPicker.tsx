@@ -34,46 +34,16 @@ import { useI18n } from "./i18n";
 import { hostErrorMessage } from "./hostError";
 import { MODEL_THINKING } from "./models/config/modelOptions";
 import { usePreviewMode } from "./preview/PreviewContext";
-import { ModelPickCaps, ModelPickCopy, ModelThinkingBadge, ProviderGlyph, ROLE_ICONS, ROLE_TINTS, groupModelsByProvider, type ModelPickerCandidate } from "./models/modelPresentation";
+import { ModelPickCaps, ModelPickCopy, ModelThinkingBadge, ProviderGlyph, ROLE_ICONS, ROLE_TINTS, groupModelsByProvider } from "./models/modelPresentation";
 import { providerIconStore } from "./models/providerIcon/providerIconStore";
 import { ThinkingSliderPopover, ThinkingTrack } from "./composer/ThinkingSlider";
 import { AdvancedSampling } from "./composer/AdvancedSampling";
-import { resolveModelSelector } from "./models/modelSelector";
+import { configuredPickerCatalog, pickableModels, resolveModelSelector, type DraftPickerCatalog, type PickerCatalog } from "./models/modelSelector";
 
 type MenuKind = "none" | "model" | "thinking";
 
 const DRAFT_CATALOG = "models.picker.configured";
 const DRAFT_CATALOG_TTL = 5 * 60_000;
-
-/** Share only configured selectors and their role display metadata, never credentials or a verified roster. */
-function configuredPickerCatalog(data: ModelConfigReadModel) {
-  const unverified = data.availability?.status === "unverified";
-  const roleTargets = new Set(data.roles.map(role => role.primary));
-  const runnerKinds = new Map(data.availableModels.flatMap(model => model.kind && model.kind !== "chat" ? [[model.selector, model.kind] as const] : []));
-  const providers = data.providers.flatMap(({ id: provider, name, local, enabled, models }) => {
-    // Keep names and kinds for configured roles, but don't offer registry-only rows as a model list.
-    const configured = models.flatMap(model => {
-      const listed = unverified || model.source === "custom";
-      if (!listed && !roleTargets.has(model.selector)) return [];
-      const kind = runnerKinds.get(model.selector) ?? model.kind;
-      return [{ provider, id: model.id, selector: model.selector, name: model.name, listed,
-        ...(kind && { kind }), image: false, tools: false, reasoning: false }];
-    });
-    return configured.length ? [{ id: provider, name, local, enabled, models: configured }] : [];
-  });
-  const roles: readonly ModelRoleRecord[] = data.roles.map(({ issue: _runtimeIssue, ...role }) => role);
-  return { configuredOnly: true, providers, roles, availableModels: [], availability: { status: "unverified", source: "none" } } as const;
-}
-type DraftPickerCatalog = ReturnType<typeof configuredPickerCatalog>;
-type PickerCatalog = ModelConfigReadModel | DraftPickerCatalog;
-
-/** Configured models can be selected on an unbound draft, pending Runtime verification. */
-function pickableModels(data: PickerCatalog | null, allowConfigured: boolean): readonly ModelPickerCandidate[] {
-  if (!data) return [];
-  if (!allowConfigured || data.availability?.status !== "unverified") return data.availableModels;
-  return data.providers.filter(provider => provider.enabled).flatMap(provider =>
-    provider.models.map(model => ({ ...model, provider: provider.id })));
-}
 
 interface ComposerPick {
   readonly roleId: string | null;

@@ -34,7 +34,7 @@ import {
 
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, PromptImage } from "./types";
+import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, MentionScope, PromptImage } from "./types";
 import type { NamedSecretMeta, PredictionResult, RichTextAtom, RichTextPart, SecretAtom, SessionKind } from "@omp-studio/studio-protocol";
 import { emptySnapshot, newChipId } from "./types";
 import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, parseFramedReferences, parseSessionText, hasSerializedReference } from "./serialize";
@@ -1228,7 +1228,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     };
   }, [mention, loadMentions, namedSecretSearch]);
 
-  const changeMentionScope = (scope: import("@omp-studio/studio-protocol").ComposerMentionCategory | undefined, shortcut?: string) => {
+  const changeMentionScope = (scope: MentionScope | undefined, shortcut?: string) => {
     const editor = editorRef.current;
     if (!editor || !mention || mention.trigger === "/") return;
     const at = mentionAtCaret(editor) ?? findMentionToken(editor, mention.query, mention.trigger);

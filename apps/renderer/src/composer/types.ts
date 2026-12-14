@@ -60,8 +60,11 @@ export type ComposerSnapshot = {
   readonly doc: ComposerDoc;
 };
 
+/** Role definitions are a Studio-only category, separate from live agent addresses. */
+export type MentionScope = import("@omp-studio/studio-protocol").ComposerMentionCategory | "agents";
+
 export type MentionCandidate = {
-  readonly category?: import("@omp-studio/studio-protocol").ComposerMentionCategory | "skills";
+  readonly category?: MentionScope | "skills";
   readonly insertText?: string;
   readonly sessionReference?: SessionReference;
   readonly atom?: RichTextAtom;

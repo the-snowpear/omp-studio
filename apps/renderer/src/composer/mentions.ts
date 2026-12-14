@@ -1,5 +1,7 @@
 import type { SessionKind, UpgradeResultMap } from "@omp-studio/studio-protocol";
 import { invokeUpgrade } from "../runtimeUpgrade";
+import { pickableModels } from "../models/modelSelector";
+import { readConnectionCached } from "../conversationWorkspace/projectReads";
 import { composerMentionsPreview } from "../preview/composerMentionsPreview";
 import { mentionScope, mentionSearch, nativeMentionCandidate } from "./mentionScopes";
 import { availableDraftSkill, loadRuntimeSkills } from "../skills/runtimeSkills";
@@ -271,11 +273,20 @@ const PREVIEW_ENTRIES: ReadonlyArray<WorkspaceEntry> = [
 ];
 
 export async function previewMentions(trigger: "@" | "/" | "^", query: string, zh = isZh()): Promise<MentionCandidate[]> {
-  const scope = mentionScope(query);
-  if (scope === "models") return previewMentions("^", mentionSearch(query), zh);
-  if (scope) return filterMentions(composerMentionsPreview(zh).filter(item => item.category === scope).map(nativeMentionCandidate), mentionSearch(query));
-  if (trigger === "^") { const models = (await import("../preview/modelConfigFixtures")).createPreviewModelConfig(zh).availableModels; return modelMentionCandidates(models.map(model => ({ selector: model.selector, name: model.name, image: model.image === true, efforts: (model.thinking ?? []).filter(level => !models.some(other => other.selector === `${model.selector}:${level}`)).map(level => ({ selector: `${model.selector}:${level}`, name: `${model.name} · ${level}` })) })), query); }
   if (trigger === "/") return [];
+  const scope = trigger === "^" ? "models" : mentionScope(query);
+  if (scope === "models") {
+    const data = (await import("../preview/modelConfigFixtures")).createPreviewModelConfig(zh);
+    const models = data.availableModels.filter(model => (model.kind ?? "chat") === "chat");
+    return modelMentionCandidates(models.map(model => ({
+      selector: model.selector, name: model.name,
+      efforts: (model.thinking ?? [])
+        .filter(level => !models.some(other => other.selector === `${model.selector}:${level}`))
+        .map(level => ({ selector: `${model.selector}:${level}`, name: `${model.name} · ${level}` })),
+    })), mentionSearch(query));
+  }
+  if (scope === "agents") return filterMentions(previewAgentCandidates(zh), mentionSearch(query));
+  if (scope) return filterMentions(composerMentionsPreview(zh).filter(item => item.category === scope).map(nativeMentionCandidate), mentionSearch(query));
   const agents = filterMentions(previewAgentCandidates(zh), query);
   const skills = query.trim().length === 0 ? [] : filterMentions(previewSkillCandidates(zh), query);
   const entries = rankEntries(PREVIEW_ENTRIES, query.trim().replaceAll("\\", "/").toLowerCase());
@@ -296,7 +307,17 @@ type ModelMentionCacheEntry = { readonly at: number; readonly value: Promise<Mod
 
 const modelMentionCache = new WeakMap<StudioClient, ModelMentionCacheEntry>();
 
-function modelMentionCandidates(models: ModelMentionChoices, query: string): MentionCandidate[] {
+export async function loadDraftModelMentions(client: StudioClient, query: string, workspaceId: string | undefined, zh: boolean) {
+  const models = await readConnectionCached(client, "models.mentions", { workspaceId, locale: zh ? "zh" : "en" }, async () => {
+    const data = await client.query("models.get", {});
+    return pickableModels(data, true)
+      .filter(model => (model.kind ?? "chat") === "chat")
+      .map(({ selector, name }) => ({ selector, name }));
+  });
+  return modelMentionCandidates(models, query);
+}
+
+function modelMentionCandidates(models: readonly Pick<ModelMentionChoices[number], "selector" | "name" | "efforts">[], query: string): MentionCandidate[] {
   const rows = models.map((model): MentionCandidate => ({ kind: "model", id: model.selector, name: model.selector, label: model.name, detail: model.selector }));
   const colon = query.lastIndexOf(":");
   if (colon > 0) {
@@ -339,15 +360,15 @@ export async function loadMentions(
   runtimeSessionId?: string,
   zh = isZh(),
 ): Promise<MentionCandidate[]> {
-  if (trigger === "^") {
-    return loadModelMentionCandidates(client, query);
-  }
   if (trigger === "/") return [];
+  const scope = trigger === "^" ? "models" : mentionScope(query);
+  if (scope === "models") return loadModelMentionCandidates(client, mentionSearch(query));
+  const roles = client.query("agents.definitions.get", {})
+    .then(model => filterMentions(model.agents.filter(agent => !agent.disabled).map(agentCandidate), mentionSearch(query)))
+    .catch(() => []);
+  if (scope === "agents") return roles;
   const [agents, skills, entries] = await Promise.all([
-    client
-      .query("agents.definitions.get", {})
-      .then((model) => filterMentions(model.agents.filter((agent) => !agent.disabled).map(agentCandidate), query))
-      .catch(() => [] as MentionCandidate[]),
+    roles,
     query.trim() ? loadSkillCandidates(client, runtimeSessionId, zh).then(items => filterMentions(items, query)).catch(() => []) : [],
     files?.search(query).catch(() => [] as MentionCandidate[]) ?? Promise.resolve([] as MentionCandidate[]),
   ]);

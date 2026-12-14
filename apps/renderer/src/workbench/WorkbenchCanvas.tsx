@@ -106,7 +106,7 @@ import { executeSlashCommand } from "../composer/executeSlash";
 import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerRunningForTarget, promptTargetChanged } from "../composer/dispatch";
 import { beginQueueEdit, cancelQueueEdit, commitQueueEdit, parkQueueEdit, switchQueueEdit, type QueueEditState } from "../composer/queueEdit";
-import { createLocalSessionMentionSearch, createWorkspaceFileIndex, followWorkspaceFileIndex, loadAbsoluteFileMentions, loadMentions, loadSkillCandidates, previewAbsoluteFileMentions, previewMentions, previewSessionMentions, previewSkillCandidates, workspaceDirectoryLister } from "../composer/mentions";
+import { createLocalSessionMentionSearch, createWorkspaceFileIndex, followWorkspaceFileIndex, loadAbsoluteFileMentions, loadDraftModelMentions, loadMentions, loadSkillCandidates, previewAbsoluteFileMentions, previewMentions, previewSessionMentions, previewSkillCandidates, workspaceDirectoryLister } from "../composer/mentions";
 import { snapshotFromDoc, snapshotFromText, snapshotIsEmpty } from "../composer/serialize";
 import { useComposerDraft } from "../composer/useComposerDraft";
 import { flushSync } from "react-dom";
@@ -2375,9 +2375,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   [client, preview, zh, skillSessionId, skillRevision, composerOwner, workspaceId]);
   const sessionMentionSearch = useMemo(() => !preview && executionTarget.id === null && (chatAvailable || pureChat)
     ? createLocalSessionMentionSearch(client, zh, sessionKind) : undefined, [client, preview, executionTarget.id, chatAvailable, pureChat, zh, sessionKind]);
-  const fetchMentions = useCallback(async (trigger: "@" | "/" | "^", query: string) => {
-    if (trigger === "/") return [];
-    const scope = trigger === "^" ? "models" : mentionScope(query);
+  const fetchReferences = useCallback(async (query: string) => {
+    const scope = mentionScope(query);
     const search = mentionSearch(query);
     if (pureChat && scope && !composerMentionScopes(sessionKind).includes(scope)) return [];
     if (preview) {
@@ -2387,10 +2386,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         if (scope === "chat") return recent;
         if (!scope) return previewAbsoluteFileMentions(search, zh);
       }
-      return [...await previewMentions(trigger, query, zh), ...recent];
+      return [...await previewMentions("@", query, zh), ...recent];
     }
     try {
-      if (scope === "models") return await sessionWait(() => loadMentions(client, "^", search, fileIndex));
+      if (scope === "agents") return await sessionWait(() => loadMentions(client, "@", query));
       const history = scope === "chat" && sessionMentionSearch
         ? sessionWait(() => sessionMentionSearch(search)).then(items => items.filter(item => item.sessionReference?.sessionId !== composerOwner))
         : Promise.resolve([]);
@@ -2401,10 +2400,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         return await sessionWait(() => loadAbsoluteFileMentions(search, async path => (await client.query("fs.list", { path })).entries));
       }
       const localAgents = scope === "chat" || (!scope && search) ? localAgentMentions(snapshot?.agents ?? [], query) : [];
-      if (trigger === "@" && mentionSessionId && can("composer.mentions.read")) {
+      if (mentionSessionId && can("composer.mentions.read")) {
         const [native, extra, recent] = await sessionWait(() => Promise.all([
           client.query("composer.mentions.read", { sessionId: mentionSessionId, query: !runtime195.runtime195 && scope === "int" ? "mcp:" + search : query }).catch(() => ({ items: [] })),
-          scope ? Promise.resolve([]) : loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? mentionSessionId : undefined, zh),
+          scope ? Promise.resolve([]) : loadMentions(client, "@", query, fileIndex, skillSessionId, zh),
           history,
         ]));
         const items = [...localAgents, ...native.items.map(nativeMentionCandidate), ...extra, ...recent];
@@ -2413,11 +2412,25 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       }
       if (scope === "chat") return [...localAgents, ...await history];
       if (scope) return [];
-      return await sessionWait(() => loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? mentionSessionId : undefined, zh));
+      return await sessionWait(() => loadMentions(client, "@", query, fileIndex, skillSessionId, zh));
     } catch {
       return [];
     }
-  }, [preview, previewThreadId, client, fileIndex, composerOwner, mentionSessionId, capabilities, zh, snapshot?.agents, pureChat, sessionKind, sessionMentionSearch, runtime195.runtime195]);
+  }, [preview, previewThreadId, client, fileIndex, composerOwner, mentionSessionId, skillSessionId, capabilities, zh, snapshot?.agents, pureChat, sessionKind, sessionMentionSearch, runtime195.runtime195]);
+  const fetchMentions = useCallback(async (trigger: "@" | "/" | "^", query: string) => {
+    if (trigger === "/") return [];
+    const scope = trigger === "^" ? "models" : mentionScope(query);
+    if (scope && scope !== "models") return fetchReferences(query);
+    const search = mentionSearch(query);
+    if (!scope && (pureChat || isSystemFilePath(search))) return fetchReferences(query);
+    const models = preview ? previewMentions("^", search, zh)
+      : sessionWait(() => mentionSessionId
+        ? loadMentions(client, "^", search)
+        : loadDraftModelMentions(client, search, workspaceId, zh));
+    if (scope === "models") return models;
+    const [references, matches] = await Promise.all([fetchReferences(query), models.catch(() => [])]);
+    return [...references, ...matches];
+  }, [fetchReferences, preview, pureChat, client, mentionSessionId, workspaceId, zh, sessionWait]);
   const predictDraft = useCallback(async (before:string,prefix:string,version:number) => {
     if(preview||!composerOwner||!can("prediction.query"))return {version,suffix:null,engine:"off" as const};
     return client.query("prediction.query",{sessionId:composerOwner,version,before,prefix});

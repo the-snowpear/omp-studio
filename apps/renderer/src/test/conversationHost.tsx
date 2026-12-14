@@ -2,7 +2,7 @@ import { render, waitFor } from "@testing-library/react";
 import { expect, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
-import type { ClientBootstrap, ClientContextScope, ClientEvent, ClientTransport, CommandInput, ConversationMessageItem, ModelConfigReadModel, QueryInput, SessionHistoryReadModel, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import type { AgentDefinitionsReadModel, ClientBootstrap, ClientContextScope, ClientEvent, ClientTransport, CommandInput, ConversationMessageItem, ModelConfigReadModel, QueryInput, SessionHistoryReadModel, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import type { OperatorCommandManifest } from "@omp-studio/studio-protocol";
 import { App } from "../App";
 import { __resetAppSettingsForTests } from "../settings/appSettings";
@@ -15,7 +15,7 @@ export async function closeConversationTestClients() {
   for (const client of clients.splice(0)) await client.close();
 }
 
-export function host(createReady?: Promise<void>, atomicPreset = true, coldManifest?: OperatorCommandManifest, options?: { legacy?: boolean; planModel?: string }) {
+export function host(createReady?: Promise<void>, atomicPreset = true, coldManifest?: OperatorCommandManifest, options?: { legacy?: boolean; planModel?: string; models?: ModelConfigReadModel; agentDefinitions?: AgentDefinitionsReadModel }) {
   const fixture = { ...structuredClone(contractFixtures.bootstrap), ...(!options?.legacy && { conversationSubmit: true as const, worktreeLaunch: true as const }) };
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
   const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
@@ -104,7 +104,8 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
           } };
         }
         if (request.queryName === "capabilities.get") return { ok: true, queryName: request.queryName, result: current.capabilityManifest };
-        if (request.queryName === "models.get") return { ok: true, queryName: request.queryName, result: models };
+        if (request.queryName === "models.get") return { ok: true, queryName: request.queryName, result: options?.models ?? models };
+        if (request.queryName === "agents.definitions.get" && options?.agentDefinitions) return { ok: true, queryName: request.queryName, result: options.agentDefinitions };
         const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
         if (request.queryName === "commands.getManifest") {
           if (!current.snapshot) response.result = coldManifest ?? { ...response.result, upstreamCommit: "", commands: [] };

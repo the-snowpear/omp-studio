@@ -1,15 +1,16 @@
 import { Fragment, useLayoutEffect, useRef } from "react";
-import type { ComposerMentionCategory, SessionKind } from "@omp-studio/studio-protocol";
+import type { SessionKind } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { useRuntime195 } from "../client/Runtime195Context";
 import { isDeprecatedMentionQuery, composerMentionScopes, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates } from "./mentionScopes";
-import type { MentionCandidate } from "./types";
+import type { MentionCandidate, MentionScope } from "./types";
 import "./mentionMenu.css";
 
-const ICONS: Record<ComposerMentionCategory | "skills", IconName> = {
+const ICONS: Record<MentionScope | "skills", IconName> = {
   files: "file",
   models: "bot",
+  agents: "network",
   chat: "message",
   vcs: "branch",
   int: "plug",
@@ -47,7 +48,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
   addedSkills?: ReadonlySet<string>;
   onRemoveSkill?: (item: MentionCandidate) => void;
   onHover: (index: number) => void;
-  onScope?: (scope: ComposerMentionCategory | undefined) => void;
+  onScope?: (scope: MentionScope | undefined) => void;
   /** Rewrites a deprecated `@mcp:` query to `@int:` in place. */
   onConvert?: () => void;
 }) {
@@ -62,9 +63,10 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
     if (item.top < bounds.top) list.scrollTop -= bounds.top - item.top;
     else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
   }, [activeIndex, items, query]);
-  const labels: Record<ComposerMentionCategory | "skills", string> = {
+  const labels: Record<MentionScope | "skills", string> = {
     files: zh ? "文件" : "Files",
     models: zh ? "模型" : "Models",
+    agents: zh ? "子代理" : "Subagents",
     chat: zh ? "会话" : "Chat",
     vcs: "Git",
     int: t("r195.mention.int"),
@@ -98,7 +100,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
       </button>}
     </div>;
   }
-  const grouped: Array<{ category: ComposerMentionCategory | "skills"; entries: Array<{ item: MentionCandidate; index: number }> }> = [];
+  const grouped: Array<{ category: MentionScope | "skills"; entries: Array<{ item: MentionCandidate; index: number }> }> = [];
   for (let index = 0; index < ordered.length; index += 1) {
     const item = ordered[index]!;
     const category = mentionCategory(item);
