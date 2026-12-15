@@ -177,7 +177,11 @@ describe("Studio scheduled prompts", () => {
 				isStreaming: false,
 				isCompacting: false,
 				subscribe: () => () => {},
-				sessionManager: { ensureOnDisk: async () => {}, flush: async () => {} },
+				sessionManager: {
+					getSessionId: () => session.sessionId,
+					ensureOnDisk: async () => {},
+					flush: async () => {},
+				},
 				dispose: async () => {
 					disposed = true;
 				},

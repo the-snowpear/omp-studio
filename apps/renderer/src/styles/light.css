@@ -122,6 +122,11 @@
    State light (soft and up)
    ========================================================== */
 
+/* Only the current-page marker catches light. Keep the glyph edges sharp. */
+:where(:root[data-light~="soft"]) .app-rail-window::before {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) calc(26% * var(--lux-k)), transparent);
+}
+
 /* Running dots glow in their own colour; the glow rides the dot's existing
    opacity pulse, so it costs no animation of its own. */
 :where(:root[data-light~="soft"]) :where(.dot.pulse) {

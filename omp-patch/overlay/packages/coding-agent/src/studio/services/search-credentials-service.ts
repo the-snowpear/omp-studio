@@ -9,6 +9,7 @@ const SEARCH_AUTH_PROVIDERS = new Set([
 	"parallel",
 	"perplexity",
 	"google",
+	"google-ai-ultra",
 	"google-gemini-cli",
 	"google-antigravity",
 	"anthropic",
@@ -31,7 +32,7 @@ const SEARCH_AUTH_PROVIDERS = new Set([
 	"synthetic",
 	"ollama-cloud",
 ]);
-const OAUTH_ONLY = new Set(["google-gemini-cli", "google-antigravity", "openai-codex", "xai-oauth"]);
+const OAUTH_ONLY = new Set(["google-ai-ultra", "google-gemini-cli", "google-antigravity", "openai-codex", "xai-oauth"]);
 
 export class StudioSearchCredentialsService {
 	constructor(readonly session: AgentSession) {}

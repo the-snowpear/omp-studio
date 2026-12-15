@@ -133,6 +133,36 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		}
 	});
 
+	test("a manual turn keeps its model through Plan settings changes and exit", async () => {
+		const picked = session.model!;
+		session.settings.setModelRole("plan", "anthropic/claude-opus-4-6");
+		await service.prepareTurn(
+			"plan",
+			"inspect",
+			async configured => {
+				expect(configured).toBeUndefined();
+			},
+			true,
+		);
+		session.settings.setModelRole("plan", "anthropic/claude-sonnet-4-6");
+		expect(session.model?.id).toBe(picked.id);
+		await service.exitPlan(true);
+		expect(session.model?.id).toBe(picked.id);
+	});
+
+	test("an unselected turn uses only an explicit Plan role", async () => {
+		session.settings.setModelRole("plan", "anthropic/claude-opus-4-6");
+		await service.prepareTurn(
+			"plan",
+			"inspect",
+			async configured => {
+				expect(configured).toBe("anthropic/claude-opus-4-6");
+			},
+			false,
+		);
+		expect(service.state().plan?.status).toBe("active");
+	});
+
 	test("Plan switches to the configured role model and restores the pre-Plan model", async () => {
 		const previous = session.model;
 		const planModel = new ModelRegistry(authStorage).find("anthropic", "claude-opus-4-6");

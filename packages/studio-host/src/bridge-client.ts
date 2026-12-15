@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import {
   FrameDecoder,
+  FrameSizeError,
   STUDIO_PROTOCOL_VERSION,
   encodeFrame,
   parseAgentTranscriptPage,
@@ -345,13 +346,38 @@ export class StudioBridgeClient {
     }
   }
 
-  async invoke(request: StudioRequest, onReceipt?: (receipt: StudioReceipt) => void, timeoutMs: number | null | undefined = this.options.requestTimeoutMs): Promise<StudioReceipt> {
-    if (this.#state !== "ready") throw new Error(`Cannot invoke Studio Bridge command from ${this.#state}`);
-    if (request.runtimeEpoch !== this.#runtimeEpoch) throw new Error("Studio Bridge request Runtime epoch is stale");
-    if (this.#pendingRequests.has(request.requestId)) throw new Error(`Duplicate request id ${request.requestId}`);
+  async invoke(
+    request: StudioRequest, onReceipt?: (receipt: StudioReceipt) => void,
+    timeoutMs: number | null | undefined = this.options.requestTimeoutMs, beforeWrite?: () => void,
+  ): Promise<StudioReceipt> {
     const socket = this.#socket;
-    if (socket === undefined) throw new Error("Studio Bridge connection is unavailable");
+    if (this.#state !== "ready" || socket === undefined || socket.destroyed || socket.writableEnded) {
+      throw new StudioHostError("CAPABILITY_UNAVAILABLE", hostText("Runtime 尚未就绪，命令未发送。", "The Runtime is not ready. The command was not sent."));
+    }
+    if (request.runtimeEpoch !== this.#runtimeEpoch) {
+      throw new StudioHostError("RUNTIME_EPOCH_STALE", hostText("Runtime 已更换，命令未发送。", "The Runtime changed. The command was not sent."));
+    }
+    if (this.#pendingRequests.has(request.requestId)) throw new Error(`Duplicate request id ${request.requestId}`);
 
+    let wireRequest = request;
+    if (request.operation.kind === "interaction.respond" && request.operation.leaseGeneration !== undefined &&
+      !this.#hello?.capabilityManifest.capabilities.some(capability => capability.id === "remoteUi.leaseGeneration" && capability.grade !== "unavailable")) {
+      const { leaseGeneration: _leaseGeneration, ...operation } = request.operation;
+      wireRequest = { ...request, operation };
+    }
+    let frame: Buffer;
+    try {
+      frame = encodeFrame(`request:${request.requestId}`, request.runtimeEpoch, wireRequest);
+    } catch (error) {
+      if (!(error instanceof FrameSizeError)) throw error;
+      const size = Math.ceil(error.payloadBytes / (1024 * 1024) * 100) / 100;
+      const limit = error.limitBytes / (1024 * 1024);
+      throw new StudioHostError("INVALID_ARGUMENT", hostText(
+        `请求大小为 ${size} MiB，单帧上限为 ${limit} MiB。请缩短内容或分开发送附件。`,
+        `The request is ${size} MiB. The frame limit is ${limit} MiB. Shorten the content or send attachments separately.`,
+      ));
+    }
+    beforeWrite?.();
     return new Promise<StudioReceipt>((resolve, reject) => {
       const timer =
         timeoutMs == null
@@ -367,17 +393,11 @@ export class StudioBridgeClient {
         ...(timer === undefined ? {} : { timer }),
       });
       try {
-        let wireRequest = request;
-        if (request.operation.kind === "interaction.respond" && request.operation.leaseGeneration !== undefined &&
-          !this.#hello?.capabilityManifest.capabilities.some(capability => capability.id === "remoteUi.leaseGeneration" && capability.grade !== "unavailable")) {
-          const { leaseGeneration: _leaseGeneration, ...operation } = request.operation;
-          wireRequest = { ...request, operation };
-        }
-        socket.write(encodeFrame(`request:${request.requestId}`, request.runtimeEpoch, wireRequest));
+        socket.write(frame);
       } catch {
         if (timer !== undefined) clearTimeout(timer);
         this.#pendingRequests.delete(request.requestId);
-        reject(new StudioBridgeRequestError("CONNECTION_FAILED"));
+        reject(new StudioHostError("CAPABILITY_UNAVAILABLE", hostText("Runtime 连接已关闭，命令未发送。", "The Runtime connection closed before the command was sent.")));
       }
     });
   }
@@ -403,7 +423,20 @@ export class StudioBridgeClient {
 
   async readRuntimeView<K extends RuntimeViewOperation["kind"]>(operation: Extract<RuntimeViewOperation, { kind: K }>): Promise<RuntimeViewResultMap[K]> {
     if (this.#state !== "ready" || this.#runtimeEpoch === undefined) throw new StudioHostError("OUTCOME_UNKNOWN", "Runtime view unavailable");
-    const receipt = await this.invoke({ type: "studio.request", requestId: (this.options.createRequestId ?? randomUUID)() as RequestId, runtimeEpoch: this.#runtimeEpoch, operation });
+    if (operation.kind === "composer.image.stage" && !this.#hello?.capabilityManifest.capabilities.some(
+      row => row.id === operation.kind && row.grade !== "unavailable",
+    )) {
+      throw new StudioHostError("CAPABILITY_UNAVAILABLE", hostText("请升级 Runtime 后再发送大图。", "Upgrade the Runtime to send large images."));
+    }
+    const supportsReads = this.#hello?.capabilityManifest.capabilities.some(row => row.id === "runtime.views.workbenchRead" && row.grade !== "unavailable");
+    if (operation.kind === "runtime.views.workbenchRead" && !supportsReads) {
+      throw new StudioHostError("CAPABILITY_UNAVAILABLE", "Runtime workbench queries are unavailable");
+    }
+    // Old snapshot readers only accept a bare cursor, even for a generation check.
+    const view = operation as RuntimeViewOperation;
+    const wire = view.kind === "models.available.read" && view.limit === 0 && !supportsReads
+      ? { kind: view.kind, sessionId: view.sessionId, cursor: view.cursor! } as const : view;
+    const receipt = await this.invoke({ type: "studio.request", requestId: (this.options.createRequestId ?? randomUUID)() as RequestId, runtimeEpoch: this.#runtimeEpoch, operation: wire });
     if (receipt.status !== "completed") {
       // Native cursor invalidation explicitly permits one bounded fresh read.
       // Keep that signal across the Bridge instead of losing it during error mapping.

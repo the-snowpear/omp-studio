@@ -10,7 +10,7 @@ import type { NativePreferencesContext } from "../settings/NativePreferencesPane
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 
 const CAPTURES: readonly ProcessCaptureKind[] = ["profile", "report", "memory"];
-const CAPTURE_ICONS: Readonly<Record<ProcessCaptureKind, IconName>> = { profile: "cpu", report: "doc", memory: "database" };
+const CAPTURE_ICONS: Readonly<Record<ProcessCaptureKind | "perf", IconName>> = { profile: "cpu", report: "doc", memory: "database", perf: "pulse" };
 const PLATFORM_NAMES: Readonly<Record<string, string>> = { win32: "Windows", darwin: "macOS", linux: "Linux" };
 
 function formatBytes(bytes: number, language: string): string {

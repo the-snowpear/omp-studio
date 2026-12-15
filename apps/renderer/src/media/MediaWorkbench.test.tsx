@@ -21,3 +21,28 @@ it("reviews demo media requests, inserts transcription only on click, and never 
   await screen.findByDisplayValue("演示任务已完成。真实结果会保存到产物库。");
   expect(client.command).not.toHaveBeenCalled(); expect(client.query).not.toHaveBeenCalled();
 });
+
+it("defers reference thumbnails until drawer opens and clears video-only aspect ratios on switch to image", () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient;
+  const { container } = render(
+    <I18nProvider forcedLanguage="zh">
+      <PreviewModeProvider switchEnabled>
+        <MediaWorkbench client={client} available={false} onArtifactsChanged={() => {}} />
+      </PreviewModeProvider>
+    </I18nProvider>,
+  );
+  // Collapsed reference drawer must not eagerly mount <img> thumbnails.
+  expect(container.querySelectorAll(".mw-ref-grid img").length).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: /参考图片/ }));
+  expect(container.querySelectorAll(".mw-ref-grid img").length).toBeGreaterThan(0);
+
+  // Choose video-only 21:9, switch back to image, and verify 21:9 is not carried into the image request.
+  fireEvent.click(screen.getByRole("tab", { name: "生成视频" }));
+  fireEvent.click(screen.getByRole("radio", { name: "21:9" }));
+  fireEvent.click(screen.getByRole("tab", { name: "生成图片" }));
+  fireEvent.change(screen.getByLabelText("提示词"), { target: { value: "clean ratio" } });
+  fireEvent.click(screen.getByRole("button", { name: "检查生成请求" }));
+  const review = screen.getByLabelText("确认媒体请求");
+  expect(review.textContent).not.toContain("21:9");
+});

@@ -1,4 +1,6 @@
 /** Overlay-pure form wire types. Native form objects are adapted in form-presentation. */
+import type { AskImage } from "./ask-attachments-protocol";
+
 export interface FormSpan {
 	text: string;
 	style?: "code" | "strong" | "em" | "mark";
@@ -9,7 +11,7 @@ export interface FormOptionNote {
 	name: string;
 	question: string;
 	option: string;
-	value: string;
+	value?: string | boolean;
 	text: string;
 	images?: Array<{ type: "image"; data: string; mimeType: string }>;
 }
@@ -72,6 +74,7 @@ export interface FormSubmitValue {
 	abandoned?: boolean;
 	data: FormAnswerData;
 	notes?: FormOptionNote[];
+	images?: Record<string, AskImage[]>;
 	timedOut?: boolean;
 }
 /** A cancel decision never includes the elicitation's field data. */

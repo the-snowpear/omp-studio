@@ -35,7 +35,7 @@ import type {
   WorkspaceId,
   ResidentsReadModel,
 } from "@omp-studio/client-contract";
-import type { CommandId, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { AgentId, CommandId, OperatorStateSnapshot, TanSessionView } from "@omp-studio/studio-protocol";
 
 import { MemoryClientTransport } from "../src/memory-transport.js";
 import {
@@ -515,6 +515,31 @@ test("stale-session telemetry consumes its cursor without replacing current tele
   assert.equal(state.connection.resyncRequired, false);
 });
 
+test("a tangent follow-up updates its card while stale sessions and resync cannot repopulate it", () => {
+  const first: TanSessionView = {
+    tanId: "review", name: "Review", agentId: "task-1" as AgentId, status: "running",
+    work: "Review changes", startedAt: TS, followUps: [], canFollowUp: true,
+  };
+  const answered: TanSessionView = {
+    ...first, status: "completed", followUps: [{ id: "u1", status: "completed", prompt: "Why?", reply: "Because", startedAt: TS }],
+  };
+  const update = (cursor: number, sessionId: string, tan: TanSessionView): ClientEvent => ({
+    ...base(String(cursor), { runtimeEpoch: 1 as RuntimeEpoch }),
+    kind: "tan.changed", sessionId: sessionId as SessionId, eventSeq: cursor, tan,
+  });
+  let state = reduceClientState(bootedState(), { type: "event", event: update(11, "sess-1", first) });
+  state = reduceClientState(state, { type: "event", event: update(12, "sess-1", answered) });
+  state = reduceClientState(state, { type: "event", event: update(13, "archived", first) });
+  assert.deepEqual(state.entities.tans, { review: answered });
+  assert.equal(state.connection.cursor, "13");
+
+  state = reduceClientState(state, { type: "event", event: update(15, "sess-1", first) });
+  assert.equal(state.connection.resyncRequired, true);
+  assert.deepEqual(state.entities.tans, {});
+  state = reduceClientState(state, { type: "event", event: update(14, "sess-1", first) });
+  assert.deepEqual(state.entities.tans, {});
+});
+
 test("btw.changed writes the side-channel snapshot for the live session", () => {
   let state = bootedState();
   const snapshot = { ephemeralId: "ephemeral-1", status: "running" as const, text: "partial" };
@@ -591,7 +616,7 @@ test("session.resume survives its expected connected epoch change until the comp
   assert.equal(state.commands[REQ_1]?.status, "completed");
 });
 
-test("session.create survives the fresh Runtime epoch change until completion", () => {
+test("session.create survives the connecting interval when opening a fresh worktree", () => {
   let state = bootedState();
   state = issue(state, "session.create", REQ_1);
   const createAccepted = accepted(REQ_1, 11);
@@ -603,7 +628,12 @@ test("session.create survives the fresh Runtime epoch change until completion", 
   });
   state = reduceClientState(state, {
     type: "event",
-    event: runtimeChanged(12, {
+    event: runtimeChanged(12, { status: "connecting", classification: "unavailable" }),
+  });
+  assert.equal(state.commands[REQ_1]?.status, "accepted");
+  state = reduceClientState(state, {
+    type: "event",
+    event: runtimeChanged(13, {
       status: "connected",
       classification: "managed",
       runtimeId: "rt-fresh" as RuntimeId,
@@ -611,7 +641,7 @@ test("session.create survives the fresh Runtime epoch change until completion", 
     }),
   });
   assert.equal(state.commands[REQ_1]?.status, "accepted");
-  const createCompleted = completedReceipt(REQ_1, 13, { runtimeEpoch: 2 as RuntimeEpoch });
+  const createCompleted = completedReceipt(REQ_1, 14, { runtimeEpoch: 2 as RuntimeEpoch });
   assert.equal(createCompleted.kind, "command.receipt");
   if (createCompleted.kind !== "command.receipt" || createCompleted.receipt.status !== "completed") return;
   state = reduceClientState(state, {

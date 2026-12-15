@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RichTextPart } from "@omp-studio/studio-protocol";
 import { __resetComposerDraftBooksForTests, createComposerDraftBook, sessionComposerDraftBook } from "./draftStore";
+import { draftSessionInput } from "../workbench/draftSession";
+import type { DraftSessionPreset } from "../conversationWorkspace/model";
 import {
   DRAFT_RESCUE_BUDGET_BYTES, DRAFT_RESCUE_KEY, createMemoryDraftPersistence,
   getDefaultDraftPersistence, mergeRescueIntoPersistence, type DraftPersistence,
@@ -28,6 +30,33 @@ function storedRecord(key: string, snapshot: ComposerSnapshot, fields: Partial<C
   return sanitizeForPersistence({ key, kind: "new-chat", targetId: null, snapshot, updatedAt: 10, ...fields }, () => blobId)!;
 }
 const rescueEntries = (): readonly DraftRescueEntry[] => JSON.parse(localStorage.getItem(DRAFT_RESCUE_KEY) ?? "[]") as readonly DraftRescueEntry[];
+
+it("recovers an unconfirmed prompt with its image independently of the newer session draft", async () => {
+  const { book, persistence } = memoryBook();
+  book.set("prompt-1", pictureDraft("YWJj", "first"), { kind: "pending-prompt", promptSessionId: "saved", workspaceId: "workspace" });
+  book.set("saved", snapshotFromText("second"));
+  await book.flush();
+  book.dispose();
+  const restored = createComposerDraftBook({ persistence });
+  await restored.hydrateMetadata();
+  expect(restored.get("saved")?.text).toBe("second");
+  expect(restored.getRecord("prompt-1")?.promptSessionId).toBe("saved");
+  expect((await restored.ensureBlobsLoaded("prompt-1"))?.images[0]?.data).toBe("YWJj");
+  restored.deleteSession("saved");
+  expect(restored.get("prompt-1")).toBeUndefined();
+});
+
+it("restores a literal slash message without arming its command after restarting", async () => {
+  const { book, persistence } = memoryBook();
+  const snapshot = snapshotFromDoc({ literal: true, nodes: [{ type: "text", value: "/clear" }] });
+  book.set("quote", snapshot, { kind: "pending-prompt", promptSessionId: "saved" });
+  await book.flush();
+  book.dispose();
+  const restored = createComposerDraftBook({ persistence });
+  await restored.hydrateMetadata();
+  expect((await restored.ensureBlobsLoaded("quote"))?.doc).toEqual(snapshot.doc);
+  restored.dispose();
+});
 
 describe("composer draft subscriptions", () => {
   it("keeps the legacy snapshot API and only publishes empty/nonempty boundaries", () => {
@@ -389,5 +418,106 @@ describe("draft lifecycle and rescue", () => {
     const restarted = sessionComposerDraftBook(null, false); await restarted.hydrateMetadata();
     expect(restarted.get("draft")?.text).toBe("persisted"); expect(getDefaultDraftPersistence()).toBe(persistence); expect(listener).not.toHaveBeenCalled();
     __resetComposerDraftBooksForTests(); expect(getDefaultDraftPersistence()).not.toBe(persistence);
+  });
+});
+
+describe("one-shot worktree choices", () => {
+  const remote = {
+    mode: "create", base: { kind: "remote", name: "origin/develop", expectedOid: "b".repeat(40) },
+    branch: "review", keepChanges: false,
+  } as const;
+  const preset: DraftSessionPreset = {
+    model: { selector: "test/model", roleId: null }, thinking: "high", approvalMode: "always-ask",
+    worktree: { mode: "create", base: { kind: "head", expectedOid: "a".repeat(64) }, keepChanges: true, branch: "experiment" },
+  };
+
+  it("restores empty choices by target and draft without synthesizing content or changing a saved base", async () => {
+    const { book, persistence } = memoryBook();
+    const other = createComposerDraftBook({ targetId: "ssh", persistence });
+    book.set("draft", emptySnapshot(), { kind: "new-chat", workspaceId: "p", preset: { worktree: remote } });
+    book.set("second", emptySnapshot(), { kind: "new-chat", workspaceId: "p", preset });
+    other.set("draft", emptySnapshot(), { kind: "new-chat", workspaceId: "p", preset: { worktree: { mode: "current" } } });
+    expect(book.getRescueEntries()).toContainEqual(expect.objectContaining({ op: "put", record: expect.objectContaining({ key: "draft", preset: { worktree: remote } }) }));
+    await book.flush(); await other.flush(); book.dispose(); other.dispose();
+
+    const local = createComposerDraftBook({ persistence }), ssh = createComposerDraftBook({ targetId: "ssh", persistence });
+    await local.hydrateMetadata(false); await ssh.hydrateMetadata(true);
+    expect(local.hasPersistableDraft("draft")).toBe(true);
+    expect(local.getPresenceSnapshot().has("draft")).toBe(false);
+    expect(local.getNewChatsSnapshot()).toEqual([]);
+    expect(local.getRecord("second")?.preset).toEqual(preset);
+    expect(ssh.getRecord("draft")?.preset?.worktree).toEqual({ mode: "current" });
+    local.setActiveOwner("second"); local.setActiveOwner("draft");
+    local.set("draft", snapshotFromText("continue"));
+    expect(local.getNewChatsSnapshot()[0]).toMatchObject({ key: "draft", workspaceId: "p", preset: { worktree: remote } });
+    local.set("draft", emptySnapshot());
+    expect(local.getRecord("draft")?.preset?.worktree).toEqual(remote);
+    local.set("draft", emptySnapshot(), { preset: { thinking: "high" } });
+    await local.flush();
+    expect((await persistence.listRecords(null)).map(record => record.key)).toEqual(["second"]);
+  });
+
+  it("drops only the choice on project change, Chat conversion or binding, including a delayed restore", async () => {
+    const { book, persistence } = memoryBook();
+    for (const key of ["project", "chat", "bound", "late"]) {
+      book.set(key, snapshotFromText("unsent"), { kind: "new-chat", workspaceId: "p", preset });
+    }
+    book.attachWorkspace("project", "p");
+    expect(book.getRecord("project")?.preset).toEqual(preset);
+    book.attachWorkspace("project", "other");
+    book.set("chat", snapshotFromText("unsent"), { sessionKind: "chat", preset });
+    book.bindSession("bound", "session");
+    expect(book.getRecord("session")?.preset?.worktree).toBeUndefined();
+    book.set("bound", snapshotFromText("unsent"), { preset });
+    await book.flush(); book.dispose();
+    const restored = createComposerDraftBook({ persistence });
+    restored.clearWorktreeIntent("late");
+    await restored.hydrateMetadata();
+    await restored.flush();
+    for (const key of ["project", "chat", "session", "late"]) {
+      expect(restored.get(key)?.text).toBe("unsent");
+      expect(restored.getRecord(key)?.preset).toEqual({ model: preset.model, thinking: "high", approvalMode: "always-ask" });
+    }
+  });
+
+  it("removes an intent-only record at adoption while still routing new input through the session alias", async () => {
+    const { book, persistence } = memoryBook();
+    book.set("draft", emptySnapshot(), { kind: "new-chat", workspaceId: "p", preset });
+    await book.flush();
+    book.bindSession("draft", "session");
+    await book.flush();
+    expect(await persistence.listRecords()).toEqual([]);
+    expect(book.hasPersistableDraft("draft")).toBe(false);
+    book.set("draft", snapshotFromText("typed after binding"));
+    expect(book.get("session")?.text).toBe("typed after binding");
+    expect(book.getRecord("session")?.preset?.worktree).toBeUndefined();
+  });
+
+  it("never sends launch options in Agent or Chat session.create input", () => {
+    expect(draftSessionInput(preset, { targetId: null, noContextFiles: true })).toStrictEqual({
+      model: "test/model", thinking: "high", approvalMode: "always-ask", noContextFiles: true,
+    });
+    expect(draftSessionInput(preset, { targetId: null, sessionKind: "chat", chatSystemPrompt: { mode: "none" } })).toStrictEqual({
+      model: "test/model", thinking: "high", sessionKind: "chat", chatSystemPrompt: { mode: "none" },
+    });
+    expect(draftSessionInput({ worktree: { mode: "current" } })).toStrictEqual({});
+  });
+});
+
+it("restores prompt-only Chat settings without adding a sidebar draft until there is content", async () => {
+  const { book, persistence } = memoryBook();
+  book.set("chat", emptySnapshot(), { kind: "new-chat", sessionKind: "chat", chatSystemPrompt: { mode: "none" } });
+  expect(book.getNewChatsSnapshot()).toEqual([]);
+  expect(book.getPresenceSnapshot().has("chat")).toBe(false);
+  expect(book.hasPersistableDraft("chat")).toBe(true);
+  await book.flush();
+
+  const restored = createComposerDraftBook({ persistence });
+  await restored.hydrateMetadata(false);
+  expect(restored.getRecord("chat")).toMatchObject({ sessionKind: "chat", chatSystemPrompt: { mode: "none" } });
+  expect(restored.getNewChatsSnapshot()).toEqual([]);
+  restored.set("chat", snapshotFromText("A first draft"));
+  expect(restored.getNewChatsSnapshot()[0]).toMatchObject({
+    sessionKind: "chat", chatSystemPrompt: { mode: "none" }, titlePreview: "A first draft",
   });
 });

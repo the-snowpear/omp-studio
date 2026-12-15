@@ -27,7 +27,11 @@ export function publicConversationRole(role: unknown, message?: unknown): Conver
 			custom.customType !== "async-result" &&
 			!custom.customType.startsWith("irc:")
 		)
-			return custom.customType === "advisor" ? "advisor" : "extension";
+			return custom.customType === "advisor"
+				? "advisor"
+				: custom.customType === "agy-assistant-attachments"
+					? "assistant"
+					: "extension";
 	}
 	return undefined;
 }

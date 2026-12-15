@@ -5,9 +5,12 @@ import { SHORTCUTS, formatShortcut, shortcutSearchText } from "./keyboard/shortc
 import type { CapTab } from "./CapabilitiesPage";
 import type { PageRoute } from "./HomePage";
 import type { McTab } from "./ModelConfigPage";
-import { getPreviewHistory, getPreviewProjects } from "./preview/fixtures";
+import { getPreviewChatProject, getPreviewHistory, getPreviewProjects } from "./preview/fixtures";
+import { previewProjectHostBadge } from "./preview/remoteProjects";
 import type { SettingsGroupId } from "./SettingsPage";
 import type { DrawerItem } from "./skillsPreview";
+import type { RemoteHostBadgeInfo } from "./workspaces/remoteHostBadge";
+import type { UnifiedProjectItem } from "./workspaces/unifiedProjects";
 
 export type SideTab = "changes" | "git" | "preview" | "computer" | "agents" | "btw";
 export type BottomTab = "terminal" | "problems" | "tests" | "output" | "logs" | "pvlogs";
@@ -17,11 +20,12 @@ export type PaletteAction =
   | { kind: "openContext" }
   | { kind: "route"; route: PageRoute }
   | { kind: "diagnostics"; intent?: "check-update" | "reconnect" | "restart" }
+  | { kind: "newPureChat" }
   | { kind: "newChat"; noContextFiles?: boolean }
   | { kind: "pickProject" }
   | { kind: "selectThread"; entry: SessionHistoryEntry }
   | { kind: "previewThread"; threadId: string }
-  | { kind: "selectProject"; id: string; name: string }
+  | { kind: "selectProject"; project: UnifiedProjectItem }
   | { kind: "previewProject"; id: string }
   | { kind: "toggleSidebar" }
   | { kind: "toggleBottom" }
@@ -38,7 +42,9 @@ export type PaletteItem = {
   id: string;
   icon: IconName;
   label: string;
+  literalLabel?: true;
   meta?: string;
+  hostBadge?: RemoteHostBadgeInfo;
   hint?: string;
   keywords?: string;
   recentIndex?: number;
@@ -50,33 +56,39 @@ export type PaletteItem = {
 export type PaletteGroup = {
   id: string;
   label: string;
+  demo?: true;
   items: PaletteItem[];
 };
 
 export type PaletteCatalogInput = {
+  chatAvailable?: boolean;
   preview: boolean;
   zh?: boolean;
   t?: (key: string) => string;
   untitledTitle: string;
   historyEntries: ReadonlyArray<SessionHistoryEntry>;
-  workspaces: ReadonlyArray<{ workspaceId: string; name: string }>;
+  unifiedProjects: readonly UnifiedProjectItem[];
   activeProjectName?: string;
   inventory: ReadonlyArray<DrawerItem>;
   query: string;
 };
 
 function findPreviewThreadByTitle(title: string, zh?: boolean): { projectId: string; threadId: string; projectName: string } | undefined {
-  for (const project of getPreviewProjects(zh)) {
+  for (const project of [...getPreviewProjects(zh), getPreviewChatProject(!!zh)]) {
     const thread = project.threads.find((entry) => entry.title === title);
     if (thread) return { projectId: project.id, threadId: thread.id, projectName: project.name };
   }
   return undefined;
 }
 
+export function paletteItemLabel(item: PaletteItem, translateLabel: (key: string) => string): string {
+  return item.literalLabel ? item.label : translateLabel(item.label);
+}
+
 function matches(item: PaletteItem, query: string, resolveLabel: (key: string) => string): boolean {
   if (!query) return true;
-  const labelText = resolveLabel(item.label);
-  const haystack = `${labelText} ${item.label} ${item.meta ?? ""} ${item.keywords ?? ""} ${item.hint ?? ""}`;
+  const labelText = paletteItemLabel(item, resolveLabel);
+  const haystack = [labelText, item.label, item.meta, item.keywords, item.hint, item.hostBadge?.name, item.hostBadge?.targetLabel].join(" ");
   return haystack.toLowerCase().includes(query);
 }
 
@@ -114,7 +126,7 @@ function recents(input: PaletteCatalogInput): PaletteItem[] {
   });
 }
 
-function staticGroups(preview: boolean): PaletteGroup[] {
+function staticGroups(preview: boolean, chatAvailable?: boolean): PaletteGroup[] {
   return [
     {
       id: "recommended",
@@ -128,6 +140,7 @@ function staticGroups(preview: boolean): PaletteGroup[] {
           keywords: `new chat thread 新建对话 ${shortcutSearchText(SHORTCUTS.newChat)}`,
           action: { kind: "newChat" },
         },
+        ...(chatAvailable ? [{ id: "pure-chat", icon: "message" as const, label: "pureChat.start", keywords: "chat pure 纯对话", action: { kind: "newPureChat" as const } }] : []),
         { id: "new-without-context", icon: "plus", label: "palette.newWithoutContext", keywords: "new session no context files 不加载指令 AGENTS CLAUDE", action: { kind: "newChat", noContextFiles: true } },
         { id: "pick-folder", icon: "folder-open", label: "home.openLocalFolder", keywords: "open project workspace folder 打开本地文件夹", action: { kind: "pickProject" } },
         { id: "history", icon: "history", label: "nav.history", keywords: "time travel 会话历史", action: { kind: "route", route: "history" } },
@@ -222,16 +235,20 @@ function projectItems(input: PaletteCatalogInput): PaletteItem[] {
       id: `proj-${project.id}`,
       icon: "folder",
       label: project.name,
+      literalLabel: true,
       meta: project.branch,
+      ...(project.remote ? { hostBadge: previewProjectHostBadge(project.remote, input.zh === true) } : {}),
       keywords: project.path,
       action: { kind: "previewProject", id: project.id },
     }));
   }
-  return input.workspaces.map((workspace) => ({
-    id: `proj-${workspace.workspaceId}`,
+  return input.unifiedProjects.map((project) => ({
+    id: `proj-${project.key}`,
     icon: "folder",
-    label: workspace.name,
-    action: { kind: "selectProject", id: workspace.workspaceId, name: workspace.name },
+    label: project.name,
+    literalLabel: true,
+    ...(project.badge ? { hostBadge: project.badge } : {}),
+    action: { kind: "selectProject", project },
   }));
 }
 
@@ -257,12 +274,12 @@ export function buildPaletteGroups(input: PaletteCatalogInput): PaletteGroup[] {
   const groups: PaletteGroup[] = [];
   const chat = recents(input).filter((item) => matches(item, query, resolveLabel));
   if (chat.length) groups.push({ id: "chat", label: "palette.groupChat", items: chat });
-  for (const group of staticGroups(input.preview)) {
+  for (const group of staticGroups(input.preview, input.chatAvailable)) {
     const items = group.items.filter((item) => matches(item, query, resolveLabel));
     if (items.length) groups.push({ ...group, items });
   }
   const projects = projectItems(input).filter((item) => matches(item, query, resolveLabel));
-  if (projects.length) groups.push({ id: "projects", label: "palette.groupProjects", items: projects });
+  if (projects.length) groups.push({ id: "projects", label: "palette.groupProjects", items: projects, ...(input.preview ? { demo: true } : {}) });
   if (query) {
     const inventory = inventoryItems(input).filter((item) => matches(item, query, resolveLabel));
     if (inventory.length) groups.push({ id: "inventory", label: "palette.groupInventory", items: inventory });

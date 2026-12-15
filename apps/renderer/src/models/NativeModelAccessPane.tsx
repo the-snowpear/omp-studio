@@ -1,3 +1,4 @@
+import { ProviderDeprecation, retirementLabel } from "./ProviderDeprecation";
 import { ThinkingProbe } from "./modelPresentation";
 import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import type { ModelAntigravityReadiness, ModelProviderRoster } from "@omp-studio/studio-protocol";
@@ -6,10 +7,10 @@ import { Icon } from "../icons";
 import { Callout } from "../workspaces/StatusBits";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { PREVIEW_ANTIGRAVITY_READINESS, previewProviderRoster } from "../preview/modelServicesPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { modelServiceAvailable, NATIVE_LOGIN_WAIT_MS, type ModelAuthController, type ModelServiceContext } from "./useModelAuth";
-import { ModelSystemTemplateInspector } from "./ModelSystemTemplates";
+import { lazyPanel } from "../DeferredPanel";
+const ModelSystemTemplateInspector = lazyPanel(() => import("./ModelSystemTemplates").then(module => ({ default: module.ModelSystemTemplateInspector })));
 import "./modelServices.css";
 
 const ANTIGRAVITY_CLI = "antigravity-cli";
@@ -73,7 +74,7 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
     if (openCode) setRoster(undefined);
     try {
       let next: ModelProviderRoster;
-      if (preview) next = previewProviderRoster(selected);
+      if (preview) next = (await import("../preview/modelServicesPreview")).previewProviderRoster(selected);
       else {
         const handle = await context.client!.command("models.provider.roster.refresh", { sessionId: context.sessionId!, providerId: selected });
         next = await waitReceipt<ModelProviderRoster>(context.client!, handle.requestId, 45000);
@@ -128,15 +129,16 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
     <div className="model-native-toolbar">
       <AppSelect className={openCode ? "model-native-key-picker" : ""} aria-label={tr("原生供应商", "Native provider")} value={selected} disabled={!auth.providers?.length || busy || !!auth.busyProvider} onChange={event => onSelect(event.target.value)}>
         {!auth.providers?.length ? <option value="">{auth.supported ? tr("正在读取…", "Loading…") : tr("原生授权不可用", "Native auth unavailable")}</option> : null}
-        {auth.providers?.map(row => <option key={row.id} value={row.id}>{row.id === "anthropic-long-lived" ? tr("Anthropic · 1 年期令牌", "Anthropic · 1-year token") : row.name} · {row.id}{row.paused ? tr(" · 已暂停", " · paused") : ""}</option>)}
+        {auth.providers?.map(row => <option key={row.id} value={row.id}>{row.id === "anthropic-long-lived" ? tr("Anthropic · 1 年期令牌", "Anthropic · 1-year token") : row.name} · {row.id}{row.deprecation ? ` · ${retirementLabel(row.deprecation.status, zh)}` : ""}{row.paused ? tr(" · 已暂停", " · paused") : ""}</option>)}
       </AppSelect>
       {provider ? <span className="model-native-status">
         <span className={`chip xs ${provider.authenticated ? "green" : "gray"}`}>{provider.authenticated ? tr("凭据已配置", "Credential configured") : tr("未配置凭据", "No credential")}</span>
         {provider.paused ? <span className="chip xs amber"><Icon name="pause" extra="sm" />{tr("已暂停", "Paused")}</span> : null}
       </span> : <span className="small muted">{tr("状态未知", "Status unknown")}</span>}
-      {!openCode ? <button className="btn small outline" disabled={!auth.canLogin || !provider?.available || !!auth.busyProvider || busy} onClick={() => void login()}><Icon name="key" extra="sm" />{tr("原生登录", "Native sign-in")}</button> : null}
+      {!openCode ? <button className="btn small outline" disabled={!auth.canLogin || !provider?.available || provider.authStatus === "login-disabled" || !!auth.busyProvider || busy} onClick={() => void login()}><Icon name="key" extra="sm" />{tr("原生登录", "Native sign-in")}</button> : null}
       {!openCode && !accounts ? <button className="btn small outline" disabled={!provider || !canRefresh || busy || !!auth.busyProvider} onClick={() => void refresh()}><Icon name="refresh" extra="sm" />{tr("刷新授权目录", "Refresh authorized roster")}</button> : null}
     </div>
+    <ProviderDeprecation info={provider?.deprecation} />
     {openCode && provider ? <form className="model-native-key" onSubmit={event => void saveOpenCodeKey(event)}>
       <div className="model-native-key-heading">
         <div>
@@ -189,6 +191,15 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
         <small>{tr("暂停与凭据是两回事：重新登录或读取状态都不会解除暂停。", "A pause is separate from credentials: signing in again or refreshing does not lift it.")}</small></span>
       <button className="btn small outline" disabled={!auth.canUnpause || !!auth.busyProvider} onClick={() => setResume(true)}>{tr("恢复使用…", "Resume…")}</button>
     </div> : null}
+    {provider?.deviceBoundDays ? <Callout className="model-native-hint">
+      {tr(`授权会绑定当前设备 ${provider.deviceBoundDays} 天。`, `Authorization stays bound to this device for ${provider.deviceBoundDays} days.`)}
+    </Callout> : null}
+    {provider?.authStatusMessage ? <p role="status">{provider.authStatusMessage}</p> : null}
+    {provider?.quotaExhausted ? <Callout className="model-native-hint">
+      {tr("额度已用尽。可切换账号或模型，或等待额度重置。", "Quota exhausted. Switch accounts or models, or wait for the reset.")}
+      {provider.quotaExhausted.resetAt ? <time> {new Date(provider.quotaExhausted.resetAt).toLocaleString(zh ? "zh-CN" : "en-US")}</time> : null}
+      {provider.quotaExhausted.fallbackHints?.map(hint => <p key={hint}>{hint}</p>)}
+    </Callout> : null}
     {provider?.loginVariant === "anthropic-year" || selected === "anthropic-long-lived" ? <Callout className="model-native-hint">{tr("请求最长 1 年的推理与账号资料授权，实际到期时间由 Anthropic 决定。与普通 Anthropic 登录共用账号记录，不包含文件上传、Claude.ai 会话和 MCP 连接器权限。", "Request up to one year of inference and profile access; Anthropic decides the actual expiry. Shares the regular Anthropic account record and excludes file uploads, Claude.ai sessions and MCP connectors.")}</Callout> : null}
     {provider?.loginVariant === "otari-region" || selected === "otari" ? <Callout className="model-native-hint">{tr("原生登录先选择 US、EU 或自托管端点，再输入工作区密钥。选择的地址用于模型发现和推理；OTARI_BASE_URL 环境变量优先。", "Native sign-in first selects US, EU or a self-hosted endpoint, then requests your workspace key. Discovery and inference use that endpoint; OTARI_BASE_URL takes precedence.")}</Callout> : null}
     {selected === "openrouter" ? <Callout className="model-native-hint">{tr("刷新会读取 OpenRouter 当前目录和模型能力；模型仍按当前凭据和提供商配置可用。", "Refresh reads the current OpenRouter catalog and capabilities. Availability follows this credential and provider configuration.")}</Callout> : null}
@@ -241,7 +252,7 @@ function AntigravityReadiness({ context, visible, zh }: { context: ModelServiceC
     const generation = ++epoch.current;
     setLoading(true); setError("");
     try {
-      const next = preview ? PREVIEW_ANTIGRAVITY_READINESS : await context.client!.query("models.antigravity.readiness", { sessionId: context.sessionId! });
+      const next = preview ? (await import("../preview/modelServicesPreview")).PREVIEW_ANTIGRAVITY_READINESS : await context.client!.query("models.antigravity.readiness", { sessionId: context.sessionId! });
       if (generation === epoch.current) setState(next);
     } catch (cause) { if (generation === epoch.current) setError(hostErrorMessage(cause, tr("无法读取 Antigravity 状态", "Antigravity status unavailable"))); }
     finally { if (generation === epoch.current) setLoading(false); }
@@ -270,7 +281,7 @@ function AntigravityReadiness({ context, visible, zh }: { context: ModelServiceC
     </div>
     {!supported ? <p className="small muted">{tr("当前 Runtime 不提供 Antigravity 就绪检查。", "This Runtime does not report Antigravity readiness.")}</p> : <ol className="antigravity-steps">
       {steps.map(step => <li key={step.label} className={step.ok === undefined ? "is-unknown" : step.ok ? "is-ok" : "is-missing"}>
-        <span className="antigravity-step-mark">{step.ok ? <Icon name="check" extra="sm" /> : step.ok === false ? <Icon name="x" extra="sm" /> : null}</span>
+        <span className="antigravity-step-mark">{step.ok ? <Icon name="check" extra="sm" variant="bold" /> : step.ok === false ? <Icon name="x" extra="sm" variant="bold" /> : null}</span>
         <span><span>{step.label}</span>{step.detail ? <small>{step.detail}</small> : null}</span>
       </li>)}
     </ol>}

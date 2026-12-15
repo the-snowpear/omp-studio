@@ -18,6 +18,7 @@ import type {
 
 import type { OpaqueCursor } from "./conversation.js";
 import type {
+  CommandRequestId,
   EnvironmentId,
   EventCursor,
   IdempotencyKey,
@@ -76,6 +77,9 @@ export interface ClientSelection {
  * initial read model snapshot and the resume cursor. Excludes all secrets.
  */
 export interface ClientBootstrap {
+  readonly conversationSubmit?: true;
+  readonly literalPrompt?: true;
+  readonly worktreeLaunch?: true;
   readonly contractVersion: typeof CLIENT_CONTRACT_VERSION;
   readonly authority: PublicAuthorityIdentity;
   readonly runtime: RuntimeConnection;
@@ -109,6 +113,8 @@ export interface ClientBootstrap {
 export type ClientBootstrapBase = Omit<ClientBootstrap, "snapshot" | "stateVersion" | "cursor">;
 
 export interface CommandOptions {
+  /** Preallocated by a caller persisting the pending command before dispatch. */
+  readonly requestId?: CommandRequestId;
   /** Same key + same command must map to the same semantic input. */
   readonly idempotencyKey?: IdempotencyKey;
 }
@@ -119,6 +125,8 @@ export interface CommandOptions {
  * interface in P1/P2. Envelopes are the semantic request/response shapes.
  */
 export interface ClientTransport {
+  /** Suspend unstarted turns when the owning connection goes away. */
+  pauseOutbox?(): void;
   onConnectionChange?(listener: (connected: boolean) => void): Unsubscribe;
   readonly supportsContexts?: boolean;
   /** An independent projection over the same Host and resident Runtime pool. */
@@ -196,9 +204,18 @@ export type {
 
 // BTW snapshot facts are protocol-owned; re-exported so surfaces and transport
 // adapters can type the side-channel without depending on studio-protocol.
+export type { TanSessionView, TanFollowUpEntry, TanStatus, SessionBranchGraph, SessionBranchComparison, SessionRewindTargetOptions } from "@omp-studio/studio-protocol";
 export type { BtwError, BtwErrorCode, BtwSnapshot, BtwStatus } from "@omp-studio/studio-protocol";
 
 export * from "./ids.js";
+export {
+  CHAT_SYSTEM_PROMPT_MAX_BYTES,
+  CHAT_WORKSPACE_ID,
+  DEFAULT_CHAT_SYSTEM_PROMPT,
+  type ChatSystemPromptConfig,
+  type ChatSystemPromptMode,
+  type SessionKind,
+} from "@omp-studio/studio-protocol";
 export * from "./read-models.js";
 export * from "./operations.js";
 export * from "./lifecycle.js";

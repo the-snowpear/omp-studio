@@ -31,6 +31,7 @@ import type {
 } from "@omp-studio/client-contract";
 import type {
   BtwSnapshot,
+  TanSessionView,
   ComputerWorkspaceChange,
   CommandLedgerEntry,
   ConversationRuntimeEvent,
@@ -57,6 +58,7 @@ export interface HostEventSeedBase {
 /** Every ClientEvent kind the facade can emit, minus the shared envelope. */
 export type HostEventSeed =
   | (HostEventSeedBase & { readonly kind: "computer.changed"; readonly change: ComputerWorkspaceChange })
+  | (HostEventSeedBase & { readonly kind: "conversation.outbox.changed"; readonly entry: import("@omp-studio/client-contract").OutboxEntry })
   | (HostEventSeedBase & { readonly kind: "evaluations.changed" })
   | (HostEventSeedBase & { readonly kind: "snapshot"; readonly snapshot: OperatorStateSnapshot })
   | (HostEventSeedBase & { readonly kind: "state.changed" })
@@ -97,6 +99,12 @@ export type HostEventSeed =
       readonly sessionId: SessionId;
       readonly eventSeq: number;
       readonly snapshot: BtwSnapshot;
+    })
+  | (HostEventSeedBase & {
+      readonly kind: "tan.changed";
+      readonly sessionId: SessionId;
+      readonly eventSeq: number;
+      readonly tan: TanSessionView;
     });
 
 interface Subscriber {

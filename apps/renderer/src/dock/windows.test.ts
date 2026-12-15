@@ -44,7 +44,7 @@ describe("unified workbench windows", () => {
     const { manager, first, dock } = setup();
     const tool = floatTool(dock, "changes"), id = dock.windowId(tool.id);
     const canvas = manager.geometry.canvas;
-    const target = windowSnapHit(canvas.x + (side === "left" ? 90 : canvas.width - 90), canvas.y + (bottom ? canvas.height - 90 : 90), canvas, manager.getSnapshot().snap, !!manager.mainConversation(id))!;
+    const target = windowSnapHit(canvas.x + (side === "left" ? 60 : canvas.width - 60), canvas.y + (bottom ? canvas.height - 60 : 60), canvas, manager.getSnapshot().snap, !!manager.mainConversation(id))!;
     expect(target).toMatchObject({ template, cell });
     if ("maximize" in target) throw new Error("Expected a corner");
     const original = manager.getSnapshot();
@@ -60,7 +60,7 @@ describe("unified workbench windows", () => {
   it("keeps explicit four-cell layouts and dragging the main conversation itself as quarter placements", () => {
     const { manager, first } = setup();
     const canvas = manager.geometry.canvas;
-    const target = windowSnapHit(canvas.x + 90, canvas.y + 90, canvas, null, !!manager.mainConversation(first))!;
+    const target = windowSnapHit(canvas.x + 60, canvas.y + 60, canvas, null, !!manager.mainConversation(first))!;
     expect(target).toEqual({ template: "quarters", cell: 0 });
     manager.snap(first, { template: "quarters", cell: 0 });
     expect(snapCells("quarters", manager.getSnapshot().snap!.tree, manager.size())[0]?.height).toBe(canvas.height / 2);
@@ -70,7 +70,7 @@ describe("unified workbench windows", () => {
     manager.snap(first, { template: "stack-left", cell: 0 });
     workspace.dock(first);
     const tool = floatTool(dock, "changes"), id = dock.windowId(tool.id), canvas = manager.geometry.canvas;
-    const target = windowSnapHit(canvas.x + canvas.width - 90, canvas.y + 90, canvas, manager.getSnapshot().snap, !!manager.mainConversation(id))!;
+    const target = windowSnapHit(canvas.x + canvas.width - 60, canvas.y + 60, canvas, manager.getSnapshot().snap, !!manager.mainConversation(id))!;
     expect(target).toMatchObject({ template: "stack-right", cell: 1 });
   });
   it("returns the only visible conversation to the standard layout for maximize", () => {
@@ -84,16 +84,33 @@ describe("unified workbench windows", () => {
     expect(manager.get(first)).toMatchObject({ placement: "main", maximized: false });
     expect(workspace.documentFor(first)?.ref.sessionId).toBe("A");
   });
-  it("counts tool windows when maximizing and shares control state with Dock", () => {
+  it("keeps sidebar selections in main while Terminal floats", () => {
+    const { workspace, manager, first, dock } = setup();
+    const terminal = floatTool(dock, "terminal");
+    expect(workspace.openFromDirectory(ref("B"))).toBe(first);
+    expect(manager.get(dock.windowId(terminal.id))?.placement).toBe("float");
+    expect(workspace.documentFor(first)?.ref.sessionId).toBe("B");
+  });
+  it("ignores tools when maximizing the only conversation and shares tool control state with Dock", () => {
     const { workspace, manager, first, dock } = setup();
     workspace.float(first);
     const tool = floatTool(dock, "changes"), id = dock.windowId(tool.id);
     manager.maximize(first);
-    expect(manager.get(first)).toMatchObject({ placement: "float", maximized: true });
+    expect(manager.get(first)).toMatchObject({ placement: "main", maximized: false });
     manager.maximize(id);
     expect(dock.getSnapshot().layout.floats[0]?.maximized).toBe(true);
     dock.dispatch({ type: "float", groupId: tool.id, maximized: false });
     expect(manager.get(id)?.maximized).toBe(false);
+  });
+  it("restores a maximized conversation to its split with a tool", () => {
+    const { manager, first, dock } = setup();
+    const terminal = dock.windowId(floatTool(dock, "terminal").id);
+    manager.snap(terminal, { template: "halves", cell: 0 });
+    manager.maximize(first);
+    expect(manager.get(first)?.maximized).toBe(true);
+    manager.maximize(first);
+    expect(manager.get(first)).toMatchObject({ placement: "float", maximized: false });
+    expect(manager.getSnapshot().snap?.members).toEqual({ 0: terminal, 1: first });
   });
   it("extracts only the dragged tool tab before snapping and leaves its sibling in place", () => {
     const { manager, dock } = setup();
@@ -174,7 +191,7 @@ describe("unified workbench windows", () => {
     const before = manager.getSnapshot(), layout = before.snap!;
     const rectangle = snapCells(layout.template, layout.tree, manager.size())[occupied];
     const bounds = manager.geometry.canvas;
-    const target = windowSnapHit(bounds.x + (side === "right" ? bounds.width - 50 : 50), bounds.y + bounds.height / 2, bounds, layout)!;
+    const target = windowSnapHit(bounds.x + (side === "right" ? bounds.width - 12 : 12), bounds.y + bounds.height / 2, bounds, layout)!;
     if ("maximize" in target) throw new Error("Expected a full-height side");
     const preview = manager.project(second, target);
     expect(manager.getSnapshot()).toBe(before);
@@ -196,7 +213,7 @@ describe("unified workbench windows", () => {
     const secondRect = manager.get(second)!.rect, thirdRect = manager.get(third)!.rect;
     const tool = floatTool(dock, "terminal"), id = dock.windowId(tool.id);
     const bounds = manager.geometry.canvas;
-    const target = windowSnapHit(bounds.x + bounds.width - 50, bounds.y + bounds.height / 2, bounds, manager.getSnapshot().snap)!;
+    const target = windowSnapHit(bounds.x + bounds.width - 12, bounds.y + bounds.height / 2, bounds, manager.getSnapshot().snap)!;
     if ("maximize" in target) throw new Error("Expected a full-height side");
     manager.snap(id, target);
     expect(manager.getSnapshot().snap?.members).toEqual({ 1: first, 2: id });

@@ -196,8 +196,8 @@ describe("SubagentsPanel create editor", () => {
     fireEvent.click(save);
 
     expect((await screen.findByRole("alert")).textContent).toContain("名称和描述为必填");
-    expect(screen.getByRole("status").textContent).toContain("名称和描述为必填");
-    expect(screen.getByRole("status").parentElement).toBe(document.body);
+    const toast = screen.getAllByRole("status").find(node => node.textContent?.includes("名称和描述为必填"));
+    expect(toast?.parentElement).toBe(document.body);
     expect(screen.getByRole("button", { name: "保存" })).toBeTruthy();
   });
 

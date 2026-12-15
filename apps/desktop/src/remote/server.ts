@@ -13,7 +13,7 @@ import { remotePlatform, secureRemoteDirectory } from "./platform.js";
 import { RemotePeer, REMOTE_PROTOCOL_VERSION, type RemoteAttachment } from "./wire.js";
 import { RemoteConnectionError } from "./errors.js";
 import { NetworkStreams } from "./network-stream.js";
-import type { RemoteNetworkMode } from "./shared.js";
+import { remoteWorkspaceName, type RemoteNetworkMode } from "./shared.js";
 import type { RemoteProvisioning } from "./provisioning.js";
 import type { MemoryCredentialEntry } from "../memory-credentials.js";
 import { desktopText, parseDesktopLanguagePayload, setDesktopLanguage } from "../desktop-language-shared.js";
@@ -77,6 +77,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
       for (const context of contexts.values()) { context.off?.(); void context.transport.close(); }
       contexts.clear();
       if (attached === peer) {
+        host.composition.transport.pauseOutbox?.();
         attached = undefined;
         host.replaceMemoryCredentials?.([]);
       }
@@ -191,7 +192,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
         case "workspace.register":
           if (!input || typeof input !== "object" || !("path" in input) || typeof input.path !== "string") throw new Error("Remote workspace path is required");
           pendingWrites++;
-          try { return await host.registerWorkspace(input.path); }
+          try { return await host.registerWorkspace(input.path, remoteWorkspaceName("name" in input ? input.name : undefined)); }
           finally { pendingWrites--; }
       }
     });

@@ -50,7 +50,11 @@ const OPEN_BUFFER_MAX_BYTES = 2 * 1024 * 1024;
 export function createConversationEngine(input: ConversationEngineInput): ConversationEngine {
   const generation = nextGeneration++;
   const identity: ConversationIdentity | null = input.preview ? PREVIEW_CONVO_IDENTITY : input.identity;
-  const store = new ConversationStore({ target: { sessionId: identity?.sessionId ?? ("unavailable" as ConversationIdentity["sessionId"]) }, identity, generation }, "on-start");
+  const thumbStore = input.thumbStore ?? getDefaultThumbStore();
+  const store = new ConversationStore({
+    target: { sessionId: identity?.sessionId ?? ("unavailable" as ConversationIdentity["sessionId"]) }, identity, generation,
+    ...(!input.preview && identity && { thumbStore }),
+  }, "on-start");
   const listeners = new Set<() => void>();
   const metadataListeners = new Set<() => void>();
   let transportUnsubscribe: (() => void) | undefined;
@@ -103,7 +107,8 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
   async function loadThumbs(token: number, sessionId: string): Promise<void> {
     const current = ++thumbRead;
     const itemIds = store.getSnapshot().state.items.filter(item => item.kind === "message" && item.role === "user").map(item => item.itemId);
-    try { const thumbs = await (input.thumbStore ?? getDefaultThumbStore()).load(sessionId, itemIds); if (!disposed && token === run && current === thumbRead) store.setUserThumbs(thumbs); } catch { /* local decoration never blocks transcript */ }
+    const thumbs = await thumbStore.load(sessionId, itemIds).catch(() => ({}));
+    if (!disposed && token === run && current === thumbRead) store.finishThumbRead(thumbs);
   }
   function displayCachedPage(page: ConversationTranscriptReadPage): void {
     store.hydrate(page);
@@ -125,7 +130,10 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     }
     if (input.deferHydrate) {
       if (cachedDisplay) await cachedDisplay;
-      if (current()) store.setLoading(false);
+      if (current()) {
+        store.setLoading(false);
+        if (cached) void loadThumbs(token, identity.sessionId);
+      }
       return;
     }
     if (input.preview) {
@@ -181,7 +189,12 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
         if (work) await work;
         if (!current()) return;
         conversationSessionId = identity.sessionId; store.hydrate(page); void loadThumbs(token, identity.sessionId);
-      } catch (fallbackCause) { if (!disposed && token === run) store.setError(asClientError(fallbackCause ?? cause)); }
+      } catch (fallbackCause) {
+        if (current()) {
+          store.setError(asClientError(fallbackCause ?? cause));
+          if (cached) void loadThumbs(token, identity.sessionId);
+        }
+      }
     }
   }
   async function loadOlder(): Promise<void> {

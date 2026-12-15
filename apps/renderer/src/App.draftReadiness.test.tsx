@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ModelConfigReadModel, StudioClient, TokenUsageReadModel } from "@omp-studio/client-contract";
+import type { ClientEvent, ModelConfigReadModel, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import { contractFixtures } from "@omp-studio/testkit";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import { ConversationEmpty } from "./conversation/ConversationEmpty";
-import { getCachedUsage, readCachedUsage } from "./conversationWorkspace/projectReads";
+import { acquireProjectReads, bindConnectionReads, getCachedUsage, readCachedUsage } from "./conversationWorkspace/projectReads";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { createPreviewModelConfig } from "./preview/modelConfigFixtures";
@@ -60,6 +60,159 @@ it("shows a draft's configured default, refreshes on opening, and keeps an in-fl
   expect(pill.getAttribute("aria-description")).toBe("refreshed-default");
   expect(query).toHaveBeenCalledTimes(2);
   expect(models.availableModels).toEqual([]);
+});
+
+const modelClient = (query: () => Promise<ModelConfigReadModel>) => ({ query: vi.fn(query), subscribe: () => () => {} }) as unknown as StudioClient;
+const draftPicker = (client: StudioClient, workspaceId: string, snapshot?: typeof contractFixtures.bootstrap.snapshot, locale: "en" | "zh" = "en") =>
+  <I18nProvider forcedLanguage={locale}><PreviewModeProvider><ComposerModelPicker client={client} workspaceId={workspaceId} preview={false}
+    draftEditable={!snapshot} {...(snapshot && { snapshot })} can={() => false} busy={false} onRun={vi.fn()} /></PreviewModeProvider></I18nProvider>;
+
+it("paints the previous configured draft catalog before its own read, never the resident's authorized rows", async () => {
+  const base = configuredModels(), provider = base.providers[0]!;
+  const configured = { ...provider.models[0]!, source: "custom" as const };
+  const resident = { ...configured, id: "resident", selector: `${provider.id}/resident`, name: "Resident only", source: "discovery" as const };
+  const judge = { ...resident, id: "evaluator", selector: `${provider.id}/evaluator`, kind: "judge" as const };
+  const first = modelClient(async () => ({ ...base, roles: [{ ...base.roles[0]!, primary: configured.selector },
+    { ...base.roles[0]!, id: "reviewer", alias: "@reviewer", primary: judge.selector }],
+    providers: [{ ...provider, models: [configured, resident, { ...judge, kind: "chat" }] }],
+    availableModels: [configured, resident, judge].map(row => ({ ...row, provider: provider.id, source: "registry" as const })),
+    availability: { status: "verified", source: "runtime", sessionId: "resident" },
+  }));
+  let finish!: (data: ModelConfigReadModel) => void, superseded!: (data: ModelConfigReadModel) => void;
+  const pending = new Promise<ModelConfigReadModel>(resolve => { finish = resolve; });
+  const older = new Promise<ModelConfigReadModel>(resolve => { superseded = resolve; });
+  const second = modelClient(vi.fn(() => pending).mockReturnValueOnce(older));
+  bindConnectionReads(first, first); bindConnectionReads(second, first);
+  const view = render(draftPicker(first, "project"));
+  const pill = () => screen.getByRole("button", { name: "Select Model" });
+  await waitFor(() => expect(pill().getAttribute("aria-description")).toBe("Configured chat"));
+  view.rerender(draftPicker(second, "project"));
+  expect(pill().getAttribute("aria-description")).toBe("Configured chat");
+  expect(second.query).toHaveBeenCalledWith("models.get", {});
+  fireEvent.click(pill());
+  expect(screen.getByText(/Model availability is not verified yet/)).toBeTruthy();
+  expect(screen.getByRole("menuitemradio", { name: /@default/ })).toBeTruthy();
+  expect(screen.queryByRole("menuitemradio", { name: /@reviewer/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More Models" }));
+  expect(screen.getByRole("option", { name: /Configured chat/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /Resident only/ })).toBeNull();
+  await act(async () => { finish(base); });
+  await act(async () => { superseded({ ...base, roles: [] }); });
+  expect(pill().getAttribute("aria-description")).toBe("draft-default");
+  const third = modelClient(async () => base);
+  bindConnectionReads(third, first);
+  view.rerender(draftPicker(third, "project"));
+  expect(pill().getAttribute("aria-description")).toBe("draft-default");
+  await act(async () => {});
+});
+
+it("reports a failed refresh alongside cached roles without staging the previous Runtime's effort", async () => {
+  const base = configuredModels(), provider = base.providers[0]!;
+  const model = { ...provider.models[0]!, source: "custom" as const, reasoning: true, thinkingConfig: { mode: "effort" as const, efforts: ["low"] as const } };
+  const role = { ...base.roles[0]!, primary: model.selector, thinking: "high" };
+  const first = modelClient(async () => ({ ...base, providers: [{ ...provider, models: [model] }], roles: [role],
+    availableModels: [{ ...model, source: "registry", provider: provider.id }], availability: { status: "verified", source: "runtime", sessionId: "resident" } }));
+  const next = modelClient(async () => { throw new Error("Current catalog refresh failed"); });
+  bindConnectionReads(first, first); bindConnectionReads(next, first);
+  const stage = vi.fn();
+  const picker = (client: StudioClient) => <I18nProvider forcedLanguage="en"><PreviewModeProvider>
+    <ComposerModelPicker client={client} workspaceId="project" preview={false} draftEditable busy={false} can={() => false} onRun={vi.fn()} onDraftPresetChange={stage} />
+  </PreviewModeProvider></I18nProvider>;
+  const view = render(picker(first));
+  await act(async () => {});
+  view.rerender(picker(next));
+  fireEvent.click(screen.getByRole("button", { name: "Select Model" }));
+  await screen.findByText("Current catalog refresh failed");
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /@default/ }));
+  expect(stage).toHaveBeenCalledWith({ model: { selector: model.selector, roleId: role.id }, thinking: "high" });
+});
+
+it("retries a pending model read when another view resynchronizes the shared connection", async () => {
+  const base = configuredModels(), old = Promise.withResolvers<ModelConfigReadModel>();
+  const root = modelClient(vi.fn(async () => base).mockReturnValueOnce(old.promise));
+  const shared = acquireProjectReads(root, "project" as WorkspaceId);
+  try {
+    render(draftPicker(root, "project"));
+    await act(async () => {
+      shared.reads.observe({ kind: "resync.required", authorityEpoch: 2 } as ClientEvent);
+      old.resolve({ ...base, roles: [] });
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).toBe("draft-default"));
+  } finally { shared.release(); }
+});
+
+it("does not publish a cold read in the wrong language when the draft stays mounted", async () => {
+  const base = configuredModels();
+  let finish!: (data: ModelConfigReadModel) => void;
+  const client = modelClient(vi.fn(async () => base).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })));
+  const view = render(draftPicker(client, "project", undefined, "en"));
+  view.rerender(draftPicker(client, "project", undefined, "zh"));
+  await act(async () => { finish({ ...base, roles: [] }); });
+  expect(client.query).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("button", { name: "选择模型" }).getAttribute("aria-description")).toBe("draft-default");
+});
+
+it("refreshes a settled Host error in the mounted draft's language", async () => {
+  const base = configuredModels();
+  const messages = { zh: "Host 未接入模型配置适配器。", en: "Host model configuration adapter is not wired up." };
+  let locale: "en" | "zh" = "zh";
+  const client = modelClient(async () => ({ ...base, roles: [], unavailableReason: messages[locale] }));
+  const view = render(draftPicker(client, "project", undefined, locale));
+  fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
+  await screen.findByText(messages.zh);
+  for (locale of ["en", "zh"] as const) {
+    view.rerender(draftPicker(client, "project", undefined, locale));
+    await screen.findByText(messages[locale]);
+  }
+});
+
+it("releases the root listener when a draft closes before its model query returns", async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<ModelConfigReadModel>(), unsubscribe = vi.fn();
+  const root = { ...modelClient(() => pending.promise), subscribe: () => unsubscribe };
+  bindConnectionReads(root, root);
+  const view = render(draftPicker(root, "project"));
+  view.unmount();
+  try { await vi.advanceTimersByTimeAsync(31_000); expect(unsubscribe).toHaveBeenCalledOnce(); }
+  finally { pending.resolve(configuredModels()); }
+});
+
+it("does not reuse a model catalog after the last authority observer has detached", async () => {
+  vi.useFakeTimers();
+  const config = configuredModels(), unsubscribe = vi.fn();
+  const root = { ...modelClient(async () => config), subscribe: () => unsubscribe };
+  const pending = Promise.withResolvers<ModelConfigReadModel>(), next = modelClient(() => pending.promise);
+  bindConnectionReads(root, root); bindConnectionReads(next, root);
+  const first = render(draftPicker(root, "project"));
+  await act(async () => {});
+  first.unmount();
+  await vi.advanceTimersByTimeAsync(31_000);
+  expect(unsubscribe).toHaveBeenCalled();
+  const replacement = render(draftPicker(next, "project"));
+  try { expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).toBe("—"); }
+  finally { replacement.unmount(); pending.resolve(config); }
+});
+
+it.each(["workspace", "target", "authority", "locale", "bound session"] as const)("keeps a warm draft catalog out of another %s", async boundary => {
+  const config = configuredModels();
+  let finish!: (value: ModelConfigReadModel) => void;
+  const pending = new Promise<ModelConfigReadModel>(resolve => { finish = resolve; });
+  const source = modelClient(async () => config), next = modelClient(() => pending);
+  const shared = acquireProjectReads(source, "project" as WorkspaceId);
+  try {
+    shared.reads.observe({ kind: "runtime.changed", authorityEpoch: 1 } as ClientEvent);
+    bindConnectionReads(source, source); bindConnectionReads(next, boundary === "target" ? next : source);
+    const view = render(draftPicker(source, "project"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).toBe("draft-default"));
+    if (boundary === "authority") shared.reads.observe({ kind: "runtime.changed", authorityEpoch: 2 } as ClientEvent);
+    const snapshot = boundary === "bound session" ? { ...contractFixtures.bootstrap.snapshot!, model: { provider: "other", id: "own-model", selector: "other/own-model" } } : undefined;
+    view.rerender(draftPicker(next, boundary === "workspace" ? "other" : "project", snapshot, boundary === "locale" ? "zh" : "en"));
+    const pill = screen.getByRole("button", { name: boundary === "locale" ? "选择模型" : "Select Model" });
+    expect(pill.getAttribute("aria-description")).toBe(snapshot ? "own-model" : "—");
+    fireEvent.click(pill);
+    expect(screen.queryByRole("menuitemradio", { name: /@default/ })).toBeNull();
+    view.unmount();
+  } finally { finish(config); shared.release(); }
 });
 
 it("offers configured chat models in the cold draft without changing Host availability", async () => {

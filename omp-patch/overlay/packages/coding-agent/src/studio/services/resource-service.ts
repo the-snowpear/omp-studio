@@ -7,7 +7,10 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { runtimeText } from "../locale";
 import { MrProtocolHandler } from "../../internal-urls/mr-protocol";
-import { isGitlabHostSegment, resolveDefaultGitlabProjectMemoized } from "../../tools/glab-mr";
+import { expiredJobTail } from "./job-output";
+import { ProcProtocolHandler } from "../../internal-urls/proc-protocol";
+import { isGitlabHostSegment } from "../../utils/gitlab";
+import { resolveDefaultGitlabProjectMemoized } from "../../tools/glab-mr";
 import {
 	LocalProtocolHandler,
 	OmpProtocolHandler,
@@ -120,6 +123,7 @@ export class StudioResourceService {
 			mr: new MrProtocolHandler(),
 			git: new GitProtocolHandler(),
 			session: new SessionProtocolHandler(),
+			proc: new ProcProtocolHandler(),
 		};
 		const legacyId = /^artifact:\/\/(\d+)$/.exec(operation.uri)?.[1];
 		const uri = legacyId === undefined ? operation.uri : spillUrl(legacyId);
@@ -195,7 +199,22 @@ export class StudioResourceService {
 				}
 			}
 		}
-		if (bytes === undefined) {
+		const toolSession = this.session.studioToolSession;
+		const tail =
+			scheme === "proc" && toolSession.asyncJobManager
+				? expiredJobTail(toolSession.asyncJobManager, toolSession.getAgentId?.() ?? undefined, url.rawHost)
+				: undefined;
+		const streamList = tail && uri === "proc://" + url.rawHost + "/streams";
+		const retained = tail && (uri === tail.uri || streamList);
+		if (retained) {
+			content =
+				runtimeText(
+					"完整输出已过期，以下为作业结束时保留的末尾记录。",
+					"The full output expired. Only the final job output tail is available.",
+				) +
+				"\n\n" +
+				(streamList ? tail.uri : tail.text);
+		} else if (bytes === undefined) {
 			const resolved = await handler.resolve(url, context);
 			content = typeof resolved.content === "string" ? resolved.content : resolved.content.toString("utf8");
 		}
@@ -226,7 +245,7 @@ export class StudioResourceService {
 			offset,
 			total: lines.length,
 			text: selected.map(line => line.slice(0, 2048)).join("\n"),
-			truncated: selected.some(line => line.length > 2048),
+			truncated: !!retained || selected.some(line => line.length > 2048),
 			...(offset + selected.length < lines.length ? { nextOffset: offset + selected.length } : {}),
 			...(image ? { image } : {}),
 		};

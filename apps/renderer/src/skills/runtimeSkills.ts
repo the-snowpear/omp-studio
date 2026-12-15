@@ -1,4 +1,4 @@
-import { skillFileId, type ExtensibilityReadModel, type StudioClient } from "@omp-studio/client-contract";
+import { skillFileId, type ExtensibilityReadModel, type SkillRecord, type StudioClient } from "@omp-studio/client-contract";
 import { useEffect } from "react";
 import type { ManagedSkillRecord, RuntimeSkillIdentity } from "@omp-studio/studio-protocol";
 import { skillToPreview } from "../extensibilityMap";
@@ -6,6 +6,10 @@ import { waitReceipt } from "../hostError";
 import type { SkillPreview } from "../skillsPreview";
 const cache = new WeakMap<StudioClient, Map<string, { at: number; value: Promise<RuntimeSkillIdentity[]> }>>();
 const listeners = new WeakMap<StudioClient, Set<() => void>>();
+
+export function availableDraftSkill(skill: SkillRecord): boolean {
+  return skill.enabled && !skill.hide && !skill.error;
+}
 
 export function invalidateRuntimeSkills(client: StudioClient): void {
   cache.delete(client);

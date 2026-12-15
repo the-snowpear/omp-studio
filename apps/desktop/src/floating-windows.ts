@@ -1,3 +1,5 @@
+import { canRecolorTitleBarOverlay, floatWindowChromeKind, floatWindowChromeOptions } from "./platform/window-chrome.js";
+import { TITLEBAR_OVERLAY, type TitlebarThemePayload } from "./titlebar-overlay-shared.js";
 import { randomUUID } from "node:crypto";
 import type { BrowserWindow, IpcMain, Rectangle, WebContents } from "electron";
 import { FLOAT_WINDOW_CHANNELS as CHANNELS, type FloatWindowControl, type FloatWindowEvent, type FloatWindowPrepare, type FloatWindowTicket } from "./floating-windows-shared.js";
@@ -26,17 +28,30 @@ function intersectsArea(rect: Rectangle, area: Rectangle): boolean {
 
 /** The opener owns business state; these windows only host the existing panel DOM. */
 export function registerFloatingWindows(options: {
+  initialTheme?: TitlebarThemePayload["theme"];
+  applyTheme?: (child: BrowserWindow, payload: TitlebarThemePayload, overlay: boolean) => void;
   parent: BrowserWindow; ipcMain: Pick<IpcMain, "handle" | "removeHandler">; allowedOrigin: string; preloadPath: string;
   areas: () => Rectangle[]; isQuitting: () => boolean; openExternal: (url: string) => void;
   /** Desktops without a reliable tray must retain a visible way back to the workbench. */
   restoreMainOnLastClose?: boolean;
   onVisibility?: (window: BrowserWindow) => void; onClosed?: (contents: WebContents) => void;
   onWillClose?: (window: BrowserWindow) => void;
+  onCreated?: (window: BrowserWindow, chrome: FloatWindowTicket["chrome"]) => void;
   /** Optional shared throttle coordinator (e.g. Main combining floating windows + background tasks). */
   onThrottleChange?: (hasVisibleFloatingWindow: boolean) => void;
 }) {
   const { parent, ipcMain } = options;
   const entries = new Map<string, Entry>();
+  let theme: TitlebarThemePayload = { theme: options.initialTheme ?? "light" };
+  const chrome = floatWindowChromeKind(process.platform);
+  const native = chrome !== "frameless";
+  const overlay = chrome === "native-hidden" && canRecolorTitleBarOverlay(process.platform);
+  const updateTheme = (payload: TitlebarThemePayload) => {
+    theme = payload;
+    for (const { window } of entries.values()) {
+      if (window && !window.isDestroyed()) options.applyTheme?.(window, payload, overlay);
+    }
+  };
   const hasWindows = () => [...entries.values()].some(entry => !!entry.window);
   const destroy = (window: BrowserWindow) => { options.onWillClose?.(window); window.destroy(); };
   const send = (event: FloatWindowEvent) => { if (!parent.webContents.isDestroyed()) parent.webContents.send(CHANNELS.changed, event); };
@@ -71,12 +86,12 @@ export function registerFloatingWindows(options: {
     if (event.sender !== parent.webContents || !isTrustedRendererUrl(event.sender.getURL(), options.allowedOrigin)) throw new Error("Untrusted floating window request");
     if (!input || typeof input.id !== "string" || typeof input.title !== "string") throw new Error("Invalid floating window request");
     const existing = [...entries.values()].find(entry => entry.input.id === input.id);
-    if (existing) return { key: existing.key, url: existing.url };
+    if (existing) return { key: existing.key, url: existing.url, chrome };
     const key = randomUUID();
     const url = new URL(parent.webContents.getURL());
     url.searchParams.set("dockHost", key); url.hash = "";
     entries.set(key, { key, url: url.href, input, closing: false });
-    return { key, url: url.href };
+    return { key, url: url.href, chrome };
   });
 
   parent.webContents.setWindowOpenHandler((details) => {
@@ -85,33 +100,46 @@ export function registerFloatingWindows(options: {
     const fallback = parent.getContentBounds(), zoom = parent.webContents.getZoomFactor(), source = entry.input.sourceRect;
     const initial = source ? { x: fallback.x + source.x * zoom, y: fallback.y + source.y * zoom, width: source.width * zoom, height: source.height * zoom } : { x: fallback.x + 100, y: fallback.y + 100, width: 560, height: 400 };
     const rect = visibleWindowBounds(entry.input.rect ?? initial, options.areas());
-    return { action: "allow", outlivesOpener: true, overrideBrowserWindowOptions: { ...rect, useContentSize: false, minWidth: entry.input.minWidth ?? 320, minHeight: entry.input.minHeight ?? 200, show: false, frame: false, resizable: true, minimizable: true, maximizable: true, fullscreenable: false, skipTaskbar: false, title: entry.input.title, alwaysOnTop: entry.input.topmost, webPreferences: secureWebPreferences(options.preloadPath) } };
+    return { action: "allow", outlivesOpener: true, overrideBrowserWindowOptions: { ...rect, useContentSize: false, minWidth: entry.input.minWidth ?? 320, minHeight: entry.input.minHeight ?? 200, show: false, backgroundColor: (theme.tint ?? TITLEBAR_OVERLAY[theme.theme]).color, ...floatWindowChromeOptions(process.platform, theme.theme), resizable: true, minimizable: true, maximizable: true, fullscreenable: false, skipTaskbar: false, title: entry.input.title, alwaysOnTop: native && entry.input.topmost, webPreferences: secureWebPreferences(options.preloadPath) } };
   });
 
   const didCreate = (child: BrowserWindow, details: { frameName: string }) => {
     const entry = entries.get(details.frameName);
     if (!entry) { child.destroy(); return; }
     entry.window = child;
+    options.applyTheme?.(child, theme, overlay);
+    options.onCreated?.(child, chrome);
     const contents = child.webContents;
     child.webContents.setWindowOpenHandler(({ url }) => { if (isExternalWebLink(url)) options.openExternal(url); return { action: "deny" }; });
     child.webContents.on("will-navigate", (event, url) => { if (url !== entry.url) event.preventDefault(); });
     let boundsTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastPublished: Extract<FloatWindowEvent, { kind: "state" }> | undefined;
     const publish = () => {
       if (boundsTimer !== undefined) { clearTimeout(boundsTimer); boundsTimer = undefined; }
       if (child.isDestroyed() || entry.closing) return;
+      const state = { key: entry.key, id: entry.input.id, kind: "state" as const, rect: child.getNormalBounds(),
+        minimized: child.isMinimized(), maximized: child.isMaximized(), visible: child.isVisible() && !child.isMinimized() };
+      const previous = lastPublished;
+      const { x, y, width, height } = state.rect;
+      const tolerance = process.platform === "win32" ? 1 : 0;
+      if (previous && previous.minimized === state.minimized && previous.maximized === state.maximized && previous.visible === state.visible
+        && x === previous.rect.x && y === previous.rect.y && Math.abs(width - previous.rect.width) <= tolerance && Math.abs(height - previous.rect.height) <= tolerance) return;
+      lastPublished = state;
       refreshThrottle(); options.onVisibility?.(child);
-      send({ key: entry.key, id: entry.input.id, kind: "state", rect: child.getNormalBounds(), minimized: child.isMinimized(), maximized: child.isMaximized(), visible: child.isVisible() && !child.isMinimized() });
+      send(state);
     };
     const scheduleBoundsPublish = () => {
-      if (boundsTimer !== undefined || child.isDestroyed() || entry.closing) return;
-      boundsTimer = setTimeout(() => { boundsTimer = undefined; publish(); }, 32);
+      if (child.isDestroyed() || entry.closing) return;
+      clearTimeout(boundsTimer);
+      boundsTimer = setTimeout(publish, 250);
       boundsTimer.unref?.();
     };
+    if (process.platform === "win32") { child.on("moved", publish); child.on("resized", publish); }
     child.on("move", scheduleBoundsPublish); child.on("resize", scheduleBoundsPublish); child.on("maximize", publish); child.on("unmaximize", publish);
     child.on("minimize", publish); child.on("restore", publish); child.on("show", publish); child.on("hide", publish);
     child.on("close", event => {
       if (options.isQuitting() || entry.closing) { options.onWillClose?.(child); return; }
-      event.preventDefault(); send({ key: entry.key, id: entry.input.id, kind: "close-request" });
+      event.preventDefault(); publish(); send({ key: entry.key, id: entry.input.id, kind: "close-request" });
     });
     child.on("closed", () => {
       if (boundsTimer !== undefined) { clearTimeout(boundsTimer); boundsTimer = undefined; }
@@ -150,13 +178,14 @@ export function registerFloatingWindows(options: {
       case "focus": if (child.isMinimized()) child.restore(); child.show(); child.focus(); break;
       case "minimize": child.minimize(); break;
       case "maximize": if (child.isMaximized()) child.unmaximize(); else child.maximize(); break;
-      case "topmost": child.setAlwaysOnTop(input.topmost === true); break;
+      case "topmost": if (native) child.setAlwaysOnTop(input.topmost === true); break;
     }
   });
   return {
     windowFor: (key?: string) => key ? entries.get(key)?.window : parent,
     rehomeOffscreen,
-    owns, hasWindows,
+    owns, hasWindows, updateTheme,
+    hasTitleBarOverlay: (sender: WebContents) => overlay && owns(sender),
     dispose() {
       parent.webContents.removeListener("did-create-window", didCreate);
       parent.webContents.removeListener("did-navigate", closeWindows);

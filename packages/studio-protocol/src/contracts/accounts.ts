@@ -12,6 +12,8 @@ export interface AccountResetPolicy {
   source: "env" | "runtime" | "overlay" | "project" | "global" | "default";
 }
 export interface AccountQuotaWindow {
+  equivalentListPriceUsd?: number;
+  googleSearchGrounding?: boolean;
   id: string; label: string; status: "ok" | "warning" | "exhausted" | "unknown";
   amount?: AccountUsageAmount;
   resetWindow?: AccountResetPolicy["window"];
@@ -28,6 +30,8 @@ export interface AccountResetStatus {
 }
 export interface AccountRoutingPolicy { priority: number; reservePct: number; reserveSource: "global" | "override"; state: "eligible" | "inside-reserve" | "exhausted" | "unknown"; remainingPct?: number; reclaimAbovePct?: number }
 export interface StudioAccountStatus {
+  equivalentListPriceUsd?: number;
+  googleSearchGrounding?: boolean;
   policy?: AccountRoutingPolicy;
   subscriptionPlan?: string;
   fastEligibility?: { model: string; tier: "priority" | "ultrafast"; state: "eligible" | "unavailable" | "unknown" };
@@ -40,6 +44,8 @@ export interface StudioAccountStatus {
   source: "oauth" | "api-key" | "ambient"; active: boolean;
   limits: AccountQuotaWindow[]; reportedAt?: number; resets: AccountResetStatus;
 }
+export type AccountStatusEntry = StudioAccountStatus;
+
 export interface AccountStatusResult {
   accounts: StudioAccountStatus[];
   unassigned: Array<{ provider: string; reportedAt: number; limits: AccountQuotaWindow[] }>;

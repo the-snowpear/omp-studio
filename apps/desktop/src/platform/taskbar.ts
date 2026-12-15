@@ -53,7 +53,7 @@ function overlayDescription(tone: BadgeTone, count: number, locale: string): str
   if (tone === "error") {
     return zh ? `${count} 项执行出错` : `${count} error(s)`;
   }
-  return zh ? `${count} 项任务运行中` : `${count} task(s) running`;
+  return zh ? `${count} 个代理运行中` : `${count} ${count === 1 ? "agent" : "agents"} running`;
 }
 
 /** Pure state projection, directly unit-testable across all platforms. */
@@ -65,7 +65,7 @@ export function computeTaskbarVisualState(input: {
 }): TaskbarVisualState {
   const { attention, prefs, focused, locale } = input;
   const waitingTotal = attention.waitingCount + attention.ptyWaitCount;
-  const runningTotal = attention.runningCount + attention.backgroundJobCount;
+  const runningTotal = attention.runningCount;
 
   // 1. Badge / Overlay projection (controlled independently by `taskbarBadges`).
   let overlay: TaskbarOverlaySpec | null = null;

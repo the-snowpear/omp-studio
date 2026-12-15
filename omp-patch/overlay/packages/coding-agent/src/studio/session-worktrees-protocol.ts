@@ -76,6 +76,19 @@ export interface WorktreeHookStatus {
 	warnings: string[];
 	refreshed?: WorktreeRefreshedSummary;
 }
+export type WorktreeBase =
+	| { kind: "head"; expectedOid: string }
+	| { kind: "local" | "remote"; name: string; expectedOid: string };
+export interface WorktreeCreateStatus {
+	operationId: string;
+	phase: "unknown" | "preparing" | "checking-out" | "running-hook" | "refreshing" | "created" | "cancelled" | "failed";
+	startedAt?: number;
+	branch?: string;
+	worktreeId?: string;
+	completed?: number;
+	total?: number;
+	hook?: WorktreeHookExecutionSummary;
+}
 export type SessionWorktreeOperation =
 	| { kind: "worktrees.session.resume.list"; sessionId: string; scope?: "directory" | "repo" }
 	| {
@@ -94,10 +107,14 @@ export type SessionWorktreeOperation =
 	| {
 			kind: "worktrees.session.create";
 			sessionId: string;
+			base?: WorktreeBase;
+			operationId?: string;
 			branch?: string;
 			keepChanges?: boolean;
 			freshOnly?: boolean;
 	  }
+	| { kind: "worktrees.session.create.status"; sessionId: string; operationId: string }
+	| { kind: "worktrees.session.create.cancel"; sessionId: string; operationId: string }
 	| { kind: "worktrees.session.open"; sessionId: string; id: string }
 	| { kind: "worktrees.session.remove.prepare"; sessionId: string; id: string }
 	| { kind: "worktrees.session.remove.apply"; sessionId: string; token: string };
@@ -114,6 +131,8 @@ export interface SessionWorktreeResultMap {
 		cwd?: string;
 		hook?: WorktreeHookExecutionSummary;
 	};
+	"worktrees.session.create.status": WorktreeCreateStatus;
+	"worktrees.session.create.cancel": { cancelled: boolean };
 	"worktrees.session.open": { workspaceId?: string; cwd?: string };
 	"worktrees.session.remove.prepare": WorktreeRemovalPreview;
 	"worktrees.session.remove.apply": { removed: boolean; messages: string[] };
@@ -126,6 +145,8 @@ export const SESSION_WORKTREE_KINDS = [
 	"worktrees.session.startPolicy",
 	"worktrees.session.continueHere",
 	"worktrees.session.create",
+	"worktrees.session.create.status",
+	"worktrees.session.create.cancel",
 	"worktrees.session.open",
 	"worktrees.session.remove.prepare",
 	"worktrees.session.remove.apply",
@@ -143,7 +164,8 @@ function text(value: unknown, max = 512): void {
 }
 function uuid(value: unknown): void {
 	text(value, 36);
-	if (!/^[a-f0-9-]{36}$/u.test(value as string)) throw Error("Invalid worktree identity");
+	if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(value as string))
+		throw Error("Invalid worktree identity");
 }
 function flag(value: unknown): void {
 	if (typeof value !== "boolean") throw Error("Invalid worktree flag");
@@ -175,12 +197,21 @@ export function validateSessionWorktreeOperation(value: unknown): void {
 	text(row.sessionId, 128);
 	if (typeof row.kind !== "string" || !isSessionWorktreeKind(row.kind)) throw Error("Unknown worktree operation");
 	if (row.kind === "worktrees.session.create") {
-		if (row.branch !== undefined) {
-			text(row.branch, 150);
-			if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/u.test(row.branch as string)) throw Error("Invalid branch name");
+		if (row.operationId !== undefined) uuid(row.operationId);
+		if (row.base !== undefined) {
+			const base = object(row.base);
+			if (typeof base.expectedOid !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu.test(base.expectedOid))
+				throw Error("Invalid worktree base commit");
+			if (base.kind === "local" || base.kind === "remote") {
+				text(base.name, 4096);
+				if (row.keepChanges === true) throw Error("Worktree changes can only be copied from HEAD");
+			} else if (base.kind !== "head") throw Error("Invalid worktree base kind");
 		}
+		if (row.branch !== undefined) text(row.branch, 150);
 		if (row.keepChanges !== undefined) flag(row.keepChanges);
 		if (row.freshOnly !== undefined) flag(row.freshOnly);
+	} else if (row.kind === "worktrees.session.create.status" || row.kind === "worktrees.session.create.cancel") {
+		uuid(row.operationId);
 	} else if (row.kind === "worktrees.session.open" || row.kind === "worktrees.session.remove.prepare") {
 		uuid(row.id);
 	} else if (row.kind === "worktrees.session.remove.apply") {

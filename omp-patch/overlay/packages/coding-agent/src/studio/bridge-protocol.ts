@@ -8,7 +8,12 @@ import { isEvaluationOperationKind, validateEvaluationOperation } from "./evalua
 import { type PredictionOperation, validatePredictionQuery } from "./prediction-protocol";
 import { validateChromeRelayHostOperation } from "./chrome-relay-host-protocol";
 import { isArchiveQueryKind, validateArchiveQuery } from "./archive-protocol";
-import { isRuntimeViewKind, validateRuntimeViewOperation, type RuntimeViewOperation } from "./runtime-views-protocol";
+import {
+	checkRewindOptions,
+	isRuntimeViewKind,
+	validateRuntimeViewOperation,
+	type RuntimeViewOperation,
+} from "./runtime-views-protocol";
 import { isSelectiveCommitKind, validateSelectiveCommitOperation } from "./commit-protocol";
 import { isModelServicesKind, type ModelServicesOperation } from "./model-services-protocol";
 import type { SessionOwnerOperation } from "./session-owner-protocol";
@@ -18,6 +23,7 @@ import { isWorkbenchOperationKind, validateWorkbenchOperation, type WorkbenchOpe
 import { checkRichText, type StudioRichTextPart } from "./secrets-protocol";
 import { isUpgradeOperationKind, validateUpgradeOperation, type UpgradeOperation } from "./runtime-upgrade-protocol";
 import * as crypto from "node:crypto";
+import { isAbsolute } from "node:path";
 export * from "./bridge-capabilities";
 import type { OperatorStateSnapshot } from "./generated/contracts/state";
 import type { GenerationSpeedTelemetry } from "./generated/contracts/telemetry";
@@ -108,9 +114,16 @@ export type StudioOperation =
 	| { kind: "live.start"; deviceId?: string }
 	| { kind: "live.stop" }
 	| { kind: "queue.enqueue"; text: string }
+	| {
+			kind: "session.execute";
+			sessionId: string;
+			language: "bash" | "python";
+			code: string;
+			excludeFromContext: boolean;
+	  }
 	| { kind: "session.clearContext" }
 	| { kind: "session.drop" }
-	| { kind: "session.fork"; mode?: SessionForkMode; targetId?: string }
+	| { kind: "session.fork"; mode?: SessionForkMode; targetId?: string; studioTargetCwd?: string }
 	| ({ kind: "session.rewind.execute" } & SessionRewindExecuteInput)
 	| ({ kind: "session.rewind.undo" } & SessionRewindUndoInput)
 	| { kind: "session.handoff"; customInstructions?: string }
@@ -139,6 +152,18 @@ export type StudioOperation =
 	| { kind: "session.tree.branch"; targetId: string }
 	| { kind: "turn.retry" }
 	| { kind: "core.continue" }
+	| {
+			kind: "turn.submit";
+			literal?: true;
+			sessionId: string;
+			text: string;
+			images?: unknown[];
+			richText?: readonly StudioRichTextPart[];
+			mode?: "plan" | "goal" | "vibe";
+			model?: string;
+			thinking?: string;
+			manual?: boolean;
+	  }
 	| { kind: "core.prompt"; text: string; images?: unknown[] }
 	| { kind: "core.steer"; text: string; images?: unknown[] }
 	| { kind: "core.followUp"; text: string; images?: unknown[] }
@@ -173,7 +198,7 @@ export type StudioOperation =
 	| { kind: "btw.ask"; question: string; images?: ImageContent[]; command?: { name: string; arguments: string } }
 	| { kind: "btw.abort"; ephemeralId: string }
 	| { kind: "btw.branch"; branchToken: string }
-	| { kind: "tan.start"; work: string }
+	| { kind: "tan.start"; work: string; name?: string }
 	| { kind: "omfg.generate"; complaint: string }
 	| { kind: "omfg.amend"; candidateId: string; feedback: string }
 	| { kind: "omfg.commit"; candidateId: string; scope: "project" | "user"; overwrite: boolean }
@@ -387,6 +412,7 @@ export interface StudioEventEnvelope {
 		| { kind: "runtime.shutdownComplete" }
 		| StudioInteractionRequiredEvent
 		| StudioInteractionResolvedEvent
+		| { kind: "tan.changed"; sessionId?: string; tan: import("./generated/contracts/tan").TanSessionView }
 		| { kind: "btw.changed"; snapshot: StudioBtwSnapshot }
 		| { kind: "evaluation.changed"; id: string; revision: number }
 		| { kind: "session.telemetry.changed"; sessionId: string; telemetry: StudioSessionTelemetry }
@@ -468,7 +494,7 @@ export interface StudioRuntimeIdentitySnapshot {
 
 export interface StudioOperatorStateSnapshot extends Pick<
 	OperatorStateSnapshot,
-	"scheduledPromptsCount" | "nextScheduledAt"
+	"scheduledPromptsCount" | "nextScheduledAt" | "sessionCapabilities" | "requestStall"
 > {
 	continuationOf?: string;
 	resumedFromSessionId?: string;
@@ -666,7 +692,7 @@ export function parseStudioHelloRequest(value: unknown): StudioHelloRequest {
 export function parseStudioRequest(value: unknown): StudioRequest {
 	const input = record(value);
 	exactKeys(input, ["type", "requestId", "runtimeEpoch", "expectedStateVersion", "idempotencyKey", "operation"]);
-	const operation = record(input.operation);
+	let operation = record(input.operation);
 	if (
 		input.type !== "studio.request" ||
 		!nonEmptyString(input.requestId) ||
@@ -709,7 +735,10 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		} catch (error) {
 			throw new StudioFrameError(error instanceof Error ? error.message : "Invalid Runtime view operation");
 		}
-		return input as unknown as StudioRequest;
+		if (operation.kind !== "runtime.views.workbenchRead") return input as unknown as StudioRequest;
+		// Reuse exactly the same input checks as legacy commands, without dispatching a command.
+		operation = record(operation.read);
+		if (!nonEmptyString(operation.kind)) throw new StudioFrameError("Missing workbench read kind");
 	}
 	if (isModelServicesKind(operation.kind)) return input as unknown as StudioRequest;
 	if (isContextViewKind(operation.kind)) return input as unknown as StudioRequest;
@@ -954,9 +983,20 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			exactKeys(operation, ["kind", "branchToken"]);
 			if (!nonEmptyString(operation.branchToken)) throw new StudioFrameError("Invalid BTW branch token");
 			break;
+		case "session.execute":
+			if (
+				!nonEmptyString(operation.sessionId) ||
+				(operation.language !== "bash" && operation.language !== "python") ||
+				!nonEmptyString(operation.code) ||
+				typeof operation.excludeFromContext !== "boolean"
+			)
+				throw new StudioFrameError("Invalid session execution");
+			break;
 		case "tan.start":
-			exactKeys(operation, ["kind", "work"]);
+			exactKeys(operation, ["kind", "work", "name"]);
 			if (!nonEmptyString(operation.work)) throw new StudioFrameError("Invalid TAN work request");
+			if (operation.name !== undefined && (!nonEmptyString(operation.name) || operation.name.length > 256))
+				throw new StudioFrameError("Invalid TAN name");
 			break;
 		case "omfg.generate":
 			exactKeys(operation, ["kind", "complaint"]);
@@ -1195,7 +1235,15 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			exactKeys(operation, ["kind"]);
 			break;
 		case "session.fork":
-			exactKeys(operation, ["kind", "mode", "targetId"]);
+			exactKeys(operation, ["kind", "mode", "targetId", "studioTargetCwd"]);
+			if (
+				operation.studioTargetCwd !== undefined &&
+				(!nonEmptyString(operation.studioTargetCwd) ||
+					!isAbsolute(operation.studioTargetCwd) ||
+					operation.studioTargetCwd.includes("\0"))
+			) {
+				throw new StudioFrameError("Invalid fork workspace path");
+			}
 			if (operation.mode !== undefined && !["head", "before-user", "after-entry"].includes(String(operation.mode)))
 				throw new StudioFrameError("Invalid fork mode");
 			if (operation.targetId !== undefined && !nonEmptyString(operation.targetId))
@@ -1204,6 +1252,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				throw new StudioFrameError("Fork target is required");
 			break;
 		case "session.rewind.execute":
+			checkRewindOptions(operation);
 			exactKeys(operation, [
 				"kind",
 				"targetId",
@@ -1211,6 +1260,13 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				"selectedPaths",
 				"previewToken",
 				"allowStaleOverwrite",
+				"granularity",
+				"blockIndex",
+				"toolCallId",
+				"stopInFlight",
+				"summarizeBranch",
+				"summaryInstructions",
+				"reopenAsk",
 			]);
 			if (!nonEmptyString(operation.targetId) || typeof operation.restoreFiles !== "boolean")
 				throw new StudioFrameError("Invalid rewind request");
@@ -1315,6 +1371,38 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			}
 			break;
 		}
+		case "turn.submit":
+			exactKeys(operation, [
+				"kind",
+				"literal",
+				"sessionId",
+				"text",
+				"images",
+				"richText",
+				"mode",
+				"model",
+				"thinking",
+				"manual",
+			]);
+			if (operation.literal !== undefined && operation.literal !== true)
+				throw new StudioFrameError("Invalid literal prompt flag");
+			if (!nonEmptyString(operation.sessionId) || !nonEmptyString(operation.text))
+				throw new StudioFrameError("Invalid turn target or prompt");
+			if (operation.mode !== undefined && !["plan", "goal", "vibe"].includes(String(operation.mode)))
+				throw new StudioFrameError("Invalid turn mode");
+			if (
+				(operation.model !== undefined && !nonEmptyString(operation.model)) ||
+				(operation.thinking !== undefined && !nonEmptyString(operation.thinking)) ||
+				(operation.manual !== undefined && typeof operation.manual !== "boolean")
+			)
+				throw new StudioFrameError("Invalid turn model");
+			if (operation.richText !== undefined) {
+				if (!Array.isArray(operation.richText)) throw new StudioFrameError("Invalid rich text");
+				checkRichText(operation.richText);
+			}
+			if (operation.images !== undefined && !Array.isArray(operation.images))
+				throw new StudioFrameError("Invalid turn images");
+			break;
 		case "core.prompt":
 		case "core.steer":
 		case "core.followUp":

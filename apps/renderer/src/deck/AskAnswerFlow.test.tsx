@@ -81,3 +81,82 @@ it("selects image-only custom answers and clears their images when choosing an o
   fireEvent.click(screen.getByRole("button", { name: "提交" }));
   await waitFor(() => expect(respond).toHaveBeenCalledWith("submit", { results: [{ id: "q", selectedOptions: ["Compress"] }] }));
 });
+
+it("drops video paths as text into both the answer and note without reading bytes", async () => {
+  const respond = mountAsk();
+  const file = new File(["x"], "clip.mp4", { type: "video/mp4" });
+  const read = vi.fn();
+  Object.defineProperty(file, "arrayBuffer", { value: read });
+  const original = window.ompStudioChrome;
+  const path = "D:\\Videos\\take one.mp4";
+  try {
+    window.ompStudioChrome = { ...original, getPathForFile: () => path } as typeof original;
+    for (const name of ["自定义回答", "备注 / Note"]) {
+      const field = screen.getByRole("textbox", { name });
+      fireEvent.drop(field, { dataTransfer: { files: [file] } });
+      expect(field.textContent).toBe(path);
+    }
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "提交" }));
+    await waitFor(() => expect(respond).toHaveBeenCalledWith("submit", {
+      results: [{ id: "q", selectedOptions: [], customInput: path, note: path }],
+    }));
+  } finally {
+    window.ompStudioChrome = original;
+  }
+});
+
+it("toggles a clipped question from the focused card without hiding its answer", () => {
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    return this.classList.contains("dk-sub") ? 240 : 0;
+  });
+  try {
+    mountAsk();
+    const answer = screen.getByRole("radio", { name: "Keep" });
+    fireEvent.click(answer);
+    expect(screen.getByRole("button", { name: /展开问题/ }).getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(answer, { key: "o", ctrlKey: true });
+    const toggle = screen.getByRole("button", { name: /收起问题/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(toggle, { key: "o", ctrlKey: true });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(answer.getAttribute("aria-checked")).toBe("true");
+  } finally {
+    height.mockRestore();
+  }
+});
+
+it("keeps drafts while skipping, revisiting, and jumping between questions", () => {
+  const respond = vi.fn();
+  const interaction: ClientInteraction = {
+    kind: "ask", interactionId: "cards" as InteractionId, sessionId: "s" as SessionId,
+    leaseGeneration: 1, title: "Choose", acceptImages: true,
+    questions: ["One", "Two", "Three"].map(id => ({
+      id, header: id, question: `Choose for ${id}?`, multiple: false, options: [{ id: "yes", label: "Yes" }],
+    })),
+  };
+  render(<InteractionDeck interaction={interaction} onRespond={respond} disabled={false} />);
+  const yes = screen.getByRole("radio", { name: "Yes" });
+  fireEvent.click(yes);
+  const note = screen.getByRole("textbox", { name: "备注 / Note" });
+  for (const key of ["ArrowUp", "k"]) {
+    yes.focus();
+    fireEvent.keyDown(yes, { key });
+    expect(document.activeElement).toBe(note);
+  }
+  setAskText(note, "kept");
+  fireEvent.keyDown(note, { key: "s" });
+  expect(screen.getByText("1/3")).toBeTruthy();
+  fireEvent.keyDown(yes, { key: "s" });
+  expect(screen.getByText("2/3")).toBeTruthy();
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(screen.getByText("1/3")).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Yes" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "备注 / Note" }).textContent).toBe("kept");
+  const last = screen.getByRole("tab", { name: "Three" });
+  expect(last.getAttribute("data-tip")).toBe("Choose for Three?");
+  fireEvent.click(last);
+  expect(screen.getByText("3/3")).toBeTruthy();
+  expect(respond).not.toHaveBeenCalled();
+});

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
+import type { SessionKind } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../AppSelect";
 import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
@@ -22,9 +23,11 @@ function excerptRows(recent: readonly SessionReferenceMessage[], saved: readonly
 
 type ReadState = { key: string; messages?: readonly SessionReferenceMessage[]; error?: string };
 
-export function SessionReferenceDialog({ reference, initialSources, nativeAvailable, workspaceId, onSave, onClose }: {
+export function SessionReferenceDialog({ reference, initialSources, nativeAvailable, workspaceId, targetId, sessionKind, onSave, onClose }: {
   reference: SessionReference;
   workspaceId?: string | undefined;
+  targetId?: string | null | undefined;
+  sessionKind?: SessionKind | undefined;
   initialSources?: readonly SessionReferenceSource[] | undefined;
   nativeAvailable?: boolean | undefined;
   onSave?: (reference: SessionReference) => void;
@@ -49,13 +52,13 @@ export function SessionReferenceDialog({ reference, initialSources, nativeAvaila
   const [copy, setCopy] = useState<Awaited<ReturnType<typeof writeSessionId>>>();
   const [openError, setOpenError] = useState<string>();
   const editable = onSave !== undefined;
-  const scopedRead = hasSessionReadOptions(reference.nativeUrl);
+  const scopedRead = sessionKind !== "chat" && hasSessionReadOptions(reference.nativeUrl);
   const available = !!source && actions?.available(source) === true;
   const crossEnvironment = !!source && actions?.crossEnvironment(source) === true;
   const sessionId = source?.sessionId ?? reference.sessionId;
   const nativeRead = canUseNativeSessionReference(
     { ...reference, source, matches, messages: [] },
-    { nativeAvailable, crossEnvironment, workspaceId },
+    { nativeAvailable, crossEnvironment, workspaceId, targetId, sessionKind },
   );
   const sourceKey = source ? sessionSourceKey(source) : "";
   const conversationTitle = t("sessionReference.title");
@@ -117,7 +120,8 @@ export function SessionReferenceDialog({ reference, initialSources, nativeAvaila
       setOpenError(hostErrorMessage(error, ""));
     });
   };
-  const unexcerptedText = nativeRead ? t("sessionReference.nativeRead") : t("sessionReference.idOnly");
+  const unexcerptedText = nativeRead ? t("sessionReference.nativeRead")
+    : t(sessionKind === "chat" ? "chatComposer.referencePreview" : "sessionReference.idOnly");
   const emptyText = editable
     ? t("sessionReference.noMessages")
     : unexcerptedText;

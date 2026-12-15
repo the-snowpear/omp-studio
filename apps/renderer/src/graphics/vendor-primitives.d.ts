@@ -4,7 +4,7 @@ declare const planBrand: unique symbol;
 declare const chartBrand: unique symbol;
 
 type TableAnalysis = { readonly [analysisBrand]: true };
-type ChartPlan = { readonly [planBrand]: true };
+type ChartPlan = { readonly [planBrand]: true; readonly kind: string };
 type ChartSpec = { readonly [chartBrand]: true };
 
 export function analyzeTable(header: readonly string[], rows: readonly (readonly string[])[]): TableAnalysis;

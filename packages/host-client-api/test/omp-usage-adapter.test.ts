@@ -412,6 +412,9 @@ describe("createOmpUsageService", () => {
     const first = await service.dashboard?.();
     assert.equal(first?.available, true);
     live = false;
+    const probe = await service.dashboard?.({ probeOnly: true });
+    assert.equal(probe?.available, false);
+    assert.equal(spawned.length, 0, "an iframe load check must not silently restart a failed page");
     const second = await service.dashboard?.();
     assert.equal(second?.available, false, "a cached URL must not report a dead panel as running");
     assert.match(second?.reason ?? "", /did not become ready in time/);

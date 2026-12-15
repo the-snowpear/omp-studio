@@ -14,6 +14,7 @@ import { AdvisorConfigPane } from "../settings/AdvisorConfigPane";
 import { LocalFilesPane } from "../capabilities/LocalFilesPane";
 import { DictationDemo } from "../preview/DictationDemo";
 import "../composer/dictation.css";
+import { secretChip } from "../composer/richTextAdapter";
 import { createContractFixtureApi } from "@omp-studio/testkit";
 import { StudioClientImpl } from "@omp-studio/client";
 import { ContextInspector } from "../contextViewer/ContextInspector";
@@ -73,6 +74,7 @@ import { emptySnapshot, type ComposerSnapshot, type PromptImage } from "../compo
 import { snapshotFromDoc } from "../composer/serialize";
 import { UserMessageBody } from "../conversation/UserMessageBody";
 import { MarkdownText } from "../conversation/markdown";
+import { Surface195Harness } from "./surface195Harness";
 import { ToolBody } from "../conversation/ToolBody";
 import type { ToolView } from "../conversation/conversationViewModel";
 import "../styles/tokens.css";
@@ -106,6 +108,8 @@ function MigrationDraft() {
   useEffect(() => {
     editor.current!.setSnapshot(snapshotFromDoc({ nodes: [
       { type: "text", value: "Keep M7 draft " },
+      { type: "chip", chip: secretChip(previewSecretAtoms[1]!, "migration-draft", zh) },
+      { type: "text", value: " " },
       { type: "chip", chip: { id: "migration-image", kind: "image", label: "图1", image } },
     ] }));
   }, [image]);
@@ -402,6 +406,7 @@ function Surface() {
   const [answer, setAnswer] = useState<DeckAskAnswer>({ picked: ["保留", "压缩"], custom: "", note: "只压缩旧日志", noteOption: "压缩" });
   const [result, setResult] = useState("");
   const view = approvalFromInteraction({ kind: "approval", interactionId: "qa", sessionId: "qa", leaseGeneration: 1, title: "受限目录操作", approvalType: "read", detail: { source: "restriction", path: "private/credentials", reason: "每次都需批准" } } as never);
+  if (new URLSearchParams(location.search).get("surface") === "195") return <Surface195Harness client={client} />;
   if (new URLSearchParams(location.search).get("surface") === "m5") return <M5Harness />;
   if (new URLSearchParams(location.search).get("surface") === "m6") return <M6MigrationHarness />;
   if (new URLSearchParams(location.search).get("surface") === "composer") return <ComposerMigrationHarness />;
@@ -429,7 +434,7 @@ function Surface() {
 const mounted = createRoot(document.getElementById("root")!);
 document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") === "dark" ? "dark" : "light";
 function Harness() {
-  const [language, setLanguage] = useState<"zh" | "en">("zh");
+  const [language, setLanguage] = useState<"zh" | "en">(() => new URLSearchParams(location.search).get("lang") === "en" ? "en" : "zh");
   const [dock] = useState(() => new DockStore(null));
   const preview = new URLSearchParams(location.search).get("preview") === "1";
   return <I18nProvider forcedLanguage={language}>
@@ -438,7 +443,7 @@ function Harness() {
     </button>
     <PreviewModeProvider switchEnabled={preview}>
       <BackgroundProvider preview={preview} theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}><DockProvider definitions={WORKBENCH_PANELS} store={dock}>
-        {["m3m4", "m5", "m6"].includes(new URLSearchParams(location.search).get("surface") ?? "") ? <MigrationDraft /> : null}
+        {["m3m4", "m5", "m6", "195"].includes(new URLSearchParams(location.search).get("surface") ?? "") ? <MigrationDraft /> : null}
         <Surface />
       </DockProvider></BackgroundProvider>
     </PreviewModeProvider>

@@ -10,7 +10,7 @@ import type { ToolView } from "./conversationViewModel";
 import { ChangesPanel } from "./ChangesPanel";
 import { TurnDiffCard } from "./TurnDiffCard";
 import { buildChangesDockMeter } from "./ChangesDockMeter";
-import { collectTurnFileChanges } from "./toolMeta";
+import { chainItemDetail, collectTurnFileChanges, toolTarget } from "./toolMeta";
 import { sessionFileDiffs } from "./sessionDiff";
 
 afterEach(cleanup);
@@ -507,4 +507,53 @@ describe("ToolBody: 代码视图语法高亮", () => {
     expect(writeView.container.querySelector(".tc-note")?.textContent).toMatch(/已设为可执行|Marked executable/);
     writeView.unmount();
   });
+});
+
+it("keeps the public program chain in the title and expands each actual command after the raw trace was removed", () => {
+  const programs = ["git", "git", "node", "git", "node", "git", "node"];
+  const programChain = programs.map((program, index) => ({
+    program, index, command: program + (index === 6 ? " fail.js" : " --version"),
+    status: index === 6 ? "failed" : "completed", exitCode: index === 6 ? 3 : 0, durationMs: 500,
+  }));
+  const tool: ToolView = {
+    toolCallId: "b", toolName: "bash", status: "failed", arguments: { command: "full script" },
+    result: { type: "toolResult", toolCallId: "b", isError: true, output: "git version 2.53", data: { hasExecutionTrace: true, programChain, activeStep: programChain[6]! } },
+  };
+  expect(toolTarget(tool)).toBe("git ×2 · node · git · node · git · +1");
+  expect(chainItemDetail(tool)).toBe(toolTarget(tool));
+  const view = render(<I18nProvider forcedLanguage="en"><ToolBody tool={tool} /></I18nProvider>);
+  fireEvent.click(view.getByRole("button", { name: /git ×2/ }));
+  expect(view.getAllByRole("listitem")).toHaveLength(7);
+  expect(view.getAllByText("500ms")).toHaveLength(7);
+  expect(view.container.querySelector(".codeblock")?.textContent).toContain("git version 2.53");
+  expect(view.getByText("node fail.js").closest("li")?.textContent).toContain("3");
+  expect(view.container.querySelector(".c-cmd")?.textContent).toContain("full script");
+});
+
+it("renders native Ask results and notes by control name across language changes without rendering form HTML", () => {
+  const tool: ToolView = {
+    toolCallId: "a", toolName: "ask", status: "succeeded", arguments: { html: "<form>not history</form>" },
+    result: { type: "toolResult", toolCallId: "a", isError: false, data: {
+      answers: [
+        { name: "decision", question: "Decision", answer: "保留" },
+        { name: "optional", question: "Unused", answer: "" },
+        { name: "export", question: "Export", answer: "Raw, Graph" },
+        { name: "free", question: "Feedback", answer: "one\ntwo" },
+      ],
+      notes: [{ name: "export", question: "Export", option: "Graph", text: "include legend" }],
+    } },
+  };
+  expect(toolTarget(tool)).toContain("保留");
+  const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><ToolBody tool={tool} /></I18nProvider>;
+  const view = render(surface("zh"));
+  for (const language of ["zh", "en", "zh"] as const) {
+    view.rerender(surface(language));
+    expect(view.container.textContent).not.toMatch(/无回答|No answer|not history|Unused/);
+    expect(view.getAllByText("保留")).toHaveLength(1);
+    const row = view.getByText("Export").closest("section")!;
+    expect(row.textContent).toContain("Raw, Graph");
+    expect(row.textContent).toContain(language === "zh" ? "备注" : "Note");
+    expect(row.textContent).toContain("include legend");
+    expect(view.container.textContent).toContain("one\ntwo");
+  }
 });

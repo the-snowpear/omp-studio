@@ -10,6 +10,32 @@ import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { ComposerSpeedControl } from "./ComposerSpeedControl";
 afterEach(() => { cleanup(); localStorage.clear(); });
+it("keeps the toolbar panel open while choosing a speed and dismisses it on an outside press", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const client = { command: vi.fn() } as unknown as StudioClient;
+  render(
+    <I18nProvider forcedLanguage="zh">
+      <PreviewModeProvider switchEnabled>
+        <textarea defaultValue="草稿" />
+        <ComposerSpeedControl client={client} available={false} toolbar />
+      </PreviewModeProvider>
+    </I18nProvider>,
+  );
+
+  fireEvent.click(screen.getByLabelText("服务档位"));
+  const select = await screen.findByRole("combobox", { name: "服务档位" });
+  fireEvent.pointerDown(screen.getByText(/仅列出当前模型/));
+  fireEvent.click(select);
+  const fast = screen.getByRole("option", { name: "Fast" });
+  fireEvent.pointerDown(fast);
+  fireEvent.click(fast);
+  expect(screen.getByRole("combobox").textContent).toBe("Fast");
+
+  fireEvent.pointerDown(screen.getByRole("textbox"));
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(client.command).not.toHaveBeenCalled();
+});
+
 it("refreshes on snapshot model and suffix-tier changes and discards the retired model read", async () => {
   let next: SessionSpeedState = { ...PREVIEW_SPEED, model: "test/first", selected: "fast" };
   let release!: () => void;

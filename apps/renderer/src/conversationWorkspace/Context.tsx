@@ -34,11 +34,11 @@ export function useConversationLayoutLocked(workspace: ConversationWorkspaceStor
   const store = documentId ? workspace.hosts.existing(documentId)?.tools?.store : undefined;
   return useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.getSnapshot().preferences.locked ?? false);
 }
-/** No conversation in the main area: the top bar lists conversation tabs and each window shows its own breadcrumb. */
-export function useAllWindowed() {
+/** Window tabs replace the minimized capsules when the canvas is empty or layered. */
+export function useWindowTabs() {
   const view = useConversationView(), workspace = useConversationWorkspace();
   const store = view?.store ?? workspace?.store;
-  return useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.allWindowed() ?? false);
+  return useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.showsWindowTabs() ?? false);
 }
 
 /** One visible slot; the source component and its tool portals stay mounted. */

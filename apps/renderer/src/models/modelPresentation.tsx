@@ -26,6 +26,8 @@ export type ModelPickItem = {
   readonly image: boolean;
   readonly tools: boolean;
   readonly contextWindow?: number;
+  /** Runtime 19.5 intelligence score, when the catalog has one. */
+  readonly intelligenceScore?: number;
 };
 
 export type ModelPickGroup = {
@@ -39,6 +41,7 @@ export type ModelPickerCandidate = AvailableModelRecord | (ModelCatalogEntry & {
 
 function toPickItem(model: ModelPickerCandidate, entry?: ModelCatalogEntry): ModelPickItem {
   const contextWindow = entry?.contextWindow ?? model.contextWindow;
+  const intelligenceScore = entry?.intelligenceScore ?? (model as { readonly intelligenceScore?: number }).intelligenceScore;
   return {
     execution: { ...model, ...entry },
     thinkingConfig: entry?.thinkingConfig ?? model.thinkingConfig,
@@ -50,6 +53,7 @@ function toPickItem(model: ModelPickerCandidate, entry?: ModelCatalogEntry): Mod
     image: entry?.image ?? model.image === true,
     tools: entry?.tools ?? model.tools !== false,
     ...(contextWindow === undefined ? {} : { contextWindow }),
+    ...(intelligenceScore === undefined ? {} : { intelligenceScore }),
   };
 }
 
@@ -137,6 +141,7 @@ export function ModelPickCaps({ model }: { model: ModelPickItem }) {
       <ModelThinkingBadge model={model} />
       {model.image ? <span className="chip blue xs chip-icon" data-tip={t("modelConfig.tipMultimodal")}><Icon name="image" extra="sm" /></span> : null}
       {model.tools ? <span className="chip gray xs chip-icon" data-tip={t("modelConfig.tipTools")}><Icon name="wrench" extra="sm" /></span> : null}
+      {model.intelligenceScore !== undefined ? <span className="chip gray xs rms-score" data-tip={t("r195.frontier.score", { score: model.intelligenceScore })}><Icon name="sparkles" extra="sm" />{model.intelligenceScore}</span> : null}
       <span className="chip gray xs" data-tip={modelInfo}>{fmtK(model.contextWindow)}</span>
     </span>
   );

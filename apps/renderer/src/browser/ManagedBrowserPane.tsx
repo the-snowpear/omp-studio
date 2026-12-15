@@ -94,8 +94,9 @@ export function ManagedBrowserPane({ client, nativeClient, sessionId, pageId, vi
     reason: page!.descriptor!.capabilities.reasons.control ?? copy("先连接同页观察，接管会等待原生动作结束", "Connect same-page viewing first; takeover waits for the native action"), viewer: native.viewer,
     take: () => void native.execute({ action: "take" }), return: () => void native.execute({ action: "return" }), stop: () => void native.execute({ action: "release" }) } : undefined;
   const blank = !nativePage && page?.url === "about:blank" && !page.opener?.popup;
-  const drawable = !!page && view === "page" && page.status !== "crashed" && page.status !== "error" && !blank;
-  useBrowserPresentation({ api: preview || nativePage ? undefined : api, document, viewport, sessionId, surfaceId, pageId: page?.id ?? null, visible: visible && drawable, onError: message => session?.reportError(message) });
+  const drawable = !!page && view === "page" && page.status !== "crashed" && page.status !== "error" && page.status !== "released" && !blank;
+  useBrowserPresentation({ api: preview || nativePage ? undefined : api, document, viewport, sessionId, surfaceId, pageId: page?.id ?? null,
+    readyDocument: page?.status === "ready" ? page.documentId ?? page.id : null, visible: visible && drawable, onError: message => session?.reportError(message) });
   const compact = width > 0 && width < 560;
   const shortcut = snap.shortcut;
   useEffect(() => {

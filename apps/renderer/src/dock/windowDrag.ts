@@ -1,68 +1,77 @@
-import { flushSync } from "react-dom";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { clampFloat } from "./model";
 import { beginPointerDrag, type DragPoint } from "./pointerDrag";
-import { dragPreview, type DragPreview, type DragSource } from "./dragPreview";
-import type { DockLayout, DockRect, DockTarget, PanelId } from "./types";
+import { LiveDragCarrier, DropGhostOverlay, type DragAppearance } from "./interaction/LiveDragCarrier";
+import { SpatialHitIndex, type DropZone } from "./interaction/SpatialHitIndex";
+import type { DockRect } from "./types";
 import type { PanelHosts } from "./hosts";
 
-/** `capsule`: the pointer is over an input box; the window folds into the pill there and keeps following the pointer. */
-export type WindowDragProjection = { rect: DockRect; label: string; key: string; workspace?: DragPreview["workspace"]; target?: DockTarget; layout?: DockLayout; panels?: PanelId[]; cards?: DragPreview["cards"]; capsule?: DragPreview["capsule"] };
-type WindowDragGeometry = { rect: DockRect; bounds: DockRect; sourceRect: DockRect };
+type Geometry = { rect: DockRect; bounds: DockRect; canvas?: DOMRect };
+type Zones = Omit<ConstructorParameters<typeof SpatialHitIndex>[0], "surface">;
 
-export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: (WindowDragGeometry | { geometry: () => WindowDragGeometry | null }) & {
-  hosts: PanelHosts; layout: DockLayout;
-  conversation?: NonNullable<DragPreview["conversation"]>;
-  file?: NonNullable<DragPreview["file"]>;
-  /** The drag starts on a capsule inside the input box, which the editable guard would refuse. */
+/** One pointer controller for tools, conversations and files. Store writes happen at drop. */
+export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: {
+  geometry: () => Geometry | null;
+  appearance: DragAppearance;
+  hosts: PanelHosts;
+  zones: Zones;
   fromCapsule?: boolean;
-  panel?: PanelId;
-  valid: () => boolean; onStart: () => void; onCancel: () => void;
+  valid: () => boolean;
+  onStart: () => void;
+  onCancel: () => void;
   subscribe: (listener: () => void) => () => void;
-  project: (point: DragPoint, suspended: boolean) => WindowDragProjection | null;
-  onDrop: (rect: DockRect, point: DragPoint, projection: WindowDragProjection | null) => void;
+  capsule?: (point: DragPoint, zone: DropZone | null) => boolean;
+  onDrop: (rect: DockRect, point: DragPoint, zone: DropZone | null) => void;
 }) {
   if (event.button !== 0 || (!options.fromCapsule && (event.target as Element).closest("button:not([data-window-drag]):not([data-dock-drag]), input, select, textarea, a, [contenteditable], [role=menu], [data-no-dock-drag]"))) return;
-  if (dragPreview.snapshot()?.settling) flushSync(() => dragPreview.show(null));
+  const surface = event.currentTarget.ownerDocument;
+  const popup = event.currentTarget.closest(".dock-rail-overlay");
   const start = { x: event.clientX, y: event.clientY };
-  let source: DragSource, geometry: WindowDragGeometry;
-  let rect: DockRect, projection: WindowDragProjection | null = null;
-  let synchronous = true, unsubscribe = () => {}, detach = () => {};
+  let index: SpatialHitIndex, carrier: LiveDragCarrier, overlay: DropGhostOverlay;
+  let rect: DockRect, origin: DockRect, zone: DropZone | null = null;
+  let finished = false;
+  let unsubscribe = () => {}, detach = () => {};
+  const finish = () => {
+    finished = true;
+    unsubscribe(); detach();
+    popup?.classList.remove("dock-drag-source");
+    index?.dispose(); overlay?.show(null); carrier?.dispose();
+  };
   const gesture = beginPointerDrag(event, {
     onStart: () => {
-      const measured = "geometry" in options ? options.geometry() : options;
-      if (!measured) { gesture.cancel(); return; }
-      geometry = measured; rect = geometry.rect;
-      source = { hosts: options.hosts, panels: options.panel ? [options.panel] : [], rect: geometry.sourceRect, snapped: !!options.conversation?.sourceElement?.closest(".cw-main-conversation, .cw-snap-surface, [data-dock-card], [data-dock-region=right], [data-dock-region=bottom]"), cards: {} };
+      const geometry = options.geometry();
+      if (!geometry) { gesture.cancel(); return; }
+      const { bounds } = geometry;
+      origin = geometry.rect;
+      if (options.zones.manager) options.zones.manager.geometry.workbench = bounds;
+      const { composer } = options.zones;
+      index = new SpatialHitIndex({
+        ...options.zones, surface, initialCanvas: geometry.canvas, frame: options.zones.frame ?? options.appearance.frame,
+        ...(composer && options.fromCapsule ? { composer: { ...composer, immediate: true } } : {}),
+      }, gesture.schedule);
       options.onStart();
+      if (finished) return;
+      popup?.classList.add("dock-drag-source");
+      carrier = new LiveDragCarrier(surface, { ...origin, x: bounds.x + origin.x, y: bounds.y + origin.y }, options.appearance);
+      overlay = new DropGhostOverlay(surface);
     },
     onMove: (point, suspended) => {
       if (!options.valid()) { gesture.cancel(); return; }
-      rect = clampFloat({ ...geometry.rect, width: Math.max(360, geometry.rect.width), x: geometry.rect.x + point.x - start.x, y: geometry.rect.y + point.y - start.y }, { width: geometry.bounds.width, height: geometry.bounds.height }, 280);
-      projection = options.project(point, suspended);
-      const free = { ...rect, x: geometry.bounds.x + rect.x, y: geometry.bounds.y + rect.y };
-      const capsule = projection?.capsule;
-      const snapped = !!projection && !capsule;
-      const visibleRect = capsule ? free : projection?.rect ?? free;
-      const title = options.conversation?.title ?? options.file?.title ?? "";
-      flushSync(() => dragPreview.show({ kind: "conversation", source, hosts: options.hosts, layout: projection?.layout ?? options.layout, panels: projection?.panels ?? [], target: projection?.target ?? { region: "float", ...(snapped ? { groupId: projection!.key } : {}) }, rect: visibleRect, label: projection?.label ?? title, snapped, ...(options.conversation ? { conversation: options.conversation } : {}), ...(options.file ? { file: options.file } : {}), ...(capsule ? { capsule } : {}), ...(projection?.workspace ? { workspace: projection.workspace } : {}), ...(projection?.cards ? { cards: projection.cards } : {}) }));
+      const dx = point.x - start.x, dy = point.y - start.y;
+      rect = { ...origin, x: origin.x + dx, y: origin.y + dy };
+      zone = index.hit(point, suspended);
+      const capsule = options.capsule?.(point, zone) ?? false;
+      carrier.move(dx, dy, capsule);
+      overlay.show(capsule ? null : zone);
+      return index.pending;
     },
     onDrop: point => {
-      unsubscribe(); detach();
-      flushSync(() => options.onDrop(rect, point, projection));
-      flushSync(() => { if (dragPreview.snapshot()?.source === source) dragPreview.settle(); });
-      options.hosts.flush();
+      finish();
+      if (zone?.commit) { options.onCancel(); zone.commit(); }
+      else options.onDrop(rect, point, zone);
     },
-    onCancel: () => {
-      unsubscribe(); detach();
-      const clear = () => { if (dragPreview.snapshot()?.source === source) dragPreview.show(null); };
-      if (synchronous) flushSync(clear); else clear();
-      options.onCancel();
-      options.hosts.flush();
-    },
+    onCancel: () => { finish(); options.onCancel(); },
   });
-  const cancel = (flush = true) => { synchronous = flush; gesture.cancel(); };
-  unsubscribe = options.subscribe(() => { if (!options.valid()) cancel(false); });
-  detach = options.hosts.onDetach(() => cancel(false));
-  return { cancel };
+  unsubscribe = options.subscribe(() => { if (!options.valid()) gesture.cancel(); });
+  detach = options.hosts.onDetach(gesture.cancel);
+  return { cancel: gesture.cancel };
 }

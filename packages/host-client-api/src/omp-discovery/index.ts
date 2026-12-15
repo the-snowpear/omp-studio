@@ -6,12 +6,12 @@
 import * as os from "node:os";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { LoadContext, DiscoveryResult, DiscoveredPlugin, DiscoveryOptions, DiscoveryWarning } from "./types.js";
+import type { DiscoveryResult, DiscoveredPlugin, DiscoveryOptions, DiscoveryWarning } from "./types.js";
 import { deduplicateSkills } from "./registry.js";
 import { parseManifest } from "./plugin-manifest.js";
-import { listClaudePluginRoots } from "./helpers.js";
-import { listOmpPluginRoots, resolvePluginSkillDirs } from "./plugin-roots.js";
+import { resolvePluginSkillDirs } from "./plugin-roots.js";
 import {
+  discoveryScan,
   loadNativeSkills,
   loadManagedSkills,
   loadOmpPluginsSkills,
@@ -24,13 +24,21 @@ import {
   loadAgentsSkills,
 } from "./providers.js";
 
+function scan(options: DiscoveryOptions) {
+  return discoveryScan({ home: options.home ?? os.homedir(), cwd: options.cwd ?? process.cwd() });
+}
+
+/** Run independent I/O in bounded batches, preserving discovery priority. */
+async function batches<T, U>(values: readonly T[], run: (value: T) => Promise<U>) {
+  const results: U[] = [];
+  for (let i = 0; i < values.length; i += 6) results.push(...await Promise.all(values.slice(i, i + 6).map(run)));
+  return results;
+}
+
 /**
  * Discover all skills from all providers, deduplicated by priority.
  */
-export async function discoverSkills(options: DiscoveryOptions = {}): Promise<DiscoveryResult> {
-  const home = options.home ?? os.homedir();
-  const cwd = options.cwd ?? process.cwd();
-  const ctx: LoadContext = { home, cwd };
+export async function discoverSkills(options: DiscoveryOptions = {}, ctx = scan(options)): Promise<DiscoveryResult> {
 
   // Run all providers in parallel
   const results = await Promise.all([
@@ -75,14 +83,12 @@ async function canonicalPath(p: string): Promise<string | undefined> {
  * Discover all plugins: shared OMP roots (user + project, npm ∪ lock union,
  * project shadows user) plus Claude marketplace roots not already covered.
  */
-export async function discoverPlugins(options: DiscoveryOptions = {}): Promise<DiscoveredPlugin[]> {
-  const home = options.home ?? os.homedir();
-  const cwd = options.cwd ?? process.cwd();
+export async function discoverPlugins(options: DiscoveryOptions = {}, ctx = scan(options)): Promise<DiscoveredPlugin[]> {
   const plugins: DiscoveredPlugin[] = [];
   const warnings: DiscoveryWarning[] = [];
 
   // 1. OMP plugin roots (npm/link/git, user + project)
-  const { roots, warnings: rootWarnings } = await listOmpPluginRoots(home, cwd);
+  const { roots, warnings: rootWarnings } = await ctx.omp();
   warnings.push(...rootWarnings);
   for (const root of roots) {
     plugins.push({
@@ -93,23 +99,18 @@ export async function discoverPlugins(options: DiscoveryOptions = {}): Promise<D
       enabled: root.enabled,
       hasOmpManifest: root.hasOmpManifest,
       manifest: root.manifest,
-      skillDirs: await resolvePluginSkillDirs(root.root, warnings),
+      skillDirs: await resolvePluginSkillDirs(root.root, warnings, ctx.json),
     });
   }
 
   // 2. Claude marketplace plugins, deduplicated against npm/link by canonical path
-  const { roots: claudeRoots, warnings: claudeWarnings } = await listClaudePluginRoots(home, cwd);
+  const { roots: claudeRoots, warnings: claudeWarnings } = await ctx.claude();
   warnings.push(...claudeWarnings);
 
-  const covered = new Set<string>();
-  for (const plugin of plugins) {
-    const canonical = await canonicalPath(plugin.root);
-    if (canonical) covered.add(canonical);
-  }
-
-  for (const root of claudeRoots) {
+  const covered = new Set(await batches(plugins, plugin => canonicalPath(plugin.root)));
+  const marketplace = await batches(claudeRoots, async (root): Promise<DiscoveredPlugin | undefined> => {
     const canonical = await canonicalPath(root.path);
-    if (canonical && covered.has(canonical)) continue;
+    if (canonical && covered.has(canonical)) return undefined;
 
     let version = root.version;
     let manifest = {};
@@ -117,13 +118,7 @@ export async function discoverPlugins(options: DiscoveryOptions = {}): Promise<D
     // the omp/pi package rule only applies to npm/link/git packages.
     let hasOmpManifest = true;
 
-    let pluginJson: Record<string, unknown> | undefined;
-    try {
-      const raw = await fs.readFile(path.join(root.path, ".claude-plugin", "plugin.json"), "utf8");
-      pluginJson = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      pluginJson = undefined;
-    }
+    const pluginJson = await ctx.json(path.join(root.path, ".claude-plugin", "plugin.json")) as Record<string, unknown> | undefined;
     if (pluginJson && typeof pluginJson.version === "string") {
       version = pluginJson.version;
     }
@@ -140,7 +135,7 @@ export async function discoverPlugins(options: DiscoveryOptions = {}): Promise<D
       // No package.json / no manifest
     }
 
-    plugins.push({
+    return {
       name: root.plugin,
       version,
       root: root.path,
@@ -148,9 +143,10 @@ export async function discoverPlugins(options: DiscoveryOptions = {}): Promise<D
       enabled: root.enabled,
       hasOmpManifest,
       manifest,
-      skillDirs: await resolvePluginSkillDirs(root.path, warnings),
-    });
-  }
+      skillDirs: await resolvePluginSkillDirs(root.path, warnings, ctx.json),
+    };
+  });
+  for (const plugin of marketplace) if (plugin) plugins.push(plugin);
 
   return plugins;
 }
@@ -159,9 +155,10 @@ export async function discoverPlugins(options: DiscoveryOptions = {}): Promise<D
  * Discover both skills and plugins.
  */
 export async function discoverAll(options: DiscoveryOptions = {}): Promise<DiscoveryResult> {
+  const ctx = scan(options);
   const [skillsResult, plugins] = await Promise.all([
-    discoverSkills(options),
-    discoverPlugins(options),
+    discoverSkills(options, ctx),
+    discoverPlugins(options, ctx),
   ]);
 
   return {

@@ -71,7 +71,7 @@ export function snapDividers(template: SnapTemplate, geometry: Geometry, size: P
     if ("cell" in node) return;
     const areas = childrenAreas(node, area);
     dividers.push({ axis: node.axis, index: dividers.filter(value => value.axis === node.axis).length, path, ratio: node.ratio, area,
-      rect: node.axis === "column" ? { x: areas[1].x - 3, y: area.y, width: 6, height: area.height } : { x: area.x, y: areas[1].y - 3, width: area.width, height: 6 } });
+      rect: node.axis === "column" ? { x: areas[1].x - 5, y: area.y, width: 10, height: area.height } : { x: area.x, y: areas[1].y - 5, width: area.width, height: 10 } });
     node.children.forEach((child, index) => visit(child, areas[index]!, path + index));
   };
   visit(treeFor(template, geometry), { x: 0, y: 0, ...size }, "");
@@ -103,16 +103,13 @@ export function resizeSnapRatio(ratios: SnapRatios, axis: SnapDivider["axis"], i
 }
 
 type SnapZone = { id: string; rect: DockRect; target: WindowSnapTarget };
-const SNAP_RELEASE_MARGIN = 24;
+const SNAP_RELEASE_MARGIN = 18;
 const SNAP_SWITCH_MARGIN = 16;
-const snapExtent = (extent: number, fraction: number, minimum: number, maximum: number) => Math.min(extent / 3, Math.max(minimum, Math.min(maximum, extent * fraction)));
 
 function windowSnapZones(bounds: DockRect, layout?: WindowSnapLayout | null, hasMainConversation = false): SnapZone[] {
   if (layout && !Object.keys(layout.members).length) layout = null;
-  const edge = snapExtent(bounds.width, 0.08, 64, 112);
-  const top = snapExtent(bounds.height, 0.08, 48, 72);
-  const cornerWidth = snapExtent(bounds.width, 0.16, 112, 192);
-  const cornerHeight = snapExtent(bounds.height, 0.25, 100, 220);
+  const edge = 24, top = 20;
+  const cornerWidth = 72, cornerHeight = 72;
   const zones: SnapZone[] = [];
   const canSplit = layout ? ["halves", "wide-left", "stack-left", "stack-right"].includes(layout.template) : hasMainConversation;
   for (const side of ["left", "right"] as const) {
@@ -152,9 +149,13 @@ export function windowSnapHit(x: number, y: number, bounds: DockRect, layout?: W
 
 export class WindowSnapTracker {
   private activeId: string | undefined;
+  private cache?: { bounds: DockRect; layout: WindowSnapLayout | null | undefined; main: boolean; zones: SnapZone[] };
   reset() { this.activeId = undefined; }
   hit(x: number, y: number, bounds: DockRect, layout?: WindowSnapLayout | null, hasMainConversation = false): WindowSnapTarget | null {
-    const zones = windowSnapZones(bounds, layout, hasMainConversation);
+    if (this.cache?.bounds !== bounds || this.cache.layout !== layout || this.cache.main !== hasMainConversation) {
+      this.cache = { bounds, layout, main: hasMainConversation, zones: windowSnapZones(bounds, layout, hasMainConversation) };
+    }
+    const zones = this.cache.zones;
     const candidate = zones.find(zone => inSnapZone(x, y, zone.rect, bounds));
     const active = zones.find(zone => zone.id === this.activeId);
     const retain = active && inSnapZone(x, y, active.rect, bounds, SNAP_RELEASE_MARGIN)

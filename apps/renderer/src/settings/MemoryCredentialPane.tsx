@@ -1,10 +1,10 @@
+import { readWorkbench } from "../workbenchRead";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { SettingRow, SettingSection } from "./SettingRow";
 import type { RuntimeSettingsCtl } from "./tabs";
 import type { StudioClient, StudioRuntimeSettingsGetResult } from "@omp-studio/client-contract";
-import { waitReceipt } from "../hostError";
 
 export function MemoryCredentialPane({ runtime, targetId, client, inspect = false }: { runtime?: RuntimeSettingsCtl | undefined; targetId: string | null; client?: StudioClient | undefined; inspect?: boolean | undefined }) {
   const { resolvedLanguage } = useI18n();
@@ -44,8 +44,7 @@ export function MemoryCredentialPane({ runtime, targetId, client, inspect = fals
     const current = generation.current;
     setPending(true); setServiceStatus(undefined);
     try {
-      const handle = await client.command("runtime.settings.get", { keys: ["hindsight.apiUrl"], checkHindsight: true });
-      const result = await waitReceipt<StudioRuntimeSettingsGetResult>(client, handle.requestId, 12000);
+      const result = await readWorkbench(client, "runtime.settings.get", { keys: ["hindsight.apiUrl"], checkHindsight: true }, undefined, 12000);
       if (current === generation.current) setServiceStatus(result.hindsightStatus ?? "unavailable");
     } catch { if (current === generation.current) setServiceStatus("unavailable"); }
     finally { if (current === generation.current) setPending(false); }

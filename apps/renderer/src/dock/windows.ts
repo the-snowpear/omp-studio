@@ -1,3 +1,4 @@
+import { sameValue } from "./equality";
 import type { DockPinMode, DockRect } from "./types";
 import { WindowFocusStore } from "./windowOrder";
 import { snapCells, snapCellCount, snapSurfaceSize, snapTree, WINDOW_MINIMUM, type WindowSnapLayout, type WindowSnapTarget, type SnapNode, type WindowMinimums } from "./snap";
@@ -24,6 +25,10 @@ export class WorkbenchWindows {
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   get(id: string) { return this.state.records.find(record => record.id === id); }
+  hasVisibleConversationFloat(exceptId?: string) {
+    return this.state.records.some(record => record.id !== exceptId && record.content.kind === "conversation"
+      && record.placement === "float" && this.visible(record));
+  }
   mainConversation(exceptId: string) { return this.state.records.find(record => record.placement === "main" && record.id !== exceptId && this.visible(record)); }
   private publish(state: WindowLayout) { this.state = state; this.pending = true; if (!this.depth) this.notify(); }
   private notify() { if (!this.pending) return; this.pending = false; for (const listener of this.listeners) listener(); }
@@ -35,7 +40,7 @@ export class WorkbenchWindows {
   }
   patch(id: string, patch: Partial<WorkbenchWindow>) {
     const record = this.get(id);
-    if (!record || Object.entries(patch).every(([key, value]) => JSON.stringify(record[key as keyof WorkbenchWindow]) === JSON.stringify(value))) return;
+    if (!record || Object.entries(patch).every(([key, value]) => sameValue(record[key as keyof WorkbenchWindow], value))) return;
     this.publish({ ...this.state, records: this.state.records.map(value => value.id === id ? { ...value, ...patch } : value) });
   }
   remove(id: string) {
@@ -101,8 +106,10 @@ export class WorkbenchWindows {
   maximize(id: string) {
     const record = this.get(id);
     if (!record) return;
-    const visible = this.state.records.filter(value => value.placement !== "native" && value.placement !== "docked" && this.visible(value));
-    if (record.content.kind === "conversation" && record.placement !== "native" && visible.length === 1) {
+    // Leave a shared partition intact for Restore, including a split with a tool.
+    const sharedSnap = this.state.snap && Object.keys(this.state.snap.members).length > 1 && this.cell(id) !== undefined;
+    if (!record.maximized && record.content.kind === "conversation" && record.placement === "float"
+      && !sharedSnap && !this.state.records.some(value => value.placement === "main") && !this.hasVisibleConversationFloat(id)) {
       this.transaction(() => { this.publish({ ...this.state, snap: this.withoutMember(id), assist: null }); this.patch(id, { placement: "main", pin: "none", maximized: false, minimized: false, restoreSnap: undefined }); });
     } else this.patch(id, { maximized: !record.maximized });
     this.activate(id);
@@ -145,7 +152,7 @@ export class WorkbenchWindows {
       const empty = cells.map((rect, cell) => ({ rect, cell })).filter(value => !members[value.cell]).sort((first, second) => second.rect.width * second.rect.height - first.rect.width * first.rect.height || opposite(second.rect) - opposite(first.rect) || first.rect.y - second.rect.y || first.rect.x - second.rect.x);
       if (empty[0]) members[empty[0].cell] = main.id;
     }
-    const records = this.state.records.map(record => Object.values(members).includes(record.id) ? { ...record, placement: "float" as const, minimized: false, maximized: false, restoreSnap: undefined } : record);
+    const records = this.state.records.map(record => Object.values(members).includes(record.id) && (record.placement !== "float" || record.minimized || record.maximized || record.restoreSnap) ? { ...record, placement: "float" as const, minimized: false, maximized: false, restoreSnap: undefined } : record);
     const empty = Array.from({ length: snapCellCount(target.template) }, (_, cell) => cell).find(cell => !members[cell]);
     const candidates = records.some(record => record.placement !== "native" && !Object.values(members).includes(record.id));
     return { records, snap: { template: target.template, tree, members }, assist: candidates && empty !== undefined ? empty : null };

@@ -104,6 +104,7 @@ export interface ManagedBrowserApi {
   available(): Promise<boolean>;
   read(sessionId: string): Promise<ManagedBrowserState>;
   execute(command: ManagedBrowserCommand): Promise<ManagedBrowserState>;
+  snapshot?(input: { sessionId: string; pageId: string }): Promise<string | null>;
   present(presentation: ManagedBrowserPresentation): Promise<void>;
   /** Fixed local read channel; bounded rows never enter the shared page state or a transcript. */
   inspect?(request: ManagedBrowserInspectionRequest): Promise<BrowserPageInspection>;

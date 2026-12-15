@@ -20,6 +20,9 @@ interface LivePage {
   parent: BrowserWindow;
   shield?: WebContentsView;
   presentation?: ManagedBrowserPresentation;
+  jpeg?: string;
+  capturing?: Promise<void>;
+  snapshotTimer?: NodeJS.Timeout;
   picker?: NodeJS.Timeout;
   picking: boolean;
   closed: boolean;
@@ -228,15 +231,16 @@ export class DesktopManagedBrowser {
   #watchWindow(window: BrowserWindow): void {
     if (this.#windowStops.has(window)) return;
     const update = () => { for (const live of this.#pages.values()) if (live.parent === window) this.#updateVisibility(live); };
+    const blur = () => { for (const live of this.#pages.values()) if (live.parent === window) this.#scheduleSnapshot(live); };
     const close = () => { update(); stop(); this.#windowStops.delete(window); };
     const stop = () => {
       window.removeListener("show", update); window.removeListener("hide", update);
       window.removeListener("minimize", update); window.removeListener("restore", update);
-      window.removeListener("closed", close);
+      window.removeListener("blur", blur); window.removeListener("closed", close);
     };
     window.on("show", update); window.on("hide", update);
     window.on("minimize", update); window.on("restore", update);
-    window.once("closed", close);
+    window.on("blur", blur); window.once("closed", close);
     this.#windowStops.set(window, stop);
   }
   #newPage(page: ManagedBrowserPage, options?: Electron.WebContentsViewConstructorOptions): LivePage {
@@ -283,12 +287,19 @@ export class DesktopManagedBrowser {
       this.store.update(page.id, { url: contents.getURL() || page.url, title: contents.getTitle() || page.url, canGoBack: contents.navigationHistory.canGoBack(), canGoForward: contents.navigationHistory.canGoForward(), devtools: contents.isDevToolsOpened() });
     };
     contents.on("did-start-loading", () => { activity.update({ loading: true }); if (!live.closed) this.store.update(page.id, { status: "loading", error: undefined }); });
-    contents.on("did-stop-loading", () => { activity.update({ loading: false }); if (!live.closed && page.status === "loading") this.store.update(page.id, { status: "ready" }); update(); });
+    contents.on("did-stop-loading", () => { if (live.presentation) void this.#refreshSnapshot(live); activity.update({ loading: false }); if (!live.closed && page.status === "loading") this.store.update(page.id, { status: "ready" }); update(); });
+    contents.on("input-event", () => this.#scheduleSnapshot(live));
     contents.on("media-started-playing", () => activity.update({ media: true }));
     contents.on("media-paused", () => activity.update({ media: false }));
     contents.on("audio-state-changed", event => activity.update({ audible: event.audible }));
     contents.once("destroyed", () => activity.dispose());
-    const navigated = () => { if (!live.closed) { this.#stopPicking(live); this.store.update(page.id, { documentId: randomUUID() }); } update(); };
+    const navigated = () => {
+      this.#cancelSnapshot(live);
+      delete live.jpeg;
+      delete live.capturing;
+      if (!live.closed) { this.#stopPicking(live); this.store.update(page.id, { documentId: randomUUID() }); }
+      update();
+    };
     contents.on("did-navigate", navigated); contents.on("did-navigate-in-page", navigated); contents.on("page-title-updated", update);
     let origin = originOf(page.url);
     contents.on("did-navigate", (_event, url) => {
@@ -377,6 +388,48 @@ export class DesktopManagedBrowser {
     live.shield.setVisible(true);
     if (live.view.webContents.isFocused() && !live.parent.isDestroyed()) live.parent.webContents.focus();
   }
+  /** Drag previews must never acquire the debugger or wake a dormant tab. */
+  async snapshot({ sessionId, pageId }: { sessionId: string; pageId: string }): Promise<string | null> {
+    this.#owner(sessionId, pageId);
+    const live = this.#pages.get(pageId);
+    if (!live || live.closed) return null;
+    if (!live.jpeg || live.snapshotTimer) await this.#refreshSnapshot(live);
+    return live.jpeg ?? null;
+  }
+
+  #cancelSnapshot(live: LivePage) {
+    clearTimeout(live.snapshotTimer);
+    delete live.snapshotTimer;
+  }
+
+  #scheduleSnapshot(live: LivePage) {
+    if (!live.presentation?.visible || live.closed) return;
+    if (live.snapshotTimer) { live.snapshotTimer.refresh(); return; }
+    live.snapshotTimer = setTimeout(() => {
+      delete live.snapshotTimer;
+      if (live.presentation?.visible && !live.parent.isDestroyed() && live.parent.isVisible() && !live.parent.isMinimized()) {
+        void this.#refreshSnapshot(live);
+      }
+    }, 350).unref();
+  }
+
+  #refreshSnapshot(live: LivePage) {
+    this.#cancelSnapshot(live);
+    if (live.closed || live.view.webContents.isDestroyed()) return;
+    if (live.capturing) return live.capturing;
+    const { width, height } = live.view.getBounds();
+    if (!width || !height) return;
+    const task = live.view.webContents.capturePage().then(image => {
+      if (live.closed || live.capturing !== task || image.isEmpty()) return;
+      const frame = image.resize({ width, height, quality: "good" });
+      live.jpeg = "data:image/jpeg;base64," + frame.toJPEG(72).toString("base64");
+    }).catch(() => { /* A navigating page may not have a composited frame yet. */ }).finally(() => {
+      if (live.capturing === task) delete live.capturing;
+    });
+    live.capturing = task;
+    return task;
+  }
+
   async present(presentation: ManagedBrowserPresentation): Promise<void> {
     await this.ready;
     const previous = this.#surfaces.get(presentation.surfaceId);
@@ -407,6 +460,7 @@ export class DesktopManagedBrowser {
   #park(pageId: string, surfaceId?: string): void {
     const live = this.#pages.get(pageId);
     if (!live || (surfaceId && live.presentation?.surfaceId !== surfaceId)) return;
+    if (live.presentation?.visible) void this.#refreshSnapshot(live);
     delete live.presentation;
     this.#destroyShield(live);
     this.#stopPicking(live);
@@ -427,6 +481,8 @@ export class DesktopManagedBrowser {
     this.#downloadDirectories.delete(pageId);
     const live = this.#pages.get(pageId);
     if (!live) return;
+    this.#cancelSnapshot(live);
+    delete live.jpeg; delete live.capturing;
     live.closed = true; live.activity.dispose(); live.inspection?.dispose(); live.favicon?.abort(); this.#stopPicking(live); this.#pages.delete(pageId);
     this.#runtime?.closed(pageId);
     if (!live.parent.isDestroyed()) live.parent.contentView.removeChildView(live.clip);

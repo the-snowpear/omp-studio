@@ -23,7 +23,7 @@ export type ComposerDropTarget = {
   readonly documentId: string | undefined;
   /** Conversation session, so a row or capsule never references its own conversation. */
   readonly sessionId: string | undefined;
-  /** Hit area: the whole Composer card, larger than the text box. */
+  /** Registration root. Only the editor is a drop surface. */
   readonly element: HTMLElement;
   readonly editor: HTMLElement;
   accepts(): boolean;
@@ -38,7 +38,15 @@ export type ComposerDropTarget = {
   chipOf(chip: HTMLElement): ComposerChip | null;
 };
 
+export function updateDropCaret(previous: ComposerDropTarget | null, next: ComposerDropTarget | null, point: DropPoint) {
+  if (previous !== next) previous?.hideCaret();
+  next?.showCaret(point);
+  return next;
+}
+
 const targets = new WeakMap<Element, ComposerDropTarget>();
+
+export const registeredComposer = (element: Element) => targets.get(element);
 
 export function registerComposerDrop(target: ComposerDropTarget): () => void {
   targets.set(target.element, target);
@@ -49,21 +57,6 @@ export function registerComposerDrop(target: ComposerDropTarget): () => void {
     target.hideCaret();
     delete target.element.dataset.composerDrop;
   };
-}
-
-/** The accepting Composer directly under the pointer, ignoring drag ghosts. */
-export function composerDropAt(surface: Document, point: DropPoint, exclude: { documentId?: string | undefined; sessionId?: string | undefined } = {}): ComposerDropTarget | null {
-  if (typeof surface.elementsFromPoint !== "function") return null;
-  for (const element of surface.elementsFromPoint(point.x, point.y)) {
-    if (element.closest(".dock-drag-preview, .capsule-ghost, .dock-drag-source")) continue;
-    const host = element.closest("[data-composer-drop]");
-    const target = host ? targets.get(host) : undefined;
-    if (!target || !target.accepts()) return null;
-    if (exclude.documentId !== undefined && target.documentId === exclude.documentId) return null;
-    if (exclude.sessionId !== undefined && target.sessionId === exclude.sessionId) return null;
-    return target;
-  }
-  return null;
 }
 
 function clamp(value: number, min: number, max: number) { return Math.min(max, Math.max(min, value)); }

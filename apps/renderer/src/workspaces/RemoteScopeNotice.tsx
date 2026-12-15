@@ -4,7 +4,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
 import { executionTargetLabel, remoteConnectionPending, remoteStatusLabel } from "./remoteStatus";
 
-export function RemoteScopeNotice() {
+export function RemoteScopeNotice({ route }: { readonly route?: string } = {}) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const target = useExecutionTarget();
@@ -18,7 +18,10 @@ export function RemoteScopeNotice() {
   const connected = status?.state === "connected";
   const generation = status?.generation ?? 0;
   const restartNotice = status?.hostRestarted && acknowledgedGeneration !== generation;
-  if (connected && !status.operation && !restartNotice) return <div className="remote-scope-label" role="status">{executionTargetLabel(target.kind, target.name)}</div>;
+  if (connected && !status.operation && !restartNotice) {
+    if (route === "workbench") return null;
+    return <div className="remote-scope-label" role="status">{executionTargetLabel(target.kind, target.name)}</div>;
+  }
   const installing = status?.operation === "installing-runtime";
   const recovering = remoteConnectionPending(status);
   const run = async (action: () => Promise<void>) => {

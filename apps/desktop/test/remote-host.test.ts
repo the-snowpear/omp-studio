@@ -252,6 +252,14 @@ test("headless Host serves real workspace files and session references without a
     try {
       const hello = await peer.request<import("../src/remote/server.js").RemoteHello>("hello");
       transport.hello = hello;
+      const defaultName = await transport.registerWorkspace(workspace, "x".repeat(81));
+      assert.equal(defaultName.workspaces.find(row => row.active)?.name, "project");
+      const named = await transport.registerWorkspace(workspace, "  Remote tools  ");
+      assert.equal(named.activeWorkspaceId, list.activeWorkspaceId);
+      assert.equal(named.workspaces.find(row => row.active)?.name, "Remote tools");
+      const projects = await transport.query({ queryName: "projects.list", input: {} });
+      assert.ok(projects.ok);
+      assert.equal(projects.result.workspaces.find(row => row.active)?.name, "Remote tools");
       const matches = await transport.query({ queryName: "history.locate", input: { sessionId } });
       assert.ok(matches.ok);
       assert.equal(matches.result.length, 1);

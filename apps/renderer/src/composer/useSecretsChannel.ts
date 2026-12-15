@@ -47,3 +47,13 @@ export function useSecretsChannel(explicit?: SecretsChannel | false | null, sess
     return { client: source, sessionId: activeSessionId };
   }, [explicit, preview, source, owner, activeSessionId]);
 }
+
+/**
+ * The channel is typed for queries only, but the clients behind it are full
+ * `StudioClient`s. `secrets.session.remove` is a command, so callers that need
+ * it narrow back here and get `undefined` when the channel cannot send one.
+ */
+export function secretsCommandClient(channel: SecretsChannel | undefined): StudioClient | undefined {
+  const client = channel?.client as Partial<StudioClient> | undefined;
+  return client && typeof client.command === "function" && typeof client.subscribe === "function" ? client as StudioClient : undefined;
+}

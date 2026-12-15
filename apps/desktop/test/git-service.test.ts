@@ -216,6 +216,18 @@ test("DesktopGitService performs real repository, branch, worktree and safety fl
     assert.equal((await service.worktrees({ workspaceId })).rootConfigured, true);
     assert.ok((await service.worktrees({ workspaceId })).worktrees.some((entry) => entry.branch === "worktree-feature"));
 
+    // Tags force :short to include heads/ or remotes/; neither belongs in a base name.
+    await execFileAsync("git", ["tag", "worktree-feature"], { cwd: project });
+    await execFileAsync("git", ["update-ref", "refs/remotes/origin/develop", "HEAD"], { cwd: project });
+    await execFileAsync("git", ["tag", "origin/develop"], { cwd: project });
+    const { branches } = await service.branches({ workspaceId });
+    const local = branches.find(branch => !branch.remote && branch.refName === "worktree-feature");
+    assert.equal(local?.name, "heads/worktree-feature");
+    assert.ok(local?.checkedOutWorktreeId);
+    const remote = branches.find(branch => branch.remote && branch.refName === "origin/develop");
+    assert.equal(remote?.name, "remotes/origin/develop");
+    assert.equal(remote?.headOid, local.headOid);
+
     const cloned = await service.execute({ operation: { kind: "clone", url: project, directoryName: "clone-copy" } }, request("git-clone"));
     assert.ok(cloned.createdWorkspaceId);
     assert.equal(cloned.repository?.isRepository, true);
@@ -352,6 +364,12 @@ test("macOS short workspace aliases keep Git models usable and preserve prefix c
     for (const [workspaceId, prefix] of [[rootId, undefined], [nestedId, "SrcCase"]] as const) {
       const repository = await service.repository({ workspaceId });
       const summary = await service.summary({ workspaceId });
+      const head = await service.head({ workspaceId });
+      const stats = await service.changesSummary({ workspaceId });
+      assert.equal(head.branch, repository.branch);
+      assert.equal(head.detached, false);
+      assert.equal(stats.insertions, repository.insertions);
+      assert.equal(stats.deletions, repository.deletions);
       assert.equal(repository.isRepository, true); assert.equal(summary.isRepository, true);
       assert.equal(repository.workspacePrefix, prefix); assert.equal(summary.workspacePrefix, prefix);
       assert.deepEqual(repository.changes.map(change => change.path), ["SrcCase/file.txt"]);

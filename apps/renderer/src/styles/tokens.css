@@ -14,10 +14,11 @@
 
 :root {
   /* Typography */
-  --font-ui-default: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-ui-default: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont,
+    "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC",
+    "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   /* ui-monospace / Menlo / Monaco only resolve on macOS; Windows still lands on Consolas. */
-  --font-mono-default: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono", Menlo, Monaco,
+  --font-mono-default: "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, Menlo, Monaco,
     Consolas, "Courier New", monospace;
   --font-ui: var(--font-ui-default);
   --font-mono: var(--font-mono-default);
@@ -81,6 +82,7 @@
      Dense IDE chrome draws smaller icons than this; the hit area is padded
      out to --tap-min so the visual size and the target size can differ. */
   --tap-min: 24px;
+  --glyph-accent: color-mix(in srgb, var(--accent) 84%, var(--text));
 
   /* Layout metrics */
   --topbar-h: 44px;
@@ -140,8 +142,9 @@
                                  brisk start, long soft landing, never overshoots
        --ease-ios       follow   things answering the user's own gesture: a drag
                                  settling, an editor growing while you type
-       --ease-emphasis  morph    a large shape that starts and ends at rest: a
-                                 list unfolding, a sheet growing out of a card
+       --ease-emphasis  morph    something that starts and ends at rest where
+                                 it is: a list unfolding, a sheet growing out
+                                 of a card, a readout turning to its next value
        --ease-spring    settle   a small mark landing. A real damped spring
                                  (ζ 0.62): one 8% overshoot a third of the way in,
                                  then it settles; it is the only curve that
@@ -223,9 +226,13 @@
   --text-3: #5c636e;
   --text-faint: #6d7480;
   --text-on-accent: #ffffff;
-  /* Non-text greys (icon hairlines, rail dots, disabled glyphs) keep the old
-     lighter tone — they only owe 3:1, and using the text ramp there would make
-     the chrome heavier than the content. */
+  /* Non-text greys (icon ink, rail dots, disabled glyphs) sit one notch
+     lighter than body copy so dense chrome stays calm while clearing >= 3:1
+     non-text contrast on both --bg-inset (#fff) and --surface-2 (#f2f2f5):
+       --icon  5.36:1 / 4.78:1   --icon-muted  3.72:1 / 3.32:1  */
+  --icon: #333942;
+  --icon-muted: #545c68;
+  --icon-folder: #524b6b;
   --glyph-faint: #8b929d;
 
   --accent: #6e56cf;
@@ -320,8 +327,8 @@
      --border-float, which separates them from the page on its own. The 光效
      setting may then add light on top (styles/light.css re-points these two
      tokens for `data-light~="std"`); `none` here is the "off" picture. */
-  --shadow-menu: none;
-  --shadow-modal: none;
+  --shadow-menu: 0 1px 2px rgb(15 18 25 / 6%), 0 6px 16px -4px rgb(15 18 25 / 10%);
+  --shadow-modal: 0 2px 6px rgb(15 18 25 / 8%), 0 16px 40px -8px rgb(15 18 25 / 18%);
   --border-float: #b4bac4;
   --border-menu: var(--border-float);
   --menu-sep: rgba(15, 18, 25, 0.06);
@@ -395,6 +402,9 @@
   --text-2: #a7abb4;
   --text-3: #8b909a;
   --text-faint: #7c828c;
+  --icon: #c8cdd8;
+  --icon-muted: #a0a6b3;
+  --icon-folder: #bfb8dc;
   --glyph-faint: #676b74;
   /* Dark accent is a light lilac — white on it is only 2.76:1. The
      foreground has to invert to the app background instead (6.73:1). */
@@ -474,8 +484,8 @@
   --code-chip-bg: rgba(158, 140, 252, 0.14);
   --code-chip-text: #b3a5fd;
 
-  --shadow-menu: none;
-  --shadow-modal: none;
+  --shadow-menu: inset 0 1px 0 rgb(255 255 255 / 7%), 0 2px 6px rgb(0 0 0 / 28%), 0 10px 24px -6px rgb(0 0 0 / 42%);
+  --shadow-modal: inset 0 1px 0 rgb(255 255 255 / 8%), 0 4px 12px rgb(0 0 0 / 36%), 0 20px 48px -10px rgb(0 0 0 / 56%);
   --border-float: #46505f;
   --border-menu: var(--border-float);
   --menu-sep: rgba(255, 255, 255, 0.07);
@@ -541,6 +551,7 @@
    否则 `grep data-ftype` 会混进一个非 type id 的值，与当初否掉 data-t 同因。
    --ftype-dim 不动：它服务噪音目录的降噪，不属于类型通道。 */
 :root[data-palette="tri"] {
+  --icon-folder: var(--icon);
   --ftype-code: var(--text-3);
   --ftype-markup: var(--text-3);
   --ftype-style: var(--text-3);
@@ -559,25 +570,14 @@
    不能要求他们再去设置里手动关。与 data-palette="tri" 覆盖同一组变量。
    选择器用 :root:root（0,2,0）而不是 :root（0,1,0）：后者特异性低于
    :root[data-theme="dark"]，暗色主题下会被暗色值覆盖，等于没降级。 */
-@media (forced-colors: active) {
+@media (forced-colors: active), (prefers-contrast: more) {
   :root:root:root {
-    --ftype-code: var(--text-3);
-    --ftype-markup: var(--text-3);
-    --ftype-style: var(--text-3);
-    --ftype-data: var(--text-3);
-    --ftype-script: var(--text-3);
-    --ftype-test: var(--text-3);
-    --ftype-image: var(--text-3);
-    --ftype-package: var(--text-3);
-    --ftype-doc: var(--text-3);
-    --ftype-config: var(--text-3);
-    --ftype-lock: var(--text-3);
-    --ftype-secret: var(--amber);
-  }
-}
-
-@media (prefers-contrast: more) {
-  :root:root:root {
+    --icon: var(--text);
+    --icon-muted: var(--text-2);
+    --icon-folder: var(--text-2);
+    --glyph-accent: var(--text);
+    --glyph-faint: var(--text-2);
+    --ftype-dim: var(--text-2);
     --ftype-code: var(--text-3);
     --ftype-markup: var(--text-3);
     --ftype-style: var(--text-3);

@@ -1,7 +1,7 @@
 import type { StudioClient } from "@omp-studio/client-contract";
 
 // Base64 chunks must end at a complete quartet to preserve the decoded bytes.
-const CHUNK_CHARACTERS = Math.floor(512 * 1024 / 3) * 4;
+export const CHUNK_CHARACTERS = Math.floor(512 * 1024 / 3) * 4;
 
 export async function importComposerAttachment(
   client: StudioClient,

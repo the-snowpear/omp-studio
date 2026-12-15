@@ -1,3 +1,4 @@
+import "../client/runtime195.css";
 import { BranchNavPill, type ConversationTreeActionsProps } from "./BranchNavPill";
 import { AnnotationButton } from "../annotations/Annotations";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -15,6 +16,7 @@ import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
 import type { SubagentHubTarget, ThinkView, TurnFileChange } from "./toolMeta";
 import { UserMessageBody, type CopyRichMessage } from "./UserMessageBody";
+import { AssistantArrival, UserArrival } from "./messageMotion";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
 
 function formatTime(iso: string): string {
@@ -211,6 +213,14 @@ export function ProviderErrorDetail({ error }: { error: ConversationMessageError
       </div>
       <div id={bodyId} className="ev-provider-error-body">
         {open ? <p className="ev-provider-error-text">{error.message}</p> : null}
+        {open && error.skippedFallbackModels?.length ? <div className="ev-fallback-skipped">
+          <p className="ev-fallback-skipped-title">{t("r195.fallback.title", { count: error.skippedFallbackModels.length })}</p>
+          <ul>{error.skippedFallbackModels.map(item => <li key={item.model}>
+            <span className="mono">{item.model}</span>
+            <span className="muted">{item.reason}</span>
+            {item.contextWindow !== undefined ? <span className="ev-fallback-ctx">{t("r195.fallback.context", { tokens: item.contextWindow.toLocaleString() })}</span> : null}
+          </li>)}</ul>
+        </div> : null}
       </div>
     </section>
   );
@@ -610,14 +620,14 @@ function AssistantRunViewInner({
   }
   if (process && orphanBranchActions.length === 0 && segments.length === 0 && errors.every((entry) => entry === null) && changes.every((entry) => entry === null) && plans.every((entry) => entry === null)) return null;
   return (
-    <div className={`ev ev-assistant${process ? " ev-process" : ""}`} data-item-id={first.row.itemId}>
-      {process ? null : (
-        <div className="ev-head">
-          <span className="who"><span className="role-badge a">π</span>OMP</span>
-          <span className="muted">{formatTime(first.row.createdAt)}</span>
-          <AssistantStatus status={last.row.status} />
-        </div>
-      )}
+    <AssistantArrival className={`ev ev-assistant${process ? " ev-process" : ""}`} itemId={first.row.itemId}>
+      {/* A live run shows its head from its first block: adding it when the
+          first message is saved pushed everything below it down. */}
+      <div className="ev-head">
+        <span className="who"><span className="role-badge a">π</span>OMP</span>
+        <span className="muted">{formatTime(first.row.createdAt)}</span>
+        <AssistantStatus status={last.row.status} />
+      </div>
       {renderAssistantSegments(segments, {
         ...(expandAll === true && !process ? { expandAll: true } : {}),
         /* liveTail 语义：轮次还在进行（streaming，或 item 已落盘但 turnOpen——
@@ -648,7 +658,7 @@ function AssistantRunViewInner({
           </button>
         </div>
       )}
-    </div>
+    </AssistantArrival>
   );
 }
 
@@ -697,7 +707,7 @@ function CompactionRule({ item }: { item: Extract<TimelineRow, { type: "compacti
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [open, setOpen] = useState(false);
-  const label = compactRuleLabel(item, zh);
+  const label = [compactRuleLabel(item, zh), item.nativeMethod, item.cold && (zh ? "冷启动" : "Cold")].filter(Boolean).join(" · ");
   const summary = (item.summary.trim() || item.shortSummary?.trim() || "");
   const foldable = compactSummaryFoldable(item, zh);
   const showBody = summary.length > 0 && (foldable ? open : summary !== label);
@@ -800,7 +810,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           }
         : undefined;
     return (
-      <div className="ev ev-user" data-item-id={row.itemId}>
+      <UserArrival className="ev ev-user" itemId={row.itemId} draft={row.doc}>
         <div className="ev-head">
           <span className="who"><span className="role-badge u">S</span>{resolvedLanguage === "zh" ? "你" : "You"}</span>
           <span>{formatTime(row.createdAt)}</span>
@@ -815,6 +825,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           {...(row.richText === undefined ? {} : { richText: row.richText })}
           {...(sessionId === undefined ? {} : { sessionId })}
           {...(row.thumbs === undefined ? {} : { thumbs: row.thumbs })}
+          restoringThumbs={row.restoringThumbs === true}
           {...(row.text.length > 0 ? { copyText: row.text } : {})}
           {...(restore === undefined && branch === undefined && row.text.length === 0
             ? {}
@@ -838,7 +849,7 @@ export const ConversationItemView = memo(function ConversationItemView({
             </button>
           </div>
         ) : null}
-      </div>
+      </UserArrival>
     );
   }
   if (row.type === "assistant") {
@@ -858,6 +869,12 @@ export const ConversationItemView = memo(function ConversationItemView({
         {...(fallbackPlan.demo === true || demo === true ? { demo: true } : {})}
       />
     );
+    const latency = row.turnLatency;
+    const timing = latency && [
+      latency.ttftMs !== undefined && `${resolvedLanguage === "zh" ? "首个 token" : "First token"} ${latency.ttftMs} ms`,
+      latency.requestId && `Request ID · ${latency.requestId}`,
+      latency.maxSilenceMs !== undefined && `${resolvedLanguage === "zh" ? "最长静默" : "Longest silence"} ${latency.maxSilenceMs} ms`,
+    ].filter(Boolean).join(" · ");
     const gallery = expandAll && !hasAssistantText(row.segments);
     const lastText = [...row.segments].reverse().find(segment => segment.type === "text");
     const displayOptions = {
@@ -877,6 +894,7 @@ export const ConversationItemView = memo(function ConversationItemView({
       return (
         <div data-item-id={row.itemId}>
           {renderAssistantSegments(row.segments, { expandAll: true, standalone: true, ...displayOptions })}
+          {row.stepSummary ? <p className="muted small">{row.stepSummary}</p> : null}
           {row.error ? <ProviderErrorDetail error={row.error} /> : null}
           {createdPlan}
           {changes}
@@ -897,6 +915,7 @@ export const ConversationItemView = memo(function ConversationItemView({
             <span className="who"><span className="role-badge a">π</span>OMP</span>
             <span className="muted">{formatTime(row.createdAt)}</span>
             <AssistantStatus status={row.status} />
+            {timing ? <span className="chip gray xs" data-tip={timing}>{latency?.totalMs !== undefined ? `${(latency.totalMs / 1000).toFixed(1)} s` : "TTFT"}</span> : null}
           </div>
         )}
         {renderAssistantSegments(row.segments, {
@@ -905,6 +924,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           ...displayOptions,
           ...(!process && row.status !== "streaming" ? { allowCopy: true } : {}),
         })}
+        {row.stepSummary ? <p className="muted small">{row.stepSummary}</p> : null}
         {row.error ? <ProviderErrorDetail error={row.error} /> : null}
         {createdPlan}
         {changes}

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientEvent, ConversationTranscriptReadPage, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
-import { acquireProjectReads, bindProjectReads, DisplayCache, getConnectionCached, invalidateProjectHistoryReads, prefetchConversationPage, readConnectionCached, WARM_SESSION_BUDGET } from "./projectReads";
+import { acquireProjectReads, bindProjectReads, DisplayCache, getConnectionCached, invalidateProjectHistoryReads, prefetchConversationPage, readConnectionCached, secondaryRead, WARM_SESSION_BUDGET } from "./projectReads";
 
 afterEach(() => vi.useRealTimers());
 
@@ -261,4 +261,27 @@ it("invalidates cached history.list immediately on mid-turn snapshot title updat
 
   handle.release();
   await vi.runAllTimersAsync();
+});
+
+it("hands a preloaded model list to the first frame, revalidates on return and drops it on write", async () => {
+  vi.useFakeTimers();
+  const root = { subscribe: () => () => {} } as unknown as StudioClient;
+  const shared = acquireProjectReads(root, "project" as WorkspaceId);
+  const query = vi.fn().mockResolvedValueOnce({ contentHash: "first" }).mockResolvedValue({ contentHash: "second" });
+  const client = { query } as unknown as StudioClient;
+  bindProjectReads(client, shared.reads);
+  const read = () => secondaryRead(client, "models.get", { sessionId: "s", locale: "zh" }, {});
+  try {
+    read().preload();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read().peek()?.contentHash).toBe("first");
+    await read().refresh();
+    expect(query).toHaveBeenCalledTimes(1);
+    const pending = read().refresh();
+    expect(read().peek()?.contentHash).toBe("first");
+    await pending;
+    expect(read().peek()?.contentHash).toBe("second");
+    shared.reads.observe({ kind: "command.receipt", authorityEpoch: 1, receipt: { status: "completed", commandName: "models.yml.write" } } as ClientEvent);
+    expect(read().peek()).toBeUndefined();
+  } finally { shared.release(); await vi.runAllTimersAsync(); }
 });

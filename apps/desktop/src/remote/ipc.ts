@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto";
-import type { ClientTransport, ClientContextScope } from "@omp-studio/client-contract";
+import type { ClientContextScope, ClientEvent, ClientQueryRequest, ClientTransport, CommandName } from "@omp-studio/client-contract";
 import { parseClientCommandRequest, parseClientQueryRequest } from "@omp-studio/transport-desktop";
 import { listWslDistributions } from "./wsl.js";
-import { REMOTE_CHANNELS, type RemoteConnectionProfile, type RemoteCredentials } from "./shared.js";
-import type { RemoteConnectionManager } from "./manager.js";
+import { REMOTE_CHANNELS, remoteWorkspaceName, type RemoteConnectionProfile, type RemoteCredentials } from "./shared.js";
+import type { LiveRemote, RemoteConnectionManager } from "./manager.js";
 import { RemoteOperationError } from "./wire.js";
-import { desktopText } from "../desktop-language-shared.js";
+import { desktopText, onDesktopLanguageChange } from "../desktop-language-shared.js";
 
 interface Sender { getURL(): string; isDestroyed(): boolean; send(channel: string, payload: unknown): void; }
 interface Ipc { handle(channel: string, listener: (event: { sender: Sender }, ...args: unknown[]) => unknown): void; removeHandler(channel: string): void; }
+const WORKSPACE_CATALOG_COMMANDS = new Set<CommandName>([
+  "workspace.open", "workspace.openPath", "workspace.remove", "workspace.move", "workspace.forgetUnavailable",
+]);
+
 export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnectionManager; isTrusted(sender: Sender): boolean; confirmDeployment?(profile: RemoteConnectionProfile): Promise<boolean>; installRuntime(id: string): Promise<{ installed: boolean }> }): { cancelPending(): Promise<void>; dispose(): void } {
   const { ipc, manager } = options;
   let disposed = false;
@@ -48,15 +52,39 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
       return action(...args);
     });
   };
-  const idOf = (id: unknown): string => { if (typeof id !== "string" || !id) throw new Error("Connection identity is required"); return id; };
-  const read = async <T>(id: unknown, action: (remote: ReturnType<RemoteConnectionManager["get"]>) => Promise<T>): Promise<T> => {
+  const idOf = (id: unknown): string => { if (typeof id !== "string" || !id.trim()) throw new Error("Connection identity is required"); return id; };
+  type RemoteAction<T> = (remote: LiveRemote, assertCurrent: () => void) => Promise<T>;
+  const read = async <T>(id: unknown, action: RemoteAction<T>): Promise<T> => {
     const target = idOf(id);
     const remote = manager.get(target);
     const generation = remote.generation;
-    const result = await action(remote);
-    if (manager.get(target) !== remote || remote.generation !== generation) throw new Error(desktopText("工作位置的连接已改变，请重新同步", "The execution target connection changed. Please synchronize again."));
+    const assertCurrent = () => {
+      if (disposed || manager.get(target) !== remote || remote.generation !== generation) throw new Error(desktopText("工作位置的连接已改变，请重新同步", "The execution target connection changed. Please synchronize again."));
+    };
+    const result = await action(remote, assertCurrent);
+    assertCurrent();
     return result;
   };
+  // Serialize reads and bookmark writes per target so a late catalog cannot overwrite a newer update.
+  const catalogUpdates = new Map<string, Promise<unknown>>();
+  const queueCatalog = <T>(id: string, action: () => Promise<T>): Promise<T> => {
+    const pending = Promise.resolve(catalogUpdates.get(id)).catch(() => {}).then(action);
+    catalogUpdates.set(id, pending);
+    return pending.finally(() => {
+      if (catalogUpdates.get(id) === pending) catalogUpdates.delete(id);
+    });
+  };
+  const updateCatalog = <T>(id: string, action: RemoteAction<T>): Promise<T> => read(id, (remote, assertCurrent) => queueCatalog(id, () => {
+    assertCurrent();
+    return action(remote, assertCurrent);
+  }));
+  const queryWorkspaces = (id: string, request: ClientQueryRequest<"projects.list"> = { queryName: "projects.list", input: {} }, contextId?: unknown) =>
+    updateCatalog(id, async (_remote, assertCurrent) => {
+      const response = await target(id, contextId).query(request);
+      assertCurrent();
+      if (response.ok) await manager.syncWorkspaces(id, response.result);
+      return response;
+    });
   const cancelPending = async (): Promise<void> => {
     for (const attempt of connecting.values()) { attempt.controller.abort(); attempt.clearCredentials(); }
     connecting.clear();
@@ -114,7 +142,7 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
     const transport = await remote.transport.openContext(scope as ClientContextScope);
     if (disposed || manager.get(name) !== remote || remote.generation !== generation) { await transport.close(); throw new Error(desktopText("打开对话时连接已改变", "Connection changed while opening the conversation")); }
     const contextId = randomUUID();
-    const off = transport.subscribe({ scope: "all" }, event => emit(REMOTE_CHANNELS.event, { id: name, generation, contextId, event }));
+    const off = transport.subscribe({ scope: "all" }, event => forwardEvent({ id: name, generation, contextId, event }));
     contexts.set(contextId, { id: name, generation, transport, off }); return contextId;
   });
   handle(REMOTE_CHANNELS.closeContext, async (id, contextId) => {
@@ -122,7 +150,12 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
     contexts.delete(String(contextId)); entry.off(); await entry.transport.close();
   });
   handle(REMOTE_CHANNELS.bootstrap, (id, contextId) => read(id, () => target(idOf(id), contextId).bootstrap()));
-  handle(REMOTE_CHANNELS.query, (id: unknown, request: unknown, contextId: unknown) => read(id, () => target(idOf(id), contextId).query(parseClientQueryRequest(request))));
+  handle(REMOTE_CHANNELS.query, (id, request, contextId) => {
+    const name = idOf(id);
+    const query = parseClientQueryRequest(request);
+    if (query.queryName === "projects.list") return queryWorkspaces(name, query as ClientQueryRequest<"projects.list">, contextId);
+    return read(name, () => target(name, contextId).query(query));
+  });
   handle(REMOTE_CHANNELS.command, async (id: unknown, request: unknown, contextId: unknown) => {
     const name = idOf(id);
     manager.assertWritable(name);
@@ -132,18 +165,38 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
     catch (error) { return { ok: false, error: { code: error instanceof RemoteOperationError ? "UNAVAILABLE" : "OUTCOME_UNKNOWN", message: error instanceof Error ? error.message : desktopText("命令结果未知；未自动重发，请重新连接核对", "Command outcome is unknown; it was not resent — reconnect to verify") } }; }
   });
   handle(REMOTE_CHANNELS.directories, (id, path) => read(id, remote => remote.transport.peer.request("directories", typeof path === "string" ? { path } : {})));
-  handle(REMOTE_CHANNELS.register, (id, path) => {
+  handle(REMOTE_CHANNELS.register, async (id, path, name) => {
     if (typeof path !== "string" || !path) throw new Error(desktopText("远端目录不能为空", "Remote directory cannot be empty"));
-    manager.assertWritable(idOf(id));
-    return manager.get(idOf(id)).transport.registerWorkspace(path).then(async result => { await manager.rememberDirectory(idOf(id), path); return result; });
+    const target = idOf(id);
+    return updateCatalog(target, async (remote, assertCurrent) => {
+      manager.assertWritable(target);
+      const result = await remote.transport.registerWorkspace(path, remoteWorkspaceName(name));
+      assertCurrent();
+      await Promise.all([manager.rememberDirectory(target, path), manager.syncWorkspaces(target, result)]);
+      return result;
+    });
+  });
+  handle(REMOTE_CHANNELS.forgetWorkspace, async (id, workspaceId) => {
+    const target = idOf(id);
+    if (typeof workspaceId !== "string" || !workspaceId.trim()) throw new Error(desktopText("项目标识不能为空", "Workspace identity is required"));
+    await queueCatalog(target, () => manager.forgetWorkspace(target, workspaceId));
   });
   const emit = (channel: string, payload: unknown): void => { for (const sender of senders) { if (sender.isDestroyed()) senders.delete(sender); else sender.send(channel, payload); } };
-  const offEvent = manager.onEvent(event => emit(REMOTE_CHANNELS.event, event));
+  const forwardEvent = (envelope: { id: string; generation: number; contextId?: string; event: ClientEvent }): void => {
+    const { id, event } = envelope;
+    if (event.kind === "command.receipt" && event.receipt.status === "completed" && WORKSPACE_CATALOG_COMMANDS.has(event.receipt.commandName)) {
+      // A replayed receipt may contain an old catalog. Read the current one.
+      void queryWorkspaces(id).catch(() => {});
+    }
+    emit(REMOTE_CHANNELS.event, envelope);
+  };
+  const offEvent = manager.onEvent(forwardEvent);
   const offChanged = manager.onChanged(() => { pruneContexts(); emit(REMOTE_CHANNELS.changed, {}); });
+  const offLanguage = onDesktopLanguageChange(() => emit(REMOTE_CHANNELS.changed, {}));
   return { cancelPending, dispose() {
     disposed = true;
     void cancelPending().catch(() => {});
-    offEvent(); offChanged();
+    offEvent(); offChanged(); offLanguage();
     for (const channel of Object.values(REMOTE_CHANNELS)) if (channel !== REMOTE_CHANNELS.event && channel !== REMOTE_CHANNELS.changed) ipc.removeHandler(channel);
   } };
 }

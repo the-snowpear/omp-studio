@@ -88,7 +88,9 @@ export function richTextToComposerDoc(
           if (session) return [{ type: "chip", chip: session }];
           if (part.category === "chat") return [{ type: "text", value: part.url }];
         }
-        chip = { id: newChipId(), kind: part.category === "folder" ? "dir" : part.category === "agent" || part.url.startsWith("agent://") ? "agent" : "file", label: part.label || fileLabel(part.url), path: part.url, atom: part };
+        chip = { id: newChipId(), kind: part.category === "folder" ? "dir" : part.category === "agent" || part.url.startsWith("agent://") ? "agent" : "file", label: part.label || fileLabel(part.url), path: part.url, atom: part,
+          // `@int:<name>` is an integration switch; replayed messages keep its pill look.
+          ...(part.category === "int" ? { capability: { kind: "integration" as const, name: part.label || part.url } } : {}) };
         break;
     }
     return [{ type: "chip", chip }];

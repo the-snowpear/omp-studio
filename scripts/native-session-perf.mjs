@@ -20,6 +20,7 @@ const cpuProfile = process.argv.includes("--cpu-profile");
 const acceptance = process.argv.includes("--acceptance");
 const trace = process.argv.includes("--trace");
 const verifyReading = process.argv.includes("--verify-reading");
+const verifyComposer = process.argv.includes("--verify-composer");
 const outputRoot = resolve(process.env.OMP_NATIVE_PERF_OUTPUT ?? join(root, "outputs/perf/native-session-switch"));
 await mkdir(outputRoot, { recursive: true });
 const output = await mkdtemp(join(outputRoot, smoke ? "smoke-" : "run-"));
@@ -280,6 +281,60 @@ try {
     report.readingRestoration.actual = await restored.jsonValue();
     await restored.dispose();
     report.readingRestoration.passed = true;
+  }
+  if (verifyComposer) {
+    // No locator auto-wait, retries, or fill(). A visible editor must accept the first native click.
+    await runPhase("composer-first-click", async entry => {
+      const editor = ".cw-main-conversation #composerInput";
+      const delays = [0, 16, 50, 100, 200];
+      const count = Number(process.env.OMP_NATIVE_PERF_COMPOSER_SWITCHES ?? (smoke ? 10 : 100));
+      for (let step = 0; step < count; step++) {
+        const index = step % 3 + 1;
+        const delayMs = delays[step % delays.length];
+        const title = fixture.sessions[index].title;
+        // Capture the first presented frame. Each draft can have a different
+        // number of lines, so the previous editor's coordinates are not valid.
+        const point = await page.evaluate(async ({ editor, title }) => {
+          const field = document.querySelector(editor);
+          const previous = field.closest(".cw-document")?.dataset.conversationDocument;
+          const row = [...document.querySelectorAll("#projectList .thread")].find(el => el.textContent.includes(title));
+          if (!row?.checkVisibility()) throw new Error("Fixture row unavailable: " + title);
+          const result = window.__composerClick = {};
+          document.addEventListener("pointerdown", event => {
+            const current = document.querySelector(editor);
+            result.hit = current?.contains(event.target) && current.closest(".cw-document")?.dataset.conversationDocument !== previous;
+            result.clickMs = performance.now() - start;
+            if (!result.hit) result.obstructedBy = event.target.className;
+          }, { capture: true, once: true });
+          field.addEventListener("input", () => { result.inputMs = performance.now() - start; }, { once: true });
+          const start = performance.now();
+          row.click();
+          await new Promise(requestAnimationFrame);
+          const current = document.querySelector(editor);
+          result.firstFrameMs = performance.now() - start;
+          const rect = current.getBoundingClientRect();
+          const x = rect.left + 12, y = rect.top + Math.min(12, rect.height / 2);
+          result.interactive = !current.closest("[inert],[hidden]") && current.contains(document.elementFromPoint(x, y))
+            && current.closest(".cw-document")?.dataset.conversationDocument !== previous;
+          return { x, y };
+        }, { editor, title });
+        if (delayMs) await pause(delayMs);
+        const marker = "draft-" + step;
+        await page.mouse.click(point.x, point.y);
+        await page.keyboard.insertText(marker);
+        const result = await page.evaluate(async ({ editor, marker }) => {
+          await new Promise(requestAnimationFrame);
+          const field = document.querySelector(editor);
+          return { ...window.__composerClick, focused: field === document.activeElement,
+            received: field?.textContent.includes(marker) };
+        }, { editor, marker });
+        entry.steps.push({ index, delayMs, ...result });
+        if (!result.interactive || !result.hit || !result.focused || !result.received) {
+          throw new Error(`Composer missed the initial input at +${delayMs} ms`);
+        }
+      }
+      await select(0, { tail: false });
+    });
   }
   report.recording = await page.evaluate(() => window.ompSessionPerf.snapshot(true));
   report.finalCounters = await page.evaluate(() => window.ompSessionPerf.snapshot(true).counters);

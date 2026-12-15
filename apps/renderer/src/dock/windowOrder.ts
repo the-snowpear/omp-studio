@@ -114,5 +114,5 @@ export function useWindowOrder(order: number, options?: { id?: string | undefine
   }, [current, id, ownerId, surface, floating, visible]);
   const state = useSyncExternalStore(current.subscribe, current.getSnapshot);
   const index = state.order.includes(id) ? state.order.indexOf(id) : order;
-  return { id, index, active: state.activeId === id, raise: () => current.activate(id, ownerId) };
+  return { id, index, zIndex: 31 + index * 2, active: state.activeId === id, raise: () => current.activate(id, ownerId) };
 }

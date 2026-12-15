@@ -14,7 +14,7 @@ export function ModelAvailabilityStrip({ counts, availability, refreshing, canRe
   availability: ModelAvailability | undefined;
   refreshing: boolean;
   canRefresh: boolean;
-  /** True when the refresh goes to the current Runtime registry, false for the CLI cache only. */
+  /** Whether the page already has a Runtime connection. */
   runtimeRefresh: boolean;
   demo: boolean;
   onRefresh(): void;
@@ -31,13 +31,13 @@ export function ModelAvailabilityStrip({ counts, availability, refreshing, canRe
   const detail = verified
     ? [
         total === undefined ? undefined : tr(`${total.toLocaleString()} 个已授权模型`, `${total.toLocaleString()} authorized models`),
-        availability?.truncated ? tr("目录较大，已分页读取", "large registry, read in pages") : undefined,
+        availability?.truncated ? tr("仅显示部分模型", "Only part of the catalog is shown") : undefined,
         availability?.version ? `${tr("代次", "generation")} ${availability.version.slice(0, 8)}` : undefined,
       ].filter(Boolean).join(" · ")
     : availability?.reason ?? tr("下面是本地配置与静态推荐目录，可以照常编辑，但不代表已授权或可调用。", "Below are local configuration and static recommendations. You can edit them, but they do not mean a model is authorized or callable.");
   const refreshTip = runtimeRefresh
     ? tr("让当前 Runtime 重新拉取在线目录与凭据授权，完成后重读", "Ask the current Runtime to re-fetch online catalogs and credential grants, then reload")
-    : tr("没有运行中的 Runtime：只更新留给之后会话的 CLI 缓存，本页仍为未验证", "No running Runtime: only refreshes the CLI cache for later sessions; this page stays unverified");
+    : tr("尝试连接当前工作区的 Runtime 并刷新授权目录。没有工作区时仅更新本地缓存。", "Connect to the workspace Runtime and refresh authorized models. Without a workspace, only the local cache is updated.");
   /* Verified is the normal state: fold the model total into the counts and keep the rest in a tip.
      Unverified means the list below is not authoritative, so it gets its own visible line. */
   const verifiedCounts = verified && total !== undefined ? `${counts} · ${tr(`${total.toLocaleString()} 个已授权模型`, `${total.toLocaleString()} authorized models`)}` : counts;
@@ -56,7 +56,7 @@ export function ModelAvailabilityStrip({ counts, availability, refreshing, canRe
     <div className="mc-pv-head-acts">
       <button type="button" className="btn outline" disabled={!canRefresh || refreshing} data-tip={refreshTip} onClick={onRefresh}>
         {refreshing ? <span className="spinner" aria-hidden="true" /> : <Icon name="refresh" extra="sm" />}
-        {runtimeRefresh ? tr("刷新授权目录", "Refresh authorized models") : tr("刷新本地缓存", "Refresh CLI cache")}
+        {runtimeRefresh ? tr("刷新授权目录", "Refresh authorized models") : tr("刷新模型状态", "Refresh model status")}
       </button>
       {children}
     </div>

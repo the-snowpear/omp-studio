@@ -48,7 +48,8 @@ async function fixture(keyless = false) {
 		},
 	};
 	await Bun.write(modelsPath, JSON.stringify(config));
-	const auth = await AuthStorage.create(":memory:");
+	const authPath = path.join(directory.path(), "auth.db");
+	const auth = await AuthStorage.create(authPath);
 	// Disable bundled providers so the test never consumes inherited provider credentials or routes.
 	const settings = Settings.isolated({ disabledProviders: getBundledProviders() });
 	let fetches = 0;
@@ -70,6 +71,7 @@ async function fixture(keyless = false) {
 		})) as ModelAvailablePage;
 	return {
 		auth,
+		authPath,
 		registry,
 		settings,
 		session,
@@ -452,6 +454,15 @@ test("keyless native models remain selectable and frozen pages cannot be changed
 		})) as ModelAvailablePage;
 		expect(complete.models.map(model => model.id)).toEqual(["alpha", "beta"]);
 		const first = await f.read();
+		const proof = (await f.service.available({
+			kind: "models.available.read",
+			sessionId: f.session.sessionId,
+			cursor: first.cursor,
+			limit: 0,
+		})) as ModelAvailablePage;
+		expect(proof.models).toEqual([]);
+		expect(proof.version).toBe(first.version);
+		expect(proof.nextCursor).toBeUndefined();
 		first.models[0]!.cost!.input = 999;
 		first.models[0]!.thinkingConfig!.efforts = ["max"];
 		const replay = await f.read(first.cursor);
@@ -466,6 +477,31 @@ test("keyless native models remain selectable and frozen pages cannot be changed
 		).toEqual({ released: true });
 		await expect(f.read(first.nextCursor)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
 	} finally {
+		await f.close();
+	}
+});
+
+test("a zero-row proof notices external credentials and models.yml changes without discovery", async () => {
+	const f = await fixture();
+	const writer = await AuthStorage.create(f.authPath);
+	const prove = (page: ModelAvailablePage) =>
+		f.service.available({
+			kind: "models.available.read",
+			sessionId: f.session.sessionId,
+			cursor: page.cursor,
+			limit: 0,
+		});
+	try {
+		const empty = await f.read();
+		await writer.credentials.upsert(provider, { type: "api_key", key: "external-key", source: "login" });
+		await expect(prove(empty)).rejects.toMatchObject({ code: "COMMAND_BLOCKED", retryable: true });
+		const current = await f.read();
+		expect(current.models[0]?.id).toBe("alpha");
+		await Bun.write(f.modelsPath, JSON.stringify({ providers: {} }));
+		await expect(prove(current)).rejects.toMatchObject({ code: "COMMAND_BLOCKED", retryable: true });
+		expect((await f.read()).models).toEqual([]);
+	} finally {
+		writer.close();
 		await f.close();
 	}
 });
@@ -568,6 +604,13 @@ test("native Judge kinds, complete rates and thinking survive projection without
 	expect(result.pricing?.longContext?.inputThreshold).toBe(1000);
 	expect(result.pricing?.timeBased?.effectiveRates?.[0]?.input).toBe(2);
 	expect(result.discovery).toMatchObject({ source: "cache", stale: true });
+	const unpriced = getBundledModel("cursor", "composer-1")!;
+	expect(projectAvailableRuntimeModel(unpriced).pricingStatus).toBe("unknown");
+	expect(projectAvailableRuntimeModel(unpriced).intelligenceScore).toBeUndefined();
+	const scored = getBundledModel("google", "gemini-3.5-flash-lite")!;
+	expect(typeof scored.int).toBe("number");
+	expect(projectAvailableRuntimeModel(scored).intelligenceScore).toBe(scored.int ?? undefined);
+	expect(projectAvailableRuntimeModel({ ...unpriced, pricingStatus: "free" }).pricingStatus).toBe("free");
 	expect(JSON.stringify(result)).not.toContain("secret");
 	expect(result).not.toHaveProperty("headers");
 	expect(result).not.toHaveProperty("resolveHeaders");
@@ -617,5 +660,26 @@ test("large catalogs are bounded, old leases are evicted and expired cursors req
 		}
 	} finally {
 		store.clear();
+	}
+});
+
+test("an ordinary continuation reuses the lease without polling or loading a catalog again", async () => {
+	const f = await fixture(true);
+	try {
+		const first = await f.read();
+		const registry = f.session.modelRegistry;
+		const original = registry.refreshIfStale.bind(registry);
+		let calls = 0;
+		registry.refreshIfStale = async localOnly => {
+			calls++;
+			expect(localOnly).toBe(true);
+			return original(localOnly);
+		};
+		await f.read(first.nextCursor);
+		expect(calls).toBe(0);
+		await f.read();
+		expect(calls).toBe(1);
+	} finally {
+		await f.close();
 	}
 });

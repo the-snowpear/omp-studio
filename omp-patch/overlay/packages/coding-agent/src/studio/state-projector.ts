@@ -8,7 +8,11 @@ import {
 	StudioGenerationSpeedCollector,
 } from "./generation-speed";
 import * as AIError from "@oh-my-pi/pi-ai/error";
+import { requestStall, watchRequestStall } from "./services/request-diagnostics-service";
+import { watchShellOutput } from "./services/job-output";
 import { readStudioPtyInputWaits } from "./services/job-inspect";
+import { readSessionCapabilities } from "./services/composer-mentions-service";
+import { MENTIONABLE_PRELUDES } from "../eval/mentionable-preludes";
 import { sessionWaitingForApproval } from "./services/pending-approvals";
 import { onAgentMeshRosterChanged } from "../irc/mesh";
 import { onDownloadActivity } from "../downloads/activity";
@@ -102,6 +106,7 @@ function truncatePlanBody(body: string): string {
 
 export class StudioStateProjector {
 	#unsubscribeEvaluations: (() => void) | undefined;
+	#unsubscribeTan: (() => void) | undefined;
 	readonly #runtime: StudioHostRuntime;
 	readonly #pauseService: StudioPauseService;
 	readonly #loopService: StudioLoopService;
@@ -122,7 +127,9 @@ export class StudioStateProjector {
 	readonly #unsubscribeAgents: () => void;
 	#unsubscribeJobs: () => void = () => {};
 	#unsubscribeMemoryCredential: () => void = () => {};
+	#unsubscribeCapabilities: () => void = () => {};
 	#unsubscribeSessionTitle: () => void = () => {};
+	#unsubscribeRequests: () => void = () => {};
 	#unsubscribeScheduledPrompts: () => void = () => {};
 	readonly #unsubscribeSessionChange: () => void;
 	readonly #unsubscribeConversation: () => void;
@@ -242,9 +249,11 @@ export class StudioStateProjector {
 			};
 			// Widgets refresh in the background while shown; their registry pushes
 			// those repaints separately from job state changes.
+			const unsubscribeOutput = manager && watchShellOutput(manager, onJobsChanged);
 			const unsubscribeJobs = manager?.onJobsChanged(onJobsChanged) ?? (() => {});
 			const unsubscribeWidgets = manager?.widgets?.subscribe(onJobsChanged) ?? (() => {});
 			unsubscribeJobManager = () => {
+				unsubscribeOutput?.();
 				unsubscribeJobs();
 				unsubscribeWidgets();
 			};
@@ -259,6 +268,21 @@ export class StudioStateProjector {
 				: () => {};
 		};
 		bindMemoryCredential();
+		const bindCapabilities = (): void => {
+			this.#unsubscribeCapabilities();
+			const tools = runtime.session.studioToolSession;
+			const commit = () => this.#scheduleStateCommit();
+			const listeners = tools
+				? [
+						...MENTIONABLE_PRELUDES.map(prelude => prelude.setting.listen(tools.settings, commit)),
+						tools.mcpManager?.addToolsChangedListener(commit),
+					]
+				: [];
+			this.#unsubscribeCapabilities = () => {
+				for (const unsubscribe of listeners) unsubscribe?.();
+			};
+		};
+		bindCapabilities();
 		this.#unsubscribeJobs = () => unsubscribeJobManager();
 		let boundTitleManager: SessionTitlePort | undefined;
 		const bindSessionTitle = (): void => {
@@ -286,6 +310,15 @@ export class StudioStateProjector {
 				runtime.session.scheduledPrompts?.subscribe(() => this.commitStateChange()) ?? (() => {});
 		};
 		bindScheduledPrompts();
+		const bindRequests = () => {
+			this.#unsubscribeRequests();
+			const residency = runtime.workerResidency?.() ?? "active";
+			this.#unsubscribeRequests =
+				residency === "active" || residency === "sleeping"
+					? watchRequestStall(runtime.session.requests, () => this.#scheduleStateCommit())
+					: () => {};
+		};
+		bindRequests();
 		this.#unsubscribeSessionChange =
 			typeof runtime.session.registerSessionChangeCallback === "function"
 				? runtime.session.registerSessionChangeCallback(() => {
@@ -294,13 +327,18 @@ export class StudioStateProjector {
 						this.refreshTelemetry();
 						bindJobManager();
 						bindMemoryCredential();
+						bindCapabilities();
 						bindSessionTitle();
 						bindScheduledPrompts();
+						bindRequests();
 						this.commitStateChange();
 					})
 				: () => {};
 		this.#unsubscribeEvaluations = runtime.services.workbench?.evaluations?.subscribe((id, revision) =>
 			this.#emitEvent({ kind: "evaluation.changed", id, revision }),
+		);
+		this.#unsubscribeTan = runtime.services.tan?.onChange?.((sessionId, tan) =>
+			this.#emitEvent({ kind: "tan.changed", sessionId, tan }),
 		);
 		this.#unsubscribeConversation =
 			runtime.services.conversation?.onEvent(event => this.#emitConversation(event)) ?? (() => {});
@@ -308,8 +346,10 @@ export class StudioStateProjector {
 			runtime.onWorkerStateChange?.(() => {
 				bindJobManager();
 				bindMemoryCredential();
+				bindCapabilities();
 				bindSessionTitle();
 				bindScheduledPrompts();
+				bindRequests();
 				this.commitStateChange();
 			}) ?? (() => {});
 	}
@@ -340,6 +380,7 @@ export class StudioStateProjector {
 		) {
 			return cloneSnapshot({
 				...this.#committedSnapshot,
+				requestStall: undefined,
 				workerResidency,
 				workerGeneration,
 				stateVersion: this.stateVersion,
@@ -347,6 +388,7 @@ export class StudioStateProjector {
 		}
 		const sessionManager = this.#runtime.sessionManager as SessionTitlePort | undefined;
 		const sessionTitle = sessionManager?.getSessionName?.();
+		const header = this.#runtime.sessionManager?.getHeader?.();
 		const modes = this.#modeService.state();
 		const plan = modes.plan;
 		const goal = modes.goal;
@@ -379,15 +421,18 @@ export class StudioStateProjector {
 			runtimeEpoch: this.#runtime.runtimeEpoch,
 			stateVersion: this.stateVersion,
 			sessionId: this.#runtime.sessionId,
-			...(this.#runtime.resumedFromSessionId ? { resumedFromSessionId: this.#runtime.resumedFromSessionId } : {}),
-			...(this.#runtime.sessionManager?.getHeader?.()?.continuationOf
-				? { continuationOf: this.#runtime.sessionManager.getHeader()!.continuationOf }
+			...(header?.studioSessionKind === "chat"
+				? { sessionKind: "chat", chatSystemPrompt: header.studioChatSystemPrompt ?? { mode: "default" } }
 				: {}),
+			...(this.#runtime.resumedFromSessionId ? { resumedFromSessionId: this.#runtime.resumedFromSessionId } : {}),
+			...(header?.continuationOf ? { continuationOf: header.continuationOf } : {}),
 			workerResidency,
 			workerGeneration,
 			...(sessionTitle === undefined ? {} : { sessionTitle }),
 			...(sessionManager?.titleSource === undefined ? {} : { sessionTitleSource: sessionManager.titleSource }),
 			isStreaming: this.#runtime.session.isStreaming,
+			requestStall: requestStall(this.#runtime.session.requests?.live, rootAgentId),
+			sessionCapabilities: readSessionCapabilities(this.#runtime.session),
 			isCompacting: this.#runtime.session.isCompacting,
 			...(this.#hintJobs.size
 				? {
@@ -688,7 +733,6 @@ export class StudioStateProjector {
 			this.#speedSession = session;
 			this.#speedSessionId = sessionId;
 			this.#speedTokenizer = undefined;
-			const manager = this.#runtime.sessionManager;
 			this.#generationSpeed = new StudioGenerationSpeedCollector(
 				buildGenerationSpeedTelemetry(sessionId, session.messages, branch),
 				text => {
@@ -698,7 +742,8 @@ export class StudioStateProjector {
 					}
 					return this.#speedTokenizer.tokenizer.countTokens(text);
 				},
-				trace => manager.appendCustomEntry?.(GENERATION_SPEED_ENTRY, { sessionId, trace }),
+				// Worker revival replaces the manager behind the same session slot and id.
+				trace => session.sessionManager?.appendCustomEntry?.(GENERATION_SPEED_ENTRY, { sessionId, trace }),
 			);
 		} else if (branch !== this.#speedBranch) {
 			// Normal appends grow the same read-only view; navigation/rebuild replaces it.
@@ -837,6 +882,7 @@ export class StudioStateProjector {
 		this.#stateCommitTimer = undefined;
 		this.#stateCommitQueued = false;
 		this.#unsubscribeEvaluations?.();
+		this.#unsubscribeTan?.();
 		clearInterval(this.#pauseRefresh);
 		if (this.#telemetryTimer !== undefined) clearTimeout(this.#telemetryTimer);
 		this.#telemetryTimer = undefined;
@@ -851,8 +897,10 @@ export class StudioStateProjector {
 		this.#unsubscribeAgents();
 		this.#unsubscribeJobs();
 		this.#unsubscribeMemoryCredential();
+		this.#unsubscribeCapabilities();
 		this.#unsubscribeSessionTitle();
 		this.#unsubscribeScheduledPrompts();
+		this.#unsubscribeRequests();
 		this.#unsubscribeSessionChange();
 		this.#unsubscribeConversation();
 		this.#unsubscribeWorker();

@@ -2,15 +2,18 @@ import { MODEL_SPEECH_FORMATS, MODEL_THINKING_FORMATS } from "@omp-studio/client
 import { AppSelect } from "../../AppSelect";
 import { useI18n } from "../../i18n";
 import { ModelCompatControl } from "./ProviderControls";
+import { parseExtraBody } from "./drafts";
 import type { SharedModelForm } from "./types";
 import "./modelRequestFields.css";
 
-export function ModelRequestFields({ draft, onChange }: {
+export function ModelRequestFields({ draft, onChange, extraBodySupported }: {
+  extraBodySupported?: boolean;
   draft: SharedModelForm;
   onChange: (patch: Partial<SharedModelForm>) => void;
 }) {
   const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
+  const invalidBody = parseExtraBody(draft.extraBodyText) === null;
   const formats = [...new Set([...MODEL_THINKING_FORMATS, draft.thinkingFormat])].filter(Boolean);
   return <>
     <ModelCompatControl label={zh ? "支持禁用工具选择" : "Supports tool choice none"} value={draft.supportsNoneToolChoice} onChange={supportsNoneToolChoice => onChange({ supportsNoneToolChoice })} />
@@ -31,6 +34,14 @@ export function ModelRequestFields({ draft, onChange }: {
     </label>
     <label className="field">{zh ? "语音模型默认音色" : "Default speech voice"}
       <input className="input mono" placeholder={t("common.inherit")} value={draft.voice} onChange={event => onChange({ voice: event.target.value })} />
+    </label>
+    <label className="field model-extra-body">
+      <span>{zh ? "附加请求字段" : "Extra request fields"} · <code>compat.extraBody</code></span>
+      <textarea className="input mono" rows={4} spellCheck={false} aria-label="compat.extraBody" aria-invalid={invalidBody}
+        placeholder={'{ "quality": "high" }'} value={draft.extraBodyText} onChange={event => onChange({ extraBodyText: event.target.value })} />
+      {invalidBody ? <span role="alert">{zh ? "请输入有效的 JSON 对象，不能是数组、标量或 null。" : "Enter a valid JSON object. Arrays, scalars and null are invalid."}</span>
+        : <span className="muted tiny">{extraBodySupported ? (zh ? "此模型支持附加请求字段。" : "This model supports extra request fields. ") : ""}
+          {zh ? "留空移除覆盖，沿用默认请求。" : "Leave blank to remove the override and inherit defaults."}</span>}
     </label>
     <fieldset className="field model-speech-formats">
       <legend>{zh ? "支持的语音格式" : "Supported speech formats"}</legend>

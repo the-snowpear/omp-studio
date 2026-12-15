@@ -4,7 +4,12 @@ export type MediaRequest =
   | { type: "video"; model: string; prompt?: string; duration?: number; resolution?: string; aspectRatio?: string; size?: string; firstFrame?: string; lastFrame?: string; references?: Array<{ artifactId: string; type: "image" | "audio" | "video" }>; generateAudio?: boolean; seed?: number; creativity?: number; upscaleFactor?: number; providerOptions?: Record<string, unknown> }
   | { type: "transcription"; model?: string; audioArtifact: string; language?: string; prompt?: string; timestamps?: "none" | "segment" | "word"; temperature?: number }
   | { type: "speech"; model?: string; text: string; voice?: string; format: "mp3" | "wav" | "pcm" | "opus" | "aac" | "flac"; speed?: number; sampleRate?: number; bitRate?: number; instructions?: string };
-export interface MediaModelChoice { selector: string; name: string; kind: MediaKind; api: string; local: boolean; parameters: string[]; formats?: string[]; voices?: Array<{ id: string; label: string }> }
+export interface MediaModelChoice {
+  selector: string; name: string; kind: MediaKind; api: string; local: boolean; parameters: string[];
+  formats?: string[]; voices?: Array<{ id: string; label: string }>;
+  /** The transport honors compat.extraBody from the model configuration. */
+  extraBodySupported?: boolean;
+}
 export interface MediaJob {
   id: string; sessionId: string; type: MediaKind; state: "queued" | "running" | "waiting" | "paused" | "completed" | "cancelled" | "failed" | "interrupted";
   createdAt: number; updatedAt: number; model?: string; cost?: number; error?: string; canResume: boolean; outputCount: number;

@@ -30,6 +30,9 @@ it("shares an in-flight module across instances and renders as soon as it resolv
   let resolve!: (module: { default: () => React.ReactNode }) => void;
   const load = vi.fn(() => new Promise<{ default: () => React.ReactNode }>(done => { resolve = done; }));
   const Panel = lazyPanel(load);
+  const preload = Panel.preload();
+  expect(Panel.preload()).toBe(preload);
+  expect(load).toHaveBeenCalledOnce();
   const first = render(<Panel />);
   render(<Panel />);
   expect(load).toHaveBeenCalledOnce();

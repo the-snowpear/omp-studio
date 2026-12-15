@@ -39,6 +39,12 @@ export function buildModelCatalog(models, upstreamCommit, aliases = {}, nativePr
       if (typeof model.supportsTools === "boolean") values.tools = model.supportsTools;
       const cost = normalizeCost(model.cost);
       if (cost) values.cost = cost;
+      const hasRate = cost && Object.values(cost).some(rate => rate > 0);
+      const pricingStatus = hasRate ? "known" : model.pricingStatus ?? "unknown";
+      const pricing = model.cost?.longContext || model.cost?.timeBased ? {
+        ...(model.cost.longContext ? { longContext: model.cost.longContext } : {}),
+        ...(model.cost.timeBased ? { timeBased: model.cost.timeBased } : {}),
+      } : undefined;
       const nativeOnly = model.thinking && (runtimeThinkingFields.some(field => model.thinking[field]) || (model.requestModelId && model.requestModelId !== model.id));
       if (model.thinking && (!nativeOnly || model.thinking.unverified === true)) {
         values.thinkingConfig = Object.fromEntries(thinkingFields.filter(field => model.thinking[field] !== undefined).map(field => [field, model.thinking[field]]));
@@ -51,6 +57,8 @@ export function buildModelCatalog(models, upstreamCommit, aliases = {}, nativePr
       const key = `${provider}/${model.api}/${model.id}`;
       byKey.set(key, {
         key, provider, id: model.id, name: model.name || model.id, api: model.api,
+        ...(Number.isFinite(model.int) ? { intelligenceScore: model.int } : {}),
+        pricingStatus, ...(pricing ? { pricing } : {}),
         ...(model.kind ? { kind: model.kind } : {}),
         ...(model.providerType ? { providerType: model.providerType } : {}),
         ...(model.webSearch ? { webSearch: model.webSearch } : {}),
@@ -102,7 +110,9 @@ export async function generateModelCatalog(check = false) {
       const rows = Object.values(models[provider.id] || {});
       const api = apiRouteFor(provider.id, provider.defaultModel)?.api || rows[0]?.api || provider.seed?.models[0]?.api;
       const endpoint = getDefaultModelDiscoveryBaseUrl(provider.id) || rows[0]?.baseUrl || provider.seed?.models[0]?.baseUrl;
-      return { id: provider.id, name: authPolicyFor(provider.id)?.name || provider.discovery?.label || provider.id,
+      const policy = authPolicyFor(provider.id);
+      return { id: provider.id, name: policy?.name || provider.discovery?.label || provider.id,
+        ...(policy?.disabledFrom === undefined ? {} : { disabledFrom: new Date(policy.disabledFrom).toISOString() }),
         credentialScoped: isCredentialScopedModelCacheProvider(provider.id), authoritative: provider.dynamicModelsAuthoritative === true,
         ...(api ? { api } : {}), ...(endpoint ? { endpoint } : {}), kinds: [...new Set(rows.map(model => modelKind(model)))] };
     });

@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
-import { appendFile, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { CHAT_SYSTEM_PROMPT_MAX_BYTES, CHAT_WORKSPACE_ID } from "@omp-studio/studio-protocol";
 import {
   defaultOmpSessionsRoot,
   scanSessionCatalog,
+  StudioSessionArchiveReader,
+  StudioSessionArchiveService,
+  StudioSessionDeleteService,
   SESSION_PIN_ID_MAX_CHARS,
   SESSION_PINS_MAX_BYTES,
   SESSION_PINS_MAX_ENTRIES,
@@ -22,6 +26,12 @@ async function sessionFile(
   const path = join(directory, `${name}.jsonl`);
   await writeFile(path, `${JSON.stringify(header)}\n${JSON.stringify({ type: "message", message: { role: "user", content: "secret body" } })}\n`);
   return path;
+}
+
+function fixedTitleSlot(title: string): string {
+  const slot = { type: "title", v: 1, title, updatedAt: "2026-08-24T00:00:00.000Z", pad: "" };
+  slot.pad = " ".repeat(255 - Buffer.byteLength(JSON.stringify(slot)));
+  return JSON.stringify(slot) + "\n";
 }
 
 test("catalog keeps persisted approval waits beyond the title prefix and clears nested waits on parent repair", async () => {
@@ -120,6 +130,20 @@ test("session catalog distinguishes Studio and CLI sessions and supports the vis
   assert.deepEqual(new Set(all.sessions.map((entry) => `${entry.sessionId}:${entry.origin}`)), new Set(["studio-id:studio", "cli-id:cli"]));
   assert.ok(!JSON.stringify(all).includes("C:\\secret"));
   assert.ok(!JSON.stringify(all).includes("secret body"));
+});
+
+test("session catalog links forks to their source session without exposing its file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-forks-"));
+  const sourceFile = "C:\\secret\\sessions\\--p--\\2026-08-10T00-00-00-000Z_0196a1b2-source.jsonl";
+  const header = (id: string, extra: Record<string, unknown>) => ({ type: "session", id, studioOrigin: "studio-host", ...extra });
+  await sessionFile(root, "source", header("0196a1b2-source", {}));
+  await sessionFile(root, "studio-fork", header("studio-fork", { parentSession: sourceFile }));
+  await sessionFile(root, "cli-fork", header("cli-fork", { parentSession: "0196a1b2-source" }));
+  await sessionFile(root, "continued", header("continued", { parentSession: "0196a1b2-source", continuationOf: "0196a1b2-source" }));
+  const { sessions } = await scanSessionCatalog({ sessionsRoot: root, archiveRoot: join(root, "missing") });
+  const parents = Object.fromEntries(sessions.map(entry => [entry.sessionId, entry.forkedFromSessionId]));
+  assert.deepEqual(parents, { "0196a1b2-source": undefined, "studio-fork": "0196a1b2-source", "cli-fork": "0196a1b2-source", continued: undefined });
+  assert.ok(!JSON.stringify(sessions).includes("secret"));
 });
 
 test("session catalog hides Runtime metadata-only sessions until the first message", async () => {
@@ -425,17 +449,12 @@ test("session catalog prefers live title slots and title_change entries over sta
   await mkdir(project, { recursive: true });
 
   // Case 1: Fixed-width 256-byte title slot updated in place while file size and mtime stay identical.
-  const fixedSlot = (title: string): string => {
-    const base = JSON.stringify({ type: "title", v: 1, title, updatedAt: "2026-08-24T00:00:00.000Z", pad: "" });
-    const pad = " ".repeat(Math.max(0, 255 - Buffer.byteLength(base, "utf8")));
-    return `${JSON.stringify({ type: "title", v: 1, title, updatedAt: "2026-08-24T00:00:00.000Z", pad })}\n`;
-  };
   const liveFile = join(project, "live-slot.jsonl");
   const restLines = [
     JSON.stringify({ type: "session", id: "slot-session", timestamp: "2026-08-24T00:00:00.000Z", studioOrigin: "studio-host" }),
     JSON.stringify({ type: "message", message: { role: "user", content: "review session title pipeline" } }),
   ].join("\n") + "\n";
-  await writeFile(liveFile, fixedSlot("") + restLines);
+  await writeFile(liveFile, fixedTitleSlot("") + restLines);
   const { utimes } = await import("node:fs/promises");
   const fixedTime = new Date("2026-08-24T00:00:05.000Z");
   await utimes(liveFile, fixedTime, fixedTime);
@@ -443,7 +462,7 @@ test("session catalog prefers live title slots and title_change entries over sta
   const initialScan = await scanSessionCatalog({ sessionsRoot: root });
   assert.equal(initialScan.sessions.find((entry) => entry.sessionId === "slot-session")?.title, undefined);
 
-  await writeFile(liveFile, fixedSlot("Updated in-place slot title") + restLines);
+  await writeFile(liveFile, fixedTitleSlot("Updated in-place slot title") + restLines);
   await utimes(liveFile, fixedTime, fixedTime);
 
   const updatedScan = await scanSessionCatalog({ sessionsRoot: root });
@@ -531,4 +550,146 @@ test("catalog caches old untitled sessions and empty shells while refreshing act
     syncBuiltinESMExports();
     await fsPromises.rm(root, { recursive: true, force: true });
   }
+});
+
+test("a Chat whose header ends at the prefix boundary remains visible after its first message", async t => {
+  const sessionsRoot = await mkdtemp(join(tmpdir(), "omp-studio-chat-boundary-"));
+  t.after(() => rm(sessionsRoot, { recursive: true, force: true }));
+  const title = fixedTitleSlot("At the boundary");
+  const header = { type: "session", id: "boundary", studioOrigin: "studio-host", studioSessionKind: "chat",
+    studioChatSystemPrompt: { mode: "custom", text: "" } };
+  const remaining = 64 * 1024 - Buffer.byteLength(title + JSON.stringify(header) + "\n");
+  // JSON encodes a control character as six bytes. Fill the rest with literal ASCII.
+  header.studioChatSystemPrompt.text = "\u0001".repeat(Math.floor(remaining / 6)) + "x".repeat(remaining % 6);
+  const file = join(sessionsRoot, "boundary.jsonl");
+  await writeFile(file, title + JSON.stringify(header) + "\n");
+  assert.deepEqual((await scanSessionCatalog({ sessionsRoot })).sessions, []);
+  await appendFile(file, JSON.stringify({ type: "message", message: { role: "user", content: "hello" } }) + "\n");
+  assert.deepEqual((await scanSessionCatalog({ sessionsRoot })).sessions.map(row => row.sessionId), ["boundary"]);
+});
+
+for (const hasTitleSlot of [false, true]) {
+  test(`a Chat with a long custom prompt can be located, archived, read and deleted (title slot: ${hasTitleSlot})`, async t => {
+    const root = await mkdtemp(join(tmpdir(), "omp-studio-chat-catalog-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const cwd = join(root, "chat", "work");
+    const sessionsRoot = join(root, "sessions");
+    const archiveRoot = join(root, "archive");
+    await mkdir(cwd, { recursive: true });
+    await mkdir(sessionsRoot);
+    const sessionId = "chat-long-prompt";
+    const transcript = join(sessionsRoot, sessionId + ".jsonl");
+    const titleSlot = hasTitleSlot ? fixedTitleSlot("Long custom prompt") : "";
+    await writeFile(transcript, titleSlot + [
+      { type: "session", id: sessionId, version: 3, cwd, studioOrigin: "studio-host", studioSessionKind: "chat",
+        studioChatSystemPrompt: { mode: "custom", text: "\u0001".repeat(CHAT_SYSTEM_PROMPT_MAX_BYTES) } },
+      { type: "message", id: "m1", parentId: null, message: { role: "user", content: "hello" } },
+    ].map(record => JSON.stringify(record)).join("\n") + "\n");
+    const settings = { sessionsRoot, archiveRoot, allowedCwd: cwd };
+    const workspaces = [{ workspaceId: CHAT_WORKSPACE_ID, canonicalPath: cwd }];
+    const located = await scanSessionCatalog({ sessionsRoot, archiveRoot,
+      locate: { sessionId: "chat-long", allowPrefix: true, workspaces },
+    });
+    assert.deepEqual(located.sessions.map(row => [row.sessionId, row.workspaceId, row.sessionKind]), [
+      [sessionId, CHAT_WORKSPACE_ID, "chat"],
+    ]);
+    assert.equal("chatSystemPrompt" in located.sessions[0]!, false);
+
+    const archive = new StudioSessionArchiveService(settings);
+    await archive.archive(sessionId, { skipWriteGrace: true });
+    await assert.rejects(() => lstat(transcript), { code: "ENOENT" });
+    const reader = new StudioSessionArchiveReader(settings);
+    const page = await reader.readPage({ sessionId });
+    assert.equal(page.items.length, 1);
+    assert.equal(page.items[0]?.kind, "message");
+    assert.equal((await scanSessionCatalog(settings)).sessions[0]?.sessionKind, "chat");
+
+    await new StudioSessionDeleteService(settings).delete(sessionId, { archivedOnly: true });
+    assert.deepEqual((await scanSessionCatalog(settings)).sessions, []);
+  });
+}
+
+test("catalog follows native fork origins and updates sibling leaves after append", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-lineage-"));
+  try {
+    const source = join(root, "source.jsonl"), child = join(root, "fork.jsonl");
+    const user = (id: string, parentId: string | null, content: string) => ({ type: "message", id, parentId, timestamp: "2026-11-01T00:00:00Z", message: { role: "user", content } });
+    const encode = (rows: unknown[]) => rows.map(row => JSON.stringify(row)).join("\n") + "\n";
+    await writeFile(source, encode([{ type: "session", id: "root", cwd: root, studioOrigin: "studio-host" }, user("u", null, "Original prompt"), user("a", "u", "First branch")]));
+    await writeFile(child, encode([{ type: "session", id: "fork", cwd: root, studioOrigin: "studio-host", branchOf: "root", forkedAt: "u", parentSession: source }, user("u", null, "Original prompt"), user("b", "u", "Other choice")]));
+    const list = async () => (await scanSessionCatalog({ sessionsRoot: root })).sessions;
+    const initial = await list();
+    assert.equal(initial.find(row => row.sessionId === "root")?.branchCount, 1);
+    assert.equal(initial.find(row => row.sessionId === "fork")?.parentSessionId, "root");
+    assert.equal(initial.find(row => row.sessionId === "fork")?.forkPointId, "u");
+    assert.equal(initial.find(row => row.sessionId === "root")?.branches?.find(row => row.sessionId === "fork")?.firstPrompt, "Other choice");
+    await appendFile(source, encode([user("c", "u", "Another branch")]));
+    const updated = await list();
+    const family = updated.find(row => row.sessionId === "root")!;
+    assert.equal(family.branchCount, 2);
+    assert.ok(family.branches?.some(row => row.leafId === "a" && row.firstPrompt === "First branch"));
+    assert.ok(!JSON.stringify(updated).includes(source));
+    // A larger replacement is not an append. Only the independently forked session survives.
+    const replacement = join(root, "rewound.tmp");
+    await writeFile(replacement, encode([{ type: "session", id: "root", cwd: root, studioOrigin: "studio-host" }, user("u", null, "Original prompt"),
+      { type: "custom", id: "cursor", parentId: "u", activeLeafId: "u", customType: "studio-active-leaf", data: " ".repeat(600) },
+      user("revised", "u", "Revised prompt")]));
+    await fsPromises.rename(replacement, source);
+    const rewound = (await list()).find(row => row.sessionId === "root")!;
+    assert.equal(rewound.branchCount, 1);
+    assert.ok(!rewound.branches?.some(row => row.leafId === "a" || row.leafId === "c"));
+  } finally { await fsPromises.rm(root, { recursive: true, force: true }); }
+});
+
+test("empty failures before compaction do not inflate the sidebar, but a partial reply remains reachable", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-branches-"));
+  try {
+    const file = join(root, "run.jsonl");
+    const reply = (id: string, parentId: string, stopReason: string, text = "") => ({
+      type: "message", id, parentId, message: { role: "assistant", stopReason, content: text ? [{ type: "text", text }] : [] },
+    });
+    const line = (entry: unknown) => JSON.stringify(entry) + "\n";
+    await writeFile(file, [
+      { type: "session", id: "s", cwd: root, studioOrigin: "studio-host" },
+      { type: "message", id: "start", parentId: null, message: { role: "user", content: "hello" } },
+      reply("failed", "start", "error"), { type: "compaction", id: "compact", parentId: "start" },
+      reply("continued", "compact", "stop", "done"), reply("cancelled", "continued", "aborted"),
+    ].map(line).join(""));
+    const scan = async () => (await scanSessionCatalog({ sessionsRoot: root })).sessions[0]!;
+    assert.equal((await scan()).branches, undefined);
+    await appendFile(file, line(reply("partial", "start", "aborted", "an alternative")));
+    assert.deepEqual((await scan()).branches?.map(branch => branch.leafId), ["continued", "partial"]);
+  } finally { await fsPromises.rm(root, { recursive: true, force: true }); }
+});
+
+test("a fork follows its source path after more turns, with a shared prefix kept under the session", async t => {
+  const root = await mkdtemp(join(tmpdir(), "studio-source-path-"));
+  t.after(() => fsPromises.rm(root, { recursive: true, force: true }));
+  const message = (id: string, parentId: string | null) => ({ type: "message", id, parentId, message: { role: "user", content: id } });
+  const encode = (...rows: object[]) => rows.map(row => JSON.stringify(row)).join("\n") + "\n";
+  const save = (id: string, extra: object, ...messages: object[]) => writeFile(join(root, id + ".jsonl"),
+    encode({ type: "session", id, studioOrigin: "studio-host", cwd: root, ...extra }, ...messages));
+  await save("source", {}, message("common", null), message("left", "common"), message("right", "common"));
+  await save("child", { branchOf: "source", forkedAt: "left" }, message("x", null));
+  await save("shared", { branchOf: "source", forkedAt: "common" }, message("y", null));
+  await save("old", { parentSession: "source" }, message("z", null));
+  await save("copy", { parentSession: "source", continuationOf: "source" }, message("q", null));
+  await save("foreign", { cwd: join(root, "different"), branchOf: "source" }, message("q", null));
+  const scan = async () => new Map((await scanSessionCatalog({ sessionsRoot: root, archiveRoot: join(root, "none") }))
+    .sessions.map(row => [row.sessionId, row]));
+  const before = await scan();
+  assert.equal(before.get("child")?.originLeafId, "left");
+  assert.equal(before.get("shared")?.originLeafId, undefined);
+  assert.equal(before.get("shared")?.parentSessionId, "source");
+  assert.equal(before.get("old")?.parentSessionId, "source");
+  assert.equal(before.get("copy")?.parentSessionId, undefined);
+  assert.equal(before.get("foreign")?.parentSessionId, undefined);
+  await appendFile(join(root, "source.jsonl"), encode(message("next", "left")));
+  const after = await scan();
+  assert.equal(after.get("child")?.originLeafId, "next");
+  const local = after.get("source")?.branches?.filter(row => row.sessionId === "source");
+  assert.equal(local?.length, 2);
+  assert.equal(local?.find(row => row.isActive)?.leafId, "next");
+  await appendFile(join(root, "source.jsonl"), encode(message("alternative", "left")));
+  assert.equal((await scan()).get("child")?.originLeafId, undefined);
 });

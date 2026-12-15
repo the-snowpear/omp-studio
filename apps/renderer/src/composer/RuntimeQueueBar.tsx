@@ -18,6 +18,7 @@ import { Icon } from "../icons";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { runtimeQueuePreview } from "../preview/runtimeQueuePreview";
+import { TraySection } from "./ComposerTray";
 import "./runtimeQueue.css";
 export function RuntimeQueueBar({
   client,
@@ -55,7 +56,6 @@ export function RuntimeQueueBar({
   const [error, setError] = useOwnerState(scope, "");
   const [refreshFailed, setRefreshFailed] = useOwnerState(scope, false);
   const [busy, setBusy] = useOwnerState(scope, false);
-  const [open, setOpen] = useOwnerState(scope, false);
   const host = useRef<HTMLDivElement>(null);
   const [focusEntry, setFocusEntry] = useOwnerState<string>(scope);
   useEffect(() => {
@@ -293,138 +293,123 @@ export function RuntimeQueueBar({
         </button>
       </div>
     ) : null;
-  if (!supported || (!result.entries.length && !result.compactionMode && !error && !result.compactionError && !showRefreshIssue && !editing)) return null;
+  const cancelHandoff = async () => {
+    if (result.compactionMode !== "handoff" || busy || !can("session.compaction.cancel")) return;
+    const generation = ++epoch.current;
+    setBusy(true);
+    try {
+      const next = preview ? { entries: result.entries.filter(row => row.kind !== "compaction").map(({ heldFor, ...row }) => heldFor ? { ...row, state: "queued" as const } : row), total: result.total - 1, truncated: false } : await invoke("session.compaction.cancel", { sessionId: sessionId! });
+      if (generation === epoch.current) setResult(next);
+    } catch (cause) {
+      if (generation === epoch.current) setError(hostErrorMessage(cause, zh ? "无法取消交接" : "Could not cancel handoff"));
+    } finally { if (generation === epoch.current) setBusy(false); }
+  };
+  const failure = error || result.compactionError;
+  const statusLabel = (entry: RuntimeQueueEntry) => entry.kind === "compaction" ? zh ? "压缩任务" : "Compaction"
+    : entry.heldFor === "compaction" ? zh ? "等待压缩" : "Waiting for compaction"
+    : entry.state === "held" ? zh ? "中止后保留" : "Held after stop"
+    : entry.state === "inFlight" ? zh ? "交付中" : "Delivering"
+    : entry.queue === "steering" ? zh ? "纠偏" : "Steering"
+    : zh ? "下一轮" : "Next turn";
+  const dotTone = (entry: RuntimeQueueEntry) => entry.state === "inFlight" ? "accent" : entry.state === "held" ? "amber" : entry.queue === "steering" ? "blue" : undefined;
+  const first = result.entries[0];
+  const present = supported && !!(result.entries.length || failure || showRefreshIssue || editing);
+  const handoff = supported && result.compactionMode === "handoff";
   return (
-    <div
-      ref={host}
-      className="queue-strip runtime-queue"
-      role="group"
-      aria-label={zh ? "已提交 Runtime 的消息" : "Submitted Runtime messages"}
-    >
-      <div className="qs-head-row">
-        <button
-          className="qs-head"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <Icon name="queue" extra="sm" />
-          <span className="qs-title">{zh ? "已提交" : "Submitted"}</span>
-          <span className="qs-count">{result.total}</span>
-          <span className="qs-note">
-            {zh ? "由 Runtime 排队和执行" : "Queued and executed by Runtime"}
+    <>
+      <TraySection
+        source="handoff"
+        label={zh ? "后台交接" : "Background handoff"}
+        report={{
+          present: handoff,
+          headline: { text: zh ? "正在后台生成交接摘要…" : "Preparing handoff in the background…", tone: "live" },
+          note: zh ? "不影响继续阅读和发送" : "Keep reading and sending",
+          demo: preview && marks,
+        }}
+      >
+        <div className="ctray-row runtime-handoff" data-kind="task" role="status">
+          <span className="ctray-row-mark"><Icon name="handoff" extra="sm" /></span>
+          <span className="ctray-row-copy">
+            <span className="ctray-row-title" data-live>{zh ? "正在后台生成交接摘要…" : "Preparing handoff in the background…"}</span>
+            <span className="ctray-row-sub">{zh ? "可继续阅读和发送消息，完成后切换到交接后的上下文" : "Keep reading and sending. The handed-off context takes over when it is ready."}</span>
           </span>
-          {preview && marks ? (
-            <span className="chip gray xs">{zh ? "演示" : "Demo"}</span>
+          <span className="ctray-row-actions">
+            <button className="btn small ghost ctray-danger" disabled={busy || !can("session.compaction.cancel")} onClick={() => void cancelHandoff()}>{zh ? "取消交接" : "Cancel handoff"}</button>
+          </span>
+        </div>
+      </TraySection>
+      <TraySection
+        source="submitted"
+        label={zh ? "已提交 Runtime 的消息" : "Submitted Runtime messages"}
+        report={{
+          present,
+          count: result.total,
+          note: zh ? "由 Runtime 排队和执行" : "Queued and executed by Runtime",
+          demo: preview && marks,
+          headline: failure ? { text: failure, tone: "error" }
+            : showRefreshIssue ? { text: zh ? "暂时无法刷新已提交队列" : "Could not refresh submitted messages", tone: "warn" }
+            : first ? { text: first.text.replace(/\s+/gu, " ").trim(), meta: statusLabel(first) }
+            : undefined,
+        }}
+      >
+        <div ref={host} className="ctray-rows runtime-queue">
+          {failure ? (
+            <div className="ctray-row" data-kind="error"><span className="ctray-row-mark"><Icon name="alert-c" extra="sm" /></span><span className="ctray-row-text">{failure}</span></div>
+          ) : showRefreshIssue ? (
+            <div className="ctray-row" data-kind="note"><span className="ctray-row-mark"><Icon name="alert-c" extra="sm" /></span><span className="ctray-row-text">{zh ? "暂时无法刷新已提交队列" : "Could not refresh submitted messages"}</span></div>
           ) : null}
-          <span className="qs-toggle" aria-hidden="true">
-            <Icon name={open ? "chevron-d" : "chevron-u"} extra="sm" />
-          </span>
-        </button>
-      </div>
-      {result.compactionMode === "handoff" && <div className="runtime-handoff" role="status">
-        <span className="runtime-handoff-glyph" aria-hidden><Icon name="handoff" extra="sm" /></span>
-        <span className="runtime-handoff-copy">
-          <span className="runtime-handoff-title">{zh ? "正在后台生成交接摘要…" : "Preparing handoff in the background…"}</span>
-          <span className="runtime-handoff-note">{zh ? "可继续阅读和发送消息，完成后切换到交接后的上下文" : "Keep reading and sending. The handed-off context takes over when it is ready."}</span>
-        </span>
-        <button className="btn small ghost runtime-handoff-cancel" disabled={busy || !can("session.compaction.cancel")} onClick={async () => {
-          const generation = ++epoch.current;
-          setBusy(true);
-          try {
-            const next = preview ? { entries: result.entries.filter(row => row.kind !== "compaction").map(({ heldFor, ...row }) => heldFor ? { ...row, state: "queued" as const } : row), total: result.total - 1, truncated: false } : await invoke("session.compaction.cancel", { sessionId: sessionId! });
-            if (generation === epoch.current) setResult(next);
-          } catch (cause) {
-            if (generation === epoch.current) setError(hostErrorMessage(cause, zh ? "无法取消交接" : "Could not cancel handoff"));
-          } finally { if (generation === epoch.current) setBusy(false); }
-        }}>{zh ? "取消交接" : "Cancel handoff"}</button>
-      </div>}
-      {error || result.compactionError ? <p role="alert">{error || result.compactionError}</p> : showRefreshIssue ? (
-        <p role="status">{zh ? "暂时无法刷新已提交队列" : "Could not refresh submitted messages"}</p>
-      ) : null}
-      {open ? (
-        <div className="qs-list">
           {result.entries.map((entry) => (
-            <div
-              className="runtime-queue-row"
-              key={entry.id}
-              data-queue-id={entry.id}
-            >
-              <div className="qs-item">
-                <span className="qs-text">{(entry as RichQueueEntry).richText ? <UserMessageBody text={entry.text} richText={(entry as RichQueueEntry).richText!} {...(sessionId ? { sessionId } : {})} /> : entry.text}</span>
-                <span className="qs-status">
-                  {entry.imageCount ? (
-                    <span>
-                      {entry.imageCount} {zh ? "张图片" : "images"}
-                    </span>
+            <div className="runtime-queue-row" key={entry.id} data-queue-id={entry.id}>
+              <div className="ctray-row">
+                <span className="ctray-row-mark"><span className="ctray-dot" data-tone={dotTone(entry)} data-live={entry.state === "inFlight" || undefined} /></span>
+                <span className="ctray-row-text">{(entry as RichQueueEntry).richText ? <UserMessageBody text={entry.text} richText={(entry as RichQueueEntry).richText!} {...(sessionId ? { sessionId } : {})} /> : entry.text}</span>
+                <span className="ctray-row-meta">
+                  {entry.imageCount ? <span>{entry.imageCount} {zh ? "张图片" : "images"}</span> : null}
+                  <span>{statusLabel(entry)}</span>
+                </span>
+                <span className="ctray-row-actions">
+                  {entry.state === "held" ? (
+                    <button
+                      className="btn small outline"
+                      disabled={busy || hasCompaction || !can("session.queue.restore")}
+                      onClick={() => void act("session.queue.restore", entry)}
+                    >
+                      {zh ? "恢复排队" : "Restore to queue"}
+                    </button>
                   ) : null}
-                  <span>
-                    {entry.kind === "compaction" ? zh ? "压缩任务" : "Compaction" : entry.heldFor === "compaction" ? zh ? "等待压缩" : "Waiting for compaction" : entry.state === "held"
-                      ? zh
-                        ? "中止后保留"
-                        : "Held after stop"
-                      : entry.state === "inFlight"
-                        ? zh
-                          ? "交付中"
-                          : "Delivering"
-                        : entry.queue === "steering"
-                          ? zh
-                            ? "纠偏"
-                            : "Steering"
-                          : zh
-                            ? "下一轮"
-                            : "Next turn"}
-                  </span>
-                  <span className="qs-actions">
-                    {entry.state === "held" ? (
-                      <button
-                        className="btn small outline"
-                        disabled={busy || hasCompaction || !can("session.queue.restore")}
-                        onClick={() => void act("session.queue.restore", entry)}
-                      >
-                        {zh ? "恢复排队" : "Restore to queue"}
-                      </button>
-                    ) : null}
-                    <button
-                      className="icon-btn small"
-                      aria-label={
-                        zh ? "编辑已提交消息" : "Edit submitted message"
-                      }
-                      disabled={
-                        busy || !entry.editable || !can("session.queue.edit")
-                      }
-                      onClick={() => setEditing({ entry, text: entry.text })}
-                    >
-                      <Icon name="pencil" extra="sm" />
-                    </button>
-                    <button
-                      className="icon-btn small"
-                      aria-label={zh ? "提升为纠偏" : "Promote to steering"}
-                      disabled={
-                        busy ||
-                        entry.kind === "compaction" ||
-                        entry.state !== "queued" ||
-                        entry.queue !== "followUp" ||
-                        !can("session.queue.promote")
-                      }
-                      onClick={() => void act("session.queue.promote", entry)}
-                    >
-                      <Icon name="arrow-u" extra="sm" />
-                    </button>
-                    <button
-                      className="icon-btn small"
-                      aria-label={
-                        zh ? "删除已提交消息" : "Remove submitted message"
-                      }
-                      disabled={
-                        busy ||
-                        (entry.state === "inFlight" && entry.kind !== "compaction") ||
-                        !can("session.queue.entry.remove")
-                      }
-                      onClick={() => void act("session.queue.entry.remove", entry)}
-                    >
-                      <Icon name="trash" extra="sm" />
-                    </button>
-                  </span>
+                  <button
+                    className="icon-btn small"
+                    aria-label={zh ? "编辑已提交消息" : "Edit submitted message"}
+                    data-tip={zh ? "编辑" : "Edit"}
+                    disabled={busy || !entry.editable || !can("session.queue.edit")}
+                    onClick={() => setEditing({ entry, text: entry.text })}
+                  >
+                    <Icon name="pencil" extra="sm" />
+                  </button>
+                  <button
+                    className="icon-btn small"
+                    aria-label={zh ? "提升为纠偏" : "Promote to steering"}
+                    data-tip={zh ? "提升为纠偏" : "Promote to steering"}
+                    disabled={
+                      busy ||
+                      entry.kind === "compaction" ||
+                      entry.state !== "queued" ||
+                      entry.queue !== "followUp" ||
+                      !can("session.queue.promote")
+                    }
+                    onClick={() => void act("session.queue.promote", entry)}
+                  >
+                    <Icon name="arrow-u" extra="sm" />
+                  </button>
+                  <button
+                    className="icon-btn small ctray-danger"
+                    aria-label={zh ? "删除已提交消息" : "Remove submitted message"}
+                    data-tip={zh ? "删除" : "Remove"}
+                    disabled={busy || (entry.state === "inFlight" && entry.kind !== "compaction") || !can("session.queue.entry.remove")}
+                    onClick={() => void act("session.queue.entry.remove", entry)}
+                  >
+                    <Icon name="trash" extra="sm" />
+                  </button>
                 </span>
               </div>
               {editing?.entry.id === entry.id ? (
@@ -440,45 +425,31 @@ export function RuntimeQueueBar({
                     maxLength={32768}
                     aria-label={zh ? "消息内容" : "Message text"}
                     value={editing.text}
-                    onChange={(event) =>
-                      setEditing({ ...editing, text: event.target.value })
-                    }
+                    onChange={(event) => setEditing({ ...editing, text: event.target.value })}
                   />
                   <p className="small muted">
                     {zh
                       ? "修改已准备的正文，保留图片与附件上下文；不重新执行模板或命令。交付后编辑会被拒绝。"
                       : "Edit prepared text while preserving images and attachment context. Templates and commands are not rerun. Delivered messages cannot be edited."}
                   </p>
-                  <button
-                    className="btn small primary"
-                    disabled={busy || !editing.text.trim()}
-                  >
-                    {zh ? "保存编辑" : "Save edit"}
-                  </button>
-                  <button
-                    className="btn small outline"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setEditing(undefined)}
-                  >
-                    {zh ? "取消" : "Cancel"}
-                  </button>
+                  <div className="runtime-queue-editor-actions">
+                    <button className="btn small outline" type="button" disabled={busy} onClick={() => setEditing(undefined)}>
+                      {zh ? "取消" : "Cancel"}
+                    </button>
+                    <button className="btn small primary" disabled={busy || !editing.text.trim()}>
+                      {zh ? "保存编辑" : "Save edit"}
+                    </button>
+                  </div>
                 </form>
               ) : null}
             </div>
           ))}
           {orphanedDraft}
+          {result.truncated ? (
+            <div className="ctray-row" data-kind="note"><span className="ctray-row-mark" /><span className="ctray-row-text">{zh ? "队列较长，仅显示有界摘要。" : "A bounded summary is shown for this long queue."}</span></div>
+          ) : null}
         </div>
-      ) : orphanedDraft ? (
-        <div className="qs-list">{orphanedDraft}</div>
-      ) : null}
-      {result.truncated ? (
-        <p className="small muted">
-          {zh
-            ? "队列较长，仅显示有界摘要。"
-            : "A bounded summary is shown for this long queue."}
-        </p>
-      ) : null}
-    </div>
+      </TraySection>
+    </>
   );
 }

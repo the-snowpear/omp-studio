@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { startTransition, Suspense, StrictMode, useLayoutEffect, useMemo } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { afterEach, expect, it, vi } from "vitest";
-import { canDeferMainSwitch, CommittedConversationResources } from "./Workspace";
+import { CommittedConversationResources } from "./Workspace";
 import { DocumentHosts } from "./hosts";
 import { useConversationLayoutLocked } from "./Context";
 import { DockStore } from "../dock/store";
@@ -99,20 +99,15 @@ it("rebinds one view host and dock while replacing the committed document", asyn
   dock.dispose();
 });
 
-it("defers main-slot selection but applies draft binding and MDI moves synchronously", () => {
+it("keeps the draft's document identity through first submission and MDI moves", () => {
   const store = new ConversationWorkspaceStore(null);
-  const initial = store.getSnapshot();
   const id = store.open({ targetId: null, workspaceId: "project", draftId: "draft" });
-  const draft = store.getSnapshot();
-  expect(canDeferMainSwitch(draft, initial)).toBe(true);
-  store.updateDocument(store.documentFor(id)!.id, { ref: { targetId: null, workspaceId: "project", sessionId: "created" } });
-  const created = store.getSnapshot();
-  expect(canDeferMainSwitch(created, draft)).toBe(false);
+  const document = store.documentFor(id)!;
+  store.updateDocument(document.id, { ref: { targetId: null, workspaceId: "project", sessionId: "created" } });
   store.float(id);
-  const floating = store.getSnapshot();
-  expect(canDeferMainSwitch(floating, created)).toBe(false);
+  expect(store.documentFor(id)?.ref.sessionId).toBe("created");
   store.dock(id);
-  expect(canDeferMainSwitch(store.getSnapshot(), floating)).toBe(false);
+  expect(store.documentFor(id)?.id).toBe(document.id);
   store.flush();
 });
 

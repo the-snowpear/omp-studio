@@ -278,18 +278,17 @@ export function RoleModelPicker({
   const [query, setQuery] = useState("");
   const [anchor, setAnchor] = useState({ top: 0, left: 0, width: 300 });
   const [active, setActive] = useState(value);
-  const all = useMemo(() => flattenModelGroups(groups, value), [groups, value]);
-  const selected = all.find((item) => item.selector === value);
-  const selectedGroup = groups.find((group) => group.models.some((item) => item.selector === value));
+  const selectedGroup = useMemo(() => value ? groups.find(group => group.models.some(item => item.selector === value)) : undefined, [groups, value]);
+  const selected = selectedGroup?.models.find(item => item.selector === value);
   const missing = Boolean(value) && (!selectedGroup || Boolean(unavailableReason));
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const filteredGroups = groups.map(group => ({
+  const filteredGroups = !open ? [] : !terms.length ? groups : groups.map(group => ({
     ...group,
     models: group.models.filter(model => terms.every(term => `${group.providerName} ${group.providerId} ${model.name} ${model.id}`.toLocaleLowerCase().includes(term))),
   })).filter(group => group.models.length > 0);
   const showOrphan = Boolean(value) && !selectedGroup && terms.every(term => value.toLocaleLowerCase().includes(term));
-  const showAuto = allowClear && terms.length === 0;
-  const flat = flattenModelGroups(filteredGroups, showOrphan ? value : undefined);
+  const showAuto = open && allowClear && terms.length === 0;
+  const flat = !open ? [] : flattenModelGroups(filteredGroups, showOrphan ? value : undefined);
   if (showAuto) flat.unshift({ provider: "", id: "", selector: "", name: t("modelConfig.autoModel"), reasoning: false, image: false, tools: false });
   const activeItem = flat.find(item => item.selector === active) ?? flat[0];
   const optionId = (selector: string) => `${uid}-option-${flat.findIndex(item => item.selector === selector)}`;

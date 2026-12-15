@@ -14,6 +14,10 @@ import { AuthStorage } from "../src/session/auth-storage";
 import { modelMentionTag } from "../src/session/model-mention-syntax";
 import { MODEL_MENTION_ENTRY_TYPE } from "../src/session/model-mentions";
 import { SessionManager } from "../src/session/session-manager";
+import { makeAssistantMessage } from "./session-manager/helpers";
+import { compareSessionBranches, readSessionBranchGraph } from "../src/studio/services/session-tree-view";
+import { StudioScriptedInteractionPort } from "../src/studio/services/interaction-port";
+import { StudioTreeService } from "../src/studio/services/tree-service";
 import { StudioRewindService } from "../src/studio/services/rewind-service";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
@@ -96,6 +100,8 @@ test("restore, delete-new and recreate-deleted are transactional and undo surviv
 	});
 	try {
 		expect(reopened.getLeafId()).toBeNull();
+		expect(reopened.getEntry(target)).toBeUndefined();
+		expect(reopened.getTreePosition()).toBeUndefined();
 	} finally {
 		await reopened.close();
 	}
@@ -105,6 +111,60 @@ test("restore, delete-new and recreate-deleted are transactional and undo surviv
 	expect(await Bun.file(path.join(f.cwd, "edit.txt")).text()).toBe("after\n");
 	expect(await Bun.file(path.join(f.cwd, "new.txt")).text()).toBe("new\n");
 	expect(await Bun.file(path.join(f.cwd, "removed.txt")).exists()).toBe(false);
+});
+
+test("rewinding multiple turns removes only the active suffix, keeps billing and restores the original journal order", async () => {
+	const f = await fixture();
+	const shared = f.user();
+	const a = f.manager.appendMessage(makeAssistantMessage());
+	const target = f.user();
+	const reply = makeAssistantMessage();
+	reply.usage.cost.total = 2;
+	f.manager.appendMessage(reply);
+	const sibling = f.manager.appendMessageToBranch({ role: "user", content: "alternate", timestamp: Date.now() }, a);
+	const later = f.user();
+	const last = f.manager.appendMessage(makeAssistantMessage());
+	const usage = f.manager.getUsageStatistics();
+	const ids = f.manager.getBranch().map(entry => entry.id);
+	const rewind = await f.service.execute({ targetId: target, restoreFiles: false });
+	expect(f.manager.getBranch().map(entry => entry.id)).toEqual([shared, a]);
+	expect(f.manager.getUsageStatistics()).toEqual(usage);
+	const reopened = await SessionManager.open(f.manager.getSessionFile()!, undefined, undefined, {
+		suppressBreadcrumb: true,
+	});
+	try {
+		expect(reopened.getUsageStatistics()).toEqual(usage);
+		expect(reopened.getEntry(later)).toBeUndefined();
+		expect(reopened.getEntry(last)).toBeUndefined();
+		expect(reopened.getBranch(sibling).map(entry => entry.id)).toEqual([shared, a, sibling]);
+	} finally {
+		await reopened.close();
+	}
+	await new StudioRewindService(f.session).undo({ rewindId: rewind.rewindId });
+	expect(f.manager.getBranch().map(entry => entry.id)).toEqual(ids);
+	expect(f.manager.getUsageStatistics()).toEqual(usage);
+	expect(f.manager.getEntry(sibling)?.parentId).toBe(a);
+});
+
+test("an existing fork below a rewind keeps its shared prefix, not the discarded continuation", async () => {
+	const f = await fixture();
+	const target = f.user();
+	const shared = f.manager.appendMessage(makeAssistantMessage());
+	const old = f.user();
+	const sibling = f.manager.appendMessageToBranch({ role: "user", content: "keep", timestamp: Date.now() }, shared);
+	const result = await f.service.execute({ targetId: target, restoreFiles: false });
+	expect(f.manager.getBranch(sibling).map(entry => entry.id)).toEqual([target, shared, sibling]);
+	expect(f.manager.getEntry(old)).toBeUndefined();
+	f.user();
+	await expect(f.service.undo({ rewindId: result.rewindId })).rejects.toMatchObject({ code: "REWIND_CONFLICT" });
+});
+
+test("explicit branch-map turn navigation keeps its historical path", async () => {
+	const f = await fixture();
+	const target = f.user();
+	const previous = f.finish();
+	await f.service.execute({ targetId: target, granularity: "turn", restoreFiles: false });
+	expect(f.manager.getBranch(previous).map(entry => entry.id)).toEqual([target, previous]);
 });
 
 test("explicitly selected preview conflict authorizes only the previewed bytes, never later edits", async () => {
@@ -546,4 +606,131 @@ test("untracked shell warning uses native resolution facts, not command text", a
 		},
 	});
 	expect((await f.preview(target)).hasUntrackedShellCommands).toBe(true);
+});
+
+test("block rewind retains the chosen tool and its result, leaves the old branch reachable, and undoes exactly", async () => {
+	const f = await fixture();
+	const split = f.user();
+	const assistant = f.manager.appendMessage({
+		...makeAssistantMessage(),
+		stopReason: "toolUse",
+		content: [
+			{ type: "thinking", thinking: "Plan" },
+			{ type: "toolCall", id: "one", name: "read", arguments: {} },
+			{ type: "toolCall", id: "two", name: "write", arguments: {} },
+		],
+	});
+	for (const [id, name] of [
+		["one", "read"],
+		["two", "write"],
+	] as const) {
+		f.manager.appendMessage({
+			role: "toolResult",
+			toolCallId: id,
+			toolName: name,
+			content: [{ type: "text", text: id }],
+			isError: false,
+			timestamp: Date.now(),
+		});
+	}
+	await f.write("same-turn", "old", "new", split);
+	const old = f.manager.appendMessage({
+		...makeAssistantMessage(),
+		content: [{ type: "text", text: "Finished both" }],
+	});
+	const pick = {
+		sessionId: f.session.sessionId,
+		targetId: assistant,
+		granularity: "toolCall" as const,
+		toolCallId: "one",
+		blockIndex: 1,
+	};
+	const graph = await readSessionBranchGraph(f.manager);
+	expect(graph.nodes.find(node => node.messageId === assistant && node.blockIndex === 1)?.toolCallId).toBe("one");
+	const preview = await f.service.preview(pick);
+	expect(preview.files.find(row => row.path === "same-turn")?.status).toBe("unrevertible");
+	await expect(
+		f.service.execute({
+			...pick,
+			blockIndex: 2,
+			toolCallId: "two",
+			restoreFiles: false,
+			previewToken: preview.previewToken,
+		}),
+	).rejects.toMatchObject({ code: "REWIND_CONFLICT" });
+	const rewind = await f.service.execute({ ...pick, previewToken: preview.previewToken, restoreFiles: false });
+	expect(rewind.newLeafId).toBe(f.manager.getLeafId());
+	const kept = f.manager
+		.getBranchView()
+		.filter(entry => entry.type === "message" && entry.message.role === "toolResult");
+	expect(
+		kept.map(entry => entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolCallId),
+	).toEqual(["one"]);
+	const comparison = await compareSessionBranches(f.manager, split);
+	expect(comparison.branches.length).toBe(2);
+	expect(comparison.branches.some(branch => branch.entries.some(entry => entry.preview === "Finished both"))).toBe(
+		true,
+	);
+	await f.service.undo({ rewindId: rewind.rewindId });
+	expect(f.manager.getLeafId()).toBe(old);
+	expect(await Bun.file(path.join(f.cwd, "same-turn")).text()).toBe("new");
+});
+
+test.each(["Studio", "CLI"])(
+	"%s fork messages keep their owner while the shared prefix stays rewindable",
+	async source => {
+		const f = await fixture();
+		const split = f.user();
+		await f.manager.ensureOnDisk();
+		const fork =
+			source === "Studio"
+				? (await f.manager.cloneBranch(split))!
+				: await SessionManager.forkFrom(f.manager.getSessionFile()!, f.cwd, f.manager.getSessionDir(), undefined, {
+						copyArtifacts: false,
+						suppressBreadcrumb: true,
+					});
+		const forkId = fork.getSessionId();
+		const other = fork.appendMessage({ role: "user", content: "fork only", timestamp: Date.now() });
+		await fork.close();
+		const local = f.user();
+		const graph = await readSessionBranchGraph(f.manager);
+		const shared = graph.nodes.find(node => node.id === split);
+		expect(shared?.forkedSessionIds).toEqual([forkId]);
+		expect(shared?.ownerSessionId).toBeUndefined();
+		expect(graph.nodes.find(node => node.id === local)?.ownerSessionId).toBeUndefined();
+		expect(graph.nodes.find(node => node.id === other)?.ownerSessionId).toBe(forkId);
+		await f.preview(split);
+		const comparison = await compareSessionBranches(f.manager, split);
+		expect(comparison.branches.find(branch => branch.forkedSessionId === forkId)?.firstPrompt).toBe("fork only");
+	},
+);
+
+test("rewinding to a previous Ask commits a new sibling answer and undo restores the original branch", async () => {
+	const f = await fixture();
+	f.user();
+	const html = '<form><label><input name="q" type="text">Answer</label></form>';
+	f.manager.appendMessage({
+		...makeAssistantMessage(),
+		stopReason: "toolUse",
+		content: [{ type: "toolCall", id: "ask-1", name: "ask", arguments: { html } }],
+	});
+	const old = f.manager.appendMessage({
+		role: "toolResult",
+		toolName: "ask",
+		toolCallId: "ask-1",
+		content: [{ type: "text", text: "Old answer" }],
+		isError: false,
+		timestamp: Date.now(),
+	});
+	const tree = new StudioTreeService(f.session, new StudioScriptedInteractionPort([{ data: { q: "New answer" } }]));
+	const rewind = new StudioRewindService(f.session, tree);
+	const result = await rewind.execute(
+		{ targetId: old, granularity: "message", restoreFiles: false, reopenAsk: true },
+		"rewind-ask",
+	);
+	expect(result.newLeafId).not.toBe(old);
+	expect(f.manager.getEntry(old)).toBeDefined();
+	expect(JSON.stringify(f.manager.getEntry(result.newLeafId!))).toContain("New answer");
+	await rewind.undo({ rewindId: result.rewindId });
+	expect(f.manager.getLeafId()).toBe(old);
 });

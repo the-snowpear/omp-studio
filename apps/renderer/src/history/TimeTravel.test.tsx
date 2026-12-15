@@ -127,9 +127,13 @@ it("previews affected files before sending the confirmed restore and reports par
     status: "active",
     title: "Project",
   } as SessionHistoryEntry;
+  const active = { query: vi.fn(), command: vi.fn() } as unknown as StudioClient;
   render(
     <I18nProvider forcedLanguage="zh">
-      <TimeTravelPane client={client} entry={entry} onOpen={() => {}} />
+      <TimeTravelPane client={active} entry={entry} onOpen={() => {}} withClient={(id, run) => {
+        expect(id).toBe(entry.sessionId);
+        return run(client);
+      }} />
     </I18nProvider>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "恢复两者" }));
@@ -152,6 +156,8 @@ it("previews affected files before sending the confirmed restore and reports par
   expect((await screen.findByRole("alert")).textContent).toContain(
     "代码已恢复，但对话未恢复",
   );
+  expect(active.query).not.toHaveBeenCalled();
+  expect(active.command).not.toHaveBeenCalled();
 });
 
 it("preview enable and restore only change local UI", async () => {

@@ -40,6 +40,7 @@ export function ModelCompactionPane(props: FeatureSettingsProps & {
   const uid = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const models = useMemo(() => props.models.filter(model => !model.kind || model.kind === "chat"), [props.models]);
+  const groups = useMemo(() => groupModelsByProvider(models, props.providers ?? []), [models, props.providers]);
   const [selector, setSelector] = useState(props.initialSelector ?? "");
   const [input, setInput] = useState("");
   const [plan, setPlan] = useState<CompactionPreview>();
@@ -128,7 +129,7 @@ export function ModelCompactionPane(props: FeatureSettingsProps & {
       <div className="mc-compaction-editor">
         <div className="mc-compaction-field">
           <label>{zh ? "模型" : "Model"}</label>
-          <RoleModelPicker ariaLabel={zh ? "压缩配置模型" : "Compaction model"} value={selected?.selector ?? selector} groups={groupModelsByProvider(models, props.providers ?? [])} disabled={busy || !models.length} onChange={setSelector} />
+          <RoleModelPicker ariaLabel={zh ? "压缩配置模型" : "Compaction model"} value={selected?.selector ?? selector} groups={groups} disabled={busy || !models.length} onChange={setSelector} />
           {selected ? <span className="mc-compaction-model-id">{selected.selector}</span> : null}
         </div>
         <div className="mc-compaction-field">

@@ -2,7 +2,8 @@ import { iconSvg } from "../icons";
 import { MOTION_EASE, MOTION_MS, motionReduced } from "../motion";
 import { chipIconName } from "./ingest";
 import type { ComposerChipKind } from "./types";
-import { acceptsFileScope, composerDropAt, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DropPoint, type DroppedChip } from "./composerDrop";
+import { acceptsFileScope, updateDropCaret, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DropPoint, type DroppedChip } from "./composerDrop";
+import { SpatialHitIndex } from "../dock/interaction/SpatialHitIndex";
 import { beginPointerDrag } from "../dock/pointerDrag";
 import type { PointerEvent } from "react";
 
@@ -39,7 +40,7 @@ function create(surface: Document, look: CapsuleLook, x: number, y: number): Gho
   paintKind(ghost, look.kind);
   element.style.transform = translate(ghost);
   if (!motionReduced() && typeof element.animate === "function") {
-    element.animate([{ opacity: 0, transform: `${translate(ghost)} scale(0.9)` }, { opacity: 1, transform: `${translate(ghost)} scale(1)` }], { duration: MOTION_MS.fast, easing: MOTION_EASE.out });
+    element.animate([{ opacity: 0, scale: "0.9" }, { opacity: 1, scale: "1" }], { duration: MOTION_MS.fast, easing: MOTION_EASE.out });
   }
   return ghost;
 }
@@ -53,8 +54,7 @@ function paintKind(ghost: Ghost, kind: ComposerChipKind) {
 
 function translate(ghost: Ghost) { return `translate(${ghost.x}px, ${ghost.y}px)`; }
 
-/** Shows or moves the ghost; returns the pill's viewport box. */
-export function showCapsuleGhost(surface: Document, look: CapsuleLook, point: DropPoint): DOMRect {
+export function showCapsuleGhost(surface: Document, look: CapsuleLook, point: DropPoint): void {
   let ghost = ghosts.get(surface);
   if (ghost?.leaving) { ghost.element.remove(); ghost = undefined; }
   if (!ghost) {
@@ -69,12 +69,6 @@ export function showCapsuleGhost(surface: Document, look: CapsuleLook, point: Dr
   ghost.element.classList.toggle("is-muted", !!look.muted);
   ghost.x = point.x - GRAB.x; ghost.y = point.y - GRAB.y;
   ghost.element.style.transform = translate(ghost);
-  return ghost.chip.getBoundingClientRect();
-}
-
-export function capsuleGhostRect(surface: Document): DOMRect | null {
-  const ghost = ghosts.get(surface);
-  return ghost && !ghost.leaving ? ghost.chip.getBoundingClientRect() : null;
 }
 
 export function hideCapsuleGhost(surface: Document): void {
@@ -131,19 +125,22 @@ export function dragCapsuleOnly(event: PointerEvent<HTMLElement>, chip: DroppedC
   const surface = event.currentTarget.ownerDocument;
   const captions = capsuleCaptions(zh);
   let hovered: ComposerDropTarget | null = null;
-  const finish = () => { hovered?.hideCaret(); origin?.element.classList.remove("is-drag-origin"); };
+  let index: SpatialHitIndex | undefined;
+  const finish = () => { index?.dispose(); hovered?.hideCaret(); origin?.element.classList.remove("is-drag-origin"); };
   const back = () => origin ? landCapsuleGhost(surface, origin.element) : hideCapsuleGhost(surface);
-  return beginPointerDrag(event, {
-    onStart: () => origin?.element.classList.add("is-drag-origin"),
-    onMove: point => {
+  const gesture = beginPointerDrag(event, {
+    onStart: () => {
+      index = new SpatialHitIndex({ surface, composer: { immediate: true } }, gesture.schedule);
+      origin?.element.classList.add("is-drag-origin");
+    },
+    onMove: (point, suspended) => {
       if (origin && !origin.element.isConnected) return;
-      const candidate = composerDropAt(surface, point);
+      const candidate = index?.hit(point, suspended)?.composer;
       const next = candidate && acceptsFileScope(candidate, fileScope) ? candidate : null;
-      if (next !== hovered) hovered?.hideCaret();
-      hovered = next;
-      hovered?.showCaret(point);
+      hovered = updateDropCaret(hovered, next, point);
       const caption = !hovered ? captions.cancel : origin && hovered === origin.target ? captions.move : captions.insert;
       showCapsuleGhost(surface, { kind: chip.kind, label: chip.label, caption, muted: !hovered }, point);
+      return index?.pending;
     },
     onDrop: point => {
       const into = origin && !origin.element.isConnected ? null : hovered;
@@ -155,4 +152,5 @@ export function dragCapsuleOnly(event: PointerEvent<HTMLElement>, chip: DroppedC
     },
     onCancel: () => { finish(); back(); },
   });
+  return gesture;
 }

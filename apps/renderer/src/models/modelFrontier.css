@@ -1,0 +1,19 @@
+.mf { margin: 0; display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
+.mf-svg { width: 100%; height: auto; max-height: 340px; overflow: visible; }
+.mf-grid { stroke: var(--border); stroke-width: 1; }
+.mf-tick { fill: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; }
+.mf-axis { fill: var(--text-2); font-size: 11px; }
+.mf-line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; opacity: 0.8; }
+.mf-point { cursor: pointer; outline: none; }
+.mf-point circle { fill: var(--surface); stroke: var(--text-3); stroke-width: 1.5; transition: r var(--dur-fast) var(--ease-out), fill var(--dur-fast) var(--ease); }
+.mf-point.frontier circle { fill: var(--accent); stroke: var(--accent); }
+.mf-point.assigned circle { fill: var(--purple); stroke: var(--purple); }
+.mf-point.active circle, .mf-point:focus-visible circle { stroke: var(--text); stroke-width: 2; }
+.mf-label { fill: var(--text); font-size: 10.5px; pointer-events: none; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.mf-caption { display: flex; flex-direction: column; gap: var(--sp-6); font-size: var(--fs-12); min-height: 20px; }
+.mf-detail { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-10); color: var(--text-2); }
+.mf-detail strong { color: var(--text); }
+.mf-skipped summary { cursor: pointer; color: var(--text-3); }
+.mf-skipped ul { list-style: none; margin: var(--sp-4) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.mf-skipped li { display: flex; gap: var(--sp-8); }
+.mf-empty { padding: var(--sp-12) 0; }

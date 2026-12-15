@@ -8,18 +8,50 @@ const SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const ROW_BYTES = 32 * 1024;
 const PAGE_BYTES = 512 * 1024;
 
+// Conservative wire bound for public model DTOs. No intermediate JSON strings.
+function projectedBytes(value: unknown): number {
+	if (value == null) return 4;
+	if (typeof value === "number") return 24;
+	if (typeof value === "boolean") return 5;
+	if (typeof value === "string") {
+		let bytes = 2;
+		for (let i = 0; i < value.length; i++) {
+			const code = value.charCodeAt(i);
+			bytes +=
+				code < 32 || (code >= 0xd800 && code <= 0xdfff)
+					? 6
+					: code === 34 || code === 92
+						? 2
+						: code < 128
+							? 1
+							: code < 2048
+								? 2
+								: 3;
+			if (bytes > ROW_BYTES) break;
+		}
+		return bytes;
+	}
+	let bytes = 2;
+	if (Array.isArray(value)) {
+		for (const item of value) bytes += projectedBytes(item) + 1;
+	} else {
+		for (const [key, item] of Object.entries(value)) bytes += projectedBytes(key) + projectedBytes(item) + 2;
+	}
+	return bytes;
+}
+
 interface Snapshot {
 	sessionId: string;
 	version: string;
 	expiresAt: number;
-	rows: string[];
+	rows: RuntimeAvailableModel[];
 	pages: Array<{ cursor: string; start: number; end: number }>;
 	total: number;
 	bytes: number;
 	timer: Timer;
 }
 
-/** Immutable public JSON, bounded leases, and opaque per-page cursors. No native model/credential objects are retained. */
+/** Owned model projections, bounded leases, and opaque per-page cursors. No native model/credential objects are retained. */
 export class StudioModelAvailableSnapshots {
 	readonly #cursors = new Map<string, { snapshotId: string; page: number }>();
 	readonly #snapshots = new LRUCache<string, Snapshot>({
@@ -48,17 +80,16 @@ export class StudioModelAvailableSnapshots {
 		limit: number,
 		total = models.length,
 	): ModelAvailablePage {
-		const rows: string[] = [];
+		const rows: RuntimeAvailableModel[] = [];
 		const sizes: number[] = [];
 		let bytes = 1024;
 		for (const model of models.slice(0, MODEL_AVAILABLE_MAX_ROWS)) {
-			const row = JSON.stringify(model);
-			const size = Buffer.byteLength(row, "utf8");
+			const size = projectedBytes(model);
 			if (size > ROW_BYTES) continue;
 			// Account for UTF-16 storage and the worst-case one-row page/cursor overhead.
-			const retained = row.length * 2 + 256;
+			const retained = size * 2 + 256;
 			if (bytes + retained > SNAPSHOT_BYTES) break;
-			rows.push(row);
+			rows.push(model);
 			sizes.push(size);
 			bytes += retained;
 		}
@@ -92,7 +123,7 @@ export class StudioModelAvailableSnapshots {
 		return this.read(sessionId, version, pages[0]!.cursor);
 	}
 
-	read(sessionId: string, version: string, cursor: string): ModelAvailablePage {
+	read(sessionId: string, version: string, cursor: string, checkOnly = false): ModelAvailablePage {
 		const location = this.#cursors.get(cursor);
 		const snapshot = location && this.#snapshots.get(location.snapshotId);
 		if (
@@ -114,10 +145,10 @@ export class StudioModelAvailableSnapshots {
 			version,
 			expiresAt: snapshot.expiresAt,
 			cursor,
-			...(next ? { nextCursor: next.cursor } : {}),
+			...(!checkOnly && next ? { nextCursor: next.cursor } : {}),
 			total: snapshot.total,
 			truncated: snapshot.rows.length < snapshot.total,
-			models: snapshot.rows.slice(page.start, page.end).map(row => JSON.parse(row) as RuntimeAvailableModel),
+			models: checkOnly ? [] : structuredClone(snapshot.rows.slice(page.start, page.end)),
 		};
 	}
 }

@@ -1,0 +1,96 @@
+/* 胶囊出现与离开都走宽度：槽位从 0 长到内容宽，旁边的按钮跟着让位，
+   胶囊从右邻按钮底下被拉出来；离开时反过来。它推动的是整条读数，所以和读数
+   同一个钟（motion.css「Readouts」：slower · ease-emphasis 进、慢一档离开），
+   换会话时读数滚动、宽度让位一起落定。负的起始外边距抵掉 flex gap，
+   收到 0 时整槽只剩一份间距，卸载那一帧不再跳 4px。开合期间才裁切、才禁止
+   胶囊被压缩，静止时窄档照旧省略标签、焦点环也不被裁。 */
+.tb-caps {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  interpolate-size: allow-keywords;
+  transition: width var(--dur-slower) var(--ease-emphasis), margin-inline-start var(--dur-slower) var(--ease-emphasis), opacity var(--dur-fast) var(--ease);
+}
+.tb-caps:is([data-entering], [data-leaving]) { overflow: clip; }
+.tb-caps:is([data-entering], [data-leaving]) .tb-caps-pill { flex-shrink: 0; }
+.tb-caps[data-leaving] {
+  width: 0;
+  margin-inline-start: calc(var(--sp-4) * -1);
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--dur-slow), var(--dur-slow), var(--dur-fast);
+}
+@starting-style {
+  .tb-caps[data-entering] {
+    width: 0;
+    margin-inline-start: calc(var(--sp-4) * -1);
+    opacity: 0;
+  }
+}
+.tb-caps-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 24px;
+  max-width: 180px;
+  padding: 0 var(--sp-6);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  animation: var(--motion-pop);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.tb-caps-pill:hover, .tb-caps-pill.open { background: var(--surface-3); color: var(--text); }
+.tb-caps-pill.tone-blue { color: var(--blue); }
+.tb-caps-pill.tone-purple { color: var(--purple); }
+.tb-caps-pill.tone-green { color: var(--green); }
+.tb-caps-pill.tone-amber { color: var(--amber); }
+.tb-caps-pill.tone-red { color: var(--red); }
+.tb-caps-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 活动点常驻，按 data-live 弹入（spring：小标记落定）、缩走；Agent 开关浏览器时不再闪现。 */
+.tb-caps-dot {
+  position: absolute;
+  top: 3px;
+  left: 15px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px var(--surface-2);
+  scale: 0;
+  transition: scale var(--dur-fast) var(--ease-in);
+}
+.tb-caps-dot[data-live] {
+  scale: 1;
+  animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite;
+  transition: scale var(--dur-slow) var(--ease-spring);
+}
+.tb-caps-stack { display: inline-flex; align-items: center; }
+.tb-caps-chip {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--surface-2);
+  background: var(--surface-3);
+}
+.tb-caps-chip + .tb-caps-chip { margin-left: -5px; }
+.tb-caps-chip.tone-blue { color: var(--blue); background: var(--blue-soft); }
+.tb-caps-chip.tone-purple { color: var(--purple); background: var(--purple-soft); }
+.tb-caps-chip.tone-green { color: var(--green); background: var(--green-soft); }
+.tb-caps-chip.tone-amber { color: var(--amber); background: var(--amber-soft); }
+.tb-caps-chip.tone-red { color: var(--red); background: var(--red-soft); }
+.tb-caps-pill.stacked .tb-caps-dot { left: 12px; }
+.tb-caps-menu { min-width: 220px; }
+.tb-caps-menu-name.tone-red { color: var(--red); }
+@media (max-width: 900px) {
+  .tb-caps-pill .tb-caps-label { display: none; }
+  .tb-caps-pill { padding: 0 var(--sp-6); }
+}

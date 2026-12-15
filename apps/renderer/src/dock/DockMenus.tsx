@@ -10,6 +10,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { useDock } from "./DockContext";
 import { browserRevealTarget, locatePanel } from "./model";
 import { closePanels } from "./panelChrome";
+import { effectivePinMode } from "./pins";
 import { groupToolPanels } from "./toolGroups";
 import { useSurfaceDocument, surfaceWindow, revealMainWindow } from "./SurfaceContext";
 import type { DockFloat, DockPinMode } from "./types";
@@ -381,16 +382,18 @@ export function DockPinButton({ group }: { group: DockFloat }) {
     if (next) windows?.activate(`tool:${store.documentId ?? "standalone"}:${next.id}`, store.documentId ?? null);
   }} />;
 }
-export function WindowPinButton({ mode: selected, workspaceAvailable, onChange }: { mode: DockPinMode; workspaceAvailable: boolean; onChange: (mode: DockPinMode) => void }) {
+export function WindowPinButton({ mode: saved, workspaceAvailable, onChange }: { mode: DockPinMode; workspaceAvailable: boolean; onChange: (mode: DockPinMode) => void }) {
   const { t } = useI18n();
+  const selected = effectivePinMode(saved);
   const native = selected === "window" || selected === "topmost";
   const choices: DockPinMode[] = ["none", "workspace", "application", "window", "topmost"];
   return <DockPopupButton className="dock-pin-button" label={t("dockPin.title")} icon="pin">{close => <>
     <div className="menu-label">{t("dockPin.title")}</div>
     {choices.map(mode => {
-      const disabled = mode === "workspace" ? !workspaceAvailable : (mode === "window" || mode === "topmost") && !globalThis.ompStudioChrome?.prepareFloatWindow;
-      const reason = disabled ? t(mode === "workspace" ? "dockPin.workspaceRequired" : "dockPin.desktopRequired") : undefined;
-      return <button key={mode} type="button" className="menu-item" role="menuitemradio" aria-checked={selected === mode} disabled={disabled} data-tip={reason}
+      const reason = mode === "workspace" && !workspaceAvailable ? t("dockPin.workspaceRequired")
+        : (mode === "window" || mode === "topmost") && !globalThis.ompStudioChrome?.prepareFloatWindow ? t("dockPin.desktopRequired")
+        : effectivePinMode(mode) !== mode ? t("dockPin.topmostUnavailable") : undefined;
+      return <button key={mode} type="button" className="menu-item" role="menuitemradio" aria-checked={selected === mode} disabled={!!reason} data-tip={reason} aria-description={reason}
         onClick={() => { close(); if (native && mode !== "window" && mode !== "topmost" && !revealMainWindow(mode === "none")) return; onChange(mode); }}>
         <span>{t(`dockPin.${mode}`)}</span><span className="dock-menu-check">{selected === mode && <Icon name="check" extra="sm" />}</span>
       </button>;

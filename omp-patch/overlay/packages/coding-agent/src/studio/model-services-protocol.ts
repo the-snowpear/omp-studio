@@ -1,6 +1,6 @@
 import type { RuntimeModelChoice } from "./workbench-protocol";
 import type { AccountResetPolicy, AccountResetPolicyKey } from "./accounts-protocol";
-import type { ProviderEngineDetection } from "./generated/contracts/model-services";
+import type { ModelAuthProvidersResult, ProviderEngineDetection } from "./generated/contracts/model-services";
 import { runtimeText } from "./locale";
 
 export interface ModelSystemPromptSelection {
@@ -49,24 +49,7 @@ export interface ModelSystemTemplateInspection {
 	live?: { selection?: ModelSystemPromptSelection; content: string; matchesPreview: boolean };
 	truncated: boolean;
 }
-export interface ModelAuthProvider {
-	id: string;
-	name: string;
-	available: boolean;
-	authenticated: boolean;
-	kind: "api-key" | "oauth";
-	credentials: Array<{ id: number; label: string; type: "api_key" | "oauth" }>;
-	loginBehavior?: "add-account" | "replace";
-	credentialProvider?: string;
-	loginVariant?: "anthropic-year" | "otari-region";
-	warning?: string;
-	paused?: boolean;
-	pauseReason?: string;
-}
-export interface ModelAuthProvidersResult {
-	sessionId: string;
-	providers: ModelAuthProvider[];
-}
+export type { ModelAuthProvider, ModelAuthProvidersResult } from "./generated/contracts/model-services";
 export interface ModelAuthLoginResult {
 	providerId: string;
 	authenticated: boolean;
@@ -117,6 +100,8 @@ export interface RuntimeModelDiscovery {
 	fetchedAt?: number;
 }
 export interface ModelRosterEntry extends RuntimeModelChoice {
+	intelligenceScore?: number;
+	extraBodySupported?: boolean;
 	id?: string;
 	api: string;
 	source?: "registry";
@@ -305,7 +290,7 @@ export function validateModelAvailableOperation(
 		modelInputError("Invalid model snapshot cursor");
 	if (
 		operation.limit !== undefined &&
-		(!Number.isSafeInteger(operation.limit) || operation.limit < 1 || operation.limit > 200)
+		(!Number.isSafeInteger(operation.limit) || operation.limit < (operation.cursor ? 0 : 1) || operation.limit > 200)
 	)
 		modelInputError("Model page size must be between 1 and 200");
 	if (
@@ -315,7 +300,10 @@ export function validateModelAvailableOperation(
 			operation.providers.some(provider => !modelInputText(provider, 256)))
 	)
 		modelInputError("Invalid model provider selection");
-	if (operation.cursor !== undefined && (operation.providers !== undefined || operation.limit !== undefined))
+	if (
+		operation.cursor !== undefined &&
+		(operation.providers !== undefined || (operation.limit !== undefined && operation.limit !== 0))
+	)
 		modelInputError("Continue a model snapshot with its cursor only");
 }
 /** Restoring a paused provider is an explicit global operator action, never a project override. */

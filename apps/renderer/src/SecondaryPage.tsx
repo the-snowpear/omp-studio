@@ -1,3 +1,4 @@
+import { preloadPage } from "./secondaryPanels";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AppSelect } from "./AppSelect";
 import { Icon, type IconName } from "./icons";
@@ -176,6 +177,8 @@ export function SecondaryPage({
         data-tip={wired ? undefined : t("common.notImplemented")}
         tabIndex={extra === "mirror" ? -1 : undefined}
         aria-hidden={extra === "mirror" ? true : undefined}
+        onPointerDown={() => preloadPage(item.id)}
+        onFocus={() => preloadPage(item.id)}
         onClick={(event) => {
           event.preventDefault();
           // 「工作台」 returns to whichever mode the user left: chat or canvas.

@@ -24,6 +24,7 @@ import { AgentPolicyBadges } from "./AgentPolicyBadges";
 import { AgentPeersPane } from "./AgentPeersPane";
 import { agentFocusSupported, useAgentViewFocus } from "./useAgentViewFocus";
 import { missingCap } from "./hub/capabilities";
+import { SubagentRuntimeSections, SubagentSourceBadges } from "./SubagentRuntime195";
 
 /** From this body width the details move out of their tab into a column beside the conversation. */
 const AGENT_DETAIL_WIDE_MIN = 1080;
@@ -149,6 +150,7 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
         <span className="agent-detail-model" title={`${!contextAvailable ? (zh ? "最近记录模型" : "Last recorded model") : (zh ? "实际模型" : "Model")}: ${model ?? (zh ? "模型未知" : "Unknown model")}`}>{model ?? (zh ? "模型未知" : "Unknown model")}</span>
         {preview && marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
         {agent ? <span className={`agent-status is-${inactive ? "inactive" : demo?.tone ?? agent.status}`} title={status}><span>{status}</span></span> : null}
+        <SubagentSourceBadges agent={agent} />
       </div>
       <AgentPolicyBadges agent={policies} />
       {!contextAvailable ? <div className="agent-detail-notice small muted" role="status">{zh ? "所属会话未激活 · 只读" : "Parent session inactive · read only"}</div> : null}
@@ -177,7 +179,7 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
         {...(viewState === undefined ? {} : { viewState })} {...(workspaceId === undefined ? {} : { workspaceId })}
         {...(loadMentions === undefined ? {} : { loadMentions })} {...(pendingInteractionSessionId === undefined ? {} : { pendingInteractionSessionId })} />
     </div>
-    {shown === "details" ? <div className="agent-detail-metadata"><AgentPeersPane client={client} available={peersAvailable} visible={visible} sessionId={parentSessionId} /><AgentModelDetails client={client} sessionId={parentSessionId} agentId={target.agentId} available={runtimeConnected && !historical} capabilities={modelCapabilities} running={agent?.status === "running"} previewModel={model} />{taskSteps ? <TaskStepsView state={taskSteps} zh={zh} /> : null}<dl>{metrics.filter(([, value]) => value !== undefined && value !== "").map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div> : null}
+    {shown === "details" ? <div className="agent-detail-metadata"><AgentPeersPane client={client} available={peersAvailable} visible={visible} sessionId={parentSessionId} /><AgentModelDetails client={client} sessionId={parentSessionId} agentId={target.agentId} available={runtimeConnected && !historical} capabilities={modelCapabilities} running={agent?.status === "running"} previewModel={model} />{taskSteps ? <TaskStepsView state={taskSteps} zh={zh} /> : null}<SubagentRuntimeSections agent={agent} /><dl>{metrics.filter(([, value]) => value !== undefined && value !== "").map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div> : null}
     {btwVisited ? <div className="agent-detail-btw" hidden={shown !== "btw"}><AgentBtwPane client={preview ? undefined : client} sessionId={parentSessionId} agentId={target.agentId} {...(viewState ? { viewState: viewState.btw } : {})}
       available={visible && shown === "btw" && canBtw && runtimeConnected && !historical && agent?.hasLiveSession === true} /></div> : null}
     {wide ? <aside className="agent-detail-aside" aria-label={zh ? "子 Agent 详情" : "Agent details"}><AgentModelDetails client={client} sessionId={parentSessionId} agentId={target.agentId} available={runtimeConnected && !historical} capabilities={modelCapabilities} running={agent?.status === "running"} previewModel={model} />
@@ -188,6 +190,7 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
       </div>
       {taskSteps ? <TaskStepsView state={taskSteps} zh={zh} /> : null}
       {task ? <section className="agent-detail-section"><h3>{zh ? "任务" : "Task"}</h3><p className="agent-detail-assignment">{task}</p></section> : null}
+      <SubagentRuntimeSections agent={agent} />
       {runRows.length ? <section className="agent-detail-section"><h3>{zh ? "运行" : "Run"}</h3>
         <dl className="agent-detail-props">{runRows.map(([label, text]) => <div key={label}><dt>{label}</dt><dd>{text}</dd></div>)}</dl>
       </section> : null}

@@ -1,5 +1,7 @@
+import { readWorkbench } from "../workbenchRead";
+import { Icon } from "../icons";
 import { AppSelect } from "../AppSelect";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type {
@@ -15,12 +17,13 @@ export function ComposerSpeedControl({
   client,
   sessionId,
   modelSelector,
-  available, previewSelected, onPreviewChange,
+  available, previewSelected, onPreviewChange, toolbar = false,
 }: {
   client: StudioClient;
   sessionId?: string | undefined;
   modelSelector?: string | undefined;
   available: boolean;
+  toolbar?: boolean;
   previewSelected?: StudioSpeed;
   onPreviewChange?: (value: StudioSpeed) => void;
 }) {
@@ -30,11 +33,23 @@ export function ComposerSpeedControl({
   const { scope } = useSessionLifetime();
   const [speed, setSpeed] = useOwnerState<SessionSpeedState>(scope);
   const [busy, setBusy] = useOwnerState(scope, false);
+  const [menuOpen, setMenuOpen] = useOwnerState(scope, false);
+  const tool = useRef<HTMLDetailsElement>(null);
   const [error, setError] = useOwnerState<unknown>(scope);
   const [confirm, setConfirm] = useOwnerState<StudioSpeed>(scope);
   const generation = useOwnerRef(scope, 0);
   const lock = useOwnerRef(scope, false);
   const writes = useOwnerRef(scope, 0);
+  useEffect(() => {
+    const root = tool.current;
+    if (!menuOpen || !root) return;
+    const outside = (event: PointerEvent) => {
+      if (!root.contains(event.target as Node)) setMenuOpen(false);
+    };
+    root.ownerDocument.addEventListener("pointerdown", outside, true);
+    return () => root.ownerDocument.removeEventListener("pointerdown", outside, true);
+  }, [menuOpen, setMenuOpen]);
+
   useEffect(() => {
     const epoch = ++generation.current;
     lock.current = false;
@@ -52,9 +67,8 @@ export function ComposerSpeedControl({
     const refresh = async () => {
       const read = ++revision;
       try {
-        const handle = await client.command("session.speed.get", { sessionId: sessionId! });
-        const response = await waitReceipt<{ result: SessionSpeedState }>(client, handle.requestId);
-        if (epoch === generation.current && read === revision && (!currentModel || response.result.model === currentModel)) setSpeed(response.result);
+        const speed = await readWorkbench(client, "session.speed.get", { sessionId: sessionId! });
+        if (epoch === generation.current && read === revision && (!currentModel || speed.model === currentModel)) setSpeed(speed);
       } catch (cause) { if (epoch === generation.current && read === revision) setError(cause); }
     };
     if (!preview && available && sessionId) void refresh();
@@ -127,7 +141,7 @@ export function ComposerSpeedControl({
     ultrafast: "Ultrafast",
     slow: "Slow",
   };
-  return (
+  const panel = (
     <div className="composer-speed">
       <label className="composer-speed-row">
         <span className="am-label">{zh ? "服务档位" : "Service speed"}</span>
@@ -203,4 +217,20 @@ export function ComposerSpeedControl({
       ) : null}
     </div>
   );
+  if (!toolbar) return panel;
+  const title = zh ? "服务档位" : "Service speed";
+  const selected = preview ? previewSelected ?? speed?.selected ?? "normal" : speed?.selected;
+  return <details ref={tool} className="composer-speed-tool" open={menuOpen} onToggle={event => setMenuOpen(event.currentTarget.open)} onKeyDown={event => {
+    if (event.key !== "Escape" || !event.currentTarget.open) return;
+    event.stopPropagation();
+    event.currentTarget.open = false;
+    event.currentTarget.querySelector("summary")?.focus();
+  }}>
+    <summary className="icon-btn small" data-marker="none" aria-label={title}
+      data-tip={selected ? title + " · " + labels[selected] : title}>
+      <Icon name={selected === "slow" ? "clock" : "zap"} extra="sm" />
+    </summary>
+    {/* AppSelect portals into its nearest dialog, keeping option presses inside the tool. */}
+    {menuOpen && <div className="menu composer-speed-menu" role="dialog" aria-label={title}>{panel}</div>}
+  </details>;
 }

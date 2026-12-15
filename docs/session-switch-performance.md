@@ -4,7 +4,7 @@
 
 ## 最短人工操作入口
 
-优先按 [一轮人工会话切换采样](session-switch-manual-test.md) 操作：双击 `采集会话切换.cmd` 自动定位主进程，再将 `scripts/manual-session-switch-capture.js` 贴到应用 Console。脚本分段录制 60 秒并自动导出；数据汇总在 `outputs/perf/manual-session-switch/`。不用手动分析，也不必手填单一实例的 PID。
+优先按 [一轮人工会话切换采样](session-switch-manual-test.md) 操作：运行 `powershell.exe -NoProfile -File scripts\capture-session-switch.ps1` 自动定位主进程，再将 `scripts/manual-session-switch-capture.js` 贴到应用 Console。脚本分段录制 60 秒并自动导出；数据汇总在 `outputs/perf/manual-session-switch/`。不用手动分析，也不必手填单一实例的 PID。
 
 ## 在真实应用采样
 

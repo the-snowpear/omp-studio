@@ -12,7 +12,6 @@ import { RpcLink } from "../../src/thread/rpc";
 import type { ToolSession } from "../../src/tools";
 import { BashTool } from "../../src/tools/bash";
 import { createDefaultToolUiContext } from "../../src/tools/context";
-import { quotePosixArgument } from "../../src/utils/shell-quote";
 
 const port = parentPort!;
 const [cwd] = (await once(port, "message")) as [string];
@@ -38,18 +37,23 @@ async function runPrompt(cwd: string) {
 		getSessionSpawns: () => "*",
 		getAgentId: () => "Child",
 		asyncJobManager: manager,
-		settings: Settings.isolated({ "bash.autoBackground.enabled": false }),
+		settings: Settings.isolated({}),
 	};
 	const prompt = Promise.withResolvers<boolean>();
 	const stopWatching = manager.onJobsChanged(() => {
 		if (manager.getRunningJobs().some(job => job.progressText?.includes("WORKER_PTY_READY"))) prompt.resolve(true);
 	});
 	try {
-		const command = `${quotePosixArgument(process.execPath.replaceAll("\\", "/"))} prompt.ts`;
+		const command = [
+			"test -t 0 || { printf '%s\\n' WORKER_PTY_UNAVAILABLE; exit 1; }",
+			"printf '%s\\n' WORKER_PTY_READY",
+			"IFS= read -r answer || exit 1",
+			"printf 'WORKER_PTY_INPUT=%s\\n' \"$answer\"",
+		].join("\n");
 		const ui = createDefaultToolUiContext(sessionId);
 		const result = await new BashTool(session).execute(
 			"worker-pty",
-			{ command, pty: true, async: true, timeout: 10 },
+			{ command, pty: true, timeout: 10 },
 			undefined,
 			undefined,
 			{ hasUI: ui !== undefined, ui } as unknown as AgentToolContext,
@@ -59,7 +63,7 @@ async function runPrompt(cwd: string) {
 			await job.process!.input!("worker-answer\r");
 		}
 		await job.promise;
-		return { status: job.status, output: job.resultText ?? job.errorText };
+		return { status: job.status, output: job.resultText ?? job.progressText ?? "", error: job.errorText };
 	} finally {
 		stopWatching();
 		await manager.dispose({ timeoutMs: 1000 });

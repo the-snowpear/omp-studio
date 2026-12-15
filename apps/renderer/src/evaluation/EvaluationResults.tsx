@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type {
   EvaluationRecord,
   EvaluationResultPage,
@@ -6,14 +6,89 @@ import type {
 } from "@omp-studio/studio-protocol";
 import { evaluationComparable } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../AppSelect";
+import { Icon } from "../icons";
 import { asObject, displayNumber as number, configDifferences } from "./model";
 
 type T = (cn: string, en: string) => string;
+type Vars = CSSProperties & Record<`--${string}`, string | number>;
+
+/** A region that folds open under the control that owns it. The body mounts on
+ * first open and stays mounted, so closing folds it away instead of cutting it.
+ * Accepts a render function so collapsed rows skip eager JSX and JSON.stringify work. */
+export function Fold({ open, children, className }: { open: boolean; children: ReactNode | (() => ReactNode); className?: string }) {
+  const [seen, setSeen] = useState(open);
+  if (open && !seen) setSeen(true);
+  return (
+    <div className={`eval-fold${className ? ` ${className}` : ""}`} data-open={open || undefined} aria-hidden={!open || undefined} inert={!open || undefined}>
+      <div className="eval-fold-inner">{seen ? (typeof children === "function" ? children() : children) : null}</div>
+    </div>
+  );
+}
+
+function LazyJsonPre({ value }: { value: unknown }) {
+  const formatted = useMemo(() => JSON.stringify(value, null, 2), [value]);
+  return <pre>{formatted}</pre>;
+}
+
+/* Provider identity: a stable hue per provider, never a status colour. */
+const PROVIDER_TINTS: Record<string, string> = {
+  anthropic: "--tint-orange",
+  openai: "--tint-teal",
+  "openai-codex": "--tint-teal",
+  google: "--tint-blue",
+  gemini: "--tint-blue",
+  deepseek: "--tint-indigo",
+  xai: "--tint-pink",
+  mistral: "--tint-rose",
+  qwen: "--tint-violet",
+};
+const TINT_CYCLE = ["--tint-violet", "--tint-blue", "--tint-teal", "--tint-pink", "--tint-cyan", "--tint-green", "--tint-indigo", "--tint-lime"];
+function providerTint(provider: string): string {
+  const known = PROVIDER_TINTS[provider.toLowerCase()];
+  if (known) return known;
+  let hash = 0;
+  for (const char of provider) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return TINT_CYCLE[hash % TINT_CYCLE.length]!;
+}
+export function splitSelector(selector: string): { provider: string; name: string } {
+  const slash = selector.indexOf("/");
+  return slash > 0
+    ? { provider: selector.slice(0, slash), name: selector.slice(slash + 1) }
+    : { provider: "", name: selector };
+}
+/** A model as a provider mark plus its name; the selector itself stays in the tooltip. */
+export function ModelBadge({ selector, compact = false, className }: { selector: string; compact?: boolean; className?: string }) {
+  const { provider, name } = splitSelector(selector);
+  const style: Vars = { "--tint": `var(${providerTint(provider || name)})` };
+  return (
+    <span className={`eval-model${compact ? " compact" : ""}${className ? ` ${className}` : ""}`} style={style} title={selector}>
+      <span className="eval-model-mark" aria-hidden="true">{(provider || name).charAt(0).toUpperCase()}</span>
+      <span className="eval-model-text">
+        <strong>{name}</strong>
+        {provider && !compact ? <small>{provider}</small> : null}
+      </span>
+    </span>
+  );
+}
+/** Completion as a ring: the share that is done, drawn from twelve o'clock. */
+export function ProgressRing({ value, max, tone = "accent", size = 48 }: { value: number; max: number; tone?: "accent" | "green" | "amber" | "red"; size?: number }) {
+  const share = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+  const style: Vars = { "--ring": share, "--size": `${size}px` };
+  return (
+    <span className={`eval-ring tone-${tone}`} style={style} aria-hidden="true">
+      <svg viewBox="0 0 36 36">
+        <circle className="eval-ring-track" cx="18" cy="18" r="15.5" pathLength={100} />
+        <circle className="eval-ring-value" cx="18" cy="18" r="15.5" pathLength={100} />
+      </svg>
+      <b>{Math.round(share * 100)}<small>%</small></b>
+    </span>
+  );
+}
 function NativeDetails({ value, t }: { value: unknown; t: T }) {
   const [open, setOpen] = useState(false);
   return (
     <details
-      className="eval-advanced"
+      className="eval-advanced eval-native"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
@@ -23,87 +98,177 @@ function NativeDetails({ value, t }: { value: unknown; t: T }) {
   );
 }
 function Probability({ value }: { value: unknown }) {
+  const valid = typeof value === "number" && Number.isFinite(value);
+  const pct = valid ? Math.max(0, Math.min(100, value * 100)) : 0;
   return (
     <span className="eval-probability">
       <span className="eval-probability-track">
-        <i style={{ width: `${typeof value === "number" ? value * 100 : 0}%` }} />
+        <i style={{ width: `${pct}%` }} />
       </span>
-      {typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "—"}
+      {valid ? `${(value * 100).toFixed(1)}%` : "—"}
     </span>
   );
 }
-function RatchetChart({ metrics, t }: { metrics: EvaluationMetricRow[]; t: T }) {
+/** Train and held-out score per round. Lines and the area are drawn in a
+ * stretched SVG; points and labels are HTML placed by percentage, so text and
+ * dots keep their size at any width. */
+function RatchetChart({ metrics, best, lowerBetter = false, t }: { metrics: EvaluationMetricRow[]; best: unknown; lowerBetter?: boolean; t: T }) {
+  const gradient = useId().replace(/:/g, "");
   const values = metrics
     .flatMap((r) => [r.metrics.train, r.metrics.test])
-    .filter((x): x is number => x !== null && x !== undefined);
+    .filter((x): x is number => typeof x === "number" && Number.isFinite(x));
   if (!values.length) return null;
-  const low = Math.min(...values),
-    high = Math.max(...values),
-    extent = high - low || 0.1;
-  const x = (i: number) => 28 + i * (584 / Math.max(1, metrics.length - 1));
-  const y = (n: number) => 130 - ((n - low) / extent) * 100;
+  const rawLow = Math.min(...values),
+    rawHigh = Math.max(...values),
+    flat = rawHigh === rawLow,
+    axisLow = flat ? rawLow - 0.05 : rawLow,
+    axisHigh = flat ? rawHigh + 0.05 : rawHigh,
+    pad = (axisHigh - axisLow) * 0.18,
+    low = axisLow - pad,
+    high = axisHigh + pad,
+    extent = high - low;
+  const x = (i: number) => (metrics.length < 2 ? 50 : 4 + (i * 92) / (metrics.length - 1));
+  const y = (n: number) => 100 - ((n - low) / extent) * 100;
+  const points = (key: "train" | "test") =>
+    metrics.flatMap((m, i) => {
+      const value = m.metrics[key];
+      return typeof value === "number" && Number.isFinite(value) ? [[x(i), y(value)] as const] : [];
+    });
+  const test = points("test");
+  const area = test.length > 1
+    ? `M${test[0]![0]},100 ${test.map(([px, py]) => `L${px},${py}`).join(" ")} L${test.at(-1)![0]},100 Z`
+    : "";
+  const baseline = metrics[0]?.metrics.test;
+  const bestRow = metrics.find((m) => m.id === best) ?? metrics.reduce<EvaluationMetricRow | undefined>(
+    (top, m) => {
+      const candidate = m.metrics.test;
+      const current = top?.metrics.test;
+      if (typeof candidate !== "number" || !Number.isFinite(candidate)) return top;
+      if (typeof current !== "number" || !Number.isFinite(current)) return m;
+      return (lowerBetter ? candidate < current : candidate > current) ? m : top;
+    },
+    undefined,
+  );
+  const lift =
+    typeof bestRow?.metrics.test === "number" &&
+    Number.isFinite(bestRow.metrics.test) &&
+    typeof baseline === "number" &&
+    Number.isFinite(baseline)
+      ? bestRow.metrics.test - baseline
+      : undefined;
+  const improved = lift !== undefined && (lowerBetter ? lift <= 0 : lift >= 0);
+  const ticks = [0, 0.5, 1].map((p) => axisHigh - p * (axisHigh - axisLow));
   return (
     <figure className="eval-trend">
       <figcaption>
-        <strong>{t("训练与留出集", "Train and held-out")}</strong>
-        <span>
-          <i className="eval-train-dot" />
-          {t("训练", "Train")} <i className="eval-test-dot" />
-          {t("留出", "Held-out")}
+        <span className="eval-board-title">
+          <span className="eval-tile tone-accent" aria-hidden="true"><Icon name="chart" /></span>
+          <span>
+            <strong>{t("训练与留出集", "Train and held-out")}</strong>
+            <small>{t("每轮目标指标，留出集决定是否保留", "Target metric per round; held-out decides what is kept")}</small>
+          </span>
+        </span>
+        <span className="eval-trend-meta">
+          {bestRow ? (
+            <span className="eval-trend-best">
+              <Icon name="sparkles" />
+              {t("最佳", "Best")} <b>{bestRow.label}</b>
+              <span className="mono">{number(bestRow.metrics.test, 3)}</span>
+              {lift !== undefined && bestRow.id !== metrics[0]?.id ? (
+                <em className={improved ? "up" : "down"}>{lift >= 0 ? "+" : ""}{number(lift, 3)}</em>
+              ) : null}
+            </span>
+          ) : null}
+          <span className="eval-legend">
+            <i className="eval-train-dot" />
+            {t("训练", "Train")}
+            <i className="eval-test-dot" />
+            {t("留出", "Held-out")}
+          </span>
         </span>
       </figcaption>
-      <svg
-        viewBox="0 0 640 166"
-        role="img"
-        aria-label={t("各轮目标指标变化", "Target metric across rounds")}
-      >
-        {[0, 0.5, 1].map((p) => (
-          <g key={p}>
-            <line x1="28" x2="612" y1={30 + p * 100} y2={30 + p * 100} stroke="var(--border)" />
-            <text x="8" y={34 + p * 100} fontSize="9" fill="var(--text-3)">
-              {number(high - p * extent, 2)}
-            </text>
-          </g>
-        ))}
-        {(["train", "test"] as const).map((key) => (
-          <g key={key} className={`eval-line-${key}`}>
-            <polyline
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              points={metrics
-                .map((m, i) => (m.metrics[key] == null ? "" : `${x(i)},${y(m.metrics[key]!)}`))
-                .filter(Boolean)
-                .join(" ")}
-            />
-            {metrics.map((m, i) =>
-              m.metrics[key] == null ? null : (
-                <circle key={m.id} cx={x(i)} cy={y(m.metrics[key]!)} r="3" fill="currentColor">
-                  <title>
-                    {m.label}: {number(m.metrics[key], 3)}
-                  </title>
-                </circle>
-              ),
+      <div className="eval-chart" role="img" aria-label={t("各轮目标指标变化", "Target metric across rounds")}>
+        <div className="eval-chart-y" aria-hidden="true">
+          {ticks.map((tick, index) => (
+            <span key={index} style={{ top: `${y(tick)}%` }}>{number(tick, 2)}</span>
+          ))}
+        </div>
+        <div className="eval-chart-plot">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" className="eval-area-top" />
+                <stop offset="100%" className="eval-area-bottom" />
+              </linearGradient>
+            </defs>
+            {ticks.map((tick, index) => (
+              <line key={index} className="eval-chart-grid" x1="0" x2="100" y1={y(tick)} y2={y(tick)} vectorEffect="non-scaling-stroke" />
+            ))}
+            <g className="eval-chart-series">
+              {area ? <path className="eval-chart-area" d={area} fill={`url(#${gradient})`} /> : null}
+              {(["train", "test"] as const).map((key) => (
+                <polyline
+                  key={key}
+                  className={`eval-line-${key}`}
+                  fill="none"
+                  stroke="currentColor"
+                  vectorEffect="non-scaling-stroke"
+                  points={points(key).map(([px, py]) => `${px},${py}`).join(" ")}
+                />
+              ))}
+            </g>
+          </svg>
+          <div className="eval-chart-points">
+            {metrics.flatMap((m, i) =>
+              (["train", "test"] as const).map((key) => {
+                const value = m.metrics[key];
+                return typeof value !== "number" || !Number.isFinite(value) ? null : (
+                  <span
+                    key={`${m.id}:${key}`}
+                    className={`eval-chart-dot ${key}${key === "test" && m.id === bestRow?.id ? " best" : ""}`}
+                    style={{ left: `${x(i)}%`, top: `${y(value)}%` }}
+                    title={`${m.label} · ${key === "train" ? t("训练", "Train") : t("留出", "Held-out")}: ${number(value, 3)}`}
+                  />
+                );
+              }),
             )}
-          </g>
-        ))}
-        {metrics.map((m, i) => (
-          <text key={m.id} x={x(i)} y="154" textAnchor="middle" fontSize="10" fill="var(--text-3)">
-            {m.label}
-          </text>
-        ))}
-      </svg>
+          </div>
+        </div>
+        <div className="eval-chart-x" aria-hidden="true">
+          {metrics.map((m, i) => (
+            <span key={m.id} style={{ left: `${x(i)}%` }} className={m.id === bestRow?.id ? "best" : undefined}>{m.label}</span>
+          ))}
+        </div>
+      </div>
     </figure>
   );
 }
+
+/* Which way is better for each column; neutral columns get no winner. */
+const LOWER_BETTER = new Set(["ttft", "ttftP95", "cold.ttft", "warm.ttft", "cost", "durationMs", "testHalf", "prewarmed"]);
+const NEUTRAL = new Set(["lowerBound", "upperBound", "totalB", "pi90LowB", "pi90HighB"]);
+function columnStats(rows: EvaluationMetricRow[], key: string, ratchetLower = false) {
+  const values = rows.map((row) => row.metrics[key]).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const max = Math.max(0, ...values.map(Math.abs));
+  const distinct = new Set(values).size > 1;
+  const lower = LOWER_BETTER.has(key) || (ratchetLower && (key === "train" || key === "test"));
+  const best = !distinct || NEUTRAL.has(key) || values.length < 2
+    ? undefined
+    : lower ? Math.min(...values) : Math.max(...values);
+  return { max, best };
+}
+const decisionTone: Record<string, string> = { baseline: "neutral", keep: "green", revert: "red", rerun: "amber" };
 
 export function EvaluationResults({
   record,
   page,
   t,
+  toolbar,
 }: {
   record: EvaluationRecord;
   page: EvaluationResultPage | undefined;
+  /** Filter and range for the evidence rows, owned by the workspace. */
+  toolbar?: ReactNode;
   t: T;
 }) {
   const benchmarkProfile = record.spec.kind === "benchmark" ? record.spec.profile : "";
@@ -179,94 +344,190 @@ export function EvaluationResults({
             ["testHalf", t("95% 区间半宽", "95% CI half-width")],
           ];
   const best = asObject(record.detail.best).variant;
+  const ratchetLower = record.spec.kind === "ratchet" && record.spec.direction === "lower";
+  const stats = Object.fromEntries(columns.map(([key]) => [key, columnStats(ranked, key, ratchetLower)]));
+  const rankedColumn =
+    kind === "benchmark"
+      ? ({ decode: "decode", prefill: record.spec.kind === "benchmark" && record.spec.profile === "detailed" ? "prefill.prefill" : "prefill" } as Record<string, string>)[effectiveMetric] ?? effectiveMetric
+      : undefined;
+  const [nativeOpen, setNativeOpen] = useState<string>();
+  useEffect(() => setNativeOpen(undefined), [record.id]);
+  const boardTitle =
+    kind === "ratchet"
+      ? t("版本对比", "Variants")
+      : kind === "judgment"
+        ? t("问题汇总", "Questions")
+        : t("模型对比", "Model comparison");
+  const boardHint =
+    kind === "benchmark"
+      ? t("高亮为每列最优值，条形按列内最大值缩放", "Highlights mark the best value per column; bars scale to the column maximum")
+      : kind === "size-bench"
+        ? t("区间为估算值，不比较优劣", "Intervals are estimates, not rankings")
+        : t("高亮为每列最优值", "Highlights mark the best value per column");
   return (
     <>
-      {kind === "size-bench" ? (
-        <p className="eval-hint">{t(
-          "参数量根据事实问答与逐字续写成绩，经开放权重模型的回归曲线校准估算。区间反映该方法的预测不确定性。",
-          "Parameter counts are estimates calibrated by regression on open-weight models using factual recall and verbatim completion. The interval reflects prediction uncertainty.",
-        )}</p>
-      ) : null}
-      {kind === "ratchet" ? <RatchetChart metrics={record.metrics} t={t} /> : null}
-      {kind === "benchmark" ? (
-        <div className="eval-toolbar eval-ranking">
-          <label>
-            {t("排名指标", "Rank by")}
-            <AppSelect value={effectiveMetric} onChange={(e) => setMetric(e.target.value)}>
-              <option value="ttft">TTFT p50 ↓</option>
-              {record.spec.kind === "benchmark" && record.spec.profile === "cache" ? (
-                <>
-                  <option value="cold.ttft">{t("冷 TTFT ↓", "Cold TTFT ↓")}</option>
-                  <option value="warm.ttft">{t("热 TTFT ↓", "Warm TTFT ↓")}</option>
-                </>
-              ) : null}
-              <option value="decode">Decode ↑</option>
-              <option value="prefill">Prefill ↑</option>
-              <option value="parallel.aggregateTps">
-                {t("并发吞吐 ↑", "Parallel throughput ↑")}
-              </option>
-              <option value="cost">USD ↓</option>
-            </AppSelect>
-          </label>
-        </div>
-      ) : null}
+      {kind === "ratchet" ? <RatchetChart metrics={record.metrics} best={best} lowerBetter={ratchetLower} t={t} /> : null}
       {record.metrics.length ? (
-        <div className="eval-table-wrap">
-          <table className="eval-table">
-            <thead>
-              <tr>
-                <th>{kind === "ratchet" ? t("版本", "Variant") : kind === "judgment" ? t("问题", "Question") : t("模型", "Model")}</th>
-                <th>{t("进度／判定", "Progress / decision")}</th>
-                {columns.map(([key, label]) => (
-                  <th key={key} className="numeric">
-                    {label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {ranked.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <strong>{row.label}</strong>
-                    {row.id === best ? <span className="eval-tag">{t("最佳", "Best")}</span> : null}
-                    {row.detail?.change ? <small>{String(row.detail.change)}</small> : null}
-                    <NativeDetails value={row.detail ?? row.metrics} t={t} />
-                  </td>
-                  <td>
-                    {kind === "ratchet"
-                      ? ({
-                          baseline: t("基线", "Baseline"),
-                          keep: t("保留", "Keep"),
-                          revert: t("还原", "Revert"),
-                          rerun: t("重测", "Rerun"),
-                        }[row.state] ?? row.state)
-                      : `${row.completed} / ${row.total}`}
-                    {row.failed ? (
-                      <small className="eval-error">
-                        {row.failed} {t("失败", "failed")}
-                      </small>
+        <section className="eval-board" aria-label={boardTitle}>
+          <header className="eval-board-head">
+            <span className="eval-board-title">
+              <span className="eval-tile tone-accent" aria-hidden="true"><Icon name={kind === "judgment" ? "check" : kind === "ratchet" ? "layers" : "columns"} /></span>
+              <span>
+                <strong>{boardTitle}</strong>
+                <small>{boardHint}</small>
+              </span>
+            </span>
+            {kind === "benchmark" ? (
+              <div className="eval-ranking">
+                <label>
+                  {t("排名指标", "Rank by")}
+                  <AppSelect value={effectiveMetric} onChange={(e) => setMetric(e.target.value)}>
+                    <option value="ttft">TTFT p50 ↓</option>
+                    {record.spec.kind === "benchmark" && record.spec.profile === "cache" ? (
+                      <>
+                        <option value="cold.ttft">{t("冷 TTFT ↓", "Cold TTFT ↓")}</option>
+                        <option value="warm.ttft">{t("热 TTFT ↓", "Warm TTFT ↓")}</option>
+                      </>
                     ) : null}
-                    {Array.isArray(row.detail?.reasons)
-                      ? row.detail.reasons.map((reason, i) => (
-                          <small key={i}>{String(reason)}</small>
-                        ))
-                      : null}
-                  </td>
-                  {columns.map(([key]) => (
-                    <td className="numeric" key={key}>
-                      {number(row.metrics[key], key === "cost" ? 5 : kind === "ratchet" ? 3 : 1)}
-                    </td>
+                    <option value="decode">Decode ↑</option>
+                    <option value="prefill">Prefill ↑</option>
+                    <option value="parallel.aggregateTps">
+                      {t("并发吞吐 ↑", "Parallel throughput ↑")}
+                    </option>
+                    <option value="cost">USD ↓</option>
+                  </AppSelect>
+                </label>
+              </div>
+            ) : (
+              <span className="eval-count">
+                {ranked.length}{" "}
+                {kind === "judgment"
+                  ? t("个问题", ranked.length === 1 ? "question" : "questions")
+                  : kind === "ratchet"
+                    ? t("个版本", ranked.length === 1 ? "variant" : "variants")
+                    : t("个模型", ranked.length === 1 ? "model" : "models")}
+              </span>
+            )}
+          </header>
+          {kind === "size-bench" ? (
+            <p className="eval-board-note"><Icon name="info" />{t(
+              "参数量根据事实问答与逐字续写成绩，经开放权重模型的回归曲线校准估算。区间反映该方法的预测不确定性。",
+              "Parameter counts are estimates calibrated by regression on open-weight models using factual recall and verbatim completion. The interval reflects prediction uncertainty.",
+            )}</p>
+          ) : null}
+          <div className="eval-table-wrap">
+            <table className="eval-table eval-compare">
+              <thead>
+                <tr>
+                  <th>{kind === "ratchet" ? t("版本", "Variant") : kind === "judgment" ? t("问题", "Question") : t("模型", "Model")}</th>
+                  <th>{t("进度／判定", "Progress / decision")}</th>
+                  {columns.map(([key, label]) => (
+                    <th key={key} className={`numeric${key === rankedColumn ? " ranked" : ""}`}>
+                      {label}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {ranked.map((row, index) => {
+                  const native = nativeOpen === row.id;
+                  const share = row.total ? Math.min(1, row.completed / row.total) : 0;
+                  return [
+                    <tr
+                      key={row.id}
+                      className={`eval-compare-row${native ? " open" : ""}${row.id === best ? " best" : ""}`}
+                      style={{ "--i": Math.min(index, 8) } as Vars}
+                    >
+                      <td>
+                        <div className="eval-entity">
+                          {kind === "benchmark" ? (
+                            <span className={`eval-rank${index === 0 ? " first" : ""}`}>{index + 1}</span>
+                          ) : null}
+                          {kind === "ratchet" || kind === "judgment" ? (
+                            <span className="eval-entity-name">
+                              <strong>{row.label}</strong>
+                              {row.id === best ? <span className="eval-tag"><Icon name="sparkles" />{t("最佳", "Best")}</span> : null}
+                              {row.detail?.change ? <small>{String(row.detail.change)}</small> : null}
+                            </span>
+                          ) : (
+                            <ModelBadge selector={row.label} />
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="eval-native-toggle"
+                          aria-expanded={native}
+                          onClick={() => setNativeOpen(native ? undefined : row.id)}
+                        >
+                          <Icon name="chevron-r" extra="eval-disclosure" />
+                          {t("原生数据", "Native data")}
+                        </button>
+                      </td>
+                      <td>
+                        {kind === "ratchet" ? (
+                          <span className={`eval-pill tone-${decisionTone[row.state] ?? "neutral"}`}>
+                            {{
+                              baseline: t("基线", "Baseline"),
+                              keep: t("保留", "Keep"),
+                              revert: t("还原", "Revert"),
+                              rerun: t("重测", "Rerun"),
+                            }[row.state] ?? row.state}
+                          </span>
+                        ) : (
+                          <span className={`eval-mini-progress${row.failed ? " has-failed" : ""}`}>
+                            <span className="eval-mini-track"><i style={{ width: `${share * 100}%` }} /></span>
+                            <span className="mono">{row.completed} / {row.total}</span>
+                          </span>
+                        )}
+                        {row.failed ? (
+                          <small className="eval-error">
+                            {row.failed} {t("失败", "failed")}
+                          </small>
+                        ) : null}
+                        {Array.isArray(row.detail?.reasons)
+                          ? row.detail.reasons.map((reason, i) => (
+                              <small key={i}>{String(reason)}</small>
+                            ))
+                          : null}
+                      </td>
+                      {columns.map(([key]) => {
+                        const value = row.metrics[key];
+                        const finite = typeof value === "number" && Number.isFinite(value);
+                        const stat = stats[key]!;
+                        const isBest = finite && stat.best !== undefined && value === stat.best;
+                        const width = finite && stat.max > 0 ? Math.min(100, (Math.abs(value) / stat.max) * 100) : 0;
+                        return (
+                          <td className={`numeric${isBest ? " is-best" : ""}${key === rankedColumn ? " ranked" : ""}`} key={key}>
+                            <span className="eval-num">
+                              <span className="eval-num-value">
+                                {isBest ? <i className="eval-best-dot" role="img" aria-label={t("最优", "Best")} /> : null}
+                                {number(value, key === "cost" ? 5 : kind === "ratchet" ? 3 : kind === "judgment" && key !== "answered" ? 2 : 1)}
+                              </span>
+                              {finite && !NEUTRAL.has(key) ? (
+                                <span className="eval-num-bar" aria-hidden="true"><i style={{ width: `${width}%` }} /></span>
+                              ) : null}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>,
+                    <tr key={`${row.id}:native`} className={`eval-native-row${native ? " open" : ""}`} aria-hidden={!native || undefined}>
+                      <td colSpan={columns.length + 2}>
+                        <Fold open={native}>
+                          {() => <LazyJsonPre value={row.detail ?? row.metrics} />}
+                        </Fold>
+                      </td>
+                    </tr>,
+                  ];
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
       ) : null}
       {kind === "benchmark" &&
       (record.spec.profile === "mix" || record.spec.profile === "detailed") ? (
-        <details className="eval-advanced">
+        <details className="eval-advanced eval-disclosure-card">
           <summary>{t("各阶段独立统计", "Statistics by phase")}</summary>
           <div className="eval-table-wrap">
             <table className="eval-table">
@@ -323,7 +584,9 @@ export function EvaluationResults({
         </p>
       ) : null}
       <div className="eval-section-heading">
-        <h3>
+        <span className="eval-board-title">
+          <span className="eval-tile tone-neutral" aria-hidden="true"><Icon name="rows" /></span>
+          <h3>
           {kind === "judgment"
             ? t("样本结果", "Item results")
             : kind === "instruction"
@@ -331,37 +594,57 @@ export function EvaluationResults({
               : kind === "ratchet"
                 ? t("轮次证据", "Round evidence")
                 : t("请求明细", "Request details")}
-        </h3>
-        <span>
-          {page?.total ?? 0} {t("条", "records")}
+          </h3>
         </span>
+        {toolbar ?? (
+          <span className="eval-count">
+            {page?.total ?? 0} {t("条", "records")}
+          </span>
+        )}
       </div>
       {!page?.rows.length ? (
         <div className="eval-inline-empty">
-          {t(
-            "尚无已完成的结果。运行后的记录会自动出现在这里。",
-            "No settled results yet. Completed work appears here automatically.",
-          )}
+          <span className="eval-tile tone-neutral" aria-hidden="true"><Icon name="rows" /></span>
+          <strong>{t("还没有结果", "No results yet")}</strong>
+          <span>
+            {t(
+              "尚无已完成的结果。运行后的记录会自动出现在这里。",
+              "No settled results yet. Completed work appears here automatically.",
+            )}
+          </span>
         </div>
       ) : (
         <div className="eval-result-list">
-          {page.rows.map((row) => {
+          {page.rows.map((row, index) => {
             const data = asObject(row.data),
               open = expanded === row.key,
               failed = !!data.error || data.ok === false || data.passed === false ||
                 data.status === "error" || asObject(data.result).status === "provider";
+            const verdict = failed
+              ? "fail"
+              : (kind === "wm-bench" && asObject(data.result).status !== "pass") ||
+                  (kind === "size-bench" && data.status !== "correct") ||
+                  (kind === "ratchet" && (data.decision === "revert" || data.decision === "rerun"))
+                ? "warn"
+                : "ok";
             const source =
               record.spec.kind === "judgment"
                 ? record.spec.items.find((item) => String(item.key) === String(data.key ?? row.key))
                 : undefined;
             return (
-              <article className={`eval-result-item${open ? " expanded" : ""}`} key={row.key}>
+              <article
+                className={`eval-result-item verdict-${verdict}${open ? " expanded" : ""}`}
+                key={row.key}
+                style={{ "--i": Math.min(index, 8) } as Vars}
+              >
                 <button
                   className="eval-result-toggle"
                   aria-expanded={open}
                   onClick={() => setExpanded(open ? undefined : row.key)}
                 >
-                  <span className={`eval-result-dot${failed ? " failed" : ""}`} />
+                  <span className={`eval-result-dot${failed ? " failed" : ""}`} aria-hidden="true">
+                    <Icon name={verdict === "fail" ? "x" : verdict === "warn" ? "alert" : "check"} />
+                  </span>
                   <span>
                     <strong>
                       {kind === "instruction"
@@ -377,6 +660,7 @@ export function EvaluationResults({
                     </strong>
                     {row.model ? <small>{row.model}</small> : null}
                   </span>
+                  {row.phase && kind !== "size-bench" ? <span className="eval-phase">{row.phase}</span> : null}
                   <span className="eval-result-summary">
                     {kind === "judgment" ? (
                       <span className="eval-answer-summary">
@@ -417,10 +701,11 @@ export function EvaluationResults({
                     ) : (
                       `${number(data.ttftMs, 0)} ms`
                     )}
-                    <span className="eval-chevron">{open ? "−" : "+"}</span>
+                    <Icon name="chevron-d" extra="eval-chevron" />
                   </span>
                 </button>
-                {open ? (
+                <Fold open={open}>
+                  {() => (
                   <div className="eval-result-body">
                     {failed ? (
                       <p className="eval-error">
@@ -430,11 +715,11 @@ export function EvaluationResults({
                     {source ? (
                       <section>
                         <h4>{t("原始样本", "Original input")}</h4>
-                        <pre>
-                          {typeof source.state === "string"
-                            ? source.state
-                            : JSON.stringify(source.state, null, 2)}
-                        </pre>
+                        {typeof source.state === "string" ? (
+                          <pre>{source.state}</pre>
+                        ) : (
+                          <LazyJsonPre value={source.state} />
+                        )}
                         {source.images?.length ? (
                           <p>
                             {t("图片", "Images")}: {source.images.join(", ")}
@@ -568,7 +853,8 @@ export function EvaluationResults({
                       <NativeDetails value={row.data} t={t} />
                     )}
                   </div>
-                ) : null}
+                  )}
+                </Fold>
               </article>
             );
           })}

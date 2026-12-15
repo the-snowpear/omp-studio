@@ -162,6 +162,8 @@
 
 /* Conversation row menus are portaled to the surface document. */
 #projectList { contain: layout style; }
+.sidebar:has(> .dock-left-cards[data-motion]) #projectList { overflow-anchor: none; }
+.sb-directory { min-height: calc(100% + var(--sb-scroll-floor, 0px)); }
 .sb-scroll {
   flex: 1;
   min-height: 0;
@@ -170,6 +172,33 @@
   padding-bottom: var(--sp-8);
   overscroll-behavior: contain;
 }
+
+/* Chat and Projects share the directory scroller and heading hierarchy. */
+.sb-chat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-height: 22px;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.sb-chat-toggle:hover, .sb-chat-toggle:focus-visible { color: var(--text); }
+/* One chevron that turns, rather than two icons that swap. */
+.sb-chat-toggle .sb-chat-chev {
+  color: var(--text-faint);
+  transition: rotate var(--dur-slow) var(--ease-nav), color var(--dur-fast) var(--ease);
+}
+.sb-chat-toggle[aria-expanded="true"] .sb-chat-chev { rotate: 90deg; }
+.sb-chat-toggle:hover .sb-chat-chev { color: var(--text-3); }
+#chatSectionRows:not([hidden]) { animation: var(--motion-unfold); }
+#chatSection { margin-bottom: var(--sp-6); }
+#chatSection .thread { padding-inline-start: var(--sp-8); }
+#projectList .sb-head-actions { opacity: 1; }
+.sb-chat-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-4); }
 
 /* ---------- 项目块 ---------- */
 .project { margin: 0 var(--sp-6) var(--sp-2); border-radius: var(--r-8); }
@@ -188,7 +217,7 @@
   gap: var(--sp-6);
   flex: 1;
   min-width: 0;
-  padding: 3px var(--sp-8);
+  padding: 4px var(--sp-8);
   border-radius: var(--r-8);
   cursor: pointer;
 }
@@ -205,32 +234,50 @@
 .project-head-row:hover .p-actions,
 .project-head-row:focus-within .p-actions { display: inline-flex; }
 .p-actions .icon-btn { width: 20px; height: 20px; }
-/* 左侧图标位：默认显示文件夹图标（展开 folder-open / 收起 folder），悬停整行时
-   换为折叠箭头（chevron-d / chevron-r）。固定 14px 槽位 + 居中，图标切换时
-   项目名不位移。 */
+/* 本机文件夹与远端系统图标共用一个槽位，悬停或聚焦时原位切换为展开箭头。 */
 .project-head .tw {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
 }
+.project-head .tw .icon { width: 15px; height: 15px; }
 .project-head .tw .tw-chev { display: none; }
-.project-head .tw .tw-folder { color: var(--text-3); }
-.project-head .tw .tw-chev { color: var(--glyph-faint); }
+.project-head .tw .tw-folder {
+  display: inline-flex;
+  color: var(--icon-folder);
+  --icon-face-fill: #8b6cff;
+  --icon-face-opacity: 0.24;
+}
+.project-head .tw .tw-chev { color: var(--icon-muted); }
+.project-head .tw .brand { width: 14px; height: 14px; color: var(--text); }
+.project-head[data-remote-tone="offline"] .tw-folder { filter: grayscale(1) contrast(0.65); }
+.project-head[data-remote-tone="offline"] .brand { color: var(--text-faint); }
 .project-head-row:hover .tw .tw-folder,
 .project-head-row:focus-within .tw .tw-folder { display: none; }
 .project-head-row:hover .tw .tw-chev,
 .project-head-row:focus-within .tw .tw-chev { display: inline-flex; }
-.project-head .p-name {
-  font-weight: var(--fw-semibold);
-  font-size: var(--fs-12);
+.project-head .p-label {
   display: flex;
   align-items: center;
-  gap: var(--sp-6);
+  gap: var(--sp-4);
   min-width: 0;
   flex: 1;
+}
+.project-head .p-name {
+  font-weight: var(--fw-semibold);
+  font-size: calc(12.5px * var(--ui-font-scale));
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+}
+.project-head .p-host {
+  max-width: 46%;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-regular);
 }
 .project-head .p-icon {
   width: 16px;
@@ -240,6 +287,8 @@
   object-fit: contain;
 }
 .project-flags { display: flex; align-items: center; gap: var(--sp-6); margin-left: auto; flex: none; }
+.project-flags:empty { display: none; }
+.project-head[data-remote-tone="degraded"] .project-flags > .icon { color: var(--amber); }
 
 .thread {
   display: flex;
@@ -266,6 +315,10 @@
    元素非法），平铺为兄弟节点后用绝对定位浮在行右侧。 */
 .thread-row { position: relative; display: flex; align-items: center; }
 .thread-row .thread { flex: 1 1 0; width: auto; }
+.thread-row.is-archiving .thread { cursor: default; background: transparent; opacity: 1; }
+.thread-row.is-archiving .t-title { color: var(--text-faint); }
+.thread-row.is-archiving .spinner { width: 12px; height: 12px; flex: none; color: var(--text-3); }
+.thread-row.is-archiving.is-leaving { animation: var(--motion-fade-out); }
 /* 操作区：最右「归档」，其左「⋯ 更多」。鼠标仅在悬停时让位；点击行后
    行按钮仍持有焦点，不能用整行 :focus-within 将操作区永久挂住。
    键盘可见焦点与操作按钮内部焦点继续保留操作区；阻断态保留等待胶囊。
@@ -305,18 +358,20 @@
    （.menu 基础 min-width 240px）稍窄；定位与视口钳制由 JS 计算。 */
 .thread-row-popover { position: fixed; min-width: 208px; }
 /* Explorer 文件/目录行 ⋯ 菜单弹层（FileRowMenu portal 到 body）：
-   宽度、钳制与翻叠同会话行弹层；「打开方式」子菜单在弹层内绝对定位。 */
+   宽度、钳制与翻叠同会话行弹层。 */
 .explorer-file-popover { position: fixed; min-width: 216px; }
-.explorer-openwith-zone { position: relative; }
 .explorer-openwith-zone > .menu-item .icon:last-child { margin-left: auto; }
 .explorer-openwith-flyout {
-  position: absolute;
-  top: 0;
-  min-width: 200px;
-  z-index: 1;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: inherit;
+  min-width: min(200px, 100vw - 16px);
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
-.explorer-openwith-flyout.side-right { left: calc(100% + 8px); }
-.explorer-openwith-flyout.side-left { right: calc(100% + 8px); }
 .t-actions .icon-btn { width: 20px; height: 20px; }
 /* 悬停态坐标推导（相对【行】右缘，再换算到【标题盒】右缘）：
    .t-actions 距行右缘 4px（--sp-4），宽 42px（20 + 2 + 20），
@@ -508,6 +563,176 @@
   justify-content: center;
 }
 
+/* ---------- 分叉树 ----------
+   分叉收在来源会话下，每层缩进 --fork-indent。连线由三段拼成：来源行
+   状态列中心往下的短茎（行 ::after）；每个分叉行上半段的弯钩（行
+   ::before，竖边 + 圆角底边）；非末位分叉家族整高的竖轨（家族
+   ::before），把下一个兄弟接上。线色与侧栏底色预混成实色，几段叠在
+   一起不会变深；画在行底色之上，悬停与选中时线也不断。 */
+.sb-directory {
+  --fork-indent: 15px;
+  /* 状态列中心：.thread 左内边距 + 14px 列宽的一半，再退半个线宽。 */
+  --fork-rail: calc(var(--sp-8) + 6.5px);
+  --fork-line: color-mix(in srgb, var(--text) 15%, var(--bg-inset));
+  --fork-line-hot: color-mix(in srgb, var(--text) 38%, var(--bg-inset));
+  --fork-line-active: color-mix(in srgb, var(--accent) 60%, var(--bg-inset));
+}
+.fork-family { position: relative; }
+.fork-kids { padding-left: var(--fork-indent); animation: var(--motion-unfold); }
+.fork-family:has(> .fork-kids) > .thread-row::after,
+.fork-kids > .fork-family:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  width: 1px;
+  background: var(--wire, var(--fork-line));
+  pointer-events: none;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.fork-family:has(> .fork-kids) > .thread-row::after {
+  z-index: 1;
+  left: var(--fork-rail);
+  top: calc(50% + 6px);
+  bottom: 0;
+}
+.fork-kids > .fork-family:not(:last-child)::before {
+  left: calc(var(--fork-rail) - var(--fork-indent));
+  top: 0;
+  bottom: 0;
+}
+/* 状态列空着时钩子穿过它伸到标题前；列里有记号（转圈、错误、分叉节点）
+   时收到列前，记号就是这一支的端点。 */
+.fork-kids > .fork-family > .thread-row::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  left: calc(var(--fork-rail) - var(--fork-indent));
+  top: 0;
+  height: 50%;
+  width: calc(var(--fork-indent) + var(--sp-8) + 14px - var(--fork-rail));
+  border-left: 1px solid var(--wire, var(--fork-line));
+  border-bottom: 1px solid var(--wire, var(--fork-line));
+  border-bottom-left-radius: var(--r-4);
+  pointer-events: none;
+  transition: width var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease);
+}
+.fork-kids > .fork-family > .thread-row:has(.t-gutter > *)::before {
+  width: calc(var(--fork-indent) + var(--sp-8) - var(--fork-rail));
+}
+/* 指向一行：它回到来源的那条路、它伸向自己分叉的几支一起变深。当前会话
+   的来路常亮强调色，写在后面，悬停别处时不被盖掉。 */
+.fork-kids > .fork-family:has(.thread-row:hover) > .thread-row::before,
+.fork-kids > .fork-family:has(~ .fork-family .thread-row:hover)::before,
+.fork-family:has(> .fork-kids .thread-row:hover) > .thread-row::after,
+.fork-family > .thread-row:hover::after,
+.fork-family:has(> .thread-row:hover) > .fork-kids > .fork-family > .thread-row::before,
+.fork-family:has(> .thread-row:hover) > .fork-kids > .fork-family:not(:last-child)::before {
+  --wire: var(--fork-line-hot);
+}
+.fork-kids > .fork-family:has(.thread.active) > .thread-row::before,
+.fork-kids > .fork-family:has(~ .fork-family .thread.active)::before,
+.fork-family:has(> .fork-kids .thread.active) > .thread-row::after {
+  --wire: var(--fork-line-active);
+}
+/* 来源行状态列里的节点：展开时空心，收起时实心。 */
+.thread .t-node {
+  --node: var(--glyph-faint);
+  width: 7px;
+  height: 7px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--node);
+  border-radius: var(--r-full);
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.thread .t-node[data-folded] { background: var(--node); }
+.thread.active .t-node { --node: var(--accent); }
+/* 折叠按钮叠在状态列上，排在行按钮之前所以要抬层；平时透明，悬停或键盘
+   聚焦整行时列里的记号让位给它。 */
+.thread .t-gutter > * { transition: opacity var(--dur-fast) var(--ease); }
+.thread-row > .t-fold {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--sp-8) - 4px);
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-4);
+  color: var(--glyph-faint);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.thread-row > .t-fold:hover { color: var(--text); }
+.thread-row > .t-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.thread-row > .t-fold .icon { transition: rotate var(--dur) var(--ease-out); }
+.thread-row > .t-fold[aria-expanded="true"] .icon { rotate: 90deg; }
+.thread-row:is(:hover, :has(:focus-visible)) > .t-fold { opacity: 1; }
+.thread-row:has(> .t-fold):is(:hover, :has(:focus-visible)) .t-gutter > * { opacity: 0; }
+/* Keep the count clickable while the title column swaps its timestamp for actions. */
+.thread-row:has(> .t-forks) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.thread-row:has(> .t-forks) > :is(.thread, .t-path, .t-actions) { grid-area: 1 / 1 / 2 / 2; }
+.thread-row > .t-forks {
+  grid-area: 1 / 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: var(--sp-4) var(--sp-6);
+  border-radius: var(--r-full);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-inset);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.thread-row > .t-forks:is(:hover, :focus-visible) { color: var(--accent); background: var(--accent-soft); }
+.thread-row > .t-forks:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* 刚移出、移回或刚分叉出来的行在落点闪一下，眼睛跟得上它去了哪。 */
+.thread-row[data-fork-arrive] {
+  border-radius: var(--r-6);
+  animation: var(--motion-reveal), omp-mm-flash var(--dur-flash) var(--ease-out);
+}
+
+/* Leave room for the title and actions even in long chains. */
+.fork-kids .fork-kids .fork-kids .fork-kids { --fork-indent: 8px; }
+.fork-kids .fork-kids .fork-kids .fork-kids .fork-kids .fork-kids { --fork-indent: 0px; }
+.fork-path .t-path {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  padding: var(--sp-6) var(--sp-8);
+  border-radius: var(--r-6);
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: var(--fs-12);
+}
+.fork-path:hover .t-path { background: var(--surface-hover); }
+.fork-path .t-path.active, .fork-path .t-gutter { color: var(--accent); }
+.fork-path .t-gutter { display: inline-flex; flex: none; width: 14px; justify-content: center; }
+.fork-path .t-path-current { flex: none; font-size: var(--fs-11); color: var(--blue); }
+.fork-path .t-title { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fork-path:is(:hover, :focus-within) .t-path { padding-right: var(--sp-32); }
+.fork-path:is(:hover, :focus-within) .t-path-current { display: none; }
+.fork-path-preview {
+  margin: var(--sp-4) var(--sp-8) var(--sp-8);
+  padding: var(--sp-8);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+.fork-path-preview p { margin: var(--sp-6) 0; white-space: pre-wrap; }
+.fork-path-preview .btn { max-width: 100%; height: auto; white-space: normal; }
+.fork-path-preview .path-time { color: var(--text-3); font-size: var(--fs-11); }
+
 /* ---------- 上下区分隔 ---------- */
 .sb-divider {
   flex: none;
@@ -556,12 +781,19 @@
   flex-grow: 1;
   flex-basis: 100%;
 }
-.sidebar.explorer-collapsed .sb-divider {
-  display: none;
-}
+.sidebar.explorer-collapsed .sb-divider,
+.sb-divider[hidden] { display: none; }
+/* The directory takes the final split immediately. The old tools stay painted
+   over it, anchored above the footer, while the compositor uncovers the list. */
+.sidebar:has(> .dock-left-cards[data-motion]) #sbProjects { transition: none; }
+.dock-left-cards { position: relative; min-height: 0; overflow: hidden; }
+.dock-left-cards[data-motion="leave"] { overflow: visible; border: 0; z-index: 1; }
+.dock-left-live { display: contents; }
+.dock-left-ghost { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-inset); pointer-events: none; }
 .sidebar.sb-splitting #sbProjects,
 .sidebar.sb-splitting #sbFiles,
-.sidebar.sb-splitting .sb-divider {
+.sidebar.sb-splitting .sb-divider,
+.sidebar.sb-splitting .dock-left-cards {
   transition: none;
 }
 #sbFiles .sb-scroll {
@@ -593,6 +825,7 @@
   cursor: pointer;
   color: var(--text-2);
   position: relative;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .tree-row:hover { background: var(--surface-hover); color: var(--text); }
 .tree-row[aria-selected="true"] {
@@ -603,30 +836,20 @@
   outline: 1px solid color-mix(in srgb, var(--accent) 68%, transparent);
   outline-offset: -1px;
 }
-.tree-row .tw { width: 14px; height: 14px; flex: none; color: var(--text-3); display: inline-flex; }
-.tree-row .tw .icon { width: 12px; height: 12px; transform: rotate(0deg); transform-origin: center; transition: transform var(--dur-fast) var(--ease-out); }
+.tree-row .tw { width: 14px; height: 14px; flex: none; color: var(--icon-muted); display: inline-flex; transition: color var(--dur-fast) var(--ease); }
+.tree-row:hover .tw { color: var(--icon); }
+.tree-row .tw .icon { width: 12px; height: 12px; transform: rotate(0deg); transform-origin: center; transition: transform var(--dur-slow) var(--ease-nav); }
 .tree-row.open > .tw .icon { transform: rotate(90deg); }
-.tree-row .fi { color: var(--text-3); display: inline-flex; flex: none; }
-/* Folders carry the accent so the eye can find structure without reading
-   names; files stay neutral. Mirrors ver2's Explorer. */
-.tree-row[data-dir] .fi { color: var(--accent); }
-/* 文件类型色（spec §4.5）。12 条追加式规则：上面两条 .fi 默认与 [data-dir] .fi
-   一行不改 —— 目录行没有 data-ftype，accent 永远先命中。颜色落在 .fi 上，
-   .fname 保持中性（唯一例外见下方 data-secret）。
-   色与形是两个正交轴：形由 iconNameFor() 决定，色由这里的 data-ftype 派生，
-   所以 README.md 可以是「中性文档色 + 书形」而 .env 是「红 + 钥匙形」。 */
-.tree-row[data-ftype="code"] .fi { color: var(--ftype-code); }
-.tree-row[data-ftype="markup"] .fi { color: var(--ftype-markup); }
-.tree-row[data-ftype="style"] .fi { color: var(--ftype-style); }
-.tree-row[data-ftype="data"] .fi { color: var(--ftype-data); }
-.tree-row[data-ftype="doc"] .fi { color: var(--ftype-doc); }
-.tree-row[data-ftype="config"] .fi { color: var(--ftype-config); }
-.tree-row[data-ftype="script"] .fi { color: var(--ftype-script); }
-.tree-row[data-ftype="test"] .fi { color: var(--ftype-test); }
-.tree-row[data-ftype="package"] .fi { color: var(--ftype-package); }
-.tree-row[data-ftype="lock"] .fi { color: var(--ftype-lock); }
-.tree-row[data-ftype="image"] .fi { color: var(--ftype-image); }
-.tree-row[data-ftype="secret"] .fi { color: var(--ftype-secret); }
+.tree-row .fi { color: var(--icon); display: inline-flex; flex: none; }
+/* Folders carry a quiet violet-charcoal outline with a clean translucent
+   lavender face so hierarchy reads crisply with studio identity. */
+.tree-row[data-dir] .fi {
+  color: var(--icon-folder);
+  --icon-face-fill: #8b6cff;
+  --icon-face-opacity: 0.24;
+}
+.tree-row[data-noise] .fi { --icon-face-opacity: 0.14; }
+.tree-row:is([data-ftype], [data-secret]) .fi { color: var(--file-ink); }
 /* 噪音目录：只弱化容器本身，子孙照常（整棵子树灰掉会让人以为加载失败）。
    降一档灰但不降到看不见：--ftype-dim 三档 4.14 / 3.76 / 3.22，全部 >3:1；
    .fname 悬停与选中回升 --text-2 —— 弱化是降噪，不是禁用。 */
@@ -730,8 +953,69 @@
   inherits: false;
   initial-value: 0px;
 }
-.tree-children { display: none; }
-.tree-row.open + .tree-children { display: block; }
+/* 项目对话列表与 Explorer 文件夹共用同一套对称展开/收起 + 逐条差异入场动效：
+   容器用 grid-template-rows: 0fr <-> 1fr 丝滑推进/收回，子项按次序微滞后滑入，
+   收起时子项零延迟同步轻收，与容器折合保持一致节奏。 */
+.tree-children,
+.project-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--dur-slower) var(--ease-nav),
+    opacity var(--dur) var(--ease-in),
+    visibility 0s var(--ease) var(--dur-slower);
+}
+.tree-row.open + .tree-children,
+.project-body[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--dur-slower) var(--ease-nav),
+    opacity var(--dur-slow) var(--ease-out),
+    visibility 0s var(--ease);
+}
+.tree-children-inner,
+.project-body-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.tree-children-inner > *,
+.project-body-inner > * {
+  opacity: 0;
+  transform: translate(calc(var(--shift-sm) * -1), calc(var(--shift-xs) * -1));
+  transition:
+    opacity var(--dur) var(--ease-in),
+    transform var(--dur) var(--ease-in);
+}
+.tree-row.open + .tree-children > .tree-children-inner > *,
+.project-body[data-open="true"] > .project-body-inner > * {
+  opacity: 1;
+  transform: translate(0, 0);
+  transition:
+    opacity var(--dur-slower) var(--ease-nav),
+    transform var(--dur-slower) var(--ease-nav);
+}
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(2),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(2) { transition-delay: calc(var(--dur-tactile) * 0.3); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(3),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(3) { transition-delay: calc(var(--dur-tactile) * 0.6); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(4),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(4) { transition-delay: calc(var(--dur-tactile) * 0.9); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(5),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(5) { transition-delay: calc(var(--dur-tactile) * 1.2); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(6),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(6) { transition-delay: calc(var(--dur-tactile) * 1.5); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(7),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(7) { transition-delay: calc(var(--dur-tactile) * 1.8); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(8),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(8) { transition-delay: calc(var(--dur-tactile) * 2.1); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(9),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(9) { transition-delay: calc(var(--dur-tactile) * 2.4); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(n+10),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(n+10) { transition-delay: calc(var(--dur-tactile) * 2.7); }
 .tree-new-row {
   display: flex;
   align-items: center;
@@ -881,16 +1165,6 @@
   display: inline-flex;
   flex: none;
 }
-.sb-avatar-dot {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--r-full);
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--bg);
-}
 /* 名字/状态用 <span> 堆叠：button 里放 div 是非法 HTML，而 button 才是可聚焦的那层。
    两级错开出现（名字 120ms、状态 180ms），像标签被抽出来一样。 */
 .sb-user .sb-label {
@@ -933,14 +1207,10 @@
 .sb-user .u-status.ok { color: var(--green); }
 .sb-user .u-status.warn { color: var(--amber); }
 .sb-user .u-status.err { color: var(--red); }
-.sb-version {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--accent);
-  color: var(--text-on-accent);
-  font-size: 0.68rem;
-  font-weight: var(--fw-semibold);
-  line-height: 1.2;
+.sb-user[data-state] .u-status {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 /* chevron 也是标签的一部分：最后出现，折回时最先走。 */
 .sb-user .sb-chevron {
@@ -1030,6 +1300,27 @@
   font-weight: var(--fw-bold);
 }
 .omp-menu-head .v { font-size: var(--fs-11); color: var(--text-3); font-family: var(--font-mono); }
+.omp-menu-update {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  width: calc(100% - 2 * var(--sp-6));
+  margin: var(--sp-4) var(--sp-6) var(--sp-8);
+  padding: var(--sp-8) var(--sp-10);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.omp-menu-update:hover { background: var(--surface-3); color: var(--text); }
+.omp-menu-update-mark { display: inline-flex; position: relative; flex: none; }
+.omp-menu-update-label { max-width: 32ch; overflow-wrap: anywhere; }
+.omp-menu-update > .icon { margin-left: auto; }
 .omp-menu-err {
   margin: 0 var(--sp-6) var(--sp-6);
   padding: var(--sp-8);
@@ -1064,12 +1355,12 @@
   align-items: center;
   gap: var(--sp-8);
   width: 100%;
-  height: 30px;
+  height: 32px;
   padding: 0 var(--sp-10);
   border-radius: var(--r-6);
   background: transparent;
   color: var(--text);
-  font-size: var(--fs-12);
+  font-size: calc(13px * var(--ui-font-scale));
   font-weight: var(--fw-regular);
   text-align: left;
   cursor: pointer;
@@ -1079,7 +1370,9 @@
 }
 .sb-actions .action-row:hover { background: var(--surface-hover); }
 .sb-actions .action-row .icon {
-  color: var(--text-3);
+  width: 16px;
+  height: 16px;
+  color: var(--icon);
   flex: none;
   transition: color var(--dur-fast) var(--ease);
 }
@@ -1102,22 +1395,38 @@
 }
 .sb-actions .action-row .meta .count {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 18px; padding: 0 5px;
+  min-width: 19px; height: 19px; padding: 0 5px;
   border-radius: var(--r-full);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: calc(10px * var(--text-font-scale)); font-weight: var(--fw-semibold);
+  font-size: var(--fs-11); font-weight: var(--fw-semibold);
   font-family: var(--font-mono);
 }
 .sb-actions .action-row .meta .chev {
-  color: var(--glyph-faint);
-  transition: transform var(--dur-fast) var(--ease-out);
+  color: var(--icon-muted);
+  transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease);
 }
-.sb-actions .action-row:hover .meta .chev { color: var(--text-3); }
+.sb-actions .action-row:hover .meta .chev { color: var(--icon); }
 
-/* 新建对话：第一行，主操作。加号在文字左边，右侧不显示快捷键提示。 */
-.sb-actions .new-convo-btn .icon { color: var(--accent); }
-.sb-actions .new-convo-btn:hover .icon { color: var(--accent-hover); }
+/* 新建对话：第一行，主操作。轻底微圆角容器承载加号，避免孤立高饱和细线漂浮在底色上。 */
+.sb-actions .new-convo-btn .icon {
+  width: 19px;
+  height: 19px;
+  padding: 3px;
+  margin: 0 -1px;
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-2);
+  transition: background var(--dur-fast) var(--ease),
+              box-shadow var(--dur-fast) var(--ease),
+              color var(--dur-fast) var(--ease);
+}
+.sb-actions .new-convo-btn:hover .icon {
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+}
 .sb-actions .new-convo-btn .lbl { font-weight: var(--fw-medium); }
 
 /* 技能 & 插件：第二行，toggle chip。选中态 = 行底色变 accent-soft，徽章实心。 */
@@ -1407,7 +1716,7 @@
 }
 .sk-icon .icon {
   position:relative; z-index:1;
-  width:15px; height:15px; stroke-width:1.45;
+  width:15px; height:15px;
 }
 .sk-card.is-added .sk-icon { transform:scale(1.06); }
 .sk-icon-plugin {
@@ -1442,7 +1751,7 @@
   transition: transform var(--dur-slower) var(--ease-spring), opacity var(--dur) var(--ease-out), background var(--dur) var(--ease);
 }
 .sk-card.is-added .sk-added-mark { opacity:1; transform:scale(1); }
-.sk-added-mark .icon { width:7px; height:7px; stroke-width:3.4; }
+.sk-added-mark .icon { width:7px; height:7px; }
 .sk-used-mark {
   position:absolute; z-index:2; left:-3px; bottom:-3px; display:inline-flex;
   align-items:center; justify-content:center; width:11px; height:11px; border-radius:999px;
@@ -1451,7 +1760,7 @@
   transition: transform var(--dur-slower) var(--ease-spring), opacity var(--dur) var(--ease-out), background var(--dur) var(--ease);
 }
 .sk-card.is-used .sk-used-mark { opacity:1; transform:scale(1); }
-.sk-used-mark .icon { width:7px; height:7px; stroke-width:3.4; }
+.sk-used-mark .icon { width:7px; height:7px; }
 .sk-error-mark { position:absolute; z-index:2; right:-3px; bottom:-3px; width:9px; height:9px; border-radius:999px; background:var(--red); box-shadow:0 0 0 2px var(--bg-inset); }
 
 .sk-content { flex:1; min-width:0; }

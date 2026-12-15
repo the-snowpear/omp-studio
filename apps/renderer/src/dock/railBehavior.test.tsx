@@ -2,14 +2,14 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DockPanel, DockProvider, useDock } from "./DockContext";
 import { DockCardRegion, DockFloatingLayer, DockRail } from "./DockRegions";
-import { dragPreview } from "./dragPreview";
+
 import { DockStore } from "./store";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import type { PanelId } from "./types";
 
 let frames: FrameRequestCallback[] = [];
 const flush = () => act(() => { const batch = frames; frames = []; batch.forEach(callback => callback(0)); });
-afterEach(() => { cleanup(); dragPreview.show(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); frames = []; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); frames = []; });
 
 function setup({ floating = [], mode = "expanded" }: { floating?: PanelId[]; mode?: "expanded" | "compact" } = {}) {
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
@@ -21,6 +21,7 @@ function setup({ floating = [], mode = "expanded" }: { floating?: PanelId[]; mod
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.matches(".adaptive-workbench, .convo-wrap")) return new DOMRect(0, 0, 1400, 900);
     if (this.matches(".composer-region")) return new DOMRect(0, 600, 1000, 300);
+    if (this.matches(".dock-card-region-left .dock-card-list")) return new DOMRect(0, 40, 240, 800);
     if (this.matches(".sidebar")) return new DOMRect(0, 0, 240, 900);
     const card = this.closest<HTMLElement>(".dock-card-list > [data-dock-card]");
     if (card) {
@@ -117,6 +118,7 @@ describe("left sidebar panes", () => {
 });
 
 describe("conversation rail layout", () => {
+  const ghost = () => document.querySelector<HTMLElement>(".dock-drop-ghost");
   it.each([false, true])("keeps the landing width stable when the card list scrolls (already scrolling: %s)", scrolling => {
     const { startFloat, move } = setup({ floating: ["git"] });
     const hasScrollbar = () => scrolling || !!document.querySelector('.dock-rail-expanded .dock-card-placeholder');
@@ -133,11 +135,10 @@ describe("conversation rail layout", () => {
       return new DOMRect(rect.x, rect.y, hasScrollbar() ? 304 : 320, Number.parseFloat(this.style.height) || rect.height);
     });
     startFloat(); move(250);
-    const widths: number[] = [];
-    const release = dragPreview.subscribe(() => { const preview = dragPreview.snapshot(); if (preview?.target.region === "rail") widths.push(preview.rect.width); });
+    const width = ghost()?.style.width;
+    expect(width).toBe(scrolling ? "304px" : "320px");
     move(251); move(250); move(251);
-    expect(new Set(widths)).toEqual(new Set([304]));
-    release();
+    expect(ghost()?.style.width).toBe(width);
     fireEvent.keyDown(window, { key: "Escape" }); flush();
   });
 
@@ -158,54 +159,36 @@ describe("conversation rail layout", () => {
     const neighbors = [...document.querySelectorAll<HTMLElement>('.dock-rail-expanded [data-dock-card]:not(.dock-drag-source)')];
     for (const offset of [-56, -28, -8, 0]) {
       for (const card of neighbors) card.style.transform = `translateY(${offset}px)`;
-      move(120);
-      expect(dragPreview.snapshot()?.target.index).toBe(1);
-      expect(order()).toEqual(["environment", "git-quick", "context", "agents"]);
+      move(115);
+      expect(ghost()?.style.top).toBe("96px");
+      expect(order()).toEqual(["environment", "context", "agents"]);
     }
     fireEvent.keyDown(window, { key: "Escape" }); flush();
   });
 
-  it("does not animate the incoming quick-card placeholder when its insertion changes", () => {
+  it("makes room only when the insertion index changes", () => {
     const { startFloat, move } = setup({ floating: ["git"] });
-    const animated: HTMLElement[] = [];
-    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: function(this: HTMLElement) {
-      animated.push(this);
-      return { cancel() {}, onfinish: null };
-    } });
-    const read = getComputedStyle;
-    vi.stubGlobal("getComputedStyle", (element: Element) => {
-      const style = read(element);
-      return new Proxy(style, { get(target, property) {
-        if (property === "transitionDuration") return "0.25s";
-        if (property === "transitionTimingFunction") return "ease-out";
-        const value = Reflect.get(target, property, target);
-        return typeof value === "function" ? value.bind(target) : value;
-      } });
-    });
-    try {
-      startFloat(); move(48); move(250);
-      expect(animated.some(node => node.matches('[data-dock-card="environment"]'))).toBe(true);
-      expect(animated.some(node => node.classList.contains("dock-card-placeholder"))).toBe(false);
-      fireEvent.keyDown(window, { key: "Escape" }); flush();
-    } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).animate; }
+    startFloat(); move(48);
+    const card = document.querySelector<HTMLElement>('.dock-rail-expanded [data-dock-card="environment"]')!;
+    expect(card.style.transform).toContain("translateY");
+    move(250);
+    expect(card.style.transform).toBe("");
+    fireEvent.keyDown(window, { key: "Escape" }); flush();
   });
 
   it("previews Git as a quick card when dragged into the rail, supports cancel and drop", () => {
     const { store, order, startFloat, move } = setup({ floating: ["git"] });
     startFloat(); move(118);
-    expect(dragPreview.snapshot()?.panels).toEqual(["git-quick"]);
-    expect(dragPreview.snapshot()?.target.region).toBe("rail");
-    expect(dragPreview.snapshot()?.cards?.sizes["git-quick"]?.body).toBeGreaterThanOrEqual(280);
-    expect(document.querySelector('.dock-drag-preview .dock-card-title')?.textContent).toBe("Git");
-    expect(order()).toContain("git-quick");
+    expect(ghost()?.dataset.destination).toBe("rail");
+    expect(order()).not.toContain("git-quick");
     expect(store.getSnapshot().layout.rail.panels).not.toContain("git-quick");
     fireEvent.keyDown(window, { key: "Escape" }); flush();
-    expect(dragPreview.snapshot()).toBeNull();
+    expect(ghost()).toBeNull();
     expect(document.body.classList.contains("dock-dragging")).toBe(false);
     expect(order()).not.toContain("git-quick");
 
     startFloat(); move(48); move(48);
-    expect(dragPreview.snapshot()?.panels).toEqual(["git-quick"]);
+    expect(ghost()?.dataset.destination).toBe("rail");
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 1200, clientY: 48 }); flush();
     expect(store.getSnapshot().layout.rail.panels).toContain("git-quick");
     expect(document.querySelector('[data-dock-card="git-quick"] .dock-card-title')?.textContent).toBe("Git");
@@ -217,8 +200,8 @@ describe("conversation rail layout", () => {
   it("previews every card in a dragged group containing Git", () => {
     const { store, startFloat, move, order } = setup({ floating: ["agents", "git"] });
     startFloat(); move(48);
-    expect(dragPreview.snapshot()?.panels).toEqual(["agents", "git-quick"]);
-    expect(order().slice(0, 2)).toEqual(["agents", "git-quick"]);
+    expect(ghost()?.dataset.destination).toBe("rail");
+    expect(order()).toEqual(store.getSnapshot().layout.rail.panels);
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 1200, clientY: 48 }); flush();
     expect(store.getSnapshot().layout.rail.panels.slice(0, 2)).toEqual(["agents", "git-quick"]);
     expect(store.getSnapshot().layout.floats[0]?.panels).toEqual(["git"]);
@@ -228,10 +211,10 @@ describe("conversation rail layout", () => {
   it("makes room while sorting and restores the order on Escape", () => {
     const { store, order, start, move } = setup();
     start(); move(48);
-    expect(order()).toEqual(["context", "environment", "agents"]);
+    expect(order()).toEqual(["environment", "context", "agents"]);
     expect(store.getSnapshot().layout.rail.panels).toEqual(["environment", "context", "agents"]);
     move(48); move(48);
-    expect(order()).toEqual(["context", "environment", "agents"]);
+    expect(order()).toEqual(["environment", "context", "agents"]);
     fireEvent.keyDown(window, { key: "Escape" }); flush();
     expect(order()).toEqual(["environment", "context", "agents"]);
     expect(store.getSnapshot().layout.rail.panels).toEqual(order());
@@ -241,7 +224,7 @@ describe("conversation rail layout", () => {
   it("saves the displayed order only when the dragged card is released", () => {
     const { store, order, start, move } = setup();
     start(); move(192);
-    expect(order()).toEqual(["environment", "agents", "context"]);
+    expect(order()).toEqual(["environment", "context", "agents"]);
     expect(store.getSnapshot().layout.rail.panels).toEqual(["environment", "context", "agents"]);
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 1200, clientY: 192 }); flush();
     expect(store.getSnapshot().layout.rail.panels).toEqual(["environment", "agents", "context"]);
@@ -259,11 +242,8 @@ describe("conversation rail layout", () => {
   it("reserves a slot for an incoming float and restores it on cancellation", () => {
     const { store, order, startFloat, move } = setup({ floating: ["environment"] });
     startFloat(); move(48);
-    expect(order()).toEqual(["environment", "context", "agents"]);
-    expect(store.getSnapshot().layout.rail.panels).toEqual(["context", "agents"]);
-    expect(document.querySelector('.dock-rail-expanded [data-dock-card="environment"]')?.classList.contains("dock-card-placeholder")).toBe(true);
-    move(48); move(48);
-    expect(order()).toEqual(["environment", "context", "agents"]);
+    expect(ghost()?.dataset.destination).toBe("rail");
+    expect(order()).toEqual(store.getSnapshot().layout.rail.panels);
     fireEvent.keyDown(window, { key: "Escape" }); flush();
     expect(order()).toEqual(["context", "agents"]);
     expect(document.querySelector(".dock-card-placeholder")).toBeNull();
@@ -275,8 +255,8 @@ describe("conversation rail layout", () => {
     const input = document.querySelector<HTMLInputElement>('[data-panel="agents"] input')!;
     input.value = "edited draft";
     startFloat(); move(48);
-    expect(order()).toEqual(["environment", "agents", "context"]);
-    expect(document.querySelectorAll(".dock-rail-expanded .dock-card-placeholder")).toHaveLength(2);
+    expect(order()).toEqual(["context"]);
+    expect(ghost()?.dataset.destination).toBe("rail");
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 1200, clientY: 48 }); flush();
     expect(store.getSnapshot().layout.rail.panels).toEqual(["environment", "agents", "context"]);
     expect(document.querySelector('[data-panel="agents"] input')).toBe(input);
@@ -289,15 +269,8 @@ describe("conversation rail layout", () => {
     act(() => store.dispatch({ type: "card", panel: "environment", collapsed: true }));
     destination("left");
     startFloat(); move(48, 120);
-    expect([...document.querySelectorAll<HTMLElement>('.dock-card-region-left [data-dock-card]')].map(card => card.dataset.dockCard)).toEqual(["agents", "files", "environment"]);
-    const preview = document.querySelector<HTMLElement>('.dock-drag-preview')!;
-    expect(Number.parseFloat(preview.style.height)).toBeGreaterThan(0);
-    const members = [...preview.querySelectorAll<HTMLElement>('.dock-card')];
-    expect(members).toHaveLength(2);
-    expect(members.every(card => card.style.position === "absolute")).toBe(true);
-    const folded = members.find(card => card.classList.contains("is-collapsed"))!;
-    const expanded = members.find(card => !card.classList.contains("is-collapsed"))!;
-    expect(Number.parseFloat(folded.style.top)).toBeGreaterThan(Number.parseFloat(expanded.style.top));
+    expect(ghost()?.dataset.destination).toBe("left");
+    expect(document.querySelector(".dock-card-placeholder")).toBeNull();
     expect(store.getSnapshot().layout.left.panels).toEqual(["files"]);
     fireEvent.keyDown(window, { key: "Escape" }); flush();
     expect(document.querySelector('.dock-card-placeholder')).toBeNull();
@@ -309,8 +282,7 @@ describe("conversation rail layout", () => {
     const source = document.querySelector('.dock-rail-expanded [data-dock-card="environment"] .dock-card-header')!;
     fireEvent.pointerDown(source, { button: 0, pointerId: 1, clientX: 1200, clientY: 62 });
     move(48, 120);
-    expect([...document.querySelectorAll<HTMLElement>('.dock-card-region-left [data-dock-card]')].map(card => card.dataset.dockCard)).toEqual(["files", "environment"]);
-    expect(source.closest('.dock-card')?.classList.contains("is-drag-away")).toBe(true);
+    expect(ghost()?.dataset.destination).toBe("left");
     expect(store.getSnapshot().layout.left.panels).toEqual(["files"]);
     fireEvent.keyDown(window, { key: "Escape" }); flush();
     expect(document.querySelector(".dock-card-placeholder")).toBeNull();

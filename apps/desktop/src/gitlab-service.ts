@@ -150,7 +150,7 @@ export class DesktopGitLabService implements HostGitLabService {
 
   private workspaceCwd(input: ForgeTarget): string {
     const workspace = this.registry.get(input.workspaceId);
-    if (!workspace || workspace.unavailable) throw clientError("UNAVAILABLE", desktopText("项目文件夹不可用", "The project folder is unavailable"));
+    if (!workspace || workspace.managed === "chat" || workspace.unavailable) throw clientError("UNAVAILABLE", desktopText("项目文件夹不可用", "The project folder is unavailable"));
     return workspace.canonicalPath;
   }
 

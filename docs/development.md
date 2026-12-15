@@ -16,7 +16,6 @@ npm workspaces drive this repository; Bun is needed only for Runtime work.
 | `omp-patch/patches/` | Seam patches on upstream-owned files |
 | `omp-patch/vendor/oh-my-pi/` | Pinned submodule; do not commit overlay dirt |
 | `packaging/` | electron-builder / NSIS installer; macOS entitlements in `packaging/mac/` |
-| `ui_reference/ver1` | Visual reference (not runtime code) |
 | `doc/feature-index.md` | Feature → file map |
 
 `backup/` is a local snapshot directory. It is gitignored. Do not send it
@@ -101,7 +100,7 @@ them using the normal Runtime workflow before starting production preview.
 | Preview off | Host / desktop truth only | Same |
 
 When you add a list, tree, or page, wire **both** paths. Do not fall back to
-mock data when the real model is empty. The 0.1.0 snapshot keeps
+mock data when the real model is empty. Release builds keep
 `PREVIEW_MODE_SWITCH_ENABLED` at `false`; turn it on only for fixture work.
 
 ## Changing the Runtime fork
@@ -163,7 +162,7 @@ current builder still preserves the signed migration feed for old clients.
 PRs and pushes to `main` / `0.2.0` run `npm run check -- --production` on Windows
 and Ubuntu 24.04 x64: the
 architecture rules, the compile, the core suite and the release bundles.
-Documentation and UI-reference-only changes skip CI. The manual CI workflow has
+Documentation-only changes skip CI. The manual CI workflow has
 four scopes:
 
 - `core` (default): the same Windows and Linux checks.

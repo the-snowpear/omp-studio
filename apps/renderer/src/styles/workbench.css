@@ -123,7 +123,10 @@
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease);
 }
-.telemetry .anchored-pop { display: inline-flex; }
+.telemetry .anchored-pop { display: inline-flex; transition: opacity var(--dur-fast) var(--ease); }
+/* 换会话的空档里读数先停在旧值上（useHeldThroughGap）；停过 --dur-fast 才压暗，
+   说明这还是上一份。新值一到，变亮与数字滚动同时发生；更短的空档什么都不动。 */
+.telemetry[data-stale] .anchored-pop { opacity: 0.45; transition: opacity var(--dur) var(--ease) var(--dur-fast); }
 .telemetry .t-group:hover,
 .telemetry .t-group.open { background: var(--accent-soft); }
 .telemetry .t-group:hover :is(b, .t-tok-icon),
@@ -134,19 +137,24 @@
    宽档不占位，dom 里的数字读数保持完整。 */
 .telemetry .t-tok-icon { display: none; align-items: center; }
 .telemetry .t-sep { width: 1px; height: 12px; background: var(--border-strong); opacity: 0.6; }
+/* 圆环与百分比读数同一个钟扫到新弧度。注册成数值才能插值，未注册的自定义属性只会跳。 */
+@property --ctx-p { syntax: "<number>"; inherits: false; initial-value: 0; }
 .telemetry .ctx-ring {
   width: 16px; height: 16px; border-radius: var(--r-full); flex: none;
-  background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--surface-3) 0);
+  background: conic-gradient(var(--accent) calc(var(--ctx-p) * 1%), var(--surface-3) 0);
   display: inline-flex; align-items: center; justify-content: center;
+  transition: --ctx-p var(--dur-slower) var(--ease-emphasis);
 }
 .telemetry .ctx-ring::after {
   content: ""; width: 10px; height: 10px; border-radius: var(--r-full); background: var(--bg);
 }
-/* Compact 按钮：独立按钮样式（与扁平 Telemetry 数字区分） */
+/* Compact 按钮：独立按钮样式（与扁平 Telemetry 数字区分）。
+   Compact / 取消 是同一颗按钮的两面（motion.css `.face-stack`），宽度取较宽的一面，
+   换面时字从按钮边沿滚进滚出，旁边的读数不动。 */
 .tb-compact {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
   height: 24px;
   padding: 0 10px;
   border-radius: var(--r-6);
@@ -157,10 +165,13 @@
   border: 1px solid var(--border-strong);
   white-space: nowrap;
   margin-left: 2px;
-  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  overflow: clip;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
 }
+.tb-compact-face { display: inline-flex; align-items: center; gap: 4px; }
 .tb-compact:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-softer); }
-.tb-compact:disabled { opacity: 0.55; cursor: not-allowed; }
+/* 变灰晚一拍：会话交接时一闪而过的不可用不画出来；恢复可用不等。 */
+.tb-compact:disabled { opacity: 0.55; cursor: not-allowed; transition-delay: var(--dur-fast); }
 .tb-compact:disabled:hover { border-color: var(--border-strong); color: var(--text-2); background: var(--surface); }
 .tb-compact .icon { width: 12px; height: 12px; }
 .tb-compact .spinner { width: 11px; height: 11px; border-width: 1.4px; }
@@ -425,7 +436,8 @@
    settling frames and moves the incoming transcript during its fade-in.
    Visible interaction and live tool handoff keep their normal transitions. */
 .convo-body[data-phase="settling"] .tl-card,
-.convo-body[data-phase="settling"] .batch-chain { transition: none; }
+.convo-body[data-phase="settling"] .batch-chain,
+.convo-body[data-phase="settling"] .batch-sum-track { transition: none; }
 /* 淡入用 animation 而不是 transition：起点必须是 0，而正文这一帧才刚挂上，
    没有可插值的前值。transition:none 挡掉同一帧 opacity 0→1 顺带触发的过渡，
    否则动画收尾后还有一条过渡在跑，尾巴会二次变亮。 */
@@ -651,15 +663,28 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
+  max-width: 100%;
+  max-height: none;
   gap: var(--sp-6);
   padding: 0;
   margin: 0 0 var(--sp-6);
   overflow: visible;
 }
-.ev-user .ev-thumbs .cm-thumb { width: 64px; }
-.ev-user .ev-thumbs .cm-thumb img {
+.ev-user .ev-thumbs .cm-thumb {
   width: 64px;
   height: 64px;
+}
+.ev-user .ev-thumbs .cm-thumb :is(img, .cm-thumb-open, .ev-thumb-placeholder) {
+  width: 100%;
+  height: 100%;
+}
+.ev-thumb-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
 }
 .ev-user .ev-body.ev-user-rich { white-space: pre-wrap; }
 .ev-user .cm-chip {
@@ -1442,6 +1467,24 @@
     transform var(--dur) var(--ease-out),
     visibility 0s linear var(--dur-slow);
 }
+/* 摘要行的轨道：单卡链是 0fr，第二张卡到来时放开到 1fr，与链条同一条曲线长出来。
+   clip 而非 hidden，并留出外边距，摘要按钮的焦点环不会被裁掉。 */
+.batch-sum-track {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--dur-slow) var(--ease-out),
+    opacity var(--dur) var(--ease-out);
+}
+.batch-sum-track > .batch-sum-line {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: var(--sp-4);
+}
+.ev-batch.is-single .batch-sum-track {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
 /* 链内左侧竖线：整条链连续不断，按模型响应（一轮）奇偶在浅灰 / 主色之间交替，只提示
    分轮，不计数。两色拉开明度差（浅灰压低、主色接近满色），换色处再落一个端点；端点
    绝对定位在竖线槽里，不占高度、不移动工具行。卡片整体右移让出竖线槽；竖线在
@@ -1701,12 +1744,34 @@
    min-width: 100%，包一层普通块会把 100% 的参照系从滚动容器换成包裹层，横向滚动宽度
    随之塌掉。块自己也取 max-content 就还原了原来的几何。 */
 .cv-chunk-rows { width: max-content; min-width: 100%; }
+.tl-card .tc-shell,
 .tl-card .codeblock:not(.md-code-pre),
 .tl-card .tc-code,
 .tl-card .tc-tree { max-height: 220px; }
+.tl-card .tc-shell.is-live,
 .tl-card .codeblock.is-live:not(.md-code-pre),
 .tl-card .tc-code.is-live,
 .tl-card .tc-tree.is-live { max-height: 320px; }
+/* Short panes take only their content height; long panes split the remaining space. */
+.tc-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+.tl-card .tc-shell > .codeblock:not(.md-code-pre),
+.tc-shell > .shell-view,
+.tc-shell > .wt {
+  flex: 0 1 var(--tc-max-h, 320px);
+  min-height: 0;
+  max-height: max-content;
+}
+.tc-shell > .shell-view,
+.tc-shell .wt-steps {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.tc-shell :is(.shell-view-code, .shell-view-output) { max-height: none; }
 .tl-card .tc-diff { max-height: 240px; }
 .tl-card .tc-json { max-height: 180px; }
 .tl-card .think-scroll { max-height: var(--tc-max-h); }
@@ -2132,6 +2197,25 @@
 .task-atype { font-family: var(--font-mono); font-size: var(--fs-11); color: var(--text-faint); }
 .tc-ask { display: flex; flex-direction: column; gap: var(--sp-8); }
 .tc-ask .ask-q { font-size: var(--fs-12); line-height: 1.5; color: var(--text-2); }
+.tc-ask.ask-history { overflow-wrap: anywhere; white-space: pre-wrap; }
+.ask-history section + section { border-top: 1px solid var(--border); padding-top: var(--sp-8); }
+.ask-history .ask-response {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-6);
+  margin-top: var(--sp-4);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+.ask-history .ask-response .icon { flex-shrink: 0; align-self: flex-start; margin-top: var(--sp-4); }
+.ask-history .ask-response-note {
+  margin-top: var(--sp-4);
+  padding: var(--sp-6) var(--sp-8);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
 .tc-ask .ask-opts {
   border: 1px solid var(--border);
   border-radius: var(--r-6);
@@ -2902,7 +2986,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .convo-wrap[data-reading-column] > .composer-region > .composer-queues > .queue-strip {
   max-width: var(--conversation-width);
 }
-.convo-wrap[data-reading-column] > .composer-region > .ctx-strip {
+.convo-wrap[data-reading-column] > .composer-region > .draft-context .ctx-strip {
   min-width: 0;
   max-width: min(calc(100% - var(--sp-24)), max(0px, calc(var(--conversation-width) - 80px)));
 }
@@ -3815,6 +3899,10 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+.dk-question { min-width: 0; overflow-wrap: anywhere; }
+.dk-question-clamped { max-height: 6lh; overflow: hidden; }
+.dk-question > .btn { margin-top: var(--sp-4); color: var(--accent); }
+.dk-question kbd { font: inherit; color: var(--text-3); }
 .dk-sub { font-size: var(--fs-14); font-weight: var(--fw-medium); margin: 0; }
 .dk-opts { display: flex; flex-direction: column; gap: var(--sp-4); }
 .dk-opt {
@@ -4480,8 +4568,11 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   position: absolute;
   left: var(--sp-14);
   right: var(--sp-14);
-  top: 5px;
-  color: var(--glyph-faint);
+  top: 6px;
+  font-size: calc(13.5px * var(--ui-font-scale));
+  font-weight: var(--fw-regular);
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 56%, transparent);
   pointer-events: none;
   white-space: nowrap;
   overflow: hidden;
@@ -5123,6 +5214,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
    隐藏的标签和入口保留自然宽度，碰撞检测可一次读完各档位的尺寸。 */
 .composer-bar[data-collapse] { position: relative; }
 .composer-bar[data-collapse] .mode-chip { flex: none; }
+.composer-bar[data-collapse="full"] .cmp-shortcuts-toggle,
 .composer-bar[data-collapse]:not([data-collapse="full"]) :is(.cb-shortcuts, .cmp-mode-cluster) {
   position: absolute; inset-inline-end: 0; width: max-content; visibility: hidden;
 }
@@ -5135,11 +5227,11 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   column-gap: 0;
   position: relative;
 }
-.composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-pill-wrap :is(.cmp-pill-label, .cmp-pill-caret),
+.composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-pill-wrap :is(.cmp-pill-label, .cmp-pill-caret, .chip),
 .composer-bar[data-collapse="minimal"] .approval-pill-wrap > .cmp-responsive-pill .cmp-pill-label {
   position: absolute; visibility: hidden; inset-inline-end: 0;
 }
-.composer-bar .cmp-pill-label { width: max-content; }
+.composer-bar .cmp-pill-label, .composer-bar .meta-model .chip { width: max-content; }
 .composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-compact-icon { display: block; }
 .composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-task-dot {
   position: absolute;
@@ -5463,7 +5555,58 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .ctx-git-switch .icon:last-child { width: 11px; height: 11px; color: var(--text-faint); }
 .ctx-git-switch:disabled { cursor: default; }
 .ctx-git-switch:disabled:hover { color: var(--text-2); background: transparent; }
+.ctx-branch-backdrop { z-index: var(--z-menu); }
+.ctx-branch-menu {
+  position: fixed;
+  z-index: var(--z-menu);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: min(320px, 100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  transform-origin: bottom left;
+}
+.ctx-branch-menu > * { flex: none; }
+.ctx-branch-menu .ctx-project-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(246px, 38vh, calc(var(--branch-list-space) + 2 * var(--sp-6)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* On short surfaces let the menu scroll as a whole rather than collapse a list to zero. */
+.ctx-branch-menu[data-short] .ctx-project-list { flex: none; max-height: none; overflow: visible; }
 .ctx-branch-menu .ctx-project-list .menu-item { font-size: var(--fs-12); }
+.ctx-branch-menu .menu-item:focus-visible { outline-offset: -2px; }
+.ctx-branch-menu .menu-item > :is(.icon, .hint) { flex: none; }
+.ctx-branch-menu .menu-item[aria-current] > .icon:first-child { color: var(--glyph-accent); }
+.ctx-worktree-row { display: flex; align-items: center; gap: var(--sp-2); min-height: 34px; }
+.ctx-worktree-row .menu-item { flex: 1; min-width: 0; }
+.ctx-worktree-row .switch { margin-left: auto; cursor: inherit; }
+.ctx-worktree-row .icon-btn { width: 34px; height: 34px; border-radius: var(--r-4); }
+.ctx-worktree-row .icon-btn[aria-expanded="true"] { background: var(--surface-hover); color: var(--text); }
+.ctx-worktree-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 0;
+  width: min(280px, 100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  padding: var(--sp-12) var(--sp-14);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.ctx-worktree-popup strong { font-weight: var(--fw-semibold); }
+.ctx-worktree-copy { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); min-height: 34px; margin-block: var(--sp-4); }
+.ctx-worktree-popup p { color: var(--text-2); }
+.ctx-git-switch .ctx-worktree-badge { flex: 0 0 auto; max-width: 65%; color: var(--glyph-accent); }
+.ctx-branch-wrap:has(.ctx-worktree-badge) { flex-grow: 2; }
 .ctx-notice-ok { color: var(--green); }
 .ctx-notice-error { color: var(--red); }
 .ctx-git-summary {
@@ -5488,9 +5631,11 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .create-project-backdrop {
   align-items: center;
   padding: var(--sp-24);
-  background: color-mix(in srgb, var(--bg) 34%, rgba(15, 17, 26, 0.72));
 }
+.create-project-backdrop,
+dialog.create-branch-modal::backdrop { background: color-mix(in srgb, var(--bg) 34%, rgba(15, 17, 26, 0.72)); }
 .create-branch-modal { width: min(480px, calc(100vw - 48px)); }
+dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto; width: min(480px, 100vw - 48px); }
 .create-branch-sub {
   margin: var(--sp-8) 0 0;
   color: var(--text-3);
@@ -5904,10 +6049,9 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 }
 .runtime-queue .qs-count { background: var(--blue-soft); color: var(--blue); }
 
-/* ---------- 主输入区排队卡片 ----------
-   已提交（Runtime）与本地草稿合成一张浮起的白卡片，与输入框同宽、隔 8px 悬在其上方；
-   外观与任务进度胶囊同一家族（白底、细边、柔和投影），两栏之间只有一条发丝线。
-   卡片自身限高滚动，「回到最新」挂在 .composer-queues 上，不受卡片滚动裁切。 */
+/* ---------- 主输入区托盘的外壳 ----------
+   托盘（后台任务、已提交、定时、草稿）与输入框同宽，隔 8px 悬在其上方；
+   「回到最新」挂在 .composer-queues 上，不受托盘面板滚动裁切。 */
 .composer-queues {
   position: relative;
   /* Include the tray's bottom gap in its measured overlap height. */
@@ -5915,105 +6059,8 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   max-width: var(--doc-max-w);
   margin: 0 auto;
 }
-.composer-tray:has(> .queue-strip),
-.composer-tray:has(> .composer-hint-progress) {
-  display: flex;
-  pointer-events: auto;
-  flex-direction: column;
-  margin: 0 0 var(--sp-8);
-  max-height: min(28vh, 240px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
-  box-shadow:
-    0 6px 20px rgba(15, 17, 26, 0.07),
-    0 1px 4px rgba(15, 17, 26, 0.05);
-}
-:root[data-theme="dark"] .composer-tray:has(> .queue-strip),
-:root[data-theme="dark"] .composer-tray:has(> .composer-hint-progress) {
-  border-color: var(--border-strong);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), 0 1px 4px rgba(0, 0, 0, 0.25);
-}
-.composer-tray > .queue-strip {
-  max-width: none;
-  margin: 0;
-  padding: 0 var(--sp-12);
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.composer-tray > .queue-strip + .queue-strip { border-top: 1px solid var(--border); }
-.composer-tray .qs-head-row {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  width: auto;
-  margin: 0 calc(-1 * var(--sp-12));
-  align-items: center;
-  background: var(--surface);
-}
-.composer-tray .qs-head {
-  min-height: 34px;
-  gap: var(--sp-8);
-  padding: 0 var(--sp-8) 0 var(--sp-12);
-  border-radius: 0;
-}
-.composer-tray > .queue-strip:first-child .qs-head { border-radius: var(--r-8) var(--r-8) 0 0; }
-.composer-tray > .queue-strip:last-child:not(:has(.qs-list)) .qs-head,
-.composer-tray > .queue-strip.collapsed:last-child .qs-head { border-radius: 0 0 var(--r-8) var(--r-8); }
-.composer-tray > .queue-strip:only-child:not(:has(.qs-list)) .qs-head,
-.composer-tray > .queue-strip.collapsed:only-child .qs-head { border-radius: var(--r-8); }
-.composer-tray .qs-head:hover { background: var(--surface-hover); }
-.composer-tray .qs-head > .icon { color: var(--accent); }
-.composer-tray .runtime-queue .qs-head > .icon { color: var(--blue); }
-.composer-tray .qs-title { color: var(--text); }
-.composer-tray .qs-note {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.composer-tray .qs-toggle {
-  color: var(--text-3);
-  border-radius: var(--r-4);
-}
-.composer-tray .qs-head:hover .qs-toggle { color: var(--text); }
-/* 条目：正文与标题文字左对齐（缩进 = 图标 + 间距），行间不画线，悬停整行浅底。 */
-.composer-tray .qs-list {
-  padding: 0 0 var(--sp-6);
-  gap: 1px;
-}
-.composer-tray .qs-list > .qs-item,
-.composer-tray .runtime-queue .runtime-queue-row > .qs-item {
-  margin: 0 calc(-1 * var(--sp-6));
-  padding: 5px 92px 5px calc(var(--sp-6) + 22px);
-  border: 0;
-  border-radius: var(--r-6);
-}
-.composer-tray .runtime-queue .runtime-queue-row > .qs-item {
-  padding-right: var(--sp-6);
-}
-.composer-tray .qs-list > .qs-item:hover,
-.composer-tray .qs-list > .qs-item:focus-within,
-.composer-tray .runtime-queue .runtime-queue-row > .qs-item:hover,
-.composer-tray .runtime-queue .runtime-queue-row > .qs-item:focus-within {
-  background: var(--surface-hover);
-}
-.composer-tray .qs-list > .qs-item.editing {
-  background: var(--accent-softer);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-.composer-tray .qs-status { right: var(--sp-6); }
-.composer-tray .runtime-queue .qs-status { right: auto; }
-.composer-tray .runtime-queue-row + .runtime-queue-row { border-top: 0; }
-.composer-tray .runtime-queue > p {
-  padding: 0 0 var(--sp-6) 22px;
-  font-size: var(--fs-11);
-}
+/* 托盘本身见 composer/composerTray.css。旧 Runtime 的兼容队列条自带卡片，排在托盘上方。 */
+.composer-queues > .queue-strip { pointer-events: auto; }
 .composer-bar .pill-btn.queue-edit {
   background: var(--accent-soft);
   color: var(--accent);
@@ -7399,6 +7446,9 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 }
 .cmdk-group + .cmdk-group { margin-top: var(--sp-6); }
 .cmdk-group-label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
   padding: 4px var(--sp-10) 6px;
   font-size: var(--fs-11);
   font-weight: var(--fw-medium);
@@ -7417,7 +7467,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   text-align: left;
 }
 .cmdk-item.sel, .cmdk-item:hover { background: var(--surface-hover); color: var(--text); }
-.cmdk-item .icon { color: var(--text-3); flex: none; }
+.cmdk-item > .icon { color: var(--text-3); flex: none; }
 .cmdk-item-label {
   flex: 0 1 auto;
   max-width: 68%;
@@ -7436,6 +7486,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   font-size: var(--fs-12);
   color: var(--text-faint);
 }
+.cmdk-item .cmdk-item-host { margin-inline-start: auto; flex-shrink: 1; }
 .cmdk-item .kbd {
   margin-left: auto;
   flex: none;
@@ -8011,7 +8062,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   --cmp-bar-inset: var(--sp-4);
   padding-inline: var(--cmp-bar-inset);
 }
-.convo-wrap[data-reading-column][data-reading-narrow] > .composer-region > .ctx-strip {
+.convo-wrap[data-reading-column][data-reading-narrow] > .composer-region > .draft-context .ctx-strip {
   max-width: 100%;
   padding-inline: var(--sp-8);
 }
@@ -8082,11 +8133,10 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   bottom: var(--sp-6);
   border-radius: var(--r-8);
 }
-.convo-wrap[data-reading-column][data-reading-short] > .composer-region > .ctx-strip {
+.convo-wrap[data-reading-column][data-reading-short] > .composer-region > .draft-context .ctx-strip {
   padding-block: var(--sp-4);
 }
-.convo-wrap[data-reading-column][data-reading-short] > .composer-region > .composer-queues .composer-tray:has(> .queue-strip) {
-  margin-bottom: var(--sp-6);
+.convo-wrap[data-reading-column][data-reading-short] > .composer-region > .composer-queues .ctray-panel-body {
   max-height: min(24vh, 132px);
 }
 .convo-wrap[data-reading-column][data-reading-short] > .composer-region > .composer {
@@ -8162,11 +8212,10 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .deck {
   bottom: var(--sp-4);
 }
-.convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .ctx-strip {
+.convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .draft-context .ctx-strip {
   padding-block: var(--sp-2);
 }
-.convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .composer-queues .composer-tray:has(> .queue-strip) {
-  margin-bottom: var(--sp-4);
+.convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .composer-queues .ctray-panel-body {
   max-height: min(22vh, 92px);
 }
 .convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .composer > .composer-ctx {

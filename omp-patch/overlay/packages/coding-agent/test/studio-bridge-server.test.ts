@@ -19,6 +19,8 @@ import {
 } from "@oh-my-pi/pi-coding-agent/studio/bridge-protocol";
 import { StudioBridgeServer } from "@oh-my-pi/pi-coding-agent/studio/bridge-server";
 import type { ComputerWorkspaceChange } from "../src/studio/computer-workspace-protocol";
+import type { SessionWorktreeOperation } from "../src/studio/session-worktrees-protocol";
+import { SessionControlError } from "../src/studio/services/session-control-service";
 import { StudioCommandManifestService } from "@oh-my-pi/pi-coding-agent/studio/services/command-manifest-service";
 import { StudioInteractionGateway } from "@oh-my-pi/pi-coding-agent/studio/services/interaction-port";
 import { StudioLiveService } from "@oh-my-pi/pi-coding-agent/studio/services/live-service";
@@ -404,6 +406,134 @@ describe("WP-011 Studio Bridge runtime server", () => {
 			else process.env.OMP_STUDIO_LOCALE = previous;
 		}
 	});
+	test("workbench views return one terminal result without publishing or recording a command", async () => {
+		const fixture = await bridgeFixture();
+		const runtime = fakeRuntime();
+		Object.assign(runtime.session, { settings: Settings.isolated({}) });
+		Object.assign(runtime.services, {
+			settings: { get: () => ({ values: {} }), snapshot: () => ({}), activation: () => ({}) },
+		});
+		Object.assign(runtime.services.workbench, { execute: async () => ({ presets: [] }) });
+		const server = new StudioBridgeServer(fixture.endpoint, fixture.tokenFile);
+		servers.push(server);
+		const started = server.start(runtime);
+		await waitForTokenConsumption(fixture.tokenFile);
+		const socket = await connect(fixture.endpoint);
+		const hello = receiveFrame(socket);
+		sendHello(socket, "workbench");
+		const manifest = ((await hello).body as StudioHelloResponse).capabilityManifest;
+		expect(manifest.capabilities.some(row => row.id === "runtime.views.workbenchRead")).toBe(true);
+		const before = await exchangeSnapshot(socket, "initial");
+		await started;
+		for (const [read, result] of [
+			[{ kind: "runtime.settings.get" }, { values: {} }],
+			[{ kind: "models.presets.list", sessionId: "session-test" }, { presets: [] }],
+		] as const) {
+			const received = receiveFrame(socket);
+			socket.write(
+				encodeStudioFrame(read.kind, 7, {
+					type: "studio.request",
+					requestId: read.kind,
+					runtimeEpoch: 7,
+					operation: { kind: "runtime.views.workbenchRead", sessionId: "session-test", read },
+				}),
+			);
+			expect((await received).body).toMatchObject({ type: "studio.receipt", status: "completed", result });
+		}
+		const rejected = receiveFrame(socket);
+		socket.write(
+			encodeStudioFrame("stale-view", 7, {
+				type: "studio.request",
+				requestId: "stale-view",
+				runtimeEpoch: 7,
+				operation: {
+					kind: "runtime.views.workbenchRead",
+					sessionId: "previous-session",
+					read: { kind: "models.presets.list", sessionId: "previous-session" },
+				},
+			}),
+		);
+		expect((await rejected).body).toMatchObject({ status: "rejected", error: { code: "COMMAND_BLOCKED" } });
+		const after = await exchangeSnapshot(socket, "after-views");
+		expect(after.lastEventSeq).toBe(before.lastEventSeq);
+	});
+	test("worktree progress and cancellation bypass an outstanding create receipt", async () => {
+		const fixture = await bridgeFixture();
+		const runtime = fakeRuntime();
+		const sessionId = runtime.sessionId;
+		const operationId = crypto.randomUUID();
+		Object.assign(runtime.session, { settings: Settings.isolated() });
+		const release = Promise.withResolvers<void>();
+		let cancelled = false;
+		Object.assign(runtime.services.workbench, {
+			async execute(op: SessionWorktreeOperation) {
+				if (op.kind === "worktrees.session.create") {
+					await release.promise;
+					if (cancelled) throw new SessionControlError("COMMAND_BLOCKED", "Cancelled");
+					throw Error("Create was not cancelled");
+				}
+				if (op.kind === "worktrees.session.create.status")
+					return {
+						operationId: op.operationId,
+						phase: op.operationId === operationId ? "checking-out" : "unknown",
+					};
+				if (op.kind === "worktrees.session.create.cancel") {
+					if (op.operationId === operationId) cancelled = true;
+					return { cancelled: op.operationId === operationId };
+				}
+				throw Error("Unexpected worktree operation");
+			},
+		});
+		const server = new StudioBridgeServer(fixture.endpoint, fixture.tokenFile);
+		servers.push(server);
+		const started = server.start(runtime);
+		await waitForTokenConsumption(fixture.tokenFile);
+		const socket = await connect(fixture.endpoint);
+		const hello = receiveFrame(socket);
+		sendHello(socket, "worktree-create");
+		await hello;
+		await exchangeSnapshot(socket, "initial");
+		await started;
+		const send = (requestId: string, operation: object) => {
+			socket.write(
+				encodeStudioFrame(requestId, 7, { type: "studio.request", requestId, runtimeEpoch: 7, operation }),
+			);
+		};
+		const terminal = async (requestId: string) => {
+			const match = (frame: DecodedStudioFrame) => {
+				const body = frame.body as { requestId?: string; status?: string };
+				return body.requestId === requestId && body.status !== "accepted";
+			};
+			const frames = await collectFramesUntil(socket, batch => batch.some(match), 1500);
+			return frames.find(match)?.body;
+		};
+		try {
+			const accepted = receiveFrame(socket);
+			send("create", { kind: "worktrees.session.create", sessionId, operationId });
+			expect((await accepted).body).toMatchObject({ requestId: "create", status: "accepted" });
+			const read = { kind: "worktrees.session.create.status", sessionId, operationId };
+			const cancel = { kind: "worktrees.session.create.cancel", sessionId, operationId };
+			for (const [requestId, operation, result] of [
+				["view", { kind: "runtime.views.workbenchRead", sessionId, read }, { operationId, phase: "checking-out" }],
+				["other", { ...cancel, operationId: crypto.randomUUID() }, { cancelled: false }],
+				["poll", read, { operationId, phase: "checking-out" }],
+				["cancel", cancel, { cancelled: true }],
+			] as const) {
+				const replies = terminal(requestId);
+				send(requestId, operation);
+				expect(await replies).toMatchObject({ requestId, status: "completed", result });
+			}
+			const finished = terminal("create");
+			release.resolve();
+			expect(await finished).toMatchObject({
+				requestId: "create",
+				status: "failed",
+				error: { code: "COMMAND_BLOCKED" },
+			});
+		} finally {
+			release.resolve();
+		}
+	});
 	test("Computer query and increment use private envelopes without command receipts or Studio event sequence", async () => {
 		const fixture = await bridgeFixture();
 		const runtime = fakeRuntime();
@@ -510,6 +640,7 @@ describe("WP-011 Studio Bridge runtime server", () => {
 				sessionId: "session-test",
 				workerResidency: "active",
 				workerGeneration: 0,
+				sessionCapabilities: { browser: { active: false }, computer: { active: false } },
 				isStreaming: false,
 				isCompacting: false,
 				waitingForApproval: false,

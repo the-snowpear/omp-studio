@@ -28,9 +28,8 @@ function mount(preview = false) {
 }
 
 describe("Composer migration controls", () => {
-  it("keeps the tools trigger mounted and abandons a pending mode change on document switch", async () => {
-    let finish!: (ok: boolean) => void;
-    const onRun = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+  it("requires a separate exit before switching an active Plan and keeps the tools trigger mounted", async () => {
+    const onRun = vi.fn(async () => true);
     const tree = (ownerKey: string) => <I18nProvider forcedLanguage="en">
       <ConversationViewContext.Provider value={{ ownerKey } as never}>
         <ComposerModePicker preview={false} snapshot={{ activeMode: "plan" } as never} can={() => true} busy={false}
@@ -41,12 +40,12 @@ describe("Composer migration controls", () => {
     const trigger = view.container.querySelector<HTMLButtonElement>(".approval-pill-wrap > button")!;
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Vibe/ }));
-    expect(onRun).toHaveBeenCalledWith("mode.plan.exit", { discardDraft: true });
+    expect(onRun).not.toHaveBeenCalled();
+    expect(screen.getByRole("menuitemradio", { name: /^Plan\b/ }).getAttribute("aria-checked")).toBe("true");
     view.rerender(tree("B"));
     expect(view.container.querySelector(".approval-pill-wrap > button")).toBe(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => { finish(true); });
-    expect(onRun).toHaveBeenCalledTimes(1);
+    expect(onRun).not.toHaveBeenCalled();
   });
 
   it("submits a structured until condition and requires non-empty command text", () => {

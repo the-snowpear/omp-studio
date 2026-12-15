@@ -199,11 +199,12 @@ export function AppMenu({ chrome, onRoute }: {
   );
 }
 
-export function CrumbMenu({ id, openId, onToggle, tip, current, children, menu }: {
+export function CrumbMenu({ id, openId, onToggle, tip, label, current, children, menu }: {
   id: string;
   openId: string | null;
   onToggle: (id: string | null) => void;
   tip: string;
+  label?: string;
   current?: boolean;
   children: ReactNode;
   menu: ReactNode;
@@ -233,6 +234,7 @@ export function CrumbMenu({ id, openId, onToggle, tip, current, children, menu }
         type="button"
         className={`crumb-item${current ? " crumb-current" : ""}${open ? " open" : ""}`}
         data-tip={tip}
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => onToggle(open ? null : id)}
@@ -276,7 +278,7 @@ export function ThreadActionMenuItems({ live, forkLive = live, busy, compacting,
   onPin?: (() => void) | undefined;
   pinned?: boolean | undefined;
   onFork: () => void;
-  onHandoff: () => void;
+  onHandoff?: (() => void) | undefined;
   onCompact: () => void;
   onExport: () => void;
   onHistory: () => void;
@@ -298,12 +300,12 @@ export function ThreadActionMenuItems({ live, forkLive = live, busy, compacting,
         {...(forkLive && !forkBusy ? {} : { title: reason })}
         onClick={onFork}
       >{t("shell.forkThread")}</MenuItem>
-      <MenuItem
+      {onHandoff && <MenuItem
         icon="handoff"
         disabled={!live || compacting}
         {...(live && !compacting ? {} : { title: reason })}
         onClick={onHandoff}
-      >{t("shell.handoffThread")}</MenuItem>
+      >{t("shell.handoffThread")}</MenuItem>}
       <div className="menu-sep" />
       <MenuItem
         icon="compact"

@@ -105,3 +105,260 @@
 .page[data-page-size="narrow"] .bash-rule { grid-template-columns:20px minmax(0,1fr); }
 .page[data-page-size="narrow"] .bash-rule :is(.bash-rule-match,.bash-rule-approval,.bash-rule-env,.bash-rule-tools,.bash-rule-metadata,.bash-rule-preserved) { grid-column:2 / -1; min-width:0; }
 .page[data-page-size="narrow"] :is(.bash-rule-preserved,.bash-rule-metadata) summary { overflow-wrap:anywhere; }
+
+/* ==========================================================================
+   Runtime setting rows (registry, feature and legacy runtime rows)
+   --------------------------------------------------------------------------
+   One row system for every kind of runtime setting: label, source pill and
+   description on the left; the control in a fixed right-hand column; the
+   config key as a copyable chip under the description; status notes on a full
+   width line; list / JSON values in an editor that folds out under the row and
+   shows Apply / Revert only while the draft differs from the saved value.
+   SettingRow.tsx renders the slots (`sr-meta`, `sr-notes`, `sr-extra`) only
+   for these rows; the hand-built 常规 / 外观 rows keep their flex layout.
+   ========================================================================== */
+.rs-pane { --rs-ctl: 248px; padding: var(--sp-20) 0 var(--sp-8); }
+.rs-pane-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); margin-bottom: var(--sp-12); }
+.rs-pane-head label { display: flex; align-items: center; gap: var(--sp-8); }
+.rs-pane-head .select { width: 200px; }
+
+/* Groups of rows, named after the native settings group. */
+.rs-group + .rs-group { margin-top: var(--sp-20); }
+.rs-group-head { display: flex; align-items: center; gap: var(--sp-8); margin: 0 0 var(--sp-8); padding-left: var(--sp-2); color: var(--text-2); font-size: var(--fs-12); font-weight: var(--fw-semibold); }
+.rs-group-count { display: inline-grid; place-items: center; min-width: 18px; height: 16px; padding: 0 var(--sp-6); border-radius: var(--r-full); background: var(--surface-2); color: var(--text-3); font-size: var(--fs-11); font-weight: var(--fw-regular); font-variant-numeric: tabular-nums; line-height: 1; }
+
+/* The card that holds a group's rows; rows are separated by hairlines. */
+.rs-list { --rs-ctl: 248px; border: 1px solid var(--border); border-radius: var(--r-8); background: var(--surface); }
+.rs-list:empty { display: none; }
+.rs-list > * + * { border-top: 1px solid var(--border); }
+.rs-list-note { margin: 0; padding: var(--sp-8) var(--sp-16); background: color-mix(in srgb, var(--amber) 6%, transparent); color: var(--text-3); font-size: var(--fs-11); }
+.rs-list > :first-child.rs-list-note { border-radius: var(--r-8) var(--r-8) 0 0; }
+
+.set-row.rs-row,
+.rs-list .set-row.rs-row:is(:first-of-type, :last-of-type, :only-of-type) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--rs-ctl);
+  grid-template-areas: "info ctl" "meta ctl" "notes notes" "extra extra";
+  align-items: center;
+  gap: 0 var(--sp-24);
+  padding: var(--sp-12) var(--sp-16);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.rs-list > .set-row.rs-row:first-child:is(*, :first-of-type) { border-top-left-radius: calc(var(--r-8) - 1px); border-top-right-radius: calc(var(--r-8) - 1px); }
+.rs-list > .set-row.rs-row:last-child:is(*, :last-of-type) { border-bottom-left-radius: calc(var(--r-8) - 1px); border-bottom-right-radius: calc(var(--r-8) - 1px); }
+.rs-list > :nth-child(n + 2),
+.rs-list > .set-row.rs-row:nth-child(n + 2),
+.rs-list .set-row.rs-row:nth-child(n + 2):is(:first-of-type, :last-of-type, :only-of-type) { border-top: 1px solid var(--border); }
+.set-row.rs-row > .sr-info { grid-area: info; min-width: 0; }
+.set-row.rs-row .sr-label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) 0; color: var(--text); line-height: 1.45; }
+.set-row.rs-row .sr-desc { max-width: 72ch; margin-top: var(--sp-2); line-height: 1.55; overflow-wrap: anywhere; }
+.set-row.rs-row > .sr-control { grid-area: ctl; justify-self: stretch; justify-content: flex-end; min-width: 0; margin-left: 0; }
+.set-row.rs-row > .sr-control > :is(.feature-control, .runtime-setting-control) { display: flex; align-items: center; justify-content: flex-end; flex: 1 1 auto; min-width: 0; max-width: none; width: 100%; }
+.set-row.rs-row > .sr-control :is(.select, .input, .app-select) { width: 100%; }
+.set-row.rs-row > .sr-meta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6) var(--sp-8); min-width: 0; margin-top: var(--sp-6); }
+.set-row.rs-row > .sr-notes { grid-area: notes; display: flex; flex-wrap: wrap; gap: var(--sp-6); min-width: 0; margin-top: var(--sp-10); }
+.set-row.rs-row > .sr-extra { grid-area: extra; min-width: 0; }
+
+/* Editors and tables that need the full width (Bash / interceptor rules). */
+.set-row.rs-row.is-wide { grid-template-columns: minmax(0, 1fr); grid-template-areas: "info" "meta" "ctl" "notes" "extra"; }
+.set-row.rs-row.is-wide > .sr-control { margin-top: var(--sp-12); }
+.set-row.rs-row.is-wide > .sr-control > :is(.feature-control, .runtime-setting-control) { display: block; }
+
+/* Source pills sit on the label's baseline with the same height everywhere. */
+.set-row.rs-row .src-badge { margin-left: var(--sp-8); line-height: 16px; vertical-align: 0; }
+
+/* Config key: quiet mono chip, copies on click. */
+.rs-key { display: inline-flex; align-items: center; gap: var(--sp-4); max-width: 100%; height: 20px; padding: 0 var(--sp-4) 0 var(--sp-6); border: 1px solid var(--border); border-radius: var(--r-4); background: color-mix(in srgb, var(--text) 3%, transparent); color: var(--text-3); font: var(--fs-11) / 1 var(--font-mono); cursor: pointer; transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.rs-key code { min-width: 0; overflow: hidden; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.rs-key-icon { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; opacity: 0.45; transition: opacity var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.rs-key-icon .icon { width: 11px; height: 11px; }
+.rs-key:hover, .rs-key:focus-visible { border-color: var(--border-strong); background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text-2); }
+.rs-key:hover .rs-key-icon, .rs-key:focus-visible .rs-key-icon { opacity: 1; }
+.rs-key.is-copied { border-color: color-mix(in srgb, var(--green) 45%, var(--border)); color: var(--green); }
+.rs-key.is-copied .rs-key-icon { opacity: 1; animation: var(--motion-pop); }
+
+/* Clearing an override: a text action next to the key. */
+.rs-meta-action { display: inline-flex; align-items: center; gap: var(--sp-4); height: 20px; padding: 0 var(--sp-6); border: 0; border-radius: var(--r-4); background: transparent; color: var(--amber); font-size: var(--fs-11); cursor: pointer; transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.rs-meta-action .icon { width: 12px; height: 12px; }
+.rs-meta-action:hover:not(:disabled) { background: var(--amber-soft); }
+.rs-meta-action:disabled { color: var(--text-3); opacity: 0.6; cursor: default; }
+
+/* Status notes. */
+.rs-note { --c: var(--text-3); display: inline-flex; align-items: flex-start; gap: var(--sp-6); min-width: 0; max-width: 100%; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-4); background: color-mix(in srgb, var(--c) 9%, transparent); color: color-mix(in srgb, var(--c) 70%, var(--text-2)); font-size: var(--fs-11); line-height: 1.6; overflow-wrap: anywhere; animation: var(--motion-reveal); }
+.rs-note[data-tone="neutral"] { background: var(--surface-2); color: var(--text-3); }
+.rs-note[data-tone="info"] { --c: var(--blue); }
+.rs-note[data-tone="warn"] { --c: var(--amber); }
+.rs-note[data-tone="danger"] { --c: var(--red); }
+.rs-note[data-tone="accent"] { --c: var(--accent); }
+.rs-note > .icon { flex: none; width: 12px; height: 12px; margin-top: 3px; color: var(--c); }
+.rs-note > i { flex: none; width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--c); }
+.rs-note code { padding: 0 var(--sp-4); border-radius: var(--r-4); background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); font: var(--fs-11) / 1.6 var(--font-mono); }
+
+/* A text / number field whose Apply sits inside it, shown only while dirty. */
+.rs-inline { position: relative; display: flex; align-items: center; width: 100%; min-width: 0; }
+.rs-inline .input { width: 100%; font-variant-numeric: tabular-nums; transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
+.rs-inline .input.is-number { appearance: textfield; }
+.rs-inline .input.is-number::-webkit-inner-spin-button,
+.rs-inline .input.is-number::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.rs-inline[data-dirty] .input { padding-right: calc(var(--sp-10) + 56px); }
+.rs-inline[data-dirty] .input:not(:focus):not([aria-invalid="true"]) {
+  border-color: var(--accent-border);
+  box-shadow: 0 calc(6px * var(--lux-k)) calc(16px * var(--lux-k)) calc(-8px * var(--lux-k)) color-mix(in srgb, var(--accent) calc(55% * var(--lux-k)), transparent);
+}
+.rs-inline-apply.btn.small { position: absolute; top: 3px; right: 3px; bottom: 3px; height: auto; padding: 0 var(--sp-10); border-radius: var(--r-4); opacity: 0; scale: 0.9; visibility: hidden; transition: opacity var(--dur-fast) var(--ease), scale var(--dur) var(--ease-out), visibility var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.rs-inline[data-dirty] .rs-inline-apply.btn.small { opacity: 1; scale: 1; visibility: visible; }
+.rs-inline[data-dirty] .rs-inline-apply.btn.small:disabled { opacity: 0.45; }
+
+/* The fold-out value editor and the control that opens it. */
+.rs-fold-toggle { display: flex; align-items: center; gap: var(--sp-8); width: 100%; min-width: 0; height: 30px; padding: 0 var(--sp-8) 0 var(--sp-10); border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text-2); font-size: var(--fs-12); text-align: left; cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
+.rs-fold-toggle:hover { border-color: color-mix(in srgb, var(--accent) 32%, var(--border-strong)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 8%, transparent); }
+.rs-fold-toggle:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.rs-fold-toggle[aria-expanded="true"] { border-color: var(--accent-border); background: var(--accent-softer); }
+.rs-fold-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text); font: var(--fs-12) / 1 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.rs-fold-toggle[data-empty] .rs-fold-summary { color: var(--text-3); font-family: var(--font-ui); }
+.rs-fold-action { flex: none; color: var(--text-3); font-size: var(--fs-11); }
+.rs-fold-toggle[aria-expanded="true"] .rs-fold-action { color: var(--accent); }
+.rs-fold-chevron { flex: none; width: 12px; height: 12px; color: var(--text-3); transition: rotate var(--dur) var(--ease-out), color var(--dur-fast) var(--ease); }
+[aria-expanded="true"] > .rs-fold-chevron { rotate: 180deg; color: var(--accent); }
+
+.rs-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-slow) var(--ease-out); }
+.rs-fold[data-open] { grid-template-rows: 1fr; }
+.rs-fold-inner { min-height: 0; overflow: hidden; }
+.rs-fold-inner > * { opacity: 0; translate: 0 calc(var(--shift-xs) * -1); transition: opacity var(--dur) var(--ease-out), translate var(--dur-slow) var(--ease-out); }
+.rs-fold[data-open] .rs-fold-inner > * { opacity: 1; translate: 0 0; }
+
+.rs-editor { margin-top: var(--sp-12); padding: var(--sp-8); border: 1px solid var(--border); border-radius: var(--r-6); background: var(--bg-inset); transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease-out); }
+.rs-editor textarea.input { display: block; width: 100%; min-height: 0; padding: var(--sp-8) var(--sp-10); border-color: transparent; background: transparent; color: var(--text); font-family: var(--font-mono); font-size: var(--fs-12); line-height: 1.6; resize: vertical; }
+.rs-editor textarea.input:hover:not(:disabled):not(:focus) { border-color: var(--border); box-shadow: none; }
+.rs-editor textarea.input:disabled { background: transparent; }
+.rs-editor[data-dirty] {
+  border-color: var(--accent-border);
+  box-shadow: 0 calc(10px * var(--lux-k)) calc(28px * var(--lux-k)) calc(-14px * var(--lux-k)) color-mix(in srgb, var(--accent) calc(50% * var(--lux-k)), transparent);
+}
+.rs-editor[data-invalid] { border-color: color-mix(in srgb, var(--red) 55%, var(--border)); box-shadow: none; }
+.rs-editor-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); min-height: 26px; margin-top: var(--sp-6); padding: 0 var(--sp-2) 0 var(--sp-6); }
+.rs-editor-hint { display: inline-flex; align-items: center; min-width: 0; color: var(--text-3); font-size: var(--fs-11); }
+.rs-editor-hint > span { display: inline-flex; align-items: center; gap: var(--sp-6); animation: var(--motion-fade); }
+.rs-editor-dirty { color: var(--accent); }
+.rs-editor-dirty > i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 calc(6px * var(--lux-k)) color-mix(in srgb, var(--accent) calc(80% * var(--lux-k)), transparent); }
+.rs-editor-dirty[data-tone="warn"] { color: var(--amber); }
+.rs-editor-dirty[data-tone="warn"] > i { background: var(--amber); box-shadow: 0 0 calc(6px * var(--lux-k)) color-mix(in srgb, var(--amber) calc(80% * var(--lux-k)), transparent); }
+.rs-editor-error { color: var(--red); overflow-wrap: anywhere; }
+.rs-editor-error .icon { flex: none; width: 12px; height: 12px; }
+.rs-editor-actions { display: inline-flex; flex: none; gap: var(--sp-6); }
+.rs-editor-actions .btn { opacity: 0; translate: var(--shift-xs) 0; visibility: hidden; transition: opacity var(--dur-fast) var(--ease), translate var(--dur) var(--ease-out), visibility var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.rs-editor-actions .btn + .btn { transition-delay: var(--stagger); }
+.rs-editor[data-dirty] .rs-editor-actions .btn { opacity: 1; translate: 0 0; visibility: visible; }
+.rs-editor[data-dirty] .rs-editor-actions .btn:disabled { opacity: 0.45; }
+
+/* Banners, the saved notice and the loading skeleton. */
+.rs-banner { display: flex; align-items: center; gap: var(--sp-8); margin: 0 0 var(--sp-12); padding: var(--sp-8) var(--sp-12); border: 1px dashed var(--border); border-radius: var(--r-6); background: color-mix(in srgb, var(--text) 2%, transparent); animation: var(--motion-fade); }
+.rs-banner .icon { flex: none; width: 14px; height: 14px; color: var(--text-3); }
+.rs-saved { display: inline-flex; align-items: center; gap: var(--sp-6); margin-top: var(--sp-12); color: var(--green); font-size: var(--fs-12); animation: var(--motion-reveal); }
+.rs-saved .icon { width: 13px; height: 13px; }
+.rs-spinner { flex: none; width: 12px; height: 12px; border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: omp-spin var(--loop-spin) linear infinite; }
+.rs-loading { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-8); background: var(--border); margin-bottom: var(--sp-16); }
+.rs-loading-label { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-10) var(--sp-16); background: var(--surface); color: var(--text-3); font-size: var(--fs-12); }
+.rs-skeleton { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) var(--rs-ctl, 248px); grid-template-rows: auto auto; gap: var(--sp-6) var(--sp-24); padding: var(--sp-14) var(--sp-16); overflow: hidden; background: var(--surface); }
+.rs-skeleton i { display: block; height: 10px; border-radius: var(--r-full); background: var(--surface-2); }
+.rs-skeleton i:nth-child(1) { width: 32%; }
+.rs-skeleton i:nth-child(2) { grid-row: 2; width: 64%; height: 8px; }
+.rs-skeleton i:nth-child(3) { grid-column: 2; grid-row: 1 / span 2; align-self: center; height: 28px; border-radius: 7px; }
+.rs-skeleton::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 4%, transparent), transparent); animation: omp-sweep var(--loop-drift) var(--ease-loop) infinite; animation-delay: calc(var(--i, 0) * var(--stagger) * 3); }
+
+/* Narrow: the control drops under its label, left aligned. */
+@media (max-width: 640px) {
+  .set-row.rs-row,
+  .rs-list .set-row.rs-row:is(:first-of-type, :last-of-type, :only-of-type) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "info" "meta" "ctl" "notes" "extra"; }
+  .set-row.rs-row > .sr-control { margin-top: var(--sp-10); }
+  .set-row.rs-row > .sr-control > :is(.feature-control, .runtime-setting-control) { justify-content: flex-start; }
+}
+.page[data-page-size="narrow"] .set-row.rs-row,
+.page[data-page-size="narrow"] .rs-list .set-row.rs-row:is(:first-of-type, :last-of-type, :only-of-type) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "info" "meta" "ctl" "notes" "extra"; }
+.page[data-page-size="narrow"] .set-row.rs-row > .sr-control { margin-top: var(--sp-10); }
+.page[data-page-size="narrow"] .set-row.rs-row > .sr-control > :is(.feature-control, .runtime-setting-control) { justify-content: flex-start; }
+
+/* ==========================================================================
+   语音 · Voice input (DictationSettingsPane.tsx)
+   The effective model as a card, the local model catalogue folding out of it,
+   the toggle shortcut as a row and the microphone test as its own card.
+   composer/dictation.css styles the same parts inside the composer popover;
+   everything here is scoped to the settings pane.
+   ========================================================================== */
+.dictation-settings .dictation-settings-extras { display: grid; gap: var(--sp-16); padding: 0 0 var(--sp-20); }
+.dictation-tile { --c: var(--accent); display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--r-6); background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+.dictation-tile[data-tone="green"] { --c: var(--green); }
+.dictation-tile[data-tone="blue"] { --c: var(--blue); }
+.dictation-tile .icon { width: 16px; height: 16px; }
+
+.dictation-model-card,
+.dictation-mic-card { display: grid; gap: var(--sp-14); padding: var(--sp-16); border: 1px solid var(--border); border-radius: var(--r-8); background: var(--surface); animation: var(--motion-reveal); }
+.dictation-model-card {
+  box-shadow: 0 calc(18px * var(--lux-k)) calc(36px * var(--lux-k)) calc(-28px * var(--lux-k)) color-mix(in srgb, var(--accent) calc(40% * var(--lux-k)), transparent);
+}
+.dictation-model-card[data-blocked] { border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+.dictation-model-head { display: flex; align-items: center; gap: var(--sp-12); min-width: 0; }
+.dictation-model-title { display: grid; flex: 1 1 auto; gap: var(--sp-2); min-width: 0; }
+.dictation-eyebrow { color: var(--text-3); font-size: var(--fs-11); letter-spacing: 0.02em; }
+.dictation-model-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-8); min-width: 0; }
+.dictation-model-card .dictation-model { color: var(--text); font: var(--fw-semibold) var(--fs-14) / 1.3 var(--font-mono); overflow-wrap: anywhere; }
+.dictation-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-8); margin: 0; }
+.dictation-facts > div { display: grid; align-content: start; gap: var(--sp-4); min-width: 0; padding: var(--sp-10) var(--sp-12); border-radius: var(--r-6); background: var(--surface-2); }
+.dictation-facts dt { color: var(--text-3); font-size: var(--fs-11); }
+.dictation-facts dd { margin: 0; color: var(--text); font-size: var(--fs-13); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.dictation-keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.dictation-keys i { margin: 0 var(--sp-4); color: var(--text-3); font-style: normal; font-weight: var(--fw-regular); }
+.dictation-settings kbd { display: inline-block; min-width: 20px; padding: 0 var(--sp-6); border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: var(--r-4); background: var(--surface); color: var(--text-2); font: var(--fs-11) / 18px var(--font-mono); text-align: center; }
+.dictation-fact-none { color: var(--text-3); font-weight: var(--fw-regular); }
+.dictation-model-notes { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+
+.dictation-catalog { margin: 0 calc(var(--sp-16) * -1) calc(var(--sp-16) * -1); padding: var(--sp-4) var(--sp-16) var(--sp-12); border-top: 1px solid var(--border); }
+.dictation-catalog-toggle { display: flex; align-items: center; gap: var(--sp-8); width: 100%; height: 32px; padding: 0 var(--sp-2); border: 0; border-radius: var(--r-4); background: transparent; color: var(--text-2); font-size: var(--fs-12); font-weight: var(--fw-medium); cursor: pointer; transition: color var(--dur-fast) var(--ease); }
+.dictation-catalog-toggle:hover { color: var(--text); }
+.dictation-catalog-toggle > .icon:first-child { width: 14px; height: 14px; color: var(--text-3); }
+.dictation-catalog-toggle > .rs-fold-chevron { margin-left: auto; }
+.dictation-catalog-list { display: grid; gap: var(--sp-2); margin: 0; padding: var(--sp-4) 0 0; list-style: none; }
+.dictation-catalog-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); min-width: 0; padding: var(--sp-8) var(--sp-10); border: 1px solid transparent; border-radius: var(--r-6); transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
+.rs-fold[data-open] .dictation-catalog-list li { animation: var(--motion-reveal); animation-delay: calc(var(--i, 0) * var(--stagger)); }
+.dictation-catalog-list li:hover { background: var(--surface-2); }
+.dictation-catalog-list li[data-current] { border-color: var(--accent-border); background: var(--accent-softer); }
+.dictation-catalog-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4) var(--sp-8); min-width: 0; }
+.dictation-catalog-name strong { color: var(--text); font-size: var(--fs-12); font-weight: var(--fw-medium); }
+.dictation-catalog-name code { color: var(--text-3); font: var(--fs-11) / 1.4 var(--font-mono); overflow-wrap: anywhere; }
+.dictation-catalog-meta { display: flex; align-items: center; flex: none; gap: var(--sp-12); color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }
+.dictation-catalog-size { min-width: 56px; font-variant-numeric: tabular-nums; text-align: right; }
+.dictation-support { --c: var(--text-3); display: inline-flex; align-items: center; gap: var(--sp-6); min-width: 7.5em; color: color-mix(in srgb, var(--c) 75%, var(--text-2)); }
+.dictation-support[data-tone="green"] { --c: var(--green); }
+.dictation-support[data-tone="amber"] { --c: var(--amber); }
+.dictation-support[data-tone="red"] { --c: var(--red); }
+.dictation-support i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+
+.dictation-model-empty { display: flex; align-items: center; gap: var(--sp-12); padding: var(--sp-14) var(--sp-16); border: 1px dashed var(--border); border-radius: var(--r-8); }
+.dictation-model-empty > div { flex: 1 1 auto; min-width: 0; }
+.dictation-model-empty strong, .dictation-mic-card header strong { color: var(--text); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
+.dictation-model-empty p, .dictation-mic-card header p { margin: var(--sp-2) 0 0; color: var(--text-3); font-size: var(--fs-11); line-height: 1.55; }
+
+.dictation-mic-card header { display: flex; align-items: center; gap: var(--sp-12); }
+.dictation-settings .dictation-mic-card .dictation-device-setup { display: grid; gap: var(--sp-10); margin: 0; padding: 0; border: 0; }
+.dictation-mic-card .dictation-device-setup > label { display: grid; gap: var(--sp-6); color: var(--text-3); font-size: var(--fs-11); }
+.dictation-mic-card .dictation-device-actions { gap: var(--sp-8); margin-top: 0; padding: var(--sp-8) var(--sp-10); border-radius: var(--r-6); background: var(--surface-2); }
+.dictation-mic-card .dictation-level { flex: 1 1 auto; width: auto; max-width: none; height: 12px; margin-left: var(--sp-4); border-radius: var(--r-full); background: transparent; -webkit-mask: repeating-linear-gradient(90deg, black 0 6px, transparent 6px 9px); mask: repeating-linear-gradient(90deg, black 0 6px, transparent 6px 9px); }
+.dictation-mic-card .dictation-level::-webkit-meter-bar { height: 12px; border-radius: var(--r-full); background: color-mix(in srgb, var(--text) 10%, transparent); }
+.dictation-mic-card .dictation-level::-webkit-meter-optimum-value { border-radius: var(--r-full); background: linear-gradient(90deg, var(--green), color-mix(in srgb, var(--green) 60%, var(--amber))); transition: inline-size var(--dur-fast) var(--ease); }
+.dictation-mic-card .dictation-device-setup > p { margin: 0; color: var(--text-3); font-size: var(--fs-11); }
+.dictation-privacy { display: flex; align-items: flex-start; gap: var(--sp-8); margin: 0; padding: var(--sp-10) var(--sp-12); border-radius: var(--r-6); background: color-mix(in srgb, var(--text) 3%, transparent); color: var(--text-3); font-size: var(--fs-11); line-height: 1.65; }
+.dictation-privacy .icon { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.dictation-settings .dictation-shortcut { width: 100%; }
+
+@media (max-width: 900px) { .dictation-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.page[data-page-size="narrow"] .dictation-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 640px) {
+  .dictation-model-head { flex-wrap: wrap; }
+  .dictation-catalog-list li { flex-direction: column; align-items: flex-start; }
+}
+.page[data-page-size="narrow"] .dictation-catalog-list li { flex-direction: column; align-items: flex-start; }
+
+/* Update mirror: the inline-apply field keeps a fixed width in the control column. */
+.rs-mirror { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-4); width: 100%; max-width: 360px; }

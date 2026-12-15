@@ -1,5 +1,25 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { MOTION_MS, motionReduced } from "./motion";
+import { MOTION_MS, MOTION_SLACK_MS, motionReduced } from "./motion";
+
+/** A region opens immediately and keeps its outgoing contents for one fold.
+ * Derive the direction before paint, including when a click reverses a fold. */
+export function useRegionPresence(shown: boolean, duration: number = MOTION_MS.slower, beforeChange?: (shown: boolean) => void) {
+  const [state, set] = useState<{ shown: boolean; phase: "enter" | "leave" | undefined }>({ shown, phase: undefined });
+  let current = state;
+  if (shown !== state.shown) {
+    const animate = !motionReduced();
+    if (animate) beforeChange?.(shown);
+    current = { shown, phase: animate ? (shown ? "enter" : "leave") : undefined };
+    set(current);
+  }
+  const { phase } = current;
+  useEffect(() => {
+    if (!phase) return;
+    const timer = window.setTimeout(() => set(previous => previous.shown === shown ? { shown, phase: undefined } : previous), duration + MOTION_SLACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [shown, phase, duration]);
+  return phase;
+}
 
 /**
  * The React half of the surface patterns in `styles/motion.css`: which class a

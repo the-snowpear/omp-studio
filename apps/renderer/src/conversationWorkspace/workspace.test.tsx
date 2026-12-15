@@ -1,13 +1,63 @@
 import { describe, expect, it, vi } from "vitest";
 import { ConversationWorkspaceStore, WORKSPACE_STORAGE_KEY } from "./store";
 import { conversationDockScope } from "./model";
+import { sessionComposerDraftBook } from "../composer/draftStore";
+import { snapshotFromText } from "../composer/serialize";
 import { DockStore } from "../dock/store";
 import { locatePanel } from "../dock/model";
 import { PanelHosts } from "../dock/hosts";
+import { createArchiveConfirmationFixture } from "../test/archiveConfirmationFixture";
 
 const a = { targetId: null, workspaceId: "a", sessionId: "chat-a" };
 const b = { targetId: "ssh-b", workspaceId: "b", sessionId: "chat-b" };
 describe("conversation workspace", () => {
+  it.each([{ targetId: "ssh-b" }, { workspaceId: "b" }, { sessionKind: "chat" }, { sessionId: "bound" }] as const)(
+    "keeps intent through view changes but clears it when the same draft is reassigned: %o", patch => {
+      const store = new ConversationWorkspaceStore(null, true);
+      const ref = { targetId: null, workspaceId: "a", draftId: "worktree-choice" };
+      const view = store.open(ref), doc = store.documentFor(view)!;
+      const book = sessionComposerDraftBook(null, true);
+      try {
+        book.set(ref.draftId, snapshotFromText("unsent"), { kind: "new-chat", workspaceId: "a", preset: { thinking: "high", worktree: { mode: "current" } } });
+        store.open(b); store.open(ref); store.float(view);
+        store.updateDocument(doc.id, { title: "新对话" });
+        expect(book.getRecord(ref.draftId)?.preset?.worktree).toEqual({ mode: "current" });
+        store.updateDocument(doc.id, { ref: { ...doc.ref, ...patch } });
+        expect(book.getRecord(ref.draftId)?.preset).toEqual({ thinking: "high" });
+        expect(book.get(ref.draftId)?.text).toBe("unsent");
+      } finally { book.deleteDraft(ref.draftId); }
+    },
+  );
+  it("rejects directory and branch opens while archiving and closes a late binding on receipt", async () => {
+    const fixture = createArchiveConfirmationFixture({ contexts: true });
+    const client = fixture.createClient();
+    const workspaceId = (await client.bootstrap()).selected.workspaceId!;
+    const entry = (await client.query("history.list", { workspaceId })).entries[0]!;
+    const ref = { targetId: null, workspaceId, sessionId: entry.sessionId! };
+    const store = new ConversationWorkspaceStore(null);
+    const view = store.open({ targetId: null, workspaceId, draftId: "pending" });
+    const draft = store.documentFor(view)!;
+    const archive = store.archive(null);
+    fixture.hold();
+    archive.start({ kind: "real", entry, workspaceId, streaming: false }, {
+      readyClient: async () => client, activeWorkspaceId: workspaceId, marks: true,
+    });
+    try {
+      await vi.waitFor(() => expect(fixture.commands.some(command => command.commandName === "session.archive")).toBe(true));
+      expect(store.openFromDirectory(ref)).toBeNull();
+      expect(store.requestPath(ref, { sessionId: ref.sessionId, leafId: "leaf", action: "switch", prompt: "" })).toBeNull();
+      expect(store.documentFor(view)).toBe(draft);
+      store.updateDocument(draft.id, { ref });
+      const other = store.openFromDirectory({ ...ref, targetId: "ssh" });
+      fixture.release();
+      await vi.waitFor(() => expect(store.getSnapshot().documents.some(doc => doc.id === draft.id)).toBe(false));
+      expect(store.documentFor(other)?.ref.targetId).toBe("ssh");
+    } finally {
+      fixture.release();
+      await client.close();
+    }
+  });
+
   it("captures the displayed reading position before a selection reaches the window and sidebar", () => {
     const store = new ConversationWorkspaceStore(null), view = store.open(a), first = store.documentFor(view)!;
     store.hosts.bindView(view, first.id);
@@ -115,13 +165,40 @@ describe("conversation workspace", () => {
     expect(store.mountedDocuments()).not.toContain(firstDoc);
     expect(store.getDiagnostics().retainedToolOwners).toBe(0);
   });
-  it("opens sidebar selections in new windows once windowed, keeping existing documents and partitions", () => {
+  it.each(["minimized", "native", "docked", "other workspace"])("opens sidebar sessions and project drafts in main with a %s conversation", kind => {
     const store = new ConversationWorkspaceStore(null);
-    const first = store.openFromDirectory(a);
+    const main = store.open(a), other = store.open(b, "float");
+    if (kind === "minimized") store.setWindow(other, { minimized: true });
+    if (kind === "native") store.setPin(other, "window");
+    if (kind === "docked") store.manager.dock(other);
+    if (kind === "other workspace") { store.setPin(other, "workspace"); store.activate(main); }
+    const before = store.manager.get(other);
+    expect(store.openFromDirectory({ ...a, sessionId: "third" })).toBe(main);
+    expect(store.openFromDirectory({ targetId: null, workspaceId: "a", draftId: "new" })).toBe(main);
+    expect(store.manager.get(other)).toEqual(before);
+    expect(store.getSnapshot().views).toHaveLength(2);
+  });
+  it("restores a minimized window across restart without routing the next selection into it", () => {
+    let saved = "";
+    const storage = { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value; } };
+    const store = new ConversationWorkspaceStore(storage);
+    const first = store.open(a);
+    store.float(first);
+    store.setWindow(first, { minimized: true });
+    store.flush();
+    const restored = new ConversationWorkspaceStore(storage);
+    const next = restored.openFromDirectory(b)!;
+    expect(restored.manager.get(next)?.placement).toBe("main");
+    expect(restored.manager.get(first)).toMatchObject({ placement: "float", minimized: true });
+    expect(restored.openFromDirectory(a)).toBe(first);
+  });
+  it("opens sidebar selections in new windows with a visible conversation float, keeping existing documents and partitions", () => {
+    const store = new ConversationWorkspaceStore(null);
+    const first = store.openFromDirectory(a)!;
     expect(store.getSnapshot().views).toHaveLength(1);
     expect(store.getSnapshot().views[0]?.placement).toBe("main");
     store.float(first);
-    const second = store.openFromDirectory(b);
+    const second = store.openFromDirectory(b)!;
     store.snapView(second, "halves", 1);
     const snap = store.getSnapshot().snap;
     const third = store.openFromDirectory({ ...a, sessionId: "third" });
@@ -163,13 +240,13 @@ describe("conversation workspace", () => {
     const remoteView = store.open({ ...b, sessionId: sibling.sessionId }, "float");
     store.activate(current);
 
-    store.removeDeletedSessions(null, sibling.workspaceId, new Set([sibling.sessionId]), "New conversation");
+    store.removeSessionViews(null, sibling.workspaceId, new Set([sibling.sessionId]), "New conversation");
     expect(store.getSnapshot().activeViewId).toBe(current);
     expect(store.documentFor(current)?.ref).toEqual(a);
     expect(store.documentFor(siblingView)).toBeUndefined();
     expect(store.documentFor(remoteView)?.ref.targetId).toBe(b.targetId);
 
-    store.removeDeletedSessions(null, a.workspaceId, new Set([a.sessionId]), "New conversation");
+    store.removeSessionViews(null, a.workspaceId, new Set([a.sessionId]), "New conversation");
     expect(store.documentFor(current)?.ref).toMatchObject({ targetId: null, workspaceId: a.workspaceId, draftId: expect.any(String) });
     expect(store.documentFor(current)?.ref.sessionId).toBeUndefined();
     expect(store.getSnapshot().documents.some(doc => doc.ref.sessionId === a.sessionId)).toBe(false);

@@ -1,14 +1,16 @@
-import type { RuntimeViewOperation, RuntimeViewResultMap, FormSubmitValue, InteractionForm, ModelServicesCommandInputMap, ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
+import type { AgentMcpAccess, AgentCacheRetention } from "./read-models.js";
+import type { WorkbenchView, WorkbenchViewResults, RuntimeViewOperation, RuntimeViewResultMap, FormSubmitValue, InteractionForm, ModelServicesCommandInputMap, ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { TimeTravelSettings, TimeTravelTimeline, TimeTravelRestorePreview, TimeTravelRestoreInput, TimeTravelRestoreResult } from "./time-travel.js";
+type ClientRuntimeView = Exclude<RuntimeViewOperation, { kind: "runtime.views.workbenchRead" }> | WorkbenchView;
 type RuntimeViewQueryMap = {
-  [K in RuntimeViewOperation["kind"]]: Omit<Extract<RuntimeViewOperation, { kind: K }>, "kind">;
+  [K in ClientRuntimeView["kind"]]: Omit<Extract<ClientRuntimeView, { kind: K }>, "kind">;
 };
 import type { EvaluationRecord, EvaluationSpec, EvaluationPlan, EvaluationContext, EvaluationListInput, EvaluationResultPage, EvaluationStartInput, EvaluationControlInput, EvaluationExportInput, EvaluationExportResult } from "@omp-studio/studio-protocol";
 import type { ClientInteraction } from "./lifecycle.js";
 import type { ForgeAuthReadModel, ForgeTarget, ForgeRepositories, ForgeListInput, ForgeItemPage, ForgeItemInput, ForgeItemDetail, ForgeDiscussion, ForgeFilesPage, ForgeFileDiff, GitLabQueryInputMap, GitLabQueryResultMap } from "./forge.js";
 import type { ContextViewOperation, ContextViewResultMap, ComputerWorkspaceQuery, ComputerWorkspaceResultMap } from "@omp-studio/studio-protocol";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "./model-adaptation.js";
-import type { SecretsOperation, WorkbenchOperation, WorkbenchResultMap } from "@omp-studio/studio-protocol";
+import type { SecretsOperation, WorkbenchOperation, WorkbenchResultMap, WorkbenchQueryKind } from "@omp-studio/studio-protocol";
 import type { PredictionQuery, PredictionResult } from "@omp-studio/studio-protocol";
 import type { UpgradeOperation, UpgradeResultMap } from "@omp-studio/studio-protocol";
 import type { EvaluationOperation } from "@omp-studio/studio-protocol";
@@ -30,8 +32,11 @@ import type {
   CanvasDocument,
   CanvasProject,
   CanvasRunBinding,
+  ChatSystemPromptConfig,
   MediaRequest,
   BtwSnapshot,
+  TanSessionView,
+  JobId,
   CapabilityManifest,
   ConversationTranscriptPage,
   ConversationOpenResult,
@@ -45,6 +50,7 @@ import type {
   SessionEditorImage,
   SessionForkMode,
   SessionForkResult,
+  SessionKind,
   SessionRewindExecuteInput,
   SessionRewindUndoInput,
   SessionRewindResult,
@@ -116,9 +122,10 @@ export type EmptyInput = Readonly<Record<string, never>>;
 
 type ContextViewQueryMap = { [K in ContextViewOperation["kind"]]: Omit<Extract<ContextViewOperation, { kind: K }>, "kind"> };
 type ComputerWorkspaceQueryMap = { [K in ComputerWorkspaceQuery["kind"]]: Omit<Extract<ComputerWorkspaceQuery, { kind: K }>, "kind"> };
-type SecretsQueryKind = Exclude<SecretsOperation["kind"], "richText.submit">;
+type SecretsQueryKind = Exclude<SecretsOperation["kind"], "richText.submit" | "secrets.session.remove">;
 type SecretsQueryMap = { [K in SecretsQueryKind]: Omit<Extract<SecretsOperation, { kind: K }>, "kind"> };
-export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap, GitLabQueryInputMap {
+type WorkbenchQueryMap = { [K in WorkbenchQueryKind]: Omit<Extract<WorkbenchOperation, { kind: K }>, "kind"> };
+export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap, GitLabQueryInputMap {
   "composer.preferences.get": EmptyInput;
   "canvas.projects.list": EmptyInput;
   "canvas.project.read": { projectId: string };
@@ -177,7 +184,8 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
   "fs.file.readChunk": import("./system-files.js").SystemFileChunkInput;
   "usage.get": EmptyInput;
   /** Native dashboard endpoint the statistics page embeds; starts it if needed. */
-  "stats.dashboard": EmptyInput;
+  /** A frame-load probe must not restart a dead dashboard behind an already failed iframe. */
+  "stats.dashboard": { readonly probeOnly?: boolean };
   /** Latest page plus bounded live recovery state for a main or child conversation. */
   "conversation.open": { readonly target: ConversationTarget; readonly limit?: number };
   "session.transcript.read": { readonly cursor?: OpaqueCursor; readonly limit?: number };
@@ -203,6 +211,10 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
   };
   "git.toolchain.get": EmptyInput;
   "git.repository.get": { readonly workspaceId: WorkspaceId };
+  "conversation.outbox.get": EmptyInput;
+  "conversation.image.stage": { readonly uploadId: string; readonly offset: number; readonly data: string; readonly final: boolean; readonly abort?: boolean };
+  "git.repository.head": { readonly workspaceId: WorkspaceId };
+  "git.repository.changesSummary": { readonly workspaceId: WorkspaceId };
   "git.repository.summary": { readonly workspaceId: WorkspaceId };
   "git.diff.get": { readonly workspaceId: WorkspaceId; readonly path: string; readonly target: GitDiffTarget };
   "git.branches.list": { readonly workspaceId: WorkspaceId };
@@ -224,7 +236,7 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
   "github.pr.checks": ForgeTarget & { readonly number: number };
 }
 
-export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol").SecretsResultMap, "richText.submit">, RuntimeViewResultMap, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
+export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryKind>, Pick<import("@omp-studio/studio-protocol").SecretsResultMap, SecretsQueryKind>, Omit<RuntimeViewResultMap, "runtime.views.workbenchRead">, WorkbenchViewResults, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
   "composer.preferences.get": import("@omp-studio/studio-protocol").InputPreferences;
   "canvas.projects.list": { projects: CanvasProject[] };
   "canvas.project.read": { project: CanvasProject; document: CanvasDocument };
@@ -299,6 +311,10 @@ export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol
   "session.compaction.read": SessionCompactionRead;
   "git.toolchain.get": GitToolchainReadModel;
   "git.repository.get": GitRepositoryReadModel;
+  "conversation.outbox.get": readonly OutboxEntry[];
+  "conversation.image.stage": { readonly staged: boolean };
+  "git.repository.head": Pick<GitRepositoryReadModel, "workspaceId" | "isRepository" | "branch" | "detached" | "unavailableReason">;
+  "git.repository.changesSummary": { readonly workspaceId: WorkspaceId; readonly insertions: number; readonly deletions: number };
   "git.repository.summary": Pick<GitRepositoryReadModel, "workspaceId" | "isRepository" | "repositoryId" | "workspacePrefix" | "branch" | "headOid" | "detached" | "ahead" | "behind" | "unavailableReason"> & { readonly changedFiles: number; readonly sampledAt: string };
   "git.diff.get": GitDiffReadModel;
   "git.branches.list": GitBranchListReadModel;
@@ -443,6 +459,9 @@ export interface AgentDefinitionUpsertInput {
   readonly blocking?: boolean | null;
   readonly structured?: boolean | null;
   readonly autoloadSkills?: ReadonlyArray<string> | null;
+  /** Omit to preserve a current declaration. Null restores inheritance. */
+  readonly mcpServers?: AgentMcpAccess | null;
+  readonly skillsAllowlist?: readonly string[] | null;
   readonly readSummarize?: boolean | null;
   readonly prewalk?: boolean | string | null;
   readonly advisor?: boolean | string | null;
@@ -457,6 +476,11 @@ export interface AgentDefinitionDeleteInput {
 
 /** Persist `task.disabledAgents` / `task.agentModelOverrides` / `task.agentPrewalk` / `task.agentAdvisor`. */
 export interface AgentDefinitionConfigureInput {
+  readonly mcpOverride?: AgentMcpAccess | null;
+  readonly cacheRetention?: AgentCacheRetention | null;
+  /** Task-wide settings, independent of the selected agent. Null restores the native default. */
+  readonly maxIdleAgents?: number | null;
+  readonly pendingJobs?: "handoff" | "block" | null;
   readonly name: string;
   readonly disabled?: boolean;
   readonly overrideModel?: string | null;
@@ -470,24 +494,27 @@ export interface AgentDefinitionConfigureInput {
  * are accepted and rasterized to PNG by the Runtime before the model call.
  */
 export type PromptImageInput = SessionEditorImage;
+type SubmittedImage = PromptImageInput | import("@omp-studio/studio-protocol").StagedPromptImage;
 
 export type PromptTextInput = {
   readonly text: string;
   readonly richText?: readonly import("@omp-studio/studio-protocol").RichTextPart[];
   readonly images?: ReadonlyArray<PromptImageInput>;
 };
+type SubmittedPrompt = Omit<PromptTextInput, "images"> & { readonly images?: readonly SubmittedImage[] };
 
 /** Public semantic command inputs exposed by the Runtime control surface. */
 export type EvaluationCommandInputMap = { [K in EvaluationOperation["kind"]]: Omit<Extract<EvaluationOperation, {kind:K}>, "kind"> };
 type UpgradeInputMap = { [K in UpgradeOperation["kind"]]: Omit<Extract<UpgradeOperation, { kind: K }>, "kind" | "fallbackCwd"> };
 type WorkbenchInputMap = {
-  [K in Exclude<WorkbenchOperation["kind"], "agent.command.invoke" | "agent.view.focus" | SecretsQueryKind>]:
+  [K in Exclude<WorkbenchOperation["kind"], "agent.command.invoke" | "agent.view.focus" | SecretsQueryKind | WorkbenchQueryKind>]:
     Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd">;
 };
 export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, UpgradeInputMap, WorkbenchInputMap, ModelServicesCommandInputMap {
-  "core.prompt": PromptTextInput;
-  "core.steer": PromptTextInput;
-  "core.followUp": PromptTextInput;
+  "turn.submit": SubmittedPrompt & TurnPreferences & { readonly sessionId: string; readonly literal?: true };
+  "core.prompt": SubmittedPrompt;
+  "core.steer": SubmittedPrompt;
+  "core.followUp": SubmittedPrompt;
   "core.abort": EmptyInput;
   "queue.enqueue": { readonly text: string };
   "runtime.pause": EmptyInput;
@@ -496,6 +523,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
   "runtime.settings.set": StudioRuntimeSettingSetInput;
   "turn.retry": EmptyInput;
   "core.continue": EmptyInput;
+  "session.execute": Omit<Extract<import("@omp-studio/studio-protocol").StudioOperation, { kind: "session.execute" }>, "kind">;
   "mode.plan.enter": { readonly initialPrompt?: string };
   "mode.plan.exit": { readonly discardDraft?: boolean };
   "mode.plan.review.open": EmptyInput;
@@ -540,7 +568,12 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
    * tree; not a new session (`session.create` / `/new`).
    */
   "session.clearContext": EmptyInput;
-  "session.fork": { readonly mode?: SessionForkMode; readonly targetId?: string };
+  "session.fork": {
+    readonly mode?: SessionForkMode;
+    readonly targetId?: string;
+    readonly targetWorkspaceId?: WorkspaceId;
+    readonly targetSessionKind?: SessionKind;
+  };
   "session.rewind.execute": SessionRewindExecuteInput;
   "session.rewind.undo": SessionRewindUndoInput;
   /**
@@ -564,7 +597,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
    */
   "btw.branch": { readonly branchToken: string };
   /** Start a background side-agent. */
-  "tan.start": { readonly work: string };
+  "tan.start": { readonly work: string; readonly name?: string };
   /** Generate a TTSR rule candidate from a complaint. */
   "omfg.generate": { readonly complaint: string };
   /** Spawn a subagent via the native structured-subagent path. */
@@ -586,7 +619,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
     readonly text: string;
     readonly mode: "prompt" | "steer" | "followUp";
     readonly richText?: readonly import("@omp-studio/studio-protocol").RichTextPart[];
-    readonly images?: ReadonlyArray<PromptImageInput>;
+    readonly images?: ReadonlyArray<SubmittedImage>;
   };
   /** Run a supported command against the chosen child session. */
   "agent.command.invoke": { readonly agentId: string; readonly expectedGeneration: number; readonly command: string; readonly args?: string };
@@ -612,7 +645,62 @@ export type InteractionResponseValue =
   | Readonly<Record<string, unknown>>
   | FormSubmitValue;
 
+export interface TurnPreferences {
+  readonly mode?: "plan" | "goal" | "vibe";
+  readonly model?: string;
+  readonly thinking?: string;
+  readonly manual?: boolean;
+}
+export type DraftWorktreeIntent =
+  | { mode: "current" }
+  | { mode: "create"; base: import("@omp-studio/studio-protocol").WorktreeBase; keepChanges: boolean; branch?: string };
+export interface WorktreeLaunchState {
+  phase: import("@omp-studio/studio-protocol").WorktreeCreateStatus["phase"] | "registering" | "opening-session" | "ready" | "cancelling" | "warning";
+  startedAt: number;
+  phases: readonly WorktreeLaunchState["phase"][];
+  base?: import("@omp-studio/studio-protocol").WorktreeBase;
+  sourceBranch?: string;
+  project?: string;
+  branch?: string;
+  directory?: string;
+  keepChanges?: boolean;
+  completed?: number;
+  total?: number;
+  hook?: import("@omp-studio/studio-protocol").WorktreeCreateStatus["hook"];
+  error?: string;
+}
+export type WorktreeLaunchAction = "cancelWorktree" | "continueHere" | "retryOpening" | "proceed";
+export interface OutboxWorktreeLaunch {
+  readonly state: WorktreeLaunchState;
+  readonly actions: readonly WorktreeLaunchAction[];
+}
+
+export interface ConversationSubmission {
+  /** Deliver a quoted slash command as authored, without template or command expansion. */
+  readonly literal?: true;
+  readonly worktree?: DraftWorktreeIntent;
+  readonly id: string;
+  readonly draftId?: string;
+  readonly sessionId?: SessionId;
+  readonly threadId?: ThreadId;
+  readonly workspaceId: WorkspaceId;
+  readonly create?: CoreCommandInputMap["session.create"];
+  readonly prompt: SubmittedPrompt;
+  readonly preferences: TurnPreferences;
+}
+export interface OutboxEntry {
+  readonly launch?: OutboxWorktreeLaunch;
+  readonly id: string;
+  readonly draftId?: string;
+  readonly sessionId?: SessionId;
+  readonly workspaceId: WorkspaceId;
+  readonly phase: "queued" | "preparing" | "worktree" | "launch" | "cancelled" | "approval" | "paused" | "dispatching" | "submitted" | "failed" | "unknown" | "removed";
+  readonly error?: string;
+}
+export type OutboxControl = { readonly id: string; readonly action: "remove" | "resume" | WorktreeLaunchAction | "createWorktree" | "steer" };
 interface CoreCommandInputMap {
+  "conversation.submit": ConversationSubmission;
+  "conversation.outbox.control": OutboxControl;
   "canvas.project.create": { name: string; seedArtifactIds?: string[] };
   "canvas.project.rename": { projectId: string; name: string };
   "canvas.project.save": { projectId: string; document: CanvasDocument; baseRevision: number };
@@ -640,8 +728,10 @@ interface CoreCommandInputMap {
    * `force: true` stops the live process and launches a new one.
    */
   "runtime.ensure": { readonly force?: boolean };
-  /** Start a fresh Runtime session in the active workspace, optionally applying staged draft preferences atomically. */
+  /** Start a fresh project Agent session or a local Chat session with staged draft preferences. */
   "session.create": {
+    readonly sessionKind?: SessionKind;
+    readonly chatSystemPrompt?: ChatSystemPromptConfig;
     readonly noContextFiles?: boolean;
     readonly model?: string;
     readonly preset?: string;
@@ -710,6 +800,9 @@ interface CoreCommandInputMap {
   "models.provider.setEnabled": ModelProviderSetEnabledInput;
   /** Replace models.yml from the source editor. Redacted apiKey values keep the previous secret. */
   "models.yml.write": {
+    readonly fallbackImageCountBudget: number | "off" | null;
+    readonly expectedHash?: string;
+  } | {
     readonly text: string;
     readonly expectedHash?: string;
     /** When the form above is dirty, overlay this provider onto the parsed YAML before write. */
@@ -830,6 +923,8 @@ interface CoreCommandInputMap {
 export type CommandInputMap = CoreCommandInputMap & RuntimeCommandInputMap;
 
 interface CoreCommandResultMap {
+  "conversation.submit": OutboxEntry;
+  "conversation.outbox.control": OutboxEntry;
   "canvas.project.create": { project: CanvasProject };
   "canvas.project.rename": { project: CanvasProject };
   "canvas.project.save": { project: CanvasProject; revision: number };
@@ -980,7 +1075,16 @@ export interface ContinueTurnOutcome {
   readonly mode: "restored" | "continue" | "none";
 }
 
+export interface TanStartOutcome extends OperatorStateSnapshot {
+  readonly jobId: JobId;
+  readonly agentId: AgentId;
+  readonly status: "running";
+  readonly tan?: TanSessionView;
+}
+
 export interface SessionForkOutcome extends SessionForkResult {
+  /** Present for a Chat fork into a code project. */
+  readonly newWorkspaceId?: WorkspaceId;
   readonly snapshot: OperatorStateSnapshot;
 }
 
@@ -1001,6 +1105,7 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
     | "session.tree.branch"
     | WorkbenchOperation["kind"]
     | UpgradeOperation["kind"]
+    | "tan.start"
     | "btw.ask"
     | "btw.branch"
     | "runtime.settings.get"
@@ -1011,12 +1116,13 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
 } & {
   [K in EvaluationOperation["kind"]]: EvaluationCommandOutcome;
 } & {
-  [K in Exclude<WorkbenchOperation["kind"], SecretsQueryKind>]: { readonly snapshot: OperatorStateSnapshot; readonly result: WorkbenchResultMap[K] };
+  [K in Exclude<WorkbenchOperation["kind"], SecretsQueryKind | WorkbenchQueryKind>]: { readonly snapshot: OperatorStateSnapshot; readonly result: WorkbenchResultMap[K] };
 } & {
   [K in UpgradeOperation["kind"]]: { readonly snapshot: OperatorStateSnapshot; readonly result: UpgradeResultMap[K] };
 } & {
   "operator.invoke": OperatorInvokeOutcome;
 
+  "tan.start": TanStartOutcome;
   "session.fork": SessionForkOutcome;
   "session.rewind.execute": SessionRewindOutcome;
   "session.rewind.undo": SessionRewindOutcome;

@@ -87,6 +87,24 @@ export class StudioModelControlService {
 		return this.#projectLive(model);
 	}
 
+	/** Resolve before mutating the session. A Plan role is temporary, a manual choice belongs to this session. */
+	async applyForTurn(selector: string | undefined, thinking: string | undefined, temporary: boolean) {
+		const selection = selector ? await this.#resolve(selector) : undefined;
+		const level = thinking === undefined ? selection?.thinking : this.#parseLevel(thinking);
+		if (this.session.isStreaming || this.session.isCompacting)
+			throw new StudioModelControlError("COMMAND_BLOCKED", "The session is busy");
+		if (!selection && !level) return this.applyPending();
+		const model = selection?.model;
+		const current = this.session.model;
+		if (model && (current?.provider !== model.provider || current.id !== model.id)) {
+			if (temporary) await this.session.setModelTemporary(model, level, { ephemeral: true });
+			else await this.#commit({ ...selection, ...(level && { thinking: level }) });
+		} else if (level !== undefined && level !== this.session.configuredThinkingLevel())
+			this.session.setThinkingLevel(level);
+		this.#pending = undefined;
+		this.#notifyChanged();
+	}
+
 	/** Switch the live session model, optionally pinning a thinking level with it. */
 	async setModel(selector: string, thinking?: string): Promise<StudioModelState> {
 		const selection = await this.#resolve(selector);

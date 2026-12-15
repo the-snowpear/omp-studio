@@ -119,6 +119,7 @@ export function BackgroundTasksPanel(props: BackgroundTasksPanelProps) {
     if (intent.key && !row) return;
     appliedIntent.current = intent.serial;
     if (row) { selectedCache.current = row; setSelectedKey(row.key); if (!row.active) setRecentOpen(true); }
+    else setSelectedKey(null);
   }, [intent, source.rows, card]);
   useLayoutEffect(() => {
     if (listHidden || !restoreFocus.current) return;
@@ -136,7 +137,7 @@ export function BackgroundTasksPanel(props: BackgroundTasksPanelProps) {
   const stopButton = (row: BackgroundTask) => row.active ? <button type="button" className="bt-stop"
     aria-label={`${zh ? "停止" : "Stop"} ${row.label}`} data-tip={source.pending.has(row.key) ? zh ? "正在停止" : "Stopping" : zh ? "停止" : "Stop"}
     disabled={!source.canStop(row) || source.pending.has(row.key)} onClick={() => stop(row)}>
-    <Icon name={source.pending.has(row.key) ? "clock" : "stop"} extra="sm" />
+    <Icon name={source.pending.has(row.key) ? "clock" : "stop"} extra="sm" variant={source.pending.has(row.key) ? "regular" : "fill"} />
   </button> : null;
   const renderRow = (row: BackgroundTask) => {
     const pending = source.pending.has(row.key);
@@ -181,7 +182,7 @@ export function BackgroundTasksPanel(props: BackgroundTasksPanelProps) {
         {counts.active > 0 ? <button className="bt-stop-all" type="button" disabled={stoppableRows.length === 0} aria-busy={stoppingAll}
           data-tip={stoppingAll ? zh ? "正在停止后台任务" : "Stopping background tasks" : stoppableRows.length === 0 ? zh ? "当前连接无法停止任务" : "Tasks cannot be stopped on this connection" : zh ? "停止所有后台任务和服务" : "Stop all background jobs and services"}
           onClick={() => { for (const row of stoppableRows) void source.stop(row); }}>
-          <Icon name={stoppingAll ? "clock" : "stop"} extra="sm" /><span>{stoppingAll ? zh ? "正在停止" : "Stopping" : zh ? "全部停止" : "Stop all"}</span>
+          <Icon name={stoppingAll ? "clock" : "stop"} extra="sm" variant={stoppingAll ? "regular" : "fill"} /><span>{stoppingAll ? zh ? "正在停止" : "Stopping" : zh ? "全部停止" : "Stop all"}</span>
         </button> : null}
       </div>
     </div> : null}

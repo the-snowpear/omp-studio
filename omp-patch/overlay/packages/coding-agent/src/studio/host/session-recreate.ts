@@ -128,20 +128,22 @@ export function createStudioSessionRecreator(options: StudioSessionRecreatorOpti
 			setToolUIContext = revived.setToolUIContext;
 			await options.prepareModels(session);
 
-			AgentLifecycleManager.global().setPersistedSubagentReviverFactory(
-				createPersistedSubagentReviverFactory({
-					session,
-					authStorage: session.modelRegistry.authStorage,
-					modelRegistry: session.modelRegistry,
-					settings: session.settings,
-					enableLsp: options.sessionOptions.enableLsp ?? true,
-					eventBus,
-					subagentEventBus,
-				}),
-				() => cfgTaskAgentIdleTtlMs.get(session.settings),
-			);
-			void session.loadDeferredExtensions();
-			session.startHintCompression();
+			if (!session.isChatMode) {
+				AgentLifecycleManager.global().setPersistedSubagentReviverFactory(
+					createPersistedSubagentReviverFactory({
+						session,
+						authStorage: session.modelRegistry.authStorage,
+						modelRegistry: session.modelRegistry,
+						settings: session.settings,
+						enableLsp: options.sessionOptions.enableLsp ?? true,
+						eventBus,
+						subagentEventBus,
+					}),
+					() => cfgTaskAgentIdleTtlMs.get(session.settings),
+				);
+				void session.loadDeferredExtensions();
+				session.startHintCompression();
+			}
 			session.modelRegistry.refreshInBackground();
 			options.onModelDiscovery(session);
 			return session;

@@ -3,9 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["*.md", "docs/**", "doc/**", "ui_reference/**", ".github/ISSUE_TEMPLATE/**", ".github/PULL_REQUEST_TEMPLATE.md"]
+    paths-ignore: ["*.md", "docs/**", "doc/**", ".github/ISSUE_TEMPLATE/**", ".github/PULL_REQUEST_TEMPLATE.md"]
   pull_request:
-    paths-ignore: ["*.md", "docs/**", "doc/**", "ui_reference/**", ".github/ISSUE_TEMPLATE/**", ".github/PULL_REQUEST_TEMPLATE.md"]
+    paths-ignore: ["*.md", "docs/**", "doc/**", ".github/ISSUE_TEMPLATE/**", ".github/PULL_REQUEST_TEMPLATE.md"]
   workflow_dispatch:
     inputs:
       scope:

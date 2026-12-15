@@ -26,7 +26,8 @@ import { Icon } from "../icons";
 import { renderMagicKeywordText } from "../MagicKeywordText";
 import { syncChipTruncation } from "../composer/editorDom";
 import { MarkdownText } from "./markdown";
-import { attachUserThumbs, type UserMessageThumb } from "./userMessageThumbs";
+import { attachUserThumbs, thumbsFromDoc, type UserMessageThumb } from "./userMessageThumbs";
+import "../composer/capabilityPills.css";
 
 function ChipLabel({ label }: { label: string }) {
   const { stem, ext } = splitChipLabel(label);
@@ -86,7 +87,7 @@ function UserCapsule({
   const clickable = chip.kind === "image" && chip.image !== undefined && onOpenImage !== undefined;
   return (<>
     <span
-      className={`cm-chip cm-chip-${chip.kind} is-static`}
+      className={`cm-chip cm-chip-${chip.kind}${chip.capability ? ` cm-chip-capability capability-${chip.capability.kind}` : ""} is-static`}
       title={chip.kind === "secret" ? undefined : chip.path ?? chip.name ?? chip.label}
       data-chip={chipPayload(chip)}
       {...(chip.reference ? { role: "button", tabIndex: 0,
@@ -154,10 +155,14 @@ function selectedMessageDoc(host: HTMLElement, range: Range, doc: ComposerDoc): 
   return { nodes };
 }
 
-function imageSubjectsFromDoc(doc: ComposerDoc): ImagePreviewSubject[] {
-  const subjects: ImagePreviewSubject[] = [];
+function imageSubjectsFromDoc(doc: ComposerDoc, restoring: boolean): (ImagePreviewSubject | null)[] {
+  const subjects: (ImagePreviewSubject | null)[] = [];
   for (const node of doc.nodes) {
-    if (node.type !== "chip" || node.chip.kind !== "image" || node.chip.image === undefined) continue;
+    if (node.type !== "chip" || node.chip.kind !== "image") continue;
+    if (!node.chip.image) {
+      if (restoring) subjects.push(null);
+      continue;
+    }
     subjects.push({
       url: imagePreviewUrl(node.chip.image),
       label: node.chip.label,
@@ -207,6 +212,7 @@ export function UserMessageBody({
   richText,
   sessionId,
   thumbs,
+  restoringThumbs = false,
   magicKeywords,
   copyText,
   actions,
@@ -217,6 +223,7 @@ export function UserMessageBody({
   richText?: readonly RichTextPart[];
   sessionId?: string;
   thumbs?: readonly UserMessageThumb[];
+  restoringThumbs?: boolean;
   magicKeywords?: boolean;
   copyText?: string;
   actions?: ReactNode | ((copyRich: CopyRichMessage) => ReactNode);
@@ -224,15 +231,18 @@ export function UserMessageBody({
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<ImagePreviewSubject | null>(null);
-  const display = useMemo(
-    () => attachUserThumbs(richText ? richTextToComposerDoc(richText, { ...(sessionId ? { sessionId } : {}), zh }) : displayDocForUserMessage(text, doc, undefined, zh), thumbs ?? []),
-    [text, doc, richText, sessionId, thumbs, zh],
-  );
+  const display = useMemo(() => {
+    if (!richText) return attachUserThumbs(displayDocForUserMessage(text, doc, undefined, zh), thumbs ?? []);
+    // Runtime owns the atoms and their refs, but never echoes the image bytes.
+    const message = richTextToComposerDoc(richText, { ...(sessionId ? { sessionId } : {}), zh });
+    const local = doc && thumbsFromDoc(doc);
+    return attachUserThumbs(message, local?.length ? local : thumbs ?? []);
+  }, [text, doc, richText, sessionId, thumbs, zh]);
   const chips = docHasDisplayChips(display);
   const copyRich: CopyRichMessage = owner => chips && copyRichMessage(owner, copyText ?? text, richText ?? messageClipboardParts(display), sessionId);
   // 每个 subject 都带一份等长的 data URL（`imagePreviewUrl` 是字符串拼接），
   // 不 memo 的话流式期间挂载中的每条用户消息每帧都要重新拼出几 MB 的字符串。
-  const subjects = useMemo(() => imageSubjectsFromDoc(display), [display]);
+  const subjects = useMemo(() => imageSubjectsFromDoc(display, restoringThumbs), [display, restoringThumbs]);
   const paintKeywords = magicKeywords === true;
 
   useLayoutEffect(() => {
@@ -267,17 +277,21 @@ export function UserMessageBody({
   );
 
   const thumbsRow = subjects.length === 0 ? null : (
-    <div className="ev-thumbs cm-thumbs" aria-label={zh ? "已附加的图片" : "Attached images"}>
-      {subjects.map((thumb) => (
-        <figure key={`${thumb.label}-${thumb.data?.slice(0, 12) ?? thumb.url}`} className="cm-thumb">
-          <button
-            type="button"
-            className="cm-thumb-open"
-            aria-label={zh ? `预览${thumb.label}` : `Preview ${thumb.label}`}
-            onClick={() => setPreview(thumb)}
-          >
-            <img src={thumb.url} alt="" loading="lazy" decoding="async" />
-          </button>
+    <div className="ev-thumbs cm-thumbs" aria-label={zh ? "已附加的图片" : "Attached images"} aria-busy={restoringThumbs || undefined}>
+      {subjects.map((thumb, index) => (
+        <figure key={index} className="cm-thumb">
+          {thumb === null ? (
+            <span className="ev-thumb-placeholder" aria-hidden="true"><Icon name="image" /></span>
+          ) : (
+            <button
+              type="button"
+              className="cm-thumb-open"
+              aria-label={zh ? `预览${thumb.label}` : `Preview ${thumb.label}`}
+              onClick={() => setPreview(thumb)}
+            >
+              <img src={thumb.url} alt="" loading="lazy" decoding="async" />
+            </button>
+          )}
         </figure>
       ))}
     </div>

@@ -192,7 +192,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   else if (kind === "markdown") body = <div ref={markdownRef} className="file-markdown">{markdown}</div>;
   else if (kind === "office") body = <OfficePane resource={resource} preview={preview} onSettings={onSettings} initialPage={descriptor.page} onPage={page => onViewState({ page })} />;
   else if (kind === "pdf" && source) body = <PdfPane url={source} initialPage={descriptor.page} onPage={page => onViewState({ page })} onPages={pages => setInfo(zh ? `${pages} 页` : `${pages} pages`)} />;
-  else if (kind === "image" && source) body = <ImagePane url={source} name={name} view={imageView} onView={setImageView} onInfo={setInfo} />;
+  else if (kind === "image" && source) body = <ImagePane descriptor={descriptor} url={source} name={name} view={imageView} onView={setImageView} onInfo={setInfo} />;
   else if ((kind === "audio" || kind === "video") && source) body = <MediaPane kind={kind} url={source} visible={visible} time={descriptor.time} onTime={time => onViewState({ time })} onInfo={setInfo} />;
   else if (kind === "spreadsheet" && ((editable && state.loaded) || source)) body = <SpreadsheetPane {...(editable && state.loaded ? { text: state.text } : { url: source })} />;
   else body = <FileEmpty badge={badge} loading={!error} title={error ? (zh ? "无法在窗口中显示" : "Cannot display in window") : (zh ? "正在读取文件…" : "Loading file…")} detail={error ? (zh ? "可以刷新重试，或下载后用系统应用打开。" : "Try refreshing, or download and open with a system app.") : undefined} />;

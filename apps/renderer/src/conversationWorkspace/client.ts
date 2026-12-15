@@ -1,10 +1,12 @@
 import { createInitialClientState, eventMatchesScope, type ClientState } from "@omp-studio/client";
-import type { ClientBootstrap, ClientEvent, QueryInput, StudioClient, SubscriptionScope, Unsubscribe } from "@omp-studio/client-contract";
+import type { ClientBootstrap, ClientEvent, QueryInput, SessionId, StudioClient, SubscriptionScope, Unsubscribe, WorkspaceId } from "@omp-studio/client-contract";
 import { CONVERSATION_LIMITS } from "@omp-studio/client-contract";
 
 import { measureSessionOperation, sessionSwitchPerformance } from "../sessionSwitchPerformance";
-import { acquireProjectReads, bindBodyReady, bindProjectReads, isAuxiliaryRead, isProjectRead, readConnectionCached, type ProjectReads } from "./projectReads";
+import { acquireProjectReads, bindBodyReady, bindConnectionReads, bindProjectReads, cachedProjectReads, isAuxiliaryRead, isProjectRead, readConnectionCached, type ProjectReads } from "./projectReads";
 import { activeLanguage } from "../i18n";
+import type { ConversationRef } from "./model";
+import type { ConversationWorkspaceStore } from "./store";
 
 type StatefulClient = StudioClient & { getState?(): ClientState; onState?(listener: (state: ClientState) => void): Unsubscribe; transportLost?(reason: string): void; resync?(): Promise<ClientBootstrap> };
 const initializations = new WeakMap<StudioClient, Promise<ClientBootstrap>>();
@@ -22,6 +24,86 @@ export async function resyncConversationClient(client: StudioClient) {
   const result = await ((client as StatefulClient).resync?.() ?? client.bootstrap());
   initializations.set(client, Promise.resolve(result));
   return result;
+}
+
+const documentScopes = new WeakMap<StudioClient, ConversationRef>();
+export function projectsSession(client: StudioClient, ref: ConversationRef) {
+  const scope = documentScopes.get(client);
+  return scope && scope.targetId === ref.targetId && scope.workspaceId === ref.workspaceId
+    && ref.sessionId !== undefined && (client as StatefulClient).getState?.().entities.snapshot?.sessionId === ref.sessionId;
+}
+
+const submitTargets = new WeakMap<StudioClient, () => StudioClient | Promise<StudioClient>>();
+export function onAuthorityRestored(client: StudioClient, refresh: () => void) {
+  const target = client as StatefulClient;
+  let previous = target.getState?.().connection;
+  return target.onState?.(({ connection }) => {
+    if (connection === previous) return;
+    const restored = previous && !connection.resyncRequired && connection.phase === "bootstrapped"
+      && (previous.resyncRequired || connection.authorityEpoch !== previous.authorityEpoch);
+    previous = connection;
+    if (restored) refresh();
+  });
+}
+
+export async function conversationAuthority(client: StudioClient) {
+  return await (submitTargets.get(client)?.() ?? client);
+}
+
+export function createDocumentConversationClient(ref: ConversationRef, { target, resolveTarget, demo = false, zh }: {
+  target: StudioClient | undefined;
+  resolveTarget: () => StudioClient | Promise<StudioClient>;
+  demo?: boolean;
+  zh: () => boolean;
+}) {
+  const workspace = ref.workspaceId as WorkspaceId | undefined;
+  const sessionId = ref.sessionId as SessionId | undefined;
+  const project = !demo && target && workspace ? cachedProjectReads(target, workspace) : undefined;
+  const archive = !demo && target && workspace && sessionId ? { target, workspaceId: workspace, sessionId } : undefined;
+  const client = createConversationClient(async () => {
+    const resolved = await resolveTarget();
+    if (!target && !demo) bindConnectionReads(client, resolved);
+    const workspaceId = workspace ?? (!demo && ref.draftId !== "initial" ? (await initializeConversationClient(resolved)).selected?.workspaceId : undefined);
+    if (!workspaceId || demo) return { client: resolved, owned: false };
+    if (!resolved.openContext) throw new Error(zh() ? "此 Host 需要升级后才能打开多个对话窗口。" : "Upgrade this Host to open multiple conversation windows.");
+    const opened = await resolved.openContext({ workspaceId, ...(sessionId ? { sessionId } : {}) });
+    const shared = acquireProjectReads(resolved, workspaceId);
+    return { client: opened, owned: true, project: shared.reads, releaseProject: shared.release };
+  }, !!sessionId && !demo, project, !demo, archive);
+  documentScopes.set(client, ref);
+  if (!demo) submitTargets.set(client, resolveTarget);
+  if (!demo && target) bindConnectionReads(client, target);
+  return client;
+}
+
+/** Initialize the destination before publishing the window change. The mounted
+ * document adopts this same client, including its bootstrap and subscriptions. */
+export async function openReadyConversation(store: ConversationWorkspaceStore, target: StudioClient, ref: ConversationRef, { current, open, zh }: {
+  current(): boolean;
+  open(): string | null;
+  zh(): boolean;
+}): Promise<boolean> {
+  if (!current()) return false;
+  const existing = store.clientForConversation(ref);
+  const client = existing ?? createDocumentConversationClient(ref, { target, resolveTarget: () => target, zh });
+  let handedOff = false;
+  try {
+    await initializeConversationClient(client);
+    if (!current()) return false;
+    const mounted = store.clientForConversation(ref);
+    if (existing && mounted !== existing) return false;
+    return store.batch(() => {
+      const viewId = open();
+      if (!viewId) return false;
+      if (!mounted) {
+        store.prepareDocumentClient(viewId, client);
+        handedOff = true;
+      }
+      return true;
+    });
+  } finally {
+    if (!existing && !handedOff) await client.close().catch(() => {});
+  }
 }
 
 function firstTranscriptPage(input: QueryInput<"session.transcript.readPage">): boolean {
@@ -50,10 +132,10 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
   let bootstrapManifestStale = false, capabilitiesGeneration = 0;
   const invalidateCapabilities = () => { capabilities = undefined; capabilitiesRead = undefined; bootstrapManifestStale = true; capabilitiesGeneration++; };
   const adoptBootstrapManifest = (manifest: ClientBootstrap["capabilityManifest"]) => { capabilities = manifest; bootstrapManifestStale = false; capabilitiesGeneration++; };
-  const selectRootProject = (workspaceId: import("@omp-studio/client-contract").WorkspaceId | undefined) => {
-    if (!allowRootProject || owned || closed || !workspaceId || !value?.openContext || project?.workspaceId === workspaceId) return false;
+  const selectProject = (workspaceId: WorkspaceId | undefined, target: StudioClient | undefined = owned ? undefined : value) => {
+    if (!allowRootProject || closed || !workspaceId || !target?.openContext || project?.workspaceId === workspaceId) return false;
     releaseProject?.();
-    const shared = acquireProjectReads(value, workspaceId);
+    const shared = acquireProjectReads(target, workspaceId);
     project = shared.reads; releaseProject = shared.release; bindProjectReads(client, project);
     requestAnimationFrame(() => { if (!closed) project?.warm(selectedSession); });
     return true;
@@ -87,7 +169,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
       if (!bootstrapManifestStale) capabilities = result.capabilityManifest;
       selectedSession = result.selected?.sessionId;
       selectedThread = result.selected?.threadId;
-      const projectChanged = selectRootProject(result.selected?.workspaceId);
+      const projectChanged = selectProject(result.selected?.workspaceId);
       if (!result.selected?.sessionId) releaseBody();
       if (!projectChanged && !waitForBody && project) requestAnimationFrame(() => { if (!closed) project?.warm(selectedSession); });
       return result;
@@ -156,7 +238,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
         }
         finally { if (foreground) foreground.foreground--; }
       });
-      if (name === "projects.list") selectRootProject((result as import("@omp-studio/client-contract").WorkspaceListReadModel).activeWorkspaceId);
+      if (name === "projects.list") selectProject((result as import("@omp-studio/client-contract").WorkspaceListReadModel).activeWorkspaceId);
       return result;
     }),
     command: async (name, input, options) => {
@@ -183,6 +265,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
     resync: async () => {
       const target = await ready(), generation = capabilitiesGeneration;
       const result = await target.bootstrap();
+      selectProject(result.selected?.workspaceId, project?.owner.target ?? target);
       if (generation === capabilitiesGeneration) adoptBootstrapManifest(result.capabilityManifest);
       initializations.set(target, Promise.resolve(result));
       return result;

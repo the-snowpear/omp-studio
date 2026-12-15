@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Settings } from "../src/config/settings";
 import { StudioSecretsService } from "../src/studio/services/secrets-service";
+import { StudioRuntimeViews } from "../src/studio/services/runtime-view-service";
+import { encodeStudioFrame, parseStudioRequest, StudioFrameDecoder } from "../src/studio/bridge-protocol";
 import { StudioResourceService } from "../src/studio/services/resource-service";
 import type { SecretsOperation } from "../src/studio/secrets-protocol";
 import type { WorkbenchOperation } from "../src/studio/workbench-protocol";
@@ -42,6 +44,16 @@ class FakeSession {
 	promptCalls = 0;
 	promptError: Error | undefined;
 	retryResult = true;
+	readonly executed: string[] = [];
+
+	async executeBash(code: string, _onChunk: unknown, options: { excludeFromContext: boolean }): Promise<void> {
+		this.executed.push(`bash:${code}:${options.excludeFromContext}`);
+	}
+
+	async executePython(code: string, _onChunk: unknown, options: { excludeFromContext: boolean }): Promise<void> {
+		this.executed.push(`python:${code}:${options.excludeFromContext}`);
+	}
+
 	newSessionCalls = 0;
 	waitForIdleCalls = 0;
 
@@ -126,6 +138,10 @@ function fixture() {
 	const serviceCalls: string[] = [];
 	let shutdownRequests = 0;
 	const modes = {
+		prepareTurn: async (mode: string, _text: string, apply: () => Promise<void>) => {
+			await apply();
+			serviceCalls.push(`mode:${mode}`);
+		},
 		state: () => ({}),
 		onChange: () => () => {},
 		dispose: () => {},
@@ -150,6 +166,9 @@ function fixture() {
 		},
 	};
 	const models = {
+		applyForTurn: async (model: string) => {
+			serviceCalls.push(`model:${model}`);
+		},
 		state: () => undefined,
 		// The projector reads the Task subagent pill and subscribes to switches:
 		// a partial `models` fake would throw while building any snapshot.
@@ -170,7 +189,7 @@ function fixture() {
 		runtimeEpoch: 7,
 		sessionId: "session-control-test",
 		session,
-		sessionManager: { getLeafId: () => "new-leaf" },
+		sessionManager: { getLeafId: () => "new-leaf", getCwd: () => "C:/project" },
 		waitForShutdown: () => new Promise<void>(() => {}),
 		requestShutdown: () => {
 			shutdownRequests += 1;
@@ -189,7 +208,7 @@ function fixture() {
 						? resources.read(operation)
 						: secrets.execute(operation as SecretsOperation),
 				modelAuth: { dispose: () => {} },
-				views: { cancelClose: () => {} },
+				views: new StudioRuntimeViews(session as never, undefined as never),
 				agentBtw: { settle: async () => {} },
 				worktrees: {
 					cleanupOnShutdown: async () => {
@@ -362,6 +381,7 @@ test("Ask re-answer resets and publishes its receipt before an immediate resumed
 	const navigate = spyOn(f.runtime.services.tree, "navigate").mockResolvedValue({
 		cancelled: false,
 		askReanswerCommitted: true,
+		leafId: "new-leaf",
 	});
 	const resume = spyOn(f.runtime.services.tree, "resumeAfterReanswer").mockImplementation(() => {
 		expect(f.serviceCalls).toContain("reset:new-leaf");
@@ -402,6 +422,39 @@ test("rewind conflicts retain their code after acceptance; compaction rejects be
 });
 
 describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
+	test("a quoted slash turn reaches the session unchanged with command expansion disabled", async () => {
+		const { session, dispatcher, request, frames } = fixture();
+		const calls: unknown[][] = [];
+		session.prompt = async (...args: unknown[]) => {
+			calls.push(args);
+			return true;
+		};
+		const text = "/release draft\nkeep this line";
+		await dispatcher.dispatch(
+			request("literal-turn", { kind: "turn.submit", sessionId: session.sessionId, text, literal: true }),
+		);
+		expect((frames.at(-1)!.body as StudioReceipt).status).toBe("completed");
+		expect(calls).toEqual([[text, expect.objectContaining({ expandPromptTemplates: false, richText: [text] })]]);
+	});
+
+	test("turn.submit applies one frozen selection and rejects a rebound target", async () => {
+		const { session, serviceCalls, dispatcher, request, frames } = fixture();
+		const turn = {
+			kind: "turn.submit",
+			sessionId: session.sessionId,
+			mode: "plan",
+			model: "test/picked",
+			manual: true,
+			text: "inspect",
+		} as const;
+		await dispatcher.dispatch(request("turn-1", turn));
+		expect((frames.at(-1)!.body as StudioReceipt).status).toBe("completed");
+		expect(serviceCalls.slice(0, 2)).toEqual(["model:test/picked", "mode:plan"]);
+		await dispatcher.dispatch(request("turn-2", { ...turn, sessionId: "wrong" }));
+		expect((frames.at(-1)!.body as StudioReceipt).status).toBe("failed");
+		expect(serviceCalls.filter(call => call === "mode:plan")).toHaveLength(1);
+	});
+
 	test("abort keeps the loop paused when an earlier prompt finishes late", async () => {
 		const { session, loop, dispatcher, projector, request } = fixture();
 		const entered = Promise.withResolvers<void>();
@@ -479,6 +532,54 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 		await dispatcher.dispatch(request("steer-one", { kind: "core.steer", text: "use plan instead" }));
 		expect(serviceCalls).toEqual(["session.model.applyPending", "mode.applyPending", "permissions.applyPending"]);
 		expect(session.steerCalls).toBe(1);
+	});
+
+	test("three clipboard PNGs reach the session in order through bounded frames and cannot be reused", async () => {
+		const { session, dispatcher, request, frames } = fixture();
+		const prompt = spyOn(session, "prompt");
+		const send = (id: string, operation: StudioRequest["operation"]) => {
+			const frame = encodeStudioFrame(id, 7, request(id, operation));
+			const [decoded] = new StudioFrameDecoder().push(frame);
+			return dispatcher.dispatch(parseStudioRequest(decoded!.body));
+		};
+		const originals = [1, 2, 3].map(n => ({
+			type: "image" as const,
+			mimeType: "image/png" as const,
+			data: encodeRawPng(new Uint8Array(320 * 320 * 3).fill(n), 320, 320, 3, 0).toString("base64"),
+		}));
+		const text = "对比[图1][图2][图3]";
+		const richText = ["对比", ...originals.map((_, i) => ({ type: "image" as const, n: i + 1 }))];
+		const input = { kind: "richText.submit", mode: "prompt", sessionId: session.sessionId, text, richText } as const;
+		try {
+			expect(() => send("oversized", { ...input, images: originals })).toThrow("Frame exceeds limit");
+			const images = originals.map(({ mimeType }, i) => ({
+				type: "stagedImage" as const,
+				mimeType,
+				uploadId: `img-${i}`,
+			}));
+			for (const [i, { uploadId }] of images.entries()) {
+				const { data } = originals[i]!;
+				for (let offset = 0; offset < data.length; offset += 256 * 1024) {
+					const chunk = data.slice(offset, offset + 256 * 1024);
+					await send(`${uploadId}-${offset}`, {
+						kind: "composer.image.stage",
+						sessionId: session.sessionId,
+						uploadId,
+						offset,
+						data: chunk,
+						final: offset + chunk.length === data.length,
+					});
+				}
+			}
+			await send("submit", { ...input, images });
+			expect(frames.at(-1)!.body).toMatchObject({ status: "completed" });
+			expect(prompt).toHaveBeenCalledWith(text, expect.objectContaining({ images: originals, richText }));
+			await send("expired", { ...input, images });
+			expect(frames.at(-1)!.body).toMatchObject({ status: "failed", error: { code: "COMMAND_BLOCKED" } });
+			expect(prompt).toHaveBeenCalledTimes(1);
+		} finally {
+			dispatcher.dispose();
+		}
 	});
 
 	test("richText.submit uses the shared pending-preference hooks and preserves busy codes", async () => {
@@ -596,6 +697,38 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 		expect(session.retryCalls).toBe(1);
 		expect(projector.stateVersion).toBe(1);
 		expect(events).toHaveLength(1);
+	});
+
+	test("user commands wait for confirmation and run on the chosen interpreter without prompting the agent", async () => {
+		const { session, allEvents, dispatcher, request } = fixture();
+		for (const [index, language] of (["bash", "python", "bash"] as const).entries()) {
+			const code = language === "bash" ? "echo ok" : "print(1)";
+			const pending = dispatcher.dispatch(
+				request(`exec-${index}`, {
+					kind: "session.execute",
+					sessionId: session.sessionId,
+					language,
+					code,
+					excludeFromContext: language === "python",
+				}),
+			);
+			await Promise.resolve();
+			expect(session.executed).toHaveLength(index);
+			const interaction = allEvents.findLast(e => e.event.kind === "interaction.required")?.event;
+			if (interaction?.kind !== "interaction.required") throw new Error("Missing execution confirmation");
+			await dispatcher.dispatch(
+				request(`confirm-${index}`, {
+					kind: "interaction.respond",
+					interactionId: interaction.request.interactionId,
+					commandId: interaction.request.commandId,
+					decision: "submit",
+					value: index < 2,
+				}),
+			);
+			await pending;
+		}
+		expect(session.executed).toEqual(["bash:echo ok:false", "python:print(1):true"]);
+		expect(session.promptCalls).toBe(0);
 	});
 
 	test("session.drop waits for a destructive interaction and executes only after explicit approval", async () => {

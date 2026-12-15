@@ -10,7 +10,7 @@ type RepositorySnapshot = {
   readonly loading: boolean;
   readonly error?: string;
 };
-type RepositoryHook = RepositorySnapshot & { readonly refresh: () => Promise<void> };
+export type RepositoryHook = RepositorySnapshot & { readonly refresh: () => Promise<void> };
 type RepositoryStore = {
   getSnapshot(): RepositorySnapshot;
   subscribe(listener: () => void): () => void;

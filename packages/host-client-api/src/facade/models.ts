@@ -200,11 +200,16 @@ export class ModelsFacade {
     const borrowed = !ownSession || !ownSnapshot ? this.#context.options.runtime?.readModelSession?.() : undefined;
     if ((!ownSession || !ownSnapshot) && !borrowed) {
       if (deferredDraft) return withRuntimeModels(await service.get());
-      try {
-        await this.#ensureModelRuntime();
-      } catch (error) {
-        this.#context.readLifetime.signal.throwIfAborted();
-        return withRuntimeModels(await service.get(), undefined, toClientError(error).message);
+      // A cold connection can take seconds. The renderer revalidates on readiness.
+      let reason: string | undefined;
+      const runtime = this.#context.options.runtime;
+      if (cwd && runtime?.ensure) {
+        void runtime.ensure().catch(error => { reason = toClientError(error).message; });
+      }
+      const local = await service.get();
+      this.#context.readLifetime.signal.throwIfAborted();
+      if (!this.#context.runtime.runtimeSession() || !this.#context.runtime.currentSnapshotRef()) {
+        return withRuntimeModels(local, undefined, reason);
       }
     }
     const session = borrowed?.controller ?? this.#context.runtime.runtimeSession();

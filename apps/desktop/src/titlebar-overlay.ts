@@ -1,6 +1,8 @@
 /**
- * Native Windows caption-button overlay. macOS keeps its traffic lights, so
- * only the window background and native theme follow the renderer there.
+ * Window background, native theme, and Linux X11 caption-button overlay.
+ * Windows draws custom caption buttons inside the renderer (with native Snap
+ * Layouts via win32-snap-layout.node) and macOS keeps its traffic lights, so
+ * only the window background and nativeTheme follow the renderer there.
  * Colors stay in lockstep with renderer `.app-titlebar` (`--bg` / `--text`)
  * unless the renderer sends a background-derived tint.
  * This file is Main-only: preload must not import it (sandbox).
@@ -34,6 +36,10 @@ export function applyTitleBarOverlay(
   options?: { readonly overlay?: boolean },
 ): void {
   const colors = payload.tint ?? TITLEBAR_OVERLAY[payload.theme];
+  // Update nativeTheme before recoloring the window surface so Chromium's
+  // frame theme invalidation never overwrites an explicit overlay color.
+  nativeTheme.themeSource = payload.theme;
+  window.setBackgroundColor?.(colors.color);
   if (options?.overlay !== false && canRecolorTitleBarOverlay(platform)) {
     try {
       window.setTitleBarOverlay?.({ ...colors, height: TITLEBAR_OVERLAY_HEIGHT });
@@ -41,12 +47,11 @@ export function applyTitleBarOverlay(
       // Frameless floating windows have no native caption-button overlay.
     }
   }
-  window.setBackgroundColor?.(colors.color);
-  nativeTheme.themeSource = payload.theme;
 }
 
 export function registerTitleBarOverlayIpc(options: {
   readonly isTrustedSender: (sender: Pick<WebContents, "isDestroyed" | "getURL">) => boolean;
+  readonly onTheme?: (sender: WebContents, payload: TitlebarThemePayload) => void;
   readonly hasTitleBarOverlay?: (sender: WebContents) => boolean;
 }): () => void {
   ipcMain.removeHandler(TITLEBAR_OVERLAY_CHANNEL);
@@ -59,6 +64,7 @@ export function registerTitleBarOverlayIpc(options: {
     applyTitleBarOverlay(window, payload, process.platform, {
       overlay: options.hasTitleBarOverlay ? options.hasTitleBarOverlay(event.sender) : true,
     });
+    options.onTheme?.(event.sender, payload);
   });
   return () => {
     ipcMain.removeHandler(TITLEBAR_OVERLAY_CHANNEL);

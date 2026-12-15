@@ -52,8 +52,10 @@ it("searches only the selected Host and project for @, but keeps candidates from
       ["ssh", workspaceId, full, undefined], ["ssh", workspaceId, second, true],
     ]);
   });
-  expect(localQuery).not.toHaveBeenCalled();
-  expect(remoteQuery.mock.calls.map(([, request]) => request)).toEqual([{ queryName: "history.locate", input: { sessionId: prefix, workspaceId } }]);
+  // The workspace catalog is loaded independently on both Hosts at startup.
+  expect(localQuery.mock.calls.filter(([name]) => name !== "projects.list")).toEqual([]);
+  expect(remoteQuery.mock.calls.map(([, request]) => request).filter(request => request.queryName !== "projects.list"))
+    .toEqual([{ queryName: "history.locate", input: { sessionId: prefix, workspaceId } }]);
   const all = await actions.current!.locate(prefix);
   expect(all.map(row => [row.targetId, row.workspaceId, row.sessionId])).toEqual([
     [null, workspaceId, full], ["ssh", workspaceId, full], ["ssh", workspaceId, second], ["ssh", other, second],

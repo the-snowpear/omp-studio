@@ -147,6 +147,7 @@ export class StudioModeControlService {
 	#pendingSession: PendingSessionMode | undefined;
 	#committing = false;
 	#planReviewAbortPending = false;
+	#turnOwnsModel = false;
 	#planPreviousModelState: { model: Model; thinkingLevel?: ConfiguredThinkingLevel } | undefined;
 	#pendingModelSwitch: { model: Model; thinkingLevel?: ConfiguredThinkingLevel } | undefined;
 	readonly #unsubscribeSession: () => void;
@@ -191,7 +192,7 @@ export class StudioModeControlService {
 		this.#bindReviewActions();
 		this.#unsubscribeModelRoles();
 		this.#unsubscribeModelRoles = cfgModelRoles.listen(this.session.settings, () => {
-			if (this.session.getPlanModeState()?.enabled) void this.#applyPlanModel();
+			if (!this.#turnOwnsModel && this.session.getPlanModeState()?.enabled) void this.#applyPlanModel();
 		});
 	}
 
@@ -425,7 +426,45 @@ export class StudioModeControlService {
 		}
 	}
 
-	async enterPlan(initialPrompt?: string): Promise<StudioModeState> {
+	#assertAgentMode(): void {
+		if (this.session.isChatMode) {
+			throw new StudioModeError(
+				"COMMAND_BLOCKED",
+				runtimeText(
+					"纯对话不支持 Plan、Goal 或 Vibe 模式。",
+					"Plan, Goal, and Vibe modes are unavailable in Chat.",
+				),
+			);
+		}
+	}
+
+	/** Resolve the frozen selection at the user-turn boundary, never on menu interaction. */
+	async prepareTurn(
+		mode: "plan" | "goal" | "vibe" | undefined,
+		text: string,
+		applyModel: (configured?: string) => Promise<void>,
+		manual: boolean,
+	) {
+		const active = this.#committedKind();
+		if (mode && mode !== active) this.#assertNoOtherMode(mode);
+		const previous = this.session.model;
+		const thinkingLevel = this.session.configuredThinkingLevel();
+		// A cold Composer may send before the model catalog arrives. Read only an explicit role.
+		const role = mode ?? active;
+		const configured = !manual && role === "plan" ? cfgModelRoles.get(this.session.settings).plan?.trim() : undefined;
+		await applyModel(configured || undefined);
+		this.#turnOwnsModel = true;
+		this.#clearPendingModelSwitch();
+		if (mode === "plan" && active !== "plan") {
+			await this.enterPlan(undefined, true);
+			if (!manual && previous) this.#planPreviousModelState = { model: previous, thinkingLevel };
+		} else if (mode === "goal" && active !== "goal") await this.createGoal(text);
+		else if (mode === "vibe" && active !== "vibe") await this.enterVibe();
+		if (manual && this.session.getPlanModeState()?.enabled) this.#planPreviousModelState = undefined;
+	}
+
+	async enterPlan(initialPrompt?: string, turnOwnsModel = false): Promise<StudioModeState> {
+		this.#assertAgentMode();
 		if (!cfgPlanEnabled.get(this.session.settings)) {
 			throw new StudioModeError("COMMAND_BLOCKED", "Plan mode is disabled in settings");
 		}
@@ -456,7 +495,8 @@ export class StudioModeControlService {
 			}
 			return result;
 		});
-		await this.#applyPlanModel();
+		this.#turnOwnsModel = turnOwnsModel;
+		if (!turnOwnsModel) await this.#applyPlanModel();
 		this.session.sessionManager.appendModeChange("plan", { planFilePath });
 		if (this.session.isStreaming) await this.session.sendPlanModeContext({ deliverAs: "steer" });
 		this.#notify();
@@ -679,6 +719,7 @@ export class StudioModeControlService {
 	}
 
 	async createGoal(objective: string, tokenBudget?: number): Promise<StudioModeState> {
+		this.#assertAgentMode();
 		if (this.#shouldDefer()) {
 			return this.#queuePending(
 				tokenBudget === undefined ? { kind: "goal", objective } : { kind: "goal", objective, tokenBudget },
@@ -694,12 +735,14 @@ export class StudioModeControlService {
 	}
 
 	async replaceGoal(objective: string, tokenBudget?: number): Promise<StudioModeState> {
+		this.#assertAgentMode();
 		await this.session.goalRuntime.replaceGoal({ objective, tokenBudget });
 		this.#notify();
 		return this.state();
 	}
 
 	async setGoalBudget(tokenBudget?: number): Promise<StudioModeState> {
+		this.#assertAgentMode();
 		await this.session.goalRuntime.onBudgetMutated(tokenBudget);
 		this.#notify();
 		return this.state();
@@ -713,6 +756,7 @@ export class StudioModeControlService {
 	}
 
 	async resumeGoal(): Promise<StudioModeState> {
+		this.#assertAgentMode();
 		this.#assertNoOtherMode("goal");
 		this.#goalPreviousTools = this.session.getEnabledToolNames().filter(name => name !== "goal");
 		await this.session.setActiveToolsByName([...new Set([...this.#goalPreviousTools, "goal"])]);
@@ -735,6 +779,7 @@ export class StudioModeControlService {
 	}
 
 	async startGuidedGoal(initial?: string): Promise<{ started: true }> {
+		this.#assertAgentMode();
 		this.#assertNoOtherMode("goal");
 		const enabled = this.session.getEnabledToolNames();
 		this.#goalPreviousTools = enabled.filter(name => name !== "goal");
@@ -744,6 +789,7 @@ export class StudioModeControlService {
 	}
 
 	async enterVibe(initialPrompt?: string): Promise<StudioModeState> {
+		this.#assertAgentMode();
 		if (this.#vibeEntering) throw new StudioModeError("COMMAND_BLOCKED", "Vibe mode is still activating");
 		if (this.#shouldDefer()) {
 			return this.#queuePending(initialPrompt === undefined ? { kind: "vibe" } : { kind: "vibe", initialPrompt });

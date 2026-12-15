@@ -106,8 +106,9 @@ function CopilotCredits({ credits, zh }: { credits: SessionCopilotCredits; zh: b
   </section>;
 }
 
-export function TokenUsagePanel({ telemetry, view, onOpenCounter, onClose }: {
+export function TokenUsagePanel({ telemetry, previewTelemetry, view, onOpenCounter, onClose }: {
   telemetry: SessionTelemetrySnapshot | null;
+  previewTelemetry?: SessionTelemetrySnapshot | undefined;
   view: ViewedSessionTelemetryState | undefined;
   onOpenCounter: () => void;
   onClose: () => void;
@@ -115,7 +116,8 @@ export function TokenUsagePanel({ telemetry, view, onOpenCounter, onClose }: {
   const { preview, marks } = usePreviewMode();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const data = preview ? previewTokenUsage(zh) : telemetry ? liveTokenUsage(telemetry, zh) : null;
+  const source = preview ? previewTelemetry : telemetry;
+  const data = source ? liveTokenUsage(source, zh) : preview ? previewTokenUsage(zh) : null;
   const status = preview ? (marks ? (zh ? "演示" : "Demo") : null)
     : !telemetry ? t(view?.status === "loading" ? "common.loading" : "common.unavailable")
     : t(view?.source === "persisted" ? "shell.lastRecorded" : view?.source === "archive-recomputed" ? "shell.currentEnvRecomputed" : "shell.realtime");

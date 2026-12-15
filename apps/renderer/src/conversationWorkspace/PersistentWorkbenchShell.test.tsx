@@ -128,8 +128,8 @@ it("keeps shell DOM in place when an existing conversation becomes an immediatel
   expect(h.calls.filter(call => coldCommands.has(call.name))).toEqual([]);
 });
 
-it.each([true, false])("stages every preset without starting a process, preserves language and image identity, then sends once (atomic Host=%s)", async atomic => {
-  const h = host(undefined, atomic);
+it("stages every preset without starting a process, preserves language and image identity, then sends once", async () => {
+  const h = host();
   seedHistory(h);
   await mount(h.client);
   const before = shellNodes(), body = mainDocument();
@@ -164,16 +164,12 @@ it.each([true, false])("stages every preset without starting a process, preserve
     expect(h.calls.filter(call => coldCommands.has(call.name))).toEqual([]);
   }
   fireEvent.keyDown(editor, { key: "Enter" });
-  await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
-  const creates = h.calls.filter(call => call.name === "session.create");
-  expect(creates.map(call => call.input)).toEqual([{ model: selector, thinking: "high", approvalMode: "always-ask" }]);
-  const writes = h.calls.filter(call => coldCommands.has(call.name) || call.name === "core.prompt");
-  expect(writes.map(call => call.name)).toEqual(atomic
-    ? ["session.create", "core.prompt"]
-    : ["session.create", "session.thinking.set", "permissions.mode.set", "core.prompt"]);
-  const prompt = writes.at(-1)!;
-  expect(prompt.input.text).toContain("draft text with image");
-  expect(prompt.input.images).toEqual([{ type: "image", mimeType: "image/png", data }]);
+  await waitFor(() => expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1));
+  const { create, preferences, prompt } = h.calls.find(call => call.name === "conversation.submit")!.input;
+  expect(create.approvalMode).toBe("always-ask");
+  expect(preferences).toMatchObject({ model: selector, thinking: "high", manual: true });
+  expect(prompt.text).toContain("draft text with image");
+  expect(prompt.images).toEqual([{ type: "image", mimeType: "image/png", data }]);
   expectSameShell(before);
   await waitFor(() => expect(document.querySelector(".send-btn.abort")).toBeNull());
 });
@@ -207,7 +203,7 @@ it.each([true, false])("keeps the preview shell persistent and fixture reads iso
   fireEvent.click(document.querySelector(".new-convo-btn")!);
   expectSameShell(before);
   await waitFor(() => expect(document.querySelectorAll(".ce-row").length).toBeGreaterThan(0));
-  expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).not.toBe("—");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).not.toBe("—"));
   if (!marks) expect(document.querySelectorAll(".demo-mark, .preview-mark")).toHaveLength(0);
   expect(h.calls).toEqual([]);
 });
@@ -222,44 +218,30 @@ it("allows explicitly staging Full Access (yolo) on a cold draft before first pr
   expect(h.calls.filter(call => coldCommands.has(call.name))).toEqual([]);
 
   fireEvent.keyDown(editor, { key: "Enter" });
-  await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
-  expect(h.calls.filter(call => call.name === "session.create").map(call => call.input)).toEqual([
-    { approvalMode: "yolo" },
-  ]);
+  await waitFor(() => expect(h.calls.find(call => call.name === "conversation.submit")?.input.create).toMatchObject({ approvalMode: "yolo" }));
 });
 
-it.each(["session.thinking.set", "permissions.mode.set"])("retries %s on the created session before sending the first prompt", async failedCommand => {
-  const h = host(undefined, false);
+it("pauses after a failed preset without applying settings to another session", async () => {
+  const h = host();
   seedHistory(h);
   await mount(h.client);
-  const editor = typeDraft("keep my draft on fallback error");
+  const editor = typeDraft("keep my draft on error");
   await choosePreset();
-  h.failNextCommand(failedCommand);
-
+  h.failNextCommand("conversation.submit");
   fireEvent.keyDown(editor, { key: "Enter" });
-  await waitFor(() => expect(h.calls.filter(call => call.name === failedCommand)).toHaveLength(1));
-  await waitFor(() => expect(editor.textContent).toContain("keep my draft on fallback error"));
-  expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(0);
-  expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1);
-
-  expect(screen.getByRole("button", { name: "Permission Mode: Review" })).toBeTruthy();
-  fireEvent.keyDown(editor, { key: "Enter" });
-  await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
-  const writes = h.calls.map(call => call.name).filter(name => coldCommands.has(name) || name === "core.prompt");
-  expect(writes).toEqual(failedCommand === "session.thinking.set"
-    ? ["session.create", "session.thinking.set", "session.thinking.set", "permissions.mode.set", "core.prompt"]
-    : ["session.create", "session.thinking.set", "permissions.mode.set", "permissions.mode.set", "core.prompt"]);
-  expect(screen.getByRole("button", { name: "Permission Mode: Review" })).toBeTruthy();
+  await screen.findAllByText(/Could not apply preference/);
+  expect(h.calls.filter(call => coldCommands.has(call.name))).toEqual([]);
+  expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1);
 });
 
-it("does not continue a pending first send or replace the selected draft after switching conversations", async () => {
+it("continues a pending first send without replacing the selected draft after switching conversations", async () => {
   const creating = Promise.withResolvers<void>();
   const h = host(creating.promise);
   const entry = seedHistory(h);
   await mount(h.client);
   const editor = typeDraft("first send waiting for its own session");
   fireEvent.keyDown(editor, { key: "Enter" });
-  await waitFor(() => expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1));
+  await waitFor(() => expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1));
   fireEvent.click([...document.querySelectorAll<HTMLElement>("#projectList .thread")].find(row => row.textContent?.includes(entry.title))!);
   await waitFor(() => expect(document.querySelector(".ce-row-title")?.textContent).toBe(entry.title));
   expect(editorOf()).toBe(editor);

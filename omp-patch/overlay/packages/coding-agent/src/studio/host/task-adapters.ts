@@ -1,4 +1,5 @@
 import type { AgentRegistryApi } from "../../registry/agent-registry";
+import { AgentLifecycleManager } from "../../registry/agent-lifecycle";
 import { cfgTaskEnableLsp } from "../../task/settings";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
@@ -14,9 +15,11 @@ import { SessionManager } from "../../session/session-manager";
 import type { ToolSession } from "../../tools";
 import type { StudioInteractionGateway } from "../services/interaction-port";
 import { StudioOmfgService } from "../services/omfg-service";
-import { StudioTanError, StudioTanService } from "../services/tan-service";
-import { generateTanName } from "../../modes/controllers/tan-command-controller";
+import { StudioTanError, StudioTanService, type StudioTanDeliverInput } from "../services/tan-service";
+import type { TanSessionView } from "../generated/contracts/tan";
+import { generateTanName, publishTanReport } from "../../modes/controllers/tan-command-controller";
 import { generateTaskName } from "../../task/name-generator";
+import { TAN_FORK_BOUNDARY_CUSTOM_TYPE } from "../../session/session-entries";
 
 export function studioToolSession(session: AgentSession): ToolSession {
 	return new Proxy(session, {
@@ -102,7 +105,38 @@ export function createStudioTanService(
 	registry: AgentRegistryApi,
 	tanCustomTools?: (CustomTool | ToolDefinition)[],
 ): StudioTanService {
+	const canResume = (id: string): boolean => {
+		const ref = registry.get(id);
+		const parentFile = session.sessionManager.getSessionFile();
+		return (
+			!!parentFile &&
+			ref?.kind === "sub" &&
+			ref.status === "parked" &&
+			!ref.runsElsewhere &&
+			ref.parentId === (session.getAgentId() ?? MAIN_AGENT_ID) &&
+			!!ref.sessionFile &&
+			path.resolve(ref.sessionFile) === path.resolve(parentFile.slice(0, -6), `${id}.jsonl`)
+		);
+	};
 	const tan = new StudioTanService({
+		canResume,
+		restore: () => {
+			const owner = session.sessionManager.getSessionId();
+			return session.sessionManager.getEntries().flatMap(entry => {
+				if (entry.type !== "custom" || entry.customType !== "studio-tan-view") return [];
+				const { ownerSessionId, ...view } = entry.data as TanSessionView & { ownerSessionId?: string };
+				return ownerSessionId === undefined || ownerSessionId === owner ? [view] : [];
+			});
+		},
+		save: view => {
+			session.sessionManager.appendCustomEntry(
+				"studio-tan-view",
+				{ ...view, ownerSessionId: session.sessionManager.getSessionId() },
+				{ preserveActiveLeaf: true },
+			);
+		},
+		resume: id => AgentLifecycleManager.global().ensureLive(id),
+		park: id => AgentLifecycleManager.global().park(id),
 		nameFor: async work => {
 			return (await generateTanName(session, work)) ?? generateTaskName();
 		},
@@ -162,13 +196,31 @@ export function createStudioTanService(
 		fork: async input => {
 			await session.sessionManager.ensureOnDisk();
 			await session.sessionManager.flush();
-			return await SessionManager.forkFrom(input.parentFile, input.cwd, input.sessionDir, undefined, {
+			const clone = await SessionManager.forkFrom(input.parentFile, input.cwd, input.sessionDir, undefined, {
+				trigger: "tan",
+				copyArtifacts: false,
+				resetInheritedCost: true,
+				repairInterruptedTail: true,
 				suppressBreadcrumb: true,
 				sessionFile: input.cloneFile,
 			});
+			clone.appendCustomEntry(TAN_FORK_BOUNDARY_CUSTOM_TYPE, clone.getSessionId());
+			return clone;
 		},
 		createAgent: async options => {
-			const created = await sdk.createAgentSession(options);
+			const prepared = session.preparedExtensions;
+			const created = await sdk.createAgentSession({
+				...options,
+				tanFork: true,
+				rootSessionId: session.sessionManager.getSessionId(),
+				asyncJobManager: session.asyncJobManager,
+				costGate: session.costGate,
+				backgroundLifecycle: session.backgroundLifecycle,
+				timedPromotion: session.timedPromotion,
+				preloadedPreparedExtensions: prepared?.length ? prepared : undefined,
+				preloadedExtensionPaths: session.extensionPaths?.length ? [...session.extensionPaths] : undefined,
+				extensionRoots: () => session.effectiveExtensionRoots,
+			});
 			return { session: created.session, sessionFile: created.session.sessionManager.getSessionFile() ?? null };
 		},
 		adopt: input => {
@@ -190,7 +242,18 @@ export function createStudioTanService(
 			register: (type, label, run, options) => {
 				const manager = session.asyncJobManager;
 				if (!manager) throw new StudioTanError("COMMAND_BLOCKED", "Background jobs are disabled");
-				return manager.register(type, label, run, options);
+				const directory = session.sessionManager.getSessionFile()!.slice(0, -6);
+				return manager.register(
+					type,
+					label,
+					async ctx => {
+						const text = await run(ctx);
+						const agentOutputPublished =
+							!ctx.signal.aborted && (await publishTanReport(directory, options.agentId, text, ctx.signal));
+						return { text, agentOutputPublished };
+					},
+					options,
+				);
 			},
 		},
 		registry,
@@ -201,8 +264,17 @@ export function createStudioTanService(
 				display: true,
 				excludeFromContext: true,
 				attribution: "agent",
-				details: { jobId, work },
+				details: { jobId, work, agentId: session.asyncJobManager?.getJob(jobId)?.agentId },
 			});
+			const entry = session.sessionManager
+				.getBranchView()
+				.findLast(
+					row =>
+						row.type === "custom_message" &&
+						row.customType === BACKGROUND_TAN_DISPATCH_MESSAGE_TYPE &&
+						(row.details as StudioTanDeliverInput | undefined)?.jobId === jobId,
+				);
+			return entry?.id;
 		},
 		cleanup: {
 			cancelJob: jobId => {

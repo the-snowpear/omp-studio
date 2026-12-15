@@ -1,10 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudioClientImpl } from "@omp-studio/client";
+import { clearArchiveConfirmationSuppression } from "./settings/archiveConfirmation";
 import { App } from "./App";
 import { createArchiveConfirmationFixture } from "./test/archiveConfirmationFixture";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
 import { setPreviewArchiveConfirmation } from "./preview/archiveConfirmationPreview";
+import { defaultPreviewSelection, findPreviewThread } from "./preview/fixtures";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
 import { ONBOARDING_STORAGE_KEY, ONBOARDING_TOUR_ID } from "./onboarding/onboardingState";
 
@@ -16,6 +18,8 @@ const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRe
 const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
 
 beforeEach(() => {
+  clearArchiveConfirmationSuppression("real");
+  clearArchiveConfirmationSuppression("preview");
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(ONBOARDING_STORAGE_KEY, ONBOARDING_TOUR_ID);
   __resetAppSettingsForTests(JSON.stringify({ language: "en", startupPage: "workbench", restoreLastSession: false, rememberLayout: false }));
@@ -32,6 +36,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".toast-action")) fireEvent.click(button);
+  await act(async () => {});
   cleanup();
   window.dispatchEvent(new Event("pagehide"));
   for (const client of clients.splice(0)) await client.close();
@@ -52,13 +58,16 @@ function mount(fixture: ReturnType<typeof createArchiveConfirmationFixture>) {
   return render(<App client={client} />);
 }
 const archives = (fixture: ReturnType<typeof createArchiveConfirmationFixture>) => fixture.commands.filter(command => command.commandName === "session.archive");
+function sidebarRow(title: string) {
+  return Array.from(document.querySelectorAll<HTMLElement>("#sidebar .thread-row"))
+    .find(item => item.querySelector(".t-scroll")?.textContent === title);
+}
 async function archiveButton(title: string) {
-  const row = await waitFor(() => {
-    const item = screen.getAllByRole("button", { name: new RegExp(title) }).find(button => button.closest(".thread-row"));
+  return waitFor(() => {
+    const item = sidebarRow(title);
     expect(item).toBeTruthy();
-    return item!.closest(".thread-row") as HTMLElement;
+    return within(item!).getByRole("button", { name: archiveLabel, hidden: true });
   });
-  return within(row).getByRole("button", { name: archiveLabel, hidden: true });
 }
 function confirm() {
   fireEvent.click(within(screen.getByRole("dialog", { name: dialogLabel })).getByRole("button", { name: archiveLabel }));
@@ -91,7 +100,7 @@ describe("App archive confirmations", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: checkboxLabel }));
     confirm();
     await closed();
-    expect(archives(fixture)).toHaveLength(1);
+    await waitFor(() => expect(archives(fixture)).toHaveLength(1));
     fireEvent.click(await archiveButton("Archive Gamma"));
     expect(screen.getByRole("dialog", { name: dialogLabel })).toBeTruthy();
   });
@@ -122,70 +131,132 @@ describe("App archive confirmations", () => {
     expect(archives(fixture)).toHaveLength(3);
   });
 
-  it("shows silent failures, prevents duplicate dispatch, and allows retry without confirmation", async () => {
-    updateAppSettings({ confirmBeforeArchive: false });
+  it("closes immediately, blocks resume and lets independent archives finish and undo out of the queue", async () => {
     const fixture = createArchiveConfirmationFixture();
-    fixture.failNext("Archive acceptance failure");
     fixture.hold();
     mount(fixture);
     const button = await archiveButton("Archive Beta");
     fireEvent.click(button);
-    fireEvent.click(button);
-    await waitFor(() => expect(archives(fixture)).toHaveLength(1));
+    confirm();
     expect(screen.queryByRole("dialog", { name: dialogLabel })).toBeNull();
-    act(() => fixture.release());
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Archive acceptance failure"));
-    fireEvent.click(button);
-    await waitFor(() => expect(archives(fixture)).toHaveLength(2));
-    await waitFor(() => expect(screen.queryByRole("button", { name: /Archive Beta/ })).toBeNull());
-    expect(screen.queryByRole("alert")).toBeNull();
-    act(() => updateAppSettings({ confirmBeforeArchive: true }));
+    const row = sidebarRow("Archive Beta")!;
+    expect(row.classList.contains("is-archiving")).toBe(true);
+    expect(row.dataset.trailingHover).toBe("keep");
+    const disabled = row.querySelector("button")!;
+    expect(disabled.disabled).toBe(true);
+    expect(disabled.hasAttribute("data-window-drag")).toBe(false);
+    expect(row.querySelector(".t-actions")).toBeNull();
+    fireEvent.click(disabled);
+    fireEvent.contextMenu(row);
+    expect(document.querySelector(".thread-row-popover")).toBeNull();
+    expect(fixture.commands.some(command => command.commandName === "session.resume")).toBe(false);
     fireEvent.click(await archiveButton("Archive Gamma"));
-    expect(screen.getByRole("dialog", { name: dialogLabel })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: dialogLabel })).toBeNull();
+    await waitFor(() => expect(archives(fixture)).toHaveLength(2));
+    expect(document.querySelectorAll(".is-archiving .spinner")).toHaveLength(2);
+    act(() => updateAppSettings({ language: "zh" }));
+    expect(within(row).getByRole("status", { name: "正在归档" })).toBeTruthy();
+    act(() => fixture.releaseNext());
+    await screen.findByText("已归档「Archive Beta」");
+    expect(sidebarRow("Archive Beta")).toBeUndefined();
+    act(() => updateAppSettings({ language: "en" }));
+    expect(screen.getByText('Archived "Archive Beta"')).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    act(() => updateAppSettings({ language: "zh" }));
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    await waitFor(() => expect(sidebarRow("Archive Beta")?.querySelector("button")?.disabled).toBe(false));
+    expect(fixture.commands.filter(command => command.commandName === "session.unarchive")).toHaveLength(1);
+    expect(sidebarRow("Archive Gamma")?.classList.contains("is-archiving")).toBe(true);
+    act(() => fixture.release());
+    await waitFor(() => expect(sidebarRow("Archive Gamma")).toBeUndefined());
   });
 
-  it("keeps a failed confirmation open, disables its choice while busy, and does not renew suppression on retry", async () => {
-    let now = Date.now();
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    const fixture = createArchiveConfirmationFixture();
-    fixture.failNext("Archive confirmation failure");
+  it.each([false, true])("keeps an archiving session out of recents and history even if refresh fails (contexts=%s)", async contexts => {
+    const fixture = createArchiveConfirmationFixture({ contexts, running: true, failArchiveRefresh: true });
     fixture.hold();
     mount(fixture);
+    await archiveButton("Archive Alpha");
+    fireEvent.click(sidebarRow("Archive Alpha")!.querySelector(".thread")!);
+    await waitFor(() => expect(sidebarRow("Archive Alpha")?.querySelector(".thread.active")).toBeTruthy());
+    fireEvent.click(await archiveButton("Archive Alpha"));
+    confirm();
+    await waitFor(() => expect(archives(fixture)).toHaveLength(1));
+    const recents = () => document.querySelector(".ce-rows")?.textContent;
+    await waitFor(() => expect(recents()).toContain("Archive Beta"));
+    expect(recents()).not.toContain("Archive Alpha");
+    fireEvent.click(document.querySelector('.app-rail-btn[data-route="history"]')!);
+    const historyTitles = () => Array.from(document.querySelectorAll(".hist-row .h-title"), row => row.textContent).join();
+    await waitFor(() => expect(historyTitles()).toContain("Archive Beta"), { timeout: 3000 });
+    expect(historyTitles()).not.toContain("Archive Alpha");
+    act(() => fixture.release());
+    await screen.findByText('Archived "Archive Alpha"');
+    expect(sidebarRow("Archive Alpha")).toBeUndefined();
+    fireEvent.click(document.querySelector('.app-rail-btn[data-route="workbench"]')!);
+    await waitFor(() => expect(recents()).toContain("Archive Beta"));
+    expect(recents()).not.toContain("Archive Alpha");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(recents()).toContain("Archive Alpha"));
+  }, 12_000);
+
+  it.each([false, true])("leaves the open session before a failed receipt and allows retry (contexts=%s)", async contexts => {
+    const fixture = createArchiveConfirmationFixture({ contexts });
+    fixture.failNext("Archive acceptance failure");
+    fixture.hold();
+    mount(fixture);
+    await archiveButton("Archive Beta");
+    fireEvent.click(sidebarRow("Archive Beta")!.querySelector(".thread")!);
+    await waitFor(() => expect(sidebarRow("Archive Beta")?.querySelector(".thread.active")).toBeTruthy());
     fireEvent.click(await archiveButton("Archive Beta"));
     confirm();
-    expect(screen.getByRole("checkbox", { name: checkboxLabel })).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("dialog", { name: dialogLabel })).toBeNull();
     await waitFor(() => expect(archives(fixture)).toHaveLength(1));
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.getByRole("dialog", { name: dialogLabel })).toBeTruthy();
+    expect(sidebarRow("Archive Beta")?.querySelector("button")?.disabled).toBe(true);
+    expect(document.querySelector("#sidebar .thread.active")).toBeNull();
     act(() => fixture.release());
-    const dialog = screen.getByRole("dialog", { name: dialogLabel });
-    await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toContain("Archive confirmation failure"));
-    expect(screen.getByRole("checkbox", { name: checkboxLabel })).toHaveProperty("disabled", false);
-    now += 120_000;
-    confirm();
-    await closed();
+    await screen.findByText("Could not archive. Archive acceptance failure");
+    expect(sidebarRow("Archive Beta")?.querySelector("button")?.disabled).toBe(false);
+    expect(document.querySelector("#sidebar .thread.active")).toBeNull();
+    fireEvent.click(await archiveButton("Archive Beta"));
+    expect(screen.queryByRole("dialog", { name: dialogLabel })).toBeNull();
+    await screen.findByText('Archived "Archive Beta"');
     expect(archives(fixture)).toHaveLength(2);
-    now += 180_000;
-    fireEvent.click(await archiveButton("Archive Gamma"));
-    expect(screen.getByRole("dialog", { name: dialogLabel })).toBeTruthy();
+    expect(sidebarRow("Archive Beta")).toBeUndefined();
   });
 
-  it("archives preview rows locally and hides demo copy when marks are off", async () => {
-    window.history.replaceState(null, "", "?preview=1&marks=off");
-    const fixture = createArchiveConfirmationFixture();
+  it.each([true, false])("archives locally and offers preview undo only with marks (marks=%s)", async marks => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    window.history.replaceState(null, "", marks ? "?preview=1" : "?preview=1&marks=off");
+    const fixture = createArchiveConfirmationFixture({ contexts: true });
     mount(fixture);
-    const buttons = await screen.findAllByRole("button", { name: archiveLabel });
-    fireEvent.click(buttons[0]!);
-    expect(screen.getByRole("dialog", { name: dialogLabel })).toBeTruthy();
-    expect(screen.queryByText("Demo: Only hidden from the sidebar, host is not modified.")).toBeNull();
+    await waitFor(() => expect(document.querySelector("#sidebar .thread.active")).toBeTruthy());
+    const selected = document.querySelector<HTMLElement>("#sidebar .thread.active")!.closest<HTMLElement>(".thread-row")!;
+    const title = selected.querySelector(".t-scroll")!.textContent!;
+    fireEvent.click(within(selected).getByRole("button", { name: archiveLabel, hidden: true }));
+    expect(Boolean(screen.queryByText("Demo: Only hidden from the sidebar, host is not modified."))).toBe(marks);
     confirm();
-    await closed();
-    fireEvent.click(screen.getAllByRole("button", { name: archiveLabel })[0]!);
     expect(screen.queryByRole("dialog", { name: dialogLabel })).toBeNull();
+    expect(sidebarRow(title)?.querySelector(".spinner")).toBeTruthy();
+    await waitFor(() => expect(sidebarRow(title)).toBeUndefined());
+    expect(document.querySelector("#sidebar .thread.active")).toBeNull();
+    if (marks) {
+      expect(screen.getByText(`Demo · Archived "${title}"`)).toBeTruthy();
+      act(() => updateAppSettings({ language: "zh" }));
+      const translated = findPreviewThread(defaultPreviewSelection().threadId, true)!.thread.title;
+      expect(screen.getByText(`演示 · 已归档「${translated}」`)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "撤销" })).toBeTruthy();
+      act(() => updateAppSettings({ language: "en" }));
+      expect(screen.getByText(`Demo · Archived "${title}"`)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+      act(() => updateAppSettings({ language: "zh" }));
+      expect(screen.getByText(`演示 · 已归档「${translated}」`)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+      act(() => updateAppSettings({ language: "en" }));
+      await waitFor(() => expect(sidebarRow(title)).toBeTruthy());
+    } else {
+      expect(document.querySelector(".toast-action")).toBeNull();
+      expect(screen.queryByText(/Demo · Archived/)).toBeNull();
+    }
     expect(archives(fixture)).toHaveLength(0);
-    act(() => setPreviewArchiveConfirmation(false));
-    act(() => setPreviewArchiveConfirmation(true));
-    fireEvent.click(screen.getAllByRole("button", { name: archiveLabel })[0]!);
-    expect(screen.getByRole("dialog", { name: dialogLabel })).toBeTruthy();
+    expect(fixture.commands.some(command => command.commandName === "session.unarchive")).toBe(false);
   });
 });

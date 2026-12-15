@@ -454,14 +454,14 @@ function scrollRowInScroller(scroller: HTMLElement, node: HTMLElement): number {
 /**
  * 对话 minimap（参照 ver1 ChatMinimap）：对话行驱动的圆点轨道 + 视口指示条。
  * 滚动同步走命令式 DOM 更新（scroll 事件高频，不进 React state）；
- * 圆点位置按「行中心占对话总高比例」映射到轨道（calc 扣除底部工具预留），
- * 因此与视口条共用同一坐标系，圆点落在视口条内 ⇔ 对应行在可视区。
+ * 圆点位置按「行中心占对话总高比例」映射到轨道，贴底流式期间保留最近一次布局。
  */
 export function ConversationMinimap({
   rows,
   scrollerRef,
   preview = false,
   busy,
+  follow = true,
   onNavigateStart,
   onJumpToLatest,
 }: {
@@ -470,6 +470,8 @@ export function ConversationMinimap({
   preview?: boolean;
   /** 主线程正忙（默认按尾行是否在流式产出判定）：降低重测频率。 */
   busy?: boolean;
+  /** 与正文共用跟底状态，读者上滚时恢复实时测量。 */
+  follow?: boolean;
   /** Any minimap navigation detaches transcript tail-follow before scrolling. */
   onNavigateStart?: () => void;
   /** Re-enter the transcript's canonical tail-follow path. */
@@ -539,10 +541,14 @@ export function ConversationMinimap({
   const fractionsRef = useRef(fractions);
   /** 回调要保持同一身份（RO / scroll 监听都按它建），所以忙碌标记走 ref 而不是闭包。 */
   const busyRef = useRef(false);
+  const streaming = busy ?? tailStreaming(rows);
+  const holdPositions = streaming && follow;
+  const holdPositionsRef = useRef(holdPositions);
   useLayoutEffect(() => {
     marksRef.current = marks;
     fractionsRef.current = fractions;
-    busyRef.current = busy ?? tailStreaming(rows);
+    busyRef.current = streaming;
+    holdPositionsRef.current = holdPositions;
   });
 
   /**
@@ -607,15 +613,14 @@ export function ConversationMinimap({
    * 结果每次重测都不同——表现为滚动期间圆点上下漂移，且每次重测都触发整条轨道
    * 重渲染（滚动中周期性卡一下）。这里把实测过的行中心（绝对像素偏移）累积在
    * 缓存里，插值永远在「最近两个已实测锚点」之间进行：窗口怎么移，已定分数不
-   * 变，重复重测被 `fractionsShifted` 整体短路。圆点集合增删（新行、翻页）或
-   * 文档高度变化（流式增长、卡片展开）时缓存失效，回到逐窗重建。
+   * 变，重复重测被 `fractionsShifted` 整体短路。
    */
-  const measuredRef = useRef<{ readonly marks: readonly MinimapMark[]; readonly scrollHeight: number } | null>(null);
-  const anchorCacheRef = useRef<{ centers: Map<string, number>; marksKey: string; scrollHeight: number }>({
-    centers: new Map(),
-    marksKey: "",
-    scrollHeight: -1,
-  });
+  const measuredRef = useRef<{
+    marks: readonly MinimapMark[];
+    scrollHeight: number;
+    width: number;
+  } | null>(null);
+  const centersRef = useRef(new Map<string, number>());
   const lastMeasureAtRef = useRef(Number.NEGATIVE_INFINITY);
   const measureTimerRef = useRef<number | null>(null);
   const forceMeasureRef = useRef(false);
@@ -628,9 +633,19 @@ export function ConversationMinimap({
     if (scrollHeight <= 0) return false;
     const current = marksRef.current;
     const measured = measuredRef.current;
-    if (!force && measured !== null && measured.marks === current && measured.scrollHeight === scrollHeight) return false;
-    measuredRef.current = { marks: current, scrollHeight };
+    const width = scroller.clientWidth;
+    if (!force && measured?.marks === current && measured.scrollHeight === scrollHeight && measured.width === width) return false;
     lastMeasureAtRef.current = now();
+    const centers = centersRef.current;
+    const sameLayout = measured !== null && measured.width === width && (
+      measured.marks === current || (measured.marks.length === current.length
+        && current.every((mark, index) => mark.itemId === measured.marks[index]!.itemId))
+    );
+    // 贴底时尾行伸缩会同时改变分母和虚拟窗口的首个锚点。即使触发了 scroll，
+    // 也保留整组位置，直到脱离跟随、流式结束或事件序列/宽度改变。
+    if (holdPositionsRef.current && sameLayout && centers.size > 0) return false;
+    if (!sameLayout || Math.abs(measured.scrollHeight - scrollHeight) > 2) centers.clear();
+    measuredRef.current = { marks: current, scrollHeight, width };
     if (current.length === 0) {
       if (Object.keys(fractionsRef.current).length > 0) {
         setFractions({});
@@ -638,19 +653,6 @@ export function ConversationMinimap({
       }
       return true;
     }
-    /* 锚点缓存的失效键。
-       只取「长度 + 首 + 尾」会漏掉中间插入/替换：compaction 完成把尾部的
-       compacting 行换成 compaction 行、翻页把中间一段换掉，长度与首尾都可能不变，
-       而缓存里的绝对像素中心已经对错了行。取中位 id 让这类变化也命中；真正的
-       像素变化（卡片展开、字号、宽度）已由 scrollHeight 容差覆盖。 */
-    const middle = current[current.length >> 1]!.itemId;
-    const marksKey = `${current.length}:${current[0]!.itemId}:${middle}:${current[current.length - 1]!.itemId}`;
-    const anchorCache = anchorCacheRef.current;
-    if (anchorCache.marksKey !== marksKey || Math.abs(anchorCache.scrollHeight - scrollHeight) > 2) {
-      anchorCache.centers.clear();
-      anchorCache.marksKey = marksKey;
-    }
-    anchorCache.scrollHeight = scrollHeight;
     const wanted = new Set<string>();
     for (const mark of current) wanted.add(mark.itemId);
     const base = scroller.getBoundingClientRect().top;
@@ -666,14 +668,14 @@ export function ConversationMinimap({
     for (const node of scroller.querySelectorAll<HTMLElement>("[data-item-id]")) {
       const key = node.dataset.itemId;
       /* 第一个匹配节点胜出，与原来的 querySelector 语义一致。 */
-      if (key === undefined || !wanted.has(key) || anchorCache.centers.has(key)) continue;
+      if (key === undefined || !wanted.has(key) || centers.has(key)) continue;
       const rect = node.getBoundingClientRect();
       const center = rect.top - base + scrollTop + rect.height / 2;
-      anchorCache.centers.set(key, center);
+      centers.set(key, center);
     }
     const anchors: Array<{ index: number; fraction: number }> = [];
     for (let index = 0; index < current.length; index += 1) {
-      const center = anchorCache.centers.get(current[index]!.itemId);
+      const center = centers.get(current[index]!.itemId);
       if (center !== undefined) anchors.push({ index, fraction: center / scrollHeight });
     }
     const next: Record<string, number> = {};
@@ -798,7 +800,7 @@ export function ConversationMinimap({
   /* Defer subtree measurement until the transcript has committed its first frame. */
   useEffect(() => {
     scheduleSync();
-  }, [rows, scheduleSync]);
+  }, [rows, holdPositions, scheduleSync]);
 
   /* 内容高度变化（流式增长、工具展开、窗口缩放）：RO 只建一次，回调按帧合并。 */
   useLayoutEffect(() => {
@@ -899,7 +901,9 @@ export function ConversationMinimap({
          through `scrollHeight` and then centre it — treating it as a fraction of
          the scrollable range instead overshoots by up to a viewport. */
       const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-      const top = Math.max(0, Math.min(maxScroll, fraction * scroller.scrollHeight - scroller.clientHeight / 2));
+      // 虚拟窗口外的历史行使用圆点测量时的总高，避免尾行增长把跳转目标推远。
+      const measuredHeight = measuredRef.current?.scrollHeight ?? scroller.scrollHeight;
+      const top = Math.max(0, Math.min(maxScroll, fraction * measuredHeight - scroller.clientHeight / 2));
       scroller.scrollTo({ behavior: "smooth", top });
       /* 虚拟列表只挂载窗口内的行：目标行要等平滑滚动把它带进窗口才出现。
          这里用 MutationObserver 等它出现，而不是每帧 rAF 轮询 querySelector

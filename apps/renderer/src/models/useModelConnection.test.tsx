@@ -14,7 +14,7 @@ it("ignores transport cursor updates but follows the selected model session", ()
   const off = vi.fn();
   const client = { getState: () => state, onState: (next: typeof listener) => { listener = next; return off; } } as unknown as StudioClient;
   let renders = 0;
-  const { result, unmount } = renderHook(() => { renders++; return useModelConnection(client); });
+  const { result, unmount } = renderHook(() => { renders++; return useModelConnection(client, { id: null }); });
   const before = result.current;
   const rendersBefore = renders;
   act(() => { for (let n = 0; n < 1000; n++) listener!({ ...state, connection: { ...state.connection, cursor: String(n) as never } }); });
@@ -26,4 +26,24 @@ it("ignores transport cursor updates but follows the selected model session", ()
   act(() => { listener!({ ...state, entities: { ...state.entities, snapshot: null } }); });
   expect(result.current.sessionId).toBeUndefined();
   unmount(); expect(off).toHaveBeenCalledOnce();
+});
+
+it("follows local conversation snapshots instead of the detached root, but keeps remote configuration local", () => {
+  const initial = new StudioClientImpl({} as never).getState();
+  const localClient = { getState: () => initial } as unknown as StudioClient;
+  const conversation = (sessionId: string) => ({ getState: () => ({
+    ...initial, connection: { ...initial.connection, runtime: contractFixtures.bootstrap.runtime },
+    entities: { ...initial.entities, snapshot: { ...contractFixtures.bootstrap.snapshot!, sessionId } },
+  }) }) as unknown as StudioClient;
+  const first = conversation("first"), second = conversation("second");
+  const { result, rerender } = renderHook(({ active, id }: { active: StudioClient; id: string | null }) =>
+    useModelConnection(active, { id, localClient }), { initialProps: { active: first, id: null as string | null } });
+  expect(result.current.sessionId).toBe("first");
+  rerender({ active: second, id: null });
+  expect(result.current.sessionId).toBe("second");
+  for (const id of ["ssh-lab", "wsl:Ubuntu"]) {
+    rerender({ active: second, id });
+    expect(result.current.sessionId).toBeUndefined();
+    expect(result.current.client).toBe(localClient);
+  }
 });

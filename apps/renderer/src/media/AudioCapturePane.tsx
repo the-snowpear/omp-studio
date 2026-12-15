@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Icon } from "../icons";
 import type { ArtifactRecord } from "@omp-studio/studio-protocol";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
@@ -45,9 +46,32 @@ export function AudioCapturePane({ workspaceId, sessionId, onSaved }: { workspac
     finally { if (generation === epoch.current) { acquiring.current = false; setBusy(false); } }
   };
   const available = preview || (!!globalThis.ompStudioChrome?.beginMediaUpload && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined");
+  const clock = (value: number) => `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
+  const recordLabel = recording ? zh ? "停止录音并保存" : "Stop and save audio" : zh ? "开始录音" : "Record audio";
+  const fileDisabled = busy || recording || (!preview && !globalThis.ompStudioChrome?.beginMediaUpload);
   return <section className="media-audio-input" aria-label={zh ? "录音和音频导入" : "Record or import audio"}>
-    <p className="small muted">{zh ? "先保存音频，再由你发起转写。最多 10 分钟 / 25 MiB；导入后转换为 16 kHz 单声道 WAV。隐藏窗口或切换会话会停止麦克风。" : "Save audio first, then request transcription. Up to 10 minutes / 25 MiB; normalized to 16 kHz mono WAV. Hiding the window or switching sessions stops capture."}</p>
-    <div className="media-toolbar"><button className="btn small outline" disabled={!available || busy} onClick={() => recording ? (preview ? (setRecording(false), marks ? setError(zh ? "演示录音结束，请选择演示音频。" : "Demo recording ended; select demo audio.") : undefined) : stop()) : void begin()}>{recording ? zh ? "停止录音并保存" : "Stop and save audio" : zh ? "开始录音" : "Record audio"}</button>{recording ? <span className="chip red">● {seconds}s</span> : null}<label className="small">{zh ? "导入音频" : "Import audio"}<input type="file" accept="audio/*" disabled={busy || recording || (!preview && !globalThis.ompStudioChrome?.beginMediaUpload)} onChange={event => { const file = event.target.files?.[0]; if (file) { if (preview) setError(marks ? (zh ? "演示模式不上传音频；使用下方演示音频。" : "Demo does not upload files; use demo audio below.") : (zh ? "当前不上传音频；请使用下方音频。" : "Uploads are unavailable; use the audio below.")); else void save(file, file.name, epoch.current); } event.target.value = ""; }} /></label></div>
-    {!available ? <p className="small muted">{zh ? "当前客户端没有桌面录音 / 文件上传通道。" : "Desktop capture/upload is unavailable in this client."}</p> : null}{busy ? <p role="status">{zh ? "正在处理和保存音频…" : "Processing and saving audio…"}</p> : null}{error ? <p role="alert">{error}</p> : null}{micDenied ? <MicrophoneSettingsButton zh={zh} /> : null}
+    <div className="mac-tiles">
+      <button type="button" className="mac-tile mac-record" data-recording={recording || undefined} aria-label={recordLabel} disabled={!available || busy} onClick={() => recording ? (preview ? (setRecording(false), marks ? setError(zh ? "演示录音结束，请选择演示音频。" : "Demo recording ended; select demo audio.") : undefined) : stop()) : void begin()}>
+        <span className="mac-orb" aria-hidden="true"><Icon name={recording ? "stop" : "mic"} /></span>
+        <span className="mac-copy">
+          <strong>{recordLabel}</strong>
+          <small>{recording ? <><i className="mac-live" aria-hidden="true" />{clock(seconds)} / 10:00</> : zh ? "最长 10 分钟 · 保存为 WAV" : "Up to 10 minutes · saved as WAV"}</small>
+        </span>
+        {recording ? <span className="mac-meter" aria-hidden="true" style={{ "--p": Math.min(1, seconds / 600) } as CSSProperties} /> : null}
+      </button>
+      <label className="mac-tile mac-drop" data-disabled={fileDisabled || undefined}>
+        <input type="file" className="mac-file" accept="audio/*" disabled={fileDisabled} onChange={event => { const file = event.target.files?.[0]; if (file) { if (preview) setError(marks ? (zh ? "演示模式不上传音频；使用下方演示音频。" : "Demo does not upload files; use demo audio below.") : (zh ? "当前不上传音频；请使用下方音频。" : "Uploads are unavailable; use the audio below.")); else void save(file, file.name, epoch.current); } event.target.value = ""; }} />
+        <span className="mac-orb" aria-hidden="true"><Icon name="download" /></span>
+        <span className="mac-copy">
+          <strong>{zh ? "导入音频" : "Import audio"}</strong>
+          <small>{zh ? "拖入文件，或点击选择 · 最大 25 MiB" : "Drop a file here or click to choose · up to 25 MiB"}</small>
+        </span>
+      </label>
+    </div>
+    <p className="mw-hint">{zh ? "先保存音频，再由你发起转写。最多 10 分钟 / 25 MiB；导入后转换为 16 kHz 单声道 WAV。隐藏窗口或切换会话会停止麦克风。" : "Save audio first, then request transcription. Up to 10 minutes / 25 MiB; normalized to 16 kHz mono WAV. Hiding the window or switching sessions stops capture."}</p>
+    {!available ? <p className="mw-hint">{zh ? "当前客户端没有桌面录音 / 文件上传通道。" : "Desktop capture/upload is unavailable in this client."}</p> : null}
+    {busy ? <p role="status" className="mac-status"><Icon name="refresh" extra="sm mac-spin" />{zh ? "正在处理和保存音频…" : "Processing and saving audio…"}</p> : null}
+    {error ? <p role="alert" className="mw-callout tone-amber"><Icon name="info" extra="sm" /><span>{error}</span></p> : null}
+    {micDenied ? <MicrophoneSettingsButton zh={zh} /> : null}
   </section>;
 }

@@ -36,7 +36,7 @@ export interface RemoteHost {
   replaceMemoryCredentials?(entries: MemoryCredentialEntry[]): void;
   readonly composition: DesktopHostComposition;
   workspacePath(workspaceId: string): string;
-  registerWorkspace(path: string): Promise<WorkspaceListReadModel>;
+  registerWorkspace(path: string, name?: string): Promise<WorkspaceListReadModel>;
   close(): Promise<void>;
 }
 
@@ -132,9 +132,9 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
         if (!stored) throw new Error("Unknown remote workspace");
         return stored.canonicalPath;
       },
-      async registerWorkspace(path) {
+      async registerWorkspace(path, name) {
         if (!isAbsolute(path)) throw new Error("Remote workspace path must be absolute on the remote system");
-        const stored = await registry.upsertByPath(path, undefined, undefined, false);
+        const stored = await registry.upsertByPath(path, undefined, name?.trim() || undefined, false);
         return workspaces.open({ workspaceId: stored.workspaceId as WorkspaceId });
       },
       close: async () => { await host.shutdown(); await network.close(); },

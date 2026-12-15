@@ -1,0 +1,4 @@
+/* `@browser`, `@computer` and `@int:<name>` read as capability switches: a dotted outline, never a file chip. */
+.cm-chip.cm-chip-capability { color: var(--blue); background: var(--blue-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 28%, transparent); }
+.cm-chip.cm-chip-capability.capability-computer { color: var(--purple); background: var(--purple-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 28%, transparent); }
+.cm-chip.cm-chip-capability.capability-integration { color: var(--green); background: var(--green-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 28%, transparent); }

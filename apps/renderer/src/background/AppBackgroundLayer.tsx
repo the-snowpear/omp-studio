@@ -13,6 +13,7 @@ import { useBackground } from "./BackgroundProvider";
 import { BackgroundMedia } from "./BackgroundMedia";
 import { titlebarTint, type BackgroundTheme } from "./backgroundTint";
 import { BACKDROP_VARIABLES, backdropCssVars } from "./backgroundVars";
+import { clearBackdropTitlebarTint, setBackdropTitlebarTint } from "../themeChromeSync";
 
 export function AppBackgroundLayer({
   route,
@@ -57,11 +58,13 @@ export function AppBackgroundLayer({
   }, [effectiveScrim, settings, strength, visible]);
 
   useEffect(() => {
-    const chrome = globalThis.ompStudioChrome;
     const tint = visible && settings.scope === "app" && activeAvgColor !== undefined
       ? titlebarTint(theme, activeAvgColor)
       : undefined;
-    void chrome?.setTheme?.(theme, tint);
+    setBackdropTitlebarTint(theme, tint);
+    return () => {
+      if (tint !== undefined) clearBackdropTitlebarTint(theme);
+    };
   }, [activeAvgColor, settings.scope, theme, visible]);
 
   if (!visible || activeAsset === undefined) return null;

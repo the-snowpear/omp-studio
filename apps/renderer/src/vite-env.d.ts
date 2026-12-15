@@ -63,6 +63,7 @@ declare global {
   var ompStudioChrome:
     | (Partial<import("../../desktop/src/dictation-audio-shared").DictationAudioApi> & {
         files?: import("../../desktop/src/file-viewer-shared").FileViewerDesktopApi;
+        readonly supportsFloatTopmost?: boolean;
         prepareFloatWindow?(input: import("../../desktop/src/floating-windows-shared").FloatWindowPrepare): Promise<import("../../desktop/src/floating-windows-shared").FloatWindowTicket>;
         controlFloatWindow?(input: import("../../desktop/src/floating-windows-shared").FloatWindowControl): Promise<void>;
         onFloatWindow?(listener: (event: import("../../desktop/src/floating-windows-shared").FloatWindowEvent) => void): () => void;
@@ -104,6 +105,12 @@ declare global {
         setLanguage?(locale: "zh" | "en"): Promise<void>;
         /** Fixed by the preload; read it through `src/platform.ts`. Absent on older installs. */
         readonly platform?: "win32" | "darwin" | "linux";
+        /** True when the renderer draws the window minimize / maximize / close buttons (Windows). */
+        readonly usesCustomWindowControls?: boolean;
+        windowControl?(action: import("../../desktop/src/window-controls-shared").WindowControlAction): Promise<void>;
+        getWindowControlsState?(): Promise<import("../../desktop/src/window-controls-shared").WindowControlsState>;
+        setWindowMaximizeRect?(rect: import("../../desktop/src/window-controls-shared").WindowMaximizeButtonRect | null): Promise<void>;
+        onWindowControlsState?(listener: (state: import("../../desktop/src/window-controls-shared").WindowControlsState) => void): () => void;
         /** macOS menu bar commands (allowlisted ids from Main). */
         onMenuCommand?(listener: (command: "app.settings" | "file.newChat" | "file.openProject" | "view.commandPalette" | "view.toggleSidebar" | "view.toggleBottomPanel" | "view.toggleSkills" | "help.shortcuts" | "help.tutorial") => void): () => void;
         /** macOS microphone permission (TCC); Windows always reports granted. */
@@ -140,6 +147,8 @@ declare global {
         clearAvatar(): Promise<void>;
         openProjectInEditor(workspaceId: string, targetId?: string): Promise<WorkspaceShellEditorResult>;
         openProjectDirectory(workspaceId: string, targetId?: string): Promise<void>;
+        /** Native folder picker (desktop only). Web falls back to a path-input dialog. */
+        pickDirectory?(): Promise<string | undefined>;
         /** Electron `webUtils.getPathForFile` for dropped / pasted File objects. */
         getPathForFile(file: File): string | null;
         /**
@@ -286,7 +295,7 @@ declare global {
         /** 启动在线 Runtime 下载与验签。 */
         startRuntime(): Promise<{ readonly ok: boolean; readonly jobId?: string; readonly message?: string }>;
         /** 应用已就绪的热更新。 */
-        applyUpdate(): Promise<{ readonly ok: boolean; readonly deferred?: boolean; readonly message?: string }>;
+        applyUpdate(expected?: { app?: string; runtime?: string }): Promise<{ readonly ok: boolean; readonly deferred?: boolean; readonly message?: string }>;
         getAppVersion(): Promise<{ readonly version: string; readonly bundledVersion: string; readonly payloadVersion?: string }>;
         rollbackRuntimeUpdate(): Promise<{ readonly ok: boolean; readonly deferred?: boolean; readonly message?: string }>;
         pruneRuntimeUpdates(): Promise<{ readonly ok: boolean; readonly deferred?: boolean; readonly message?: string }>;

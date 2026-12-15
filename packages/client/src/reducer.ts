@@ -56,7 +56,7 @@ import type {
   StateVersion,
   SurfaceCapabilities,
 } from "@omp-studio/client-contract";
-import type { CapabilityManifest, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { CapabilityManifest, OperatorStateSnapshot, TanSessionView } from "@omp-studio/studio-protocol";
 
 /** Renderer-owned area; the client reducer never reads or writes it. */
 export type ClientUiState = Readonly<Record<string, unknown>>;
@@ -91,6 +91,7 @@ export interface ClientEntitiesState {
    * Runtime identity or the snapshot baseline is invalidated.
    */
   readonly btw: BtwSnapshot | null;
+  readonly tans: Readonly<Record<string, TanSessionView>>;
 }
 
 /**
@@ -168,7 +169,7 @@ export function createInitialClientState(ui: ClientUiState = EMPTY_UI): ClientSt
       selected: null,
       contractVersion: null,
     },
-    entities: { snapshot: null, telemetry: null, btw: null, residents: null },
+    entities: { snapshot: null, telemetry: null, btw: null, tans: {}, residents: null },
     interaction: { pending: null },
     commands: {},
     ui,
@@ -256,6 +257,8 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
  "worktrees.session.resume.prepare": false,
  "worktrees.session.startPolicy": false,
  "worktrees.session.create": true,
+ "worktrees.session.create.status": false,
+ "worktrees.session.create.cancel": false,
  "worktrees.session.continueHere": true,
  "worktrees.session.open": true,
  "worktrees.session.remove.prepare": false,
@@ -425,6 +428,9 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "mcp.auth.reconnect": true,
   "artifacts.delete": true,
   "artifacts.saveText": true,
+  "conversation.submit": true,
+  "conversation.outbox.control": true,
+  "turn.submit": true,
   "core.prompt": true,
   "core.steer": true,
   "core.followUp": true,
@@ -436,6 +442,7 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "runtime.settings.set": true,
   "turn.retry": true,
   "core.continue": true,
+  "session.execute": true,
   "runtime.install": true,
   "runtime.ensure": true,
   "session.create": true,
@@ -562,6 +569,14 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "btw.abort": false,
   "btw.branch": true,
   "tan.start": true,
+  "tan.followUp": true,
+  "tan.abort": true,
+  "extensions.layers.set": true,
+  "secrets.session.remove": true,
+  "session.move": true,
+  "session.handoff.local.commit": true,
+  "diagnostics.request.abortAndRetry": true,
+  "diagnostics.perf.export": true,
   "omfg.generate": true,
   "agent.spawn": true,
   "agent.send": true,
@@ -754,7 +769,7 @@ function reduceClientStateCore(state: ClientState, action: ClientAction): Client
     case "command.transportFailed":
       return reduceTransportFailed(state, action);
     case "transport.lost":
-      return { ...state, connection: { ...state.connection, resyncRequired: true, resyncReason: action.reason }, commands: markPendingOutcomeUnknown(state.commands, action.reason, action.occurredAt) };
+      return { ...state, entities: { ...state.entities, tans: {} }, connection: { ...state.connection, resyncRequired: true, resyncReason: action.reason }, commands: markPendingOutcomeUnknown(state.commands, action.reason, action.occurredAt) };
     case "close":
       return state.connection.phase === "closed"
         ? state
@@ -799,7 +814,7 @@ function reduceBootstrap(state: ClientState, bootstrap: ClientBootstrap, occurre
     entities: {
       snapshot: bootstrap.snapshot ?? null,
       telemetry: bootstrap.snapshot?.telemetry ?? null,
-      btw: null,
+      btw: null, tans: {},
       residents: bootstrap.residents ?? null,
     },
     interaction,
@@ -841,7 +856,7 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
         state = {
           ...state,
           connection: { ...state.connection, runtimeEpoch: eventRuntimeEpoch, stateVersion: null },
-          entities: { ...state.entities, snapshot: null, telemetry: null, btw: null },
+          entities: { ...state.entities, snapshot: null, telemetry: null, btw: null, tans: {} },
           interaction: { pending: null },
           commands: markPendingOutcomeUnknown(
             state.commands,
@@ -880,6 +895,7 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
           resyncRequired: true,
           resyncReason: `cursor gap at ${event.cursor}`,
         },
+        entities: { ...state.entities, tans: {} },
       };
     }
   }
@@ -889,6 +905,7 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
       return reduceSnapshot(state, event);
     case "state.changed":
     case "diagnostics.changed":
+    case "conversation.outbox.changed":
     case "evaluations.changed":
     case "operation.progress":
     case "git.repository.changed":
@@ -935,7 +952,7 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
           resyncRequired: true,
           resyncReason: event.reason,
         },
-        entities: { ...state.entities, telemetry: null, btw: null },
+        entities: { ...state.entities, telemetry: null, btw: null, tans: {} },
       };
     case "computer.changed":
     case "conversation.changed":
@@ -944,6 +961,17 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
       // only; retaining full transcripts here duplicated memory and woke every
       // shell listener for each token.
       return { ...state, connection: advanceConnection(state.connection, event) };
+    case "tan.changed": {
+      const connection = advanceConnection(state.connection, event);
+      if (state.connection.resyncRequired || state.entities.snapshot?.sessionId !== event.sessionId) {
+        return { ...state, connection };
+      }
+      return {
+        ...state,
+        connection,
+        entities: { ...state.entities, tans: { ...state.entities.tans, [event.tan.tanId]: event.tan } },
+      };
+    }
     case "btw.changed": {
       if (state.entities.snapshot?.sessionId !== event.sessionId) {
         // Same global-cursor caveat as telemetry: consume the cursor so the
@@ -1062,6 +1090,7 @@ function reduceSnapshot(state: ClientState, event: Extract<ClientEvent, { readon
       // Runtime has no replay entry for an in-flight BTW, so the panel starts
       // empty rather than showing the previous session's answer.
       btw: sessionChanged ? null : state.entities.btw,
+      tans: sessionChanged || currentSnapshot?.runtimeId !== snapshot.runtimeId ? {} : state.entities.tans,
       residents: state.entities.residents,
     },
     interaction: {
@@ -1256,6 +1285,9 @@ function reduceRuntimeChanged(state: ClientState, event: Extract<ClientEvent, { 
       "runtime changed; outcome unknown",
       event.occurredAt,
       (command) => preserveHostOwnedCommand(command)
+        // A fresh checkout starts a new worker. Its connecting event can
+        // temporarily clear the prior worker's identity before the receipt.
+        || (connection.status === "connecting" && command.commandName === "session.create")
         || (identityChanged && !lost && connection.status === "connected"
           && (command.commandName === "session.resume" || command.commandName === "session.create")),
     );
@@ -1271,7 +1303,7 @@ function reduceRuntimeChanged(state: ClientState, event: Extract<ClientEvent, { 
       ...(identityChanged || lost ? { stateVersion: null } : {}),
     },
     ...(identityChanged || lost
-      ? { entities: { ...state.entities, snapshot: null, telemetry: null, btw: null } }
+      ? { entities: { ...state.entities, snapshot: null, telemetry: null, btw: null, tans: {} } }
       : {}),
     interaction,
     commands,

@@ -21,6 +21,10 @@
                                                                        next thing waits)
    hero      ask genie, a list unfolding           hero · ease-nav /   slow or slower
                                                    ease-emphasis
+   readout   a number or a control's label         slower ·            slow ·
+             replaced in place: a token count,     ease-emphasis       ease-emphasis
+             a percentage, Compact → Cancel        (only the glyphs    (a notch the other
+                                                   that changed)       way, same wheel)
 
    A leave the next thing waits for (page swap, conversation switch) is a quick
    dissolve that front-loads its change with --ease, so the click is answered in
@@ -38,6 +42,10 @@
      one movement.
    - Things attached to an anchor (menus, tips) grow out of it; they do not
      travel.
+   - Values roll vertically, like a counter: a number that grew rolls up (the
+     new glyph rises from below, the old one leaves upward), one that shrank
+     rolls down. A control moving on to its next state rolls up, and back down
+     when it returns.
    - Distance follows size, --shift-xs for one element up to --shift-lg for a
      surface. A surface drifts half as far leaving as it travelled arriving.
 
@@ -232,6 +240,76 @@
   pointer-events: none;
 }
 
+/* ---------- Readouts ---------------------------------------------------------
+   A value replaced in place rolls like a counter, and only where it changed:
+   glyphs that stay the same stay still. The old glyph and the new one ride one
+   wheel: the new one turns up a notch (--shift-sm) into place while the old
+   one turns a notch out the other way, a step quicker, so the two are always a
+   full notch apart and never both legible in one spot. `--roll` is the
+   direction, set on each glyph: 1 when the value grew, -1 when it shrank.
+
+   The wheel starts and ends at rest, so it turns on --ease-emphasis. On the
+   travel curve a notch was three quarters done in the first 60ms and read as
+   a flicker, the flash this replaces; the S-curve shows the turn. Everything
+   the change moves in the strip keeps that clock: RollingText.tsx glides the
+   box to its new width, the context ring sweeps, a chip joining or leaving
+   the strip opens and closes, so the strip lands as one piece and what sits
+   beside a readout slides instead of jumping. RollingText.tsx splits the text
+   only while it rolls. */
+.rolling-text {
+  position: relative;
+  display: inline-flex;
+  justify-content: flex-end;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+.rolling-text.is-gliding { overflow-x: clip; }
+.roll-ghost {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+}
+.roll-ghost::before { content: attr(data-glyph); }
+.roll-in {
+  --enter-y: calc(var(--shift-sm) * var(--roll, 1));
+  animation: omp-enter var(--dur-slower) var(--ease-emphasis) backwards;
+}
+.roll-out {
+  --exit-y: calc(var(--shift-sm) * var(--roll, 1) * -1);
+  animation: omp-exit var(--dur-slow) var(--ease-emphasis) forwards;
+}
+
+/* The same move for a control with two faces (Compact / Cancel). Both share
+   one grid cell, so the control keeps the size of its wider face and nothing
+   beside it moves. The face that is not showing waits where it will come
+   from, the next state below and the previous one above. Transitions rather
+   than animations, so a state that flips back halfway turns round in place. */
+.face-stack {
+  display: inline-grid;
+  place-items: center;
+}
+.face-stack > * {
+  grid-area: 1 / 1;
+  transition: opacity var(--dur-slower) var(--ease-emphasis), translate var(--dur-slower) var(--ease-emphasis);
+}
+.face-stack > :is([data-face="next"], [data-face="previous"]) {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--dur-slow);
+}
+.face-stack > [data-face="next"] { translate: 0 var(--shift-sm); }
+.face-stack > [data-face="previous"] { translate: 0 calc(var(--shift-sm) * -1); }
+
+/* A glyph that turns into another (the theme's sun and moon) spins in from a
+   quarter turn back and lands on the spring, a small mark settling. Mounted
+   per state, because a theme change paints with every transition held at 0s. */
+@keyframes omp-turn-in {
+  from { opacity: 0; rotate: -90deg; scale: 0.5; }
+}
+.turn-in {
+  animation: omp-turn-in var(--dur-slower) var(--ease-spring) backwards;
+}
+
 /* ---------- Theme ------------------------------------------------------------
    A theme change is the whole window changing state. Left alone, each surface
    goes at its own pace (panels snap, the page background and some borders are
@@ -353,6 +431,17 @@
 @keyframes omp-bloom-in {
   from { opacity: 0; scale: var(--bloom-from, 0.4); }
 }
+/* Remote host pill glow pulse during connecting / recovering / synchronizing. */
+@keyframes omp-remote-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 var(--rhp-glow, transparent);
+    border-color: var(--rhp-border);
+  }
+  50% {
+    box-shadow: 0 0 0 3px var(--rhp-glow, transparent), 0 0 12px var(--rhp-glow, transparent);
+    border-color: var(--rhp-ink);
+  }
+}
 
 /* ==========================================================================
    Reduced motion
@@ -417,11 +506,22 @@
   opacity: 1 !important;
 }
 
+/* Remote host pill glow pulse: pin a steady visible ring when motion is reduced. */
+:root[data-perf-tier~="L1"] .remote-host-pill.is-pulsing,
+:root[data-perf-tier~="L1"] .remote-host-pill.is-degraded {
+  animation: none !important;
+  box-shadow: 0 0 0 2px var(--rhp-glow, transparent) !important;
+  border-color: var(--rhp-ink) !important;
+}
+
 /* Skeleton: a band frozen mid-sweep looks like a rendering fault. */
 :root[data-perf-tier~="L1"] .skeleton {
   background: var(--surface-3) !important;
 }
-:root[data-perf-tier~="L1"] .skeleton::after {
+:root[data-perf-tier~="L1"] .skeleton::after,
+:root[data-perf-tier~="L1"] .archive-skeleton::after,
+:root[data-perf-tier~="L1"] .rs-skeleton::after,
+:root[data-perf-tier~="L1"] .al-skeleton .al-thumb::after {
   display: none !important;
 }
 
@@ -429,7 +529,9 @@
    happening. Hold a visible block instead of a frozen sliver. */
 :root[data-perf-tier~="L1"] .progress-fill::after,
 :root[data-perf-tier~="L1"] .tc-progress .jw-bar-track.indeterminate .jw-bar-fill,
-:root[data-perf-tier~="L1"] .mb-loadbar.is-loading::after {
+:root[data-perf-tier~="L1"] .mb-loadbar.is-loading::after,
+:root[data-perf-tier~="L1"] .stats-progress::after,
+:root[data-perf-tier~="L1"] .hjob-progress.is-sweep > i {
   animation: none !important;
 }
 :root[data-perf-tier~="L1"] .tc-progress .jw-bar-track.indeterminate .jw-bar-fill {
@@ -437,7 +539,9 @@
   width: 100% !important;
   opacity: 0.45;
 }
-:root[data-perf-tier~="L1"] .mb-loadbar.is-loading::after {
+:root[data-perf-tier~="L1"] .mb-loadbar.is-loading::after,
+:root[data-perf-tier~="L1"] .stats-progress::after,
+:root[data-perf-tier~="L1"] .hjob-progress.is-sweep > i {
   transform: none !important;
   width: 100% !important;
   opacity: 0.45;

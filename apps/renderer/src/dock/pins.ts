@@ -1,5 +1,9 @@
 import { createDefaultLayout, dockReducer, dynamicViewDescriptors, normalizeLayout } from "./model";
-import type { DockFloat, DockLayout, DockScope, PanelId } from "./types";
+import type { DockFloat, DockLayout, DockPinMode, DockScope, PanelId } from "./types";
+
+/** Keep saved layouts portable when the current desktop cannot keep a window above others. */
+export const effectivePinMode = (mode: DockPinMode) =>
+  mode === "topmost" && globalThis.ompStudioChrome?.supportsFloatTopmost === false ? "window" : mode;
 
 export const isNativeFloat = (group: DockFloat) => group.pin?.mode === "window" || group.pin?.mode === "topmost";
 export const pinWorkspace = (scope: DockScope) => JSON.stringify([scope.target, scope.project]);
@@ -12,10 +16,10 @@ export function withPins(layout: DockLayout, pins: readonly DockFloat[]): DockLa
   const panels = pins.flatMap(group => group.panels);
   const agentPanels = Object.assign({}, ...pins.map(group => group.pin?.agentPanels ?? {}), layout.agentPanels) as DockLayout["agentPanels"];
   const browserPages = Object.assign({}, ...pins.map(group => group.pin?.browserPages ?? {}), layout.browserPages) as DockLayout["browserPages"];
-  const { fileViews, diagramViews } = dynamicViewDescriptors([layout, ...pins.map(group => group.pin ?? {})]);
+  const { fileViews, diagramViews, tanViews } = dynamicViewDescriptors([layout, ...pins.map(group => group.pin ?? {})]);
   const cards = { ...layout.cards };
-  for (const id of [...panels, ...Object.keys(agentPanels), ...Object.keys(browserPages), ...Object.keys(fileViews), ...Object.keys(diagramViews)] as PanelId[]) cards[id] ??= { collapsed: false, height: null };
-  const next = dockReducer({ ...layout, agentPanels, browserPages, fileViews, diagramViews, cards }, { type: "hide", panels });
+  for (const id of [...panels, ...Object.keys(agentPanels), ...Object.keys(browserPages), ...Object.keys(fileViews), ...Object.keys(diagramViews), ...Object.keys(tanViews)] as PanelId[]) cards[id] ??= { collapsed: false, height: null };
+  const next = dockReducer({ ...layout, agentPanels, browserPages, fileViews, diagramViews, tanViews, cards }, { type: "hide", panels });
   const hidden = { ...next.hidden };
   for (const panel of panels) delete hidden[panel];
   return { ...next, hidden, floats: [...next.floats, ...pins] };

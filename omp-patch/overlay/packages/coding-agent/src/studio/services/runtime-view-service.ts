@@ -1,5 +1,7 @@
+import { projectWorkTape } from "../generated/contracts/work-tape";
 import type { ChromeRelayHostOperation } from "../chrome-relay-host-protocol";
 import { isArchiveQueryKind, type ArchiveQueryOperation } from "../archive-protocol";
+import { readSessionBranchGraph, compareSessionBranches } from "./session-tree-view";
 import { StudioArchiveService } from "./archive-service";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { isShellTrace, type ShellTrace } from "@oh-my-pi/pi-wire/shell-trace";
@@ -30,6 +32,7 @@ import {
 	type ModelServicesQueryInputMap,
 } from "../model-services-protocol";
 import type { StudioLiveAudioService } from "./live-audio-service";
+import { readRequestDiagnostics } from "./request-diagnostics-service";
 import { ownedStudioAgent } from "./owned-sessions";
 import { SessionControlError } from "./session-control-service";
 import { studioLinkTarget } from "./extension-links-service";
@@ -41,6 +44,7 @@ import { readStudioTaskOptions } from "./task-options-service";
 import { readStudioAgentMessages } from "./agent-messages-service";
 import { StudioComposerMentions } from "./composer-mentions-service";
 import { StudioComposerAttachments } from "./composer-attachment-service";
+import { StagedPromptImages } from "./staged-prompt-images";
 
 type ShellRead = Extract<RuntimeViewOperation, { kind: "shell.view.read" }>;
 function shellKey(operation: Pick<ShellRead, "sessionId" | "sourceSessionId" | "agentId" | "toolCallId">): string {
@@ -59,12 +63,14 @@ export class StudioRuntimeViews {
 	) => Promise<unknown>;
 	promptHistoryReader?: (operation: PromptHistoryQueryOperation) => unknown;
 	formReader?: (interactionId: string, leaseGeneration: number) => { form: InteractionForm };
+	tan?: import("./tan-service").StudioTanService;
 	modelServicesReader?: (
 		operation: Extract<ModelServicesOperation, { kind: keyof ModelServicesQueryInputMap }>,
 	) => Promise<unknown>;
 	#closeAttempt: AbortController | undefined;
 	#mentions: StudioComposerMentions | undefined;
 	#attachments: StudioComposerAttachments | undefined;
+	readonly promptImages = new StagedPromptImages();
 	// One open recorded command shares its journal load and native visualization across replay steps.
 	#recordedShell: { key: string; trace: Promise<ShellTrace | undefined> } | undefined;
 	constructor(
@@ -74,9 +80,11 @@ export class StudioRuntimeViews {
 	dispose(): void {
 		this.#mentions?.dispose();
 		this.#attachments?.dispose();
+		this.promptImages.clear();
 		this.cancelClose();
 		this.#recordedShell = undefined;
 	}
+	draftHold?: (holding: boolean) => { holding: boolean };
 	cancelClose(): void {
 		this.#closeAttempt?.abort();
 		this.#closeAttempt = undefined;
@@ -97,6 +105,17 @@ export class StudioRuntimeViews {
 		}
 	}
 	async execute(operation: RuntimeViewOperation): Promise<unknown> {
+		if (operation.kind === "tan.list" || operation.kind === "tan.get") {
+			if (!this.tan) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Tangent service is unavailable");
+			return operation.kind === "tan.list"
+				? { items: this.tan.views(operation.sessionId) }
+				: { tan: this.tan.view(operation.sessionId, operation.tanId) };
+		}
+		if (operation.kind === "diagnostics.request.read") {
+			if (operation.sessionId !== this.session.sessionManager.getSessionId())
+				throw new SessionControlError("COMMAND_BLOCKED", "The request diagnostics session changed");
+			return readRequestDiagnostics(this.session, operation);
+		}
 		if (operation.sessionId !== this.session.sessionId)
 			throw new SessionControlError("COMMAND_BLOCKED", "The Runtime view belongs to another session");
 		if (isArchiveQueryKind(operation.kind))
@@ -123,6 +142,8 @@ export class StudioRuntimeViews {
 		switch (operation.kind) {
 			case "composer.attachment.import":
 				return (this.#attachments ??= new StudioComposerAttachments(this.session)).import(operation);
+			case "composer.image.stage":
+				return this.promptImages.stage(operation);
 			case "composer.mentions.read":
 				return (this.#mentions ??= new StudioComposerMentions(this.session)).read(operation.query, operation.scope);
 			case "browser.relayHost.status":
@@ -158,8 +179,15 @@ export class StudioRuntimeViews {
 					};
 				return browser.webMcpList(operation.sessionId, operation.pageId, operation.options);
 			}
+			case "loop.draftHold":
+				if (!this.draftHold) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Loop control is unavailable");
+				return this.draftHold(operation.holding);
 			case "session.cache.get":
 				return { cache: this.session.getPromptCacheStatus() ?? null };
+			case "session.tree.graph":
+				return readSessionBranchGraph(this.session.sessionManager);
+			case "session.tree.compare":
+				return compareSessionBranches(this.session.sessionManager, operation.forkPointId, operation.branchLeafIds);
 			case "session.rewind.preview":
 				if (!this.rewindReader) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Rewind is unavailable");
 				return this.rewindReader(operation);
@@ -220,6 +248,7 @@ export class StudioRuntimeViews {
 					available: true,
 					presentation: {
 						...presentation,
+						...projectWorkTape({ trace }, operation.preferences?.cursor),
 						...(outputInspection?.streams ? { streams: outputInspection.streams } : {}),
 						...(outputInspection?.selectedStreamId
 							? {

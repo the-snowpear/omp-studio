@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
+import type { WorkspaceId } from "@omp-studio/client-contract";
 import { RemoteConnectionManager } from "../src/remote/manager.js";
+import { getDesktopLanguage, setDesktopLanguage } from "../src/desktop-language-shared.js";
 
 test("saved SSH profiles survive restart without storing credentials or a live selection", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-remote-profiles-"));
@@ -20,5 +22,140 @@ test("saved SSH profiles survive restart without storing credentials or a live s
     assert.equal((await readFile(path, "utf8")).includes("password"), false);
     await next.remove(profile.id);
     assert.equal((await new RemoteConnectionManager(path, root).list()).profiles.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("SSH profiles reject inline passwords without persisting or reporting them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-remote-inline-auth-"));
+  try {
+    const path = join(root, "connections.json");
+    const manager = new RemoteConnectionManager(path, root);
+    for (const host of ["dev:example-secret@build", "ssh://dev:example-secret@[2001:db8::1]"]) {
+      await assert.rejects(manager.save({ host, name: host }), (error: Error) => {
+        assert.match(error.message, /cannot include passwords|不能带密码/);
+        assert.equal(error.message.includes("example-secret"), false);
+        return true;
+      });
+    }
+    const supported = ["dev@build", "2001:db8::1", "dev@[2001:db8::1]", "ssh://dev@[2001:db8::1]:2222"];
+    for (const host of supported) await manager.save({ host, name: host });
+    assert.deepEqual((await manager.list()).profiles.map(profile => profile.host), supported);
+    assert.equal((await readFile(path, "utf8")).includes("example-secret"), false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("profile proxies cannot persist credentials or connect with a stripped legacy proxy", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-remote-proxy-auth-"));
+  const previousLocale = getDesktopLanguage();
+  try {
+    setDesktopLanguage("en");
+    const path = join(root, "connections.json");
+    const profile = { id: "build", host: "build", name: "Build", networkMode: "local-only" as const };
+    const credentialsUrl = "socks5h://example-user:example-proxy-password@proxy.example:1080";
+    const manager = new RemoteConnectionManager(path, root);
+    const safeError = (error: Error) => {
+      assert.match(error.message, /system proxy/);
+      assert.equal(error.message.includes("example-proxy-password"), false);
+      return true;
+    };
+    await assert.rejects(manager.save({ host: profile.host, name: profile.name, localProxyUrl: credentialsUrl }), safeError);
+    assert.deepEqual((await manager.list()).profiles, []);
+
+    await writeFile(path, JSON.stringify([{ ...profile, localProxyUrl: credentialsUrl }]));
+    let networkAttempts = 0;
+    const unexpectedConnection = async (): Promise<never> => {
+      networkAttempts++;
+      throw new Error("Unexpected connection attempt");
+    };
+    const services = { probeRemote: unexpectedConnection, deployRemote: unexpectedConnection, attachRemote: unexpectedConnection, createPasswordAuthentication: unexpectedConnection };
+    const legacy = new RemoteConnectionManager(path, root, services);
+    const loaded = await legacy.list();
+    assert.equal(loaded.profiles[0]?.localProxyUrl, undefined);
+    assert.equal(loaded.statuses[0]?.state, "failed");
+    setDesktopLanguage("zh");
+    assert.match((await legacy.list()).statuses[0]?.message ?? "", /系统代理/);
+    setDesktopLanguage("en");
+    assert.match((await legacy.list()).statuses[0]?.message ?? "", /system proxy/);
+    setDesktopLanguage("zh");
+    assert.match((await legacy.list()).statuses[0]?.message ?? "", /系统代理/);
+    setDesktopLanguage("en");
+    assert.equal((await readFile(path, "utf8")).includes("example-proxy-password"), false);
+    await assert.rejects(legacy.connect(profile.id), safeError);
+
+    const restarted = new RemoteConnectionManager(path, root, services);
+    await assert.rejects(restarted.connect(profile.id), safeError);
+    assert.equal(networkAttempts, 0);
+    const safeUrl = "socks5h://proxy.example:1080";
+    assert.equal((await restarted.save({ ...profile, localProxyUrl: safeUrl })).localProxyUrl, safeUrl);
+    assert.equal((await restarted.list()).statuses[0]?.state, "disconnected");
+  } finally {
+    setDesktopLanguage(previousLocale);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("remote bookmarks survive restart and profile edits until forgotten or the target changes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-remote-bookmarks-"));
+  try {
+    const path = join(root, "connections.json");
+    const ssh = { id: "build", name: "dev@build", host: "dev@build" };
+    const wsl = { id: "wsl-Ubuntu", name: "Ubuntu", host: "Ubuntu", kind: "wsl", distro: "Ubuntu" };
+    const sampleSecrets = {
+      password: "example-ssh-password",
+      privateKey: "example-ssh-key",
+      askpassTicket: "example-askpass-ticket",
+      token: "example-auth-token",
+    };
+    const legacyHost = "dev:example-inline-password@build";
+    const bookmark = { workspaceId: "project" as WorkspaceId, name: "Compile Tools", root: "/srv/tools", lastOpenedAt: "2026-12-11T08:00:00.000Z" };
+    await writeFile(path, JSON.stringify([
+      { ...ssh, host: legacyHost, name: legacyHost, ...sampleSecrets },
+      { ...wsl, workspaces: [
+        { ...bookmark, ...sampleSecrets },
+        { ...bookmark, name: "Duplicate" },
+        { workspaceId: "missing-root", name: "Invalid" },
+        { workspaceId: "relative", name: "Invalid", root: "relative/path" },
+        null,
+      ] },
+    ]));
+    const manager = new RemoteConnectionManager(path, root);
+    const initial = await manager.list();
+    assert.deepEqual(initial.profiles[0], { ...ssh, workspaces: [] });
+    assert.deepEqual(initial.profiles[1]?.workspaces, [bookmark]);
+    const migrated = await readFile(path, "utf8");
+    for (const secret of [...Object.values(sampleSecrets), "example-inline-password"]) assert.equal(migrated.includes(secret), false);
+    assert.deepEqual(JSON.parse(migrated), initial.profiles);
+    const oldDate = new Date("2020-01-01T00:00:00.000Z");
+    await utimes(path, oldDate, oldDate);
+    const timestamp = (await stat(path)).mtimeMs;
+    await new RemoteConnectionManager(path, root).list();
+    assert.equal((await stat(path)).mtimeMs, timestamp);
+
+    let changes = 0;
+    manager.onChanged(() => { changes++; });
+    const row = { ...bookmark, active: true, ...sampleSecrets };
+    const model = { workspaces: [row], activeWorkspaceId: row.workspaceId };
+    await manager.syncWorkspaces(ssh.id, model);
+    await manager.syncWorkspaces(ssh.id, model);
+    assert.equal(changes, 1);
+    await manager.rememberDirectory(ssh.id, bookmark.root);
+    await manager.save({ ...ssh, name: "Build (renamed)" });
+    const contents = await readFile(path, "utf8");
+    for (const secret of Object.values(sampleSecrets)) assert.equal(contents.includes(secret), false);
+
+    const next = new RemoteConnectionManager(path, root);
+    const inventory = await next.list();
+    assert.deepEqual(inventory.profiles.map(profile => profile.workspaces), [[bookmark], [bookmark]]);
+    assert.equal(next.profile(ssh.id).lastDirectory, bookmark.root);
+    await next.save({ ...ssh, host: "other-host" });
+    assert.deepEqual(next.profile(ssh.id).workspaces, []);
+    assert.equal(next.profile(ssh.id).lastDirectory, undefined);
+
+    const offline = new RemoteConnectionManager(path, root);
+    await offline.forgetWorkspace(wsl.id, bookmark.workspaceId);
+    const reloaded = new RemoteConnectionManager(path, root);
+    assert.deepEqual((await reloaded.list()).profiles.map(profile => profile.workspaces), [[], []]);
+    await reloaded.remove(wsl.id);
+    assert.deepEqual((await new RemoteConnectionManager(path, root).list()).profiles.map(profile => profile.id), [ssh.id]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

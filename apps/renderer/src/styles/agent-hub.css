@@ -981,7 +981,7 @@
   border: 1px dashed var(--border-strong);
   border-radius: var(--r-8);
 }
-.hub-empty-list > .icon { width: 28px; height: 28px; stroke-width: 1.2; color: var(--glyph-faint); }
+.hub-empty-list > .icon { width: 28px; height: 28px; color: var(--glyph-faint); }
 .hub-loading-row { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-12); color: var(--text-3); font-size: var(--fs-12); }
 
 /* ---------- 能力标注 ---------- */

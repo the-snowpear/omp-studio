@@ -516,7 +516,7 @@ export class DesktopGitService implements HostGitService {
 
   #workspace(workspaceId: WorkspaceId): StoredWorkspace {
     const workspace = this.options.registry.get(workspaceId);
-    if (workspace === undefined) throw clientError("INVALID_ARGUMENT", "Unknown workspace id");
+    if (workspace === undefined || workspace.managed === "chat") throw clientError("INVALID_ARGUMENT", "Unknown workspace id");
     return workspace;
   }
 
@@ -583,6 +583,27 @@ export class DesktopGitService implements HostGitService {
     const read = this.#readRepository(input, true).finally(() => { if (this.#repositoryReads.get(input.workspaceId) === read) this.#repositoryReads.delete(input.workspaceId); });
     this.#repositoryReads.set(input.workspaceId, read);
     return read;
+  }
+
+  async head({ workspaceId }: { readonly workspaceId: WorkspaceId }) {
+    const cwd = this.#workspace(workspaceId).canonicalPath;
+    try {
+      // symbolic-ref works before the first commit and never scans the worktree.
+      const branch = (await this.#git(cwd, ["symbolic-ref", "--short", "HEAD"], { readOnly: true })).stdout.trim();
+      return { workspaceId, isRepository: true, detached: false, branch };
+    } catch {
+      try {
+        await this.#git(cwd, ["rev-parse", "--verify", "HEAD"], { readOnly: true });
+        return { workspaceId, isRepository: true, detached: true };
+      } catch (error) {
+        return { workspaceId, isRepository: false, detached: false, unavailableReason: displayError(error, cwd).message };
+      }
+    }
+  }
+
+  async changesSummary({ workspaceId }: { readonly workspaceId: WorkspaceId }) {
+    const { identity, parsed } = await this.#status(workspaceId, true);
+    return { workspaceId, ...await this.#uncommittedStats(identity, parsed.changes, parsed.unborn) };
   }
 
   async summary(input: { readonly workspaceId: WorkspaceId }): Promise<import("@omp-studio/client-contract").QueryResult<"git.repository.summary">> {
@@ -784,17 +805,21 @@ export class DesktopGitService implements HostGitService {
       if (!line) continue;
       const [full = "", name = "", headOid = "", upstream = "", track = "", head = ""] = line.split("\0");
       if (!name || full.endsWith("/HEAD")) continue;
+      const remote = full.startsWith("refs/remotes/");
+      const refName = full.slice(remote ? "refs/remotes/".length : "refs/heads/".length);
+      const checkedOutWorktreeId = remote ? undefined : worktreeByBranch.get(refName);
       const ahead = /ahead (\d+)/u.exec(track)?.[1];
       const behind = /behind (\d+)/u.exec(track)?.[1];
       branches.push({
         name,
-        remote: full.startsWith("refs/remotes/"),
+        ...(refName !== name ? { refName } : {}),
+        remote,
         current: head === "*",
         headOid,
         ...(upstream ? { upstream } : {}),
         ahead: ahead === undefined ? 0 : Number(ahead),
         behind: behind === undefined ? 0 : Number(behind),
-        ...(worktreeByBranch.get(name) === undefined ? {} : { checkedOutWorktreeId: worktreeByBranch.get(name)! }),
+        ...(checkedOutWorktreeId === undefined ? {} : { checkedOutWorktreeId }),
       });
     }
     return { workspaceId: input.workspaceId, branches };

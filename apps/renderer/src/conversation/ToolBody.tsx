@@ -16,8 +16,10 @@ import { useBrowserReveal } from "../browser/browserRevealContext";
 import {
   appliedEditResults,
   askAnswer,
+  askFormRows,
   computerToolMedia,
   commandFileChanges,
+  durationText,
   editDiffRows,
   extractEditInputPaths,
   hasComputerMedia,
@@ -33,6 +35,7 @@ import {
   toolFilePath,
   toolKind,
   toolResultFields,
+  toolWorkTape,
   xdevToolName,
   type EditDiffRow,
 } from "./toolMeta";
@@ -44,6 +47,7 @@ import { parseMergeRequestLink } from "../git/mrLink";
 import { forgeTone, forgeToneIcon, useForgeStatus } from "../git/ForgeCollection";
 import "./gitlabTool.css";
 import type { JobWidgetView } from "@omp-studio/studio-protocol";
+import { WorkTapeDetailsView } from "./WorkTapeDetailsView";
 import { ComputerToolMedia } from "../computer/ComputerToolMedia";
 import { ActionsSteps } from "./ActionsSteps";
 import {
@@ -106,6 +110,9 @@ function ToolMedia({ tool }: { tool: ToolView }) {
   const items = useMemo(() => computer ? computerToolMedia(tool) : [], [computer, tool]);
   const graphics = useMemo(() => new TerminalGraphicsDecoder().push(tool.result?.output ?? tool.output ?? ""), [tool.result?.output, tool.output]);
   return <>
+    {tool.status === "running" && tool.images?.length ? <div className="tc-stream-images">
+      {tool.images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} width={image.width} height={image.height} alt={zh ? `图${index + 1}` : `Img${index + 1}`} />)}
+    </div> : null}
     {computer ? <ComputerToolMedia items={items} /> : toolKind(tool) !== "eval" ? <MediaList value={data?.media} /> : null}
     {graphics.images.map((image, index) => <TerminalGraphicView key={index} image={image} />)}
     {graphics.errors.map((error, index) => <p role="status" key={index}>{error}</p>)}
@@ -340,13 +347,6 @@ function outputText(value: JsonValue | undefined): string | undefined {
     return value.map((line) => (Array.isArray(line) ? String(line[0] ?? "") : String(line))).join("\n");
   }
   return JSON.stringify(value, null, 2);
-}
-
-function durationText(value: JsonValue | undefined): string | undefined {
-  const milliseconds = jsonNumber(value);
-  if (milliseconds === undefined) return undefined;
-  if (milliseconds < 1000) return `${Math.round(milliseconds)}ms`;
-  return `${(milliseconds / 1000).toFixed(milliseconds % 1000 === 0 ? 1 : 2)}s`;
 }
 
 /**
@@ -721,7 +721,8 @@ function BashBody({ tool }: { tool: ToolView }) {
   // Streaming output re-renders this card on every published frame. `bashDisplay`
   // strips ANSI, slices the retained tail and merges same-class line runs, so it
   // must not rerun while the output itself is unchanged.
-  const blocks = useMemo(() => bashDisplay(fields.output).blocks, [fields.output]);
+  const output = fields.output ?? tool.result?.output;
+  const blocks = useMemo(() => bashDisplay(output).blocks, [output]);
   const live = useContext(ToolCardLive);
   const cmdRootRef = useRef<HTMLDivElement>(null);
   const shellLang = xdevToolName(tool) === "powershell" ? "powershell" : "bash";
@@ -731,15 +732,18 @@ function BashBody({ tool }: { tool: ToolView }) {
       <Kv pairs={[["cwd", fields.cwd]]} />
       {minimized ? <Kv pairs={[["Minimized", minimized.filter], ["bytes", `${jsonNumber(minimized.inputBytes)?.toLocaleString() ?? "—"} → ${jsonNumber(minimized.outputBytes)?.toLocaleString() ?? "—"}`]]} /> : null}
       {truncation || columns ? <Kv pairs={[["elided bytes", truncation?.elidedBytes], ["elided lines", truncation?.elidedLines], ["column limit", columns?.maxColumn], ["full output", truncation?.artifactId ?? columns?.artifactId]]} /> : null}
-      <ScrollPane containerRef={cmdRootRef} className="codeblock">
-        {cmd ? <div className="c-cmd"><span className="c-prompt">$ </span>{cmdTokens && cmdTokens.length > 0 ? renderHighlightTokens(cmdTokens) : cmd}</div> : null}
-        {blocks.map((block, index) => (
-          <div key={index} className={block.cls || undefined}>
-            <ChunkedText text={block.text || "\u00a0"} />
-          </div>
-        ))}
-      </ScrollPane>
-      <ShellView toolCallId={tool.toolCallId} running={running} maxRows={TOOL_ROWS_MAX} />
+      <div className={live ? "tc-shell is-live" : "tc-shell"}>
+        <ScrollPane containerRef={cmdRootRef} className="codeblock">
+          {cmd ? <div className="c-cmd"><span className="c-prompt">$ </span>{cmdTokens && cmdTokens.length > 0 ? renderHighlightTokens(cmdTokens) : cmd}</div> : null}
+          {blocks.map((block, index) => (
+            <div key={index} className={block.cls || undefined}>
+              <ChunkedText text={block.text || "\u00a0"} />
+            </div>
+          ))}
+        </ScrollPane>
+        <ShellView toolCallId={tool.toolCallId} running={running} maxRows={TOOL_ROWS_MAX} />
+        <ToolWorkTape tool={tool} />
+      </div>
       <CommandChanges tool={tool} />
       <div className="tc-foot">
         {running ? (
@@ -757,9 +761,26 @@ function BashBody({ tool }: { tool: ToolView }) {
   );
 }
 
+/** Work Tape projected from the tool's own result details (shell trace, eval status events, change counts). */
+function ToolWorkTape({ tool }: { tool: ToolView }) {
+  const data = tool.result?.data;
+  const tape = useMemo(() => toolWorkTape(data), [data]);
+  return <WorkTapeDetailsView tape={tape} defaultOpen={tool.status === "running"} />;
+}
+
 function AskBody({ tool }: { tool: ToolView }) {
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const fields = toolFields(tool);
+  const rows = askFormRows(tool);
+  if (rows.length) return <div className="tc-ask ask-history">
+    {rows.map(row => <section key={row.name}>
+      <div className="ask-q">{row.question || row.name}</div>
+      {row.answer && <div className="ask-response"><Icon name="check" extra="sm" /><span>{row.answer}</span></div>}
+      {row.notes.map((note, index) => <div className="ask-response-note" key={index}>
+        <strong>{zh ? "备注" : "Note"}{note.option && note.option !== row.answer ? " · " + note.option : ""}</strong> {note.text}
+      </div>)}
+    </section>)}
+  </div>;
   const question = jsonString(fields.question) ?? jsonString(fields.prompt) ?? jsonString(fields.target) ?? "";
   const picked = askAnswer(tool);
   const raw = fields.options;
@@ -1154,6 +1175,7 @@ function EvalBody({ tool }: { tool: ToolView }) {
     <div className="tc-eval">
       {showBrowserReopen ? <BrowserReopenBar /> : null}
       <Kv pairs={[["status", fields.status], ["id", fields.id], ["duration", fields.durationMs]]} />
+      <ToolWorkTape tool={tool} />
       <CommandChanges tool={tool} />
       {!hasComputerMedia(tool) ? <MediaList value={fields.media ?? fields.image ?? fields.images ?? fields.screenshot ?? (fields.screenshotData !== undefined ? { data: fields.screenshotData, mimeType: fields.mimeType } : undefined)} alt={resolvedLanguage === "zh" ? "评估结果" : "Evaluation result"} /> : null}
       {cells.map((entry, index) => {
@@ -2003,7 +2025,13 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
         </div>
       </aside> : declineNotice?.kind === "user-refusal" ? <p className="tc-user-refusal" role="status"><Icon name="slash" extra="xs" />{t("toolInterceptor.denied")}</p> : null}
       {refusal ? <p role="status" className="tc-label">Edit refusal · {refusal}</p> : null}
-      {inner}
+      {tool.status === "running" && tool.askPreview ? <div className="tc-ask-preview" aria-live="polite">
+        <strong>{tool.askPreview.title ?? t("r195.ask.preview")}</strong>
+        {tool.askPreview.questions.map(question => <div key={question.id}>
+          <p>{question.prompt}</p>
+          {question.options?.map((option, i) => <span className="chip gray xs" key={i}>{option}</span>)}
+        </div>)}
+      </div> : inner}
       <ToolMedia tool={tool} />
     </ToolCardLive.Provider>
   );

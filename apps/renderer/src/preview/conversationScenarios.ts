@@ -12,14 +12,14 @@ export class PreviewConversationTree {
   private nodes = new Map<string, ConversationItem>();
   private leaf: string | null;
   private listeners = new Set<() => void>();
-  private undoLeaves = new Map<string, string | null>();
+  private undoHistory = new Map<string, { nodes: Map<string, ConversationItem>; leaf: string | null; landing: string | null }>();
   private serial = 0;
   private changed = false;
-  constructor(items: readonly ConversationItem[], public readonly id: string) {
+  constructor(items: readonly ConversationItem[], public readonly id: string, readonly sourceId = id, includeAlternative = true) {
     for (const item of items) this.nodes.set(item.itemId, item);
     this.leaf = items.at(-1)?.itemId ?? null;
     const user = [...items].reverse().find(item => item.kind === "message" && item.role === "user");
-    if (user?.kind === "message") {
+    if (includeAlternative && user?.kind === "message") {
       const { branchNav: _nav, richText: _rich, atomReferences: _atoms, ...base } = user;
       const alternate = { ...base, itemId: `${user.itemId}-alternative`, content: [text("Alternative approach")] };
       this.nodes.set(alternate.itemId, alternate);
@@ -29,9 +29,17 @@ export class PreviewConversationTree {
     for (const item of items) if (this.nodes.has(item.itemId)) this.nodes.set(item.itemId, item);
     for (const [id, item] of this.nodes) if (id.endsWith("-alternative") && item.kind === "message") this.nodes.set(id, { ...item, content: [text(zh ? "采用另一种方案，先分析，再修改。" : "Try another approach: analyze first, then make changes.")] });
   }
+  addPaths(paths: readonly import("@omp-studio/client-contract").SessionHistoryBranchSummary[]) {
+    for (const path of paths) {
+      if (path.isActive || !path.leafId) continue;
+      this.nodes.set(path.leafId, { kind: "message", itemId: path.leafId, role: "user",
+        parentId: "preview-extension-notice", createdAt: path.lastActiveAt, content: [text(path.firstPrompt)] });
+    }
+  }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private publish() { this.changed = true; for (const listener of this.listeners) listener(); }
   get untouched() { return !this.changed; }
+  currentLeaf = () => this.leaf;
   private branch(leaf = this.leaf): ConversationItem[] {
     const result: ConversationItem[] = [], seen = new Set<string>();
     while (leaf && !seen.has(leaf)) { seen.add(leaf); const item = this.nodes.get(leaf); if (!item) break; result.unshift(item); leaf = item.parentId; }
@@ -77,17 +85,37 @@ export class PreviewConversationTree {
     const item = this.nodes.get(targetId);
     if (!item) throw new Error("Unknown preview message");
     const rewindId = `preview-undo-${++this.serial}`;
-    this.undoLeaves.set(rewindId, this.leaf); this.leaf = item.parentId; this.publish();
-    return { rewindId, ...this.editor(targetId) };
+    const fill = this.editor(targetId);
+    const branch = this.branch();
+    const start = branch.findIndex(entry => entry.itemId === targetId);
+    if (start < 0) throw new Error("Message is not on the current branch");
+    this.undoHistory.set(rewindId, { nodes: this.nodes, leaf: this.leaf, landing: item.parentId });
+    if (this.undoHistory.size > 10) this.undoHistory.delete(this.undoHistory.keys().next().value!);
+    this.nodes = new Map(this.nodes);
+    const parents = new Set<string | null>();
+    const dropped = new Set(branch.slice(start).map(entry => entry.itemId));
+    for (const entry of this.nodes.values()) if (!dropped.has(entry.itemId)) parents.add(entry.parentId);
+    for (let i = branch.length - 1; i >= start; i--) {
+      const id = branch[i]!.itemId;
+      if (parents.has(id)) break;
+      this.nodes.delete(id);
+    }
+    this.leaf = item.parentId; this.publish();
+    return { rewindId, ...fill };
   }
-  undo(rewindId: string) { if (this.undoLeaves.has(rewindId)) { this.leaf = this.undoLeaves.get(rewindId)!; this.undoLeaves.delete(rewindId); this.publish(); } }
+  undo(rewindId: string) {
+    const saved = this.undoHistory.get(rewindId);
+    if (!saved || saved.landing !== this.leaf) throw new Error(isZh() ? "会话已改变，无法撤销回退。" : "The conversation changed. This rewind can no longer be undone.");
+    this.nodes = saved.nodes; this.leaf = saved.leaf; this.undoHistory.delete(rewindId); this.publish();
+  }
+  navigateBefore(targetId: string) { const item = this.nodes.get(targetId); if (item) { this.leaf = item.parentId; this.publish(); } }
   navigate(leafId: string) { if (this.nodes.has(leafId)) { this.leaf = leafId; this.publish(); } }
   append(item: ConversationItem) { this.nodes.set(item.itemId, { ...item, parentId: this.leaf }); this.leaf = item.itemId; this.publish(); }
   fork(mode: SessionForkMode, targetId?: string) {
     const target = targetId ? this.nodes.get(targetId) : undefined;
     const leaf = mode === "head" ? this.leaf : mode === "before-user" ? target?.parentId ?? null : target?.itemId ?? null;
     const items = this.branch(leaf);
-    const tree = new PreviewConversationTree([], `preview-fork-${crypto.randomUUID()}`);
+    const tree = new PreviewConversationTree([], `preview-fork-${crypto.randomUUID()}`, this.sourceId);
     tree.nodes = new Map(items.map(item => [item.itemId, item])); tree.leaf = leaf; tree.changed = true;
     return { tree, keptItemIds: items.map(item => item.itemId), ...(mode === "before-user" && targetId ? this.editor(targetId) : {}) };
   }

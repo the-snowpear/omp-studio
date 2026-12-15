@@ -1,3 +1,4 @@
+import { SidebarFold } from "../sidebar/SidebarFold";
 import { useOpenFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { useOpenFile } from "../files/fileLinks";
 import { dragFile, explorerChip } from "../files/fileDrag";
@@ -6,6 +7,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type PointerEvent as 
 import type { GitCommitChangesReadModel, GitCommitDiffReadModel, GitLogListReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
+import { RollingText } from "../RollingText";
 import { fileTypeOf, iconNameFor, isNoiseDir, isSensitive } from "../explorer-types";
 import { FileRowMenu, type FileMenuAction, type FileMenuController, type FileMenuTarget } from "../menus";
 import { GitCommitGraph } from "../git/GitCommitGraph";
@@ -104,9 +106,9 @@ function TreeNodes({ nodes, depth, prefix, expanded, onToggle, onFile, onAction,
                   />
                 </span>
               </div>
-              <div className="tree-children" role="group">
-                {node.children ? <TreeNodes nodes={node.children} depth={depth + 1} prefix={path} expanded={expanded} onToggle={onToggle} onFile={onFile} onAction={onAction} onDrag={onDrag} fileMenu={fileMenu} /> : null}
-              </div>
+              <SidebarFold open={open} tree>
+                {() => node.children ? <TreeNodes nodes={node.children} depth={depth + 1} prefix={path} expanded={expanded} onToggle={onToggle} onFile={onFile} onAction={onAction} onDrag={onDrag} fileMenu={fileMenu} /> : null}
+              </SidebarFold>
             </div>
           );
         }
@@ -150,7 +152,7 @@ export function PreviewFileTree({ label, search, onContext, onFileAction, worksp
   const tree = useMemo(() => getPreviewFileTree(zh), [zh]);
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     const next = new Set<string>();
-    collectOpen(getPreviewFileTree(zh), "", next);
+    collectOpen(tree, "", next);
     return next;
   });
   const openInViewer = useOpenFile();
@@ -247,10 +249,10 @@ export function PreviewTokenTrigger() {
   return (
     <>
       <span className="t-tok-icon" data-tip={`Token ↑${t.inputTokens} ↓${t.outputTokens} · ${t.cacheTokens} cache`}><Icon name="chart" /></span>
-      <span className="t-item"><Icon name="arrow-u" extra="sm" /><b>{t.inputTokens}</b></span>
-      <span className="t-item"><Icon name="arrow-d" extra="sm" /><b>{t.outputTokens}</b></span>
+      <span className="t-item"><Icon name="arrow-u" extra="sm" /><b><RollingText text={t.inputTokens} /></b></span>
+      <span className="t-item"><Icon name="arrow-d" extra="sm" /><b><RollingText text={t.outputTokens} /></b></span>
       <span className="t-sep" aria-hidden="true" />
-      <span className="t-item"><b>{t.cacheTokens}</b>&nbsp;cache</span>
+      <span className="t-item"><b><RollingText text={t.cacheTokens} /></b>&nbsp;cache</span>
     </>
   );
 }
@@ -259,8 +261,8 @@ export function PreviewContextTrigger() {
   const t = getPreviewTelemetry(useI18n().resolvedLanguage === "zh");
   return (
     <>
-      <span className="ctx-ring" style={{ ["--p" as string]: t.ctxPct }} aria-hidden="true" data-tip={`Context ${t.ctxPct}%`} />
-      <span className="t-item"><b>{t.ctxPct}%</b></span>
+      <span className="ctx-ring" style={{ ["--ctx-p" as string]: t.ctxPct }} aria-hidden="true" data-tip={`Context ${t.ctxPct}%`} />
+      <span className="t-item"><b><RollingText text={`${t.ctxPct}%`} order={t.ctxPct} /></b></span>
     </>
   );
 }

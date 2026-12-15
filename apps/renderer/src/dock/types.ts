@@ -1,7 +1,7 @@
 import type { ReactNode, PointerEvent } from "react";
 import type { IconName } from "../icons";
 
-export const PANEL_IDS = ["files", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw"] as const;
+export const PANEL_IDS = ["files", "file-browser", "changes", "git", "git-quick", "commit", "browser", "disassembler", "disassembler-quick", "computer", "agents", "agent-detail", "environment", "context", "context-viewer", "annotations", "local-files", "spill-output", "token-counter", "terminal", "jobs", "problems", "tests", "output", "logs", "pvlogs", "btw", "request-debug"] as const;
 export type FixedPanelId = typeof PANEL_IDS[number];
 /** Tools opened from the conversation first appear in a centered, focused window. */
 export const isFocusWindowPanel = (id: PanelId) => id === "context-viewer" || id === "annotations" || id === "local-files" || id === "spill-output";
@@ -26,18 +26,23 @@ export const isConversationPanelId = (id: string): id is ConversationPanelId => 
 export type DiagramPanelId = `diagram-view:${string}`;
 export type DiagramPanelDescriptor = { code: string };
 export const isDiagramPanelId = (id: string): id is DiagramPanelId => id.startsWith("diagram-view:");
+/** One `/tan` side task, popped out of the conversation; follows the live tan entity. */
+export type TanPanelId = `tan-view:${string}`;
+export type TanPanelDescriptor = { sessionId: string; tanId: string; name?: string };
+export const isTanPanelId = (id: string): id is TanPanelId => id.startsWith("tan-view:");
+export const tanPanelId = (sessionId: string, tanId: string): TanPanelId => `tan-view:${encodeURIComponent(JSON.stringify([sessionId, tanId]))}`;
 export type FilePanelId = `file-view:${string}`;
 export const isFilePanelId = (id: string): id is FilePanelId => id.startsWith("file-view:");
 export type FilePanelDescriptor = { source?: "system"; targetId: string | null; workspaceId: string; path: string; fileId: string; title: string; scope: "conversation" | "workspace"; line?: number; column?: number; fragment?: string; jump?: number; page?: number; scroll?: number; mode?: FileViewMode; time?: number };
 /** `preview` renders Markdown or the CSV grid; `split` is Markdown source beside its preview; `diff` is the working-tree patch. */
 export type FileViewMode = "preview" | "source" | "split" | "diff";
-export type PanelId = FixedPanelId | ScopedPanelId | AgentPanelId | BrowserPagePanelId | ConversationPanelId | FilePanelId | DiagramPanelId;
+export type PanelId = FixedPanelId | ScopedPanelId | AgentPanelId | BrowserPagePanelId | ConversationPanelId | FilePanelId | DiagramPanelId | TanPanelId;
 export const isAgentPanelId = (id: string): id is AgentPanelId => id.startsWith("agent-detail:");
 export const isBrowserPagePanelId = (id: string): id is BrowserPagePanelId => id.startsWith("browser-page:");
 /** Panels created per Agent or per web page rather than registered once. */
-export const isInstancePanelId = (id: string): id is AgentPanelId | BrowserPagePanelId | ConversationPanelId | FilePanelId | DiagramPanelId => isAgentPanelId(id) || isBrowserPagePanelId(id) || isConversationPanelId(id) || isFilePanelId(id) || isDiagramPanelId(id);
+export const isInstancePanelId = (id: string): id is AgentPanelId | BrowserPagePanelId | ConversationPanelId | FilePanelId | DiagramPanelId | TanPanelId => isAgentPanelId(id) || isBrowserPagePanelId(id) || isConversationPanelId(id) || isFilePanelId(id) || isDiagramPanelId(id) || isTanPanelId(id);
 /** These windows keep the conversation whose content they display during /new. */
-export const isSessionWindowPanel = (id: PanelId): boolean => isFocusWindowPanel(id) || id === "agent-detail" || isAgentPanelId(id) || isBrowserPagePanelId(id) || isConversationPanelId(id) || isDiagramPanelId(id);
+export const isSessionWindowPanel = (id: PanelId): boolean => isFocusWindowPanel(id) || id === "agent-detail" || isAgentPanelId(id) || isBrowserPagePanelId(id) || isConversationPanelId(id) || isDiagramPanelId(id) || isTanPanelId(id);
 export type AgentPanelTarget = {
   agentId: string;
   displayName?: string;
@@ -62,7 +67,7 @@ export type RailMode = "hidden" | "expanded" | "compact";
 export type DockRect = { x: number; y: number; width: number; height: number };
 export type DockGroup = { id: DockGroupId; panels: PanelId[]; active: PanelId };
 export type DockPinMode = "none" | "workspace" | "application" | "window" | "topmost";
-export type DockPin = { mode: Exclude<DockPinMode, "none">; owner?: string; workspace?: string; windowRect?: DockRect; coordinateVersion?: 1; returnMode?: "none" | "workspace" | "application"; agentPanels?: DockLayout["agentPanels"]; browserPages?: DockLayout["browserPages"]; fileViews?: DockLayout["fileViews"]; diagramViews?: DockLayout["diagramViews"] };
+export type DockPin = { mode: Exclude<DockPinMode, "none">; owner?: string; workspace?: string; windowRect?: DockRect; coordinateVersion?: 1; returnMode?: "none" | "workspace" | "application"; agentPanels?: DockLayout["agentPanels"]; browserPages?: DockLayout["browserPages"]; fileViews?: DockLayout["fileViews"]; diagramViews?: DockLayout["diagramViews"]; tanViews?: DockLayout["tanViews"] };
 export type DockFloat = DockGroup & { rect: DockRect; minimized: boolean; maximized: boolean; pin?: DockPin; windowId?: string };
 export type DockLocation = { region: DockRegionId | "float"; groupId?: string; index?: number; rect?: DockRect };
 export type CardPreferences = { collapsed: boolean; height: number | null; leftShare?: number };
@@ -81,6 +86,8 @@ export type DockLayout = {
   browserPages: Record<string, BrowserPageDescriptor>;
   fileViews: Record<string, FilePanelDescriptor>;
   diagramViews: Record<string, DiagramPanelDescriptor>;
+  /** Popped-out `/tan` cards; the live view comes from the session's tan entities. */
+  tanViews: Record<string, TanPanelDescriptor>;
   /** The page tab the user last focused; new pages land beside it. */
   lastBrowserPage?: BrowserPagePanelId;
   presetId: string;
@@ -98,6 +105,8 @@ export type DockTarget = DockLocation & { split?: "before" | "after"; ownerId?: 
 export type DockAction =
   | { type: "diagram-open"; panel: DiagramPanelId; descriptor: DiagramPanelDescriptor; rect?: DockRect }
   | { type: "diagram-close"; panels: DiagramPanelId[] }
+  | { type: "tan-open"; panel: TanPanelId; descriptor: TanPanelDescriptor; rect?: DockRect }
+  | { type: "tan-close"; panels: TanPanelId[] }
   | { type: "file-open"; panel: FilePanelId; descriptor: FilePanelDescriptor; rect?: DockRect; region?: "right" | "float" }
   | { type: "file-close"; panels: FilePanelId[] }
   | { type: "file-state"; panel: FilePanelId; patch: Partial<FilePanelDescriptor> }
@@ -129,5 +138,5 @@ export type PanelGlyph = { image?: string | undefined; state?: "busy" | "error" 
 /** Closing ends the panel's subject (a web page) instead of hiding the tool. */
 export type PanelClose = { run: () => void; label: string; tip: string; pending?: boolean | undefined; pendingTip?: string | undefined };
 export type PanelContentAdapter = { attach: (slot: HTMLElement, preview: boolean) => () => void; drag: (event: PointerEvent<HTMLElement>) => void; activate: () => void };
-export type PanelDefinition = { id: PanelId; title: string; menuTitle?: string; icon: IconName; /** An agent tab's agent: its mark is that agent's avatar. */ agentId?: string; meter?: boolean; minHeight?: number; initialHeight?: number; detail?: string; status?: string; stale?: boolean; compactLabel?: string; glyph?: PanelGlyph | undefined; close?: PanelClose | undefined; content?: PanelContentAdapter; render?: (visibility: PanelVisibility) => ReactNode };
+export type PanelDefinition = { chatCompatible?: boolean; id: PanelId; title: string; menuTitle?: string; icon: IconName; /** An agent tab's agent: its mark is that agent's avatar. */ agentId?: string; meter?: boolean; minHeight?: number; initialHeight?: number; detail?: string; status?: string; stale?: boolean; compactLabel?: string; glyph?: PanelGlyph | undefined; close?: PanelClose | undefined; content?: PanelContentAdapter; render?: (visibility: PanelVisibility) => ReactNode };
 export type DockSnapshot = { layout: DockLayout; preferences: DockPreferences; presets: DockPreset[]; scope: DockScope; preview: boolean; modalPanel: PanelId | null; canUndo: boolean; canRedo: boolean; modified: boolean };

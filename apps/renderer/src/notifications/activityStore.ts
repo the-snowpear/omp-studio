@@ -11,6 +11,10 @@
  * 3. Deep-link navigation when clicking an OS notification, tray item, or inbox row
  */
 
+import { openAppUpdateDialog } from "../settings/updateDialogState";
+import { componentPhaseLabel, displayUpdateMessage, type AppUpdateState } from "../settings/appUpdate";
+import type { I18nContextValue } from "../i18n";
+import { ServiceDismissals, type ServiceLocation } from "./serviceDismissals";
 import type {
   DesktopAttentionSession,
   DesktopAttentionSnapshot,
@@ -33,6 +37,7 @@ export type {
 export interface NotificationInboxItem {
   readonly id: string;
   readonly kind: DesktopNotificationKind;
+  readonly updateVersion?: string | undefined;
   readonly title: string;
   readonly body?: string;
   readonly workspaceName?: string;
@@ -67,12 +72,42 @@ export interface ActivityBackgroundTaskEntry {
   readonly failed: boolean;
   readonly previewUrl?: string;
   readonly startedAt?: number;
+  readonly endedAt?: number;
 }
 
 export interface ActivityUpdateProgress {
+  readonly phase: "downloading" | "verifying" | "applying" | "ready" | "failed";
   readonly label: string;
-  readonly ratio?: number;
-  readonly phase: string;
+  readonly detail?: string | undefined;
+  readonly ratio?: number | undefined;
+  readonly cancellable?: boolean;
+  readonly version?: string | undefined;
+}
+
+type Translate = I18nContextValue["t"];
+export const updateReadyTitle = (version: string | undefined, t: Translate) => version
+  ? t("appUpdate.readyNotificationTitle", { version: `v${version}` }) : t("appUpdate.readyNotificationTitleGeneric");
+
+/** Card lifetime is independent of the native progress bar. Preview uses the same projection. */
+export function projectUpdateActivity(state: AppUpdateState, t: Translate): ActivityUpdateProgress | null {
+  if (!state.hasAvailableUpdate || state.rollbackReady || state.preparingRollback) return null;
+  const version = state.hasDualComponents ? undefined : state.updateInfo?.version;
+  const detail = state.hasDualComponents && state.components ? Object.values(state.components).map(part =>
+    `${t(part.component === "app" ? "appUpdate.componentApp" : "appUpdate.componentRuntime")} · ${componentPhaseLabel(part, t)}${part.phase === "failed" && part.message ? `: ${part.message}` : ""}`,
+  ).join(" · ") : undefined;
+  if (state.applying) return { phase: "applying", label: t(state.updateInfo?.requiresSystemAuthorization ? "appUpdate.waitingAuthorization" : "appUpdate.restarting"), detail, version };
+  if (state.downloading) {
+    const verifying = state.activeComponent && state.components?.[state.activeComponent].phase === "verifying";
+    return { phase: verifying ? "verifying" : "downloading", label: t(verifying ? "appUpdate.phaseVerifying" : "appUpdate.downloadingInBackground"),
+      ratio: state.progressRatio, detail, cancellable: true, version };
+  }
+  if (state.downloadError || state.applyError || (state.components && Object.values(state.components).some(p => p.phase === "failed"))) {
+    const reason = displayUpdateMessage(state.downloadError ?? state.applyError, t);
+    const explanation = reason && detail && !detail.includes(reason) ? `${detail} · ${reason}` : detail ?? reason;
+    return { phase: "failed", label: t(state.applyError && !state.downloadError ? "appUpdate.applyFailed" : "appUpdate.prepareFailedShort"),
+      detail: explanation ?? t("appUpdate.prepareFailedHint"), version };
+  }
+  return state.allTargetsReady ? { phase: "ready", label: updateReadyTitle(version, t), detail: detail ?? t("appUpdate.readyClickToReview"), version } : null;
 }
 
 export type ActivityFocusRequest =
@@ -131,6 +166,7 @@ class ActivityHubStore {
   readonly #sessionScopes = new Map<string, readonly ActivitySessionEntry[]>();
   readonly #sessionScopeOwners = new Map<string, string>();
   readonly #taskScopes = new Map<string, readonly ActivityBackgroundTaskEntry[]>();
+  #dismissedServices = new ServiceDismissals();
   readonly #ptyWaitScopes = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
   #inbox: NotificationInboxItem[] = [];
@@ -215,12 +251,39 @@ class ActivityHubStore {
     if (this.#taskScopes.delete(scopeKey)) this.#commit();
   }
 
+  isServiceDismissed(location: ServiceLocation, taskKey: string): boolean {
+    return this.#dismissedServices.has(location, taskKey);
+  }
+
+  dismissFailedService(task: ActivityBackgroundTaskEntry): void {
+    if (task.kind !== "service" || task.active || !task.failed) return;
+    this.#dismissedServices.dismiss(task, task.key);
+    this.#applyDismissals();
+  }
+
+  syncServiceDismissals = (event?: StorageEvent): void => {
+    if (this.#dismissedServices.refresh(event?.key ?? null)) this.#applyDismissals();
+  };
+
+  #applyDismissals(): void {
+    this.#inbox = this.#inbox.map(item => {
+      const target = item.target;
+      if (!item.read && item.kind === "backgroundTask" && target?.focusKind === "background-task"
+        && target.itemKey?.startsWith("service:") && this.isServiceDismissed(target, target.itemKey)) return { ...item, read: true };
+      return item;
+    });
+    this.#commit();
+  }
+
   setUpdateProgress(progress: ActivityUpdateProgress | null): void {
     const prev = this.#updateProgress;
     if (
       prev?.label === progress?.label
       && prev?.ratio === progress?.ratio
       && prev?.phase === progress?.phase
+      && prev?.detail === progress?.detail
+      && prev?.version === progress?.version
+      && prev?.cancellable === progress?.cancellable
     ) {
       return;
     }
@@ -228,26 +291,12 @@ class ActivityHubStore {
     this.#commit();
   }
 
-  pushNotification(input: {
-    readonly kind: DesktopNotificationKind;
-    readonly title: string;
-    readonly body?: string;
-    readonly workspaceName?: string;
-    readonly sessionTitle?: string;
-    readonly occurredAt?: string;
-    readonly read?: boolean;
-    readonly target?: DesktopNotificationTarget;
-  }): NotificationInboxItem {
+  pushNotification(input: Omit<NotificationInboxItem, "id" | "occurredAt" | "read"> & { occurredAt?: string; read?: boolean }): NotificationInboxItem {
     const item: NotificationInboxItem = {
+      ...input,
       id: `notif:${++this.#seq}:${Date.now()}`,
-      kind: input.kind,
-      title: input.title,
-      ...(input.body === undefined ? {} : { body: input.body }),
-      ...(input.workspaceName === undefined ? {} : { workspaceName: input.workspaceName }),
-      ...(input.sessionTitle === undefined ? {} : { sessionTitle: input.sessionTitle }),
       occurredAt: input.occurredAt ?? new Date().toISOString(),
       read: input.read === true,
-      ...(input.target === undefined ? {} : { target: input.target }),
     };
     this.#inbox = [item, ...this.#inbox].slice(0, MAX_INBOX_ITEMS);
     this.#commit();
@@ -327,6 +376,7 @@ class ActivityHubStore {
   }
 
   navigate(target: DesktopNotificationTarget): void {
+    if (target.focusKind === "app-update") { openAppUpdateDialog(); return; }
     const action: DesktopShellAction = { kind: "navigate", target };
     if (this.#navigator) this.#applyAction(action, this.#navigator);
     else this.#pendingActions = [...this.#pendingActions.slice(-4), { action }];
@@ -361,9 +411,10 @@ class ActivityHubStore {
       this.recordFromMain(action.record);
       return;
     }
+    if (action.kind === "navigate") { this.navigate(action.target); return; }
     if (this.#navigator) {
       this.#applyAction(action, this.#navigator);
-    } else if (action.kind === "navigate" || action.kind === "new-chat") {
+    } else if (action.kind === "new-chat") {
       this.#pendingActions = [...this.#pendingActions.slice(-4), { action }];
     }
   }
@@ -380,6 +431,8 @@ class ActivityHubStore {
       ...(row.waitKind === undefined ? {} : { waitKind: row.waitKind }),
       ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
     }));
+    const update = snap.updateProgress;
+    const ratio = update && (update.phase === "downloading" || update.phase === "verifying" || update.phase === "applying") ? update.ratio : undefined;
     return {
       runningCount: snap.runningCount,
       waitingCount: snap.waitingCount,
@@ -387,13 +440,14 @@ class ActivityHubStore {
       unreadCount: snap.unreadCount,
       backgroundJobCount: snap.backgroundJobCount,
       ptyWaitCount: snap.ptyWaitCount,
-      ...(snap.updateProgress?.ratio === undefined ? {} : { progressRatio: snap.updateProgress.ratio }),
+      ...(ratio === undefined ? {} : { progressRatio: ratio }),
       ...(snap.focusedSessionId === undefined ? {} : { focusedSessionId: snap.focusedSessionId }),
       sessions,
     };
   }
 
   resetForTests(): void {
+    this.#dismissedServices = new ServiceDismissals();
     this.#sessionScopes.clear();
     this.#sessionScopeOwners.clear();
     this.#taskScopes.clear();
@@ -434,7 +488,12 @@ class ActivityHubStore {
     );
 
     const backgroundTasks: ActivityBackgroundTaskEntry[] = [];
-    for (const rows of this.#taskScopes.values()) backgroundTasks.push(...rows);
+    for (const rows of this.#taskScopes.values()) {
+      for (const task of rows) {
+        if (task.kind === "service" && !task.active && task.failed && this.isServiceDismissed(task, task.key)) continue;
+        backgroundTasks.push(task);
+      }
+    }
 
     let runningCount = 0;
     let waitingCount = 0;
@@ -520,8 +579,13 @@ function sameTaskList(a: readonly ActivityBackgroundTaskEntry[], b: readonly Act
     if (
       left.key !== right.key
       || left.state !== right.state
+      || left.targetId !== right.targetId
+      || left.workspaceId !== right.workspaceId
+      || left.previewUrl !== right.previewUrl
       || left.active !== right.active
       || left.failed !== right.failed
+      || left.startedAt !== right.startedAt
+      || left.endedAt !== right.endedAt
       || left.label !== right.label
     ) {
       return false;

@@ -1,5 +1,17 @@
+import {
+	isWorkbenchViewKind,
+	type WorkbenchView,
+	type WorkbenchViewKind,
+	type WorkbenchViewResults,
+} from "./generated/contracts/runtime-views";
 import type { ComposerMentionCategory, ComposerMentionResult } from "./generated/contracts/composer-mentions";
-import type { SessionRewindPreview } from "./generated/contracts/runtime-views";
+import type {
+	SessionBranchGraph,
+	SessionBranchComparison,
+	SessionRewindTargetOptions,
+} from "./generated/contracts/session-tree";
+import type { LiveRequestDiagnostics, LiveRequestDiagnosticsInput } from "./generated/contracts/process-diagnostics";
+import type { ComposerImageStage, SessionRewindPreview } from "./generated/contracts/runtime-views";
 import { type ChromeRelayHostOperation, type ChromeRelayHostStatus } from "./chrome-relay-host-protocol";
 import { ARCHIVE_QUERY_KINDS, type ArchiveQueryOperation, type ArchiveQueryResultMap } from "./archive-protocol";
 import type { WebMcpListOptions, StudioWebMcpCatalog } from "./webmcp-protocol";
@@ -36,6 +48,7 @@ export interface PromptCacheStatus {
 	tier: "short" | "long";
 	touchedAt: number;
 	ttlMs?: number;
+	keepaliveActive?: boolean;
 	cachedTokens: number;
 	nextTokens: number;
 	warming?: { state: "scheduled" | "refreshing" | "inactive"; nextWarmAt?: number; stopsAt?: number; reason?: string };
@@ -69,6 +82,11 @@ export interface StudioAgentMessages {
 
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
+	| ComposerImageStage
+	| { kind: "runtime.views.workbenchRead"; sessionId: string; read: WorkbenchView }
+	| ({ kind: "diagnostics.request.read" } & LiveRequestDiagnosticsInput)
+	| { kind: "tan.list"; sessionId: string }
+	| { kind: "tan.get"; sessionId: string; tanId: string }
 	| Extract<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }>
 	| ArchiveQueryOperation
 	| Extract<SelectiveCommitOperation, { kind: keyof SelectiveCommitQueryInputMap }>
@@ -92,8 +110,11 @@ export type RuntimeViewOperation =
 	| { kind: "session.lease.read"; sessionId: string; targetSessionIds: string[] }
 	| { kind: "extensions.links.list"; sessionId: string; sourceSessionId?: string; agentId?: string }
 	| { kind: "browser.webmcp.list"; sessionId: string; pageId: string; options?: WebMcpListOptions }
+	| { kind: "loop.draftHold"; sessionId: string; holding: boolean }
 	| { kind: "session.cache.get"; sessionId: string }
-	| { kind: "session.rewind.preview"; sessionId: string; targetId: string }
+	| ({ kind: "session.rewind.preview"; sessionId: string; targetId: string } & SessionRewindTargetOptions)
+	| { kind: "session.tree.graph"; sessionId: string }
+	| { kind: "session.tree.compare"; sessionId: string; forkPointId: string; branchLeafIds?: readonly string[] }
 	| {
 			kind: "shell.view.read";
 			sessionId: string;
@@ -113,8 +134,10 @@ export interface RuntimeViewResultMap
 		ModelServicesQueryResultMap,
 		SelectiveCommitQueryResultMap,
 		PromptHistoryQueryResultMap {
+	"runtime.views.workbenchRead": WorkbenchViewResults[WorkbenchViewKind];
 	"browser.relayHost.status": ChromeRelayHostStatus;
 	"composer.attachment.import": { uri: string; path: string; pending?: boolean };
+	"composer.image.stage": { staged: boolean };
 	"composer.mentions.read": ComposerMentionResult;
 	"runtime.close.confirm": { allowed: boolean };
 	"interaction.form.read": { form: InteractionForm };
@@ -124,8 +147,14 @@ export interface RuntimeViewResultMap
 	"session.lease.read": RuntimeFeatureResultMap["session.lease.inspect"];
 	"extensions.links.list": { schemes: string[] };
 	"browser.webmcp.list": StudioWebMcpCatalog;
+	"loop.draftHold": { holding: boolean };
+	"tan.list": { items: import("./generated/contracts/tan").TanSessionView[] };
+	"tan.get": { tan: import("./generated/contracts/tan").TanSessionView };
+	"diagnostics.request.read": LiveRequestDiagnostics;
 	"session.cache.get": { cache: PromptCacheStatus | null };
 	"session.rewind.preview": SessionRewindPreview;
+	"session.tree.graph": SessionBranchGraph;
+	"session.tree.compare": SessionBranchComparison;
 	"shell.view.read": { available: boolean; presentation?: ShellVizPresentation; reason?: string };
 	"shell.view.release": { released: true };
 	"live.webrtc.connect": { audioId: string; sdpAnswer: string; state: LiveAudioState };
@@ -134,12 +163,17 @@ export interface RuntimeViewResultMap
 	"live.webrtc.release": LiveAudioState;
 }
 export const RUNTIME_VIEW_KINDS = [
+	"runtime.views.workbenchRead",
+	"diagnostics.request.read",
+	"tan.list",
+	"tan.get",
 	"browser.relayHost.status",
 	...ARCHIVE_QUERY_KINDS,
 	...SELECTIVE_COMMIT_QUERY_KINDS,
 	...PROMPT_HISTORY_QUERY_KINDS,
 	...MODEL_SERVICES_QUERY_KINDS,
 	"composer.attachment.import",
+	"composer.image.stage",
 	"composer.mentions.read",
 	"runtime.close.confirm",
 	"interaction.form.read",
@@ -149,8 +183,11 @@ export const RUNTIME_VIEW_KINDS = [
 	"session.lease.read",
 	"extensions.links.list",
 	"browser.webmcp.list",
+	"loop.draftHold",
 	"session.cache.get",
 	"session.rewind.preview",
+	"session.tree.graph",
+	"session.tree.compare",
 	"shell.view.read",
 	"shell.view.release",
 	"live.webrtc.connect",
@@ -162,12 +199,83 @@ export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["k
 	return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
 }
 
-const COMPOSER_MENTION_CATEGORIES = new Set<string>(["files", "models", "chat", "vcs", "mcp", "ssh", "secrets"]);
+const COMPOSER_MENTION_CATEGORIES = new Set<string>(["files", "models", "chat", "vcs", "int", "mcp", "ssh", "secrets"]);
 /** Single Bridge control frame is capped at 1 MiB; keep chunk payloads well beneath it. */
 const MAX_ATTACHMENT_CHUNK_BASE64 = 768 * 1024;
 
+export function checkRewindOptions(operation: Record<string, unknown>): void {
+	if (
+		operation.granularity !== undefined &&
+		!["turn", "message", "thinking", "assistantText", "toolCall"].includes(String(operation.granularity))
+	)
+		throw Error("Invalid rewind granularity");
+	if (
+		operation.blockIndex !== undefined &&
+		(!Number.isSafeInteger(operation.blockIndex) || Number(operation.blockIndex) < 0)
+	)
+		throw Error("Invalid rewind block");
+	if (operation.toolCallId !== undefined && (typeof operation.toolCallId !== "string" || !operation.toolCallId))
+		throw Error("Invalid rewind tool");
+	if (operation.summaryInstructions !== undefined && typeof operation.summaryInstructions !== "string")
+		throw Error("Invalid rewind instructions");
+	for (const key of ["stopInFlight", "summarizeBranch", "reopenAsk"])
+		if (operation[key] !== undefined && typeof operation[key] !== "boolean") throw Error("Invalid rewind option");
+}
+
 export function validateRuntimeViewOperation(operation: Record<string, unknown>): void {
+	if (operation.kind === "runtime.views.workbenchRead") {
+		const read = operation.read as Record<string, unknown> | undefined;
+		if (
+			typeof operation.sessionId !== "string" ||
+			!operation.sessionId ||
+			!read ||
+			typeof read.kind !== "string" ||
+			!isWorkbenchViewKind(read.kind) ||
+			(read.sessionId !== undefined && read.sessionId !== operation.sessionId)
+		)
+			throw new Error("Invalid workbench read");
+		return;
+	}
+	if (operation.kind === "diagnostics.request.read") {
+		if (
+			typeof operation.sessionId !== "string" ||
+			!operation.sessionId ||
+			(operation.agentId !== undefined && (typeof operation.agentId !== "string" || !operation.agentId)) ||
+			(operation.mode !== undefined && !["request", "logs", "raw-sse"].includes(String(operation.mode))) ||
+			(operation.cursor !== undefined && (!Number.isSafeInteger(operation.cursor) || Number(operation.cursor) < 0))
+		)
+			throw Error("Invalid request diagnostics source or cursor");
+		return;
+	}
+	if (operation.kind === "tan.list" || operation.kind === "tan.get") {
+		if (
+			typeof operation.sessionId !== "string" ||
+			!operation.sessionId ||
+			(operation.kind === "tan.get" && (typeof operation.tanId !== "string" || !operation.tanId))
+		)
+			throw new Error("Invalid tangent lookup");
+		return;
+	}
+	if (operation.kind === "loop.draftHold") {
+		if (typeof operation.holding !== "boolean" || typeof operation.sessionId !== "string" || !operation.sessionId)
+			throw new Error("Invalid loop draft hold");
+		return;
+	}
+	if (operation.kind === "session.tree.graph" || operation.kind === "session.tree.compare") {
+		if (typeof operation.sessionId !== "string" || !operation.sessionId) throw Error("Missing tree session");
+		if (
+			operation.kind === "session.tree.compare" &&
+			(typeof operation.forkPointId !== "string" ||
+				!operation.forkPointId ||
+				(operation.branchLeafIds !== undefined &&
+					(!Array.isArray(operation.branchLeafIds) ||
+						!operation.branchLeafIds.every(id => typeof id === "string"))))
+		)
+			throw Error("Invalid comparison target");
+		return;
+	}
 	if (operation.kind === "session.rewind.preview") {
+		checkRewindOptions(operation);
 		if (
 			typeof operation.sessionId !== "string" ||
 			!operation.sessionId ||
@@ -192,7 +300,7 @@ export function validateRuntimeViewOperation(operation: Record<string, unknown>)
 		}
 		return;
 	}
-	if (operation.kind === "composer.attachment.import") {
+	if (operation.kind === "composer.attachment.import" || operation.kind === "composer.image.stage") {
 		if (typeof operation.sessionId !== "string" || !operation.sessionId || operation.sessionId.length > 128) {
 			throw new Error("Invalid attachment session");
 		}
@@ -212,18 +320,30 @@ export function validateRuntimeViewOperation(operation: Record<string, unknown>)
 			if (typeof operation.uploadId !== "string") throw new Error("Aborting an upload requires an upload id");
 			return;
 		}
-		if (
-			typeof operation.name !== "string" ||
-			!operation.name ||
-			operation.name.length > 255 ||
-			operation.name.includes("\0")
-		) {
-			throw new Error("Invalid attachment name");
-		}
-		const dot = operation.name.lastIndexOf(".");
-		const extension = dot > 0 ? operation.name.slice(dot) : "";
-		if (!/^\.[a-z0-9]{1,10}$/iu.test(extension)) {
-			throw new Error("Attachment needs a file extension");
+		if (operation.kind === "composer.image.stage") {
+			if (
+				typeof operation.uploadId !== "string" ||
+				typeof operation.final !== "boolean" ||
+				!Number.isSafeInteger(operation.offset) ||
+				typeof operation.data !== "string" ||
+				!operation.data ||
+				(!operation.final && operation.data.endsWith("="))
+			)
+				throw new Error("Invalid image fragment");
+		} else {
+			if (
+				typeof operation.name !== "string" ||
+				!operation.name ||
+				operation.name.length > 255 ||
+				operation.name.includes("\0")
+			) {
+				throw new Error("Invalid attachment name");
+			}
+			const dot = operation.name.lastIndexOf(".");
+			const extension = dot > 0 ? operation.name.slice(dot) : "";
+			if (!/^\.[a-z0-9]{1,10}$/iu.test(extension)) {
+				throw new Error("Attachment needs a file extension");
+			}
 		}
 		if (
 			typeof operation.data !== "string" ||

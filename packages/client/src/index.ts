@@ -31,3 +31,7 @@ export {
   selectComposerTerminal,
   type ComposerReceiptView,
 } from "./receipt-selectors.js";
+
+export { promptImagePlan, submitPromptWithImages } from "./prompt-images.js";
+
+export { launchDraftWorktree, WorktreeCancelled, type DraftWorktreeChoice, type WorktreeLaunchOptions } from "./worktree-launch.js";

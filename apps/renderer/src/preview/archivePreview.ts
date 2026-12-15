@@ -28,6 +28,38 @@ export function previewArchiveSessions(zh = isZh()): NativeArchiveSession[] {
       status: "interrupted",
       truncated: false,
     },
+    {
+      id: "sess-91d3b5",
+      title: zh ? "统一设置页的运行时配置行" : "Unify runtime rows on the settings page",
+      project: "omp-studio",
+      created: "2026-10-06T02:10:00.000Z",
+      modified: "2026-10-06T07:25:00.000Z",
+      messages: 52,
+      status: "complete",
+      recap: zh ? "所有原生设置行已改用同一布局；列表值改为可展开编辑器，脏状态才显示应用与还原。" : "Every native setting row now shares one layout; list values open an inline editor with Apply and Revert only when dirty.",
+      truncated: false,
+    },
+    {
+      id: "sess-2be7c4",
+      title: zh ? "排查统计面板在离线时的回退" : "Investigate the stats dashboard offline fallback",
+      project: "omp-web",
+      created: "2026-10-05T10:00:00.000Z",
+      modified: "2026-10-05T10:48:00.000Z",
+      messages: 11,
+      status: "failed",
+      recap: zh ? "本机统计服务未启动导致 iframe 空白；需要提供重试和在浏览器打开的入口。" : "The local stats service was down, leaving the iframe blank; needs Retry and Open-in-browser actions.",
+      truncated: false,
+    },
+    {
+      id: "sess-6f0a1e",
+      title: zh ? "整理 0.2.17 发布说明" : "Draft the 0.2.17 release notes",
+      project: "omp-studio",
+      created: "2026-10-04T06:00:00.000Z",
+      modified: "2026-10-04T06:40:00.000Z",
+      messages: 9,
+      status: "complete",
+      truncated: false,
+    },
   ];
 }
 export function previewArchiveTexts(
@@ -55,6 +87,27 @@ export function previewArchiveTexts(
       at: "2026-10-07T12:00:00.000Z",
       sessionId: "sess-4a8f20",
       project: "omp-studio",
+      truncated: false,
+    },
+    {
+      text:
+        view === "recaps"
+          ? zh ? "设置行统一为左侧说明、右侧控件；配置键可复制。" : "Setting rows now put the description left and the control right; config keys are copyable."
+          : zh ? "把所有运行时设置行统一成同一个行系统。" : "Bring every runtime setting row onto one row system.",
+      at: "2026-10-06T07:25:00.000Z",
+      sessionId: "sess-91d3b5",
+      project: "omp-studio",
+      ...(view === "prompts" ? { uses: 3 } : {}),
+      truncated: false,
+    },
+    {
+      text:
+        view === "recaps"
+          ? zh ? "统计服务离线时显示原因与重试入口。" : "Show the reason and a Retry action when the stats service is offline."
+          : zh ? "统计面板打不开时给出原因和重试。" : "Explain why the stats dashboard fails to open and offer a retry.",
+      at: "2026-10-05T10:48:00.000Z",
+      sessionId: "sess-2be7c4",
+      project: "omp-web",
       truncated: false,
     },
   ];

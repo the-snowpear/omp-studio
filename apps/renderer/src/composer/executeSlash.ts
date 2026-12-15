@@ -1,5 +1,6 @@
 import type { CommandName, OperatorInvokeOutcome, PromptImageInput, StudioClient, ThreadId } from "@omp-studio/client-contract";
-import { bindSlashTypedCommand, isDestructiveMemoryClear, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "./commands";
+import { recordCommandUse } from "./commandFrecency";
+import { bindSlashTypedCommand, hasAvailableBuiltin, isDestructiveMemoryClear, isSessionModeCommand, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "./commands";
 import { selectiveCommitHandoff, type SelectiveCommitIntent } from "../commit/commitIntent";
 import { waitReceipt } from "../hostError";
 
@@ -29,21 +30,32 @@ export type SlashExecution = {
   readonly onInvokeError: (command: StudioSlashCommand, error: unknown) => void;
   readonly onBindError: (message: string) => void;
   readonly prepareSession?: () => Promise<string | void>;
+  readonly fromUnboundDraft?: boolean;
 };
 
 /** One slash dispatch and domain-completion pipeline for Composer and the Capabilities catalog. */
 export async function executeSlashCommand(command: StudioSlashCommand, args: string, context: SlashExecution): Promise<boolean> {
   // Local files remain available even while the Runtime is waiting for input.
   if (command.ui === "local-files") { context.onNativeUi("local-files", args.trim()); return true; }
+  // OMP v19.5.0: `/move` (alias `/cd`) opens the folder picker, `/handoff --local`
+  // the editable local hand-off, `/perf [days]` the perf tab; all carry their args.
+  if (command.ui === "session-move" || command.ui === "perf-diagnostics") { context.onNativeUi(command.ui, args.trim()); return true; }
+  if (command.name === "handoff" && /^--local(?:\s|$)/u.test(args.trim())) { context.onNativeUi("local-handoff", args.trim().replace(/^--local\s*/u, "")); return true; }
   if (command.availability === "disabled") {
     context.onUnavailable(command);
     return false;
   }
+  recordCommandUse(command.name);
   const destructive = command.risk === "destructive" || isDestructiveMemoryClear(command, args);
   if (destructive && !context.preview && !context.onConfirmDestructive(command, args)) return false;
   const execute = resolveSlashExecute(command, args, context.zh);
   if (execute.kind === "none") return false;
   if (execute.kind === "error") { context.onBindError(execute.error); return false; }
+  const coldMode = context.fromUnboundDraft && isSessionModeCommand(command);
+  if (coldMode && (execute.kind !== "typed" || execute.name !== command.typed?.name)) {
+    context.onBindError(context.zh ? "此操作需要会话中已有的目标。" : "This action requires an existing goal in a session.");
+    return false;
+  }
   if (execute.kind === "native-ui") {
     context.onNativeUi(execute.ui, execute.ui === "scheduled-prompts" ? args.trim() : undefined);
     return true;
@@ -76,8 +88,18 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     );
     if (!bound.ok) { context.onBindError(bound.error); return false; }
     const sessionId = await context.prepareSession?.() ?? context.sessionId;
-    if (bound.name.startsWith("session.schedule.") || bound.name.startsWith("session.sampling.")) {
-      return context.onTyped({ ...bound, input: { ...bound.input, sessionId } });
+    if (coldMode) {
+      // The cold menu is an intent, not a grant from the newly attached Runtime.
+      const [manifest, capabilities] = await Promise.all([
+        context.client.query("commands.getManifest", {}), context.client.query("capabilities.get", {}),
+      ]);
+      if (!hasAvailableBuiltin(manifest, command) || !capabilities.capabilities.some(entry => entry.id === bound.name && entry.grade !== "unavailable")) {
+        context.onUnavailable(command);
+        return false;
+      }
+    }
+    if (bound.name === "secrets.session.remove" || bound.name.startsWith("session.schedule.") || bound.name.startsWith("session.sampling.")) {
+      return context.onTyped({ name: bound.name, input: { ...bound.input, sessionId } });
     }
     return context.onTyped(bound);
   }

@@ -4,7 +4,6 @@ import { isEnoent, isRecord, logger } from "@oh-my-pi/pi-utils";
 import { ChangeJournal, type ChangeRecord } from "../../commit/selective/journal";
 import { changedRegionsWithin, toLines } from "../../commit/selective/attribution";
 import type { AgentSession } from "../../session/agent-session";
-import { expandModelMentionTags } from "../../session/model-mention-syntax";
 import type { SessionEntry } from "../../session/session-entries";
 import { isUserRequestEntry } from "../../session/transcript/transcript-entry";
 import { replaceFileAtomically, writeFileAtomically } from "../../utils/atomic-file";
@@ -16,9 +15,9 @@ import type {
 } from "../generated/contracts/commands";
 import type { SessionRewindFileChange, SessionRewindPreview } from "../generated/contracts/runtime-views";
 import { runtimeText } from "../locale";
-import { editorImagesFrom } from "./fork-service";
-import { publicRichText } from "./session-transcript-service";
-import { persistActiveLeaf } from "./tree-service";
+import { persistActiveLeaf, StudioTreeService } from "./tree-service";
+import type { SessionRewindTargetOptions } from "../generated/contracts/session-tree";
+import { USER_INTERRUPT_LABEL } from "../../session/messages";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const PREVIEW_TTL = 5 * 60_000;
@@ -29,6 +28,8 @@ type PlannedFile = { view: SessionRewindFileChange; restore?: string | null; dis
 type Preview = { sessionId: string; expires: number; view: SessionRewindPreview; files: PlannedFile[] };
 type SavedContent = string | null | { gzip: string };
 type UndoFile = { path: string; before: SavedContent; after: SavedContent; mode: number };
+type HistoryChange = { index: number; before: SessionEntry; after?: SessionEntry };
+type HistoryCut = { changes: HistoryChange[]; inheritedThroughEntryId?: string };
 type UndoRecord = {
 	id: string;
 	sessionId: string;
@@ -37,6 +38,7 @@ type UndoRecord = {
 	newLeafId: string | null;
 	status: "pending" | "completed" | "undone";
 	files: UndoFile[];
+	history?: HistoryCut;
 };
 type FileWrite = { path: string; before: FileState; after: string | null; afterMode?: number };
 
@@ -149,7 +151,10 @@ function hasUntrackedShell(entries: readonly SessionEntry[]): boolean {
 export class StudioRewindService {
 	#previews = new Map<string, Preview>();
 	#busy = false;
-	constructor(private readonly session: AgentSession) {}
+	constructor(
+		private readonly session: AgentSession,
+		private readonly tree = new StudioTreeService(session),
+	) {}
 
 	#idle(): void {
 		if (this.session.isStreaming)
@@ -172,18 +177,146 @@ export class StudioRewindService {
 			);
 		return dir;
 	}
-	#target(targetId: string): { branch: SessionEntry[]; dropped: SessionEntry[]; target: SessionEntry } {
-		const branch = this.session.sessionManager.getBranch();
-		const at = branch.findIndex(entry => entry.id === targetId && isUserRequestEntry(entry));
-		if (at < 0)
-			throw new StudioRewindError(
+	#target(targetId: string, options: SessionRewindTargetOptions) {
+		const manager = this.session.sessionManager;
+		const branch = manager.getBranch();
+		const at = branch.findIndex(entry => entry.id === targetId);
+		const granularity = options.granularity ?? "turn";
+		const target = manager.getEntry(targetId);
+		const unavailable = () =>
+			new StudioRewindError(
 				"INVALID_ARGUMENT",
-				runtimeText(
-					"回退目标必须是当前分支上的用户请求。",
-					"The rewind target must be a user request on the active branch.",
-				),
+				runtimeText("该回退选点不在可用的会话记录中。", "The selected rewind point is unavailable."),
 			);
-		return { branch, dropped: branch.slice(at), target: branch[at]! };
+		if (!target || (granularity === "turn" && (at < 0 || !isUserRequestEntry(target)))) throw unavailable();
+		const message = target.type === "message" ? target.message : undefined;
+		let keepPart: number | undefined;
+		if (granularity === "thinking" || granularity === "assistantText" || granularity === "toolCall") {
+			if (message?.role !== "assistant") throw unavailable();
+			keepPart =
+				options.blockIndex ??
+				(granularity === "toolCall" && options.toolCallId
+					? message.content.findIndex(block => block.type === "toolCall" && block.id === options.toolCallId)
+					: -1);
+			const block = message.content[keepPart];
+			if (
+				block?.type !== (granularity === "assistantText" ? "text" : granularity) ||
+				(options.toolCallId !== undefined && (block.type !== "toolCall" || block.id !== options.toolCallId))
+			)
+				throw unavailable();
+		} else if (
+			options.blockIndex !== undefined ||
+			(options.toolCallId !== undefined && message?.role !== "toolResult")
+		)
+			throw unavailable();
+		if (granularity === "message" && !message && !isUserRequestEntry(target) && target.type !== "compaction")
+			throw unavailable();
+		const exactLeaf = granularity === "message" && isUserRequestEntry(target);
+		const landing =
+			granularity === "turn" ? target.parentId : exactLeaf ? target.id : this.session.resolveForkLeaf(target.id);
+		let path = landing === null ? [] : manager.getBranch(landing);
+		if (keepPart !== undefined && message?.role === "assistant") {
+			const calls = new Set(
+				message.content.slice(0, keepPart + 1).flatMap(block => (block.type === "toolCall" ? [block.id] : [])),
+			);
+			const cutAt = path.findIndex(entry => entry.id === target.id);
+			path = path.filter(
+				(entry, index) =>
+					index <= cutAt ||
+					(entry.type === "message" && entry.message.role === "toolResult" && calls.has(entry.message.toolCallId)),
+			);
+		}
+		const kept = new Set(path.map(entry => entry.id));
+		const dropped = branch.filter(entry => !kept.has(entry.id));
+		const lastTurn = path.findLast(isUserRequestEntry)?.id;
+		let owner: string | undefined;
+		const dropsPartOfTurn = branch.some(entry => {
+			if (isUserRequestEntry(entry)) owner = entry.id;
+			return owner === lastTurn && entry.type === "message" && !kept.has(entry.id);
+		});
+		const partialTurnId =
+			granularity !== "turn" && (keepPart !== undefined || dropsPartOfTurn) ? lastTurn : undefined;
+		return { branch, dropped, target, landing, keepPart, exactLeaf, partialTurnId };
+	}
+
+	/** Only the private suffix can go. A sibling below the selection still owns its entire prefix. */
+	#historyCut(dropped: readonly SessionEntry[], landing: string | null): HistoryCut {
+		const manager = this.session.sessionManager;
+		const entries = manager.getEntriesView();
+		const removed = new Set(dropped.map(entry => entry.id));
+		const protectedIds = new Set<string>();
+		for (const entry of entries) {
+			if (
+				removed.has(entry.id) ||
+				entry.type === "model_usage" ||
+				entry.type === "custom" ||
+				entry.type === "sampling_change"
+			)
+				continue;
+			let parent = entry.parentId;
+			while (parent && !protectedIds.has(parent)) {
+				protectedIds.add(parent);
+				removed.delete(parent);
+				parent = manager.getEntry(parent)?.parentId ?? null;
+			}
+		}
+		const changes: HistoryChange[] = [];
+		for (const [index, before] of entries.entries()) {
+			const reparent = before.parentId !== null && removed.has(before.parentId);
+			const reset = before.activeLeafId != null && removed.has(before.activeLeafId);
+			if (removed.has(before.id) && before.type !== "model_usage") {
+				// Reserve the turn identity so its old journal writes never match a later time-window fallback.
+				const after: SessionEntry | undefined = isUserRequestEntry(before)
+					? {
+							type: "custom",
+							customType: "studio-rewound-turn",
+							data: before.id,
+							id: crypto.randomUUID(),
+							parentId: landing,
+							activeLeafId: landing,
+							timestamp: before.timestamp,
+						}
+					: manager.discardedUsage(before, landing);
+				changes.push({ index, before, after });
+			} else if (reparent || reset || removed.has(before.id)) {
+				changes.push({
+					index,
+					before,
+					after: { ...before, ...(reparent && { parentId: landing }), activeLeafId: landing },
+				});
+			}
+		}
+		return { changes, inheritedThroughEntryId: manager.getHeader()?.inheritedThroughEntryId };
+	}
+
+	/** Invert the sparse edit in journal order, leaving later cursor and bookkeeping appends intact. */
+	#applyCut(cut: HistoryCut, restore: boolean): Promise<void> {
+		const manager = this.session.sessionManager;
+		return manager.replaceHistoryAtomically(
+			entries => {
+				const result: SessionEntry[] = [];
+				let cursor = 0;
+				for (const { index, before, after } of cut.changes) {
+					while ((restore ? result.length : cursor) < index) {
+						if (!entries[cursor]) throw conflict();
+						result.push(entries[cursor++]!);
+					}
+					const expected = restore ? after : before;
+					if (expected && entries[cursor++]?.id !== expected.id) throw conflict();
+					const replacement = restore ? before : after;
+					if (replacement) result.push(replacement);
+				}
+				for (; cursor < entries.length; cursor++) result.push(entries[cursor]!);
+				if (!restore) {
+					const removed = new Set(
+						cut.changes.filter(change => change.before.id !== change.after?.id).map(change => change.before.id),
+					);
+					if (result.some(entry => entry.parentId && removed.has(entry.parentId))) throw conflict();
+				}
+				return result;
+			},
+			restore ? cut.inheritedThroughEntryId : undefined,
+		);
 	}
 
 	/** Resolve every existing parent afresh; missing ancestors are permitted for recreation. */
@@ -250,28 +383,37 @@ export class StudioRewindService {
 		}
 	}
 
-	async preview(input: { sessionId: string; targetId: string }): Promise<SessionRewindPreview> {
+	async preview(
+		input: { sessionId: string; targetId: string } & SessionRewindTargetOptions,
+	): Promise<SessionRewindPreview> {
 		const manager = this.session.sessionManager;
 		if (input.sessionId !== manager.getSessionId()) throw conflict();
-		const { branch, dropped, target } = this.#target(input.targetId);
+		const { branch, dropped, target, landing, partialTurnId } = this.#target(input.targetId, input);
 		const leaf = manager.getLeafId();
 		const turns = new Set(dropped.filter(isUserRequestEntry).map(entry => entry.id));
 		const journal = ChangeJournal.at(this.#artifacts());
 		const records = await journal.read();
-		const start = Date.parse(target.timestamp);
+		const start = dropped.length ? Date.parse(dropped[0]!.timestamp) : Infinity;
 		let end = -Infinity;
 		for (const entry of branch) {
 			const at = Date.parse(entry.timestamp);
 			if (Number.isFinite(at)) end = Math.max(end, at);
 		}
-		const selected = new Map<ChangeRecord, "exact" | "approximate">();
+		const selected = new Map<ChangeRecord, "exact" | "approximate" | "partial">();
 		const byPath = new Map<string, ChangeRecord[]>();
+		const rewoundTurns = new Set<string>();
+		for (const entry of manager.getEntriesView()) {
+			if (entry.type === "custom" && entry.customType === "studio-rewound-turn" && typeof entry.data === "string")
+				rewoundTurns.add(entry.data);
+		}
 		for (const record of records) {
+			if (record.turnEntryId && rewoundTurns.has(record.turnEntryId)) continue;
 			if (record.turnEntryId && manager.getEntry(record.turnEntryId) !== undefined) {
 				if (turns.has(record.turnEntryId)) selected.set(record, "exact");
+				else if (record.turnEntryId === partialTurnId) selected.set(record, "partial");
 			} else if (record.at >= start && record.at <= end) {
 				// Old journals can contain a child's turn ID, which is not part of the root tree.
-				selected.set(record, "approximate");
+				selected.set(record, partialTurnId ? "partial" : "approximate");
 			}
 			const key = path.resolve(manager.getCwd(), record.path);
 			const list = byPath.get(key) ?? [];
@@ -295,6 +437,10 @@ export class StudioRewindService {
 			};
 			try {
 				view = { ...view, path: (await this.#safePath(file)).relative };
+				if (span.some(record => selected.get(record) === "partial")) {
+					files.push({ view: { ...view, status: "unrevertible", reason: "partial_turn" } });
+					continue;
+				}
 				const prefix = chain.slice(0, last + 1);
 				const writes = await journal.snapshots(prefix);
 				const offset = prefix.length - (writes?.length ?? 0);
@@ -373,7 +519,11 @@ export class StudioRewindService {
 		const view: SessionRewindPreview = {
 			targetId: target.id,
 			previousLeafId: leaf,
-			newLeafId: target.parentId,
+			newLeafId: landing,
+			...(input.granularity && { granularity: input.granularity }),
+			...(input.blockIndex !== undefined && { blockIndex: input.blockIndex }),
+			...(input.toolCallId && { toolCallId: input.toolCallId }),
+			...(input.reopenAsk !== undefined && { reopenAsk: input.reopenAsk }),
 			droppedTurns: turns.size,
 			droppedMessages: dropped.filter(entry => entry.type === "message" || entry.type === "custom_message").length,
 			droppedTurnIds: [...turns],
@@ -490,30 +640,52 @@ export class StudioRewindService {
 			);
 	}
 
-	execute(input: SessionRewindExecuteInput): Promise<SessionRewindResult> {
-		this.#idle();
-		return this.session.runIdleHistoryTransaction(() => this.#execute(input));
+	#checkedPreview(input: SessionRewindExecuteInput) {
+		const preview = input.previewToken ? this.#previews.get(input.previewToken) : undefined;
+		if (
+			input.previewToken &&
+			(!preview ||
+				preview.expires < Date.now() ||
+				preview.sessionId !== this.session.sessionId ||
+				preview.view.targetId !== input.targetId ||
+				preview.view.granularity !== input.granularity ||
+				preview.view.blockIndex !== input.blockIndex ||
+				preview.view.toolCallId !== input.toolCallId ||
+				preview.view.previousLeafId !== this.session.sessionManager.getLeafId())
+		)
+			throw conflict();
+		return preview;
 	}
 
-	async #execute(input: SessionRewindExecuteInput): Promise<SessionRewindResult> {
+	async execute(input: SessionRewindExecuteInput, commandId = "rewind"): Promise<SessionRewindResult> {
+		if (this.session.isStreaming && input.stopInFlight) {
+			this.#target(input.targetId, input);
+			this.#checkedPreview(input);
+			const { previewToken: _token, ...selection } = input;
+			let result: SessionRewindResult;
+			await this.session.withQueueDrainPaused(async () => {
+				await this.session.abort({ reason: USER_INTERRUPT_LABEL, preserveQueuedInput: true });
+				// An abort may append a terminal message. Only file restoration must re-confirm a changed baseline.
+				result = await this.session.runIdleHistoryTransaction(() =>
+					this.#execute(input.restoreFiles ? input : selection, commandId),
+				);
+			});
+			return result!;
+		}
+		this.#idle();
+		return this.session.runIdleHistoryTransaction(() => this.#execute(input, commandId));
+	}
+
+	async #execute(input: SessionRewindExecuteInput, commandId: string): Promise<SessionRewindResult> {
 		this.#idle();
 		if (this.#busy) throw conflict();
 		this.#busy = true;
 		try {
 			const manager = this.session.sessionManager;
-			this.#target(input.targetId);
-			let preview = input.previewToken ? this.#previews.get(input.previewToken) : undefined;
-			if (
-				input.previewToken &&
-				(!preview ||
-					preview.expires < Date.now() ||
-					preview.sessionId !== manager.getSessionId() ||
-					preview.view.targetId !== input.targetId ||
-					preview.view.previousLeafId !== manager.getLeafId())
-			)
-				throw conflict();
+			const { exactLeaf, keepPart, dropped, landing } = this.#target(input.targetId, input);
+			let preview = this.#checkedPreview(input);
 			if (!preview) {
-				const fresh = await this.preview({ sessionId: manager.getSessionId(), targetId: input.targetId });
+				const fresh = await this.preview({ ...input, sessionId: manager.getSessionId() });
 				preview = this.#previews.get(fresh.previewToken)!;
 			}
 			const selected = new Set(
@@ -542,6 +714,9 @@ export class StudioRewindService {
 				previousLeafId: manager.getLeafId(),
 				newLeafId: preview.view.newLeafId,
 				status: "pending",
+				// The branch map always supplies an explicit granularity. Its operations remain navigations.
+				...(input.granularity === undefined &&
+					!input.summarizeBranch && { history: this.#historyCut(dropped, landing) }),
 				files: writes.map(write => ({
 					path: write.path,
 					before: pack(write.before.text),
@@ -551,21 +726,29 @@ export class StudioRewindService {
 			};
 			await this.#save(record); // Durable recovery for conversation-only rewinds too, before any workspace write.
 			const written: FileWrite[] = [];
+			let cutApplied = false;
 			try {
 				for (const write of writes) {
 					this.#idle();
 					await this.#write(write);
 					written.push(write);
 				}
-				// Navigation rebuilds the registry without the dropped branch's mentions.
-				const selectors = new Map(this.session.modelMentions.map(mention => [mention.agent, mention.selector]));
-				const result = await this.session.navigateTree(input.targetId, {
-					allowAskReopen: false,
-					requireIdle: true,
+				const result = await this.tree.navigate(commandId, {
+					targetId: input.targetId,
+					exactLeaf,
+					keepPart,
+					reopenAsk: input.reopenAsk ?? false,
+					summarize: input.summarizeBranch,
+					customInstructions: input.summaryInstructions,
 				});
-				if (result.cancelled || result.aborted || manager.getLeafId() !== record.newLeafId)
+				if (result.cancelled || result.aborted)
 					throw new StudioRewindError("COMMAND_BLOCKED", runtimeText("回退已取消。", "Rewind was cancelled."));
-				await persistActiveLeaf(manager);
+				record.newLeafId = manager.getLeafId();
+				if (record.history?.changes.length) {
+					if (record.newLeafId !== landing) throw conflict();
+					await this.#applyCut(record.history, false);
+					cutApplied = true;
+				}
 				record.status = "completed";
 				await this.#save(record);
 				await this.#prune().catch(error => logger.warn("Rewind undo retention failed", { error: String(error) }));
@@ -573,13 +756,10 @@ export class StudioRewindService {
 					rewindId: record.id,
 					previousLeafId: record.previousLeafId,
 					newLeafId: record.newLeafId,
-					...(result.editorText === undefined
-						? {}
-						: { editorText: expandModelMentionTags(result.editorText, agent => selectors.get(agent)) }),
-					...(result.editorRichText === undefined
-						? {}
-						: { editorRichText: publicRichText(result.editorRichText) }),
-					editorImages: editorImagesFrom(result.editorImages),
+					...(result.editorText === undefined ? {} : { editorText: result.editorText }),
+					...(result.editorRichText === undefined ? {} : { editorRichText: result.editorRichText }),
+					editorImages: result.editorImages ?? [],
+					...(result.askReanswerCommitted && { askReanswerCommitted: true }),
 					fileRevert: {
 						restoredPaths: written.map(write => write.path),
 						skippedPaths: preview.files
@@ -588,6 +768,7 @@ export class StudioRewindService {
 					},
 				};
 			} catch (error) {
+				if (cutApplied) await this.#applyCut(record.history!, true);
 				await this.#rollback(written, record.previousLeafId);
 				await fs.unlink(path.join(this.#artifacts(), "rewind-undo", `${record.id}.json`));
 				throw error;
@@ -638,14 +819,23 @@ export class StudioRewindService {
 			await this.#save(record);
 			const written: FileWrite[] = [];
 			try {
-				await this.#navigate(record.previousLeafId);
 				for (const write of writes) {
 					this.#idle();
 					await this.#write(write);
 					written.push(write);
 				}
-				record.status = "undone";
-				await this.#save(record);
+				const cut = record.history;
+				if (cut?.changes.length) await this.#applyCut(cut, true);
+				try {
+					await this.#navigate(record.previousLeafId);
+					await this.#save({ ...record, status: "undone", history: undefined });
+				} catch (error) {
+					if (cut?.changes.length) {
+						if (manager.getLeafId() !== record.newLeafId) await this.#navigate(record.newLeafId);
+						await this.#applyCut(cut, false);
+					}
+					throw error;
+				}
 				return {
 					rewindId: record.id,
 					previousLeafId: record.newLeafId,

@@ -37,6 +37,17 @@ function clientOf(model: ExtensibilityReadModel = inventory()): StudioClient {
 }
 
 describe("SkillsDrawer real-mode draft join", () => {
+  it("uses configured skills for a cold draft even when the last session is still live", async () => {
+    const client = clientOf();
+    const onRemoveSkill = vi.fn();
+    render(<PreviewModeProvider switchEnabled>
+      <SkillsDrawer open client={client} onClose={() => undefined} runtimeSessionId="previous" useConfiguredSkills
+        draftSkills={new Set(["commit-msg"])} onRemoveSkill={onRemoveSkill} />
+    </PreviewModeProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "从当前草稿移除 commit-msg" }));
+    expect(onRemoveSkill).toHaveBeenCalledWith("commit-msg");
+  });
+
   it("加入 inserts a skill into the current draft and 移出 removes it", async () => {
     const onInsertSkill = vi.fn();
     const onRemoveSkill = vi.fn();

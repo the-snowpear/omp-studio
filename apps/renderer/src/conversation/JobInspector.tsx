@@ -41,7 +41,7 @@ export function JobInspector({ job, client, sessionId, available, previewInspect
   presentation?: "details" | "process";
   document?: Document;
 }) {
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
   const { marks } = usePreviewMode();
   const surfaceDocument = useSurfaceDocument();
   const doc = ownerDocument ?? surfaceDocument;
@@ -161,11 +161,12 @@ export function JobInspector({ job, client, sessionId, available, previewInspect
       : shown.inputDetection === "unknown" ? <p className="ji-input-foot">{zh ? "此系统无法自动判断终端是否等待输入，可直接在上方输入。" : "This system cannot detect whether the console is waiting; you can still type above."}</p> : null}
   </form> : null;
   const streamSelector = shown?.streams?.length ? <AppSelect className="select ji-stream-select" aria-label={zh ? "输出流" : "Output stream"} value={streamId} onChange={event => setStreamId(event.target.value)}>
-    <option value="">{zh ? "标准输出" : "Command output"}</option>
+    <option value="">{t("r195.jobs.followLive")}</option>
+    <option value="out">{t("r195.jobs.pinMain")}</option>
     {shown.streams.map(stream => <option key={stream.id} value={stream.id}>{stream.kind === "file" ? stream.consumer : `${stream.producer} → ${stream.consumer}`} · {formatStreamBytes(stream.bytes)}</option>)}
   </AppSelect> : null;
   const waiting = shown?.waitingForInput ? <span className="ji-waiting" role="status"><StatePill tone="warn" live>{zh ? "等待键盘输入" : "Waiting for input"}</StatePill></span> : null;
-  const output = preview && streamId ? previewJobStreamOutput(shown?.streams?.find(stream => stream.id === streamId)?.consumer ?? streamId, zh) : shown?.output;
+  const output = preview && streamId && streamId !== "out" ? previewJobStreamOutput(shown?.streams?.find(stream => stream.id === streamId)?.consumer ?? streamId, zh) : shown?.output;
   const steps = shown ? <>
     {shown.actions ? <ActionsSteps view={shown.actions} zh={zh} parentStatus={job.status} /> : null}
     {shown.taskSteps ? <details className="ji-task-phases" key={`${job.id}:${job.generation}`}>

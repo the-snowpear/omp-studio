@@ -13,7 +13,11 @@
 
 ### 1. 启动进程采样
 
-双击项目根目录的 **[采集会话切换.cmd](../采集会话切换.cmd)**。
+从项目根目录运行以下 PowerShell 命令：
+
+```powershell
+powershell.exe -NoProfile -File scripts\capture-session-switch.ps1
+```
 
 它按程序路径识别 OMP 主进程，并排除 Renderer、GPU 等子进程，不依赖窗口标题或开发者工具是否打开。最多记录 120 秒；通常不用填 PID，找到多个 OMP 实例时才会列出进程让你选。它不会启动、关闭或重启任何应用。
 

@@ -1,3 +1,11 @@
+import { cfgDisplayStepSummaries } from "../../modes/settings";
+import { journalCompletion } from "../../session/model-usage-journal";
+import {
+	buildStepDigest,
+	normalizeStepSummary,
+	requestStepSummary,
+	STEP_SUMMARY_PURPOSE,
+} from "../../step-summary/step-summarizer";
 import { runtimeText } from "../locale";
 import { sendStudioBtwInjection } from "../services/btw-injection";
 import { isAgentViewSession, isLocalAgentSession, type AgentViewSession } from "../../session/agent-session-handle";
@@ -196,7 +204,8 @@ export function createStudioRuntimeServices({
 	);
 	const fork = new StudioForkService(session, forkGrants);
 	const tree = new StudioTreeService(session, interaction, fork);
-	const rewind = new StudioRewindService(session);
+	const rewind = new StudioRewindService(session, tree);
+	workbench.views.draftHold = holding => loop.setDraftHold(holding);
 	workbench.views.rewindReader = operation => rewind.preview(operation);
 	const handoff = new StudioHandoffService(session);
 	const fastPrewalk = new StudioFastPrewalkService(session);
@@ -211,6 +220,7 @@ export function createStudioRuntimeServices({
 	const omfg = createStudioOmfgService(session, interaction);
 	const registry = AgentRegistry.global();
 	const tan = createStudioTanService(session, registry, tanCustomTools);
+	workbench.views.tan = tan;
 	const toolSession = studioToolSession(session);
 	const { agents, jobs } = createStudioAgentServices(session, registry, interaction, toolSession);
 	workbench.agentHub = agents;
@@ -254,6 +264,37 @@ export function createStudioRuntimeServices({
 			reserveCompactionId: () => localManager()?.reserveCompactionId() ?? crypto.randomUUID().slice(-8),
 			releaseCompactionId: id => {
 				localManager()?.releaseCompactionId(id);
+			},
+			captionStep: async (event, id) => {
+				const owner = currentTarget();
+				if (
+					!isLocalAgentSession(owner) ||
+					!cfgDisplayStepSummaries.get(owner.settings) ||
+					owner.isAborting ||
+					event.message.role !== "assistant"
+				)
+					return undefined;
+				const manager = owner.sessionManager;
+				const sessionId = manager.getSessionId();
+				const digest = buildStepDigest(event.message, event.toolResults, owner.obfuscator);
+				await owner.settleInFlightMessagePersistence();
+				if (owner.isDisposed || manager.getSessionId() !== sessionId || !manager.getEntry(id)) return undefined;
+				const journal = journalCompletion(
+					{
+						appendModelUsage: manager.appendModelUsage.bind(manager),
+						getSessionId: () => sessionId,
+						getLeafId: () => id,
+					},
+					{ purpose: STEP_SUMMARY_PURPOSE, role: "tiny" },
+				);
+				const reply = await requestStepSummary(owner, digest, journal);
+				return reply && manager.getSessionId() === sessionId && manager.getBranch().some(entry => entry.id === id)
+					? normalizeStepSummary(reply)
+					: undefined;
+			},
+			persistedCompactionMethod: id => {
+				const entry = target.sessionManager.getBranch().findLast(entry => entry.id === id);
+				return entry?.type === "compaction" ? entry.method : undefined;
 			},
 			lookupPersistedCompactionId: ({ summary }) => {
 				const manager = target.sessionManager;
@@ -323,6 +364,7 @@ export function createStudioRuntimeServices({
 					if (nextSessionId !== loopSessionId) {
 						loopSessionId = nextSessionId;
 						if (loop.state() !== undefined) loop.disable();
+						loop.setDraftHold(false);
 					}
 					if (typeof session.sessionManager.clearReservedMessageIds === "function") {
 						session.sessionManager.clearReservedMessageIds();

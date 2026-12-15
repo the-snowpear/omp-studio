@@ -16,6 +16,7 @@ import type {
 import type { ModelAuthProvider, ModelAuthProvidersResult, ModelProviderRoster } from "@omp-studio/studio-protocol";
 
 import { ModelConfigPage } from "./ModelConfigPage";
+import { bindConnectionReads } from "./conversationWorkspace/projectReads";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
@@ -46,8 +47,7 @@ afterEach(() => {
 
 const T0 = "2026-08-20T00:00:00.000Z";
 
-/* Mounting the whole page brings the CodeMirror YAML editor with it, which is
-   slow enough under a loaded parallel suite to trip the 5s default. */
+// Editor interactions load CodeMirror on demand.
 vi.setConfig({ testTimeout: 30_000 });
 
 function gateway(): ModelProviderRecord {
@@ -152,7 +152,9 @@ it.each([
   const header = expand.closest<HTMLElement>(".pv-head")!;
   const models = header.parentElement!.querySelector(".pv-models-shell")!;
 
+  expect(models.querySelector(".pm-row")).toBeNull();
   fireEvent.click(header.querySelector(".pv-title")!);
+  expect(models.querySelectorAll(".pm-row")).toHaveLength(count);
   expect(expand.getAttribute("aria-expanded")).toBe("true");
   expect(models.getAttribute("aria-hidden")).toBe("false");
 
@@ -264,6 +266,103 @@ function fakeClient(probe: ModelDiscoveryResult | Error = PROBE_OK, modelConfig?
     readonly command: ReturnType<typeof vi.fn>;
   };
 }
+
+it("shows cached providers during revalidation, then applies the new authoritative roster", async () => {
+  const client = fakeClient();
+  const model = { ...readModel(), availability: { status: "verified", source: "runtime" } } as const;
+  const next = Promise.withResolvers<ModelConfigReadModel>();
+  const models = vi.fn().mockResolvedValueOnce(model).mockReturnValue(next.promise);
+  client.query.mockImplementation(async name => name === "models.get" ? models() : { agents: [] });
+  bindConnectionReads(client, { subscribe: () => () => {} } as unknown as StudioClient);
+  const page = <ModelConfigPage client={client} sessionId="same" workspaceId="project" runtimeAvailable />;
+  const first = render(page);
+  await screen.findByText("Company Gateway");
+  first.unmount();
+  const second = render(page);
+  expect(screen.getByText("Company Gateway")).toBeTruthy();
+  expect(second.container.querySelector(".pv-list.is-pending")).toBeNull();
+  expect(models).toHaveBeenCalledTimes(2);
+  next.resolve({ ...model, contentHash: "updated", providers: [{ ...gateway(), name: "Updated Gateway" }] });
+  await screen.findByText("Updated Gateway");
+  expect(client.command).not.toHaveBeenCalled();
+  expect(client.query.mock.calls.filter(([name]) => name === "agents.definitions.get")).toHaveLength(2);
+});
+
+it("keeps unverified providers neutral and re-reads the attached Runtime after a draft refresh", async () => {
+  const offline = { ...gateway(), status: "offline" as const, models: [] };
+  const cold: ModelConfigReadModel = { ...readModel(), providers: [offline], availableModels: [], availability: { status: "unverified", source: "none" } };
+  const client = fakeClient(PROBE_OK, cold);
+  bindConnectionReads(client, { subscribe: () => () => {} } as unknown as StudioClient);
+  const receipt = Promise.withResolvers<void>();
+  client.command.mockImplementation(async () => {
+    await receipt.promise;
+    return { requestId: "refresh" };
+  });
+  const page = (language: "en" | "zh", connected = false) => <I18nProvider forcedLanguage={language}>
+    <ModelConfigPage client={client} workspaceId="project" sessionId={connected ? "attached" : undefined} runtimeAvailable={connected} />
+  </I18nProvider>;
+  const view = render(page("zh"));
+  expect(await screen.findByText("未验证")).toBeTruthy();
+  expect(screen.queryByText(/0 个可用|离线/)).toBeNull();
+  expect(view.container.querySelector(".pv-card.is-error")).toBeNull();
+  view.rerender(page("en"));
+  expect(screen.getByText("Unverified")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Refresh model status" })).toBeTruthy();
+  view.rerender(page("zh"));
+  fireEvent.click(screen.getByRole("button", { name: "刷新模型状态" }));
+  expect(client.command).toHaveBeenCalledWith("models.discovery.refresh", {});
+  const verified = { status: "verified", source: "runtime", sessionId: "attached" } as const;
+  const pending = Promise.withResolvers<ModelConfigReadModel>();
+  const read = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ...readModel(), availability: { ...verified, total: 1 } });
+  client.query.mockImplementation(async name => name === "models.get" ? read() : { agents: [] });
+  view.rerender(page("zh", true));
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  receipt.resolve();
+  expect(await screen.findByText(/1 个可用/)).toBeTruthy();
+  pending.resolve(cold);
+  await waitFor(() => expect(screen.queryByText("未验证")).toBeNull());
+  expect(screen.getByRole("button", { name: "刷新授权目录" })).toBeTruthy();
+});
+
+it("distinguishes verified empty results from connection failures and disabled providers", async () => {
+  const providers = (["offline", "connection-failed", "disabled"] as const).map((status, index) => ({
+    ...gateway(), id: `gateway${index}`, status, enabled: status !== "disabled", models: [],
+  }));
+  const client = fakeClient(PROBE_OK, { ...readModel(), providers, availableModels: [], availability: { status: "verified", source: "runtime", total: 0 } });
+  render(<I18nProvider forcedLanguage="en"><ModelConfigPage client={client} /></I18nProvider>);
+  expect(await screen.findByText("No available models")).toBeTruthy();
+  expect(screen.getByText("Connection failed")).toBeTruthy();
+  expect(screen.getByText(/3 providers · 0 available/)).toBeTruthy();
+  expect(screen.queryByText("Offline")).toBeNull();
+});
+
+it("refreshes a connected provider through its own session and reports a failed refresh without losing the roster", async () => {
+  const client = fakeClient(new Error("Catalog temporarily unavailable"), {
+    ...readModel(), availability: { status: "verified", source: "runtime", sessionId: "live", total: 1 },
+  });
+  const capabilities = { capabilities: [{ id: "models.available.refresh", grade: "stable" }] } as ClientBootstrap["capabilityManifest"];
+  render(<I18nProvider forcedLanguage="en"><ModelConfigPage client={client} sessionId="live" runtimeAvailable capabilities={capabilities} /></I18nProvider>);
+  await screen.findByText("Company Gateway");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh authorized models" }));
+  expect(await screen.findByText("Catalog temporarily unavailable")).toBeTruthy();
+  expect(client.command).toHaveBeenCalledWith("models.available.refresh", { sessionId: "live" });
+  expect(screen.getByText("Company Gateway")).toBeTruthy();
+  expect(screen.queryByText("Offline")).toBeNull();
+});
+
+it("uses one legacy model read for an unverified connected roster across tab changes", async () => {
+  const client = fakeClient(PROBE_OK, { ...readModel(), availability: { status: "unverified", source: "none" } });
+  Object.assign(client, { getState: () => ({ commands: {
+    "req-runtime.models.list": { status: "completed", result: { result: { models: [], total: 0 } } },
+  } }) });
+  render(<ModelConfigPage client={client} sessionId="old" runtimeAvailable />);
+  await waitFor(() => expect(client.command).toHaveBeenCalledWith("runtime.models.list", { limit: 200 }));
+  fireEvent.click(document.getElementById("mcTabRoles")!);
+  await screen.findByRole("tabpanel", { name: /角色/ });
+  fireEvent.click(document.getElementById("mcTabProviders")!);
+  await screen.findByText("Company Gateway");
+  expect(client.command.mock.calls.filter(([name]) => name === "runtime.models.list")).toHaveLength(1);
+});
 
 it("saves only the edited global provider limit from the main form while a session override is active", async () => {
   const key = "providers.maxInFlightRequests";
@@ -410,7 +509,7 @@ it("searches and replaces an unavailable preview model with the keyboard without
   const client = fakeClient();
   const { container } = render(<PreviewModeProvider switchEnabled><ModelConfigPage client={client} /></PreviewModeProvider>);
   fireEvent.click(document.getElementById("mcTabRoles")!);
-  const rolePanel = document.getElementById("mcPanelRoles") as HTMLElement;
+  const rolePanel = await screen.findByRole("tabpanel", { name: /角色/ });
   await waitFor(() => expect(rolePanel.hidden).toBe(false), { container: rolePanel });
   const roleControls = within(rolePanel);
   const row = roleControls.getByRole("button", { name: "编辑 Designer" }).closest(".role-row") as HTMLElement;
@@ -560,7 +659,7 @@ describe("ModelConfigPage 自动获取模型", () => {
   it("applies gray recommendations to the model draft and the provider YAML save, including provenance", async () => {
     const { client, container } = await openEditor();
     fireEvent.click(screen.getByRole("button", { name: "添加模型" }));
-    fireEvent.change(await screen.findByPlaceholderText("如 gpt-example"), { target: { value: "glm-5" } });
+    fireEvent.change(await screen.findByPlaceholderText("如 gpt-example", {}, { timeout: 5000 }), { target: { value: "glm-5" } });
     const context = await screen.findByRole("spinbutton", { name: "上下文窗口" }) as HTMLInputElement;
     await waitFor(() => expect(context.placeholder).toBe("131072"));
     expect(context.value).toBe("");
@@ -825,4 +924,52 @@ describe("ModelConfigPage YAML 卡片随表单实时更新", () => {
     expect(String(input.text)).not.toContain("baseUrl");
     expect(input.overlay).toMatchObject({ id: "gateway", endpointUrl: "" });
   });
+});
+
+it.each([["9", 9], ["off", "off"], ["", null]])("writes image fallback %s with the expected file hash", async (text, value) => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const client = fakeClient(PROBE_OK, {
+    ...readModel(), contentHash: "saved-hash", fallbackImageCountBudget: 5,
+    providers: [{ ...gateway(), deprecation: { status: "sunset", sunsetDate: "2026-01-01", message: "Use gateway B" } }],
+  });
+  render(<PreviewModeProvider switchEnabled><I18nProvider forcedLanguage="en"><ModelConfigPage client={client} /></I18nProvider></PreviewModeProvider>);
+  expect(await screen.findByText("Retired")).toBeTruthy();
+  expect(screen.getByText("January 1, 2026")).toBeTruthy();
+  expect(screen.getByText("Use gateway B")).toBeTruthy();
+  const field = screen.getByLabelText("Default image limit per request") as HTMLInputElement;
+  expect(field.value).toBe("5");
+  fireEvent.change(field, { target: { value: "0" } });
+  const save = within(field.form!).getByRole<HTMLButtonElement>("button", { name: "Save" });
+  expect(save.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: text } });
+  fireEvent.click(save);
+  await waitFor(() => expect(client.command).toHaveBeenCalledWith("models.yml.write", { expectedHash: "saved-hash", fallbackImageCountBudget: value }));
+});
+
+it("keeps preview image limits local and localizes provider notices in place", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const client = fakeClient();
+  const page = (language: "zh" | "en") => <PreviewModeProvider switchEnabled><I18nProvider forcedLanguage={language}>
+    <ModelConfigPage client={client} />
+  </I18nProvider></PreviewModeProvider>;
+  const view = render(page("zh"));
+  const field = await screen.findByLabelText("每次请求的默认图片上限") as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "off" } });
+  fireEvent.click(within(field.form!).getByRole("button", { name: "保存" }));
+  expect(screen.getByText("2026年12月29日")).toBeTruthy();
+  view.rerender(page("en"));
+  expect(screen.getByText("December 29, 2026")).toBeTruthy();
+  expect(screen.getByText("Retiring soon")).toBeTruthy();
+  expect(field.value).toBe("off");
+  view.rerender(page("zh"));
+  expect(screen.getByText("即将停服")).toBeTruthy();
+  fireEvent.click(screen.getByRole("heading", { name: /原生供应商目录/ }));
+  selectOption(await screen.findByRole("combobox", { name: "原生供应商" }), /Inception/);
+  expect(screen.getAllByText("2026年12月29日")).toHaveLength(2);
+  view.rerender(page("en"));
+  expect(screen.getAllByText("Retiring soon")).toHaveLength(2);
+  view.rerender(page("zh"));
+  expect(screen.getAllByText("即将停服")).toHaveLength(2);
+  expect(field.value).toBe("off");
+  expect(client.command).not.toHaveBeenCalled();
 });

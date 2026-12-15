@@ -4,6 +4,7 @@ import { nextBrowserReference, serializeBrowserReference } from "./browserRefere
 import { gitCommitReferenceLabel, nextGitCommitReference, serializeGitCommitReference } from "./gitCommitReference";
 import type { ComposerChip, ComposerDoc, ComposerNode, ComposerSnapshot, PromptImage } from "./types";
 import { isZh } from "../i18n";
+import { SKILL_TOKEN_RE } from "../skills/skillUsage";
 import { nextSessionReference, sessionChipWire, sessionReferenceChip, sessionReferenceLabel, SESSION_REFERENCE_START } from "./sessionReference";
 import { nextSessionUri, referenceProse } from "./sessionUri";
 import { emptyDoc, emptySnapshot, fileLabel, newChipId } from "./types";
@@ -142,7 +143,6 @@ export function snapshotIsEmpty(snapshot: ComposerSnapshot): boolean {
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/iu;
 const MENTION_BOUNDARY = /[\s([{<"'`]/u;
 const IMAGE_TOKEN_RE = /\[(?:图|Img)(\d+)\]/gu;
-const SKILL_TOKEN_RE = /\/skill:([^\s/]+(?:\/[^\s/]+)?)(?=\s|$)/gu;
 const MENTION_TOKEN_RE = /@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/gu;
 
 function isMentionBoundary(text: string, index: number): boolean {
@@ -272,7 +272,7 @@ function nextSerializedToken(text: string, from: number, zh: boolean, session: C
       label: defaultImageChipLabel(Number(image[1]), zh),
     });
   }
-  const skill = firstMatch(SKILL_TOKEN_RE.source, "gu", text, from, (match) => isSkillBoundary(text, match.index));
+  const skill = firstMatch(SKILL_TOKEN_RE.source, "gu", text, from);
   if (skill?.index !== undefined && skill[1] !== undefined) {
     consider(skill.index, skill.index + skill[0].length, {
       id: newChipId(),
@@ -355,6 +355,11 @@ export function chipCopyToken(chip: ComposerChip): string {
 }
 
 /** Join adjacent text nodes; drop empty text. Used after DOM reads. */
+/** The editable gap after a capsule is part of the draft, including before first mount. */
+export function needsEditingSpacer(chip: ComposerChip): boolean {
+  return !["mode", "github", "git-commit", "browser", "session"].includes(chip.kind);
+}
+
 export function normalizeDoc(doc: ComposerDoc): ComposerDoc {
   const nodes: Array<ComposerDoc["nodes"][number]> = [];
   for (const node of doc.nodes) {
@@ -370,5 +375,5 @@ export function normalizeDoc(doc: ComposerDoc): ComposerDoc {
       nodes.push(node);
     }
   }
-  return nodes.length === 0 ? emptyDoc() : { nodes };
+  return nodes.length === 0 ? emptyDoc() : { ...doc, nodes };
 }

@@ -41,6 +41,8 @@ export type SecretAtom = {
 	readonly ref?: string;
 };
 export type SecretsOperation =
+	| { kind: "secrets.session.list"; sessionId: string }
+	| { kind: "secrets.session.remove"; sessionId: string; ref: number | string }
 	| { kind: "secrets.detectPaste"; sessionId: string; text: string }
 	| { kind: "secrets.register"; sessionId: string; atom?: SecretAtom; value?: string; name?: string }
 	| { kind: "secrets.listMeta"; sessionId: string; optIn?: boolean }
@@ -48,13 +50,19 @@ export type SecretsOperation =
 	| { kind: "secrets.activate"; sessionId: string; id: string }
 	| {
 			kind: "richText.submit";
+			literal?: true;
 			sessionId: string;
 			mode: "prompt" | "steer" | "followUp";
 			text: string;
 			richText: readonly StudioRichTextPart[];
-			images?: readonly { type: "image"; mimeType: string; data: string }[];
+			images?: readonly (
+				| { type: "image"; mimeType: string; data: string }
+				| import("./generated/contracts/commands").StagedPromptImage
+			)[];
 	  };
 export const SECRETS_KINDS = [
+	"secrets.session.list",
+	"secrets.session.remove",
 	"secrets.detectPaste",
 	"secrets.register",
 	"secrets.listMeta",
@@ -62,7 +70,9 @@ export const SECRETS_KINDS = [
 	"secrets.activate",
 	"richText.submit",
 ] as const;
-export const SENSITIVE_OPERATION_KINDS = SECRETS_KINDS.filter(kind => kind !== "richText.submit");
+export const SENSITIVE_OPERATION_KINDS = SECRETS_KINDS.filter(
+	kind => kind !== "richText.submit" && kind !== "secrets.session.remove",
+);
 
 /* Detach sensitive material at admission, before the generic dispatcher computes
  * replay signatures. The weak key is the exact admitted operation; nothing can
@@ -150,6 +160,14 @@ export function validateSecretsOperation(input: unknown): void {
 		(typeof operation.id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(operation.id))
 	)
 		throw new Error("Invalid secret reference");
+	if (operation.kind === "secrets.session.remove") {
+		const number =
+			typeof operation.ref === "string" && /^#[1-9]\d*$/.test(operation.ref)
+				? Number(operation.ref.slice(1))
+				: operation.ref;
+		if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
+			throw Error("Invalid session secret reference");
+	}
 	if (operation.kind === "secrets.register" && operation.atom !== undefined) {
 		const atom = operation.atom as SecretAtom;
 		const { kind: _, ...reference } = atom;
@@ -159,6 +177,7 @@ export function validateSecretsOperation(input: unknown): void {
 		throw new Error("Invalid vault opt-in");
 	if (operation.kind === "richText.submit") {
 		if (
+			(operation.literal !== undefined && (operation.literal !== true || operation.mode !== "prompt")) ||
 			!["prompt", "steer", "followUp"].includes(String(operation.mode)) ||
 			typeof operation.text !== "string" ||
 			!Array.isArray(operation.richText)

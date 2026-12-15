@@ -2,9 +2,7 @@
  * Composer send/queue policy. App.tsx is the live wiring; this module is the
  * contract the UI must keep aligned with OMP:
  *
- * - Idle Enter → `core.prompt` (AgentSession.prompt: @mentions, skills, images).
- * - Streaming Enter → local queue, then `core.prompt` once THAT session is idle
- *   (OMP Enter steers immediately; Studio keeps an editable bar instead).
+ * - Enter submits to the Host outbox, which waits for this session to become idle.
  * - Ctrl+Enter → `core.followUp` with images (OMP Ctrl+Enter / Ctrl+Q).
  * - Queue-bar “插入纠偏” → `core.steer`.
  * - `/queue` → Runtime `queue.enqueue` / `core.followUp`.
@@ -131,13 +129,7 @@ export function composerOwnsLiveSnapshot(target: ComposerTarget): boolean {
   return owner !== undefined && owner === target.liveSessionId;
 }
 
-/**
- * Whether the composer must treat Enter as "queue locally" instead of sending.
- * Only the conversation on screen may own a local queue: a fresh-draft surface
- * whose `session.create` is still in flight keeps `running` from the snapshot's
- * session, and queueing that draft would file it against the wrong session.
- * `false` sends through `dispatchPrompt`, which waits for the new session.
- */
+/** A draft must never inherit a running indicator from the previously viewed session. */
 export function composerRunningForTarget(target: ComposerTarget & { readonly running: boolean }): boolean {
   return target.running && composerOwnsLiveSnapshot(target);
 }
@@ -162,18 +154,4 @@ export function promptTargetChanged(input: {
   if (current.selectedSessionId === sent.selectedSessionId && current.selectedThreadId === sent.selectedThreadId) return false;
   const freshDraft = sent.selectedSessionId === undefined && sent.selectedThreadId === undefined;
   return !(freshDraft && createdSessionId !== undefined && current.selectedSessionId === createdSessionId);
-}
-
-/** Synchronous ownership of dispatch, including the gap before React rerenders. */
-export function createComposerDispatchGate() {
-  let busy = false;
-  return {
-    get busy() { return busy; },
-    tryEnter(): boolean {
-      if (busy) return false;
-      busy = true;
-      return true;
-    },
-    leave(): void { busy = false; },
-  };
 }

@@ -1,16 +1,40 @@
-import type { Dispatch, SetStateAction } from "react";
+import type { CSSProperties, Dispatch, SetStateAction } from "react";
 import type { CapabilityManifest } from "@omp-studio/studio-protocol";
 import { WorkspaceStatus } from "../../workspaces/Workspace";
 import type { SessionId, StudioClient } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { CompletionRing, JobWidget } from "../../conversation/JobWidget";
 import { JobInspector } from "../../conversation/JobInspector";
-import { type JobTreeRow } from "../../conversation/jobTree";
+import { type JobTreeInput, type JobTreeRow } from "../../conversation/jobTree";
 import { Icon } from "../../icons";
 import { previewJobInspections } from "../../hubPreview";
 import { type HubAgent, type HubJob } from "./types";
 import { contractFor, missingCap } from "./capabilities";
 import { fmtDur } from "./projection";
+import "./hubJobs.css";
+
+/** Where a row sits in the drawn tree: whether it is its parent's last child,
+ *  and, for each ancestor level, whether that level's line runs on past it. */
+export type HubJobTreePos = { last: boolean; rails: boolean[] };
+
+/** Works out the connector lines for a depth-first job tree. */
+export function jobTreePositions<T extends JobTreeInput>(rows: readonly JobTreeRow<T>[]): HubJobTreePos[] {
+  const last = rows.map((row, index) => {
+    for (let next = index + 1; next < rows.length; next++) {
+      const depth = rows[next]!.depth;
+      if (depth < row.depth) return true;
+      if (depth === row.depth) return false;
+    }
+    return true;
+  });
+  const open: boolean[] = [];
+  return rows.map((row, index) => {
+    open.length = row.depth;
+    const rails = open.slice();
+    open[row.depth] = !last[index];
+    return { last: last[index]!, rails };
+  });
+}
 
 interface HubJobRowProps {
   selectedJobId: string | null;
@@ -28,16 +52,31 @@ interface HubJobRowProps {
   resyncRequired: boolean | undefined;
   row: JobTreeRow<HubJob>;
   agent: HubAgent | undefined;
+  tree?: HubJobTreePos | undefined;
+  index?: number | undefined;
 }
 
-export function HubJobRow({ selectedJobId, setSelectedJobId, zh, preview, viewingLive, commandBusy, connOnline, client, capabilities, cancelJob, parentSessionId, snapshot, resyncRequired, row, agent }: HubJobRowProps) {
+export function HubJobRow({ selectedJobId, setSelectedJobId, zh, preview, viewingLive, commandBusy, connOnline, client, capabilities, cancelJob, parentSessionId, snapshot, resyncRequired, row, agent, tree, index = 0 }: HubJobRowProps) {
 
     const contract = contractFor(zh);
     const job = row.job;
     const open = selectedJobId === job.id;
     const toggle = () => setSelectedJobId(open ? null : job.id);
+    const percent = job.completionPercent === undefined ? undefined : Math.max(0, Math.min(100, Math.round(job.completionPercent)));
+    const running = job.status === "running";
+    const depth = row.depth;
+    const pos = tree ?? { last: true, rails: [] };
+    const wrapStyle = { "--depth": depth, "--i": Math.min(index, 8) } as CSSProperties;
+    const tone = job.status === "running" ? "running" : job.status === "completed" ? "done" : job.status === "failed" ? "failed" : job.status === "queued" ? "queued" : "muted";
     return (
-      <div key={job.id}>
+      <div className={`hjob${open ? " is-open" : ""}`} data-tone={tone} data-last={pos.last || undefined} style={wrapStyle}>
+        {depth > 0 ? (
+          <span className="hjob-rails" aria-hidden="true">
+            {pos.rails.slice(1).map((on, level) => (on ? <i key={level} className="hjob-rail" style={{ "--lv": level } as CSSProperties} /> : null))}
+            <i className="hjob-elbow" style={{ "--lv": depth - 1 } as CSSProperties} />
+          </span>
+        ) : null}
+        {row.descendants > 0 ? <span className="hjob-stem" aria-hidden="true" /> : null}
         <div
           className={`hub-job${open ? " selected" : ""}`}
           role="button"
@@ -46,7 +85,7 @@ export function HubJobRow({ selectedJobId, setSelectedJobId, zh, preview, viewin
           aria-label={`${job.label} · ${job.status}`}
           data-job-id={job.id}
           data-depth={row.depth}
-          style={row.depth > 0 ? { marginLeft: `calc(${row.depth} * var(--sp-16, 16px))` } : undefined}
+          data-tone={tone}
           onClick={toggle}
           onKeyDown={(event) => {
             if (event.target !== event.currentTarget) return;
@@ -57,30 +96,47 @@ export function HubJobRow({ selectedJobId, setSelectedJobId, zh, preview, viewin
           }}
         >
           <span
-            className={`a-ic ${job.type === "bash" ? "blue" : "purple"}`}
+            className={`a-ic hjob-ic ${job.type === "bash" ? "blue" : "purple"}`}
+            data-tone={tone}
             aria-hidden="true"
           >
             <Icon
               name={job.type === "bash" ? "terminal" : "bot"}
               extra="sm"
             />
+            <i className="hjob-light" />
           </span>
           <div className="jb-label">
-            <span className="ellipsis" style={{ display: "block" }}>
-              {job.label}
+            <span className="hjob-title">
+              <span className="ellipsis">{job.label}</span>
+              {row.descendants > 0 ? (
+                <span className="hjob-count" data-tip={zh ? `${row.descendants} 个子任务` : `${row.descendants} nested`}>
+                  <Icon name="layers" extra="sm" />
+                  {row.descendants}
+                </span>
+              ) : null}
             </span>
-            {job.caption ? <span className="small muted" style={{ display: "block" }}>{job.caption}</span> : null}
+            {job.caption ? <span className="small muted hjob-caption">{job.caption}</span> : null}
             <span className="mono hub-job-meta">
-              {job.id} · {job.type} · {fmtDur(job.durationMs)}
-              {agent && job.ownerId !== agent.id ? ` · owner ${job.ownerId}` : ""}
-              {row.descendants > 0 ? ` · ${row.descendants} ${zh ? "个子任务" : "nested"}` : ""}
-              {job.completionPercent !== undefined && job.status === "running" ? (
-                <CompletionRing percent={job.completionPercent} size={16} />
+              <span>{job.id}</span>
+              <span className="hjob-sep">·</span>
+              <span>{job.type}</span>
+              <span className="hjob-sep">·</span>
+              <span className="hjob-dur"><Icon name="clock" extra="sm" />{fmtDur(job.durationMs)}</span>
+              {agent && job.ownerId !== agent.id ? <><span className="hjob-sep">·</span><span>owner {job.ownerId}</span></> : null}
+              {row.descendants > 0 ? <><span className="hjob-sep">·</span><span>{`${row.descendants} ${zh ? "个子任务" : "nested"}`}</span></> : null}
+              {percent !== undefined && running ? (
+                <CompletionRing percent={percent} size={16} />
               ) : null}
             </span>
             {job.stage ?? job.widget?.stage ? (
-              <span className="ellipsis" style={{ display: "block", color: "var(--text-2)" }}>
+              <span className="ellipsis hjob-stage">
                 {job.stage ?? job.widget?.stage}
+              </span>
+            ) : null}
+            {running ? (
+              <span className={`hjob-progress${percent === undefined ? " is-sweep" : ""}`} aria-hidden="true">
+                <i style={percent === undefined ? undefined : { width: `${percent}%` }} />
               </span>
             ) : null}
             {job.widget && job.widget.blocks.length > 0 && !open ? (
@@ -89,57 +145,65 @@ export function HubJobRow({ selectedJobId, setSelectedJobId, zh, preview, viewin
               </div>
             ) : null}
             {job.errorText ? (
-              <span className="mono" style={{ color: "var(--red)" }}>
-                {job.errorText}
+              <span className="mono hjob-out is-err">
+                <Icon name="alert" extra="sm" />
+                <span>{job.errorText}</span>
               </span>
             ) : null}
             {job.resultText ? (
-              <span className="mono" style={{ color: "var(--green)" }}>
-                {job.resultText}
+              <span className="mono hjob-out is-ok">
+                <Icon name="check" extra="sm" />
+                <span>{job.resultText}</span>
               </span>
             ) : null}
           </div>
-          <WorkspaceStatus state={job.status} />
-          {job.status === "running" &&
-          (!agent || job.ownerId === agent.id) ? (
-            <button
-              className="btn small outline"
-              type="button"
-              disabled={
-                preview ||
-                !viewingLive ||
-                commandBusy ||
-                !connOnline ||
-                !client ||
-                missingCap(capabilities, "job.cancel")
-              }
-              data-tip={
-                !viewingLive
-                  ? contract.historicalWrite
-                  : missingCap(capabilities, "job.cancel")
-                    ? contract.cancel
-                    : undefined
-              }
-              onClick={(event) => {
-                event.stopPropagation();
-                cancelJob(job);
-              }}
-            >
-              {zh ? "取消" : "Cancel"}
-            </button>
-          ) : null}
+          <div className="hjob-side">
+            <WorkspaceStatus state={job.status} />
+            {job.status === "running" &&
+            (!agent || job.ownerId === agent.id) ? (
+              <button
+                className="btn small outline hjob-cancel"
+                type="button"
+                disabled={
+                  preview ||
+                  !viewingLive ||
+                  commandBusy ||
+                  !connOnline ||
+                  !client ||
+                  missingCap(capabilities, "job.cancel")
+                }
+                data-tip={
+                  !viewingLive
+                    ? contract.historicalWrite
+                    : missingCap(capabilities, "job.cancel")
+                      ? contract.cancel
+                      : undefined
+                }
+                onClick={(event) => {
+                  event.stopPropagation();
+                  cancelJob(job);
+                }}
+              >
+                {zh ? "取消" : "Cancel"}
+              </button>
+            ) : null}
+            <span className="hjob-chev" aria-hidden="true"><Icon name="chevron-d" extra="sm" /></span>
+          </div>
         </div>
         {open ? (
-          <JobInspector
-            job={job}
-            client={client}
-            sessionId={parentSessionId ?? snapshot?.sessionId}
-            available={!preview && viewingLive && connOnline && !resyncRequired}
-            {...(preview ? { previewInspection: previewJobInspections(undefined, zh)[job.id] ?? null } : {})}
-            onClose={() => setSelectedJobId(null)}
-          />
+          <div className="hjob-fold">
+            <div className="hjob-fold-inner">
+              <JobInspector
+                job={job}
+                client={client}
+                sessionId={parentSessionId ?? snapshot?.sessionId}
+                available={!preview && viewingLive && connOnline && !resyncRequired}
+                {...(preview ? { previewInspection: previewJobInspections(undefined, zh)[job.id] ?? null } : {})}
+                onClose={() => setSelectedJobId(null)}
+              />
+            </div>
+          </div>
         ) : null}
       </div>
     );
-  
 }

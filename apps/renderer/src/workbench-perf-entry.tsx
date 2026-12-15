@@ -39,13 +39,18 @@ const longTasks: number[] = [];
 const observer = new PerformanceObserver((list) => { for (const task of list.getEntries()) longTasks.push(task.duration); });
 observer.observe({ type: "longtask", buffered: true });
 const { App } = await import("./App");
-createRoot(document.getElementById("root")!).render(<App client={client} />);
+const root = createRoot(document.getElementById("root")!);
+root.render(<App client={client} />);
 const deadline = performance.now() + 20000;
 while (!document.querySelector("#appRoot") && performance.now() < deadline) await frame();
 await frame(); await frame();
 const readyMs = performance.now();
 const harness = {
   readyMs,
+  async windowDrag(crossing = false) {
+    const { benchmarkDrag } = await import("./windowingPerf");
+    return benchmarkDrag(root, crossing);
+  },
   queryCounts,
   async rosterSnapshots(frames: number) {
     const snapshot = initial.snapshot!;

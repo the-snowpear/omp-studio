@@ -1,4 +1,8 @@
+import { secondaryRead } from "./conversationWorkspace/projectReads";
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
+import { AppSelect } from "./AppSelect";
 import { timeTravelPreview } from "./preview/timeTravelPreview";
+import { foldHistoryBranches, historyMatch, HistoryBranchList, HistoryBranchToggle, useBranchFold } from "./history/HistoryBranchFold";
 import { CopySessionMenuItem, type SessionIdentity } from "./composer/SessionReferences";
 import { useExecutionTarget } from "./workspaces/ExecutionTargets";
 import { ResumeScopePane, type OpenPreparedSession } from "./history/ResumeScopePane";
@@ -14,13 +18,13 @@ import { SessionImportPanel } from "./SessionImportPanel";
 import type { StudioClient, SessionId, WorkspaceId } from "@omp-studio/client-contract";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { SessionHistoryEntry, SessionHistoryReadModel, SessionHistoryStatus, ThreadId } from "@omp-studio/client-contract";
+import type { SessionHistoryBranchSummary, SessionHistoryEntry, SessionHistoryReadModel, SessionHistoryStatus, ThreadId } from "@omp-studio/client-contract";
 import { Icon, type IconName } from "./icons";
 import { ToastHost } from "./ToastHost";
 import type { PageRoute } from "./HomePage";
 import { usePreviewMode } from "./preview/PreviewContext";
+import { usePreviewHistory } from "./preview/usePreviewHistory";
 import {
-  getPreviewHistory,
   findPreviewThread,
   previewSessionId,
   type PreviewHistoryRow,
@@ -34,7 +38,7 @@ import { type ArchivedDeleteOutcome, type DeleteArchivedSessions } from "./histo
 import { useArchivedHistory } from "./history/useArchivedHistory";
 import { withoutDeletedSessions } from "./sidebar/useProjectHistories";
 import { useTimeTravelSettings } from "./history/useTimeTravelSettings";
-import { TimeTravelPane } from "./history/TimeTravelPane";
+import { TimeTravelPane, type WithTimeTravelClient } from "./history/TimeTravelPane";
 import { TimeTravelEntry } from "./history/TimeTravelActivation";
 
 /** 工具栏状态筛选：纯客户端过滤已加载的会话模型，不涉及 Host 契约。 */
@@ -201,14 +205,15 @@ function HistoryRowCheckbox({ selection, title }: { selection: RowSelection; tit
 }
 
 function PreviewHistRow({
-  row,
+  row, query,
   onOpen,
   onAct,
   onMore,
   selection,
 }: {
   row: PreviewHistoryRow;
-  onOpen: () => void;
+  query: string;
+  onOpen: (branch?: SessionHistoryBranchSummary) => void;
   onAct: (kind: "resume" | "fork" | "more" | "unarchive") => void;
   onMore: (event: React.MouseEvent<HTMLButtonElement>) => void;
   selection?: RowSelection | undefined;
@@ -216,7 +221,9 @@ function PreviewHistRow({
   const status = PREVIEW_STATUS[row.status];
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  return (
+  const branches = row.branches && row.branches.length > 1 ? row.branches : undefined;
+  const fold = useBranchFold(historyMatch(branches, query) ? query : "");
+  return (<>
     <div className="hist-row" data-selected={selection?.checked || undefined}>
       {selection ? <HistoryRowCheckbox selection={selection} title={row.title} /> : null}
       <span className="a-ic purple" aria-hidden="true"><Icon name="message" extra="sm" /></span>
@@ -226,7 +233,8 @@ function PreviewHistRow({
           <SessionTitleMark row={previewSessionTitle(row.id,row.title)} title={row.title} />{row.title}
         </span>
         <span className="h-sub">
-          <span>{row.project} · {row.branch}</span>
+          <span className={row.sessionKind === "chat" ? "chip blue xs" : "chip gray xs"}>{row.sessionKind === "chat" ? t("pureChat.group") : "Agent"}</span>
+          <span>{[row.project, row.branch].filter(Boolean).join(" · ")}</span>
           <span>{row.time}</span>
           <span>{row.model}</span>
           <span>{t("history.filesCount", { count: row.files })}</span>
@@ -235,6 +243,7 @@ function PreviewHistRow({
           {row.forkedFrom ? <span className="h-fork">{t("history.forkedFrom", { title: row.forkedFrom })}</span> : null}
         </span>
       </a>
+      {branches ? <HistoryBranchToggle count={branches.length} open={fold.open} controls={fold.id} onToggle={fold.toggle} /> : null}
       <span className={`chip ${status.chip}`}>{t(status.key)}</span>
       <div className="h-acts">
         <button
@@ -252,12 +261,13 @@ function PreviewHistRow({
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
     </div>
-  );
+    {branches && fold.open ? <HistoryBranchList key={query} id={fold.id} branches={branches} query={query} archived={row.status === "archived"} onOpen={onOpen} /> : null}
+  </>);
 }
 
 
 function HostHistRow({
-  entry,
+  entry, query, owners,
   lease, titleRow,
   onOpen,
   onUnarchive,
@@ -266,9 +276,11 @@ function HostHistRow({
   selection,
 }: {
   entry: SessionHistoryEntry;
+  query: string;
+  owners: ReadonlyMap<SessionId, SessionHistoryEntry>;
   lease?: boolean | null | undefined;
   titleRow?: SessionTitleRow | undefined;
-  onOpen: () => void;
+  onOpen: (branch?: SessionHistoryBranchSummary) => void;
   onUnarchive: (() => void) | undefined;
   onMore: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onTimeTravel: (() => void) | undefined;
@@ -279,7 +291,9 @@ function HostHistRow({
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const title = hostHistoryTitle(entry, t("conversation.untitledSession"));
-  return (
+  const branches = entry.branches && entry.branches.length > 1 ? entry.branches : undefined;
+  const fold = useBranchFold(historyMatch(branches, query) ? query : "");
+  return (<>
     <div className="hist-row" data-selected={selection?.checked || undefined}>
       {selection ? <HistoryRowCheckbox selection={selection} title={title} /> : null}
       <span className="a-ic purple" aria-hidden="true"><Icon name="message" extra="sm" /></span>
@@ -290,11 +304,13 @@ function HostHistRow({
           <SessionTitleMark row={titleRow} title={title} />{title}
         </span>
         <span className="h-sub">
+          <span className={entry.sessionKind === "chat" ? "chip blue xs" : "chip gray xs"}>{entry.sessionKind === "chat" ? t("pureChat.group") : "Agent"}</span>
           <span>{t("history.messagesCount", { count: entry.messageCount })}</span>
           <span>{formatHostTime(entry.lastActiveAt, t, zh)}</span>
           {entry.summary ? <span>{entry.summary}</span> : null}
         </span>
       </a>
+      {branches ? <HistoryBranchToggle count={branches.length} open={fold.open} controls={fold.id} onToggle={fold.toggle} /> : null}
       <span className={`chip ${status.chip}`}>{t(status.key)}</span>
       <div className="h-acts">
         {onTimeTravel ? <button type="button" className="icon-btn small" data-tip="Time Travel" aria-label="Time Travel" onClick={onTimeTravel}><Icon name="history" extra="sm" /></button> : null}
@@ -304,7 +320,7 @@ function HostHistRow({
           data-tip={archived ? t("history.unarchiveFirst") : t("history.resume")}
           aria-label={t("history.resume")}
           disabled={archived}
-          onClick={onOpen}
+          onClick={() => onOpen()}
         ><Icon name="refresh" extra="sm" /></button>
         <button type="button" className="icon-btn small" disabled data-tip={t("history.forkNotImplemented")} aria-label="Fork"><Icon name="fork" extra="sm" /></button>
         {archived && onUnarchive !== undefined ? (
@@ -313,14 +329,15 @@ function HostHistRow({
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
     </div>
-  );
+    {branches && fold.open ? <HistoryBranchList key={query} id={fold.id} branches={branches} query={query} owners={owners} archived={archived} onOpen={onOpen} /> : null}
+  </>);
 }
 
 export function HistoryPage({
   nativeContext,
-  client, onImportedOpen, onNativeResume, onImported,
+  client, withHistoryClient, onImportedOpen, onNativeResume, onImported,
   workspaceId,
-  workspaceName,
+  workspaceName, groups, onGroupChange, onOpenPreviewThread,
   history,
   active = true,
   archiveRevision = 0,
@@ -335,8 +352,12 @@ export function HistoryPage({
   sessionWillStop,
   onRenameSession, onPinSession,
 }: {
+  groups?: readonly { id: string; name: string }[];
+  onGroupChange?: (id: string) => void;
+  onOpenPreviewThread?: (id: string, branch?: SessionHistoryBranchSummary) => void;
   nativeContext?: NativeHistoryContext;
   client?: StudioClient;
+  withHistoryClient?: WithTimeTravelClient;
   workspaceId?: WorkspaceId | undefined;
   active?: boolean;
   archiveRevision?: number;
@@ -348,7 +369,7 @@ export function HistoryPage({
   onImported?: () => void;
   history?: SessionHistoryReadModel;
   onRoute: (route: PageRoute) => void;
-  onSelectThread: (entry: SessionHistoryEntry) => void;
+  onSelectThread: (entry: SessionHistoryEntry, workspaceId?: WorkspaceId, branch?: SessionHistoryBranchSummary) => void;
   /** 真实模式「取消归档」（session.unarchive）；预览模式下为 undefined（走演示 toast）。 */
   onUnarchive?: (entry: SessionHistoryEntry) => Promise<boolean>;
   onDeleteSession?: (entry: SessionHistoryEntry, deleteManagedArtifacts?: boolean) => Promise<boolean> | boolean;
@@ -364,6 +385,7 @@ export function HistoryPage({
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [workspaceTab,setWorkspaceTab] = useState<"catalog"|"archive"|"transfer">("catalog");
+  const [kindFilter, setKindFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [statusTab, setStatusTab] = useState<StatusTab>("all");
   const [notice, show, dismissNotice] = useNotice();
@@ -371,8 +393,7 @@ export function HistoryPage({
   const [previewMetadata, setPreviewMetadata] = useState<Record<string, { title?: string; pinned?: boolean; status?: PreviewHistoryStatus }>>({});
   const [localPreviewDeletes, setLocalPreviewDeletes] = useState<ReadonlySet<string>>(() => new Set());
   const [previewRename, setPreviewRename] = useState<{ id: string; title: string }>();
-  const [leases, setLeases] = useState<Record<string, boolean | null>>({});
-  const canMetadata = preview || !!(nativeContext?.available && nativeContext.sessionId && nativeContext.capabilities?.capabilities.some(row => row.id === "session.history.rename" && row.grade !== "unavailable"));
+  const canMetadata = preview || workspaceId === CHAT_WORKSPACE_ID || !!(nativeContext?.available && nativeContext.sessionId && nativeContext.capabilities?.capabilities.some(row => row.id === "session.history.rename" && row.grade !== "unavailable"));
   /** 哪个行的「⋮」菜单打开：id + 触发按钮 rect（菜单用 portal 定位到 body）。 */
   const [menu, setMenu] = useState<{ id: string; rect: { top: number; left: number; width: number; bottom: number } | null } | null>(null);
   const [deleteFor, setDeleteFor] = useState<DeleteRequest | null>(null);
@@ -463,20 +484,29 @@ export function HistoryPage({
     }
   };
 
+  const previewHistory = usePreviewHistory(preview, zh);
   const previewRows = useMemo(
-    () => getPreviewHistory(zh).map(row => ({ ...row, ...previewMetadata[row.id] })).sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned))
+    () => previewHistory.map(row => ({ ...row, ...previewMetadata[row.id] })).sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned))
       .filter((row) => !localPreviewDeletes.has(row.id) && !deletedPreviewSessionIds?.has(row.id))
-      .filter((row) => `${row.title} ${row.project} ${row.branch}`.toLowerCase().includes(q))
+      .filter(row => !groups || !workspaceId || row.project === groups.find(group => group.id === workspaceId)?.name)
+      .filter(row => kindFilter === "all" || (row.sessionKind ?? "agent") === kindFilter)
+      .filter((row) => `${row.title} ${row.project} ${row.branch}`.toLowerCase().includes(q) || historyMatch(row.branches, q))
       .filter((row) => matchesStatusTab(row.status, statusTab)),
-    [q, statusTab, previewMetadata, localPreviewDeletes, deletedPreviewSessionIds, zh],
+    [previewHistory, q, statusTab, previewMetadata, localPreviewDeletes, deletedPreviewSessionIds, zh, groups, workspaceId, kindFilter],
   );
   const hostHistory = statusTab === "archived" && client ? archivedHistory.model : history;
-  const hostRows = useMemo(
-    () => (hostHistory && deletedSessions ? withoutDeletedSessions(hostHistory, deletedSessions).entries : hostHistory?.entries ?? [])
-      .filter((entry) => `${hostHistoryTitle(entry, t("conversation.untitledSession"))} ${entry.summary ?? ""}`.toLowerCase().includes(q))
-      .filter((entry) => matchesStatusTab(entry.status, statusTab)),
-    [hostHistory, deletedSessions, q, statusTab, t],
-  );
+  const { rows: hostRows, owners } = useMemo(() => {
+    const catalog = preview ? undefined : hostHistory && deletedSessions ? withoutDeletedSessions(hostHistory, deletedSessions) : hostHistory;
+    const eligible = (entry: SessionHistoryEntry) => (kindFilter === "all" || (entry.sessionKind ?? "agent") === kindFilter)
+      && matchesStatusTab(entry.status, statusTab);
+    const entries = catalog?.entries ?? [];
+    const hidden = new Set(entries.filter(entry => !eligible(entry)).map(entry => entry.sessionId));
+    const visible = entries.filter(eligible).map(entry => !entry.branches ? entry : {
+      ...entry, branches: entry.branches.filter(branch => !branch.sessionId ||
+        (!hidden.has(branch.sessionId) && !deletedSessions?.has(branch.sessionId))),
+    });
+    return foldHistoryBranches(visible, q, statusTab === "archived", entry => hostHistoryTitle(entry, t("conversation.untitledSession")));
+  }, [preview, hostHistory, deletedSessions, q, statusTab, t, kindFilter]);
   const selectableRows: readonly BatchRow[] = useMemo(() => {
     if (!archiveVisible) return [];
     return preview
@@ -562,20 +592,32 @@ export function HistoryPage({
   const timeTravelEntry = history?.entries.find(row => row.sessionId === timeTravelSession);
   const leaseAvailable = !!nativeContext?.available && !!nativeContext.capabilities?.capabilities.some(row => row.id === "session.lease.inspect" && row.grade !== "unavailable");
 
+  const leaseRead = useMemo(() => {
+    const sessionId = nativeContext?.sessionId;
+    if (preview || workspaceTab !== "catalog" || !client || !sessionId || !leaseAvailable || !historySessionIds.length) return;
+    return secondaryRead(client, "session.lease.read", { workspaceId, sessionId, locale: resolvedLanguage },
+      { sessionId, targetSessionIds: historySessionIds });
+  }, [preview, client, nativeContext?.sessionId, leaseAvailable, historySessionIds, workspaceTab, workspaceId, resolvedLanguage]);
+  const [leaseResult, setLeaseResult] = useState<{ source: typeof leaseRead; data: ReturnType<NonNullable<typeof leaseRead>["peek"]> }>();
+  const leaseData = leaseResult && leaseResult.source === leaseRead ? leaseResult.data : leaseRead?.peek();
+  const leases = useMemo<Record<string, boolean | null>>(() => {
+    if (!leaseData) return {};
+    const held = new Set(leaseData.held), unknown = new Set(leaseData.unknown);
+    return Object.fromEntries(historySessionIds.map(id => [id, unknown.has(id) ? null : held.has(id)]));
+  }, [leaseData, historySessionIds]);
   useEffect(() => {
+    if (!leaseRead) return;
     let alive = true;
-    setLeases({});
-    if (preview || workspaceTab !== "catalog" || !client || !nativeContext?.sessionId || !leaseAvailable || !historySessionIds.length) return;
-    void client.query("session.lease.read", { sessionId: nativeContext.sessionId, targetSessionIds: historySessionIds }).then(result => {
-      const held = new Set(result.held), unknown = new Set(result.unknown);
-      if (alive) setLeases(Object.fromEntries(historySessionIds.map(id => [id, unknown.has(id) ? null : held.has(id)])));
+    void leaseRead.refresh().then(data => {
+      if (alive) setLeaseResult({ source: leaseRead, data });
     }).catch(() => {});
     return () => { alive = false; };
-  }, [preview, client, nativeContext?.sessionId, leaseAvailable, historySessionIds, workspaceTab]);
+  }, [leaseRead]);
 
   const titleMetadata = useSessionTitles(client,nativeContext,hostRows.flatMap(entry=>entry.sessionId?[{id:entry.sessionId,title:entry.title}]:[]),workspaceTab==="catalog");
   const rows = preview ? previewRows : hostRows;
-  const live = rows.length ? t("history.conversationsCount", { count: rows.length }) : t("history.noMatches");
+  const countLabel = t(rows.length === 1 ? "history.oneConversation" : "history.conversationsCount", { count: rows.length });
+  const live = rows.length ? countLabel : t("history.noMatches");
   const canBatchDelete = preview || onDeleteArchivedSessions !== undefined;
   const archiveReadError = archiveVisible && !preview ? archivedHistory.error : undefined;
   const emptyLabel = archiveVisible && rows.length === 0 && !q
@@ -606,13 +648,32 @@ export function HistoryPage({
 <div className="hist-layout">
       <section className="history-catalog" aria-labelledby="histHeading">
         <header className="history-catalog-heading">
-          <div className="history-catalog-title"><h2 id="histHeading">{zh ? "项目会话" : "Project sessions"}</h2><span className="history-catalog-count">{t("history.conversationsCount", { count: rows.length })}</span></div>
+          <div className="history-catalog-title"><h2 id="histHeading">{workspaceId === CHAT_WORKSPACE_ID ? t("pureChat.group") : zh ? "项目会话" : "Project sessions"}</h2><span className="history-catalog-count">{countLabel}</span></div>
           <div className="history-catalog-actions">
             <ResumeScopePane key={nativeContext?.sessionId ?? "no-live-session"} client={client} context={nativeContext} onOpen={onNativeResume} onPreviewOpen={() => onRoute("workbench")} />
             <SessionImportPanel client={client ?? null} onOpen={onImportedOpen ?? (() => {})} {...(onImported ? { onImported } : {})} onPreviewOpen={() => onRoute("workbench")} />
           </div>
         </header>
         <div className="hist-toolbar">
+          {groups && <>
+            <AppSelect aria-label={zh ? "历史工作区" : "History workspace"} disabled={batchBusy} value={workspaceId} placeholder={zh ? "工作区" : "Workspace"}
+              onChange={event => { onGroupChange?.(event.target.value); setKindFilter("all"); }}>
+              {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </AppSelect>
+            <AppSelect aria-label={t("chatComposer.sessionType")} disabled={batchBusy} value={kindFilter} onChange={event => {
+              const kind = event.target.value;
+              setKindFilter(kind);
+              if (kind === "chat") onGroupChange?.(CHAT_WORKSPACE_ID);
+              if (kind === "agent" && workspaceId === CHAT_WORKSPACE_ID) {
+                const project = groups.find(group => group.id !== CHAT_WORKSPACE_ID);
+                if (project) onGroupChange?.(project.id);
+              }
+            }}>
+              <option value="all">{zh ? "当前工作区全部会话" : "All in this workspace"}</option>
+              <option value="agent">Agent</option>
+              <option value="chat">{t("pureChat.group")}</option>
+            </AppSelect>
+          </>}
           <label className="sr-only" htmlFor="histSearch">{t("history.searchLabel")}</label>
           <input
             className="input hist-search"
@@ -687,13 +748,17 @@ export function HistoryPage({
             ? previewRows.map((row) => (
               <PreviewHistRow
                 key={row.id}
-                row={row}
+                row={row} query={q}
                 selection={selectionFor(row.id)}
-                onOpen={() => onRoute("workbench")}
+                onOpen={branch => {
+                  if (!row.threadId || !onOpenPreviewThread) onRoute("workbench");
+                  else if (branch) onOpenPreviewThread(row.threadId, branch);
+                  else onOpenPreviewThread(row.threadId);
+                }}
                 onAct={(kind) => {
                   if (kind === "resume") {
                     if (marks) show(t("history.demoResumeToast", { title: row.title }), "refresh");
-                    onRoute("workbench");
+                    if (row.threadId && onOpenPreviewThread) onOpenPreviewThread(row.threadId); else onRoute("workbench");
                     return;
                   }
                   if (kind === "unarchive") {
@@ -713,11 +778,14 @@ export function HistoryPage({
             ? hostRows.map((entry) => (
               <HostHistRow
                 key={entry.historyId}
-                entry={entry}
+                entry={entry} query={q} owners={owners}
                 selection={selectionFor(entry.historyId)}
                 lease={leases[entry.sessionId ?? ""]}
                 titleRow={titleMetadata.rows.get(entry.sessionId ?? "")}
-                onOpen={() => onSelectThread(entry)}
+                onOpen={branch => {
+                  const owner = branch?.sessionId ? owners.get(branch.sessionId) : undefined;
+                  onSelectThread(owner ?? entry, workspaceId, branch);
+                }}
                 onUnarchive={entry.status === "archived" && onUnarchive !== undefined ? () => onUnarchive(entry) : undefined}
                 onMore={(event) => openMenu(entry.historyId, event)}
                 onTimeTravel={timeTravelSettings.settings?.enabled && entry.sessionId ? () => setTimeTravelSession(entry.sessionId) : undefined}
@@ -734,7 +802,15 @@ export function HistoryPage({
         ) : null}
         <div className="sr-only" role="status" aria-live="polite">{live}</div>
       </section>
-      {!timeTravelSettings.settings?.enabled ? <TimeTravelEntry client={client} expanded /> : <TimeTravelPane key={`${workspaceId}:${timeTravelEntry?.sessionId}:${preview}`} client={client} entry={preview ? timeTravelPreview.entry : timeTravelEntry} onOpen={() => { if (timeTravelEntry) onSelectThread(timeTravelEntry); }} />}
+      {!timeTravelSettings.settings?.enabled ? <TimeTravelEntry client={client} expanded /> : (
+        <TimeTravelPane
+          key={`${workspaceId}:${timeTravelEntry?.sessionId}:${preview}`}
+          client={client}
+          withClient={withHistoryClient}
+          entry={preview ? timeTravelPreview.entry : timeTravelEntry}
+          onOpen={() => { if (timeTravelEntry) onSelectThread(timeTravelEntry, workspaceId); }}
+        />
+      )}
       <HistMoreMenu
         open={menu !== null}
         rect={menu?.rect ?? null}
@@ -798,7 +874,7 @@ export function HistoryPage({
     </div>
 </WorkspacePanel>
 <WorkspacePanel id="history-workspace" name="transfer" active={workspaceTab==="transfer"}>{workspaceTab === "transfer" ? <SessionPortabilityPane client={client} context={nativeContext} visible={workspaceTab==="transfer"} entries={history?.entries ?? []} onImported={onImported} onOpen={onImportedOpen} /> : null}</WorkspacePanel>
-<WorkspacePanel id="history-workspace" name="archive" active={workspaceTab==="archive"}><NativeArchivePane client={client} context={nativeContext} active={workspaceTab==="archive"} canOpen={id=>(history?.entries??[]).some(entry=>entry.sessionId===id)} onOpen={id=>{const entry=(history?.entries??[]).find(entry=>entry.sessionId===id);if(entry)onSelectThread(entry);}}/></WorkspacePanel>
+<WorkspacePanel id="history-workspace" name="archive" active={workspaceTab==="archive"}><NativeArchivePane client={client} context={nativeContext} active={workspaceTab==="archive"} canOpen={id=>(history?.entries??[]).some(entry=>entry.sessionId===id)} onOpen={id=>{const entry=(history?.entries??[]).find(entry=>entry.sessionId===id);if(entry)onSelectThread(entry, workspaceId);}}/></WorkspacePanel>
     </div>
   );
 }

@@ -51,6 +51,8 @@ const STUDIO_CONFIG_ONLY = new Set([
 	"sharpshooter.intervalMinutes",
 	"sharpshooter.injectionTokenLimit",
 	"autolearn.minToolCalls",
+	"autolearn.maxTurns",
+	"enabledExtensions",
 	"mnemopi.retainEveryNTurns",
 	"mnemopi.recallLimit",
 	"mnemopi.recallContextTurns",
@@ -63,6 +65,7 @@ const STUDIO_CONFIG_ONLY = new Set([
 	"hindsight.retainEveryNTurns",
 	"hindsight.retainOverlapTurns",
 	"hindsight.retainContext",
+	"hindsight.conversationTags",
 	"hindsight.recallBudget",
 	"hindsight.recallMaxTokens",
 	"hindsight.recallContextTurns",
@@ -89,14 +92,14 @@ const STUDIO_CONFIG_ONLY = new Set([
 	"shellMinimizer.except",
 	"shellMinimizer.maxCaptureBytes",
 	"shellMinimizer.legacyFilters",
-	"bash.autoBackground.thresholdMs",
-	"eval.autoBackground.thresholdMs",
 	"eval.envPassthrough.names",
 	"eval.envPassthrough.prefixes",
 	"task.agentSoftRequestBudget",
 	"task.maxEffortByModel",
 	"task.disabledAgents",
 	"task.agentModelOverrides",
+	"task.agentMcp",
+	"task.agentCacheRetentionOverrides",
 	"task.agentServiceTierOverrides",
 	"task.agentCompactionThresholdOverrides",
 	"task.agentAccountPools",
@@ -137,6 +140,7 @@ export function settingsRegistryScopePolicy(setting: {
 }): SettingsRegistryScopePolicy {
 	if (
 		setting.id === "auth.encrypt" ||
+		setting.id === "enabledExtensions" ||
 		setting.id === "hindsight.apiToken" ||
 		setting.id === "compaction.modelThresholds"
 	)
