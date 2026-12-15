@@ -1,6 +1,7 @@
 /* Share the permanent copy-action line. Status changes must never widen
    the bubble or move its text when the authoritative row takes over. */
 .ev-user .ev-copy-host:has(> .user-message-status) { position: relative; }
+.ev-user .ev-copy-host:has(> .user-message-status):not(:has(> .ev-msg-actions)) { padding-block-end: calc(var(--sp-6) + 22px); }
 .ev-user .user-message-status {
   position: absolute;
   inset-inline-end: 28px;
@@ -12,6 +13,7 @@
   user-select: none;
   white-space: nowrap;
 }
+.ev-user .ev-copy-host:not(:has(> .ev-msg-actions)) > .user-message-status { inset-inline-end: 0; }
 .ev-user .user-message-status > [role="status"] {
   min-width: 0;
   overflow: hidden;
