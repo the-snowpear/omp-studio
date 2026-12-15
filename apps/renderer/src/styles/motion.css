@@ -510,6 +510,11 @@
   }
 }
 
+/* A still wisp is transparent. Don't start five pairs of animations at L1. */
+:root[data-perf-tier~="L1"] .lux-rise > i {
+  display: none;
+}
+
 /* Pulse says "running" through opacity alone; a held frame can land at 0.35
    and read as disabled, so it is pinned opaque. */
 :root[data-perf-tier~="L1"] .dot.pulse {

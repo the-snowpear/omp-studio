@@ -88,6 +88,7 @@ import { SessionArchiveCoordinator, archiveIds, isArchiving } from "../sidebar/s
 import { shouldConfirmArchive, suppressArchiveConfirmation } from "../settings/archiveConfirmation";
 import { getPreviewArchiveConfirmation } from "../preview/archiveConfirmationPreview";
 import { applyLightLevel } from "../lux/lightLevel";
+import { LightLevelContext } from "../lux/LuxRise";
 import { LuxAmbient } from "../lux/LuxAmbient";
 import { LuxSpotlight } from "../lux/LuxSpotlight";
 import { applyTheme } from "../themeTransition";
@@ -4003,6 +4004,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   useLayoutEffect(focusPendingComposer);
   return (
     <Runtime195Provider value={runtime195}>
+    <LightLevelContext.Provider value={appSettings.light}>
     <AnnotationsProvider client={client} workspaceId={hubWorkspaceId} sessionId={viewedSessionId} runtimeSessionId={snapshot?.sessionId} onInsert={insertPreparedPrompt} ownerKey={mdi?.ownerKey}>
     <BrowserRevealProvider value={pureChat ? null : browserReveal}>
     <SessionReferencesProvider {...sessionReferences}>
@@ -4510,6 +4512,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     </SessionReferencesProvider>
     </BrowserRevealProvider>
     </AnnotationsProvider>
+    </LightLevelContext.Provider>
     </Runtime195Provider>
   );
 }

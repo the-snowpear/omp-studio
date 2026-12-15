@@ -27,13 +27,14 @@
       component declares its own box-shadow (a hover halo, a focus ring) the
       component wins and the light steps aside.
    3. Light nodes of their own (`.lux-orbit`, `.lux-halo`, `.lux-ambient`,
-      `.lux-spot`): aria-hidden, pointer-events none, no borrowed pseudo
+      `.lux-spot`, `.lux-rise`): aria-hidden, pointer-events none, no borrowed pseudo
       elements.
 
    Performance: perf/tiers.css removes every shadow and light node from L2
    down; L1 (reduced motion) keeps the light and stills its loops through the
-   one policy at the end of motion.css. Nothing here animates anything but
-   opacity, translate, rotate and scale.
+   one policy at the end of motion.css. Loops animate only opacity, translate,
+   rotate and scale. Changing a popover tone also repaints its gradients for
+   the duration of the colour transition, confined to the light layer.
    ============================================================ */
 
 /* ---------- Level strength ---------- */
@@ -185,6 +186,8 @@
   overflow: hidden;
   border-radius: inherit;
   pointer-events: none;
+  /* The popover sets our size. Skip offscreen work without hiding its list. */
+  content-visibility: auto;
   transition-property: --lux-rise-a, --lux-rise-a2, --lux-rise-b, --lux-rise-b2, --lux-rise-c;
   transition-duration: var(--dur-slow);
   transition-timing-function: var(--ease);
