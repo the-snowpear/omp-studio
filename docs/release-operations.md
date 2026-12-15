@@ -40,6 +40,20 @@ release identity, not an old-key-signed rotation. Published v0.1.3 used the
 legacy Setup updater. Installations already testing the old signed index
 must manually install v0.1.4 Setup to acquire the new trust root.
 
+## Fork Signing Identity
+
+On 2026-12-15 the fork `leizhuang1332/omp-studio` switched its active Runtime
+signing identity to `omp-studio-local`. The `omp-studio-release-2026b` private
+key from the upstream `release` Environment secret is not present on this
+machine, so `packaging/keys/trusted-keys.json` now marks the Ed25519 key from
+`npm run omp:keys` (`%APPDATA%\omp-studio\keys`, SPKI SHA-256
+`020ba2eea9d5890d930fe10abd2d1c74cd3b892e11c99eaa058aad337af9699f`) as active.
+`packaging/keys/omp-studio-local.pem` holds its public half; the 2026a and 2026b
+keys stay in the trust table so artifacts they signed still verify. The fork's
+`release` Environment secret `OMP_RUNTIME_SIGNING_KEY` carries the matching
+private key. The upstream release identity above is unchanged and the fork trust
+root does not cover upstream-published artifacts.
+
 ## Release Procedure
 
 Use [releasing.md](releasing.md) for the current workflow, asset names and

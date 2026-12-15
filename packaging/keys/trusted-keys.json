@@ -1,8 +1,9 @@
 {
   "schema": 1,
-  "activeKeyId": "omp-studio-release-2026b",
+  "activeKeyId": "omp-studio-local",
   "keys": {
     "omp-studio-release-2026a": "omp-studio-release-2026a.pem",
-    "omp-studio-release-2026b": "omp-studio-release-2026b.pem"
+    "omp-studio-release-2026b": "omp-studio-release-2026b.pem",
+    "omp-studio-local": "omp-studio-local.pem"
   }
 }
