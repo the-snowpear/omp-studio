@@ -1,5 +1,6 @@
 import { AppSelect } from "../AppSelect";
 import { WebRoleChain } from "./WebRoleChain";
+import { NativeModelSignInStatus } from "./NativeModelSignInStatus";
 import { explicitSearchChain, searchChain } from "./webSearchChain";
 /**
  * Search-chain drafts and provider credential management.
@@ -565,9 +566,9 @@ export function WebSearchPanel({ client, preview, sessionId, visible = true, run
                   <button type="button" className="btn small outline" disabled={!canEdit || (!preview && (!loginAvailable || !nativeAuth.canLogin))} onClick={() => void runLogin(loginId)}>
                     {t("modelConfig.webSearchLogin")}
                   </button>
-                  {nativeAuth.busyProvider ? <button type="button" className="btn small outline" onClick={() => void nativeAuth.cancel()}>{t("common.cancel")}</button> : null}
                   {!preview && (!loginAvailable || !nativeAuth.canLogin) ? <span className="wsx-modal-hint">{t("modelConfig.webSearchLoginUnavailable", { id: loginId })}</span> : null}
                 </div> : null}
+                {loginId ? <NativeModelSignInStatus auth={nativeAuth} providerId={loginId} /> : null}
                 {envKeys.length > 0 ? <div className="wsx-modal-env">
                   <span>{t("modelConfig.webSearchEnvHint")}</span><code>{envKeys.join(" · ")}</code>
                   <button type="button" className="btn small outline" onClick={() => copyEnvKeys(envKeys)}><Icon name="copy" extra="sm" />{t("modelConfig.webSearchCopyEnv")}</button>

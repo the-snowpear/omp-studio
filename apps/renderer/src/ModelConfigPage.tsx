@@ -8,6 +8,7 @@ import { useListReorder } from "./models/useListReorder";
 import { AppSelect } from "./AppSelect";
 import { PageTabBar } from "./PageTabBar";
 import { isOpenCodeProvider, NativeModelAccessPane } from "./models/NativeModelAccessPane";
+import { NativeModelSignInStatus } from "./models/NativeModelSignInStatus";
 import { modelServiceAvailable, useModelAuth } from "./models/useModelAuth";
 import { ProviderDeprecation } from "./models/ProviderDeprecation";
 import { ImageBudgetField } from "./models/config/ImageBudgetField";
@@ -1804,6 +1805,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                             <button type="button" className="btn small outline" disabled={busy} onClick={() => discard.guard(providerFormDirty || modelsYmlDirty || providerLimitDirty, () => { setEditor(null); setTab("accounts"); })}>{resolvedLanguage === "zh" ? "管理账户" : "Manage accounts"}</button>
                           ) : null}
                         </div>
+                        <NativeModelSignInStatus auth={nativeAuth} providerId={loginFlowByProvider[editor.id] ?? editor.id} />
                         {nativeAuth.error ? <p role="alert" className="small">{nativeAuth.error}</p> : null}
                       </>
                     );

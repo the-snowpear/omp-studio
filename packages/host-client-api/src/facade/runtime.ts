@@ -100,7 +100,7 @@ const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
   "history.prompts.read", "session.lease.read", "session.cache.get", "session.rewind.preview",
   "models.available.read", "models.available.release", "models.antigravity.readiness",
   "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read",
-  "models.auth.providers.read", "commit.draft.prepare", "commit.draft.read",
+  "models.auth.providers.read", "models.auth.deviceCode.read", "commit.draft.prepare", "commit.draft.read",
   "commit.draft.preview", "commit.draft.release", "agent.spawn.options.read",
   "agent.messages.list", "agent.peers.list", "extensions.links.list",
   "browser.relayHost.status", "runtime.close.confirm", "interaction.form.read",

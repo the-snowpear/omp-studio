@@ -118,6 +118,17 @@ export interface ModelAuthLoginResult {
 	cancelled: boolean;
 }
 
+/** Transient browser authorization for the client that started the login. */
+export interface ModelAuthDeviceCode {
+	userCode: string;
+	url: string;
+	instructions?: string;
+}
+
+export interface ModelAuthDeviceCodeResult {
+	deviceCode?: ModelAuthDeviceCode;
+}
+
 export type RuntimeModelEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /** Public native thinking metadata, not a models.yml override or a resolved request. */
@@ -297,6 +308,11 @@ export interface ModelServicesQueryInputMap {
 	"models.auth.providers.read": {
 		sessionId: string;
 	};
+	"models.auth.deviceCode.read": {
+		sessionId: string;
+		providerId: string;
+		attemptId: string;
+	};
 }
 
 export interface ModelServicesQueryResultMap {
@@ -309,6 +325,7 @@ export interface ModelServicesQueryResultMap {
 	"models.systemTemplates.inspect": ModelSystemTemplateInspection;
 	"models.systemTemplates.file.read": ModelSystemTemplateFile;
 	"models.auth.providers.read": ModelAuthProvidersResult;
+	"models.auth.deviceCode.read": ModelAuthDeviceCodeResult;
 }
 
 export interface ModelServicesCommandInputMap {
@@ -331,6 +348,7 @@ export interface ModelServicesCommandInputMap {
 	"models.auth.login": {
 		sessionId: string;
 		providerId: string;
+		attemptId?: string;
 	};
 	"models.auth.cancel": {
 		sessionId: string;
@@ -398,6 +416,7 @@ export const MODEL_SERVICES_QUERY_KINDS = [
 	"models.systemTemplates.inspect",
 	"models.systemTemplates.file.read",
 	"models.auth.providers.read",
+	"models.auth.deviceCode.read",
 ] as const satisfies readonly (keyof ModelServicesQueryInputMap)[];
 
 export const MODEL_SERVICES_COMMAND_KINDS = [

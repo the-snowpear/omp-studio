@@ -1,6 +1,6 @@
 import { ProviderDeprecation, retirementLabel } from "./ProviderDeprecation";
 import { ThinkingProbe } from "./modelPresentation";
-import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { ModelAntigravityReadiness, ModelProviderRoster } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../AppSelect";
 import { Icon } from "../icons";
@@ -8,7 +8,8 @@ import { Callout } from "../workspaces/StatusBits";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { hostErrorMessage, waitReceipt } from "../hostError";
-import { modelServiceAvailable, NATIVE_LOGIN_WAIT_MS, type ModelAuthController, type ModelServiceContext } from "./useModelAuth";
+import { modelServiceAvailable, type ModelAuthController, type ModelServiceContext } from "./useModelAuth";
+import { NativeModelSignInStatus } from "./NativeModelSignInStatus";
 import { lazyPanel } from "../DeferredPanel";
 const ModelSystemTemplateInspector = lazyPanel(() => import("./ModelSystemTemplates").then(module => ({ default: module.ModelSystemTemplateInspector })));
 import "./modelServices.css";
@@ -18,11 +19,6 @@ const OPENCODE_CONSOLE = "https://opencode.ai/auth";
 
 export function isOpenCodeProvider(id: string): boolean {
   return id === "opencode-go" || id === "opencode-zen";
-}
-
-function clock(ms: number): string {
-  const total = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
 /** A focused native-provider workflow, not a static catalog pretending to be an authorized workspace roster. */
@@ -41,7 +37,6 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
   const keyField = useId();
   const [risk, setRisk] = useState(false), [riskAnswer, setRiskAnswer] = useState("");
   const [resume, setResume] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
   const [expanded, setExpanded] = useState(false);
   const epoch = useRef(0), lock = useRef(false);
   const provider = auth.providers?.find(row => row.id === selected);
@@ -54,13 +49,6 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
     setApiKey(""); setKeyStatus("draft");
     return () => { epoch.current++; };
   }, [visible, context.client, context.sessionId, preview, selected]);
-  /* The countdown mirrors the native 600 s wait; it never decides the outcome. */
-  useEffect(() => {
-    if (!auth.loginStartedAt) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [auth.loginStartedAt]);
   const canRefresh = preview || modelServiceAvailable(context, "models.provider.roster.refresh");
   const keyAvailable = auth.canEdit && provider?.kind === "api-key" && provider.available;
   const canSaveKey = keyAvailable && !auth.busyProvider && !busy;
@@ -117,8 +105,6 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
     if (await auth.unpause(provider.id)) onChanged?.();
   };
   if (!visible) return null;
-  const waiting = auth.loginPending && auth.busyProvider === selected && auth.loginStartedAt !== undefined;
-  const left = waiting ? NATIVE_LOGIN_WAIT_MS - (now - auth.loginStartedAt!) : 0;
   const catalogFailed = refreshError !== undefined || roster?.status === "error";
   const catalogDetail = refreshError || roster?.error;
   const canCheckOpenCode = canRefresh && (provider?.authenticated || keyStatus === "saved");
@@ -178,12 +164,7 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
       </button> : null}
     </form> : null}
     {openCode && !provider && auth.providers?.length ? <p className="small muted">{t("modelConfig.openCode.unavailable")}</p> : null}
-    {waiting ? <div className="model-native-login" role="status">
-      <span className="spinner" aria-hidden="true" />
-      <span><b>{tr("等待在浏览器中完成登录", "Waiting for sign-in in your browser")}</b><small>{tr(`Runtime 最多等待 10 分钟，剩余 ${clock(left)}。关闭本页或取消会同时结束后台登录。`, `The Runtime waits up to 10 minutes; ${clock(left)} left. Closing this page or cancelling ends the background sign-in too.`)}</small></span>
-      <i className="model-native-login-bar" style={{ "--left": String(Math.max(0, Math.min(1, left / NATIVE_LOGIN_WAIT_MS))) } as CSSProperties} aria-hidden="true" />
-      <button className="btn small outline" onClick={() => void auth.cancel()}>{tr("取消登录", "Cancel sign-in")}</button>
-    </div> : null}
+    <NativeModelSignInStatus auth={auth} providerId={selected} />
     {provider?.paused ? <div className="model-native-paused" role="note">
       <Icon name="pause" extra="sm" />
       <span><b>{tr("该供应商已被 Runtime 暂停", "The Runtime paused this provider")}</b>

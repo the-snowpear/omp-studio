@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 归档等操作提示改在工作区顶部居中显示，不再遮挡底部输入框。
   Toasts such as archive confirmations now appear at the top center of the workspace, clear of the composer.
 
+### Fixed
+
+- 使用设备码登录 GitHub Copilot 等供应商时，设置会在倒计时旁显示设备码，并在打开浏览器前自动尝试复制。
+  Device-code sign-in for GitHub Copilot and other providers shows the code beside the countdown in Settings and tries to copy it before opening the browser.
+
 ## [0.2.18] - 2026-12-14
 
 ### Added
