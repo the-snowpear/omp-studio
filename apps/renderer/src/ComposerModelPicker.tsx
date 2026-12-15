@@ -577,7 +577,6 @@ export function ComposerModelPicker({
     onPlanModel(planRole ? { model: { selector: planRole.primary, roleId: "plan" }, ...(thinking && { thinking }) } : undefined);
   }, [onPlanModel, planRole?.primary, planRole?.thinking]);
   const automaticPlan = planSelected && !draftPreset?.model && planRole;
-  const source = draftPreset?.model ? (zh ? "手选" : "Manual") : automaticPlan ? (zh ? "Plan 角色" : "Plan role") : (zh ? "自动" : "Auto");
   const pick = useMemo(
     () => {
       if (preview) return previewPick;
@@ -626,6 +625,8 @@ export function ComposerModelPicker({
     ? selectedModel?.name ?? modelShortName(pick.selector)
     : "—";
   const modelSpeed = preview ? previewSpeed : snapshot?.model?.speed;
+  const specialSpeed = modelSpeed === "normal" ? undefined : modelSpeed;
+  const modelDescription = specialSpeed ? `${modelLabel} · ${t("sampling.currentSpeed")}: ${specialSpeed}` : modelLabel;
   const thinkingLabel = selectedModel?.thinkingConfig?.unverified ? (resolvedLanguage === "zh" ? "待探测" : "Awaiting probe") : thinking.items.find((item) => item.id === thinking.value)?.label ?? "—";
 
   const closeAll = () => {
@@ -760,10 +761,10 @@ export function ComposerModelPicker({
           aria-haspopup="menu"
           aria-expanded={menu === "model"}
           aria-label={t("composer.selectModel")}
-          aria-description={modelLabel}
+          aria-description={modelDescription}
           disabled={selecting || draftBusy || (preview && !previewData)}
           aria-busy={selecting || (preview && !previewData) || undefined}
-          data-tip={!modelReady ? t("common.notImplemented") : `${t("composer.model")}: ${modelLabel}`}
+          data-tip={!modelReady ? t("common.notImplemented") : `${t("composer.model")}: ${modelDescription}`}
           onClick={() => {
             if (menu === "model") {
               closeAll();
@@ -773,8 +774,15 @@ export function ComposerModelPicker({
           }}
         >
           <Icon name="cpu" extra="sm cmp-compact-icon" />
-          <span className="cmp-pill-label">{modelLabel}{!preview && (planSelected || draftPreset?.model) ? ` · ${source}` : ""}</span>
-          {modelSpeed ? <span className="chip gray xs" aria-label={t("sampling.currentSpeed")}>{modelSpeed}</span> : null}
+          <span className="cmp-pill-label">
+            {specialSpeed && (
+              <span className="cmp-model-speed" aria-hidden="true">
+                <Icon name={specialSpeed === "slow" ? "clock" : "zap"} extra="sm" />
+                {specialSpeed === "ultrafast" && <Icon name="zap" extra="sm" />}
+              </span>
+            )}
+            {modelLabel}
+          </span>
           {taskModel ? (
             <span
               className="cmp-task-dot"

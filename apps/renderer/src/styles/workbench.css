@@ -4960,6 +4960,13 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .composer-bar .pill-btn[aria-expanded="true"] .cmp-pill-caret { color: var(--text-3); }
 .composer-bar .pill-btn.meta-model { color: var(--text-2); font-weight: var(--fw-medium); }
 .composer-bar .pill-btn.meta-model:hover { color: var(--accent); }
+.cmp-model-speed {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-inline-end: var(--sp-4);
+  color: var(--accent);
+}
+.cmp-model-speed .icon + .icon { margin-inline-start: -4px; }
 .pill-btn:hover { background: var(--surface-hover); color: var(--text); }
 .composer-bar .pill-btn.warn {
   color: var(--amber);
@@ -5193,7 +5200,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .mode-chip.tint-cyan { color: var(--tint-cyan); background: var(--tint-cyan-soft); }
 /* Composer 模型 / 思考强度 pill 菜单（与 approval-menu 同一套向上弹出语言） */
 .cmp-pill-wrap { position: relative; display: inline-flex; flex: none; min-width: 0; }
-.cmp-pill-wrap .pill-btn span {
+.cmp-pill-wrap .pill-btn > span {
   display: block;
   min-width: 0;
   max-width: 150px;
@@ -5220,11 +5227,11 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   column-gap: 0;
   position: relative;
 }
-.composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-pill-wrap :is(.cmp-pill-label, .cmp-pill-caret, .chip),
+.composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-pill-wrap :is(.cmp-pill-label, .cmp-pill-caret),
 .composer-bar[data-collapse="minimal"] .approval-pill-wrap > .cmp-responsive-pill .cmp-pill-label {
   position: absolute; visibility: hidden; inset-inline-end: 0;
 }
-.composer-bar .cmp-pill-label, .composer-bar .meta-model .chip { width: max-content; }
+.composer-bar .cmp-pill-label { width: max-content; }
 .composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-compact-icon { display: block; }
 .composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-task-dot {
   position: absolute;

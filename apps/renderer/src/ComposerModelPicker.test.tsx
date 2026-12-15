@@ -100,18 +100,31 @@ it("shares the preview speed between model suffixes and the speed control", asyn
     fireEvent.keyDown(input, { key: "Enter" });
   };
   const speed = screen.getByRole("combobox", { name: "Service speed" });
-  const badge = screen.getByLabelText("Current service speed");
-  await screen.findByRole("button", { name: "Select Model", busy: false });
+  const picker = await screen.findByRole("button", { name: "Select Model", busy: false });
+  const expectNormal = () => {
+    expect(picker.querySelector(".cmp-model-speed")).toBeNull();
+    expect(picker.textContent).toBe(picker.getAttribute("aria-description"));
+    expect(picker.textContent).not.toContain("normal");
+  };
+  expectNormal();
   selectModel("anthropic/claude-opus-4.8:fast");
   expect(speed.textContent).toBe("Fast");
-  expect(badge.textContent).toBe("fast");
+  expect(picker.getAttribute("aria-description")).toContain("Current service speed: fast");
   selectModel("anthropic/claude-opus-4.8:std");
   expect(speed.textContent).toBe("Normal");
-  selectOption(speed, "Fast");
-  expect(badge.textContent).toBe("fast");
+  expectNormal();
+  const modelName = picker.textContent;
+  for (const tier of ["Slow", "Fast", "Ultrafast"]) {
+    selectOption(speed, tier);
+    expect(picker.textContent).toBe(modelName);
+    expect(picker.getAttribute("data-tip")).toContain(`Current service speed: ${tier.toLowerCase()}`);
+    const icon = picker.querySelector(".cmp-model-speed");
+    expect(icon?.nextSibling?.textContent).toBe(modelName);
+    expect(icon?.querySelectorAll("svg")).toHaveLength(tier === "Ultrafast" ? 2 : 1);
+  }
   selectModel("anthropic/claude-sonnet-4.5");
   expect(speed.textContent).toBe("Normal");
-  expect(badge.textContent).toBe("normal");
+  expectNormal();
   expect(onRun).not.toHaveBeenCalled();
   expect(client.command).not.toHaveBeenCalled();
 });
@@ -156,14 +169,16 @@ it("keeps a real model selection and search draft across zh → en → zh withou
   const client = { query } as unknown as StudioClient;
   const onRun = vi.fn(async () => true);
   const snapshot = { ...contractFixtures.bootstrap.snapshot!, model: {
-    selector: "openrouter/anthropic/claude-opus", provider: "openrouter", id: "anthropic/claude-opus",
+    selector: "openrouter/anthropic/claude-opus", provider: "openrouter", id: "anthropic/claude-opus", speed: "slow" as const,
   } };
   const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider>
     <ComposerModelPicker busy={false} preview={false} client={client} snapshot={snapshot} can={() => true} onRun={onRun} />
   </PreviewModeProvider></I18nProvider>;
   const view = render(page("zh"));
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
+  const picker = screen.getByRole("button", { name: "选择模型" });
+  expect(picker.getAttribute("aria-description")).toContain("当前服务档位: slow");
+  fireEvent.click(picker);
   await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "更多模型" }));
   const input = screen.getByRole<HTMLInputElement>("textbox");
@@ -175,12 +190,14 @@ it("keeps a real model selection and search draft across zh → en → zh withou
   await act(async () => {});
   expect(screen.getByRole("textbox", { name: "Search models" })).toBe(input);
   expect(input.value).toBe("anthropic/claude");
-  expect(screen.getByRole("button", { name: "Select Model" }).textContent).toContain("Selected reasoner");
+  expect(screen.getByRole("button", { name: "Select Model" }).textContent).toBe("Selected reasoner");
+  expect(picker.getAttribute("aria-description")).toContain("Current service speed: slow");
   expect(selected.getAttribute("aria-selected")).toBe("true");
   view.rerender(page("zh"));
   await act(async () => {});
   expect(input.value).toBe("anthropic/claude");
-  expect(screen.getByRole("button", { name: "选择模型" }).textContent).toContain("Selected reasoner");
+  expect(screen.getByRole("button", { name: "选择模型" }).textContent).toBe("Selected reasoner");
+  expect(picker.getAttribute("aria-description")).toContain("当前服务档位: slow");
   expect(query.mock.calls.length).toBe(reads);
   expect(onRun).not.toHaveBeenCalled();
 });

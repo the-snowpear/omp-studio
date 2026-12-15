@@ -34,10 +34,7 @@ function measureWidths(view: Window, items: Element[], ruler: Element, current: 
         if (current === "minimal" || (model && current === "compact")) {
           const parts = [...pill.children].filter(part => !part.classList.contains("cmp-compact-icon"));
           width = 2 * parseFloat(metrics.marginLeft) + (parts.length - 1) * parseFloat(view.getComputedStyle(pill).rowGap);
-          for (const part of parts) {
-            const natural = part.getBoundingClientRect().width;
-            width += part.classList.contains("chip") ? Math.max(part.scrollWidth, natural) : natural;
-          }
+          for (const part of parts) width += part.getBoundingClientRect().width;
         }
         if (model) compactSaving += width - parseFloat(metrics.width);
       }

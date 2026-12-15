@@ -116,12 +116,12 @@ it("keeps the manual model ahead of an explicit Plan role and restores automatic
   fireEvent.click(screen.getByRole("button", { name: "Session Mode" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Plan\b/ }));
   const picker = screen.getByRole("button", { name: "Select Model" });
-  expect(picker.textContent).toContain("Manual");
+  expect(picker.textContent).toBe("Chosen model");
   expect(picker.getAttribute("aria-description")).toBe("Chosen model");
   expect(document.activeElement).toBe(editor);
   fireEvent.click(picker);
   fireEvent.click(await screen.findByRole("menuitemradio", { name: /Restore automatic selection/ }));
-  await waitFor(() => expect(picker.textContent).toContain("Plan role"));
+  await waitFor(() => expect(picker.textContent).toBe("planner"));
   expect(h.calls.some(call => ["session.model.set", "mode.plan.enter", "session.create"].includes(call.name))).toBe(false);
   editor.textContent = "inspect"; fireEvent.input(editor); fireEvent.keyDown(editor, { key: "Enter" });
   await waitFor(() => expect(h.calls.find(call => call.name === "conversation.submit")?.input.preferences)
