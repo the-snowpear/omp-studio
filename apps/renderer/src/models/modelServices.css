@@ -59,8 +59,23 @@
 .model-native-login > span:not(.spinner), .model-native-paused > span { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .model-native-login small, .model-native-paused small { color: var(--text-3); font-size: var(--fs-11); line-height: 1.5; }
 .model-native-login b, .model-native-paused b { font-weight: var(--fw-medium); }
-.model-native-device-code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); margin-top: var(--sp-4); }
-.model-native-device-code code { font-weight: var(--fw-semibold); user-select: text; overflow-wrap: anywhere; }
+.auth-box .model-native-login {
+  border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; padding-inline: 0;
+}
+.model-native-login-heading, .model-native-device-code, .model-native-device-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0;
+}
+.model-native-login-heading small { font-variant-numeric: tabular-nums; }
+.model-native-login-heading button { margin-inline-start: auto; }
+.model-native-device-code { margin-block: var(--sp-6); }
+.model-native-device-code code {
+  font: var(--fw-semibold) var(--fs-16)/1.4 var(--font-mono);
+  user-select: all; overflow-wrap: anywhere; min-width: 0;
+}
+.model-native-device-actions { margin-top: var(--sp-4); }
+.model-native-device-actions a { color: var(--accent); font-size: var(--fs-12); text-underline-offset: 2px; }
+.model-native-device-actions .btn { white-space: normal; height: auto; min-height: 26px; }
+.model-native-login [role="alert"] { color: var(--danger); }
 .model-native-login-bar {
   position: absolute; left: 0; bottom: 0; height: 2px; width: 100%;
   background: var(--accent); transform-origin: left; scale: var(--left, 1) 1;

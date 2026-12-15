@@ -387,7 +387,8 @@ it("saves only the edited global provider limit from the main form while a sessi
   expect((await screen.findByLabelText<HTMLInputElement>("全局并发上限")).value).toBe("7");
 });
 
-it("shows the native device code and countdown inside the provider editor's sign-in box", async () => {
+it.each([true, false])("ends editor sign-in when leaving before the code arrives=%s", async leaveEarly => {
+  const code = Promise.withResolvers<void>();
   const providerId = "github-copilot";
   const name = "GitHub Copilot";
   const userCode = "ABCD-1234";
@@ -398,7 +399,10 @@ it("shows the native device code and countdown inside the provider editor's sign
   const read = client.query.getMockImplementation() as (name: string, input: unknown) => Promise<unknown>;
   client.query.mockImplementation(async (name, input) => {
     if (name === "models.auth.providers.read") return { sessionId: "owner", providers: [provider] };
-    if (name === "models.auth.deviceCode.read") return { deviceCode: { userCode, url } };
+    if (name === "models.auth.deviceCode.read") {
+      await code.promise;
+      return { deviceCode: { userCode, url } };
+    }
     return read(name, input);
   });
   const capabilities = { capabilities: ["models.auth.providers.read", "models.auth.login", "models.auth.deviceCode.read"]
@@ -423,12 +427,21 @@ it("shows the native device code and countdown inside the provider editor's sign
   const box = signIn.closest(".auth-box") as HTMLElement;
   fireEvent.click(signIn);
 
-  expect(await within(box).findByText(userCode)).toBeTruthy();
-  expect(within(box).getByText(/剩余 \d+:\d+/)).toBeTruthy();
-  rerender(page("en"));
-  expect(within(box).getByRole("link", { name: "Open sign-in page" }).getAttribute("href")).toBe(url);
-  rerender(page("zh"));
-  expect(within(box).getByRole("button", { name: "取消登录" })).toBeTruthy();
+  await waitFor(() => expect(client.query).toHaveBeenCalledWith("models.auth.deviceCode.read", expect.anything()));
+  if (leaveEarly) {
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() => expect(client.command).toHaveBeenCalledWith("models.auth.cancel", { sessionId: "owner", providerId }));
+    await act(async () => code.resolve());
+    expect(screen.queryByText(userCode)).toBeNull();
+  } else {
+    await act(async () => code.resolve());
+    expect(await within(box).findByText(userCode)).toBeTruthy();
+    expect(within(box).getByText(/剩余 \d+:\d+/)).toBeTruthy();
+    rerender(page("en"));
+    expect(within(box).getByRole("link", { name: "Open without copying" }).getAttribute("href")).toBe(url);
+    rerender(page("zh"));
+    expect(within(box).getByRole("button", { name: "取消登录" })).toBeTruthy();
+  }
   await act(async () => onLoginReceipt?.({
     kind: "command.receipt",
     receipt: { requestId: "req-models.auth.login", status: "completed", result: { providerId, authenticated: false, cancelled: true } },

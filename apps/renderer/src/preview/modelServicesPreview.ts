@@ -2,6 +2,7 @@ import type { ModelAntigravityReadiness, ModelAuthDeviceCode, ModelAuthProvider,
 import type { ModelAvailability } from "@omp-studio/client-contract";
 
 export const PREVIEW_MODEL_AUTH: ModelAuthProvider[] = [
+  { id: "github-copilot", name: "GitHub Copilot", available: true, authenticated: false, kind: "oauth", credentials: [] },
   { id: "google-ai-ultra", loginVariant: "google-ai-ultra", name: "Google AI Ultra", available: true, authenticated: true, kind: "oauth", deviceBoundDays: 7, authStatus: "quota-exhausted", quotaExhausted: {}, credentials: [] },
   { id: "inception", name: "Inception", available: true, authenticated: false, kind: "api-key", credentials: [],
     deprecation: { status: "sunsetting", sunsetDate: "2026-12-29T00:00:00.000Z" } },
@@ -18,7 +19,10 @@ export const PREVIEW_MODEL_AUTH: ModelAuthProvider[] = [
   { id: "otari", loginVariant: "otari-region", name: "Otari", available: true, authenticated: true, kind: "api-key", credentials: [{ id: -3, label: "Studio workspace key", type: "api_key" }] },
   { id: "google-antigravity", name: "Google Antigravity", available: true, authenticated: false, kind: "oauth", credentials: [], warning: "Google's Antigravity terms do not allow third-party sign-in. Accounts may be suspended. Use a Gemini API key or Vertex AI for an account you depend on." },
 ];
-export const PREVIEW_KIRO_DEVICE_CODE: ModelAuthDeviceCode = { userCode: "DEMO-1234", url: "" };
+export const PREVIEW_DEVICE_CODES: Partial<Record<string, ModelAuthDeviceCode>> = {
+  "github-copilot": { userCode: "DEMO-1234", url: "" },
+  kiro: { userCode: "DEMO-1234", url: "" },
+};
 /** Demo readiness only; a real `ready` never implies paid inference or quota was checked. */
 export const PREVIEW_ANTIGRAVITY_READINESS: ModelAntigravityReadiness = {
   providerId: "antigravity-cli", installed: true, authenticated: true, bridgeReady: true, status: "ready", version: "1.5.9", source: "managed",

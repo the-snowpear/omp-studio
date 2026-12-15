@@ -17,17 +17,6 @@ export function modelServiceAvailable(context: ModelServiceContext, name: string
 /** The native sign-in waits at most 600 s; the receipt gets a little longer so the Runtime reports the timeout. */
 export const NATIVE_LOGIN_WAIT_MS = 600_000;
 const LOGIN_RECEIPT_MS = NATIVE_LOGIN_WAIT_MS + 15_000;
-const DEVICE_CODE_POLL_MS = 500;
-
-async function copyCode(code: string): Promise<boolean> {
-  try {
-    if (!navigator.clipboard) return false;
-    await navigator.clipboard.writeText(code);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function deviceSignInUrl(raw: string): string {
   try {
@@ -38,27 +27,44 @@ function deviceSignInUrl(raw: string): string {
   }
 }
 
-type DeviceCodeView = { info: ModelAuthDeviceCode; copied: boolean };
-
 /** Native login/credential discovery only while the corresponding model surface is visible. */
-export function useModelAuth(context: ModelServiceContext, preview: boolean, visible: boolean) {
+export function useModelAuth(context: ModelServiceContext, preview: boolean, visible: boolean, loginSurface?: string) {
   const { client, sessionId, available } = context;
   const { resolvedLanguage } = useI18n();
   const [providers, setProviders] = useState<ModelAuthProvider[]>();
   const [busyProvider, setBusyProvider] = useState<string>();
   const [loginStartedAt, setLoginStartedAt] = useState<number>();
   const [deviceCodeAttempt, setDeviceCodeAttempt] = useState<{ providerId: string; attemptId: string }>();
-  const [deviceCode, setDeviceCode] = useState<DeviceCodeView>();
+  const [deviceCode, setDeviceCode] = useState<ModelAuthDeviceCode>();
+  const [readFailed, setReadFailed] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
   const pending = useRef<string | undefined>(undefined);
-  const loginPending = useRef<{ providerId: string; suppressAutoOpen: boolean } | undefined>(undefined);
+  const loginPending = useRef<{ providerId: string; cancelling: boolean } | undefined>(undefined);
   const finishPreview = useRef<((completed: boolean) => void) | undefined>(undefined);
   const supported = preview || modelServiceAvailable(context, "models.auth.providers.read");
   const canLogin = preview || modelServiceAvailable(context, "models.auth.login");
   const canReadDeviceCode = modelServiceAvailable(context, "models.auth.deviceCode.read");
   const canEdit = preview || modelServiceAvailable(context, "models.auth.key.set");
   const canUnpause = preview || modelServiceAvailable(context, "models.auth.unpause");
+  const resetLogin = useCallback(() => {
+    setLoginStartedAt(undefined);
+    setDeviceCodeAttempt(undefined);
+    setDeviceCode(undefined);
+    setReadFailed(false);
+  }, []);
+  const leaveLogin = useCallback(() => {
+    const login = loginPending.current;
+    if (!login) return;
+    generation.current++;
+    pending.current = undefined;
+    loginPending.current = undefined;
+    finishPreview.current?.(false);
+    finishPreview.current = undefined;
+    if (!preview && !login.cancelling && client && sessionId) {
+      void client.command("models.auth.cancel", { sessionId, providerId: login.providerId }).catch(() => {});
+    }
+  }, [client, preview, sessionId]);
   const reload = useCallback(async () => {
     if (!visible || !supported || preview || !sessionId || !client) return;
     const epoch = generation.current;
@@ -74,18 +80,28 @@ export function useModelAuth(context: ModelServiceContext, preview: boolean, vis
     if (preview && visible) void import("../preview/modelServicesPreview").then(({ PREVIEW_MODEL_AUTH }) => {
       if (current === generation.current) setProviders(PREVIEW_MODEL_AUTH.map(row => ({ ...row, credentials: [...row.credentials] })));
     });
-    setBusyProvider(undefined); setLoginStartedAt(undefined); setDeviceCodeAttempt(undefined); setDeviceCode(undefined); setError("");
+    setBusyProvider(undefined);
+    resetLogin();
+    setError("");
     if (visible) void reload();
     return () => {
       generation.current++;
-      const providerId = loginPending.current?.providerId;
+      leaveLogin();
       pending.current = undefined;
-      loginPending.current = undefined;
-      finishPreview.current?.(false);
-      finishPreview.current = undefined;
-      if (!preview && providerId && sessionId && client) void client.command("models.auth.cancel", { sessionId, providerId }).catch(() => {});
     };
-  }, [client, preview, sessionId, visible, available, reload, canLogin, canEdit]);
+  }, [client, preview, sessionId, visible, available, reload, canLogin, canEdit, leaveLogin, resetLogin]);
+
+  // The provider editor and roster share this hook. Leaving either ends only its login.
+  const previousSurface = useRef(loginSurface);
+  useEffect(() => {
+    if (previousSurface.current === loginSurface) return;
+    previousSurface.current = loginSurface;
+    if (!loginPending.current) return;
+    leaveLogin();
+    setBusyProvider(undefined);
+    resetLogin();
+    setError("");
+  }, [loginSurface, leaveLogin, resetLogin]);
 
   useEffect(() => {
     if (!deviceCodeAttempt || !client || !sessionId) return;
@@ -94,47 +110,43 @@ export function useModelAuth(context: ModelServiceContext, preview: boolean, vis
     if (!login || login.providerId !== providerId) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let last: ModelAuthDeviceCode | undefined;
-    const isCurrent = () => active && loginPending.current === login;
-    const copyAndOpen = async (view: ModelAuthDeviceCode) => {
-      const copied = await copyCode(view.userCode);
-      if (!isCurrent() || last !== view) return;
-      if (copied) setDeviceCode(current => current?.info === view ? { ...current, copied } : current);
-      if (login.suppressAutoOpen || !view.url) return;
-      const openUrl = globalThis.ompStudioChrome?.openUrl;
-      if (openUrl) await openUrl({ url: view.url });
-      else window.open(view.url, "_blank", "noopener,noreferrer");
-    };
+    let failures = 0;
+    let delay = 500;
+    const isCurrent = () => active && loginPending.current === login && !login.cancelling;
     const read = async () => {
+      if (!isCurrent()) return;
       try {
         const { deviceCode: info } = await client.query("models.auth.deviceCode.read", { sessionId, providerId, attemptId });
         if (!isCurrent()) return;
-        if (!info) {
-          if (last) setDeviceCode(undefined);
-          last = undefined;
+        failures = 0;
+        if (info) {
+          const url = deviceSignInUrl(info.url);
+          setDeviceCode(current => current?.userCode === info.userCode && current.url === url && current.instructions === info.instructions
+            ? current : { ...info, url });
+        } else {
+          setDeviceCode(undefined);
+        }
+      } catch {
+        if (!isCurrent()) return;
+        if (++failures >= 3) {
+          setDeviceCode(undefined);
+          setReadFailed(true);
           return;
         }
-        const url = deviceSignInUrl(info.url);
-        if (last?.userCode === info.userCode && last.url === url) return;
-        const view = { ...info, url };
-        last = view;
-        setDeviceCode({ info: view, copied: false });
-        if (!login.suppressAutoOpen) void copyAndOpen(view).catch(() => undefined);
-      } catch {
-        // A temporary read failure leaves the login receipt and cancel action available.
-      } finally {
-        if (isCurrent()) timer = setTimeout(() => { void read(); }, DEVICE_CODE_POLL_MS);
+      }
+      // Some providers never issue a code. Keep later reads inexpensive, especially over SSH.
+      if (isCurrent()) {
+        timer = setTimeout(read, delay);
+        delay = Math.min(delay * 2, 5000);
       }
     };
     void read();
     return () => { active = false; clearTimeout(timer); };
   }, [client, sessionId, deviceCodeAttempt]);
 
-  const copyDeviceCode = async () => {
-    if (!deviceCode) return;
-    const { info } = deviceCode;
-    const copied = preview || await copyCode(info.userCode);
-    setDeviceCode(current => current?.info === info ? { ...current, copied } : current);
+  const retryDeviceCode = () => {
+    setReadFailed(false);
+    setDeviceCodeAttempt(attempt => attempt && { ...attempt });
   };
   const cancel = async () => {
     if (preview) {
@@ -143,19 +155,25 @@ export function useModelAuth(context: ModelServiceContext, preview: boolean, vis
       return;
     }
     const login = loginPending.current;
-    if (!login || !sessionId || !client) return;
-    login.suppressAutoOpen = true;
+    if (!login || login.cancelling || !sessionId || !client) return;
+    login.cancelling = true;
+    setDeviceCode(undefined);
+    setReadFailed(false);
     try {
       const handle = await client.command("models.auth.cancel", { sessionId, providerId: login.providerId });
       const { cancelled } = await waitReceipt<{ cancelled: boolean }>(client, handle.requestId);
-      if (cancelled && loginPending.current === login) {
+      if (loginPending.current !== login) return;
+      if (cancelled) {
         loginPending.current = undefined;
-        setLoginStartedAt(undefined);
-        setDeviceCodeAttempt(undefined);
-        setDeviceCode(undefined);
+        resetLogin();
+      } else {
+        login.cancelling = false;
+        retryDeviceCode();
       }
     } catch (cause) {
       if (loginPending.current === login) {
+        login.cancelling = false;
+        retryDeviceCode();
         setError(hostErrorMessage(cause, resolvedLanguage === "zh" ? "无法取消登录" : "Could not cancel sign-in"));
       }
     }
@@ -163,17 +181,18 @@ export function useModelAuth(context: ModelServiceContext, preview: boolean, vis
   const login = async (providerId: string): Promise<boolean> => {
     if (!visible || !canLogin || pending.current) return false;
     pending.current = providerId;
-    loginPending.current = { providerId, suppressAutoOpen: false };
+    loginPending.current = { providerId, cancelling: false };
+    setReadFailed(false);
     setBusyProvider(providerId); setLoginStartedAt(Date.now()); setError("");
     const epoch = generation.current;
     try {
       if (preview) {
-        if (providerId === "kiro") {
+        const { PREVIEW_DEVICE_CODES } = await import("../preview/modelServicesPreview");
+        if (epoch !== generation.current) return false;
+        const code = PREVIEW_DEVICE_CODES[providerId];
+        if (code) {
           const completed = new Promise<boolean>(resolve => { finishPreview.current = resolve; });
-          const { PREVIEW_KIRO_DEVICE_CODE } = await import("../preview/modelServicesPreview");
-          if (epoch === generation.current && finishPreview.current) {
-            setDeviceCode({ info: PREVIEW_KIRO_DEVICE_CODE, copied: false });
-          }
+          setDeviceCode(code);
           if (!await completed || epoch !== generation.current) return false;
         }
         setProviders(rows => rows?.map(row => row.id === providerId ? { ...row, authenticated: true } : row));
@@ -186,15 +205,15 @@ export function useModelAuth(context: ModelServiceContext, preview: boolean, vis
       const result = await waitReceipt<ModelAuthLoginResult>(client, handle.requestId, LOGIN_RECEIPT_MS);
       if (epoch !== generation.current) return false;
       loginPending.current = undefined;
-      setDeviceCodeAttempt(undefined);
-      setDeviceCode(undefined);
+      resetLogin();
       await reload();
       return !result.cancelled && result.authenticated;
-    } catch (cause) { if (epoch === generation.current) setError(hostErrorMessage(cause, "Native login failed")); return false; }
+    } catch (cause) { if (epoch === generation.current) setError(hostErrorMessage(cause, resolvedLanguage === "zh" ? "原生登录失败" : "Native login failed")); return false; }
     finally {
       if (epoch === generation.current) {
         pending.current = undefined; loginPending.current = undefined; finishPreview.current = undefined;
-        setBusyProvider(undefined); setLoginStartedAt(undefined); setDeviceCodeAttempt(undefined); setDeviceCode(undefined);
+        setBusyProvider(undefined);
+        resetLogin();
       }
     }
   };
@@ -245,7 +264,7 @@ export function useModelAuth(context: ModelServiceContext, preview: boolean, vis
   };
   return {
     providers, supported, canLogin, canEdit, canUnpause, busyProvider, loginPending: loginStartedAt !== undefined, loginStartedAt,
-    deviceCode, copyDeviceCode, completePreviewLogin: preview ? () => finishPreview.current?.(true) : undefined,
+    deviceCode, readFailed, retryDeviceCode, completePreviewLogin: preview ? () => finishPreview.current?.(true) : undefined,
     error, reload, login, cancel, key, unpause,
   };
 }
@@ -258,8 +277,9 @@ export type ModelAuthController = {
   busyProvider: string | undefined;
   loginPending?: boolean;
   loginStartedAt?: number | undefined;
-  deviceCode?: DeviceCodeView | undefined;
-  copyDeviceCode?(): Promise<void>;
+  deviceCode?: ModelAuthDeviceCode | undefined;
+  readFailed?: boolean;
+  retryDeviceCode?(): void;
   completePreviewLogin?: (() => void) | undefined;
   error: string;
   reload(): Promise<void>;
