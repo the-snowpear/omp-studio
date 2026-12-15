@@ -1,6 +1,7 @@
 import { CompletionList } from "./CompletionList";
 import { SLASH_GROUP_KEY, SLASH_GROUP_LABEL, type SlashGroup, type StudioSlashCommand } from "./commands";
 import { useI18n } from "../i18n";
+import { LuxRise } from "../lux/LuxRise";
 
 export function CommandMenu({
   query,
@@ -21,6 +22,7 @@ export function CommandMenu({
   let lastGroup: SlashGroup | undefined;
   return (
     <div className="cm-mention cm-command">
+      <LuxRise tone="commands" />
       <div className="cm-mention-head">
         <span>{t("composer.slashCommands")}</span>
         {query ? <span className="muted tiny">{query}</span> : null}

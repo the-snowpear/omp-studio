@@ -4,7 +4,7 @@
  *
  *   npm run dev -w apps/renderer → /light-lab.html
  */
-import { StrictMode, useEffect, useState, type ReactNode } from "react";
+import { memo, StrictMode, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "../styles/tokens.css";
 import "../styles/base.css";
@@ -13,11 +13,14 @@ import "../styles/sidebar.css";
 import "../styles/workbench.css";
 import "../styles/pages.css";
 import "../dock/dock.css";
+import "../composer/mentionMenu.css";
 import "../perf/tiers.css";
+import { Icon, type IconName } from "../icons";
 import { applyLightLevel, LIGHT_LEVELS, type LightLevel } from "../lux/lightLevel";
 import type { LuxActivity } from "../lux/activity";
 import { LuxAmbient } from "../lux/LuxAmbient";
 import { LuxOrbit } from "../lux/LuxOrbit";
+import { LightLevelContext, LuxRise, type LuxRiseTone } from "../lux/LuxRise";
 import { LuxSpotlight } from "../lux/LuxSpotlight";
 
 type Theme = "light" | "dark";
@@ -51,11 +54,73 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+type RiseTone = { tone: LuxRiseTone; label: string; icon: IconName; rows: readonly (readonly [string, string])[] };
+const PALETTE_TONES: readonly RiseTone[] = [
+  { tone: "all", label: "全部", icon: "network", rows: [["explore", "快速扫仓库、定位相关文件"], ["AGENTS.md", ""], ["App.tsx", "apps/renderer/src/App.tsx"]] },
+  { tone: "files", label: "文件", icon: "file", rows: [["AGENTS.md", ""], ["package.json", ""], ["App.tsx", "apps/renderer/src/App.tsx"]] },
+  { tone: "models", label: "模型", icon: "bot", rows: [["Claude Sonnet 4.5", "anthropic"], ["GPT-5", "openai"], ["Gemini 2.5 Pro", "google"]] },
+  { tone: "agents", label: "子代理", icon: "network", rows: [["explore", "快速扫仓库、定位相关文件"], ["code-reviewer", "审阅 diff 与回归风险"], ["reviewer", "运行中"]] },
+  { tone: "skills", label: "技能", icon: "sparkles", rows: [["frontend-design", "界面与视觉"], ["release-review", "发布前核对"], ["i18n-audit", "中英文文案"]] },
+  { tone: "chat", label: "会话", icon: "message", rows: [["重构补全弹窗", "2 小时前"], ["光效档位", "昨天"], ["发布 0.2.18", "3 天前"]] },
+  { tone: "vcs", label: "Git", icon: "branch", rows: [["main", "7e89a908"], ["feature/startup-progress", "18cb00fe"], ["v0.2.18", "tag"]] },
+  { tone: "int", label: "集成", icon: "plug", rows: [["browser", "浏览器"], ["computer", "电脑操作"], ["github", "MCP"]] },
+  { tone: "ssh", label: "SSH", icon: "terminal", rows: [["devbox", "ssh://dev"], ["build-mac", "ssh://mac"], ["staging", "ssh://stg"]] },
+  { tone: "secrets", label: "秘密", icon: "lock", rows: [["OPENAI_API_KEY", "保险库"], ["GITHUB_TOKEN", "保险库"], ["NPM_TOKEN", "本会话"]] },
+];
+const RISE_TONES: readonly RiseTone[] = [
+  ...PALETTE_TONES,
+  { tone: "commands", label: "指令", icon: "terminal", rows: [["/compact", "压缩上下文"], ["/model", "切换模型"], ["/review", "审阅当前改动"]] },
+  { tone: "suggestions", label: "建议", icon: "sparkles", rows: [["继续，把测试也补上", ""], ["先解释一下这个改动", ""], ["提交并推送", ""]] },
+];
+
+/** 补全弹窗的真实类名摆在一个假 composer 上方：弹窗与输入框的间距、宽度都与工作台一致。 */
+const RiseComposer = memo(function RiseComposer({ tone, width, onScope, rowsShown = 3 }: {
+  tone: RiseTone;
+  width: number | string;
+  onScope?: (tone: RiseTone) => void;
+  rowsShown?: number;
+}) {
+  const rows = Array.from({ length: rowsShown }, (_, index) => tone.rows[index % tone.rows.length]!);
+  return (
+    <div className="composer" style={{ maxWidth: "none", width, boxShadow: "0 0 0 3px var(--accent-softer), 0 0 18px 2px color-mix(in srgb, var(--accent) 25%, transparent)" }}>
+      <div className="composer-ctx" />
+      <div className="chip-composer">
+        <div className={`cm-mention cm-mention-palette${tone.tone === "commands" ? " cm-command" : ""}`}>
+          <LuxRise tone={tone.tone} />
+          {onScope ? <div className="cm-mention-scopes" role="tablist">
+            {PALETTE_TONES.map(item => (
+              <button key={item.tone} type="button" role="tab" aria-selected={item.tone === tone.tone} className="cm-mention-scope" onMouseDown={() => onScope(item)}>
+                {item.tone === "all" ? <span className="cm-mention-all">ALL</span> : <Icon name={item.icon} />}
+              </button>
+            ))}
+          </div> : null}
+          <div className="cm-mention-head"><span>{tone.tone === "commands" ? "/" : "@"}</span><span className="muted tiny">{tone.label}</span></div>
+          <div className="cm-mention-results">
+            {rows.map(([label, detail], index) => (
+              <button key={index} type="button" className="cm-mention-item" aria-selected={index === 0}>
+                <Icon name={tone.icon} extra="sm" /><span className="cm-mention-label">{label}</span>
+                {detail ? <span className="cm-mention-detail">{detail}</span> : null}
+              </button>
+            ))}
+          </div>
+          <div className="cm-mention-help muted tiny">Tab / Shift+Tab 切换分类 · Backspace 返回</div>
+        </div>
+        <div className="chip-composer-editor">{tone.tone === "commands" ? "/" : "@"}</div>
+      </div>
+      <div className="composer-bar" style={{ justifyContent: "space-between", fontSize: "var(--fs-11)", color: "var(--text-3)" }}>
+        <span>@ / Full Access</span><span>Claude Sonnet 4.5</span>
+      </div>
+    </div>
+  );
+});
+
 function Lab() {
   const [theme, setTheme] = useState<Theme>(() => initial("theme", ["light", "dark"], "dark"));
   const [level, setLevel] = useState<LightLevel>(() => initial("light", LIGHT_LEVELS, "standard"));
   const [state, setState] = useState<LuxActivity>(() => initial("state", ["idle", "running", "waiting"], "running"));
   const [tier, setTier] = useState<Tier>(() => initial("tier", ["L0", "L1", "L2"], "L0"));
+  const [riseTone, setRiseTone] = useState<RiseTone>(PALETTE_TONES[0]!);
+  const [replay, setReplay] = useState(0);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -68,7 +133,8 @@ function Lab() {
 
   const running = state !== "idle";
   return (
-    <div style={{ minHeight: "100vh", background: "var(--bg)", color: "var(--text)", padding: "16px 28px 48px", display: "flex", flexDirection: "column", gap: 28, boxSizing: "border-box" }}>
+    <LightLevelContext.Provider value={level}>
+    <div style={{ height: "100vh", overflow: "auto", background: "var(--bg)", color: "var(--text)", padding: "16px 28px 48px", display: "flex", flexDirection: "column", gap: 28, boxSizing: "border-box" }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 22px", alignItems: "center", fontSize: "var(--fs-12)", position: "sticky", top: 0, zIndex: 70, padding: "10px 0", background: "var(--bg)", borderBottom: "1px solid var(--border)" }}>
         <b style={{ fontWeight: 600 }}>光效实验室</b>
         <Segmented label="主题" value={theme} options={[["dark", "暗色"], ["light", "亮色"]]} onChange={setTheme} />
@@ -89,6 +155,18 @@ function Lab() {
               <button type="button" className="btn primary small">发送</button>
             </div>
           </div>
+        </div>
+      </Section>
+
+      <Section title="材质光 · 补全弹窗（自输入框上沿升起；点分类看换色，重放看入场）">
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, width: "min(780px, 100%)" }}>
+          <span><button type="button" className="btn small outline" data-rise-replay onClick={() => setReplay(count => count + 1)}>重放入场</button></span>
+          <div key={replay} data-rise-stage style={{ paddingTop: 330 }}>
+            <RiseComposer tone={riseTone} width="100%" onScope={setRiseTone} rowsShown={6} />
+          </div>
+        </div>
+        <div key={replay} data-rise-grid style={{ display: "flex", flexWrap: "wrap", gap: "190px 24px", paddingTop: 190 }}>
+          {RISE_TONES.map(tone => <RiseComposer key={tone.tone} tone={tone} width={340} />)}
         </div>
       </Section>
 
@@ -131,6 +209,7 @@ function Lab() {
       <LuxAmbient />
       <LuxSpotlight enabled={level === "vivid"} />
     </div>
+    </LightLevelContext.Provider>
   );
 }
 

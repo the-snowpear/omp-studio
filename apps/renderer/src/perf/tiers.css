@@ -80,10 +80,11 @@
   outline-offset: 2px !important;
 }
 
-/* Light nodes (styles/light.css) go with the shadows: the ambient field and
-   the spotlight are pure decoration, and the composer's orbit and halo say
-   nothing its blue running border does not already say. */
-:root[data-perf-tier~="L2"] :is(.lux-ambient, .lux-spot, .lux-orbit, .lux-halo) {
+/* Light nodes (styles/light.css) go with the shadows: the ambient field, the
+   spotlight and the light rising into composer popovers are pure decoration,
+   and the composer's orbit and halo say nothing its blue running border does
+   not already say. */
+:root[data-perf-tier~="L2"] :is(.lux-ambient, .lux-spot, .lux-orbit, .lux-halo, .lux-rise) {
   display: none !important;
 }
 /* The update dialog, diagnostics hero and maintenance cards keep their own

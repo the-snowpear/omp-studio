@@ -414,6 +414,16 @@
 @keyframes omp-field-drift {
   to { translate: var(--drift-x, 0px) var(--drift-y, 0px); scale: 1.12; }
 }
+/* A wisp of light rising through a composer popover (the rising light in
+   styles/light.css): it leaves from below the bottom edge, brightest low
+   down, and rises drifting `--wisp-x` sideways and swelling, fading out on
+   its way to the top. The element rests at opacity 0, so its still picture
+   is no wisp. */
+@keyframes omp-wisp {
+  from { opacity: 0; translate: 0 45%; scale: 0.7; }
+  30% { opacity: 1; }
+  to { opacity: 0; translate: var(--wisp-x, 0%) -55%; scale: 1.2; }
+}
 /* The startup splash (bootSplash.css). A plane sways ±`--sway-angle` about
    `--sway-axis` (its still picture is the middle), and the core breathes in
    from `--breathe-from`; both run `alternate` with --ease-loop, so they are
@@ -498,6 +508,11 @@
     transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* A still wisp is transparent. Don't start five pairs of animations at L1. */
+:root[data-perf-tier~="L1"] .lux-rise > i {
+  display: none;
 }
 
 /* Pulse says "running" through opacity alone; a held frame can land at 0.35

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n";
+import { LuxRise } from "../lux/LuxRise";
 import type { StudioSlashCommand } from "./commands";
 import { argumentProblem } from "./slashDraft";
 
@@ -34,6 +35,7 @@ export function CommandArguments({ command, onCancel, onRun }: {
         event.preventDefault(); void run();
       }
     }}>
+    <LuxRise tone="commands" />
     <div className="cm-mention-head">
       <strong className="cm-command-id">/{command.name}</strong>
       <span className="cm-mention-detail">{command.description}</span>

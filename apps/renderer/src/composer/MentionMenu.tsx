@@ -4,6 +4,7 @@ import type { SessionKind } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { useRuntime195 } from "../client/Runtime195Context";
+import { LuxRise } from "../lux/LuxRise";
 import { isDeprecatedMentionQuery, composerMentionScopes, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
 import type { MentionCandidate, MentionScope } from "./types";
 import "./mentionMenu.css";
@@ -107,6 +108,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
     else grouped.push({ category, entries: [{ item, index }] });
   }
   return <div className={"cm-mention cm-mention-palette" + (picker ? " cm-skill-picker" : "")}>
+    <LuxRise tone={selectedScope ?? "all"} />
     {trigger === "@" ? <div className="cm-mention-scopes" role="tablist" aria-label={zh ? "引用分类" : "Mention categories"}>
       {tabs.map(item => {
         const category = !modern && item === "int" ? "mcp" : item;

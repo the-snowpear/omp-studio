@@ -27,13 +27,14 @@
       component declares its own box-shadow (a hover halo, a focus ring) the
       component wins and the light steps aside.
    3. Light nodes of their own (`.lux-orbit`, `.lux-halo`, `.lux-ambient`,
-      `.lux-spot`): aria-hidden, pointer-events none, no borrowed pseudo
+      `.lux-spot`, `.lux-rise`): aria-hidden, pointer-events none, no borrowed pseudo
       elements.
 
    Performance: perf/tiers.css removes every shadow and light node from L2
    down; L1 (reduced motion) keeps the light and stills its loops through the
-   one policy at the end of motion.css. Nothing here animates anything but
-   opacity, translate, rotate and scale.
+   one policy at the end of motion.css. Loops animate only opacity, translate,
+   rotate and scale. Changing a popover tone also repaints its gradients for
+   the duration of the colour transition, confined to the light layer.
    ============================================================ */
 
 /* ---------- Level strength ---------- */
@@ -54,6 +55,18 @@
   /* Peak alpha of the ambient field and the spotlight before --lux-k. */
   --lux-field-a: 5%;
   --lux-spot-a: 7%;
+  /* Peak alpha of a popover's rising light: the pool along its bottom edge,
+     the wisps rising through it and its lit edges. Kept delicate on white
+     so the tint never clouds list text or swallows the row highlight. */
+  --lux-rise-pool-a: 10%;
+  --lux-rise-wisp-a: 6.5%;
+  --lux-rise-edge-a: 38%;
+  /* Selected category tab pill tint and the light spilled onto the composer's
+     top edge (inner corners, top rim, and diffused halo across the gap). */
+  --lux-rise-tab-bg-a: 13%;
+  --lux-spill-pool-a: 8.5%;
+  --lux-spill-edge-a: 40%;
+  --lux-spill-halo-a: 16%;
 }
 :root[data-theme="dark"] {
   --lux-rim: rgb(255 255 255 / 0.065);
@@ -61,6 +74,13 @@
   --lux-shade-deep: rgb(0 0 0 / 0.5);
   --lux-field-a: 9%;
   --lux-spot-a: 10%;
+  --lux-rise-pool-a: 24%;
+  --lux-rise-wisp-a: 18%;
+  --lux-rise-edge-a: 75%;
+  --lux-rise-tab-bg-a: 16%;
+  --lux-spill-pool-a: 20%;
+  --lux-spill-edge-a: 72%;
+  --lux-spill-halo-a: 30%;
 }
 
 /* ==========================================================
@@ -116,6 +136,301 @@
     inset 0 1px 0 var(--lux-rim),
     0 1px 2px var(--lux-shade),
     0 8px 20px -14px var(--lux-shade-deep);
+}
+
+/* Rising light: a popover that grows out of the composer (the @ palette,
+   slash commands and their arguments, suggestions, a secret's name) is lit
+   from inside, as if by the composer underneath. Light pools along its
+   bottom edge and breathes, wisps of it rise through the popover and fade on
+   the way up, and the side edges catch it from the bottom. It stays faint
+   where the text is: the pool is strongest in the bottom corners, and a
+   wisp is brightest low down and fades out on its way to the top.
+
+   `.lux-rise` is the popover's first child. It sits behind the content
+   (z-index -1 inside the popover's own stacking context) and is clipped by
+   the popover, so it adds no box of its own. Each popover names a tone, and
+   the tone paints five points of the light: low and high on the left (a,
+   a2), low and high on the right (b, b2) and the middle of the bottom edge
+   (c). A tone that names only a and b gets one colour per side. The colours
+   are registered, so changing the tone turns the light in place; the @
+   palette passes its category, and All is an aurora running from pink
+   through blue to green (the cool way round: warm light this faint turns
+   brown on a dark surface). */
+@property --lux-rise-a { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --lux-rise-a2 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --lux-rise-b { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --lux-rise-b2 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --lux-rise-c { syntax: "<color>"; inherits: true; initial-value: transparent; }
+
+.lux-rise {
+  display: none;
+}
+:where(.lux-rise, .cm-mention:has(> .lux-rise), .composer:has(> .chip-composer > .cm-mention > .lux-rise)) {
+  --lux-rise-a: var(--lux-glow);
+  --lux-rise-b: var(--tint-blue);
+  --lux-rise-a2: var(--lux-rise-a);
+  --lux-rise-b2: var(--lux-rise-b);
+  --lux-rise-c: color-mix(in oklab, var(--lux-rise-a), var(--lux-rise-b));
+  --lux-rise-tab: var(--lux-rise-a);
+}
+:is(.lux-rise[data-tone="all"], .cm-mention:has(> .lux-rise[data-tone="all"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="all"])) {
+  --lux-rise-a2: var(--tint-violet);
+  --lux-rise-a: var(--tint-pink);
+  --lux-rise-c: var(--tint-blue);
+  --lux-rise-b: var(--tint-green);
+  --lux-rise-b2: var(--tint-cyan);
+  --lux-rise-tab: var(--accent);
+}
+:is(.lux-rise[data-tone="files"], .cm-mention:has(> .lux-rise[data-tone="files"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="files"])) { --lux-rise-a: var(--tint-blue); --lux-rise-b: var(--tint-cyan); }
+:is(.lux-rise[data-tone="models"], .cm-mention:has(> .lux-rise[data-tone="models"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="models"])) { --lux-rise-a: var(--tint-green); --lux-rise-b: var(--tint-lime); }
+:is(.lux-rise[data-tone="agents"], .cm-mention:has(> .lux-rise[data-tone="agents"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="agents"])) { --lux-rise-a: var(--tint-teal); --lux-rise-b: var(--tint-cyan); }
+:is(.lux-rise[data-tone="skills"], .cm-mention:has(> .lux-rise[data-tone="skills"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="skills"])) { --lux-rise-a: var(--tint-pink); --lux-rise-b: var(--tint-violet); }
+:is(.lux-rise[data-tone="chat"], .cm-mention:has(> .lux-rise[data-tone="chat"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="chat"])) { --lux-rise-a: var(--tint-indigo); --lux-rise-b: var(--tint-violet); }
+:is(.lux-rise[data-tone="vcs"], .cm-mention:has(> .lux-rise[data-tone="vcs"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="vcs"])) { --lux-rise-a: var(--tint-orange); --lux-rise-b: var(--tint-rose); }
+:is(.lux-rise:is([data-tone="int"], [data-tone="mcp"]), .cm-mention:has(> .lux-rise:is([data-tone="int"], [data-tone="mcp"])), .composer:has(> .chip-composer > .cm-mention > .lux-rise:is([data-tone="int"], [data-tone="mcp"]))) { --lux-rise-a: var(--tint-cyan); --lux-rise-b: var(--tint-indigo); }
+:is(.lux-rise[data-tone="ssh"], .cm-mention:has(> .lux-rise[data-tone="ssh"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="ssh"])) { --lux-rise-a: var(--tint-lime); --lux-rise-b: var(--tint-teal); }
+:is(.lux-rise[data-tone="secrets"], .cm-mention:has(> .lux-rise[data-tone="secrets"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="secrets"])) { --lux-rise-a: var(--tint-rose); --lux-rise-b: var(--tint-pink); }
+:is(.lux-rise[data-tone="commands"], .cm-mention:has(> .lux-rise[data-tone="commands"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="commands"])) { --lux-rise-a: var(--tint-indigo); --lux-rise-b: var(--tint-pink); }
+:is(.lux-rise[data-tone="suggestions"], .cm-mention:has(> .lux-rise[data-tone="suggestions"]), .composer:has(> .chip-composer > .cm-mention > .lux-rise[data-tone="suggestions"])) { --lux-rise-a: var(--tint-violet); --lux-rise-b: var(--tint-teal); }
+
+:root[data-light~="std"] .lux-rise {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  /* The popover sets our size. Skip offscreen work without hiding its list. */
+  content-visibility: auto;
+  transition-property: --lux-rise-a, --lux-rise-a2, --lux-rise-b, --lux-rise-b2, --lux-rise-c;
+  transition-duration: var(--dur-slow);
+  transition-timing-function: var(--ease);
+}
+/* The strength and colours each layer paints with. Dark uses the luminous
+   400-grade tint tokens directly; light's 600-grade ink tokens carry dark
+   value that reads muddy over white, so lift their lightness into the same
+   airy pastel band before mixing. */
+:is(.lux-rise, .composer:has(> .chip-composer > .cm-mention > .lux-rise)) {
+  --lux-rise-pool: calc(var(--lux-rise-pool-a) * var(--lux-k));
+  --lux-rise-wisp: calc(var(--lux-rise-wisp-a) * var(--lux-k));
+  --lux-rise-edge: calc(var(--lux-rise-edge-a) * var(--lux-k));
+  --lux-spill-pool: calc(var(--lux-spill-pool-a) * var(--lux-k));
+  --lux-spill-edge: calc(var(--lux-spill-edge-a) * var(--lux-k));
+  --lux-spill-halo: calc(var(--lux-spill-halo-a) * var(--lux-k));
+  --lux-ra: var(--lux-rise-a);
+  --lux-ra2: var(--lux-rise-a2);
+  --lux-rb: var(--lux-rise-b);
+  --lux-rb2: var(--lux-rise-b2);
+  --lux-rc: var(--lux-rise-c);
+}
+:root:not([data-theme="dark"]) :is(.lux-rise, .composer:has(> .chip-composer > .cm-mention > .lux-rise)) {
+  --lux-ra: oklch(from var(--lux-rise-a) min(0.84, l + 0.16) c h);
+  --lux-ra2: oklch(from var(--lux-rise-a2) min(0.84, l + 0.16) c h);
+  --lux-rb: oklch(from var(--lux-rise-b) min(0.84, l + 0.16) c h);
+  --lux-rb2: oklch(from var(--lux-rise-b2) min(0.84, l + 0.16) c h);
+  --lux-rc: oklch(from var(--lux-rise-c) min(0.84, l + 0.16) c h);
+}
+.lux-rise > b,
+.lux-rise > b::before,
+.lux-rise-edge,
+.lux-rise-edge::before {
+  position: absolute;
+  inset: 0;
+}
+.lux-rise > b::before,
+.lux-rise-edge::before {
+  content: "";
+}
+
+/* The pool: light gathered in the bottom corners and, lower, along the
+   middle of the bottom edge, where it comes in from the composer. It rises
+   up out of the edge as the popover opens (only upwards: its light is
+   centred on the box's sides), then breathes on the beat. */
+.lux-rise > b {
+  --bloom-from: 1 0.1;
+  transform-origin: 50% 100%;
+  animation: omp-bloom-in var(--dur-hero) var(--ease-out) backwards;
+}
+.lux-rise > b::before {
+  --breathe-from: 1 0.8;
+  transform-origin: 50% 100%;
+  background:
+    radial-gradient(ellipse 40% 95% at 0 106% in oklab, color-mix(in srgb, var(--lux-ra) var(--lux-rise-pool), transparent), 38%, transparent),
+    radial-gradient(ellipse 40% 95% at 100% 106% in oklab, color-mix(in srgb, var(--lux-rb) var(--lux-rise-pool), transparent), 38%, transparent),
+    radial-gradient(ellipse 40% 50% at 50% 112% in oklab, color-mix(in srgb, var(--lux-rc) calc(var(--lux-rise-pool) * 0.75), transparent), 40%, transparent);
+  animation: omp-breathe var(--loop-rise) var(--ease-loop) infinite alternate;
+}
+
+/* Wisps: soft columns of light that leave the pool and rise, swelling as
+   they fade, so something is always moving low in the popover and nothing
+   sits still on the text. Each column (the `<i>`) rises while its light
+   (`::before`) sways about a point below it, so it climbs on a curve and
+   leans as it goes, like a curtain of aurora. The outer two carry the low
+   colours, the inner two the high colours, the middle one the bottom's;
+   each keeps its own pace, so they never fall into step. */
+.lux-rise > i {
+  position: absolute;
+  bottom: 0;
+  width: 20%;
+  height: 100%;
+  opacity: 0;
+  animation: omp-wisp var(--loop-rise) linear infinite;
+}
+.lux-rise > i::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  --sway-axis: z;
+  --sway-angle: 7deg;
+  transform-origin: 50% 160%;
+  /* Falls off like a glow, easing out to nothing, so no rim shows. */
+  background: radial-gradient(closest-side in oklab,
+    color-mix(in srgb, var(--lux-rise-wisp-c) var(--lux-rise-wisp), transparent),
+    color-mix(in srgb, var(--lux-rise-wisp-c) calc(var(--lux-rise-wisp) * 0.45), transparent) 40%,
+    color-mix(in srgb, var(--lux-rise-wisp-c) calc(var(--lux-rise-wisp) * 0.12), transparent) 72%,
+    transparent);
+  animation: omp-sway calc(var(--loop-rise) * 0.45) var(--ease-loop) infinite alternate;
+}
+.lux-rise > i:nth-of-type(1) { --lux-rise-wisp-c: var(--lux-ra); --wisp-x: 12%; left: -3%; width: 24%; }
+.lux-rise > i:nth-of-type(2) {
+  --lux-rise-wisp-c: var(--lux-rb);
+  --wisp-x: -12%;
+  right: -3%;
+  width: 24%;
+  animation-duration: calc(var(--loop-rise) * 1.12);
+  animation-delay: calc(var(--loop-rise) * 0.16);
+}
+.lux-rise > i:nth-of-type(3) {
+  --lux-rise-wisp-c: var(--lux-ra2);
+  --wisp-x: -10%;
+  left: 17%;
+  animation-duration: calc(var(--loop-rise) * 1.26);
+  animation-delay: calc(var(--loop-rise) * 0.46);
+}
+.lux-rise > i:nth-of-type(4) {
+  --lux-rise-wisp-c: var(--lux-rb2);
+  --wisp-x: 10%;
+  right: 17%;
+  animation-duration: calc(var(--loop-rise) * 1.04);
+  animation-delay: calc(var(--loop-rise) * 0.66);
+}
+.lux-rise > i:nth-of-type(5) {
+  --lux-rise-wisp-c: var(--lux-rc);
+  left: 40%;
+  height: 75%;
+  animation-duration: calc(var(--loop-rise) * 1.34);
+  animation-delay: calc(var(--loop-rise) * 0.3);
+}
+.lux-rise > i:nth-of-type(even)::before { animation-direction: alternate-reverse; }
+
+/* Lit edges: a hairline ring just inside the border (the same static mask
+   as the orbit), catching the light at the bottom and fading up the sides.
+   It lights from the bottom up as the popover opens, and again in the new
+   colours when the tone changes (LuxRise remounts it). */
+.lux-rise-edge {
+  padding: 1px;
+  border-radius: inherit;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+.lux-rise-edge::before {
+  --bloom-from: 1 0;
+  transform-origin: 50% 100%;
+  background:
+    radial-gradient(ellipse 50% 116% at 0 100% in oklab, color-mix(in srgb, var(--lux-ra) var(--lux-rise-edge), transparent), color-mix(in srgb, var(--lux-ra2) calc(var(--lux-rise-edge) * 0.55), transparent) 42%, transparent),
+    radial-gradient(ellipse 50% 116% at 100% 100% in oklab, color-mix(in srgb, var(--lux-rb) var(--lux-rise-edge), transparent), color-mix(in srgb, var(--lux-rb2) calc(var(--lux-rise-edge) * 0.55), transparent) 42%, transparent),
+    radial-gradient(ellipse 30% 40% at 50% 100% in oklab, color-mix(in srgb, var(--lux-rc) calc(var(--lux-rise-edge) * 0.8), transparent), transparent);
+  animation: omp-bloom-in var(--dur-hero) var(--ease-emphasis) backwards;
+}
+
+/* Selected category tab and trigger badge follow the popover's primary rising
+   colour when material light is on, staying flat accent when light is off/L2. */
+:root[data-light~="std"]:not([data-perf-tier~="L2"]) .cm-mention:has(> .lux-rise) .cm-mention-scope[aria-selected="true"] {
+  color: color-mix(in srgb, var(--lux-rise-tab) 84%, var(--text));
+  background: color-mix(in srgb, var(--lux-rise-tab) var(--lux-rise-tab-bg-a), transparent);
+}
+:root[data-light~="std"]:not([data-perf-tier~="L2"]) .cm-mention:has(> .lux-rise).cm-mention-palette .cm-mention-head > span:first-child {
+  color: var(--lux-rise-tab);
+}
+
+/* Composer top-edge spill: when a rising-light popover sits above the composer,
+   the composer's top-left and top-right corners catch the same two hues — a soft
+   inner wash on its surface, a hairline lit top rim (::before), and a diffused
+   halo bridging the gap (::after) so the light reads as spilling across. */
+:root[data-light~="std"]:not([data-perf-tier~="L2"]) .composer:has(> .chip-composer > .cm-mention > .lux-rise) {
+  background-image:
+    radial-gradient(ellipse 36% 78% at 0 0 in oklab, color-mix(in srgb, var(--lux-ra) var(--lux-spill-pool), transparent), 42%, transparent),
+    radial-gradient(ellipse 36% 78% at 100% 0 in oklab, color-mix(in srgb, var(--lux-rb) var(--lux-spill-pool), transparent), 42%, transparent),
+    radial-gradient(ellipse 30% 38% at 50% -10% in oklab, color-mix(in srgb, var(--lux-rc) calc(var(--lux-spill-pool) * 0.45), transparent), 46%, transparent);
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    opacity var(--dur) var(--ease),
+    --lux-rise-a var(--dur-slow) var(--ease),
+    --lux-rise-a2 var(--dur-slow) var(--ease),
+    --lux-rise-b var(--dur-slow) var(--ease),
+    --lux-rise-b2 var(--dur-slow) var(--ease),
+    --lux-rise-c var(--dur-slow) var(--ease);
+}
+:root[data-light~="std"]:not([data-perf-tier~="L2"]) .composer:has(> .chip-composer > .cm-mention > .lux-rise)::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  background:
+    radial-gradient(ellipse 46% 92% at 0 0 in oklab, color-mix(in srgb, var(--lux-ra) var(--lux-spill-edge), transparent), color-mix(in srgb, var(--lux-ra) calc(var(--lux-spill-edge) * 0.42), transparent) 44%, transparent),
+    radial-gradient(ellipse 46% 92% at 100% 0 in oklab, color-mix(in srgb, var(--lux-rb) var(--lux-spill-edge), transparent), color-mix(in srgb, var(--lux-rb) calc(var(--lux-spill-edge) * 0.42), transparent) 44%, transparent),
+    radial-gradient(ellipse 28% 36% at 50% 0 in oklab, color-mix(in srgb, var(--lux-rc) calc(var(--lux-spill-edge) * 0.55), transparent), transparent);
+  --bloom-from: 1 0;
+  transform-origin: 50% 0;
+  animation: omp-bloom-in var(--dur-hero) var(--ease-emphasis) backwards;
+}
+:root[data-light~="std"]:not([data-perf-tier~="L2"]) .composer:has(> .chip-composer > .cm-mention > .lux-rise)::after {
+  content: "";
+  position: absolute;
+  inset-inline: -18px;
+  top: -22px;
+  height: 36px;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 14% 48% at 14% 50% in oklab, color-mix(in srgb, var(--lux-ra) var(--lux-spill-halo), transparent), color-mix(in srgb, var(--lux-ra) calc(var(--lux-spill-halo) * 0.42), transparent) 45%, transparent),
+    radial-gradient(ellipse 22% 48% at 24% 50% in oklab, color-mix(in srgb, var(--lux-ra) calc(var(--lux-spill-halo) * 0.6), transparent), transparent),
+    radial-gradient(ellipse 14% 48% at 86% 50% in oklab, color-mix(in srgb, var(--lux-rb) var(--lux-spill-halo), transparent), color-mix(in srgb, var(--lux-rb) calc(var(--lux-spill-halo) * 0.42), transparent) 45%, transparent),
+    radial-gradient(ellipse 22% 48% at 76% 50% in oklab, color-mix(in srgb, var(--lux-rb) calc(var(--lux-spill-halo) * 0.6), transparent), transparent),
+    radial-gradient(ellipse 24% 46% at 50% 50% in oklab, color-mix(in srgb, var(--lux-rc) calc(var(--lux-spill-halo) * 0.45), transparent), transparent);
+  --bloom-from: 1 0.2;
+  transform-origin: 50% 50%;
+  animation: omp-bloom-in var(--dur-hero) var(--ease-out) backwards;
+}
+/* On light surfaces keep the composer's spilled glow tighter to its upper-left
+   and upper-right corners so it reads as a delicate touch rather than a wash. */
+:root:not([data-theme="dark"])[data-light~="std"]:not([data-perf-tier~="L2"]) .composer:has(> .chip-composer > .cm-mention > .lux-rise) {
+  background-image:
+    radial-gradient(ellipse 28% 56% at 0 0 in oklab, color-mix(in srgb, var(--lux-ra) var(--lux-spill-pool), transparent), 40%, transparent),
+    radial-gradient(ellipse 28% 56% at 100% 0 in oklab, color-mix(in srgb, var(--lux-rb) var(--lux-spill-pool), transparent), 40%, transparent),
+    radial-gradient(ellipse 24% 28% at 50% -10% in oklab, color-mix(in srgb, var(--lux-rc) calc(var(--lux-spill-pool) * 0.38), transparent), 44%, transparent);
+}
+:root:not([data-theme="dark"])[data-light~="std"]:not([data-perf-tier~="L2"]) .composer:has(> .chip-composer > .cm-mention > .lux-rise)::before {
+  background:
+    radial-gradient(ellipse 38% 68% at 0 0 in oklab, color-mix(in srgb, var(--lux-ra) var(--lux-spill-edge), transparent), color-mix(in srgb, var(--lux-ra) calc(var(--lux-spill-edge) * 0.4), transparent) 42%, transparent),
+    radial-gradient(ellipse 38% 68% at 100% 0 in oklab, color-mix(in srgb, var(--lux-rb) var(--lux-spill-edge), transparent), color-mix(in srgb, var(--lux-rb) calc(var(--lux-spill-edge) * 0.4), transparent) 42%, transparent),
+    radial-gradient(ellipse 22% 28% at 50% 0 in oklab, color-mix(in srgb, var(--lux-rc) calc(var(--lux-spill-edge) * 0.45), transparent), transparent);
+}
+:root:not([data-theme="dark"])[data-light~="std"]:not([data-perf-tier~="L2"]) .composer:has(> .chip-composer > .cm-mention > .lux-rise)::after {
+  inset-inline: -12px;
+  top: -19px;
+  height: 30px;
+  background:
+    radial-gradient(ellipse 13% 47% at 13% 50% in oklab, color-mix(in srgb, var(--lux-ra) var(--lux-spill-halo), transparent), color-mix(in srgb, var(--lux-ra) calc(var(--lux-spill-halo) * 0.4), transparent) 44%, transparent),
+    radial-gradient(ellipse 18% 45% at 21% 50% in oklab, color-mix(in srgb, var(--lux-ra) calc(var(--lux-spill-halo) * 0.54), transparent), transparent),
+    radial-gradient(ellipse 13% 47% at 87% 50% in oklab, color-mix(in srgb, var(--lux-rb) var(--lux-spill-halo), transparent), color-mix(in srgb, var(--lux-rb) calc(var(--lux-spill-halo) * 0.4), transparent) 44%, transparent),
+    radial-gradient(ellipse 18% 45% at 79% 50% in oklab, color-mix(in srgb, var(--lux-rb) calc(var(--lux-spill-halo) * 0.54), transparent), transparent),
+    radial-gradient(ellipse 20% 44% at 50% 50% in oklab, color-mix(in srgb, var(--lux-rc) calc(var(--lux-spill-halo) * 0.36), transparent), transparent);
 }
 
 /* ==========================================================
@@ -269,8 +584,11 @@
   }
   .lux-halo,
   .lux-orbit,
+  .lux-rise,
   .lux-ambient,
-  .lux-spot {
+  .lux-spot,
+  .composer:has(> .chip-composer > .cm-mention > .lux-rise)::before,
+  .composer:has(> .chip-composer > .cm-mention > .lux-rise)::after {
     display: none !important;
   }
 }

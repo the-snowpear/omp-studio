@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
+import { LuxRise } from "../lux/LuxRise";
 import "./secrets.css";
 
 /** The chip is already session-only before this UI opens. Dismissal never
@@ -22,6 +23,7 @@ export function SecretNamePopover({ onSave, onClose, onNotSecret }: { onSave(nam
       setBusy(true); setFailed(false);
       void onSave(value).then(onClose, () => { setFailed(true); }).finally(() => setBusy(false));
     }}>
+    <LuxRise tone="secrets" />
     <Icon name="lock" extra="sm" />
     <label className="sr-only" htmlFor={inputId}>{zh ? "秘密名称" : "Secret name"}</label>
     <input ref={name} id={inputId} className="input" autoFocus autoComplete="off" spellCheck={false} maxLength={64}

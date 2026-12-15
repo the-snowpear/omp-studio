@@ -130,9 +130,12 @@
   --loop-drift: 2400ms;
   /* Light loops (styles/light.css). The orbit is a light travelling round the
      edge of a surface that is working; the ambient field drifts so slowly it
-     is only noticed as the window being alive. */
+     is only noticed as the window being alive. The rise is the beat of the
+     light coming up into a composer popover: quick enough to be seen in the
+     few seconds such a popover is open, slow enough to stay behind its list. */
   --loop-orbit: 3200ms;
   --loop-ambient: 18000ms;
+  --loop-rise: 5600ms;
 
   /* Curves — pick by what the motion means:
        --ease           state    colour, opacity, anything that stays where it is

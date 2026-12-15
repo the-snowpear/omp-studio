@@ -82,6 +82,7 @@ import { CompletionList } from "./CompletionList";
 import { removeDraftSkill, replaceSkillQuery, skillAtCaret } from "./skillEditor";
 import { useDraftSkills } from "./useDraftSkills";
 import { Icon } from "../icons";
+import { LuxRise } from "../lux/LuxRise";
 import { planComposerSend, type StudioSlashCommand } from "./commands";
 
 import { caretBox, dropRangeAt, insertNodesAtRange, registerComposerDrop, type ComposerDropTarget, type ComposerFileScope } from "./composerDrop";
@@ -2210,6 +2211,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       />
       {predictionState.ghost?<span className="cm-prediction" aria-hidden="true" style={{left:predictionState.ghost.left,top:predictionState.ghost.top,maxWidth:predictionState.ghost.width}}>{predictionState.ghost.suffix}<kbd>Tab</kbd></span>:null}
       {predictionState.menuChoices && <div className="cm-mention cm-prediction-options">
+        <LuxRise tone="suggestions" />
         <CompletionList label={zh ? "消息建议" : "Message suggestions"} keyboardIndex={predictionState.choiceIndex}>
           {predictionState.menuChoices.map((text, index) => (
             <button type="button" role="option" className="cm-mention-item" aria-selected={index === predictionState.choiceIndex}
