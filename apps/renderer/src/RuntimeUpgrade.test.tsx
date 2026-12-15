@@ -29,8 +29,8 @@ it("preview import creates only a local result and does not open a real session"
  expect(await screen.findByText("Imported. The source file is unchanged.")).toBeTruthy();
  fireEvent.click(screen.getByRole("button",{name:"Open"}));expect(open).not.toHaveBeenCalled();
 });
-it("credential preview uses masked input and clears entered keys after local save",()=>{
+it("credential preview uses masked input and clears entered keys after local save",async()=>{
  render(<I18nProvider forcedLanguage="en"><RuntimeCredentials client={null} preview/></I18nProvider>);
- const input=screen.getByLabelText("TypeSafe API key") as HTMLInputElement;expect(input.type).toBe("password");
+ const input=await screen.findByLabelText("TypeSafe API key") as HTMLInputElement;expect(input.type).toBe("password");
  fireEvent.change(input,{target:{value:"demo-key"}});fireEvent.click(screen.getAllByRole("button",{name:"Save"})[0]!);expect(input.value).toBe("");
 });

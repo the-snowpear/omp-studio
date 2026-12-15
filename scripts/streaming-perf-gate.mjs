@@ -431,6 +431,8 @@ if (error === null && short !== undefined && long !== undefined && busy !== unde
     0,
     `淡入后最大位移 ${switchContract.maxVisibleShiftPx.toFixed(1)}px`,
   ));
+  checks.push(check("reader-resume-drift-px", switchContract.readerDriftPx, 2,
+    "刚切入长会话即滚离尾部，隐藏再返回后阅读锚点的最大漂移"));
   /* 跟随尾部时展开一张中段工具卡：它下方的内容与文档底边一帧都不许动。绝对定位的虚拟行
      模型下这里量到 61px 的「先往下再归位」——行内长高当帧就推下去，容器高度却要等
      virtualizer 的 rAF + 异步提交，贴底补偿因此晚 2~3 帧。1.5px 是亚像素余量。 */

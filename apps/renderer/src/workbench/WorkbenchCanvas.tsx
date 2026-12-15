@@ -12,7 +12,8 @@ import { pickProject as chooseHostProject } from "../web/chooseProject";
 import { useHostControl } from "../web/controlState";
 import "../composer/composerModes.css";
 import { WorkspaceEmpty } from "../workspaces/Workspace";
-import { TranscriptContentProvider } from "../content";
+import { InternalResourceRouter, TranscriptContentProvider, forgeUrl, type ResourceRoutes } from "../content";
+import { openBrowserLink } from "../browser/browserLinks";
 import { SpillViewer } from "../conversation/SpillLink";
 import { armComposerLaunch } from "../conversation/messageMotion";
 import { DisassemblerDock } from "../capabilities/DisassemblerPane";
@@ -282,7 +283,7 @@ function formatDiffCount(value: number): string {
   return String(value);
 }
 
-export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftWorktree, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenRecentIds, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftWorktree, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onInspectSkill, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenRecentIds, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   sessionKind?: SessionKind;
   chatSystemPrompt?: ChatSystemPromptConfig | undefined;
   onChangeSessionKind?: (kind: SessionKind) => void;
@@ -321,6 +322,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   onSelectPreviewProject: (id: string) => void;
   onSelectPreviewThread?: (id: string) => void;
   onSelectThread?: (entry: SessionHistoryEntry) => void;
+  onInspectSkill?: (name: string) => void;
   onBranchedSession?: (sessionId: string) => Promise<boolean>;
   onForkedSession?: (destination: ForkDestination, mode: ForkOpenMode) => Promise<void>;
   forkNonce?: number;
@@ -1546,10 +1548,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     setSpill(previous => ({ uri, scope: resourceScope, serial: (previous?.serial ?? 0) + 1 }));
     dock.store.dispatch({ type: "open", panel: "spill-output" });
   }, [scope, dock.store, resourceScope]);
-  function openLocalFiles(name = "") {
+  const openLocalFiles = useCallback((name = "") => {
     setLocalRequest(previous => ({ name, scope: resourceScope, serial: (previous?.serial ?? 0) + 1 }));
     dock.store.dispatch({ type: "open", panel: "local-files" });
-  }
+  }, [scope, dock.store, resourceScope]);
   const runWindow = useRunWindow(activityStatus !== null, runWindowKey);
   const activity = activityStatus === null
     ? undefined
@@ -1763,12 +1765,13 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const forkSessionId = selectedSessionId ?? snapshot?.sessionId;
   // A branch-map link points to an existing session. The source Worker has
   // not changed identity, so use the same navigation as a history row.
-  const openBranchOwner = async (id: string) => {
+  const openBranchOwner = useCallback(async (id: string) => {
     try {
       const history = await sessionWait(() => client.query("history.list", {
         ...(workspaceId ? { workspaceId: workspaceId as WorkspaceId } : {}),
         sessionId: id as SessionId, limit: 1,
       }));
+      if (!sessionCurrent()) return;
       const entry = history.entries.find(row => row.sessionId === id);
       if (!entry || entry.status === "archived") {
         setStatusToast(entry ? t("history.unarchiveFirst") : t("conversationTree.failed"));
@@ -1778,7 +1781,32 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     } catch (error) {
       if (sessionCurrent()) setStatusToast(hostErrorMessage(error, t("conversationTree.failed")));
     }
-  };
+  }, [sessionWait, client, workspaceId, onSelectThread, sessionCurrent, setStatusToast, t]);
+  const canReadResources = preview || (resourceAvailable && !!resourceSessionId && can("resource.read"));
+  const canOpenLocal = preview || (resourceAvailable && !!resourceSessionId && can("resource.local.open") && can("resource.local.list"));
+  const resources = useMemo<ResourceRoutes>(() => ({
+    preview,
+    read: canReadResources ? openSpill : undefined,
+    local: canOpenLocal ? openLocalFiles : undefined,
+    file: !preview && workspaceId && !pureChat ? path => openFileInViewer({ path, workspaceId, targetId: executionTarget.id }) : undefined,
+    session: !preview && onSelectThread ? openBranchOwner : undefined,
+    agent: pureChat ? undefined : openAgentFromCatalog,
+    hasAgent: id => dockAgents.some(agent => agent.agentId === id),
+    skill: !pureChat ? onInspectSkill : undefined,
+    forge: gitWorkspaceId ? async ref => {
+      try {
+        const { repositories } = await sessionWait(() => client.query("github.repositories.list", { workspaceId: gitWorkspaceId }));
+        const repository = repositories.find(entry => entry.remote === "origin") ?? repositories[0];
+        const url = forgeUrl(ref, repository);
+        if (!sessionCurrent()) return;
+        if (url) openBrowserLink(url);
+        else setStatusToast(zh ? "找不到当前项目的 GitHub 远端" : "No GitHub remote for this project");
+      } catch (error) {
+        if (sessionCurrent()) setStatusToast(hostErrorMessage(error, zh ? "无法打开仓库引用" : "Could not open the repository reference"));
+      }
+    } : undefined,
+  }), [preview, canReadResources, openSpill, canOpenLocal, openLocalFiles, workspaceId, pureChat, openFileInViewer, executionTarget.id,
+    onSelectThread, openBranchOwner, openAgentFromCatalog, dockAgents, onInspectSkill, gitWorkspaceId, sessionWait, client, sessionCurrent, setStatusToast, zh]);
   const bootstrapSnapshot = state.bootstrap?.snapshot;
   // The shell model can still describe a previous Runtime. Only skip the probe
   // when the bootstrap manifest describes this target and Runtime generation.
@@ -2817,6 +2845,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   return (
     <Runtime195Provider value={runtime195}>
     <InputPreferencesContext.Provider value={inputPreferences}>
+    <InternalResourceRouter.Provider value={resources}><SpillViewer.Provider value={resources.read}>
     <ComputerLinkProvider onOpen={openComputerFrame}>
     <SelectiveCommitLauncherProvider value={{ open: () => openSelectiveCommit(), blocked: commitBlocked }}>
     <SubagentHoverProvider scope={JSON.stringify([agentScope, viewIdentity, snapshot?.runtimeEpoch])}
@@ -2852,7 +2881,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           <DockRail mode={hideNewConversationRail ? "hidden" : railMode} />
           <DockCapsules />
           <SessionModelRecovery demo={previewThreadId === "t5"} client={client} currentSessionId={snapshot?.sessionId} targetSessionId={selectedSessionId} threadId={selectedThreadId} available={runtimeConnected && !connection?.resyncRequired} capabilities={capabilities} onOpenModels={() => onRoute("model-config")} />
-          <SpillViewer.Provider value={openSpill}><InlineBtwContext.Provider value={{ anchors: btwAnchors.filter(note => note.scope === runWindowKey), session: btwSession, openPanel: () => dock.store.dispatch({ type: "open", panel: "btw" }) }}>
+          <InlineBtwContext.Provider value={{ anchors: btwAnchors.filter(note => note.scope === runWindowKey), session: btwSession, openPanel: () => dock.store.dispatch({ type: "open", panel: "btw" }) }}>
           <CommandBlockProvider terminalAllowed={!pureChat} workspaceId={workspaceId} sessionId={terminalSessionId} conversationId={terminalConversationId}>
           <TranscriptContentProvider client={preview ? null : client} sessionId={conversationIdentity?.sessionId}
             live={runtimeConnected && executionMatches} visible={workbenchVisible} loadContent={convo.engine.loadContent}>
@@ -2926,7 +2955,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           </SubmissionContext.Provider>
           </TranscriptContentProvider>
           </CommandBlockProvider>
-          </InlineBtwContext.Provider></SpillViewer.Provider>
+          </InlineBtwContext.Provider>
           <div className="composer-region" ref={computerApprovalRef}>
             {!pureChat ? <PtyWaitNotice client={client} available={runtimeConnected && executionMatches && !connection?.resyncRequired} sessionId={preview ? "preview-session" : snapshot?.sessionId}
               waits={preview ? previewPtyInputWaits(previewThreadId) : runtimeConnected && executionMatches && !connection?.resyncRequired ? snapshot?.ptyInputWaits : undefined}
@@ -3672,7 +3701,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       <PanelRegistration panels={{
         "local-files": localFilesOpened && <LocalFilesPane key={resourceScope} client={client} sessionId={resourceSessionId} available={resourceAvailable} windowed initialName={localTarget?.name} requestId={localTarget?.serial} />,
         "spill-output": spillOpened && (spillTarget
-          ? <SpillViewer.Provider value={openSpill}><SpillReader key={spillTarget.serial} client={client} sessionId={resourceSessionId} available={resourceAvailable} initialUri={spillTarget.uri} /></SpillViewer.Provider>
+          ? <SpillReader key={spillTarget.serial} client={client} sessionId={resourceSessionId} available={resourceAvailable} initialUri={spillTarget.uri} />
           : <WorkspaceEmpty icon="console" title={zh ? "尚未选择日志" : "No log selected"}>{zh ? "点击当前对话中的日志链接，查看完整输出。" : "Open a log link in this conversation to read its full output."}</WorkspaceEmpty>),
         "context-viewer": visibility => <ContextInspector client={client} sessionId={selectedSessionId ?? snapshot?.sessionId} sessionName={viewedSessionName} sourceKey={preview ? previewThreadId : selectedSessionId} opened={contextInspectorOpened} available={runtimeConnected && executionMatches && !connection?.resyncRequired} width={visibility.width} height={visibility.height} />,
         "token-counter": <TokenCounterPane key={String(preview)} client={client} />,
@@ -3812,6 +3841,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     </SubagentHoverProvider>
     </SelectiveCommitLauncherProvider>
     </ComputerLinkProvider>
+    </SpillViewer.Provider></InternalResourceRouter.Provider>
     </InputPreferencesContext.Provider>
     </Runtime195Provider>
   );

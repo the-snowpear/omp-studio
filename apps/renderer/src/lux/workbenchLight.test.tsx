@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
@@ -39,6 +39,8 @@ async function mount(preview: boolean) {
   clients.push(client);
   render(<App client={client} />);
   await waitFor(() => expect(document.querySelector("#workbench")).not.toBeNull());
+  await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
+  await act(async () => { await vi.dynamicImportSettled(); });
 }
 
 function waitingLight() {
@@ -54,7 +56,8 @@ it("lights a real Plan review as waiting without a pending interaction", async (
 
 it("keeps preview Plan and Ask cards lit while they await a response", async () => {
   await mount(true);
-  fireEvent.click(screen.getByRole("button", { name: /Mermaid/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Mermaid fullscreen zoom plan/i }));
+  await act(async () => { await vi.dynamicImportSettled(); });
   const approve = await screen.findByRole("button", { name: /批准并执行|Approve and execute/i });
   await waitFor(waitingLight);
   fireEvent.click(approve);

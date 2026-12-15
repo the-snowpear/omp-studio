@@ -40,7 +40,7 @@ export function TableBlockView({ node, children, streaming, source }: {
     });
     return () => { cancelCommit(); cancel(); };
   }, [node, streaming, visible]);
-  return <div ref={host}>
+  return <div ref={host} className="md-table-block">
     <div className="md-table-shell">
       <div className="md-table-tools">
         <CopyControl value={source} label={t("content.copyMarkdown")}>MD</CopyControl>

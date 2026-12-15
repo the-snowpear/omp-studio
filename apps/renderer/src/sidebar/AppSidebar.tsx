@@ -122,12 +122,13 @@ function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: 
   return { text: formatRuntimeStatusLabel(status, t), tone: "err" };
 }
 
-export function AppSidebar({ state, chrome, client, historyTargets, onRoute, updateBadge = null, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: {
+export function AppSidebar({ state, chrome, client, historyTargets, skillRequest, onRoute, updateBadge = null, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: {
   renderFilesPanels?: boolean;
   state: ViewState;
   chrome: ShellChrome;
   client: StudioClient;
   historyTargets?: SidebarHistoryTargets;
+  skillRequest?: { name: string } | undefined;
   onRoute: (route: Route) => void;
   updateBadge?: UpdateBadgeInfo | null;
   onOpenAppUpdateDialog: () => void;
@@ -532,6 +533,9 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     const sidebar = sidebarRef.current;
     if (!sidebar) return;
     pinDrawer();
+    // A closed portal needs no live geometry. Revealing its hidden tabs inside
+    // the sidebar observer would resize them during the same notification.
+    if (!chrome.skillsOpen) return;
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(pinDrawer);
     observer?.observe(sidebar);
     /* 底栏的高度是动画出来的：盯住它，抽屉下边界才能逐帧跟着收放。 */
@@ -1266,6 +1270,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
       <SkillsDrawer
         open={chrome.skillsOpen && !chrome.collapsed && state.route === "workbench"}
         drawerRef={skillsDrawerRef}
+        skillRequest={skillRequest}
         client={client}
         runtimeSessionId={liveSnapshot?.sessionId ?? null}
         useConfiguredSkills={!chrome.pureChat && (!chrome.draftSkillSessionId || chrome.draftSkillSessionId !== liveSnapshot?.sessionId)}

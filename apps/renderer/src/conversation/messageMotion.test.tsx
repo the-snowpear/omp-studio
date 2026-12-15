@@ -42,6 +42,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("does not replay a pending bubble entrance when its Host session binds", () => {
+  function Transcript({ id }: { id: string }) {
+    const arrivals = useMessageArrivals([userRow(id, "pending")]);
+    return <MessageArrivalProvider arrivals={arrivals}>
+      <UserArrival itemId={id} data-submission={id}><div className="ev-body">Hello</div></UserArrival>
+    </MessageArrivalProvider>;
+  }
+  const view = render(<Transcript key="draft" id="first-send" />);
+  expect(view.container.querySelector('[data-motion="arrive"]')).toBeTruthy();
+  view.rerender(<Transcript key="bound" id="first-send" />);
+  expect(view.container.querySelector('[data-motion="arrive"]')).toBeNull();
+  view.rerender(<Transcript key="next" id="second-send" />);
+  expect(view.container.querySelector('[data-motion="arrive"]')).toBeTruthy();
+});
+
 describe("useConversationScroll glide fractional-DPI guard", () => {
   it("stops rAF loop when browser clamps scrollTop slightly below integer scrollHeight - clientHeight", () => {
     vi.useFakeTimers();

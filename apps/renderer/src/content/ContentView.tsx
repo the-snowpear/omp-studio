@@ -1,8 +1,8 @@
 import type { ConversationAtomReferences, RichTextPart } from "@omp-studio/studio-protocol";
-import { memo, useId, useLayoutEffect, useMemo, useRef, type ClipboardEvent, type ReactNode, type Ref } from "react";
+import { memo, useContext, useId, useLayoutEffect, useMemo, useRef, type ClipboardEvent, type ReactNode, type Ref } from "react";
 import { PreviewSurface } from "../preview/PreviewContext";
 import { useStreamingInk } from "../conversation/streamingInk";
-import { AtomContext, NoteContext, type AtomBindings } from "./ContentContext";
+import { AtomContext, MessagePreset, NoteContext, type AtomBindings } from "./ContentContext";
 import { HastRenderer, UnifiedFootnotesSection } from "./hastRenderer";
 import { TruncatedBlockBar } from "./blocks/TruncatedBlockBar";
 import { isOpenCode, parseDocument, type ParsedDocument } from "./blockParser";
@@ -39,7 +39,8 @@ export const ContentView = memo(function ContentView({
   text, preset = "main-conversation", streaming = false, historical = false, truncated, mark, magicKeywords, sourceOffset,
   staticPreview, atomReferences, sessionId, map, capsule, bodyRef, inline,
 }: ContentProps) {
-  const effective = staticPreview ? "static-preview" : preset;
+  const parent = useContext(MessagePreset);
+  const effective = staticPreview || parent === "static-preview" ? "static-preview" : preset;
   const policy = contentPolicies[effective];
   const live = streaming && policy.interactive;
   const magic = policy.magic && (magicKeywords ?? true);
@@ -66,7 +67,7 @@ export const ContentView = memo(function ContentView({
     {inline ? <span className="md-inline" onCopy={copyTex}>{contents}</span> :
       <div className={map ? "ev-body ev-user-rich" : "ev-body"} ref={bodyRef} onCopy={copyTex} data-content-preset={effective}>
         <div ref={ink} className={live ? "convo-md is-streaming" : "convo-md"}>{contents}</div>
-        {truncated && <TruncatedBlockBar truncated mark={mark} />}
+        {truncated && policy.interactive && <TruncatedBlockBar truncated mark={mark} />}
       </div>}
   </NoteContext.Provider></AtomContext.Provider>;
   return effective === "demo-preview" ? <PreviewSurface preview>{view}</PreviewSurface> : view;

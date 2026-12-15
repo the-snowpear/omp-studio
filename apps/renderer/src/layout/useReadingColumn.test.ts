@@ -85,6 +85,21 @@ describe("main reading column geometry", () => {
     expect(readingColumnHeightTier(SHORT_COLUMN_MAX + SHORT_COLUMN_HYSTERESIS + 1, "tight")).toBeUndefined();
   });
 
+  it("keeps the reading column when switching pages hides a mounted conversation", () => {
+    const element = document.createElement("div");
+    const width = vi.spyOn(element, "clientWidth", "get").mockReturnValue(1200);
+    const ref = { current: element };
+    const { rerender } = renderHook((mode: ReadingColumnPreference["mode"]) =>
+      useReadingColumn(ref, { mode, customWidth: 900 }, false), { initialProps: "standard" as ReadingColumnPreference["mode"] });
+    expect(element.style.getPropertyValue("--conversation-width")).toBe("768px");
+    width.mockReturnValue(0);
+    rerender("wide");
+    expect(element.style.getPropertyValue("--conversation-width")).toBe("768px");
+    width.mockReturnValue(1200);
+    rerender("custom");
+    expect(element.style.getPropertyValue("--conversation-width")).toBe("900px");
+  });
+
   it("writes and clears data-reading-short as the conversation container height changes", () => {
     let height = 720;
     const element = document.createElement("div");

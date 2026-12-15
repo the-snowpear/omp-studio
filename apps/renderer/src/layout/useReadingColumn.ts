@@ -96,6 +96,9 @@ export function useReadingColumn(
       // The floating cards live inside the conversation. Its reading surface
       // can be narrower than the outer container without creating another Part.
       const containerWidth = scroller?.offsetWidth ?? element.clientWidth;
+      // Hidden tabs have no layout box. Keep the last reading geometry until
+      // the column is visible so the first frame never wraps at zero width.
+      if (containerWidth === 0) return;
       const scale = Number.parseFloat(getComputedStyle(element).getPropertyValue("--density-scale")) || 1;
       const nativeScrollbar = () => scroller === null ? 0 : Math.max(0, scroller.offsetWidth - scroller.clientWidth);
       let geometry = readingColumnGeometry(containerWidth, current, isWelcome, scale, nativeScrollbar());

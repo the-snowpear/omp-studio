@@ -241,6 +241,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const collapsed = mdi ? !mdi.store.getSnapshot().sidebarVisible : !dockLayout.left.visible;
   const setCollapsed = (value: boolean) => { if (mdi) mdi.store.shared({ sidebarVisible: !value }); dock.store.dispatch({ type: "region", region: "left", visible: !value }); };
   const [skillsOpen, setSkillsOpen] = useOwnerState(scope, false);
+  const [skillRequest, setSkillRequest] = useOwnerState<{ name: string }>(scope);
   const [skillsEnabledCount, setSkillsEnabledCount] = useState(() => previewOn() ? countEnabledDrawerItems(createPreviewDrawerItems(zh)) : 0);
   const [explorerOpen, setExplorerOpen] = useState(() => previewOn());
   const targetShellMemory = fileTargets.scope(executionTarget.id, "app-shell").memory;
@@ -3979,6 +3980,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     chrome,
     client,
     historyTargets: sidebarHistoryTargets,
+    skillRequest,
     onRoute: go,
     updateBadge: navUpdate,
     onOpenAppUpdateDialog: openAppUpdateDialog,
@@ -4275,6 +4277,11 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             onSelectPreviewProject={chrome.onSelectPreviewProject}
             onSelectPreviewThread={chrome.onSelectPreviewThread}
             onSelectThread={openHistoryEntry}
+            onInspectSkill={name => {
+              if (chrome.collapsed) toggleSidebar();
+              setSkillRequest({ name });
+              setSkillsOpen(true);
+            }}
             onBranchedSession={selectBranchedSession}
             onForkedSession={openForkedSession}
             forkNonce={forkNonce}

@@ -113,9 +113,16 @@ export function captureConversationReflowAnchor(scroller: HTMLElement, host: HTM
   };
 }
 
-/** Reflow is NOT prepend. It can shrink as well as grow, and content below the
- * reader is irrelevant. If the message is gone, do nothing — never apply a
- * total-scrollHeight delta or force the reader to the tail. */
+/** Apply the measured difference without turning it into a follow gesture. */
+export function compensateRowOffset(scroller: HTMLElement, delta: number) {
+  if (Math.abs(delta) > 0.5) {
+    scroller.scrollTop += delta;
+    compensationTop.set(scroller, scroller.scrollTop);
+  }
+}
+
+/** Only restore the anchor that survived reflow. Growth below the reader
+ * has no bearing on its position. */
 export function restoreConversationReflowAnchor(scroller: HTMLElement, host: HTMLElement, anchor: ConversationReflowAnchor): boolean {
   const row = anchor.row.parentElement === host ? anchor.row : Array.from(host.children).find((node) => (node as HTMLElement).dataset.rowKey === anchor.rowKey);
   if (!(row instanceof HTMLElement)) return false;
@@ -127,11 +134,7 @@ export function restoreConversationReflowAnchor(scroller: HTMLElement, host: HTM
   }
   const node = block ?? row;
   const offset = block === undefined ? anchor.rowOffset : anchor.blockOffset;
-  const delta = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
-  if (Math.abs(delta) > 0.5) {
-    scroller.scrollTop += delta;
-    compensationTop.set(scroller, scroller.scrollTop);
-  }
+  compensateRowOffset(scroller, node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset);
   return true;
 }
 
@@ -141,7 +144,11 @@ type StableLayout = {
   readonly anchor: ConversationReflowAnchor | null;
 };
 type PendingReflow = { readonly saved: StableLayout; remaining: number; expectedTop: number };
-export type ConversationReflowObserver = { afterCommit: () => void; dispose: () => void };
+export type ConversationReflowObserver = {
+  canAdjustAboveReader: (rowIndex: number) => boolean;
+  afterCommit: () => void;
+  dispose: () => void;
+};
 
 /** One observer for the host/scroller/parent, shared with margin measurement.
  * Native resize starts from a previously saved stable layout/scroll snapshot —
@@ -252,6 +259,7 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
     if (pending !== null && !watchdogFrame && !settleFrame) watchdogFrame = requestAnimationFrame(watchdog);
   };
   const applyChange = (nextWidth: number) => {
+    if (nextWidth === 0) return;
     cancelAnimationFrame(watchdogFrame); watchdogFrame = 0;
     begin(stable);
     measureMargin();
@@ -309,6 +317,13 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
   if (initialWidth !== undefined) measureAt(initialWidth);
   scheduleSnapshot();
   return {
+    // A wheel gesture can reach a newly rendered paragraph before the previous
+    // frame's measurements. Only compensate above a settled, visible reader.
+    canAdjustAboveReader: rowIndex => {
+      const row = stable?.anchor?.row;
+      return pending === null && stable?.owner === owners.get(scroller)
+        && row?.isConnected === true && rowIndex < Number(row.dataset.index);
+    },
     afterCommit: () => { restore(); },
     dispose: () => {
       disposed = true;

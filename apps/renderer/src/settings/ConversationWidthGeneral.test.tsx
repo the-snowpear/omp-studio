@@ -44,10 +44,10 @@ afterEach(() => {
 });
 
 describe("Appearance conversation width integration", () => {
-  it("supports standalone SettingsPage without a global provider and resets real width preferences", () => {
+  it("supports standalone SettingsPage without a global provider and resets real width preferences", async () => {
     updateAppSettings({ theme: "dark", conversationWidthMode: "custom", conversationCustomWidth: 1376 });
     render(<PreviewModeProvider switchEnabled><I18nProvider forcedLanguage="zh"><TestSettingsPage /></I18nProvider></PreviewModeProvider>);
-    fireEvent.click(screen.getByRole("tab", { name: "外观与布局" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "外观与布局" }));
     expect((screen.getByRole("slider", { name: "自定义宽度" }) as HTMLInputElement).value).toBe("1376");
     fireEvent.click(screen.getByRole("button", { name: "恢复阅读宽度默认值" }));
     expect(getAppSettings()).toMatchObject({ theme: "dark", conversationWidthMode: "standard", conversationCustomWidth: 1024 });
@@ -55,10 +55,10 @@ describe("Appearance conversation width integration", () => {
     expect(screen.queryByRole("slider", { name: "自定义宽度" })).toBeNull();
   });
 
-  it("keeps standalone preview edits in memory and General reset restores the demo defaults", () => {
+  it("keeps standalone preview edits in memory and General reset restores the demo defaults", async () => {
     localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
     render(<PreviewModeProvider switchEnabled><I18nProvider forcedLanguage="zh"><TestSettingsPage /></I18nProvider></PreviewModeProvider>);
-    fireEvent.click(screen.getByRole("tab", { name: "外观与布局" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "外观与布局" }));
     const write = vi.spyOn(Storage.prototype, "setItem");
     selectOption(screen.getByRole("combobox", { name: "对话宽度" }), "自定义");
     fireEvent.change(screen.getByRole("slider", { name: "自定义宽度" }), { target: { value: "1312" } });
@@ -70,11 +70,11 @@ describe("Appearance conversation width integration", () => {
     expect(getAppSettings()).toMatchObject({ conversationWidthMode: "standard", conversationCustomWidth: 1024 });
   });
 
-  it("shares the demo draft with a sibling menu across SettingsPage remounts and General resets", () => {
+  it("shares the demo draft with a sibling menu across SettingsPage remounts and General resets", async () => {
     __resetAppSettingsForTests('{"conversationWidthMode":"full","conversationCustomWidth":1184}');
     localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
     render(<PreviewModeProvider switchEnabled><ConversationWidthProvider><I18nProvider forcedLanguage="zh"><SharedSettings /></I18nProvider></ConversationWidthProvider></PreviewModeProvider>);
-    fireEvent.click(screen.getByRole("tab", { name: "外观与布局" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "外观与布局" }));
     const stored = localStorage.getItem("omp.appSettings");
     const write = vi.spyOn(Storage.prototype, "setItem");
     fireEvent.click(screen.getByRole("menuitemradio", { name: "自定义 · 1024 px" }));
@@ -84,7 +84,7 @@ describe("Appearance conversation width integration", () => {
     expect(screen.getByRole("menuitemradio", { name: "自定义 · 1408 px" }).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Toggle Settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Toggle Settings" }));
-    fireEvent.click(screen.getByRole("tab", { name: "外观与布局" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "外观与布局" }));
     expect((screen.getByRole("slider", { name: "自定义宽度" }) as HTMLInputElement).value).toBe("1408");
     fireEvent.click(screen.getByRole("button", { name: "恢复阅读宽度默认值" }));
     expect(screen.getByRole("menuitemradio", { name: "标准 · 768 px" }).getAttribute("aria-checked")).toBe("true");
@@ -92,6 +92,7 @@ describe("Appearance conversation width integration", () => {
     expect(write).not.toHaveBeenCalled();
     expect(localStorage.getItem("omp.appSettings")).toBe(stored);
     fireEvent.click(screen.getByRole("button", { name: "Toggle preview" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "外观与布局" }));
     expect(screen.getByRole("combobox", { name: "对话宽度" }).textContent).toBe("铺满 · 可用宽度");
     expect(screen.getByRole("menuitemradio", { name: "自定义 · 1184 px" })).toBeTruthy();
     act(() => updateAppSettings({ conversationWidthMode: "wide" }));

@@ -1,4 +1,4 @@
-import { endsInsideOpenFence, repairOrphanClosingFence } from "@omp-vendor/markdown-stream";
+import { repairOrphanClosingFence } from "@omp-vendor/markdown-stream";
 import type { Element, Root } from "hast";
 import type { Definition, FootnoteDefinition, Root as MdRoot } from "mdast";
 import { toHast } from "mdast-util-to-hast";
@@ -11,7 +11,7 @@ import { scanBlocks } from "./blockScanner";
 import { parseMarkdown } from "./plugins/grammar";
 import { rehypeSafeHtml } from "./plugins/rehypeSafeHtml";
 import { remarkGfmAlerts } from "./plugins/remarkGfmAlerts";
-import { streamHeal } from "./streamHeal";
+import { hasOpenFence, streamHeal } from "./streamHeal";
 import type { BlockScanState, DocumentDefinitions, Footnote, ScannedBlock } from "./types";
 
 interface ParsedBlock {
@@ -146,5 +146,5 @@ export function parseDocument(text: string, streaming = false, repair = false, p
 }
 
 export function isOpenCode(block: ContentBlock) {
-  return block.live && (block.block.fence !== undefined || endsInsideOpenFence(block.display));
+  return block.live && (block.block.fence !== undefined || hasOpenFence(block.display));
 }

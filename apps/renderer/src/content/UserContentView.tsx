@@ -9,6 +9,7 @@ import { sessionReferenceLabel, type SessionReference } from "../composer/sessio
 import { useI18n } from "../i18n";
 import {
   useCallback,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -26,6 +27,7 @@ import { splitChipLabel } from "../composer/types";
 import { Icon } from "../icons";
 import { syncChipTruncation } from "../composer/editorDom";
 import { ContentView } from "./ContentView";
+import { MessagePreset } from "./ContentContext";
 import { composerSource, selectedMessageDoc } from "./sourceMap";
 import { attachUserThumbs, thumbsFromDoc, type UserMessageThumb } from "../conversation/userMessageThumbs";
 import "../composer/capabilityPills.css";
@@ -178,6 +180,7 @@ export function UserContentView({
   text: supplied, historical = false, doc, richText, sessionId, thumbs, restoringThumbs = false,
   magicKeywords = true, copyText, status, cancelAction, actions,
 }: UserContentViewProps) {
+  const staticPreview = useContext(MessagePreset) === "static-preview";
   const text = useMemo(() => supplied ?? (doc ? serializeDoc(doc).text : richText ? richTextToPlainCopy(richText) : ""), [supplied, doc, richText]);
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -214,6 +217,8 @@ export function UserContentView({
     event.preventDefault();
     writeRichClipboard(event.clipboardData, messageClipboardParts(selected), sessionId, plain);
   };
+
+  if (staticPreview) return <ContentView preset="static-preview" text={text} />;
 
   const body = <ContentView text={map?.source ?? text} preset="user-message" historical={historical}
     magicKeywords={magicKeywords} bodyRef={bodyRef} map={map} capsule={capsule} sessionId={sessionId} />;

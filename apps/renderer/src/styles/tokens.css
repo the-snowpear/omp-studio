@@ -319,6 +319,13 @@
   --diff-del-bg: rgba(192, 39, 44, 0.09);
   --diff-del-gutter: rgba(192, 39, 44, 0.18);
 
+  --diff-hunk-bg: rgba(107, 55, 173, .09);
+  --callout-note: #155996;
+  --callout-tip: #116342;
+  --callout-important: #6934a6;
+  --callout-warning: #85500a;
+  --callout-caution: #a33340;
+  --md-mark: rgba(240, 184, 39, .28);
   --code-bg: #f4f4f7;
   --syn-keyword: #6b37ad;
   --syn-operator: #744a86;
@@ -328,7 +335,7 @@
   --syn-regexp: #914065;
   --syn-number: #12579a;
   --syn-literal: #724299;
-  --syn-comment: #606777;
+  --syn-comment: #596071;
   --syn-type: #0c666e;
   --syn-function: #7a4a13;
   --syn-variable: #254f7c;
@@ -499,6 +506,13 @@
   --diff-del-bg: rgba(240, 101, 104, 0.14);
   --diff-del-gutter: rgba(240, 101, 104, 0.26);
 
+  --diff-hunk-bg: rgba(164, 121, 227, .16);
+  --callout-note: #89c7ff;
+  --callout-tip: #79daa7;
+  --callout-important: #d1adff;
+  --callout-warning: #f3c16f;
+  --callout-caution: #ff939d;
+  --md-mark: rgba(240, 184, 39, .25);
   --code-bg: #141519;
   --syn-keyword: #c7a4ff;
   --syn-operator: #c6a0da;

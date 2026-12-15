@@ -73,6 +73,7 @@ export type SwitchPerfResult = {
   readonly settlingMaxOpacity: number;
   readonly firstVisibleDistanceFromTail: number | null;
   readonly visiblePositionJumps: number;
+  readonly readerDriftPx: number;
   readonly maxVisibleShiftPx: number;
   readonly positions: readonly { phase: string; index: string; top: number; scrollTop: number; scrollHeight: number }[];
 };
@@ -520,6 +521,41 @@ function cardTransitionContract(): { readonly streaming: string; readonly idle: 
   return { streaming, idle };
 }
 
+/** A document stays mounted while settings cover the workbench. Measure the
+ * reader after the wheel gesture and through both hidden and visible RO cycles. */
+async function readerResumeDrift(scroller: HTMLElement) {
+  scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, bubbles: true }));
+  scroller.scrollTop -= scroller.clientHeight;
+  const rect = scroller.getBoundingClientRect();
+  const rows = () => Array.from(scroller.querySelectorAll<HTMLElement>(".convo-virtual-row"));
+  const anchor = rows().find(row => {
+    const box = row.getBoundingClientRect();
+    return box.top < rect.bottom && box.bottom > rect.top + 1;
+  });
+  if (!anchor || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 200) {
+    throw new Error("Cannot enter detached reading after switching sessions");
+  }
+  const key = anchor.dataset.rowKey;
+  const top = anchor.getBoundingClientRect().top;
+  let drift = 0;
+  const sample = async () => {
+    for (let i = 0; i < 6; i++) {
+      await frame();
+      await afterPaint();
+      const current = rows().find(row => row.dataset.rowKey === key);
+      if (!current) throw new Error("Visible reader lost its row after switching pages");
+      drift = Math.max(drift, Math.abs(current.getBoundingClientRect().top - top));
+    }
+  };
+  await sample();
+  const display = scroller.style.display;
+  scroller.style.display = "none";
+  for (let i = 0; i < 4; i++) { await frame(); await afterPaint(); }
+  scroller.style.display = display;
+  await sample();
+  return drift;
+}
+
 /** 真 Chromium 下验证新会话只有在虚拟列表测高并贴底后才变为可见。 */
 async function sessionSwitchContract(): Promise<SwitchPerfResult> {
   const prefix = await harness.switchSession({ turns: 24, toolsPerTurn: 2, outputLines: 400 });
@@ -577,6 +613,7 @@ async function sessionSwitchContract(): Promise<SwitchPerfResult> {
     settlingMaxOpacity,
     firstVisibleDistanceFromTail,
     visiblePositionJumps,
+    readerDriftPx: await readerResumeDrift(scroller),
     maxVisibleShiftPx,
     positions,
   };

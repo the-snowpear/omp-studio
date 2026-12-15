@@ -2,7 +2,7 @@ import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { knownRowHeight, lastKnownRowHeightContext, rememberRowHeightContext, rememberRowHeight, rowHeightEstimate, type RowHeightContext } from "./rowHeightCache";
 import { TYPOGRAPHY_BEFORE_CHANGE, TYPOGRAPHY_CHANGE } from "../settings/typography";
-import { conversationIsFollowing, conversationScrollIdentity, isConversationReflowing, observeConversationReflow, type ConversationReflowObserver } from "./conversationReflow";
+import { compensateRowOffset, conversationIsFollowing, conversationScrollIdentity, isConversationReflowing, observeConversationReflow, type ConversationReflowObserver } from "./conversationReflow";
 
 export const MAX_MOUNTED_CONVERSATION_ROWS = 120;
 export const CONVERSATION_OVERSCAN = 6;
@@ -23,6 +23,7 @@ const observeViewport: VirtualizerOptions<HTMLElement, HTMLElement>["observeElem
     const box = entry.borderBoxSize?.[0];
     const width = Math.round(box?.inlineSize ?? entry.contentRect.width);
     const height = Math.round(box?.blockSize ?? entry.contentRect.height);
+    if (width === 0 || height === 0) return;
     if (previous?.width === width && previous.height === height) return;
     previous = { width, height };
     viewportRects.set(element, previous);
@@ -92,7 +93,24 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   const reflow = useRef<ConversationReflowObserver | null>(null);
   const pinnedKey = revealKey ?? anchorKey;
   const anchorIndex = pinnedKey === null ? -1 : itemKeys.indexOf(pinnedKey);
-  const rangeExtractor = useCallback((range: Range) => conversationRange(range, anchorIndex), [anchorIndex]);
+  const [openingRows, setOpeningRows] = useState(UNMEASURED_TAIL_ROWS);
+  const rangeExtractor = useCallback((range: Range) => {
+    if (anchorIndex >= 0 || overscan !== INITIAL_OVERSCAN) return conversationRange(range, anchorIndex);
+    const start = Math.max(0, range.count - openingRows);
+    return Array.from({ length: range.count - start }, (_, offset) => start + offset);
+  }, [anchorIndex, overscan, openingRows]);
+  // Short rows in a tall panel may need more than the unmeasured tail.
+  useLayoutEffect(() => {
+    const host = hostRef.current, scroller = scrollerRef?.current;
+    const first = host?.firstElementChild, last = host?.lastElementChild;
+    if (overscan !== INITIAL_OVERSCAN || anchorIndex >= 0 || openingRows >= Math.min(itemKeys.length, MAX_MOUNTED_CONVERSATION_ROWS)
+      || !scroller || !first || !last) return;
+    const height = last.getBoundingClientRect().bottom - first.getBoundingClientRect().top;
+    if (height > 0 && height < scroller.clientHeight) {
+      const needed = Math.ceil(openingRows * scroller.clientHeight / height) + INITIAL_OVERSCAN;
+      setOpeningRows(Math.min(needed, MAX_MOUNTED_CONVERSATION_ROWS));
+    }
+  }, [scrollerRef, anchorIndex, overscan, openingRows, itemKeys.length]);
   const marginRowCount = useRef(-1);
   /** Offset from the scroller's scroll origin to the top of the list. Measured
    *  against the scroller itself rather than via `offsetTop`, whose reference is
@@ -114,7 +132,7 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
     // 首次布局就接近最终值，压掉「估高 → 实测 → 贴底」的修正链。
     estimateSize: (index: number) => rowHeightEstimate(keysRef.current[index], heightContext.current),
     rangeExtractor,
-    measureElement: (element, entry) => {
+    measureElement: (element, entry, instance) => {
       const key = element.dataset.rowKey;
       // A remounted row already has an observed height for this column and font.
       // Its new observer will correct it if its content has changed.
@@ -123,6 +141,11 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
         if (known !== undefined) return known;
       }
       const height = entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
+      // ResizeObserver reports 0 × 0 for every mounted row when its tab is
+      // hidden. Keep real measurements so showing the tab cannot double-count them.
+      if (key !== undefined && height === 0 && (entry?.contentRect.width ?? element.offsetWidth) === 0) {
+        return instance.itemSizeCache.get(key) ?? rowHeightEstimate(key, heightContext.current);
+      }
       if (key !== undefined && contextInitialized.current) rememberRowHeight(key, height, heightContext.current);
       return height;
     },
@@ -143,8 +166,8 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   // writer or our detached-reader block anchor during a reflow transaction.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => {
     const scroller = scrollerRef?.current;
-    return scroller != null && !conversationIsFollowing(scroller) && !isConversationReflowing(scroller)
-      && item.end <= scroller.scrollTop && virtualizer.scrollDirection !== "backward";
+    return scroller != null && !conversationIsFollowing(scroller) && virtualizer.scrollDirection !== "backward"
+      && reflow.current?.canAdjustAboveReader(item.index) === true;
   };
   useLayoutEffect(() => {
     if (!revealRef) return;
@@ -178,6 +201,12 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
       const key = el.dataset.rowKey;
       if (key !== undefined && keysRef.current[index] === key) {
         mountedRows.current.set(key, el);
+        // A fresh overscan row can leave the range before its deferred
+        // observer runs. Record its height once to avoid a mount / clamp loop.
+        if (virtualizer.isScrolling && !virtualizer.itemSizeCache.has(key)) {
+          const height = virtualizer.options.measureElement(el, undefined, virtualizer);
+          if (height > 0) virtualizer.resizeItem(index, height);
+        }
       }
     } else {
       for (const [key, node] of mountedRows.current) if (!node.isConnected) mountedRows.current.delete(key);
@@ -236,6 +265,23 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   // 变化（结构重挂）时补一次。
   useLayoutEffect(() => { if (enabled && marginRowCount.current !== itemKeys.length) measureMargin(); }, [enabled, measureMargin, itemKeys.length]);
   const visible = capVirtualItems(virtualizer.getVirtualItems());
+  const first = visible[0];
+  const last = visible[visible.length - 1];
+  const paddingTop = first === undefined ? 0 : Math.max(0, first.start - virtualizer.options.scrollMargin);
+  // When the reader scrolls up, previously estimated rows enter normal flow
+  // above the viewport. Keep the old leading row at the same document offset
+  // relative to the gesture. Prepending history and explicit reveals own theirs.
+  const leading = useRef<{ key: string; index: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const previous = leading.current;
+    leading.current = first ? { key: String(first.key), index: first.index, top: paddingTop } : null;
+    if (!previous || !first || first.index >= previous.index || !virtualizer.isScrolling || anchorIndex >= 0) return;
+    const scroller = scrollerRef?.current, host = hostRef.current;
+    const row = mountedRows.current.get(previous.key);
+    if (!scroller || !host || row?.parentElement !== host || itemKeys[previous.index] !== previous.key
+      || conversationIsFollowing(scroller) || isConversationReflowing(scroller)) return;
+    compensateRowOffset(scroller, row.getBoundingClientRect().top - host.getBoundingClientRect().top - previous.top);
+  }, [first, paddingTop, scrollerRef, virtualizer, anchorIndex, itemKeys]);
   if (!enabled) return <>{itemKeys.map((key, index) => <div key={key}>{renderItem(index)}</div>)}</>;
   // A newly opened/animated panel can be mounted before it has a non-zero
   // viewport. Render only a small tail until measurement arrives; never mount
@@ -265,9 +311,6 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
    * 否则 `.ev` 的 margin 会穿出行盒，实测高度与它在流里真正占的位置就差一段。
    */
   // 空列表（例如 Agent Hub 里还没有任何行的预览面）没有已挂载行可推算，两端 padding 归零。
-  const first = visible[0];
-  const last = visible[visible.length - 1];
-  const paddingTop = first === undefined ? 0 : Math.max(0, first.start - virtualizer.options.scrollMargin);
   const paddingBottom = last === undefined ? 0 : Math.max(0, virtualizer.getTotalSize() - last.end);
   return (
     <div ref={hostRef} className="convo-virtual-list" style={{ paddingBottom, paddingTop, position: "relative" }}>

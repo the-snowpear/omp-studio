@@ -14,7 +14,7 @@ it("keeps the disconnected welcome free of reconnect and diagnostics actions", (
       <ConversationEmpty onOpenHistory={() => undefined} runtimeConnected={false} />
     </I18nProvider>,
   );
-  expect(screen.getByText(/尚未连接 Runtime/)).toBeTruthy();
+  expect(screen.getByText("开始一个新任务，或继续最近的对话。")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "重新连接 Runtime" })).toBeNull();
   expect(screen.queryByRole("button", { name: "诊断中心" })).toBeNull();
 });

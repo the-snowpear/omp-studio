@@ -26,6 +26,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
   let bootstrapReady: Promise<void> | undefined;
   let cancelReady: Promise<void> | undefined;
   const cancelled = new Set<string>();
+  const delivered = new Map<string, ConversationMessageItem[]>();
   let history: SessionHistoryReadModel = { entries: [], total: 0 };
   let workspaces: WorkspaceListReadModel = { workspaces: [], activeWorkspaceId: workspaceId };
   let failCommand: string | undefined;
@@ -84,7 +85,11 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
       runtimeEpoch: current.snapshot!.runtimeEpoch, stateVersion: current.snapshot!.stateVersion,
       streamSeq: ++streamSeq, eventSeq: streamSeq, update });
     return {
-      bootstrap: async () => { if (scope) await bootstrapReady; return current; },
+      bootstrap: async () => {
+        if (scope) await bootstrapReady;
+        if (scope?.sessionId && delivered.has(scope.sessionId) && !current.snapshot) publishModel();
+        return current;
+      },
       openContext: async next => { await contextReady; return transport(next); },
       subscribe: (_scope, listener) => { listeners.add(listener); return () => listeners.delete(listener); },
       query: async request => {
@@ -119,17 +124,20 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
           const target = (request.input as QueryInput<"conversation.open">).target;
           const sessionId = target.kind === "session" ? target.sessionId : target.parentSessionId;
           response.result = { target: { kind: "session", sessionId, conversationSessionId: sessionId },
-            page: { ...response.result.page, sessionId, items: [...messages] },
+            page: { ...response.result.page, sessionId, items: [...(delivered.get(sessionId) ?? messages)] },
             live: { status: "complete", watermark: streamSeq, events: [] } };
         }
-        if (request.queryName === "session.transcript.readPage") response.result = { ...response.result, sessionId: (request.input as QueryInput<"session.transcript.readPage">).sessionId, items: [...messages] };
+        if (request.queryName === "session.transcript.readPage") {
+          const { sessionId } = request.input as QueryInput<"session.transcript.readPage">;
+          response.result = { ...response.result, sessionId, items: [...(delivered.get(sessionId) ?? messages)] };
+        }
         return response;
       },
       command: async request => {
         calls.push({ name: request.commandName, input: request.input, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}), ...(current.snapshot ? { activeSessionId: current.snapshot.sessionId } : {}) });
         if (request.commandName === "session.create") await createReady;
         if (request.commandName === "conversation.submit") {
-          const { id, workspaceId, draftId, sessionId, worktree } = request.input as CommandInput<"conversation.submit">;
+          const { id, workspaceId, draftId, sessionId, worktree, create, prompt } = request.input as CommandInput<"conversation.submit">;
           const entry = { id, workspaceId, draftId, sessionId, phase: "queued" };
           emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName, status: "completed", result: entry, observedAt: new Date().toISOString() } });
           if (worktree?.mode === "create" && checkoutReady) {
@@ -154,8 +162,21 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
           }
           const fail = failCommand === request.commandName;
           if (fail) failCommand = undefined;
-          void Promise.resolve(createReady).then(() => !cancelled.has(id) && emit({ kind: "conversation.outbox.changed", entry: { ...entry,
-            sessionId: sessionId ?? "chosen-session-1", ...(!fail && worktreePolicy !== "ask" && { itemId: "row-" + id }), phase: fail ? "failed" : worktreePolicy === "ask" ? "worktree" : "submitted", ...(fail && { error: "Could not apply preference" }) } }));
+          void Promise.resolve(createReady).then(() => {
+            if (cancelled.has(id)) return;
+            const bound = sessionId ?? "chosen-session-1";
+            const itemId = "row-" + id;
+            if (!fail && create?.sessionKind === "chat") {
+              const createdAt = new Date().toISOString();
+              delivered.set(bound, [
+                { kind: "message", itemId, clientSubmissionId: id, createdAt, parentId: null, role: "user", content: [{ type: "text", text: prompt.text }] },
+                { kind: "message", itemId: "reply-" + id, createdAt, parentId: itemId, role: "assistant", content: [{ type: "text", text: "Fixture response" }] },
+              ]);
+            }
+            emit({ kind: "conversation.outbox.changed", entry: { ...entry, sessionId: bound,
+              ...(!fail && worktreePolicy !== "ask" && { itemId }), phase: fail ? "failed" : worktreePolicy === "ask" ? "worktree" : "submitted",
+              ...(fail && { error: "Could not apply preference" }) } });
+          });
           return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
         }
         if (request.commandName === "conversation.outbox.control") {

@@ -18,6 +18,7 @@ function mountConversation() {
   const host = document.createElement("div");
   const row = document.createElement("div");
   row.dataset.rowKey = "row-1";
+  row.dataset.index = "1";
   host.append(row);
   scroller.append(host);
   document.body.append(scroller);
@@ -47,6 +48,25 @@ afterEach(() => {
 });
 
 describe("conversation reflow transaction", () => {
+  it("ignores delayed row measurements during a wheel gesture and preserves the last visible width", () => {
+    vi.useFakeTimers();
+    const view = mountConversation();
+    try {
+      const { canAdjustAboveReader } = view.observer;
+      expect(canAdjustAboveReader(0)).toBe(false);
+      vi.runAllTimers();
+      expect(canAdjustAboveReader(0)).toBe(true);
+      expect(canAdjustAboveReader(1)).toBe(false);
+      view.scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -700 }));
+      expect(canAdjustAboveReader(0)).toBe(false);
+      vi.runAllTimers();
+      expect(canAdjustAboveReader(0)).toBe(true);
+      vi.mocked(view.host.getBoundingClientRect).mockReturnValue(rect(0, 0, 0));
+      window.dispatchEvent(new Event(CONVERSATION_LAYOUT_CHANGE));
+      expect(view.measure.mock.calls).toEqual([[900]]);
+    } finally { view.dispose(); }
+  });
+
   it("leaves the switch frame free of anchor reads and drops the queued sample on close", () => {
     vi.useFakeTimers();
     const view = mountConversation();

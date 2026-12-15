@@ -73,7 +73,7 @@ describe("Plan Save & Quit", () => {
         />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "保存并退出" }));
+    fireEvent.click(await screen.findByRole("button", { name: "保存并退出" }));
     await waitFor(() => expect(onSaveAndQuit).toHaveBeenCalledWith(item));
   });
 });

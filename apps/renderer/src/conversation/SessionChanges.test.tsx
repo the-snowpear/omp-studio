@@ -8,7 +8,7 @@ import type { TimelineRow } from "./conversationViewModel";
 
 const initialUrl = window.location.href;
 beforeEach(() => { vi.spyOn(document, "hidden", "get").mockReturnValue(false); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); window.history.replaceState({}, "", initialUrl); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); window.history.replaceState({}, "", initialUrl); });
 const rows: readonly TimelineRow[] = [{
   type: "assistant", itemId: "turn", createdAt: "2026-11-12T12:00:00.000Z", status: "completed",
   segments: [{ type: "batch", key: "tools", tools: [{
@@ -21,7 +21,11 @@ const rows: readonly TimelineRow[] = [{
 }];
 
 it.each([320, 900])("shows the same native applied-only review and partial warning in the narrow/wide render path (%s)", width => {
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly onResize: (entries: { contentRect: { width: number } }[]) => void) {}
+    observe() { this.onResize([{ contentRect: { width } }]); }
+    disconnect() {}
+  });
   render(<I18nProvider forcedLanguage="zh"><SessionChanges rows={rows} /></I18nProvider>);
   expect(screen.getByRole("alert").textContent).toContain("原生结果确认已落盘");
   expect(screen.queryByText("rejected.ts")).toBeNull();

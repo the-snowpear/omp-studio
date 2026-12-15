@@ -14,36 +14,42 @@ export function ExtensionLinksProvider({ client, actions, sessionId, sourceSessi
   agentId?: string | undefined; enabled?: boolean | undefined; children: ReactNode;
 }) {
   const { preview } = usePreviewMode();
-  const [schemes, setSchemes] = useState<readonly string[]>([]);
   const target = useMemo(() => ({ sessionId: sessionId ?? "", ...(sourceSessionId ? { sourceSessionId } : {}), ...(agentId ? { agentId } : {}) }), [sessionId, sourceSessionId, agentId]);
+  const [registration, setRegistration] = useState<{ client: typeof client; target: typeof target; schemes: readonly string[] }>();
   useEffect(() => {
-    setSchemes([]);
+    setRegistration(undefined);
     if (preview || enabled === false || !client || !sessionId) return;
     let alive = true;
-    void client.query("extensions.links.list", target).then(result => { if (alive) setSchemes(result.schemes); }).catch(() => {});
+    void client.query("extensions.links.list", target).then(result => { if (alive) setRegistration({ client, target, schemes: result.schemes }); }).catch(() => {});
     return () => { alive = false; };
   }, [client, target, preview, enabled, sessionId]);
   const value = useMemo<LinkOwner>(() => ({
-    schemes: preview ? PREVIEW_EXTENSION_SCHEMES : schemes,
-    activate: preview || actions ? async url => {
+    schemes: preview ? PREVIEW_EXTENSION_SCHEMES : enabled !== false && registration?.target === target && registration.client === client ? registration.schemes : [],
+    activate: preview || (actions && enabled !== false && sessionId) ? async url => {
       if (preview || !actions || !sessionId || enabled === false) return;
       const command = await actions.command("extensions.links.activate", { ...target, url });
       const receipt = await waitReceipt<{ result: { handled: boolean } }>(actions, command.requestId, 30000);
-      if (!receipt.result.handled) throw new Error("The extension no longer owns this link.");
+      if (!receipt.result.handled) throw new Error();
     } : undefined,
-  }), [preview, schemes, client, actions, sessionId, target, enabled]);
+  }), [preview, registration, client, actions, sessionId, target, enabled]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
-export function ExtensionAwareLink({ href, safe, children }: { href: string; safe: boolean; children: ReactNode }) {
+export function ExtensionAwareLink({ href, safe, plain, children }: { href: string; safe: boolean; plain?: boolean; children: ReactNode }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const owner = useContext(Context), { preview, marks } = usePreviewMode();
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const colon = href.indexOf(":"), registered = colon > 0 && owner.schemes.includes(href.slice(0, colon).toLowerCase());
-  if (!registered) return safe ? <BrowserLink href={href}>{children}</BrowserLink> : <span>{children}</span>;
-  return <><button type="button" className="md-extension-link" disabled={busy || !owner.activate} title={preview && marks ? (zh ? "演示扩展链接" : "Demo extension link") : undefined} onClick={() => {
-    setBusy(true); setError("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+  const schemes: readonly string[] = preview ? PREVIEW_EXTENSION_SCHEMES : owner.schemes;
+  const colon = href.indexOf(":"), registered = colon > 0 && schemes.includes(href.slice(0, colon).toLowerCase());
+  if (!registered) {
+    if (safe) return <BrowserLink href={href}>{children}</BrowserLink>;
+    if (plain) return <>{children}</>;
+    return <span className="md-inactive-link" title={zh ? "当前没有可用的扩展" : "No extension available"}>{children}</span>;
+  }
+  return <><button type="button" className="md-extension-link" disabled={busy || (!preview && !owner.activate)} title={preview && marks ? (zh ? "演示扩展链接" : "Demo extension link") : undefined} onClick={() => {
+    if (preview) return;
+    setBusy(true); setError(null);
     void owner.activate?.(href).catch(cause => setError(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false));
-  }}>{children}</button>{error ? <span role="alert" className="tc-note">{error}</span> : null}</>;
+  }}>{children}</button>{error !== null ? <span role="alert" className="tc-note">{error || (zh ? "此链接已不属于当前扩展" : "The extension no longer owns this link")}</span> : null}</>;
 }

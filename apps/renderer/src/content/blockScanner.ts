@@ -1,4 +1,4 @@
-import { endsInsideOpenFence } from "@omp-vendor/markdown-stream";
+import { hasOpenFence } from "./streamHeal";
 import type { Definition, FootnoteDefinition, Root, RootContent } from "mdast";
 import { normalizeIdentifier } from "micromark-util-normalize-identifier";
 import { visit } from "unist-util-visit";
@@ -40,7 +40,7 @@ function blockOf(source: string, offset: number, nodes: RootContent[]): ScannedB
   return {
     key: "block-" + (offset + start), sourceStart: offset + start, sourceEnd: offset + end,
     source: raw, kind: first.type, labels: first.type === "code" ? [] : referenceLabels(raw), links, notes,
-    ...(first.type === "code" && fence && endsInsideOpenFence(raw)
+    ...(first.type === "code" && fence && hasOpenFence(raw)
       ? { fence: { language: first.lang ?? "", meta: first.meta ?? "", bodyAt: fence[0].length } } : {}),
   };
 }
@@ -88,7 +88,12 @@ export function scanBlocks(source: string, previous?: BlockScanState): BlockScan
   const from = append ? Math.max(0, previous.blocks.length - 2) : 0;
   const start = from ? previous!.blocks[from]!.sourceStart : 0;
   const blocks = from ? previous!.blocks.slice(0, from) : [];
-  for (const block of scanSuffix(source.slice(start), start)) {
+  // V8 slices retain the parent string. The two re-scanned paragraphs can live
+  // for the rest of the conversation, so detach a short suffix from its old
+  // frame. Splitting by code unit preserves lone surrogates and CRLF offsets.
+  const suffix = source.slice(start);
+  const independent = suffix.length < start ? suffix.split("").join("") : suffix;
+  for (const block of scanSuffix(independent, start)) {
     const old = previous?.blocks[blocks.length];
     blocks.push(old && old.sourceStart === block.sourceStart && old.source === block.source ? old : block);
   }

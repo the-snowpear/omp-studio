@@ -13,7 +13,8 @@ import { MathBlockView } from "./blocks/MathBlockView";
 import { AtomChipView } from "./inline/AtomChipView";
 import { ImageView, isImageSource } from "./inline/ImageView";
 import { InlineCodeView } from "./inline/InlineCodeView";
-import { isResourceUri, OmpResourceChip } from "./inline/OmpResourceChip";
+import { OmpResourceChip } from "./inline/OmpResourceChip";
+import { isResourceUri } from "./resourceRoutes";
 import { inlineProse } from "./plugins/rehypeOmpInline";
 import { restoreCapsuleText, sourceRange, type ComposerSource } from "./sourceMap";
 import type { ContentPolicy } from "./types";
@@ -27,7 +28,7 @@ export function isSafeMarkdownUrl(value: string, image = false): boolean {
 function MarkdownLink({ href, children, policy }: { href: string; children: ReactNode; policy: ContentPolicy }) {
   if (!policy.interactive) return <span className="md-static-link">{children}</span>;
   if (href.startsWith("#")) return <a href={href}>{children}</a>;
-  if (policy.resources !== "none" && isResourceUri(href)) return <OmpResourceChip uri={href}>{children}</OmpResourceChip>;
+  if (policy.resources !== "none" && isResourceUri(href)) return <OmpResourceChip uri={href} readOnly={policy.resources === "read"}>{children}</OmpResourceChip>;
   if (parseFileReference(href, true)) return policy.files ? <FileLink href={href}>{children}</FileLink> : <>{children}</>;
   const url = href.startsWith("//") ? "https:" + href : href;
   const safe = /^(?:https?:\/\/|mailto:)/i.test(url);
@@ -75,7 +76,7 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
     const range = sourceOffset !== undefined || map ? sourceRange(node.position, start, raw, display) : undefined;
     const selection = map && range ? { "data-md-start": range.start, "data-md-end": range.end } : undefined;
     if (node.type === "text") {
-      const prose = inlineProse(node.value, magic && !linked, !linked && policy.resources !== "none");
+      const prose = inlineProse(node.value, magic && !linked, linked ? "none" : policy.resources);
       return selection ? <span key={key} {...selection}>{prose}</span> : typeof prose === "string" ? prose : <Fragment key={key}>{prose}</Fragment>;
     }
     if (node.type !== "element") return null;
@@ -91,6 +92,7 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
     if (inline && tag === "p") return <Fragment key={key}>{children()}</Fragment>;
     switch (tag) {
       case "omp-token":
+        if (!policy.interactive || linked) return <Fragment key={key}>{restoreCapsuleText(textValue(node), map)}</Fragment>;
         return <AtomChipView key={key} token={textValue(node)} />;
       case "omp-note":
         return policy.interactive
@@ -116,7 +118,7 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
         return <MarkdownLink key={key} href={String(props.href ?? "").trim()} policy={policy}>{children()}</MarkdownLink>;
       case "img": {
         const width = size(props.width), height = size(props.height);
-        return atomic(<ImageView src={String(props.src ?? "")} alt={String(props.alt ?? "")} local={policy.files}
+        return atomic(<ImageView src={String(props.src ?? "")} alt={String(props.alt ?? "")} local={policy.files} resources={policy.resources !== "none"}
           interactive={policy.interactive && !linked} {...(width && { width })} {...(height && { height })} />);
       }
       case "table": {

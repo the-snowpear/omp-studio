@@ -4,6 +4,38 @@ import { describe, expect, it, vi } from "vitest";
 import { bindTailGestures, captureAnchor, restoreAnchor, useConversationScroll } from "./useConversationScroll";
 
 describe("conversation scroll primitives", () => {
+  it("stays detached when a hidden workbench reports an empty viewport", () => {
+    const scroller = document.createElement("div");
+    scroller.innerHTML = '<div class="convo-doc"></div>';
+    const height = vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(600);
+    const total = vi.spyOn(scroller, "scrollHeight", "get").mockReturnValue(4500);
+    let resize!: () => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(read: () => void) { resize = read; }
+      observe() {}
+      disconnect() {}
+    });
+    const hook = renderHook(() => useConversationScroll({ scrollerRef: { current: scroller }, identityKey: "reader", itemCount: 12, loadingOlder: false }));
+    try {
+      act(() => hook.result.current.detachFromLatest());
+      scroller.scrollTop = 2800;
+      height.mockReturnValue(0);
+      total.mockReturnValue(0);
+      act(() => {
+        resize();
+        hook.result.current.onScroll({ currentTarget: scroller } as unknown as UIEvent<HTMLElement>);
+      });
+      height.mockReturnValue(600);
+      total.mockReturnValue(4500);
+      act(() => resize());
+      expect(hook.result.current.follow).toBe(false);
+      expect(scroller.scrollTop).toBe(2800);
+    } finally {
+      hook.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps a warm initial viewport at the tail while estimates settle, but respects upward gestures", () => {
     const scroller = document.createElement("div");
     Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2000 });

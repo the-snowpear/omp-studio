@@ -13,7 +13,7 @@ export const contentPolicies = {
   "user-message": user,
   subagent: model,
   "tool-output": readOnly,
-  "resource-viewer": readOnly,
+  "resource-viewer": { ...readOnly, files: false },
   "plan-review": { ...user, magic: false, sourceOffsets: true },
   "file-preview": readOnly,
   "forge-content": restricted,

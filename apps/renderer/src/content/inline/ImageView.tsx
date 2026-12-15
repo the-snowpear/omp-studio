@@ -1,6 +1,5 @@
-import { useContext } from "react";
 import { BrowserLink } from "../../browser/browserLinks";
-import { SpillViewer } from "../../conversation/SpillLink";
+import { OmpResourceChip } from "./OmpResourceChip";
 import { LocalFileImage } from "../../files/fileLinks";
 import { parseFileReference } from "../../files/fileTypes";
 import { useI18n } from "../../i18n";
@@ -36,19 +35,19 @@ export interface ImageViewProps {
   src: string;
   alt: string;
   local?: boolean;
+  resources?: boolean;
   interactive?: boolean;
   width?: number;
   height?: number;
 }
 
-export function ImageView({ src, alt, local = true, interactive = true, width, height }: ImageViewProps) {
-  const open = useContext(SpillViewer);
+export function ImageView({ src, alt, local = true, resources = local, interactive = true, width, height }: ImageViewProps) {
   const value = src.trim();
   const external = externalImageUrl(value);
   if (external) return <ExternalImageCard url={external} alt={alt} interactive={interactive} />;
   if (issued.test(value)) return <img src={value} alt={alt} width={width} height={height} loading="lazy" decoding="async" />;
-  if (attachment.test(value) && local && interactive && open) {
-    return <button type="button" className="md-spill-link" onClick={() => open(value)}><Icon name="image" />{alt || value}</button>;
+  if (attachment.test(value) && resources && interactive) {
+    return <OmpResourceChip uri={value} readOnly>{alt || value}</OmpResourceChip>;
   }
   if (local && parseFileReference(value, true)) return <LocalFileImage src={value} alt={alt} />;
   return alt ? <span className="md-static-image">{alt}</span> : null;

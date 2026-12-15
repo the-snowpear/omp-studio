@@ -94,7 +94,7 @@ it("shows the full context strip attached above the composer on a new conversati
 
   const region = document.querySelector(".composer-region");
   expect(region).not.toBeNull();
-  const strip = region!.querySelector(":scope > .ctx-strip");
+  const strip = region!.querySelector(":scope > .draft-context:not([inert]) .ctx-strip");
   const queues = region!.querySelector(":scope > .composer-queues");
   const composer = region!.querySelector(":scope > .composer");
   expect(strip).not.toBeNull();
@@ -108,8 +108,10 @@ it("shows the full context strip attached above the composer on a new conversati
 
   // 队列在状态条之上，状态条紧贴输入框（后一个兄弟就是 Composer）。
   const children = [...region!.children];
-  expect(children.indexOf(queues!)).toBeLessThan(children.indexOf(strip!));
-  expect(children[children.indexOf(strip!) + 1]).toBe(composer);
+  const context = strip!.closest(".draft-context")!;
+  expect(queues).not.toBeNull();
+  expect(children.indexOf(queues!)).toBeLessThan(children.indexOf(context));
+  expect(children[children.indexOf(context) + 1]).toBe(composer);
   expect(document.querySelector(".dock-rail-expanded, .dock-rail-compact")).toBeNull();
 });
 
@@ -121,7 +123,7 @@ it.each([false, true])("keeps a fresh conversation free of tool cards while typi
   } else {
     fireEvent.click(document.querySelector(".new-convo-btn")!);
   }
-  await waitFor(() => expect(document.querySelector(".composer-region > .ctx-strip")).not.toBeNull());
+  await waitFor(() => expect(document.querySelector(".composer-region > .draft-context:not([inert]) .ctx-strip")).not.toBeNull());
   expect(document.querySelector(".dock-rail-expanded, .dock-rail-compact")).toBeNull();
   const editor = document.querySelector<HTMLElement>('.composer [contenteditable="true"]')!;
   editor.textContent = "新对话草稿";
@@ -132,13 +134,13 @@ it.each([false, true])("keeps a fresh conversation free of tool cards while typi
     const started = [...document.querySelectorAll<HTMLElement>(".thread")].find(row => row.textContent?.includes("Audit and fix OSS"));
     fireEvent.click(started!);
     await waitFor(() => expect(document.querySelector(".dock-rail-expanded, .dock-rail-compact")).not.toBeNull());
-    expect(document.querySelector(".composer-region > .ctx-strip")).toBeNull();
+    expect(document.querySelector(".composer-region > .draft-context:not([inert]) .ctx-strip")).toBeNull();
   }
 });
 
 it("hides the right tool cards by default on initial launch into a blank session and allows manual toggling", async () => {
   await mountWorkbench(false, true);
-  await waitFor(() => expect(document.querySelector(".composer-region > .ctx-strip")).not.toBeNull());
+  await waitFor(() => expect(document.querySelector(".composer-region > .draft-context:not([inert]) .ctx-strip")).not.toBeNull());
   expect(document.querySelector(".dock-rail-expanded, .dock-rail-compact")).toBeNull();
   const toggle = document.querySelector<HTMLButtonElement>(".dock-rail-toggle")!;
   expect(toggle.getAttribute("aria-pressed")).toBe("false");

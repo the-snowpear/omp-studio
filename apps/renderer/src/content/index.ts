@@ -5,5 +5,6 @@ export { isSafeMarkdownUrl } from "./hastRenderer";
 export { contentPolicies, type ContentPreset } from "./policy";
 export { UserContentView, type UserContentViewProps, type CopyRichMessage } from "./UserContentView";
 export { MessagePreset } from "./ContentContext";
+export { InternalResourceRouter, forgeUrl, type ResourceRoutes } from "./resourceRoutes";
 export { TranscriptContentProvider, ContentContinuation } from "./TranscriptContent";
 export { TruncatedBlockBar } from "./blocks/TruncatedBlockBar";

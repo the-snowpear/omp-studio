@@ -244,6 +244,7 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
       welcomeAtTop.current = el.scrollTop === 0 ? el : null;
       return;
     }
+    if (el.clientHeight === 0) return;
     // A block-anchor correction is not user navigation. In particular, a
     // shrinking width/font reflow must not re-pin a detached reader merely
     // because the corrected scrollTop is now within the follow threshold.
@@ -308,6 +309,8 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     welcomeAtTop.current = null;
     if (doc === null || typeof ResizeObserver !== "function") return;
     const handleResize = () => {
+      // A background tab reports zero height. It has not reached the tail.
+      if (el.clientHeight === 0) return;
       if (el.scrollHeight <= el.clientHeight + 1 && !isConversationReflowing(el)) {
         pinned.current = true;
         setFollow(true);

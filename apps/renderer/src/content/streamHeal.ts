@@ -2,9 +2,15 @@ import { endsInsideOpenFence, holdPartialTableRow, speculativeStreamingSource } 
 import { mathSpanAt } from "@omp-vendor/math-delimiters";
 import { tokenAt } from "./plugins/micromarkOmpTokens";
 
+/** Vendor fence detection splits on LF. Normalize the probe only, leaving the
+ * original source and its UTF-16 offsets untouched for selection and review. */
+export function hasOpenFence(source: string) {
+  return endsInsideOpenFence(source.includes("\r") ? source.replace(/\r\n?/g, "\n") : source);
+}
+
 /** Only the uncommitted last line gets synthetic delimiters. */
 export function streamHeal(source: string): string {
-  if (endsInsideOpenFence(source)) return source;
+  if (hasOpenFence(source)) return source;
   const display = speculativeStreamingSource(holdPartialTableRow(source));
   const start = display.lastIndexOf("\n") + 1;
   if (display.length - start > 16 * 1024) return display;
