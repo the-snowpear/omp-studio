@@ -10,6 +10,7 @@ const SHOW_MS = 2800;
 /** 浮出动画（--motion-toast-out，--dur-slow）播完后再清空宿主状态。 */
 const OUT_MS = MOTION_MS.slow + MOTION_SLACK_MS;
 const MAX_VISIBLE_TOASTS = 3;
+const DEFAULT_PLACEMENT = "top";
 
 export interface ToastAction {
   readonly label: string;
@@ -105,7 +106,7 @@ class DocumentToastQueue {
       id,
       message: input.message,
       icon: input.icon ?? "info",
-      placement: input.placement ?? "bottom",
+      placement: input.placement ?? DEFAULT_PLACEMENT,
       sticky: false,
       variant: input.variant ?? "default",
       leaving: false,
@@ -244,7 +245,7 @@ export function GlobalToastStack() {
 export function ToastHost({
   message,
   icon = "info",
-  placement = "bottom",
+  placement = DEFAULT_PLACEMENT,
   sticky = false,
   variant = "default",
   action,

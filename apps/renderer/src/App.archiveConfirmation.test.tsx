@@ -157,13 +157,14 @@ describe("App archive confirmations", () => {
     act(() => updateAppSettings({ language: "zh" }));
     expect(within(row).getByRole("status", { name: "正在归档" })).toBeTruthy();
     act(() => fixture.releaseNext());
-    await screen.findByText("已归档「Archive Beta」");
+    const message = await screen.findByText("已归档「Archive Beta」");
+    const notices = within(message.closest<HTMLElement>(".toast-wrap.is-top")!);
     expect(sidebarRow("Archive Beta")).toBeUndefined();
     act(() => updateAppSettings({ language: "en" }));
-    expect(screen.getByText('Archived "Archive Beta"')).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(notices.getByText('Archived "Archive Beta"')).toBeTruthy();
+    expect(notices.getByRole("button", { name: "Undo" })).toBeTruthy();
     act(() => updateAppSettings({ language: "zh" }));
-    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    fireEvent.click(notices.getByRole("button", { name: "撤销" }));
     await waitFor(() => expect(sidebarRow("Archive Beta")?.querySelector("button")?.disabled).toBe(false));
     expect(fixture.commands.filter(command => command.commandName === "session.unarchive")).toHaveLength(1);
     expect(sidebarRow("Archive Gamma")?.classList.contains("is-archiving")).toBe(true);
@@ -239,17 +240,18 @@ describe("App archive confirmations", () => {
     await waitFor(() => expect(sidebarRow(title)).toBeUndefined());
     expect(document.querySelector("#sidebar .thread.active")).toBeNull();
     if (marks) {
-      expect(screen.getByText(`Demo · Archived "${title}"`)).toBeTruthy();
+      const notices = within(document.querySelector<HTMLElement>(".toast-wrap.is-top")!);
+      expect(notices.getByText(`Demo · Archived "${title}"`)).toBeTruthy();
       act(() => updateAppSettings({ language: "zh" }));
       const translated = findPreviewThread(defaultPreviewSelection().threadId, true)!.thread.title;
-      expect(screen.getByText(`演示 · 已归档「${translated}」`)).toBeTruthy();
-      expect(screen.getByRole("button", { name: "撤销" })).toBeTruthy();
+      expect(notices.getByText(`演示 · 已归档「${translated}」`)).toBeTruthy();
+      expect(notices.getByRole("button", { name: "撤销" })).toBeTruthy();
       act(() => updateAppSettings({ language: "en" }));
-      expect(screen.getByText(`Demo · Archived "${title}"`)).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+      expect(notices.getByText(`Demo · Archived "${title}"`)).toBeTruthy();
+      expect(notices.getByRole("button", { name: "Undo" })).toBeTruthy();
       act(() => updateAppSettings({ language: "zh" }));
-      expect(screen.getByText(`演示 · 已归档「${translated}」`)).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+      expect(notices.getByText(`演示 · 已归档「${translated}」`)).toBeTruthy();
+      fireEvent.click(notices.getByRole("button", { name: "撤销" }));
       act(() => updateAppSettings({ language: "en" }));
       await waitFor(() => expect(sidebarRow(title)).toBeTruthy());
     } else {

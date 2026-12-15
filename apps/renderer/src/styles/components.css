@@ -607,10 +607,21 @@
   gap: var(--sp-8);
   align-items: center;
 }
-.toast-wrap.is-top {
-  top: 52px;
-  bottom: auto;
+/* Anchor the body portal to the shared canvas, not to an individual conversation. */
+.cw-conversation-title-row:not([hidden]) + .cw-workbench > .cw-canvas,
+#root > .app .workbench {
+  anchor-name: --toast-workspace;
 }
+.toast-wrap.is-top {
+  top: calc(var(--topbar-h) + var(--sp-8));
+  bottom: auto;
+  position-anchor: --toast-workspace;
+  top: calc(anchor(top, var(--topbar-h)) + var(--sp-8));
+  left: anchor(center, 50%);
+  width: max-content;
+  max-width: calc(anchor-size(width, 100vw) - 32px);
+}
+.toast-wrap.is-top > .toast { max-width: min(560px, 100%, calc(100vw - 48px)); }
 .toast {
   display: flex;
   align-items: flex-start;
@@ -627,7 +638,7 @@
   animation: var(--motion-toast);
 }
 .toast > .icon { flex: none; margin-top: 1px; }
-.toast > span { min-width: 0; }
+.toast > span { min-width: 0; overflow-wrap: anywhere; }
 .toast.is-busy { align-items: center; }
 .toast.has-action { pointer-events: auto; align-items: center; }
 .toast-action {
