@@ -54,6 +54,11 @@ const zhRaw = {
     rewound: "已回退对话，恢复 {count} 个文件", undone: "已撤销回退，对话与所选文件已还原", undo: "撤销", forked: "已分叉并打开新会话", returnSource: "返回原会话", switched: "已切换分支，工作区文件未改动",
     demo: "演示：只改本页数据，不调用 Host。", noUser: "没有可回退或分叉的已保存用户消息。", wrongSession: "请先回到原会话，再撤销这次回退。",
   },
+  tool: {
+    applied: "已应用",
+    discarded: "已丢弃",
+    unverified: "当前来源未确认内容已脱敏，详情已隐藏。",
+  },
   toolInterceptor: {
     judgeNote: "基于问题的规则需要配置 judge 模型角色。",
     failOpenNote: "规则采用 fail-open：judge 不可用、超时或出错时，工具调用会继续执行。它用于工作流提示，不是强制安全边界。",

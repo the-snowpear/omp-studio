@@ -10,7 +10,7 @@ import {
   planProposalRawTitle,
   sessionChangeTurnIdForRange,
   sessionChangeTurnRanges,
-  toolFields,
+  toolResultFields,
   type SubagentHubTarget,
   type TurnFileChange,
 } from "./toolMeta";
@@ -200,7 +200,7 @@ export function planCreatedBinds(
           continue;
         }
         if (!isPlanProposeTool(call)) continue;
-        const proposedBody = jsonString(toolFields(call).planContent);
+        const proposedBody = jsonString(toolResultFields(call).planContent);
         if (proposedBody !== undefined && proposedBody.length > 0) runningBody = proposedBody;
         const resolvedBody =
           proposedBody !== undefined && proposedBody.length > 0

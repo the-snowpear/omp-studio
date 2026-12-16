@@ -1,3 +1,4 @@
+import type { WorkTapeDetails } from "@omp-studio/studio-protocol";
 import type {
   ConversationItem,
   ConversationMessageItem,
@@ -96,6 +97,23 @@ function pageItems(items: readonly ConversationItem[], maxRows: number, maxBytes
 function isPendingBackgroundResult(result: LiveTool["result"]): boolean {
   const state = backgroundToolState(result);
   return state === "running" || state === "unknown";
+}
+
+const tapeDomains = [
+  ["evalHelpers", "waitingAgentIds", "waitingPhase"],
+  ["programChain", "activeStep"],
+  ["changedFilesCount", "changesOmitted"],
+] as const;
+
+function mergeLiveTape(previous: WorkTapeDetails | undefined, update: WorkTapeDetails): WorkTapeDetails | undefined {
+  let merged: WorkTapeDetails | undefined;
+  for (const keys of tapeDomains) {
+    if (!keys.some(key => update[key] !== undefined)) continue;
+    merged ??= { ...previous };
+    for (const key of keys) Reflect.deleteProperty(merged, key);
+    for (const key of keys) if (update[key] !== undefined) Object.assign(merged, { [key]: update[key] });
+  }
+  return merged ?? previous;
 }
 
 function foldMessageTools(item: ConversationMessageItem, tools: readonly LiveTool[]): ConversationMessageItem {
@@ -274,7 +292,7 @@ export class ConversationStore {
   }
 
   private async prepareLargePage(page: ConversationPage, current: () => boolean): Promise<void> {
-    const state = { ...emptyConversationState(this.generation), userDisplays: this.snapshot.state.userDisplays, userThumbs: this.userThumbs };
+    const state = { ...emptyConversationState(this.generation), identity: this.identity, userDisplays: this.snapshot.state.userDisplays, userThumbs: this.userThumbs };
     const prepared: TimelineRowCache = new Map();
     let cursor = page.items.length;
     let bytes = 0;
@@ -492,22 +510,41 @@ export class ConversationStore {
           if (oldest === undefined) break;
           this.deleteLiveTool(oldest);
         }
-        this.setLiveTool(update.toolCallId, { ...existing, invocationOrder: existing?.invocationOrder ?? this.nextToolOrder++, ...(update.presentation ? { presentation: update.presentation } : {}), ...(update.parentToolCallId ? { parentToolCallId: update.parentToolCallId } : {}), toolCallId: update.toolCallId, messageId: update.messageId, turnId: update.turnId, toolName: update.toolName, ...(update.arguments === undefined ? {} : { arguments: update.arguments }), status: existing?.status ?? "running" }); this.openTurnItems.set(update.messageId, update.turnId);
+        this.setLiveTool(update.toolCallId, {
+          ...existing,
+          startedAt: existing?.startedAt ?? update.startedAt,
+          invocationOrder: existing?.invocationOrder ?? this.nextToolOrder++,
+          toolCallId: update.toolCallId, messageId: update.messageId, turnId: update.turnId,
+          toolName: update.toolName, status: existing?.status ?? "running",
+          ...(update.presentation && { presentation: update.presentation }),
+          ...(update.parentToolCallId && { parentToolCallId: update.parentToolCallId }),
+          ...(update.arguments !== undefined && { arguments: update.arguments }),
+        }, this.toolOutputTails.get(update.toolCallId));
+        this.openTurnItems.set(update.messageId, update.turnId);
         this.markRowChanged(update.messageId); break;
       }
       case "conversation.tool.updated": {
         const tool = this.toolForEvent(update.toolCallId, update.turnId);
-        if (tool === undefined || tool.turnId !== update.turnId) break;
+        if (!tool || tool.status !== "running") break;
         let tail = this.toolOutputTails.get(update.toolCallId);
-        let truncated: boolean;
-        if (tail && (update.updateMode === "append" || update.output === undefined)) {
-          truncated = tail.append(update.output ?? "");
-        } else {
+        // A placeholder and a metadata-only notification are not stream prefixes.
+        let text: Pick<LiveTool, "output" | "truncated"> = {};
+        if (update.output !== undefined) {
           tail ??= new ToolOutputTail(TOOL_OUTPUT_MAX_BYTES);
-          const output = update.updateMode === "replace" ? update.output ?? tool.output ?? "" : (tool.output ?? "") + (update.output ?? "");
-          truncated = tail.replace(output);
+          const append = update.updateMode === "append";
+          const clipped = append ? tail.append(update.output) : tail.replace(update.output);
+          text = { output: tail.text, truncated: clipped || update.truncated === true || (append && tool.truncated === true) };
         }
-        this.setLiveTool(update.toolCallId, { ...tool, ...(update.askPreview ? { askPreview: update.askPreview } : {}), ...(update.images ? { images: update.images } : {}), ...(update.presentation ? { presentation: update.presentation } : {}), ...(update.replies ? { replies: update.replies } : {}), output: tail.text, ...(update.truncated === true || truncated ? { truncated: true } : {}), ...(update.progress === undefined ? {} : { progress: update.progress }) }, tail);
+        const workTape = mergeLiveTape(tool.workTape, update);
+        this.setLiveTool(update.toolCallId, {
+          ...tool, ...text,
+          ...(workTape && { workTape }),
+          ...(update.askPreview && { askPreview: update.askPreview }),
+          ...(update.images && { images: update.images }),
+          ...(update.presentation && { presentation: update.presentation }),
+          ...(update.replies && { replies: update.replies }),
+          ...(update.progress && { progress: update.progress }),
+        }, tail);
         if (this.hasItem(tool.messageId)) this.dirtyPersistedRows.add(tool.messageId);
         break;
       }
@@ -522,10 +559,12 @@ export class ConversationStore {
           const truncated = tool.truncated || tool.result?.truncated;
           if (output !== undefined) result = { ...result, output, ...(truncated ? { truncated: true } : {}) };
         }
-        const updatedTool = { ...tool, result, ...(result.output === undefined ? {} : { output: result.output }), status: toolResultStatus(result) };
+        // Keep the settled result until its owner can absorb it. Never seed the
+        // live log with a background start receipt, even on older append-only hosts.
+        const updatedTool = { ...tool, result, status: toolResultStatus(result) };
         if (pending || this.openTurnItems.get(tool.messageId) === tool.turnId
           || (this.liveMessages.has(tool.messageId) && !this.hasItem(tool.messageId))) {
-          this.setLiveTool(tool.toolCallId, updatedTool);
+          this.setLiveTool(tool.toolCallId, updatedTool, pending ? this.toolOutputTails.get(tool.toolCallId) : undefined);
         } else {
           // A background job can finish after its owning turn closed. Fold it now
           // so the terminal output belongs to the same budget as the rest of the message.

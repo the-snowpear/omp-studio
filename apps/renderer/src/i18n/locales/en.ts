@@ -54,6 +54,11 @@ export const en: LocaleDictionary = {
     rewound: "Conversation rewound · {count} file(s) restored", undone: "Rewind undone — conversation and selected files restored", undo: "Undo", forked: "Forked and opened the new session", returnSource: "Return to original", switched: "Branch switched — workspace files unchanged",
     demo: "Demo: changes stay in this preview; Host is not called.", noUser: "There is no saved user message to rewind or fork.", wrongSession: "Return to the original session before undoing this rewind.",
   },
+  tool: {
+    applied: "Applied",
+    discarded: "Discarded",
+    unverified: "Details are hidden because this source has not confirmed redaction.",
+  },
   toolInterceptor: {
     judgeNote: "Question-based rules require a configured judge model role.",
     failOpenNote: "Rules fail open: the tool call proceeds if the judge role is unavailable, times out, or errors. This is workflow guidance, not an enforcement boundary.",

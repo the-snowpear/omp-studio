@@ -11,7 +11,7 @@ import { bashDisplay } from "./bashDisplay";
 import { ChunkedRows, ChunkedText } from "./textChunks";
 import { renderGrepMatches, useGrepMatches, type GrepSearch } from "./grepHighlight";
 import type { GrepMatchRange } from "./grepMatches";
-import { jsonRecord, jsonString, type ToolView } from "./conversationViewModel";
+import { jsonRecord, jsonString, toolSummaryOnly, type ToolView } from "./conversationViewModel";
 import { useToolFileLink } from "../files/fileLinks";
 import { useBrowserReveal } from "../browser/browserRevealContext";
 import {
@@ -29,6 +29,7 @@ import {
   openableToolFilePath,
   parseTaskBrief,
   resolveFileIconMeta,
+  resolveToolTextOutput,
   taskJobs,
   toolActionsView,
   toolDeclineNotice,
@@ -109,7 +110,8 @@ function ToolMedia({ tool }: { tool: ToolView }) {
   const data = jsonRecord(tool.result?.data);
   const computer = hasComputerMedia(tool);
   const items = useMemo(() => computer ? computerToolMedia(tool) : [], [computer, tool]);
-  const graphics = useMemo(() => new TerminalGraphicsDecoder().push(tool.result?.output ?? tool.output ?? ""), [tool.result?.output, tool.output]);
+  const output = resolveToolTextOutput(tool);
+  const graphics = useMemo(() => new TerminalGraphicsDecoder().push(output ?? ""), [output]);
   return <>
     {tool.status === "running" && tool.images?.length ? <div className="tc-stream-images">
       {tool.images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} width={image.width} height={image.height} alt={zh ? `图${index + 1}` : `Img${index + 1}`} />)}
@@ -504,6 +506,7 @@ function RichText({ text }: { text: string }) {
 function ReadBody({ tool }: { tool: ToolView }) {
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const fields = toolFields(tool);
+  const output = resolveToolTextOutput(tool);
   const displayContent = jsonRecord(fields.displayContent);
   const offset = jsonNumber(fields.offset) ?? jsonNumber(fields.startLine) ?? jsonNumber(displayContent?.startLine);
   const preview = stringLines(fields.preview) ?? stringLines(displayContent?.text);
@@ -511,12 +514,12 @@ function ReadBody({ tool }: { tool: ToolView }) {
   const codeLang = languageFromFilePath(toolFilePath(tool));
   const markdownLines = fields.contentType === "text/markdown"
     || (fields.contentType === undefined && /^skill:\/\/[^/:]+\/?$/i.test(jsonString(fields.path) ?? ""))
-    ? (preview ?? tool.output?.split("\n")) : undefined;
+    ? (preview ?? output?.split("\n")) : undefined;
   const markdown = markdownLines?.slice(0, TOOL_ROWS_MAX).join("\n");
   return (
     <>
       <Kv pairs={[[zh ? "行" : "Lines", fields.lines ?? fields.totalLines], [zh ? "编码" : "Encoding", fields.encoding], [zh ? "大小" : "Size", fields.size ?? fields.fileSize], [zh ? "问题" : "Query", fields.q ?? fields.question]]} />
-      {markdown !== undefined ? <ScrollPane className="tc-markdown tool-card-scroll" data-tool-scroll="both"><MarkdownText preset="tool-output" text={markdown} />{markdownLines && markdownLines.length > TOOL_ROWS_MAX ? <OmittedRows count={markdownLines.length - TOOL_ROWS_MAX} /> : null}</ScrollPane> : preview ? <CodeLines lines={preview} start={offset ?? 1} language={codeLang} /> : summary ? <div className="tc-summary">{summary}</div> : tool.output ? <CodeLines lines={tool.output.split("\n")} start={offset ?? 1} language={codeLang} /> : null}
+      {markdown !== undefined ? <ScrollPane className="tc-markdown tool-card-scroll" data-tool-scroll="both"><MarkdownText preset="tool-output" text={markdown} />{markdownLines && markdownLines.length > TOOL_ROWS_MAX ? <OmittedRows count={markdownLines.length - TOOL_ROWS_MAX} /> : null}</ScrollPane> : preview ? <CodeLines lines={preview} start={offset ?? 1} language={codeLang} /> : summary ? <div className="tc-summary">{summary}</div> : output ? <CodeLines lines={output.split("\n")} start={offset ?? 1} language={codeLang} /> : null}
       <MediaList value={fields.media ?? fields.image ?? fields.images} alt={zh ? "读取结果" : "Read output"} />
     </>
   );
@@ -525,7 +528,7 @@ function ReadBody({ tool }: { tool: ToolView }) {
 function DocumentationBody({ tool }: { tool: ToolView }) {
   const zh = useI18n().resolvedLanguage === "zh";
   const fields = toolFields(tool);
-  const text = jsonString(fields.output) ?? stringLines(fields.preview)?.join("\n") ?? tool.output ?? "";
+  const text = jsonString(fields.output) ?? stringLines(fields.preview)?.join("\n") ?? "";
   return <>
     <Kv pairs={[[zh ? "路径" : "Path", fields.path ?? fields.target]]} />
     <ScrollPane className="tc-markdown tool-card-scroll" data-tool-scroll="both">
@@ -549,7 +552,7 @@ function WriteBody({ tool }: { tool: ToolView }) {
         [zh ? "编码" : "Encoding", fields.encoding],
       ]} />
       {preview ? <CodeLines lines={preview} language={codeLang} /> : null}
-      {fields.executable === true ? <div className="tc-note">{zh ? "已设为可执行" : "Marked executable"}</div> : null}
+      {(fields.madeExecutable ?? fields.executable) === true ? <div className="tc-note">{zh ? "已设为可执行" : "Marked executable"}</div> : null}
     </>
   );
 }
@@ -629,6 +632,7 @@ function DiffRowsView({
 
 function EditBody({ tool }: { tool: ToolView }) {
   const fields = toolFields(tool);
+  const output = resolveToolTextOutput(tool);
   const diff = fields.diff;
   const summary = jsonString(fields.summary) ?? jsonString(fields.i);
   const summaryNode = summary ? <div className="tc-edit-summary">{summary}</div> : null;
@@ -678,7 +682,7 @@ function EditBody({ tool }: { tool: ToolView }) {
     return (
       <>
         {summaryNode}
-        {tool.output ? <ScrollPane className="codeblock">{tool.output}</ScrollPane> : <DefaultBody tool={tool} />}
+        {output ? <ScrollPane className="codeblock">{output}</ScrollPane> : <DefaultBody tool={tool} />}
       </>
     );
   }
@@ -722,8 +726,8 @@ function BashBody({ tool }: { tool: ToolView }) {
   // Streaming output re-renders this card on every published frame. `bashDisplay`
   // strips ANSI, slices the retained tail and merges same-class line runs, so it
   // must not rerun while the output itself is unchanged.
-  const output = fields.output ?? tool.result?.output;
-  const blocks = useMemo(() => bashDisplay(output).blocks, [output]);
+  const output = fields.output;
+  const { blocks, truncated } = useMemo(() => bashDisplay(output), [output]);
   const live = useContext(ToolCardLive);
   const cmdRootRef = useRef<HTMLDivElement>(null);
   const shellLang = xdevToolName(tool) === "powershell" ? "powershell" : "bash";
@@ -736,6 +740,7 @@ function BashBody({ tool }: { tool: ToolView }) {
       <div className={live ? "tc-shell is-live" : "tc-shell"}>
         <ScrollPane containerRef={cmdRootRef} className="codeblock">
           {cmd ? <div className="c-cmd"><span className="c-prompt">$ </span>{cmdTokens && cmdTokens.length > 0 ? renderHighlightTokens(cmdTokens) : cmd}</div> : null}
+          {truncated && <TruncationMark />}
           {blocks.map((block, index) => (
             <div key={index} className={block.cls || undefined}>
               <ChunkedText text={block.text || "\u00a0"} />
@@ -765,7 +770,7 @@ function BashBody({ tool }: { tool: ToolView }) {
 /** Work Tape projected from the tool's own result details (shell trace, eval status events, change counts). */
 function ToolWorkTape({ tool }: { tool: ToolView }) {
   const data = tool.result?.data;
-  const tape = useMemo(() => toolWorkTape(data), [data]);
+  const tape = useMemo(() => tool.workTape ?? toolWorkTape(data), [data, tool.workTape]);
   return <WorkTapeDetailsView tape={tape} defaultOpen={tool.status === "running"} />;
 }
 
@@ -905,6 +910,7 @@ function GrepOutput({ text, search, codeFrame = false }: { text: string; search:
 
 function GrepBody({ tool }: { tool: ToolView }) {
   const fields = toolFields(tool);
+  const output = resolveToolTextOutput(tool);
   const pattern = jsonString(fields.pattern);
   // AST patterns contain metavariables, not regular expressions.
   const search = toolKind(tool) === "grep" && pattern ? { pattern, caseSensitive: fields.case !== false } : undefined;
@@ -934,15 +940,16 @@ function GrepBody({ tool }: { tool: ToolView }) {
           {display ? <GrepOutput text={display} search={search} codeFrame /> : null}
         </>
       ) : display ? <GrepOutput text={display} search={search} codeFrame />
-        : tool.output ? <GrepOutput text={tool.output} search={search} /> : null}
+        : output ? <GrepOutput text={output} search={search} /> : null}
     </>
   );
 }
 
 function GlobBody({ tool }: { tool: ToolView }) {
   const fields = toolFields(tool);
+  const output = resolveToolTextOutput(tool);
   const listed = jsonStringArray(fields.files);
-  const files = listed ?? (tool.output ? tool.output.split("\n").filter(Boolean) : []);
+  const files = listed ?? (output ? output.split("\n").filter(Boolean) : []);
   const cappedFiles = capRows(files);
   return (
     <>
@@ -1243,7 +1250,7 @@ function GitLabBody({ tool }: { tool: ToolView }) {
   const failed = rows(watch?.failedLogs);
   const checkouts = rows(data.checkouts);
   const failedNames = jsonStringArray(data.failedJobs) ?? [];
-  const output = tool.result?.output ?? tool.output ?? jsonString(data.output) ?? "";
+  const output = resolveToolTextOutput(tool) ?? jsonString(data.output) ?? "";
   const [headline, headIcon]: [string, IconName] = op === "job_log" ? [zh ? "任务日志" : "Job log", "console"]
     : op === "mr_checkout" ? [zh ? "检出合并请求" : "Merge request checkouts", "worktree"]
       : op.startsWith("pipeline") ? [zh ? "持续集成流水线" : "CI pipelines", "pulse"]
@@ -1916,11 +1923,12 @@ function VibeBody({ tool }: { tool: ToolView }) {
 
 function ResolveBody({ tool }: { tool: ToolView }) {
   const fields = toolFields(tool);
-  const action = jsonString(fields.action) ?? "";
-  const accept = action === "accept";
+  const { t } = useI18n();
+  const action = jsonString(toolResultFields(tool).action) ?? jsonString(fields.action);
+  const accept = action === "apply" || action === "accept";
   return (
     <div className={`tc-resolve ${accept ? "ok" : "no"}`}>
-      <span className={`chip ${accept ? "green" : "red"} xs`}>{accept ? "Accept" : "Discard"}</span>
+      <span className={`chip ${accept ? "green" : "red"} xs`}>{t(accept ? "tool.applied" : "tool.discarded")}</span>
       <span>{jsonString(fields.reason) ?? jsonString(fields.target) ?? ""}</span>
     </div>
   );
@@ -1940,17 +1948,12 @@ function ManageSkillBody({ tool }: { tool: ToolView }) {
   );
 }
 
-function McpBody({ tool }: { tool: ToolView }) {
-  const fields = toolFields(tool);
-  return (
-    <>
-      {tool.progress !== undefined && tool.status === "running" ? <ProgressBar progress={tool.progress} label={jsonString(fields.mcpToolName) ?? tool.toolName} /> : null}
-      <div className="tc-label">args</div>
-      <JsonBlock value={fields.args ?? {}} />
-      <div className="tc-label">result</div>
-      <JsonBlock value={fields.output ?? ""} />
-    </>
-  );
+function RestrictedToolBody({ tool }: { tool: ToolView }) {
+  const { t } = useI18n();
+  return <>
+    {tool.progress && tool.status === "running" && <ProgressBar progress={tool.progress} label={tool.toolName} />}
+    <p className="tc-note" role="note">{t("tool.unverified")}</p>
+  </>;
 }
 
 /**
@@ -1965,6 +1968,7 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
   const refusal = jsonString(fields.errorKind);
   const declineNotice = toolDeclineNotice(tool);
   const { t } = useI18n();
+  if (toolSummaryOnly(tool)) return <RestrictedToolBody tool={tool} />;
   const live = follow ?? tool.status === "running";
   const inner =
     kind === "find" ? <FindBody tool={tool} /> :
@@ -1998,14 +2002,12 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
         <ScrollPane className="tc-answer tc-markdown tool-card-scroll" data-tool-scroll="both"><ToolMarkdown text={jsonString(fields.answer) ?? ""} /></ScrollPane>
       </>
     ) :
-    kind === "mcp" ? <McpBody tool={tool} /> :
     kind === "goal" ? <GoalBody tool={tool} /> :
     kind === "generate_image" ? <GenerateImageBody tool={tool} /> :
     kind === "vibe" ? <VibeBody tool={tool} /> :
     kind === "resolve" ? <ResolveBody tool={tool} /> :
     kind === "manage_skill" ? <ManageSkillBody tool={tool} /> :
     kind === "checkpoint" || kind === "rewind" || kind === "security_scan" || kind === "memory_edit" || kind === "learn" || kind === "yield" || kind === "tts" ? <DefaultBody tool={tool} /> :
-    jsonString(fields.summary) ? <div className="tc-summary">{jsonString(fields.summary)}</div> :
     <DefaultBody tool={tool} />;
   return (
     <ToolCardLive.Provider value={live}>

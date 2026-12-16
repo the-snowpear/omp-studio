@@ -5,7 +5,7 @@ import { projectWorkTape, type JobActionsView, type WorkTapeDetails } from "@omp
 import { actionsViewFromData } from "./jobActionsModel";
 import type { IconName } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive, type FileTypeId } from "../explorer-types";
-import { jsonRecord, jsonString, type AssistantSegment, type TimelineRow, type ToolStatus, type ToolView } from "./conversationViewModel";
+import { jsonRecord, jsonString, toolSummaryOnly, type AssistantSegment, type TimelineRow, type ToolStatus, type ToolView } from "./conversationViewModel";
 import { isZh } from "../i18n";
 import type { ImageMimeType } from "../composer/types";
 import { isRasterBase64 } from "../terminalGraphics";
@@ -230,8 +230,19 @@ function xdevOutput(inner: { readonly [key: string]: JsonValue }): string | unde
   return text || undefined;
 }
 
+/** Empty strings are authoritative. A running background receipt is only a
+ * fallback until the first actual stream snapshot arrives. */
+export function resolveToolTextOutput(tool: ToolView): string | undefined {
+  if (toolSummaryOnly(tool)) return undefined;
+  const running = tool.status === "running" || tool.status === "queued" ||
+    jsonRecord(jsonRecord(tool.result?.data)?.async)?.state === "running";
+  const output = running ? tool.output ?? tool.result?.output : tool.result?.output ?? tool.output;
+  return output ?? xdevOutput(jsonRecord(xdevEnvelope(tool)?.inner) ?? {});
+}
+
 /** Native result fields only. Submitted arguments must not shadow applied-file or watch evidence. */
 export function toolResultFields(tool: ToolView): { readonly [key: string]: JsonValue } {
+  if (toolSummaryOnly(tool)) return {};
   const data = jsonRecord(tool.result?.data) ?? {};
   const inner = jsonRecord(jsonRecord(data.xdev)?.inner);
   return inner === undefined ? data : { ...data, ...inner };
@@ -243,8 +254,9 @@ export type ToolDeclineNotice =
 
 /** Split native tool-policy guidance from a direct user refusal. */
 export function toolDeclineNotice(tool: ToolView): ToolDeclineNotice | undefined {
+  if (toolSummaryOnly(tool)) return undefined;
   const fields = toolResultFields(tool);
-  const output = tool.result?.output ?? tool.output ?? jsonString(fields.error) ?? jsonString(fields.message) ?? "";
+  const output = resolveToolTextOutput(tool) ?? jsonString(fields.error) ?? jsonString(fields.message) ?? "";
   const text = output.trim();
   const redirect = /^Tool "([^"]+)" is blocked by tool policy\.\s*\r?\nReason: ([\s\S]*)$/u.exec(text);
   if (redirect) {
@@ -264,6 +276,7 @@ export function toolActionsView(tool: ToolView): JobActionsView | undefined {
 }
 
 export function toolFields(tool: ToolView): { readonly [key: string]: JsonValue } {
+  if (toolSummaryOnly(tool)) return {};
   const args = jsonRecord(tool.arguments) ?? {};
   const data = jsonRecord(tool.result?.data) ?? {};
   const xdev = jsonRecord(data.xdev);
@@ -276,10 +289,8 @@ export function toolFields(tool: ToolView): { readonly [key: string]: JsonValue 
   if (xdev !== undefined && transportPath?.startsWith("xd://")) {
     merged.transportPath = transportPath;
   }
-  if (merged.output === undefined) {
-    const output = tool.output ?? xdevOutput(xdevInner);
-    if (output !== undefined) merged.output = output;
-  }
+  const output = resolveToolTextOutput(tool);
+  if (output !== undefined) merged.output = output;
   return merged;
 }
 
@@ -349,6 +360,7 @@ const IMAGE_FILE_PATH = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg)$/i;
 const toolImagesCache = new WeakMap<ToolView, ToolImages>();
 
 export function toolImages(tool: ToolView): ToolImages {
+  if (toolSummaryOnly(tool)) return NO_TOOL_IMAGES;
   const cached = toolImagesCache.get(tool);
   if (cached !== undefined) return cached;
   const items: ToolImage[] = [];
@@ -475,7 +487,7 @@ export function collectLatestPlanDocument(rows: readonly TimelineRow[]): PlanDoc
         if (call.status === "failed" || call.status === "aborted" || call.status === "missing") continue;
         if (isPlanProposeTool(call)) {
           title = planProposalTitle(call);
-          const proposed = jsonString(toolFields(call).planContent);
+          const proposed = jsonString(toolResultFields(call).planContent);
           if (proposed !== undefined && proposed.length > 0) body = proposed;
           continue;
         }
@@ -502,7 +514,7 @@ export function collectPlanProposal(segments: readonly AssistantSegment[]): Plan
         continue;
       }
       if (!isPlanProposeTool(call)) continue;
-      const proposed = jsonString(toolFields(call).planContent);
+      const proposed = jsonString(toolResultFields(call).planContent);
       const resolvedBody = proposed !== undefined && proposed.length > 0 ? proposed : body;
       found = {
         title: planProposalTitle(call),
@@ -651,7 +663,7 @@ export function askAnswer(tool: ToolView): string | undefined {
       }
     }
   }
-  const output = tool.output?.trim();
+  const output = resolveToolTextOutput(tool)?.trim();
   return output ? output : undefined;
 }
 
@@ -992,7 +1004,8 @@ export function toolWorkTape(data: JsonValue | undefined): WorkTapeDetails {
 }
 
 function bashProgramTitle(tool: ToolView): string | undefined {
-  const chain = toolWorkTape(tool.result?.data).programChain;
+  if (toolSummaryOnly(tool)) return undefined;
+  const chain = (tool.workTape ?? toolWorkTape(tool.result?.data)).programChain;
   return chain && chain.length > 1 ? summarizeChain(chain, 5, " · ") : undefined;
 }
 
@@ -1763,7 +1776,9 @@ export function collectAgents(tools: readonly ToolView[]): SubagentView[] {
       if (!name) continue;
       const agentId = rawId !== undefined && isRealSubagentId(rawId) ? rawId : undefined;
       const task = jsonString(record?.task) ?? jsonString(record?.assignment) ?? taskTextForName(jsonRecord(tool.arguments), name);
-      const status = jsonString(record?.status) ?? "done";
+      const exitCode = jsonNumber(record?.exitCode);
+      const status = jsonString(record?.status) ?? (record?.aborted === true ? "aborted"
+        : record?.error || (exitCode !== undefined && exitCode !== 0) ? "failed" : "done");
       // 异步派发时 runtime 立刻把一份 progress 快照写进工具结果，那时每个 Agent 都还是
       // `pending`，token/请求/时长全是占位 0。把它们当统计渲染出来就成了「0 tok  req 0」，
       // 所以未起跑的行一律不带度量。

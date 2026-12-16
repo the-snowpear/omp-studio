@@ -9,7 +9,7 @@ import { MarkdownText } from "./markdown";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewAgentDisplay } from "../preview/agentDockPreview";
 import { useI18n } from "../i18n";
-import { jsonString, type ToolView } from "./conversationViewModel";
+import { jsonString, toolSummaryOnly, type ToolView } from "./conversationViewModel";
 import { applyLiveSubagentRoster, resolveSubagentMetrics, SubagentMetrics } from "./SubagentMetrics";
 import { useSubagentHoverPreview } from "./SubagentHoverContext";
 import { MOTION_MS, MOTION_SLACK_MS } from "../motion";
@@ -20,6 +20,7 @@ import {
   chainItemDetail,
   collectAgents,
   resolveSubagentHubTarget,
+  resolveToolTextOutput,
   subagentCardKey,
   isAskPending,
   toolHeaderFileTarget,
@@ -290,9 +291,9 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
   const instant = tool.status === "running";
   const { mounted, expanded } = useLazyExpand(open, instant);
   const kind = toolKind(tool);
-  if (kind === "think") {
+  if (kind === "think" && !toolSummaryOnly(tool)) {
     const fields = toolFields(tool);
-    const full = jsonString(fields.full) ?? jsonString(fields.thoughts) ?? tool.output ?? "";
+    const full = jsonString(fields.full) ?? jsonString(fields.thoughts) ?? resolveToolTextOutput(tool) ?? "";
     const preview = jsonString(fields.preview);
     return (
       <ThinkCard

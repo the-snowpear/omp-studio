@@ -96,7 +96,7 @@ function projectTool(tool: ToolView, itemId: string): AgentTestRun | undefined {
   const exitCode = jsonNumber(fields.exitCode) ?? jsonNumber(fields.exit);
   const durationMs = jsonNumber(fields.wallTimeMs) ?? jsonNumber(fields.durationMs);
   const cwd = jsonString(fields.cwd);
-  const output = toolOutputText(fields.output ?? tool.output);
+  const output = toolOutputText(fields.output);
   return {
     toolCallId: tool.toolCallId,
     itemId,

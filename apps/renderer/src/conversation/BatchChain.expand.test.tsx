@@ -315,3 +315,10 @@ describe("BatchChain expand", () => {
     }
   });
 });
+
+it("retains Think output on history reload without a live view", () => {
+  const tool: ToolView = { toolName: "think", toolCallId: "thought", status: "succeeded",
+    result: { type: "toolResult", toolCallId: "thought", isError: false, output: "**kept**" } };
+  const view = render(<BatchChain items={[{ kind: "tool", tool }]} batchKey="history" expandAll />);
+  expect(view.container.querySelector(".think-scroll strong")?.textContent).toBe("kept");
+});

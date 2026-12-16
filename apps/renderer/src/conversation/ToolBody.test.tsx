@@ -1,3 +1,4 @@
+import { TranscriptContentProvider } from "../content/TranscriptContent";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushHighlightWorker, installHighlightWorker } from "../test/highlightWorker";
@@ -10,7 +11,7 @@ import type { ToolView } from "./conversationViewModel";
 import { ChangesPanel } from "./ChangesPanel";
 import { TurnDiffCard } from "./TurnDiffCard";
 import { buildChangesDockMeter } from "./ChangesDockMeter";
-import { chainItemDetail, collectTurnFileChanges, toolTarget } from "./toolMeta";
+import { chainItemDetail, collectAgents, collectTurnFileChanges, resolveToolTextOutput, toolTarget } from "./toolMeta";
 import { sessionFileDiffs } from "./sessionDiff";
 
 beforeEach(installHighlightWorker);
@@ -564,4 +565,78 @@ it("renders native Ask results and notes by control name across language changes
     expect(row.textContent).toContain("include legend");
     expect(view.container.textContent).toContain("one\ntwo");
   }
+});
+
+describe("tool output across live and persisted views", () => {
+  const settled = (toolName: string, output: string): ToolView => ({
+    toolCallId: "call", toolName, status: "succeeded",
+    result: { type: "toolResult", toolCallId: "call", output, isError: false },
+  });
+
+  it.each(["read", "grep", "glob", "ask", "bash", "unknown_tool"])("recovers %s text after the stream disappears", name => {
+    const tool = settled(name, "persisted.txt");
+    const view = render(<ToolBody tool={tool} />);
+    expect(view.container.textContent).toContain("persisted.txt");
+  });
+
+  it("prefers live output over a running job receipt, then honors an explicit final empty string", () => {
+    const tool = settled("bash", "started");
+    const pending: ToolView = { ...tool, status: "running", result: {
+      ...tool.result!, data: { async: { state: "running", jobId: "build" } },
+    } };
+    expect(resolveToolTextOutput(pending)).toBe("started");
+    expect(resolveToolTextOutput({ ...pending, output: "" })).toBe("");
+    const view = render(<ToolBody tool={{ ...pending, output: "progress" }} />);
+    expect(view.container.textContent).toContain("progress");
+    expect(view.container.textContent).not.toContain("started");
+    view.rerender(<ToolBody tool={{ ...settled("bash", ""), output: "progress" }} />);
+    expect(view.container.textContent).not.toContain("progress");
+    view.rerender(<ToolBody tool={{ ...settled("bash", "done"), output: "progress" }} />);
+    expect(view.container.textContent).toContain("done");
+    expect(view.container.textContent).not.toContain("progress");
+  });
+
+  it.each([
+    ["mcp__server_read", { rawContent: [{ text: "private" }] }],
+    ["bash", { toolCommands: [{ inner: { structuredContent: { token: "private" } } }] }],
+    ["write", { xdev: { tool: "mcp__server_read", inner: { result: "private" } } }],
+    ["bash", {}],
+  ] as const)("never opens unverified %s payloads or probes deferred data", (name, data) => {
+    const base = settled(name, "private");
+    const tool: ToolView = { ...base, result: { ...base.result!, data }, omittedFields: [{
+      location: { itemId: "m", toolCallId: "call", part: "data" },
+      omission: { state: "deferred", ref: { ref: "old", source: "runtime", version: "1", totalBytes: 2048, part: "data" } },
+    }] };
+    const query = vi.fn();
+    const view = render(<TranscriptContentProvider client={{ query } as never} sessionId="s" visible live loadContent={vi.fn()}>
+      <ToolBody tool={tool} />
+    </TranscriptContentProvider>);
+    expect(resolveToolTextOutput(tool)).toBeUndefined();
+    expect(view.container.textContent).not.toContain("private");
+    expect(view.queryByRole("button")).toBeNull();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("keeps a plain serverName on LSP and warns when only the UI shortened a Bash log", () => {
+    const base = settled("lsp", "symbols");
+    expect(resolveToolTextOutput({ ...base, result: { ...base.result!, data: { serverName: "tsserver" } } })).toBe("symbols");
+    const view = render(<ToolBody tool={settled("bash", "old\n".repeat(1600) + "latest")} />);
+    expect(view.getByRole("note").textContent).toMatch(/已截断|Truncated/);
+    expect(view.container.textContent).toContain("latest");
+  });
+
+  it("shows native resolve, executable and subagent outcomes", () => {
+    const tool = (name: string, data: NonNullable<ToolView["result"]>["data"]): ToolView => {
+      const base = settled(name, "");
+      return { ...base, result: { ...base.result!, data: data ?? {} } };
+    };
+    const view = render(<ToolBody tool={tool("resolve", { action: "apply" })} />);
+    expect(view.container.textContent).toMatch(/已应用|Applied/);
+    view.rerender(<ToolBody tool={tool("write", { madeExecutable: true })} />);
+    expect(view.container.textContent).toMatch(/已设为可执行|Marked executable/);
+    expect(collectAgents([tool("task", { results: [
+      { name: "A", aborted: true, exitCode: 1 }, { name: "B", error: "failed" },
+      { name: "C", exitCode: 2 }, { name: "D", exitCode: 0 },
+    ] })]).map(agent => agent.status)).toEqual(["aborted", "failed", "failed", "done"]);
+  });
 });
