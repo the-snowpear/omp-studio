@@ -209,10 +209,14 @@ describe("ToolBody: WebSearchBody", () => {
       },
     };
 
-    const { container } = render(<ToolBody tool={web} />);
-    expect(container.textContent).toContain("provider");
+    const view = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><ToolBody tool={web} /></I18nProvider>;
+    const { container, rerender } = render(view("zh"));
+    for (const language of ["zh", "en", "zh"] as const) {
+      rerender(view(language));
+      expect(container.textContent).toContain(language === "zh" ? "提供方" : "Provider");
+      expect(container.textContent).toContain(language === "zh" ? "来源数" : "Sources");
+    }
     expect(container.textContent).toContain("firecrawl");
-    expect(container.textContent).toContain("sources");
     expect(container.textContent).toContain("3");
 
     const cites = container.querySelectorAll<HTMLAnchorElement>(".tc-cite");
@@ -421,6 +425,8 @@ describe("ToolBody: 代码视图语法高亮", () => {
     expect(delRow?.querySelector(".syn-number")?.textContent).toBe("1");
     expect(addRow?.querySelector(".syn-keyword")?.textContent).toBe("const");
     expect(addRow?.querySelector(".syn-string")?.textContent).toBe("\"ok\"");
+    expect(delRow?.querySelector(".syn-number .diff-inline-del")?.textContent).toBe("1");
+    expect(addRow?.querySelector(".syn-string .diff-inline-add")?.textContent).toBe("\"ok\"");
   });
 
   it("在 Bash 命令头与 Eval 代码格中产出语法着色节点", async () => {

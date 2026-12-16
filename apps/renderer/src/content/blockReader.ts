@@ -27,6 +27,14 @@ export function permitsProjection(target: OmittedField, current: ToolProjection 
   return !target.toolProjection || current === target.toolProjection;
 }
 
+/** Source and projection determine whether a mounted reader can survive
+ * an authority handoff, even when the public content version is unchanged. */
+export function blockReaderKey(scope: string, target: OmittedField) {
+  const ref = target.omission?.ref;
+  return JSON.stringify([scope, target.location, ref?.version ?? target.previousVersion,
+    ref?.source, fieldProjection(target), target.omission?.state]);
+}
+
 export function blockCacheKey(scope: string, target: OmittedField, version: string) {
   return JSON.stringify([scope, target.location, version]);
 }

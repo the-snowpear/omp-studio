@@ -146,7 +146,7 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
   }, []);
   /*
    * `glide` is for content that grew while you watch (a message arriving, a
-   * line of a streaming reply, a tool card opening): the tail is caught up over
+   * line of a streaming reply, a growing log): the tail is caught up over
    * a few frames instead of in one, so each new line slides in rather than
    * jumping the text by a line height. Opening a conversation, a resized
    * window, reflow and large insertions still land in the same frame.
@@ -308,6 +308,19 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     }
     welcomeAtTop.current = null;
     if (doc === null || typeof ResizeObserver !== "function") return;
+    // Height transitions already interpolate their own movement. A second
+    // scroll glide falls a frame behind the tool, even in a single-card batch.
+    const moving = new Set<Element>();
+    let finalResize = false;
+    const disclosure = (event: TransitionEvent) => {
+      const node = event.target;
+      if (event.propertyName !== "grid-template-rows" || !(node instanceof Element) ||
+          !node.matches(".tl-card, .batch-chain, .batch-sum-track")) return;
+      if (event.type === "transitionrun") moving.add(node);
+      else finalResize = moving.delete(node) || finalResize;
+    };
+    const transitions = ["transitionrun", "transitionend", "transitioncancel"] as const;
+    for (const event of transitions) doc.addEventListener(event, disclosure);
     const handleResize = () => {
       // A background tab reports zero height. It has not reached the tail.
       if (el.clientHeight === 0) return;
@@ -321,10 +334,10 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
         // viewport itself changed size (window, composer, panels): land.
         const resized = el.clientHeight !== viewportHeight.current;
         viewportHeight.current = el.clientHeight;
-        // A chain handoff already animates the incoming and outgoing cards.
-        // Gliding the scroller as well leaves the viewport a full row behind.
+        for (const node of moving) if (!node.isConnected) moving.delete(node);
         const handoff = doc.querySelector(".ev-batch.is-running:not(.is-single)");
-        stickToTail(!resized && !handoff);
+        stickToTail(!resized && !handoff && !moving.size && !finalResize);
+        finalResize = false;
       }
     };
     viewportHeight.current = el.clientHeight;
@@ -334,6 +347,7 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     stickToTail();
     return () => {
       observer.disconnect();
+      for (const event of transitions) doc.removeEventListener(event, disclosure);
     };
   }, [identityKey, pin, scrollerRef, stickToTail]);
   useLayoutEffect(() => {

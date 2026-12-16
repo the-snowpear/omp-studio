@@ -1,3 +1,4 @@
+import { toolOwnerKey } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import {
@@ -44,7 +45,7 @@ export function AgentTestsPane({
           const label = t(ui.labelKey);
           const showLog = Boolean(run.output) && (run.status === "fail" || run.status === "aborted");
           return (
-            <div key={run.toolCallId} className="test-block">
+            <div key={toolOwnerKey(run.itemId, run.toolCallId)} className="test-block">
               <div className="test-row">
                 <button
                   type="button"

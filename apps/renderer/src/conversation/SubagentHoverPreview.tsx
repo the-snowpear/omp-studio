@@ -167,7 +167,7 @@ function SubagentHoverPreview({ request, preview, surfaceRef, leave, close, clie
 
   const live = findLiveSubagent(request.agent, agents);
   const agent = preview ? request.agent : applyLiveSubagentRoster(request.agent, agents);
-  const pill = preview ? request.pill : saPill(agent);
+  const pill = preview ? request.pill : saPill(agent, zh);
   const model = live?.resolvedModel ?? request.target?.resolvedModel;
   const scrollerRef = useRef<HTMLElement | null>(null);
   const snapshot = useSubagentConversation({ preview, previewStream: true, client: preview ? null : client,

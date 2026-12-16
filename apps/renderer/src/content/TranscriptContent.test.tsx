@@ -1,3 +1,6 @@
+import { ConversationItemView, userBlockText } from "../conversation/ConversationItemView";
+import { buildPersistedTimelineRow, emptyConversationState } from "../conversation/conversationViewModel";
+import { projectUserMessageBlocks, type ConversationContentBlock } from "@omp-studio/studio-protocol";
 import type { TimelineRow, ToolView } from "../conversation/conversationViewModel";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -219,4 +222,90 @@ it.each(["NEW", "", undefined])("revokes the old open document when a large rece
     expect(query.mock.calls[1]?.[1]).toMatchObject({ relocate: { ...location, previousVersion: ref.version } });
     expect(document.querySelector(".md-document-text")?.textContent).toBe(replacement);
   }
+});
+
+function textBlock(text: string, id: string): ConversationContentBlock {
+  return { type: "text", text, truncated: true, omissions: { text: { state: "deferred", ref: {
+    source: "runtime", ref: id, version: "v1", part: "text", totalBytes: 48,
+  } } } };
+}
+
+function userRow(content: readonly ConversationContentBlock[]) {
+  const row = buildPersistedTimelineRow(emptyConversationState(), {
+    kind: "message", itemId: "user", parentId: null, role: "user", createdAt: "2026-01-01T00:00:00Z", content,
+  });
+  if (row.type !== "user") throw new Error("Expected a user row");
+  return row;
+}
+
+it.each([
+  ["A\n", "B", "A\n\nX\nB"],
+  ["A", "\nB", "A\nX\n\nB"],
+])("restores a middle block between %j and %j without guessing a newline", (first, last, expected) => {
+  const content = Object.freeze([{ type: "text", text: first } as const, textBlock("", "middle"), { type: "text", text: last } as const]);
+  const row = userRow(content);
+  expect(row.text).toBe("A\n\n\nB");
+  expect(row.blocks).toBe(content);
+  expect(userBlockText(row, new Map([[1, "X"]]))).toBe(expected);
+});
+
+it("restores independent user fields in reverse order, retaining an unavailable image position, tail and exact copied text", async () => {
+  const { client, query } = connection();
+  const first = Promise.withResolvers<BlockPage>(), second = Promise.withResolvers<BlockPage>();
+  query.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const content = [textBlock("a", "first"), ...projectUserMessageBlocks([{ type: "image" }]),
+    textBlock("b", "second"), { type: "text" as const, text: "tail" }];
+  const row = userRow(content);
+  expect(row.omittedFields?.map(field => field.location.blockIndex)).toEqual([0, 1, 2]);
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const mounted = render(<I18nProvider forcedLanguage="en">
+    <TranscriptContentProvider client={client} sessionId="s" visible live loadContent={async () => {}}>
+      <ConversationItemView row={row} />
+    </TranscriptContentProvider>
+  </I18nProvider>);
+  expect(query).not.toHaveBeenCalled();
+  const controls = screen.getAllByRole("button", { name: "Show full content" });
+  for (const button of controls) fireEvent.click(button);
+  const page = { ...ref, offset: 0, part: "text" as const, version: "v1", totalBytes: 48, truncated: false };
+  await act(async () => second.resolve({ ...page, ref: "second", text: "BETA\n" }));
+  expect(mounted.container.textContent).toContain("BETA");
+  await act(async () => first.resolve({ ...page, ref: "first", text: "ALPHA" }));
+  expect(mounted.container.textContent).toMatch(/ALPHA[\s\S]*BETA[\s\S]*tail/);
+  expect(mounted.container.querySelector(".md-omission.is-disabled")?.textContent).toMatch(/image/i);
+  await act(async () => { click("Copy message"); });
+  expect(writeText).toHaveBeenCalledWith("ALPHA\n\nBETA\n\ntail");
+  fireEvent.click(controls[0]!);
+  expect(mounted.container.textContent).not.toContain("ALPHA");
+  expect(mounted.container.textContent).toContain("BETA");
+  expect(row.text).toBe("a\n\nb\ntail");
+});
+
+it("isolates identical field addresses from two children and cancels an in-flight read on branch changes", async () => {
+  const { client, query } = connection();
+  const small = { ...ref, totalBytes: 12 };
+  const target: OmittedField = { location, omission: { state: "deferred", ref: small } };
+  const child = (id: string, generation: number) =>
+    <TranscriptContentProvider key={id} client={client} sessionId="parent" agentId="agent" childSessionId={id}
+      visible live generation={generation} loadContent={async () => {}}>
+      <TruncatedBlockBar fields={[target]}>sample</TruncatedBlockBar>
+    </TranscriptContentProvider>;
+  const both = (generation: number) => <I18nProvider forcedLanguage="zh">{child("a", 1)}{child("b", generation)}</I18nProvider>;
+  query.mockImplementation(async (_, input) => ({ ...small, text: "child " + input.childSessionId, offset: 0, truncated: false }));
+  const mounted = render(both(1));
+  fireEvent.click(screen.getAllByRole("button", { name: "展开完整内容" })[0]!);
+  await screen.findByText("child a");
+  click("展开完整内容");
+  await screen.findByText("child b");
+  expect(query).toHaveBeenCalledTimes(2);
+  mounted.rerender(both(2));
+  const delayed = Promise.withResolvers<BlockPage>();
+  query.mockReturnValueOnce(delayed.promise);
+  click("展开完整内容");
+  mounted.rerender(both(3));
+  expect(query.mock.calls[2]?.[2].aborted).toBe(true);
+  await act(async () => delayed.resolve({ ...small, text: "old branch", offset: 0, truncated: false }));
+  expect(screen.getByText("child a")).toBeDefined();
+  expect(screen.queryByText("child b")).toBeNull();
+  expect(screen.queryByText("old branch")).toBeNull();
 });

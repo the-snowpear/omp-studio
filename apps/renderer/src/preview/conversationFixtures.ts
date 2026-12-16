@@ -10,7 +10,7 @@ import type { JsonValue } from "@omp-studio/client-contract";
 import type { TimelineRow } from "../conversation/conversationViewModel";
 import { isZh } from "../i18n";
 import { previewPaths } from "./fixtures";
-import { getNativeToolGallery } from "./nativeToolGallery";
+import { getNativeToolGallery, nativeToolBlocks } from "./nativeToolGallery";
 import { getPreviewThreadItems, PreviewConversationTree } from "./conversationScenarios";
 const previewTrees = new Map<string, PreviewConversationTree>();
 export function getPreviewConversationTree(threadId: string | undefined, zh: boolean): PreviewConversationTree {
@@ -62,7 +62,7 @@ function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[]
       toolCallId: id,
       toolName: name,
       output: outputString(card),
-      ...(resultData !== undefined ? { data: resultData } : {}),
+      data: resultData ?? card,
       isError: status === "error",
     });
   }
@@ -70,7 +70,7 @@ function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[]
 }
 
 function galleryBlocks(zh = isZh()): ConversationContentBlock[] {
-  return blocksFromCards(getNativeToolGallery(zh), "preview-gallery");
+  return getNativeToolGallery(zh).flatMap((card, index) => nativeToolBlocks(card, `preview-gallery-${index}`));
 }
 
 const RESET: ConversationItem = {

@@ -21,6 +21,7 @@ export type ToolStatus = "queued" | "running" | "succeeded" | "failed" | "aborte
 export type LiveBlock = { readonly blockId: string; readonly blockType: "text" | "thinking"; readonly text: string; readonly truncated?: boolean };
 export type LiveMessage = { readonly messageId: string; readonly turnId: string; readonly role: ConversationMessageItem["role"]; readonly createdAt: string; readonly blocks: readonly LiveBlock[]; readonly aborted: boolean };
 type LiveOutput = {
+  readonly argumentSanitization?: import("@omp-studio/studio-protocol").FieldSanitizationNote | undefined;
   readonly toolProjection?: ToolProjection | undefined;
   readonly argumentsVerbatim?: true | undefined;
   readonly outputGap?: ToolOutputGap | undefined;
@@ -285,6 +286,7 @@ function toolViews(
       presentation: tool?.presentation ?? call?.presentation,
       replies: tool?.replies,
       ...(projection && { toolProjection: projection }),
+      ...(call?.sanitizations?.arguments && { argumentSanitization: call.sanitizations.arguments }),
       ...((liveProof || call?.argumentsVerbatim) && { argumentsVerbatim: true }),
       ...(gap && { outputGap: gap }),
       ...(tool?.metadataTruncated && { metadataTruncated: true }),

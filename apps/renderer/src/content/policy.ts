@@ -16,7 +16,7 @@ export const contentPolicies = {
   "resource-viewer": { ...readOnly, files: false },
   "plan-review": { ...user, magic: false, sourceOffsets: true },
   "file-preview": readOnly,
-  "forge-content": restricted,
+  "forge-content": { ...restricted, mergeRequestLinks: true, automaticImages: false },
   "mcp-content": { ...restricted, automaticImages: false },
   "static-preview": { ...restricted, interactive: false },
   "demo-preview": model,

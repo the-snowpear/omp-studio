@@ -1074,6 +1074,41 @@ test("a result or event from an expired pipe cannot overwrite the restored conve
   await client.close();
 });
 
+test("a recoverable link interruption leaves the reconnecting subscription alive and refreshes the baseline once", async () => {
+  let connected!: (up: boolean) => void;
+  let emit!: (event: ClientEvent) => void;
+  let opens = 0, stops = 0, requests = 0;
+  const transport: ClientTransport = {
+    onConnectionChange(listener) { connected = listener; return () => {}; },
+    async bootstrap() { return bootstrap(++requests); },
+    async query() { throw new Error("unused"); },
+    async command() { throw new Error("unexpected command"); },
+    subscribe(_, listener) {
+      opens++;
+      emit = listener;
+      return () => { stops++; };
+    },
+    async close() {},
+  };
+  const client = new StudioClientImpl(transport);
+  await client.bootstrap();
+  connected(false);
+  assert.equal(stops, 0);
+  assert.equal(client.currentBootstrap(), undefined);
+  assert.equal(client.getState().connection.resyncRequired, true);
+  emit(changed(11));
+  assert.notEqual(client.getState().connection.cursor, "11");
+  connected(true);
+  await client.bootstrap();
+  assert.equal(requests, 2);
+  assert.equal(opens, 1);
+  assert.equal(client.getState().connection.resyncRequired, false);
+  emit(changed(11));
+  assert.equal(client.getState().connection.cursor, "11");
+  await client.close();
+  assert.equal(stops, 1);
+});
+
 test("lost SSH acknowledgement remains unknown and is not retried on reconnect", async () => {
   let calls = 0;
   const client = new StudioClientImpl(new MemoryClientTransport({

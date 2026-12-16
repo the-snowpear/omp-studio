@@ -17,7 +17,8 @@ export interface BrowserWebClientOptions {
 /** Browser-side ClientTransport over the loopback HTTP/WebSocket adapter. */
 export class BrowserWebClientTransport implements ClientTransport {
   readonly #connectionListeners = new Set<(connected: boolean) => void>();
-  #reconnecting = false;
+  #link: "ready" | "recovering" | "offline" = "ready";
+  readonly #waitingReads = new Set<() => void>();
   #scope?: import('@omp-studio/client-contract').ClientContextScope;
   #contextId: string | undefined;
   readonly #retry = new Set<() => void>();
@@ -58,7 +59,29 @@ export class BrowserWebClientTransport implements ClientTransport {
     if (this.#scope && state.selected.sessionId) this.#scope = { ...this.#scope, sessionId: state.selected.sessionId };
     return state;
   }
-  async query<T extends QueryName>(request: ClientQueryRequest<T>): Promise<ClientQueryResponse<T>> { return this.req('/api/v1/query','POST',request) as Promise<ClientQueryResponse<T>>; }
+  async query<T extends QueryName>(request: ClientQueryRequest<T>, signal?: AbortSignal): Promise<ClientQueryResponse<T>> {
+    return this.req('/api/v1/query', 'POST', request, signal) as Promise<ClientQueryResponse<T>>;
+  }
+
+  private finishRecovery(state: "ready" | "offline"): void {
+    this.#link = state;
+    for (const resume of this.#waitingReads) resume();
+  }
+
+  /** The root baseline can return while a child is still reopening its
+   * context. Never let a child read fall through to the root HTTP endpoint. */
+  private waitForContext(signal?: AbortSignal): Promise<void> {
+    return new Promise(resolve => {
+      const resume = () => {
+        this.#waitingReads.delete(resume);
+        signal?.removeEventListener("abort", resume);
+        resolve();
+      };
+      this.#waitingReads.add(resume);
+      signal?.addEventListener("abort", resume, { once: true });
+    });
+  }
+
   async command<T extends CommandName>(request: ClientCommandRequest<T>): Promise<ClientCommandAccepted<T>> { return this.req('/api/v1/command','POST',request) as Promise<ClientCommandAccepted<T>>; }
   subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): Unsubscribe {
     if (this.#options.onRecovered) return this.subscribeRecovering(scope, listener);
@@ -68,24 +91,30 @@ export class BrowserWebClientTransport implements ClientTransport {
     let stopped = false;
     let off: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let attempts = 0;
+    let attempts = this.#link === "ready" ? 0 : 1;
     const connect = async () => {
       try {
         if (attempts) {
           await this.restoreSession();
+          if (stopped || this.#closed) return;
           if (this.#scope) {
             const previous = this.#contextId;
             if (previous) await this.req('/api/v1/context/close', 'POST', {}).catch(() => {});
+            if (stopped || this.#closed) return;
             this.#contextId = undefined;
             const result = await this.req('/api/v1/context/open', 'POST', this.#scope) as { contextId: string };
+            if (stopped || this.#closed) {
+              await this.sendRequest('/api/v1/context/close', 'POST', {}, result.contextId).catch(() => {});
+              return;
+            }
             this.#contextId = result.contextId;
           }
         }
         if (stopped || this.#closed) return;
         off = this.subscribeOnce(scope, listener, lost);
         await this.#ready;
-        if (stopped) return;
-        this.#reconnecting = false;
+        if (stopped || this.#closed) return;
+        this.finishRecovery("ready");
         if (attempts) { for (const listener of this.#connectionListeners) listener(true); this.#options.onRecovered?.(); }
         attempts = 0;
       } catch (error) {
@@ -98,16 +127,34 @@ export class BrowserWebClientTransport implements ClientTransport {
     };
     const lost = () => {
       if (stopped || this.#closed || timer) return;
-      off?.(); this.#reconnecting = true; for (const listener of this.#connectionListeners) listener(false);
-      this.#options.mobile?.onDisconnect();
+      off?.();
+      if (this.#link === "ready") {
+        this.#link = "recovering";
+        for (const listener of this.#connectionListeners) listener(false);
+        this.#options.mobile?.onDisconnect();
+      }
       attempts++;
-      if (attempts > 8) return;
+      if (attempts > 8) { this.finishRecovery("offline"); return; }
       timer = setTimeout(() => { timer = undefined; void connect(); }, Math.min(1000 * 2 ** (attempts - 1), 15000));
     };
-    const retry = () => { if (stopped || this.#closed) return; clearTimeout(timer); timer = undefined; attempts = 1; off?.(); void connect(); };
+    const retry = () => {
+      // A sibling may already be healthy, or in the middle of a rebind.
+      if (stopped || this.#closed || (!timer && this.#link !== "offline")) return;
+      clearTimeout(timer);
+      timer = undefined;
+      this.#link = "recovering";
+      attempts = 1;
+      void connect();
+    };
     this.#retry.add(retry);
     void connect();
-    return () => { stopped = true; clearTimeout(timer); this.#retry.delete(retry); off?.(); };
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      this.#retry.delete(retry);
+      off?.();
+      if (this.#link === "recovering") this.finishRecovery("offline");
+    };
   }
   private subscribeOnce(scope: SubscriptionScope, listener: (event: ClientEvent) => void, lost?: () => void): Unsubscribe {
     if (this.#closed) throw new Error("transport_closed");
@@ -125,6 +172,7 @@ export class BrowserWebClientTransport implements ClientTransport {
       socket.onopen = () => socket.send(JSON.stringify({ scope }));
     }
     socket.onmessage = ({ data }) => {
+      if (!this.#sockets.has(socket)) return;
       try {
         const frame = JSON.parse(data) as ClientEvent | { kind: "mobile.ready" };
         if (frame.kind === "mobile.ready") {
@@ -150,18 +198,29 @@ export class BrowserWebClientTransport implements ClientTransport {
       ? this.req('/api/v1/context/close', 'POST', {}).then(() => {})
       : Promise.resolve();
     this.#closed = true;
+    this.finishRecovery("offline");
     for (const socket of this.#sockets) {
       this.#sockets.delete(socket);
       socket.close();
     }
     return this.#closing;
   }
-  private async req(path: string, method: string, body?: unknown): Promise<unknown> {
+  private async req(path: string, method: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
+    signal?.throwIfAborted();
+    const scopedRead = this.#scope && (path === '/api/v1/query' || path === '/api/v1/bootstrap');
+    if (scopedRead && this.#link === "recovering") {
+      await this.waitForContext(signal);
+      signal?.throwIfAborted();
+    }
     if (this.#closed) throw new Error('transport_closed');
-    if (this.#reconnecting && path === '/api/v1/command') throw new Error('connection_lost');
+    if (this.#link !== "ready" && (scopedRead || path === '/api/v1/command')) throw new Error('connection_lost');
+    return this.sendRequest(path, method, body, this.#contextId, signal);
+  }
+
+  private async sendRequest(path: string, method: string, body: unknown, contextId?: string, signal?: AbortSignal): Promise<unknown> {
     const headers: Record<string, string> = { ...this.#options.headers?.() };
-    if (this.#contextId) headers['X-Studio-Context'] = this.#contextId;
-    const init: RequestInit = { method, credentials: 'include', headers };
+    if (contextId) headers['X-Studio-Context'] = contextId;
+    const init: RequestInit = { method, credentials: 'include', headers, ...(signal && { signal }) };
     if (body !== undefined) {
       headers['content-type'] = 'application/json';
       headers['X-Studio-CSRF'] = this.#csrf ?? '';

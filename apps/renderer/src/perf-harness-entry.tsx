@@ -19,6 +19,7 @@ import type {
   SessionId,
 } from "@omp-studio/client-contract";
 import { ConversationPane } from "./conversation/ConversationPane";
+import { conversationIsFollowing } from "./conversation/conversationReflow";
 import { ConversationStore } from "./conversation/conversationStore";
 import type { ConversationSnapshot } from "./conversation/conversationEngine";
 import { renderWorkHarness } from "./render-work-harness";
@@ -727,6 +728,42 @@ async function expandJitterContract(): Promise<ExpandPerfResult> {
   };
 }
 
+/** Measure the user's actual reading anchor: the visible header they click,
+ * detached from the tail. Expanding below that header must not shift it. */
+async function detachedExpansion() {
+  const scroller = document.querySelector<HTMLElement>(".convo-scroll");
+  if (!scroller) throw new Error("No transcript for the detached expansion probe");
+  scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -1200, bubbles: true }));
+  scroller.scrollTop -= 2 * scroller.clientHeight;
+  for (let i = 0; i < 8; i++) { await frame(); await afterPaint(); }
+  const view = scroller.getBoundingClientRect();
+  const distance = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+  const header = Array.from(scroller.querySelectorAll<HTMLElement>('.tl-item[data-kind="bash"] > .tl-row[aria-expanded="false"]'))
+    .filter(onScreen).find(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.top > view.top + 30 && rect.bottom < view.bottom - 100;
+    });
+  if (!header || conversationIsFollowing(scroller) || distance() < 200) throw new Error("No visible detached tool header");
+  const card = header.parentElement!.querySelector<HTMLElement>(".tl-card")!;
+  const top = header.getBoundingClientRect().top;
+  const initialHeight = card.getBoundingClientRect().height;
+  header.click();
+  let drift = 0, samples = 0;
+  const deadline = performance.now() + 650;
+  do {
+    await frame();
+    await afterPaint();
+    if (!header.isConnected || !onScreen(header) || conversationIsFollowing(scroller)) {
+      throw new Error("Detached tool lost its header or resumed tail following");
+    }
+    samples++;
+    drift = Math.max(drift, Math.abs(header.getBoundingClientRect().top - top));
+  } while (performance.now() < deadline);
+  const grew = card.getBoundingClientRect().height - initialHeight;
+  if (grew <= 20 || distance() < 200 || samples < 2) throw new Error("Detached tool did not expand while reading");
+  return { drift, grew, samples, distance: distance() };
+}
+
 function HarnessView() {
   const scrollerRef = useRef<HTMLElement | null>(null);
   const store = useSyncExternalStore(harness.subscribe, harness.getStore.bind(harness));
@@ -773,6 +810,7 @@ declare global {
       cardTransition(): { readonly streaming: string; readonly idle: string };
       sessionSwitch(): Promise<SwitchPerfResult>;
       expandJitter(): Promise<ExpandPerfResult>;
+      detachedExpansion: typeof detachedExpansion;
       toolRelay(): Promise<ToolRelayResult>;
       complete: PerfHarness["complete"];
     };
@@ -786,6 +824,7 @@ window.ompPerf = {
   cardTransition: cardTransitionContract,
   sessionSwitch: sessionSwitchContract,
   expandJitter: expandJitterContract,
+  detachedExpansion,
   toolRelay: () => harness.toolRelay(),
   complete: (sample) => harness.complete(sample),
 };

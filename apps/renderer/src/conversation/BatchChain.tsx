@@ -1,15 +1,20 @@
+import { toolOwnerKey } from "@omp-studio/studio-protocol";
 import { TruncatedBlockBar } from "../content";
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type PointerEvent as ReactPointerEvent } from "react";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { AgentAvatar, avatarTone } from "../agents/AgentAvatar";
 import { ToolBody, TruncationMark } from "./ToolBody";
-import { ToolCardScroll } from "./useToolCardFollowScroll";
+import { useInlineDocument } from "../content/TranscriptContent";
+import { LiveElapsed } from "./tools/LiveElapsed";
+import { CardActions } from "./tools/CardActions";
+import { ToolViewport, toolDuration } from "./tools/ToolCardFrame";
+import { normalizeToolEnvelope } from "./tools/envelope";
 import { MarkdownText } from "./markdown";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewAgentDisplay } from "../preview/agentDockPreview";
 import { useI18n } from "../i18n";
-import { jsonString, toolSummaryOnly, type ToolView } from "./conversationViewModel";
+import { jsonString, type ToolView } from "./conversationViewModel";
 import { applyLiveSubagentRoster, resolveSubagentMetrics, SubagentMetrics } from "./SubagentMetrics";
 import { useSubagentHoverPreview } from "./SubagentHoverContext";
 import { MOTION_MS, MOTION_SLACK_MS } from "../motion";
@@ -20,7 +25,6 @@ import {
   chainItemDetail,
   collectAgents,
   resolveSubagentHubTarget,
-  resolveToolTextOutput,
   subagentCardKey,
   isAskPending,
   toolHeaderFileTarget,
@@ -28,7 +32,6 @@ import {
   statusLabel,
   stripMarkdownForSummary,
   toolDiffStats,
-  toolFields,
   toolIcon,
   toolImages,
   toolKind,
@@ -70,7 +73,7 @@ function SubagentCard({ source, onInspectSubagent }: {
   const id = `subagent-preview-${useId()}`;
   const demo = preview ? previewAgentDisplay(source.agentId ?? "", zh) : undefined;
   const agent = demo ? { ...source, dur: demo.duration, tokens: demo.tokens, cost: demo.cost } : source;
-  const pill = demo ? { cls: demo.tone === "waiting" ? "waiting" : demo.tone === "failed" ? "aborted" : "thinking", label: demo.status } : saPill(agent);
+  const pill = demo ? { cls: demo.tone === "waiting" ? "waiting" : demo.tone === "failed" ? "aborted" : "thinking", label: demo.status } : saPill(agent, zh);
   const target = resolveSubagentHubTarget(agent);
   const inspectable = onInspectSubagent !== undefined && target !== undefined;
   const card = (anchor: HTMLElement) => ({ anchor, id, agent, pill, inspectable, ...(target === undefined ? {} : { target }) });
@@ -157,6 +160,8 @@ function pathBaseName(path: string): string {
  * 一张工具卡里模型看过的图，带上显示名。多张时按 `图N` / `ImgN` 编号（只是显示标签）。
  * `file` 打开对应文件；`other` 给没有内联字节的帧 / 省略项一个去处（摘要行用它展开所在卡片）。
  */
+const toolSlot = (tool: ToolView) => toolOwnerKey(tool.itemId ?? "", tool.toolCallId);
+
 function toolImageEntries(tool: ToolView, base: string, zh: boolean, actions: { readonly file?: () => void; readonly other?: () => void } = {}): ToolImageEntry[] {
   const { items } = toolImages(tool);
   const numbered = items.filter((image) => image.kind !== "omitted").length > 1;
@@ -168,7 +173,7 @@ function toolImageEntries(tool: ToolView, base: string, zh: boolean, actions: { 
         ? `${base} · ${zh ? "图" : "Img"}${(ordinal += 1)}`
         : base;
     const activate = image.kind === "file" ? actions.file ?? actions.other : image.kind === "inline" ? undefined : actions.other;
-    return { image: { ...image, key: `${tool.toolCallId}:${image.key}` }, label, ...(activate === undefined ? {} : { activate }) };
+    return { image: { ...image, key: `${toolSlot(tool)}:${image.key}` }, label, ...(activate === undefined ? {} : { activate }) };
   });
 }
 
@@ -226,12 +231,38 @@ function useLazyExpand(open: boolean, instant = false): { readonly mounted: bool
   return state;
 }
 
+function ThinkText({ text, duration, streaming, follow, mounted, truncated }: {
+  text: string; duration?: string | undefined; streaming: boolean; follow: boolean; mounted: boolean; truncated: boolean;
+}) {
+  const { t } = useI18n();
+  const [raised, setRaised] = useState(false);
+  const { openInline, window } = useInlineDocument();
+  const { preview, marks } = usePreviewMode();
+  return <>
+    {mounted && <div className="think-tools">
+      <span>{duration ? t("toolCard.thinkTime", { time: duration }) : t("toolCard.think")}</span>
+      {preview && marks && <span className="chip gray xs tc-demo">{t("common.demo")}</span>}
+      <CardActions raised={raised} setRaised={setRaised} value={text}
+        open={() => openInline({ title: "Think", text, language: "markdown" })} />
+    </div>}
+    <ToolViewport className={raised ? "think-scroll is-raised" : "think-scroll"} follow={follow && mounted}>
+      {mounted && <>
+        {truncated && <TruncationMark />}
+        <MarkdownText preset="tool-output" text={text} streaming={streaming} historical={!streaming} />
+      </>}
+    </ToolViewport>
+    {window}
+  </>;
+}
+
 /**
  * 一张思考卡。`memo` 是必需的而不是优化：流式期间链尾那条 assistant 行每帧换对
  * 象，整条链会跟着重渲染，而卡片自己的 `think` 在绝大多数帧里没变。
  */
-const ThinkCard = memo(function ThinkCard({ preview, full, truncated, omittedFields, open, streaming = false, follow = false, instant = false, onToggle, slot, itemKey, band = 0 }: {
+const ThinkCard = memo(function ThinkCard({ preview, full, duration, tool, truncated, omittedFields, open, streaming = false, follow = false, instant = false, onToggle, slot, itemKey, band = 0 }: {
   preview?: string;
+  duration?: string | undefined;
+  tool?: ToolView;
   full: string;
   omittedFields?: ThinkView["omittedFields"];
   truncated?: boolean;
@@ -252,9 +283,10 @@ const ThinkCard = memo(function ThinkCard({ preview, full, truncated, omittedFie
   const aria = zh
     ? `Think${summary ? ` · ${summary.slice(0, 48)}` : ""}，${open ? "收起" : "展开"}详情`
     : `Think${summary ? ` · ${summary.slice(0, 48)}` : ""}, ${open ? "collapse" : "expand"} details`;
-  const body = mounted ? <MarkdownText preset="tool-output" text={full} streaming={streaming} /> : null;
+  const body = (text: string) => <ThinkText text={text} duration={duration} mounted={mounted}
+    truncated={!!truncated && !omittedFields?.length} streaming={streaming} follow={follow} />;
   return (
-    <div className={`tl-item${expanded ? " open" : ""}`} data-kind="think" data-item-key={itemKey} data-band={band}>
+    <div className={`tl-item${expanded ? " open" : ""}`} data-kind="think" data-tool-call-id={tool?.toolCallId} data-tool-item-id={tool?.itemId} data-item-key={itemKey} data-band={band}>
       <button type="button" className="tl-row" aria-expanded={open} aria-label={aria} onClick={() => onToggle(slot)}>
         <span className="tl-icon"><Icon name="brain" extra="sm" /></span>
         <span className="tl-name">Think</span>
@@ -264,15 +296,14 @@ const ThinkCard = memo(function ThinkCard({ preview, full, truncated, omittedFie
             <span className="tl-detail">{summary}</span>
           </>
         ) : null}
+        {streaming && tool?.startedAt && <LiveElapsed startedAt={tool.startedAt} />}
         <Icon name="chevron-d" extra="sm tl-chev" />
       </button>
       <div className="tl-card think-card">
         <div className="tl-card-motion-inner">
-          <ToolCardScroll follow={follow} className="think-scroll">
-            {omittedFields?.length && mounted ? <TruncatedBlockBar fields={omittedFields}
-              renderFull={text => <MarkdownText preset="tool-output" text={text} historical />}>{body}</TruncatedBlockBar>
-              : <>{truncated === true ? <TruncationMark /> : null}{body}</>}
-          </ToolCardScroll>
+          {omittedFields?.length && mounted
+            ? <TruncatedBlockBar fields={omittedFields} renderFull={body}>{body(full)}</TruncatedBlockBar>
+            : body(full)}
         </div>
       </div>
     </div>
@@ -283,35 +314,31 @@ const ThinkCard = memo(function ThinkCard({ preview, full, truncated, omittedFie
  * 一张工具卡。同样 `memo`：`toolLabel` / `chainItemDetail` / `toolDiffStats` 都要走
  * 一遍参数与 diff（编辑卡是逐行正则），没有它，链里每张卡每帧都要重算一次。
  */
-const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail = true, band = 0 }: { tool: ToolView; open: boolean; onToggle: (slot: string) => void; slot: string; showDetail?: boolean; band?: RailBand }) {
-  const { resolvedLanguage } = useI18n();
+type ToolItemProps = {
+  tool: ToolView; open: boolean; onToggle: (slot: string) => void;
+  slot: string; showDetail?: boolean; band?: RailBand;
+};
+
+const ToolItem = memo(function ToolItem(props: ToolItemProps) {
+  const { tool, open, slot, onToggle, band } = props;
+  const env = normalizeToolEnvelope(tool);
+  if (env.kind !== "think" || env.restricted) return <ActionItem {...props} />;
+  const { result, args } = env;
+  const preview = jsonString(result.preview ?? args.preview);
+  const full = jsonString(result.full ?? result.thoughts ?? args.full ?? args.thoughts) ?? env.textOutput ?? "";
+  const running = tool.status === "running";
+  return <ThinkCard itemKey={slot} slot={slot} tool={tool} duration={toolDuration(env) ?? jsonString(result.dur ?? args.dur)}
+    {...(preview === undefined ? {} : { preview })} full={full} omittedFields={tool.omittedFields}
+    {...(tool.truncated && { truncated: true })} open={open} streaming={running} follow={open && running}
+    instant={running} onToggle={onToggle} band={band ?? 0} />;
+});
+
+function ActionItem({ tool, open, onToggle, slot, showDetail = true, band = 0 }: ToolItemProps) {
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
-  // 「仍在运行」的卡片只在收起时放弃动画：它的正文每个发布帧都在变，收起过渡期间
-  // 多挂 320ms 是看不见的白渲染。展开与已完成的卡一样走 250ms 过渡，不再整链硬切。
-  const instant = tool.status === "running";
-  const { mounted, expanded } = useLazyExpand(open, instant);
-  const kind = toolKind(tool);
-  if (kind === "think" && !toolSummaryOnly(tool)) {
-    const fields = toolFields(tool);
-    const full = jsonString(fields.full) ?? jsonString(fields.thoughts) ?? resolveToolTextOutput(tool) ?? "";
-    const preview = jsonString(fields.preview);
-    return (
-      <ThinkCard
-        itemKey={tool.toolCallId}
-        slot={slot}
-        {...(preview === undefined ? {} : { preview })}
-        full={full}
-        omittedFields={tool.omittedFields}
-        {...(tool.truncated === true ? { truncated: true } : {})}
-        open={open}
-        streaming={tool.status === "running"}
-        follow={open && tool.status === "running"}
-        instant={instant}
-        onToggle={onToggle}
-        band={band}
-      />
-    );
-  }
+  const { mounted, expanded } = useLazyExpand(open, tool.status === "running");
+  const env = normalizeToolEnvelope(tool);
+  const { kind, workTape } = env;
   const label = toolLabel(tool);
   const detail = showDetail ? chainItemDetail(tool, zh) : undefined;
   const fileTarget = showDetail ? toolHeaderFileTarget(tool) : undefined;
@@ -323,7 +350,12 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
   });
   const running = tool.status === "running";
   const queued = tool.status === "queued";
-  const failed = tool.status === "failed";
+  const failed = env.isError;
+  const active = running && kind === "task" ? collectAgents([tool])
+    .filter(agent => ["starting", "running", "pending"].includes(agent.status)).length : 0;
+  const phase = workTape?.waitingPhase ?? workTape?.activeStep?.program ?? tool.progress?.message ??
+    (active ? t("toolCard.activeAgents", { count: active }) : undefined);
+  const duration = !running && !queued && toolDuration(env);
   const diff = toolDiffStats(tool);
   const diffLabel = [
     diff.add ? (zh ? `新增 ${diff.add} 行` : `added ${diff.add} ${diff.add === 1 ? "line" : "lines"}`) : "",
@@ -387,6 +419,9 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
       <span className="tl-name">{label}</span>
       {tool.parentToolCallId ? <span className="chip gray xs" data-tip={`${zh ? "由工具调用" : "Called by tool"} ${tool.parentToolCallId}`}>{zh ? "嵌套" : "Nested"}</span> : null}
       {detailNode}
+      {running && phase && <span className="tl-phase" data-tip={phase}>{phase}</span>}
+      {running && tool.startedAt && <LiveElapsed startedAt={tool.startedAt} />}
+      {duration && !open && <span className="tl-elapsed">{duration}</span>}
       {diff.add || diff.del ? (
         <span className="tl-diff" aria-hidden="true">
           {diff.add ? <span className="add">+{diff.add}</span> : null}
@@ -398,7 +433,7 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
     </>
   );
   return (
-    <div className={`tl-item${expanded ? " open" : ""}${running ? " is-running" : ""}`} data-kind={kind} data-status={tool.status} data-band={band} data-tool-call-id={tool.toolCallId} data-parent-tool-call-id={tool.parentToolCallId}>
+    <div className={`tl-item${expanded ? " open" : ""}${running ? " is-running" : ""}`} data-kind={kind} data-status={tool.status} data-band={band} data-tool-call-id={tool.toolCallId} data-tool-item-id={tool.itemId} data-parent-tool-call-id={tool.parentToolCallId}>
       {rowAsDiv ? (
         <div
           role="button"
@@ -444,7 +479,7 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
       </div>
     </div>
   );
-});
+}
 
 /**
  * 一条工具链里的单个条目，顺序即模型产出顺序。`round` 是工具所属的模型响应（一轮）
@@ -509,7 +544,7 @@ export function BatchChain({
   liveAgents?: readonly StudioAgentSnapshot[];
   onInspectSubagent?: (target: SubagentHubTarget) => void;
 }) {
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   // 展开状态按「槽位」寻址而不是按 segment key：同一条链在 live → 落盘之间会换 key
   // （`m1:thinking:0` → `thinking-0`），按槽位寻址才不会在落盘那一刻丢掉展开状态。
@@ -523,7 +558,7 @@ export function BatchChain({
       continue;
     }
     if (isAskPending(item.tool)) continue;
-    chain.push({ slot: item.tool.toolCallId, item });
+    chain.push({ slot: toolSlot(item.tool), item });
     visible.push(item.tool);
   }
   const running = visible.some((tool) => tool.status === "running" || tool.status === "queued");
@@ -539,10 +574,10 @@ export function BatchChain({
     const tool = visible[index];
     if (tool === undefined) continue;
     if (tool.status === "running") {
-      lastRunId = tool.toolCallId;
+      lastRunId = toolSlot(tool);
       break;
     }
-    if (tool.status === "queued") nextQueuedId = tool.toolCallId;
+    if (tool.status === "queued") nextQueuedId = toolSlot(tool);
   }
   // 流式跟随：最后一个运行中的工具 → 下一个待跑的工具 → 链尾仍在输出的思考 / 等待模型回复中刚完成的末尾工具。
   // 链尾之前的思考已经被后面的工具接管，不该再跟着它。
@@ -553,7 +588,7 @@ export function BatchChain({
   const [manualOpen, setManualOpen] = useState<boolean | undefined>(undefined);
   const [overrides, setOverrides] = useState<Readonly<Record<string, boolean>>>({});
   const open = manualOpen ?? (running || liveTail || askOnly || expandAll);
-  const runningIds = new Set(visible.filter(tool => tool.status === "running").map(tool => tool.toolCallId));
+  const runningIds = new Set(visible.filter(tool => tool.status === "running").map(toolSlot));
   const itemOpen = (slot: string) => overrides[slot] ?? (runningIds.has(slot) || slot === activeKey || expandAll || askOnly);
   const bodyId = useId();
   // 默认展开态取决于「点击那一刻」的 activeKey/expandAll/askOnly，但 handler 必须保
@@ -620,6 +655,7 @@ export function BatchChain({
     <div
       className={`${standalone ? "ev " : ""}ev-batch${single ? " is-single" : ""}${batchOpen ? " open" : ""}${running ? " is-running" : ""}`}
       data-batch-key={batchKey}
+      data-collapsed-tools={running && !batchOpen ? JSON.stringify(visible.map(toolSlot)) : undefined}
     >
       <SubagentStrip
         tools={visible}
@@ -645,6 +681,13 @@ export function BatchChain({
                 {summary.del ? <span className="del">−{summary.del}</span> : null}
               </span>
             ) : null}
+            {!open && <>
+              {summary.failedCount > 0 && <span className="chip red xs">{t("toolCard.failed", { count: summary.failedCount })}</span>}
+              {summary.lspErrorCount > 0 && <span className="chip amber xs">{t("toolCard.lspFailed", { count: summary.lspErrorCount })}</span>}
+              {summary.policyCount > 0 && <span className="chip gray xs">{t("toolCard.blocked", { count: summary.policyCount })}</span>}
+              {summary.truncatedCount > 0 && <span className="batch-truncated">{t("toolCard.truncated", { count: summary.truncatedCount })}</span>}
+            </>}
+            <Icon name="chevron-d" extra="sm batch-chev" />
           </button>
           {summaryImages.length > 0 ? <ToolImageThumbs entries={summaryImages} variant="summary" /> : null}
         </div>

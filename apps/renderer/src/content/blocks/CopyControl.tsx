@@ -3,7 +3,7 @@ import { useI18n } from "../../i18n";
 import { Icon } from "../../icons";
 
 export function CopyControl({ value, label, disabled = false, children }: {
-  value: string; label: string; disabled?: boolean; children?: string;
+  value: string | (() => string); label: string; disabled?: boolean; children?: string;
 }) {
   const { t } = useI18n();
   const [state, setState] = useState<"copied" | "copyFailed">();
@@ -14,7 +14,7 @@ export function CopyControl({ value, label, disabled = false, children }: {
     onClick={async event => {
       const clipboard = event.currentTarget.ownerDocument.defaultView?.navigator.clipboard;
       try {
-        if (clipboard) await clipboard.writeText(value);
+        if (clipboard) await clipboard.writeText(typeof value === "string" ? value : value());
         setState(clipboard ? "copied" : "copyFailed");
       } catch { setState("copyFailed"); }
       clearTimeout(timer.current);

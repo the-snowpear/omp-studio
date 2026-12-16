@@ -241,7 +241,9 @@ describe("BatchChain expand", () => {
     expect(container.querySelector(".think-scroll")?.textContent).not.toContain("------");
     expect(container.querySelector(".think-scroll .is-streaming")).not.toBeNull();
     expect(container.querySelector(".think-scroll")?.getAttribute("data-live")).toBe("tail");
-    rerender(<BatchChain items={[{ kind: "tool", tool: { ...tool, status: "succeeded" } }]} batchKey="chain" expandAll />);
+    rerender(<BatchChain items={[{ kind: "tool", tool: { ...tool, status: "succeeded",
+      result: { type: "toolResult", toolCallId: "injected", isError: false, output: "------" } } }]} batchKey="chain" expandAll />);
+    expect(container.querySelector(".think-scroll strong")?.textContent).toBe("types");
     expect(container.querySelector(".think-scroll .is-streaming")).toBeNull();
     expect(container.querySelector(".think-scroll")?.hasAttribute("data-live")).toBe(false);
   });
@@ -298,7 +300,7 @@ describe("BatchChain expand", () => {
     const card = (language: "zh" | "en") => {
       const data = getNativeToolGallery(language === "zh")[0]!;
       const items: ChainItem[] = preview
-        ? [{ kind: "tool", tool: { toolCallId: "gallery-think", toolName: "think", status: "succeeded", arguments: data } }]
+        ? [{ kind: "tool", tool: { toolCallId: "gallery-think", toolName: "think", status: "succeeded", arguments: data.args, output: data.output } }]
         : [{ kind: "think", think: { key: "real-think", text: "### User reasoning\n\n**Keep** `foo_bar`." } }];
       return <PreviewSurface preview={preview}><I18nProvider forcedLanguage={language}><BatchChain items={items} batchKey="locale" /></I18nProvider></PreviewSurface>;
     };
@@ -321,4 +323,74 @@ it("retains Think output on history reload without a live view", () => {
     result: { type: "toolResult", toolCallId: "thought", isError: false, output: "**kept**" } };
   const view = render(<BatchChain items={[{ kind: "tool", tool }]} batchKey="history" expandAll />);
   expect(view.container.querySelector(".think-scroll strong")?.textContent).toBe("kept");
+});
+
+it("keeps separate slots for same-id tools in adjacent assistant messages", () => {
+  const items: ChainItem[] = ["A", "B"].map(itemId => ({ kind: "tool", tool: { ...bash("shared", itemId), itemId } }));
+  const view = render(<BatchChain items={items} batchKey="merged" expandAll />);
+  const expanded = () => [...view.container.querySelectorAll(".tl-row")].map(row => row.getAttribute("aria-expanded"));
+  const second = view.container.querySelector('[data-tool-item-id="B"] .tl-row')!;
+  expect(expanded()).toEqual(["true", "true"]);
+  fireEvent.click(second);
+  expect(expanded()).toEqual(["true", "false"]);
+  fireEvent.click(second);
+  expect(expanded()).toEqual(["true", "true"]);
+});
+
+it("updates only the running elapsed label on second ticks and switches immediately to execution time", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-04-19T10:00:03Z"));
+    let cardReads = 0;
+    const tool: ToolView = {
+      ...bash("running", "some output"),
+      get status() { cardReads++; return "running" as const; },
+      startedAt: "2026-04-19T10:00:00Z",
+      workTape: { waitingPhase: "checking files" },
+      progress: { progress: 1, message: "earlier message" },
+    };
+    const view = (entry: ToolView) => <BatchChain items={[{ kind: "tool", tool: entry }]} batchKey="run" />;
+    const { container, rerender } = render(view(tool));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    const row = container.querySelector(".tl-row")!;
+    expect(row.querySelector(".tl-phase")?.textContent).toBe("checking files");
+    expect(row.querySelector("time")?.textContent).toBe("3s");
+    const settled = cardReads;
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(row.querySelector("time")?.textContent).toBe("6s");
+    expect(cardReads).toBe(settled);
+    rerender(view({ ...tool, status: "succeeded", result: {
+      type: "toolResult", toolCallId: "running", isError: false, data: { wallTimeMs: 4231 },
+    } }));
+    expect(row.querySelector("time")).toBeNull();
+    expect(row.querySelector(".tl-elapsed")?.textContent).toBe("4.23s");
+  } finally { vi.useRealTimers(); }
+});
+
+it("leaves error, language server, policy and clipping evidence visible while a batch is closed", () => {
+  const failed: ToolView = { ...bash("failed", "failure"), status: "failed" };
+  const blocked: ToolView = { ...bash("blocked", "Denied by user"), status: "failed" };
+  const lsp: ToolView = { ...bash("notes", ""), toolName: "write", result: {
+    type: "toolResult", toolCallId: "notes", isError: false, data: { diagnostics: { summary: "issue", errored: true, messages: ["x"] } },
+  } };
+  const items = [failed, blocked, lsp, { ...bash("clip", ""), truncated: true }].map(tool => ({ kind: "tool" as const, tool }));
+  const { container } = render(<I18nProvider forcedLanguage="en"><BatchChain items={items} batchKey="rollup" /></I18nProvider>);
+  const summary = container.querySelector(".batch-sum")!;
+  expect(summary.querySelector(".batch-chev")).not.toBeNull();
+  for (const phrase of ["1 failed", "LSP errors · 1", "1 blocked", "1 truncated"]) expect(summary.textContent).toContain(phrase);
+  fireEvent.click(summary);
+  expect(container.querySelectorAll(".tl-row.is-error")).toHaveLength(2);
+});
+
+it("counts file-level diagnostics once per card and clipping even without a bridge omission", () => {
+  const file = { diagnostics: { summary: "file error", errored: true, messages: ["issue"] } };
+  const edit: ToolView = { ...bash("notes", ""), toolName: "edit", result: {
+    type: "toolResult", toolCallId: "notes", isError: false, data: { perFileResults: [file, file] },
+  } };
+  const items = [edit, bash("many", "line\n".repeat(1501)), bash("wide", "x".repeat(65537)), bash("short", "ok")]
+    .map(tool => ({ kind: "tool" as const, tool }));
+  const { container } = render(<I18nProvider forcedLanguage="en"><BatchChain items={items} batchKey="files" /></I18nProvider>);
+  const summary = container.querySelector(".batch-sum")!;
+  expect(summary.textContent).toContain("LSP errors · 1");
+  expect(summary.textContent).toContain("2 truncated");
 });

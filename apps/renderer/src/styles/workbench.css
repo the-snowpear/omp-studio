@@ -302,8 +302,6 @@
   position: relative;
   /* minimap 替代原生滚动条（参照 omp-web ChatWindow） */
   scrollbar-width: none;
-  --tc-line: calc(var(--fs-12) * 1.65);
-  --tc-max-h: calc(var(--tc-line) * 15);
 }
 /* Skip-link target: tabindex="-1" makes this focusable so focus actually lands
    in the conversation, but it is a scroll container, not a control — a ring
@@ -1269,7 +1267,7 @@
 }
 .batch-sum {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--sp-8);
   width: 100%;
   max-width: 100%;
@@ -1556,22 +1554,6 @@
   overflow: hidden;
   padding: 0 0 var(--sp-8);
 }
-.tl-card .codeblock:not(.md-code-pre),
-.tl-card .tc-diff,
-.tl-card .tc-json,
-.tl-card .tc-code,
-.tl-card .tc-tree,
-.tl-card .think-scroll {
-  max-width: 100%;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  /* 这些面板已经是自带裁剪的滚动盒，声明 contain 只是把「内部布局与外部无关」这件
-     事告诉浏览器：正文追加一行不必再验证祖先链，工具卡 0fr→1fr 的每一帧也不必把
-     整段代码重新排一遍。收起动画掉帧的主因之一就是这里的重复布局。 */
-  contain: layout paint;
-}
 /* 长流式文本的布局分块（textChunks.tsx）：视口外的块跳过内容布局与绘制，用
    行数 × 1.65em（这些面板的 line-height）占位。渲染过的块经 `auto` 记住实际
    宽度，横向滚动条不随可见块漂移。思考正文复用 Markdown 增量分块。 */
@@ -1585,48 +1567,6 @@
    min-width: 100%，包一层普通块会把 100% 的参照系从滚动容器换成包裹层，横向滚动宽度
    随之塌掉。块自己也取 max-content 就还原了原来的几何。 */
 .cv-chunk-rows { width: max-content; min-width: 100%; }
-.tl-card .tc-shell,
-.tl-card .codeblock:not(.md-code-pre),
-.tl-card .tc-code,
-.tl-card .tc-tree { max-height: 220px; }
-.tl-card .tc-shell.is-live,
-.tl-card .codeblock.is-live:not(.md-code-pre),
-.tl-card .tc-code.is-live,
-.tl-card .tc-tree.is-live { max-height: 320px; }
-/* Short panes take only their content height; long panes split the remaining space. */
-.tc-shell {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-8);
-}
-.tl-card .tc-shell > .codeblock:not(.md-code-pre),
-.tc-shell > .shell-view,
-.tc-shell > .wt {
-  flex: 0 1 var(--tc-max-h, 320px);
-  min-height: 0;
-  max-height: max-content;
-}
-.tc-shell > .shell-view,
-.tc-shell .wt-steps {
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-.tc-shell :is(.shell-view-code, .shell-view-output) { max-height: none; }
-.tl-card .tc-diff { max-height: 240px; }
-.tl-card .tc-json { max-height: 180px; }
-.tl-card .think-scroll { max-height: var(--tc-max-h); }
-/* Cap growing prose/list bodies without changing their Markdown or row layout. */
-.tl-card :is(.tc-markdown, .tc-answer, .tc-summary, .tc-note, .tc-ask, .tc-task, .tool-media-list),
-.tl-card :is(.tc-lsp, .tc-vibe, .tc-cites, .tc-mem, .tc-todo, .tc-find, .job-tiles) {
-  max-width: 100%;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  contain: layout paint;
-}
-.tl-card :is(.tc-markdown, .tc-answer, .tc-summary, .tc-note, .tc-ask, .tc-task, .tool-media-list) { max-height: 320px; }
-.tl-card :is(.tc-lsp, .tc-vibe, .tc-cites, .tc-mem, .tc-todo, .tc-find, .job-tiles) { max-height: 220px; }
 .think-card {
   border-left: 1px solid var(--border-strong);
 }
@@ -1674,13 +1614,6 @@
 }
 .think-scroll .ev-body :is(th, td) { padding: var(--sp-4) var(--sp-6); }
 .think-scroll .ev-body .chip-code { font-size: var(--fs-11); color: var(--text-2); }
-.tl-card .md-code-pre {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  max-height: 200px;
-  color: var(--text-2);
-}
 .tc-st {
   width: 18px; height: 18px; border-radius: 5px; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
@@ -1693,8 +1626,6 @@
 .tc-st.error { background: var(--red-soft); color: var(--red); }
 .tc-st.pending, .tc-st.aborted { background: var(--surface-2); color: var(--text-3); }
 .tc-dur { flex: none; font-family: var(--font-mono); font-size: var(--fs-11); color: var(--text-faint); font-variant-numeric: tabular-nums; }
-.tc-body > * { margin-bottom: var(--sp-8); }
-.tc-body > :last-child { margin-bottom: var(--sp-6); }
 .tc-summary { font-size: var(--fs-11); color: var(--text-3); }
 .tc-edit-summary {
   padding: 2px 0;
@@ -1790,7 +1721,7 @@
   padding: var(--sp-8) var(--sp-10);
   font-family: var(--font-mono); font-size: var(--fs-11); line-height: 1.65;
   color: var(--text-2);
-  overflow: auto; max-height: 220px;
+  overflow-x: auto;
   white-space: pre; word-break: normal;
 }
 .tc-body .codeblock .c-cmd { color: var(--text); font-weight: var(--fw-medium); }
@@ -1800,7 +1731,7 @@
 .tc-diff {
   border: 1px solid var(--border); border-radius: var(--r-6);
   background: var(--code-bg);
-  overflow: auto; max-height: 240px;
+  overflow-x: auto;
   font-family: var(--font-mono); font-size: var(--fs-11); line-height: 1.65;
   padding: var(--sp-4) 0;
 }
@@ -1808,8 +1739,7 @@
   border: 1px solid var(--border);
   border-radius: var(--r-6);
   background: var(--code-bg);
-  overflow: auto;
-  max-height: 220px;
+  overflow-x: auto;
   font-family: var(--font-mono);
   font-size: var(--fs-11);
   line-height: 1.65;
@@ -2257,7 +2187,6 @@
 }
 .tc-resolve.ok { background: var(--green-soft); }
 .tc-resolve.no { background: var(--red-soft); }
-.tc-json { max-height: 180px; }
 
 /* ---------- 审批卡片 ---------- */
 .approval-card {
@@ -2624,7 +2553,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   from { background-color: var(--accent-soft); }
   to { background-color: transparent; }
 }
-.ev.mm-flash { animation: omp-mm-flash var(--dur-flash) var(--ease-out); border-radius: var(--r-6); }
+.ev.mm-flash, .tl-item.mm-flash > .tl-row { animation: omp-mm-flash var(--dur-flash) var(--ease-out); border-radius: var(--r-6); }
 /* 筛选/跳转菜单：锚在 minimap 工具按钮上方，向对话一侧展开（.menu 本体样式见 components.css） */
 .mm-menu { left: 4px; bottom: 56px; min-width: 208px; }
 /* 预览模式的悬浮预览「演示」chip */

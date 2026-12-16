@@ -2,7 +2,7 @@ import { InlineBtwNotes } from "../btw/InlineBtwNote";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { AssistantRunView, ConversationItemView, type AssistantRunEntry, type RowPlanBind } from "./ConversationItemView";
-import { jsonString, timelineRowKey, timelineShapeToken, timelineStructureToken, type AssistantSegment, type TimelineRow } from "./conversationViewModel";
+import { timelineRowKey, timelineShapeToken, timelineStructureToken, type AssistantSegment, type TimelineRow } from "./conversationViewModel";
 import {
   collectTurnFileChanges,
   isPlanProposeTool,
@@ -10,7 +10,7 @@ import {
   planProposalRawTitle,
   sessionChangeTurnIdForRange,
   sessionChangeTurnRanges,
-  toolResultFields,
+  planProposedContent,
   type SubagentHubTarget,
   type TurnFileChange,
 } from "./toolMeta";
@@ -200,19 +200,12 @@ export function planCreatedBinds(
           continue;
         }
         if (!isPlanProposeTool(call)) continue;
-        const proposedBody = jsonString(toolResultFields(call).planContent);
-        if (proposedBody !== undefined && proposedBody.length > 0) runningBody = proposedBody;
-        const resolvedBody =
-          proposedBody !== undefined && proposedBody.length > 0
-            ? proposedBody
-            : runningBody.length > 0
-              ? runningBody
-              : undefined;
+        runningBody = planProposedContent(call) ?? runningBody;
         proposals.push({
           rowIndex,
           toolCallId: call.toolCallId,
           rawTitle: planProposalRawTitle(call),
-          body: resolvedBody,
+          body: runningBody || undefined,
         });
       }
     }
@@ -367,9 +360,21 @@ export function ConvoTranscript({
       event.preventDefault();
       const request = (event as CustomEvent<ConversationRevealRequest>).detail;
       const current = revealData.current;
-      const rowIndex = current.rows.findIndex(row => request.itemId !== undefined
-        ? timelineRowKey(row) === request.itemId
-        : row.type === "assistant" && row.segments.some(segment => segment.type === "batch" && segment.tools.some(tool => tool.toolCallId === request.toolCallId)));
+      let rowIndex = -1;
+      if (request.toolCallId === undefined) {
+        rowIndex = current.rows.findIndex(row => timelineRowKey(row) === request.itemId);
+      } else {
+        for (const [i, row] of current.rows.entries()) {
+          if (row.type !== "assistant" || (request.itemId && row.itemId !== request.itemId)) continue;
+          const ownsCall = row.segments.some(segment => segment.type === "batch" && segment.tools.some(
+            tool => tool.toolCallId === request.toolCallId && (!request.itemId || (tool.itemId ?? row.itemId) === request.itemId),
+          ));
+          if (!ownsCall) continue;
+          // An older caller without a message id may only select a unique card.
+          if (rowIndex !== -1) { request.finish(false); return; }
+          rowIndex = i;
+        }
+      }
       const row = current.rows[rowIndex];
       const index = current.visualItems.findIndex(item => item.kind === "row" ? item.index === rowIndex : item.start <= rowIndex && item.end >= rowIndex);
       if (row === undefined || index < 0 || revealRef.current === null) { request.finish(false); return; }

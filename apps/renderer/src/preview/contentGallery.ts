@@ -48,10 +48,10 @@ export function getPreviewContentGalleryItems(zh = isZh()): readonly Conversatio
         ? "## 二进制 GLB\n\nGLB 使用二进制块，完整三维预览放在图鉴末尾；其余图形格式在上方正文围栏中直接展示。"
         : "## Binary GLB\n\nGLB uses binary chunks so the full 3D preview sits at the end of the gallery; other graphic formats render inline in fenced blocks above.")],
     },
-    toolChapter(zh ? "文件与搜索工具" : "File & search tools", ["read", "write", "edit", "grep", "glob", "ast_grep", "ast_edit", "find", "documentation"], "files"),
+    toolChapter(zh ? "文件与搜索工具" : "File & search tools", ["read", "write", "edit", "grep", "glob", "ast_grep", "ast_edit", "find", "documentation", "config"], "files"),
     toolChapter(zh ? "执行、诊断与媒体工具" : "Execution, diagnostics & media tools", ["bash", "process", "debug", "eval", "lsp", "inspect_image", "browser", "computer", "generate_image", "tts"], "execution"),
     toolChapter(zh ? "Agent、作业与协调工具" : "Agent, job & coordination tools", ["task", "hub", "wait", "agent_message", "todo", "goal", "vibe", "yield"], "agents"),
-    toolChapter(zh ? "记忆、检查点与扩展工具" : "Memory, checkpoint & extension tools", ["retain", "recall", "reflect", "memory_edit", "learn", "manage_skill", "checkpoint", "rewind", "security_scan", "github", "web_search", "web", "mcp", "resolve", "report_issue", "extension_tool"], "extensions"),
+    toolChapter(zh ? "记忆、检查点与扩展工具" : "Memory, checkpoint & extension tools", ["retain", "recall", "reflect", "memory_edit", "learn", "manage_skill", "checkpoint", "rewind", "security_scan", "github", "gitlab", "web_search", "web", "mcp", "resolve", "reject", "context_notes", "new_context", "propose", "report_issue", "extension_tool"], "extensions"),
     {
       title: zh ? "结果与状态变体" : "Result & status variants",
       content: [text(zh

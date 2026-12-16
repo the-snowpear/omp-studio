@@ -4,6 +4,8 @@ import { flushHighlightWorker, installHighlightWorker } from "../test/highlightW
 import { getNativeToolGallery } from "../preview/nativeToolGallery";
 import type { ToolView } from "./conversationViewModel";
 import { findGrepMatches, type GrepMatchRequest } from "./grepMatches";
+import { publicCardText } from "./tools/cardText";
+import { normalizeToolEnvelope } from "./tools/envelope";
 import { ToolBody } from "./ToolBody";
 
 class MatchWorker {
@@ -41,7 +43,9 @@ describe("Grep result highlighting", () => {
     const data = { fileMatches: [{ path: "Result.ts", count: 2 }], displayContent: display };
     const view = render(<ToolBody tool={grep({ pattern: "\\bresult\\b", case: false }, data)} />);
     await waitFor(() => expect(markedText(view.container)).toBe("Resultresult"));
-    expect(view.container.querySelector(".codeblock")?.textContent).toBe(display);
+    expect(view.container.querySelector(".tc-matches")?.textContent).toContain("Result.ts");
+    expect(view.container.querySelectorAll(".tt-hit .m-line")).toHaveLength(3);
+    expect(publicCardText(normalizeToolEnvelope(grep({}, data)))).toBe(display);
     view.rerender(<ToolBody tool={grep({ pattern: "^const", case: true }, data)} />);
     expect(markedText(view.container)).toBe("");
     await waitFor(() => expect(markedText(view.container)).toBe("constconst"));
@@ -51,7 +55,7 @@ describe("Grep result highlighting", () => {
 
   it.each([true, false])("highlights the existing preview gallery (zh=%s)", async (zh) => {
     const card = getNativeToolGallery(zh).find((card) => card.kind === "grep")!;
-    const view = render(<ToolBody tool={grep(card, undefined)} />);
+    const view = render(<ToolBody tool={grep(card.args, card.details)} />);
     await waitFor(() => expect(markedText(view.container)).toBe("UPSTREAMUPSTREAM"));
   });
 
@@ -59,7 +63,8 @@ describe("Grep result highlighting", () => {
     const display = "## a.ts\n*4│first(\n 5│  value)\n  │...\n*9│first(";
     const view = render(<ToolBody tool={grep({ pattern: "first\\(\\n  value\\)" }, { displayContent: display })} />);
     await waitFor(() => expect(markedText(view.container)).toBe("first(  value)"));
-    expect(view.container.querySelector(".codeblock")?.textContent).toBe(display);
+    expect(view.container.querySelector(".tc-matches")?.textContent).toContain("a.ts");
+    expect(publicCardText(normalizeToolEnvelope(grep({}, { displayContent: display })))).toBe(display);
   });
 
   it("keeps raw output readable for unsupported expressions and handles zero-width matches", async () => {

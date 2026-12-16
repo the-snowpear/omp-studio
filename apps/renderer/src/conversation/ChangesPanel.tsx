@@ -30,6 +30,8 @@ export type ChangesDiffFile = {
   readonly add: number;
   readonly del: number;
   readonly truncated?: boolean;
+  readonly linesUnknown?: true;
+  readonly replacements?: number;
   /** Only this confirmed-applied file is listed; its tool call also had unapplied work. */
   readonly partial?: boolean;
   readonly hunks: readonly ChangesDiffHunk[];
@@ -62,6 +64,14 @@ export function FileStat({ status }: { status: TreeGitStatus | undefined }) {
       <span className="sr-only"> {gitStatusLabel(status, resolvedLanguage === "zh")}</span>
     </span>
   );
+}
+
+export function ChangeCountHint({ file }: { file: Pick<ChangesDiffFile, "linesUnknown" | "replacements"> }) {
+  const { t } = useI18n();
+  if (!file.linesUnknown && file.replacements === undefined) return null;
+  return <span className="chip gray xs" data-tip={file.linesUnknown ? t("toolCard.linesUnknown") : undefined}>
+    {file.replacements !== undefined ? t("toolCard.replaceCount", { count: file.replacements }) : t("toolCard.linesUnknown")}
+  </span>;
 }
 
 export function ChangeDelta({ add, del }: { add: number; del: number }) {
@@ -219,6 +229,7 @@ export function ChangesPanel({
   onToggle,
   split,
   onSplit,
+  incomplete,
   empty,
 }: {
   turns: readonly ChangesTurnOption[];
@@ -230,6 +241,7 @@ export function ChangesPanel({
   onToggle: (file: string) => void;
   split: boolean;
   onSplit: (next: boolean) => void;
+  incomplete?: boolean;
   empty?: ReactNode;
 }) {
   const { t, resolvedLanguage } = useI18n();
@@ -245,11 +257,14 @@ export function ChangesPanel({
         {files.length > 0 ? <SelectiveCommitButton variant="icon" /> : null}
         <DiffDisplayMode split={split} onSplit={onSplit} />
       </div>
+      {incomplete && <div className="ch-partial-notice" role="status">
+        <Icon name="alert-c" extra="sm" /><span>{t("toolCard.unknownChanges")}</span>
+      </div>}
       {files.some(file => file.partial) ? <div className="ch-partial-notice" role="alert">
         <Icon name="alert-c" extra="sm" />
         <span>{resolvedLanguage === "zh"
           ? "部分编辑未完整应用。这里只审核原生结果确认已落盘的文件与差异，未应用的部分不计入统计。"
-          : "An edit did not apply completely. Only files and diffs confirmed applied by the native result are reviewed here; unapplied work is excluded from the totals."}</span>
+          : "An edit did not apply completely. Only confirmed changes appear in the review and totals."}</span>
       </div> : null}
       {wide && files.length > 0 ? <ChangesBrowser files={files} expanded={expanded} split={split} /> : <div className="ch-list">
         {files.length === 0 ? empty : files.map((file) => {
@@ -283,7 +298,7 @@ export function ChangesPanel({
                   {file.partial ? <PartialEditBadge /> : null}
                   {display.dir ? <span className="ch-file-dir">{display.dir}</span> : null}
                 </span>
-                <ChangeDelta add={file.add} del={file.del} />
+                <ChangeCountHint file={file} /><ChangeDelta add={file.add} del={file.del} />
               </button>
               {open ? (
                 <div className="ch-file-diff-wrap">
@@ -353,7 +368,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
                 {file.partial ? <PartialEditBadge /> : null}
                 {row.dir ? <span className="ch-browser-dir">{row.dir}</span> : null}
               </span>
-              <ChangeDelta add={file.add} del={file.del} />
+              <ChangeCountHint file={file} /><ChangeDelta add={file.add} del={file.del} />
             </button>
           );
         })}
@@ -366,7 +381,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
             <FileStat status={observedFileStatus(selected)} />
             {display.dir ? <span className="ch-detail-dir">{display.dir}</span> : null}
           </span>
-          <ChangeDelta add={selected.add} del={selected.del} />
+          <ChangeCountHint file={selected} /><ChangeDelta add={selected.add} del={selected.del} />
           {selected.partial ? <PartialEditBadge /> : null}
           {selected.truncated ? <span className="chip gray xs">{t("changes.truncated")}</span> : null}
           <span className="spacer" />

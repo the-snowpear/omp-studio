@@ -1,3 +1,6 @@
+import { projectAgentTestRuns } from "./agentTestRuns";
+import { AgentTestsPane } from "./AgentTestsPane";
+import { revealConversationTool } from "./conversationReveal";
 import { useRef } from "react";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -67,4 +70,81 @@ it("preserves an advisor batch choice when offscreen navigation unmounts and rem
   expect(within(remounted as HTMLElement).getByRole("button", { expanded: true })).toBeTruthy();
   expect(view.getByText("First review note.")).toBeTruthy();
   await expect(revealConversationTarget(scroller!, { itemId: "review" })).resolves.toBe(true);
+});
+
+it("independently reveals adjacent same-id commands within one merged reply and refuses a missing owner", async () => {
+  const rows: TimelineRow[] = ["A", "B"].map(itemId => ({
+    type: "assistant", status: "completed", itemId, createdAt: "now", turnId: "same-turn",
+    segments: [{ type: "batch", key: itemId, tools: [{
+      itemId, toolName: "bash", toolCallId: "tests", status: "succeeded", arguments: { command: "npm test -- " + itemId },
+      result: { type: "toolResult", toolCallId: "tests", isError: false, output: "result " + itemId, data: { exitCode: 0 } },
+    }] }],
+  }));
+  const runs = projectAgentTestRuns(rows);
+  expect(runs.map(run => run.itemId)).toEqual(["B", "A"]);
+  const errors = vi.spyOn(console, "error");
+  let scroller: HTMLElement;
+  const results: boolean[] = [];
+  function Surface() {
+    const ref = useRef<HTMLElement | null>(null);
+    return <>
+      <AgentTestsPane runs={runs} rerunDisabled rerunTitle="" onRerun={() => {}} onReveal={run => {
+        void revealConversationTarget(ref.current, { itemId: run.itemId, toolCallId: run.toolCallId }).then(found => results.push(found));
+      }} />
+      <section ref={node => { ref.current = node; if (node) scroller = node; }}><ConvoTranscript rows={rows} scrollerRef={ref} /></section>
+    </>;
+  }
+  const view = render(<Surface />);
+  const card = (itemId: string) => view.container.querySelector<HTMLElement>(`.tl-item[data-tool-item-id="${itemId}"]`)!;
+  const toggle = (itemId: string) => card(itemId).querySelector<HTMLButtonElement>(".tl-row")!;
+  const clicks = [...view.container.querySelectorAll<HTMLButtonElement>(".test-open")];
+  expect(clicks).toHaveLength(2);
+  expect(card("A").closest("[data-item-id]")).toBe(card("B").closest("[data-item-id]"));
+  for (const [index, itemId] of ["B", "A", "B"].entries()) {
+    fireEvent.click(clicks[index % 2]!);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(toggle(itemId).getAttribute("aria-expanded")).toBe("true");
+    expect(card(itemId).classList.contains("mm-flash")).toBe(true);
+    expect(toggle(itemId === "A" ? "B" : "A").getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle(itemId));
+  }
+  expect(results).toEqual([true, true, true]);
+  expect(revealConversationTool(scroller!, { itemId: "missing", toolCallId: "tests" })).toBe(false);
+  await expect(revealConversationTarget(scroller!, { itemId: "missing", toolCallId: "tests" })).resolves.toBe(false);
+  await expect(revealConversationTarget(scroller!, { toolCallId: "tests" })).resolves.toBe(false);
+  expect(toggle("A").getAttribute("aria-expanded")).toBe("false");
+  expect(errors.mock.calls.flat().some(value => String(value).includes("same key"))).toBe(false);
+});
+
+it("does not click mounted A while waiting for virtual B with the same id", async () => {
+  const rows: TimelineRow[] = Array.from({ length: 162 }, (_, i) => ({ type: "user", itemId: "u" + i, text: "line " + i, createdAt: "" }));
+  for (const [index, itemId] of [[15, "B"], [161, "A"]] as const) rows[index] = {
+    type: "assistant", itemId, createdAt: "", status: "completed", segments: [{ type: "batch", key: itemId,
+      tools: [{ itemId, toolCallId: "same", toolName: "bash", arguments: { command: "npm test" }, status: "succeeded" }] }],
+  };
+  let scroller: HTMLElement;
+  function Surface() {
+    const ref = useRef<HTMLElement | null>(null);
+    return <section ref={node => { ref.current = node; if (node) scroller = node; }}><ConvoTranscript rows={rows} scrollerRef={ref} /></section>;
+  }
+  if (!HTMLElement.prototype.scrollTo) HTMLElement.prototype.scrollTo = () => {};
+  vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement, options: ScrollToOptions | number) {
+    if (typeof options === "object") this.scrollTop = options.top ?? 0;
+    queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
+  });
+  const view = render(<Surface />);
+  const a = view.container.querySelector<HTMLElement>('[data-tool-item-id="A"]')!;
+  expect(a).toBeTruthy();
+  expect(view.container.querySelector('[data-tool-item-id="B"]')).toBeNull();
+  const wrong = vi.fn();
+  a.addEventListener("click", wrong);
+  let found: boolean | undefined;
+  await act(async () => {
+    void revealConversationTarget(scroller!, { itemId: "B", toolCallId: "same" }).then(result => { found = result; });
+    await new Promise(resolve => setTimeout(resolve, 40));
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 65)); });
+  expect(found).toBe(true);
+  expect(wrong).not.toHaveBeenCalled();
+  expect(a.classList.contains("mm-flash")).toBe(false);
 });

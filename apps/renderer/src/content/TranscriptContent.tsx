@@ -1,16 +1,21 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { toolSummaryOnly, type TimelineRow } from "../conversation/conversationViewModel";
+import { toolSummaryOnly, type TimelineRow, type ToolStatus } from "../conversation/conversationViewModel";
 import { onAuthorityReset } from "../conversationWorkspace/projectReads";
 import type { SessionId, StudioClient } from "@omp-studio/client-contract";
-import type { AgentId, TranscriptContentCursor } from "@omp-studio/studio-protocol";
+import type { AgentId, ToolProjection, TranscriptContentCursor } from "@omp-studio/studio-protocol";
 import { createConversationSource, type ConversationSourceClient } from "../conversation/conversationSource";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { expandedBlocksCache } from "./expandedBlocksCache";
-import type { BlockQuery, BlockScope, OmittedField } from "./blockReader";
+import { blockReaderKey, fieldProjection, permitsProjection, type BlockQuery, type BlockScope, type OmittedField } from "./blockReader";
 import { TranscriptDocument } from "./blocks/TranscriptDocument";
 
 type LoadContent = (cursor: TranscriptContentCursor, signal: AbortSignal) => Promise<void>;
+export type InlineDocument = {
+  title: string; subtitle?: string; text: string; language?: string;
+  owner?: { itemId: string; toolCallId: string; status: ToolStatus; projection?: ToolProjection };
+};
+
 export type ReadAccess = {
   client: ConversationSourceClient;
   scope: BlockScope;
@@ -19,29 +24,60 @@ export type ReadAccess = {
   live: boolean;
   loadContent: LoadContent;
   open: (target: OmittedField) => void;
+  openInline: (document: InlineDocument) => void;
 };
+
+const LocalDocument = createContext<((document: InlineDocument) => void) | null>(null);
+
+export function useInlineDocument() {
+  const shared = useContext(LocalDocument);
+  const [local, setLocal] = useState<InlineDocument>();
+  return {
+    openInline: shared ?? setLocal,
+    window: local && <TranscriptDocument access={null} inline={local} visible onClose={() => setLocal(undefined)} />,
+  };
+}
 
 const Access = createContext<ReadAccess | null>(null);
 export const useTranscriptContent = () => useContext(Access);
+
+function documentTool(rows: readonly TimelineRow[], itemId: string, toolCallId: string) {
+  const row = rows.find(item => item.type === "assistant" && item.itemId === itemId);
+  if (row?.type !== "assistant") return;
+  for (const segment of row.segments) {
+    if (segment.type !== "batch") continue;
+    const tool = segment.tools.find(item => item.toolCallId === toolCallId && (item.itemId ?? itemId) === itemId);
+    if (tool) return toolSummaryOnly(tool) ? undefined : tool;
+  }
+}
+
+function inlineCurrent({ owner }: InlineDocument, rows?: readonly TimelineRow[]) {
+  if (!owner || !rows) return true;
+  const tool = documentTool(rows, owner.itemId, owner.toolCallId);
+  return tool && tool.status === owner.status && (tool.result?.toolProjection ?? tool.toolProjection) === owner.projection;
+}
 
 /** A detached document can outlive its virtualized card. Follow the canonical
  * row when a running receipt settles, including inline and inaccessible results. */
 function documentTarget(target: OmittedField, rows?: readonly TimelineRow[]): OmittedField | undefined {
   const { itemId, toolCallId, part } = target.location;
   if (!rows || !toolCallId) return target;
-  const row = rows.find(item => item.type === "assistant" && item.itemId === itemId);
-  if (row?.type !== "assistant") return;
-  const tool = row.segments.flatMap(segment => segment.type === "batch" ? segment.tools : [])
-    .find(item => item.toolCallId === toolCallId);
-  if (!tool || toolSummaryOnly(tool)) return;
+  const tool = documentTool(rows, itemId, toolCallId);
+  if (!tool) return;
   const field = tool.omittedFields?.find(entry => entry.location.part === part);
-  if (field) return !field.omission || field.omission.state === "deferred" ? field : undefined;
-  return { location: target.location, toolProjection: target.toolProjection, previousVersion: target.omission?.ref?.version };
+  if (field) {
+    if (!permitsProjection(target, fieldProjection(field))) return;
+    return !field.omission || field.omission.state === "deferred" ? field : undefined;
+  }
+  const projection = tool.result?.toolProjection ?? tool.toolProjection;
+  if (!permitsProjection(target, projection)) return;
+  return { location: target.location, toolProjection: fieldProjection(target), previousVersion: target.omission?.ref?.version };
 }
 
-export function TranscriptContentProvider({ children, client, sessionId, agentId, childSessionId, live, visible, loadContent, rows }: {
+export function TranscriptContentProvider({ children, client, sessionId, agentId, childSessionId, live, visible, loadContent, rows, generation }: {
   children: ReactNode;
   rows?: readonly TimelineRow[];
+  generation?: number | undefined;
   client: ConversationSourceClient | null;
   sessionId: string | undefined;
   agentId?: string | undefined;
@@ -50,32 +86,42 @@ export function TranscriptContentProvider({ children, client, sessionId, agentId
   live: boolean;
   loadContent: LoadContent;
 }) {
+  const [inline, setInline] = useState<InlineDocument>();
   const [viewer, setViewer] = useState<{ key: string; target: OmittedField }>();
+  const openInline = useMemo(() => (doc: InlineDocument) => {
+    setViewer(undefined);
+    setInline(doc);
+  }, []);
   const access = useMemo<ReadAccess | null>(() => {
     if (!client || !sessionId) return null;
-    const key = expandedBlocksCache.scope(client, sessionId, agentId, childSessionId);
+    const key = expandedBlocksCache.scope(client, sessionId, agentId, childSessionId, generation);
     return {
       client, key, live, loadContent, query: createConversationSource(client).readBlock,
       scope: { sessionId: sessionId as SessionId, ...(agentId && { agentId: agentId as AgentId }),
         ...(childSessionId && { childSessionId: childSessionId as SessionId }) },
-      open: target => setViewer({ key, target }),
+      openInline,
+      open: target => { setInline(undefined); setViewer({ key, target }); },
     };
-  }, [client, sessionId, agentId, childSessionId, loadContent, live]);
+  }, [client, sessionId, agentId, childSessionId, loadContent, live, generation, openInline]);
   const key = access?.key;
+  const local = inline && inlineCurrent(inline, rows) ? inline : undefined;
   const document = viewer && viewer.key === key ? documentTarget(viewer.target, rows) : undefined;
   useLayoutEffect(() => {
     if (!key || !client) return;
-    const clear = () => expandedBlocksCache.invalidate(key);
+    const clear = () => { expandedBlocksCache.invalidate(key); setInline(undefined); };
     const stop = typeof client.subscribe === "function" ? onAuthorityReset(client as StudioClient, clear) : undefined;
     return () => { stop?.(); clear(); };
   }, [client, key, live]);
   useEffect(() => key && visible ? expandedBlocksCache.retain(key) : undefined, [key, visible]);
+  useLayoutEffect(() => { if (inline && !local) setInline(undefined); }, [inline, local]);
   useLayoutEffect(() => { if (viewer && !document) setViewer(undefined); }, [viewer, document]);
-  return <Access.Provider value={access}>
+  useLayoutEffect(() => { setInline(undefined); }, [key, sessionId, agentId, childSessionId, generation]);
+  return <Access.Provider value={access}><LocalDocument.Provider value={openInline}>
     {children}
-    {access && document && <TranscriptDocument key={JSON.stringify([key, document.location, document.omission?.ref?.version, document.toolProjection])}
+    {access && document && <TranscriptDocument key={blockReaderKey(access.key, document)}
       access={access} target={document} visible={visible} onClose={() => setViewer(undefined)} />}
-  </Access.Provider>;
+    {local && <TranscriptDocument access={null} inline={local} visible={visible} onClose={() => setInline(undefined)} />}
+  </LocalDocument.Provider></Access.Provider>;
 }
 
 export function ContentContinuation({ cursor }: { cursor: TranscriptContentCursor }) {

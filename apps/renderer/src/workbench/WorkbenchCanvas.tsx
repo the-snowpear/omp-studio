@@ -159,7 +159,7 @@ import { SessionChanges } from "../conversation/SessionChanges";
 import { ChangesDockMeter } from "../conversation/ChangesDockMeter";
 import { AgentTestsPane } from "../conversation/AgentTestsPane";
 import { projectAgentTestRuns, rerunTestPrompt } from "../conversation/agentTestRuns";
-import { revealConversationTool, revealConversationTarget } from "../conversation/conversationReveal";
+import { revealConversationTarget } from "../conversation/conversationReveal";
 import { useConversation } from "../conversation/useConversation";
 import type { PendingUser } from "../conversation/conversationViewModel";
 import { tailInterrupted } from "../conversation/conversationViewModel";
@@ -2733,13 +2733,13 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     openAgentDetail({ agentId: agent.agentId, displayName: agent.displayName, ...(agent.assignment === undefined ? {} : { task: agent.assignment }) });
   };
   /** The delegation that spawned an agent, when its card is among the loaded conversation rows. */
-  const agentSourceCall = (agentId: string): string | undefined => {
+  const agentSourceCall = (agentId: string) => {
     for (const row of convo.rows) {
       if (row.type !== "assistant") continue;
       for (const segment of row.segments) {
         if (segment.type !== "batch") continue;
         const found = collectAgents(segment.tools).find(agent => agent.agentId === agentId);
-        if (found) return found.toolCallId;
+        if (found) return { itemId: found.itemId ?? row.itemId, toolCallId: found.toolCallId };
       }
     }
     return undefined;
@@ -2755,10 +2755,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     } : undefined,
     canLocate: row => agentSourceCall(row.id) !== undefined,
     onLocate: row => {
-      const toolCallId = agentSourceCall(row.id);
-      if (toolCallId === undefined) return Promise.resolve(false);
+      const source = agentSourceCall(row.id);
+      if (!source) return Promise.resolve(false);
       revealDeckDestination(); onRoute("workbench");
-      return revealConversationTarget(convoScrollerRef.current, { toolCallId });
+      return revealConversationTarget(convoScrollerRef.current, source);
     },
   };
   const inputPreferences = useWorkspaceInputPreferences(client, snapshot?.runtimeSettings, workbenchVisible, preview, `${workspaceId ?? ""}:${selectedSessionId ?? ""}`);
@@ -2883,7 +2883,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           <SessionModelRecovery demo={previewThreadId === "t5"} client={client} currentSessionId={snapshot?.sessionId} targetSessionId={selectedSessionId} threadId={selectedThreadId} available={runtimeConnected && !connection?.resyncRequired} capabilities={capabilities} onOpenModels={() => onRoute("model-config")} />
           <InlineBtwContext.Provider value={{ anchors: btwAnchors.filter(note => note.scope === runWindowKey), session: btwSession, openPanel: () => dock.store.dispatch({ type: "open", panel: "btw" }) }}>
           <CommandBlockProvider terminalAllowed={!pureChat} workspaceId={workspaceId} sessionId={terminalSessionId} conversationId={terminalConversationId}>
-          <TranscriptContentProvider client={preview ? null : client} sessionId={conversationIdentity?.sessionId} rows={convo.rows}
+          <TranscriptContentProvider client={preview ? null : client} sessionId={conversationIdentity?.sessionId} rows={convo.rows} generation={convo.state.generation}
             live={runtimeConnected && executionMatches} visible={workbenchVisible} loadContent={convo.engine.loadContent}>
           <SubmissionContext.Provider value={{ items: deliveries, canCancel: outbox.canCancel && hostWritable, canReconcile: outbox.canReconcile,
             canStop: abortAllowed, onAction: (id, action) => { void controlDelivery(id, action); } }}>
@@ -3737,7 +3737,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           {...(workspaceId === undefined ? {} : { workspaceId })} loadMentions={fetchMentions}
           onMain={() => { revealMainWindow(); onRoute("workbench"); composerInputRef.current?.focus(); }}
           onOpenHub={agentId => { setHubIntent(agentId, "chat"); onRoute("agent-hub"); }}
-          onRevealSource={target => target.toolCallId === undefined ? Promise.resolve(false) : revealConversationTarget(convoScrollerRef.current, { toolCallId: target.toolCallId })} />,
+          onRevealSource={target => target.toolCallId === undefined ? Promise.resolve(false) : revealConversationTarget(convoScrollerRef.current, { toolCallId: target.toolCallId, ...(target.itemId && { itemId: target.itemId }) })} />,
         btw: visibility => <><BtwPanel session={btwSession} onClose={() => dock.store.dispatch({ type: "hide", panels: ["btw"] })} visible={visibility.visible} {...(preview ? { demo: true, onDemoNext: onBtwDemoNext } : {})} /></>,
         terminal: visibility => <><TerminalPane workspaceId={preview ? state.bootstrap?.selected?.workspaceId : workspaceId} sessionId={terminalSessionId} conversationId={terminalConversationId} visible={visibility.visible} /></>,
         problems: <>{preview ? <div className="dock-pad"><PreviewProblems /></div> : <Deferred title={t("shell.problemsUnavailableTitle")} detail={t("shell.problemsUnavailableDetail")} />}</>,
@@ -3746,8 +3746,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 runs={testRuns}
                 rerunDisabled={testRerunDisabled}
                 rerunTitle={testRerunTitle}
-                onRerun={(command) => { void sessionAction(() => dispatchPrompt(snapshotFromText(rerunTestPrompt(command)))); }}
-                onReveal={(run) => { revealConversationTool(convoScrollerRef.current, run); }}
+                onRerun={(command) => { void sessionAction(() => dispatchPrompt(snapshotFromText(rerunTestPrompt(command, zh)))); }}
+                onReveal={({ itemId, toolCallId }) => { void revealConversationTarget(convoScrollerRef.current, { itemId, toolCallId }); }}
               />
             )}</div>,
         output: (
@@ -3808,7 +3808,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           } } : {})}
           onMain={() => { revealMainWindow(); onRoute("workbench"); composerInputRef.current?.focus(); }}
           onOpenHub={agentId => { setHubIntent(agentId, "chat"); onRoute("agent-hub"); }}
-          onRevealSource={target => target.toolCallId === undefined ? Promise.resolve(false) : revealConversationTarget(convoScrollerRef.current, { toolCallId: target.toolCallId })} />}</DockPanel>)}
+          onRevealSource={target => target.toolCallId === undefined ? Promise.resolve(false) : revealConversationTarget(convoScrollerRef.current, { toolCallId: target.toolCallId, ...(target.itemId && { itemId: target.itemId }) })} />}</DockPanel>)}
       <FileDockInstances client={client} workspaceId={workspaceId ? String(workspaceId) : undefined} targetId={executionTarget.id} onSettings={() => { setSettingsIntent("maintenance", "office-preview"); onRoute("settings"); }} actions={fileViewerActions} />
       <FileBrowserDock workspaceId={workspaceId ? String(workspaceId) : undefined} targetId={executionTarget.id} targetName={executionTarget.name} actions={fileViewerActions} />
       <BrowserDockInstances client={client} sessionId={browserChatId} available={runtimeConnected && executionMatches && !connection?.resyncRequired} capabilities={capabilities} remote={!!executionTarget.id} watching={sessionStreaming} onReferences={insertBrowserReferences} />

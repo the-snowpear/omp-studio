@@ -53,6 +53,7 @@ export class StudioClientImpl implements StudioClient {
   private baseline: ClientBootstrap | undefined;
   private bootstrapping = false;
   private transportGeneration = 0;
+  private linkInterrupted = false;
   private readonly bufferedEvents: ClientEvent[] = [];
   private readonly listeners: RendererSubscription[] = [];
   private readonly stateListeners: Array<(state: ClientState) => void> = [];
@@ -63,8 +64,11 @@ export class StudioClientImpl implements StudioClient {
     this.ids = ids;
     this.state = createInitialClientState();
     this.offConnection = transport.onConnectionChange?.(connected => {
+      // Recoverable transports own their logical subscription. Removing it
+      // also cancels the WebSocket retry that will signal connected=true.
+      this.linkInterrupted = !connected;
       if (connected) void this.bootstrap().catch(() => {});
-      else this.transportLost("Connection interrupted");
+      else this.invalidateBaseline("Connection interrupted");
     });
   }
 
@@ -234,9 +238,14 @@ export class StudioClientImpl implements StudioClient {
   /** A lost transport is not evidence that an accepted operation failed. */
   transportLost(reason: string): void {
     if (this.closed) return;
-    this.transportGeneration++;
     this.transportUnsubscribe?.();
     this.transportUnsubscribe = null;
+    this.linkInterrupted = false;
+    this.invalidateBaseline(reason);
+  }
+
+  private invalidateBaseline(reason: string): void {
+    this.transportGeneration++;
     this.baseline = undefined;
     this.bootstrapPromise = null;
     this.bootstrapping = false;
@@ -266,20 +275,17 @@ export class StudioClientImpl implements StudioClient {
   }
 
   private ensureSubscribed(): void {
-    if (this.transportUnsubscribe === null) {
-      const generation = this.transportGeneration;
-      this.transportUnsubscribe = this.transport.subscribe({ scope: "all" }, (event) => {
-        if (generation !== this.transportGeneration || this.closed) return;
-        if (this.bootstrapping) {
-          this.bufferedEvents.push(event);
-          return;
-        }
-        if (this.state.connection.phase === "initial") {
-          return;
-        }
-        this.applyAction({ type: "event", event });
-      });
-    }
+    if (this.transportUnsubscribe !== null) return;
+    let active = true;
+    const unsubscribe = this.transport.subscribe({ scope: "all" }, (event) => {
+      if (!active || this.linkInterrupted || this.closed) return;
+      if (this.bootstrapping) {
+        this.bufferedEvents.push(event);
+        return;
+      }
+      if (this.state.connection.phase !== "initial") this.applyAction({ type: "event", event });
+    });
+    this.transportUnsubscribe = () => { active = false; unsubscribe(); };
   }
 
   private applyAction(action: ClientAction): void {
