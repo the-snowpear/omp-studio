@@ -1,5 +1,31 @@
 import type { SessionId, WorkspaceId } from "@omp-studio/client-contract";
+import { draftTitlePreview } from "../composer/draftSanitize";
 import type { ProjectHistoryCache } from "./useProjectHistories";
+
+export const PROVISIONAL_THREAD_TITLE_CODE_POINTS = 20;
+export type SessionTitleState = "missing" | "stable";
+
+const DEFAULT_SESSION_TITLES = new Set(["未命名会话", "untitled session"]);
+
+export function isPlaceholderSessionTitle(title: string | undefined): boolean {
+  const normalized = title?.replace(/\s+/gu, " ").trim();
+  return !normalized || DEFAULT_SESSION_TITLES.has(normalized.toLowerCase());
+}
+
+/** Display fallback only. The Runtime still owns the saved session name. */
+export const provisionalThreadTitle = draftTitlePreview;
+
+export function sidebarThreadTitle(
+  entry: { readonly sessionId?: SessionId; readonly title?: string },
+  provisional: { readonly sessionId: SessionId; readonly title: string } | undefined,
+  untitledTitle = "",
+  liveTitle?: string,
+): string {
+  if (liveTitle && !isPlaceholderSessionTitle(liveTitle)) return liveTitle.trim();
+  if (entry.title && !isPlaceholderSessionTitle(entry.title)) return entry.title;
+  if (provisional && entry.sessionId === provisional.sessionId) return provisional.title;
+  return entry.title ?? untitledTitle;
+}
 
 /**
  * Resolve the workspace that owns a session mutation.  Resident identity is

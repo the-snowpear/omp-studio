@@ -1,19 +1,10 @@
 import type { SessionHistoryEntry, SessionId, WorkspaceId } from "@omp-studio/client-contract";
-import { draftTitlePreview } from "../composer/draftSanitize";
+import { isPlaceholderSessionTitle, type SessionTitleState } from "./sessionTitle";
 
-export const PROVISIONAL_THREAD_TITLE_CODE_POINTS = 20;
-
-const DEFAULT_SESSION_TITLES = new Set(["未命名会话", "untitled session"]);
-
-/** Runtime/catalog placeholders are not authoritative auto-generated titles. */
-export function isPlaceholderSessionTitle(title: string | undefined): boolean {
-  const normalized = title?.replace(/\s+/gu, " ").trim();
-  if (normalized === undefined || normalized.length === 0) return true;
-  return DEFAULT_SESSION_TITLES.has(normalized.toLocaleLowerCase());
-}
-
-/** Renderer-owned title lifecycle; the history contract supplies the value. */
-export type SessionTitleState = "missing" | "stable";
+export {
+  isPlaceholderSessionTitle, provisionalThreadTitle, PROVISIONAL_THREAD_TITLE_CODE_POINTS,
+  sidebarThreadTitle, type SessionTitleState,
+} from "./sessionTitle";
 
 export type ProvisionalProjectThread = {
   readonly workspaceId: WorkspaceId;
@@ -220,12 +211,6 @@ export function reconcileProvisionalProjectThread(
   return { ...current, [key]: nextWithTitleState };
 }
 
-/** Prompt-derived display fallback only. It never becomes Runtime sessionName,
- * so the existing LLM title generator remains the sole title authority. */
-export function provisionalThreadTitle(text: string): string | undefined {
-  return draftTitlePreview(text);
-}
-
 export function projectHasSession(
   entries: ReadonlyArray<SessionHistoryEntry>,
   sessionId: SessionId,
@@ -249,30 +234,4 @@ export function resolveProvisionalHistoryTitle(
   title: string,
 ): ProvisionalProjectThread {
   return { ...thread, title, titleState: "stable" };
-}
-
-export function sidebarThreadTitle(
-  entry: SessionHistoryEntry,
-  provisional: ProvisionalProjectThread | undefined,
-  untitledTitle = "",
-  liveTitle?: string | undefined,
-): string {
-  const trimmedLive = liveTitle?.trim();
-  if (trimmedLive && !isPlaceholderSessionTitle(trimmedLive)) {
-    return trimmedLive;
-  }
-  if (!isPlaceholderSessionTitle(entry.title)) {
-    return entry.title!;
-  }
-  if (
-    provisional !== undefined
-    && entry.sessionId === provisional.sessionId
-    && !isPlaceholderSessionTitle(provisional.title)
-  ) {
-    return provisional.title;
-  }
-  if (provisional !== undefined && entry.sessionId === provisional.sessionId) {
-    return provisional.title;
-  }
-  return entry.title ?? untitledTitle;
 }
