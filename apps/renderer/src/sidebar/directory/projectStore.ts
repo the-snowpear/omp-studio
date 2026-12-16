@@ -1,12 +1,13 @@
 import type { ResidentSessionRow, SessionHistoryBranchSummary, SessionId } from "@omp-studio/client-contract";
+import type { SessionTitleRow } from "@omp-studio/studio-protocol";
 import { translate, type Locale } from "../../i18n";
-import { forkKey, ForkTreeMemory, type ForkTreeSnapshot } from "../forkTree";
+import { forkKey, type ForkTreeMemory } from "../forkTree";
 import { projectKey, RowIdentityRegistry } from "./identity";
 import { FAMILY_PAGE_SIZE, INITIAL_FAMILY_LIMIT } from "./sorting";
 import { mergeThreads, projectTree } from "./treeProjection";
 import type {
   DirectoryBodyRow, DirectoryBranches, DirectoryCapabilities, DirectoryCatalog, DirectoryEntry, DirectoryProject,
-  FlatDirectoryItem, ProjectDirectoryProjection, RowKey,
+  DirectoryThread, FlatDirectoryItem, ProjectDirectoryProjection, RowKey,
 } from "./types";
 
 type Listener = () => void;
@@ -29,7 +30,7 @@ function sameFields<T extends object>(a: T, b: T) {
 }
 
 function sameBodyRow(a: DirectoryBodyRow, b: DirectoryBodyRow) {
-  if (a.kind !== b.kind || a.source?.rowKey !== b.source?.rowKey || a.source?.attached !== b.source?.attached
+  if (a.kind !== b.kind || a.source?.rowKey !== b.source?.rowKey || a.source?.title !== b.source?.title || a.source?.attached !== b.source?.attached
     || !sameArray(a.source?.path ?? [], b.source?.path ?? [])
     || a.wireColumns.length !== b.wireColumns.length || !a.wireColumns.every((wire, i) => sameFields(wire, b.wireColumns[i]!))) return false;
   return sameFields(a, { ...b, wireColumns: a.wireColumns, ...(a.source && { source: a.source }) });
@@ -45,13 +46,20 @@ export function flatProjectRows(projection: ProjectDirectoryProjection): FlatDir
 export class ProjectDirectoryStore {
   private readonly listeners = new Set<Listener>();
   private readonly rowListeners = new Map<string, Set<Listener>>();
+  private titleMarks: ReadonlyMap<string, SessionTitleRow> = new Map();
   private rows = new Map<string, FlatDirectoryItem>();
   private projection!: ProjectDirectoryProjection;
   private entries = new Map<SessionId, DirectoryEntry>();
   private historyOnly: NonNullable<DirectoryCatalog["historyOnly"]> = [];
+  private legacyEntries: DirectoryCatalog["legacyEntries"];
   private residents = new Map<SessionId, ResidentSessionRow>();
   private details: DirectoryBranches = new Map();
-  private archiving = new Set<SessionId>();
+  private readonly archiving = new Set<SessionId>();
+  private readonly held = new Map<SessionId, DirectoryThread>();
+  private readonly leaving = new Set<SessionId>();
+  private readonly revealed = new Set<string>();
+  private current = false;
+  private liveTitle: { sessionId: SessionId; title: string } | undefined;
   private draftSessions: ReadonlySet<SessionId> = new Set();
   private activeSessionId: SessionId | undefined;
   private activeDraftId: string | undefined;
@@ -67,12 +75,8 @@ export class ProjectDirectoryStore {
 
   constructor(private project: DirectoryProject, private readonly options: Options) {
     this.key = projectKey(project.targetId, project.workspaceId);
-    let previous = options.memory.snapshot();
-    this.unsubscribeMemory = options.memory.subscribe(() => {
-      const current = options.memory.snapshot();
-      const changed = this.layoutChanged(previous, current);
-      previous = current;
-      if (changed) this.refresh();
+    this.unsubscribeMemory = options.memory.subscribe(keys => {
+      if (keys.some(key => this.memoryKeys.has(key))) this.refresh();
     });
     this.refresh();
   }
@@ -83,8 +87,26 @@ export class ProjectDirectoryStore {
   get recomputations() { return this.computations; }
   get requestedDetails() { return this.needed; }
   get catalogSize() { return this.entries.size + this.historyOnly.length; }
+  cachedCatalog(): DirectoryCatalog {
+    const entries = [...this.entries.values()].filter(row => !this.options.identities.blocked(this.workspaceId, row.sessionId));
+    return { entries, historyOnly: this.historyOnly, details: this.details, workspaceRevision: -1, detailsRevision: -1,
+      ...(this.legacyEntries && { legacyEntries: this.legacyEntries }) };
+  }
   getSnapshot = () => this.projection;
   getRow = (rowKey: string) => this.rows.get(rowKey);
+  getEntry = (id: SessionId) => this.entries.get(id);
+  getHistory = (historyId: string) => this.legacyEntries?.get(historyId);
+  getTitleMark = (id: SessionId) => this.titleMarks.get(id);
+  setTitleMarks(marks: ReadonlyMap<string, SessionTitleRow>) {
+    const previous = this.titleMarks;
+    this.titleMarks = marks;
+    for (const [key, listeners] of this.rowListeners) {
+      const row = this.rows.get(key);
+      if (row?.kind === "thread" && row.sessionId && previous.get(row.sessionId) !== marks.get(row.sessionId)) {
+        for (const listener of listeners) listener();
+      }
+    }
+  }
   isVisible = (key: RowKey) => this.rows.has(key);
   subscribe = (listener: Listener) => {
     this.listeners.add(listener);
@@ -100,15 +122,10 @@ export class ProjectDirectoryStore {
     };
   };
 
-  private layoutChanged(a: ForkTreeSnapshot, b: ForkTreeSnapshot) {
-    for (const key of this.memoryKeys) {
-      if (a.folded.has(key) !== b.folded.has(key) || a.expanded.has(key) !== b.expanded.has(key)
-        || a.detached.has(key) !== b.detached.has(key) || a.sources.get(key) !== b.sources.get(key)) return true;
-    }
-    return false;
-  }
-
   updateProject(project: DirectoryProject) {
+    if (project.badge && this.project.badge && sameFields(project.badge, this.project.badge)) {
+      project = { ...project, badge: this.project.badge };
+    }
     if (sameFields(this.project, project)) return;
     this.project = project;
     this.refresh();
@@ -127,23 +144,47 @@ export class ProjectDirectoryStore {
     this.refresh();
   }
 
-  setActive(sessionId?: SessionId, draftId?: string) {
-    if (this.activeSessionId === sessionId && this.activeDraftId === draftId) return;
+  setActive(sessionId?: SessionId, draftId?: string, current = !!(sessionId || draftId)) {
+    if (this.activeSessionId === sessionId && this.activeDraftId === draftId && this.current === current) return;
+    this.current = current;
+    this.revealed.clear();
+    if (this.activeSessionId !== sessionId) this.liveTitle = undefined;
     this.activeSessionId = sessionId;
     this.activeDraftId = draftId;
     this.refresh();
   }
 
-  setArchiving(id: SessionId, pending: boolean) {
-    if (pending === this.archiving.has(id)) return;
-    if (pending) this.archiving.add(id);
-    else this.archiving.delete(id);
+  setLiveTitle(sessionId: SessionId, title: string | undefined) {
+    if (sessionId !== this.activeSessionId || title === this.liveTitle?.title) return;
+    this.liveTitle = title ? { sessionId, title } : undefined;
     this.refresh();
   }
 
-  setExpanded(expanded: boolean) {
-    if (this.expanded === expanded) return;
+  setArchiving(id: SessionId, pending: boolean) {
+    if (pending === this.archiving.has(id)) return;
+    if (pending) {
+      this.archiving.add(id);
+      // history.changed can remove the catalog entry before the command receipt.
+      const row = this.projection.bodyRows.find(item => item.kind === "thread" && item.sessionId === id);
+      if (row?.kind === "thread") this.held.set(id, { ...row, active: false, lifecycle: "Archiving" });
+    } else {
+      this.archiving.delete(id);
+      this.held.delete(id);
+      this.leaving.delete(id);
+    }
+    this.refresh();
+  }
+
+  leave(id: SessionId) {
+    if (!this.archiving.has(id)) return;
+    this.leaving.add(id);
+    this.refresh();
+  }
+
+  setExpanded(expanded: boolean, limit = this.limit) {
+    if (this.expanded === expanded && this.limit === limit) return;
     this.expanded = expanded;
+    this.limit = limit;
     this.refresh();
   }
 
@@ -156,6 +197,7 @@ export class ProjectDirectoryStore {
   replaceCatalog(catalog: DirectoryCatalog, readStarted: number) {
     this.entries = new Map(catalog.entries.map(entry => [entry.sessionId, entry]));
     this.historyOnly = catalog.historyOnly ?? [];
+    this.legacyEntries = catalog.legacyEntries;
     this.options.identities.reconcile(this.workspaceId, this.entries, catalog.workspaceRevision, readStarted);
     this.details = new Map([...(catalog.details ?? this.details)].filter(([id]) => this.entries.get(id)?.localBranchCount));
     this.failed = false;
@@ -209,15 +251,28 @@ export class ProjectDirectoryStore {
     const threads = mergeThreads({
       project: this.project, capabilities, entries: this.entries, historyOnly: this.historyOnly, residents: this.residents,
       transitions: identities.transitions(workspaceId), archiving: this.archiving, draftSessions: this.draftSessions,
-      activeSessionId: this.activeSessionId, activeDraftId: this.activeDraftId, completed,
+      activeSessionId: this.activeSessionId, activeDraftId: this.activeDraftId, liveTitle: this.liveTitle, completed,
       excluded: id => identities.blocked(workspaceId, id), untitled: translate(language, "conversation.untitledSession"),
     });
+    for (const [id, held] of this.held) {
+      const index = threads.findIndex(row => row.sessionId === id);
+      threads[index < 0 ? threads.length : index] = { ...held, capabilities, leaving: this.leaving.has(id) };
+    }
     const { connection } = capabilities;
     const show = this.expanded && connection !== "offline-empty";
     const tree = projectTree(show ? threads : [], memory.snapshot(), this.details, this.limit);
     this.needed = tree.requestedDetails;
     this.memoryKeys = new Set(threads.flatMap(row => row.sessionId ? [forkKey(targetId, workspaceId, row.sessionId)] : []));
     for (const row of tree.bodyRows) if (row.kind === "path" && row.foldKey) this.memoryKeys.add(row.foldKey);
+    // Reveal newly discovered ancestors once per selection. A manual fold
+    // made afterwards must survive background catalog updates.
+    const newlySelected = tree.activePath.filter(key => !this.revealed.has(key));
+    for (const key of tree.activePath) this.memoryKeys.add(key);
+    for (const key of newlySelected) this.revealed.add(key);
+    if (newlySelected.some(key => memory.snapshot().folded.has(key))) {
+      memory.unfold(newlySelected);
+      return;
+    }
     const bodyRows = tree.bodyRows.map(row => {
       const previous = this.rows.get(row.rowKey);
       return previous && (previous.kind === "thread" || previous.kind === "path") && sameBodyRow(previous, row) ? previous : row;
@@ -232,7 +287,7 @@ export class ProjectDirectoryStore {
     const previous = this.projection;
     const next: ProjectDirectoryProjection = {
       headerRow: reuse({
-        kind: "project-head", rowKey: `head:${this.key}`, project: this.project, expanded: this.expanded,
+        kind: "project-head", rowKey: `head:${this.key}`, project: this.project, expanded: this.expanded, current: this.current,
         ...scope, workspaceName: this.project.name, capabilities,
         ...(marks && capabilities.source === "preview" && { demoLabel: translate(language, "common.demo") }),
       }),

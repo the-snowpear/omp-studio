@@ -18,6 +18,7 @@ export interface ProjectInputs {
   readonly residents: ReadonlyMap<SessionId, ResidentSessionRow>;
   readonly activeSessionId: SessionId | undefined;
   readonly activeDraftId: string | undefined;
+  readonly liveTitle?: { sessionId: SessionId; title: string } | undefined;
   readonly draftSessions: ReadonlySet<SessionId>;
   readonly archiving: ReadonlySet<SessionId>;
   readonly untitled: string;
@@ -50,9 +51,10 @@ export function mergeThreads(input: ProjectInputs): DirectoryThread[] {
     const sessionKind = entry?.sessionKind ?? resident?.sessionKind ?? transition?.sessionKind;
     const draftId = transition?.draftId;
     const fallback = transition?.title || input.untitled;
+    const live = id && input.liveTitle?.sessionId === id ? input.liveTitle.title : resident?.title;
     const title = entry
-      ? sidebarThreadTitle(entry, id && { sessionId: id, title: fallback }, input.untitled, resident?.title)
-      : !isPlaceholderSessionTitle(resident?.title) ? resident!.title!.trim() : fallback;
+      ? sidebarThreadTitle(entry, id && { sessionId: id, title: fallback }, input.untitled, live)
+      : !isPlaceholderSessionTitle(live) ? live!.trim() : fallback;
     // A title, read acknowledgement or badge expiry never contributes a timestamp.
     const activeAt = entry ? Math.max(Date.parse(entry.lastActiveAt), delivery ? transition!.activeAt : 0)
       : transition?.activeAt ?? Date.parse(resident!.lastActivityAt);
@@ -61,6 +63,7 @@ export function mergeThreads(input: ProjectInputs): DirectoryThread[] {
       lifecycle: id && input.archiving.has(id) ? "Archiving" : entry ? "Persisted" : transition?.lifecycle ?? "Bound",
       sortId: key || rowKey, activeAt, running, errored, pinned: !!entry?.pinned,
       completed: !!id && !running && !wait && !errored && input.completed(id),
+      ...(resident?.phase === "compacting" && { compacting: true }),
       active: (!!id && id === input.activeSessionId) || (!!draftId && draftId === input.activeDraftId),
       hasDraft: transition?.lifecycle === "Draft" || (!!id && input.draftSessions.has(id)),
       localBranchCount: entry && "localBranchCount" in entry ? entry.localBranchCount : 0,
@@ -146,7 +149,7 @@ function buildForest(threads: readonly DirectoryThread[], memory: ForkTreeSnapsh
     }
     node.children.sort(compare);
   }
-  return roots.sort(compare);
+  return { roots: roots.sort(compare), selected: nodes.find(node => node.row.active) };
 }
 
 function localPaths(id: SessionId, branches: readonly SessionHistoryBranchSummary[]) {
@@ -166,7 +169,7 @@ function sourceOf(node: Node): TreePosition["source"] {
     path.push(parent.key!);
     child = parent;
   }
-  return { rowKey: node.source.row.rowKey, attached: !!node.parent, path };
+  return { rowKey: node.source.row.rowKey, title: node.source.row.title, attached: !!node.parent, path };
 }
 
 function childWires(columns: readonly WireColumn[], key: string, continues: boolean): WireColumn[] {
@@ -177,16 +180,20 @@ function childWires(columns: readonly WireColumn[], key: string, continues: bool
 export function projectTree(
   threads: readonly DirectoryThread[], memory: ForkTreeSnapshot, details: DirectoryBranches, limit: number,
 ) {
-  const roots = buildForest(threads, memory);
+  const { roots, selected } = buildForest(threads, memory);
   const bodyRows: DirectoryBodyRow[] = [];
   const activeWireKeys = new Set<string>();
   const requestedDetails = new Set<SessionId>();
+  // A selected independent fork can itself belong to a path. Keep only its
+  // ancestors revealed when focus leaves the source and follows that fork.
+  const activePath = selected?.parent ? [...sourceOf(selected)!.path] : [];
+  const activeAncestors = new Set(activePath);
 
   function visit(node: Node, columns: readonly WireColumn[]) {
     const { row, key, children } = node;
     const folded = !!key && memory.folded.has(key);
     const showPaths = !!row.sessionId && row.localBranchCount > 0 && !folded
-      && (row.active || memory.expanded.has(key!));
+      && (row.active || activeAncestors.has(key!) || memory.expanded.has(key!));
     if (showPaths) requestedDetails.add(row.sessionId!);
     const paths = showPaths ? localPaths(row.sessionId!, details.get(row.sessionId!) ?? []) : [];
     const byLeaf = new Map(paths.map(([leaf]) => [leaf, [] as Node[]]));
@@ -212,7 +219,7 @@ export function projectTree(
       const wires = childWires(columns, row.rowKey, index + 1 < paths.length || direct.length > 0);
       bodyRows.push({
         kind: "path", rowKey: id, foldKey, leafId, branch, number: index + 1, sessionId,
-        targetId, workspaceId, workspaceName, capabilities, active: row.active && branch.isActive,
+        targetId, workspaceId, workspaceName, capabilities, active: row.active && branch.isActive, running: row.running,
         ...(row.threadId && { threadId: row.threadId }), ...(row.historyId && { historyId: row.historyId }),
         ...(row.sessionKind && { sessionKind: row.sessionKind }),
         depth: wires.length, wireColumns: wires, forks: group.reduce((sum, child) => sum + 1 + child.forks, 0),
@@ -224,5 +231,6 @@ export function projectTree(
     direct.forEach((child, i) => visit(child, childWires(columns, row.rowKey, i + 1 < direct.length)));
   }
   for (const root of roots.slice(0, limit)) visit(root, []);
-  return { bodyRows, activeWireKeys, requestedDetails, remainingFamilies: Math.max(0, roots.length - limit) };
+  if (selected?.key && selected.row.localBranchCount) activePath.push(selected.key);
+  return { bodyRows, activeWireKeys, activePath, requestedDetails, remainingFamilies: Math.max(0, roots.length - limit) };
 }

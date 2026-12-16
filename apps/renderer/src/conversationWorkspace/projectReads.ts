@@ -1,4 +1,4 @@
-import type { ClientState } from "@omp-studio/client";
+import type { ClientState, StudioClientImpl } from "@omp-studio/client";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { Locale } from "../i18n/types";
@@ -277,7 +277,8 @@ class ConnectionReads {
   #offState: (() => void) | undefined;
   #rootTimer: ReturnType<typeof setTimeout> | undefined;
   #unregister: (() => void) | undefined;
-  constructor(readonly target: StudioClient) {}
+  constructor(readonly target: StudioClient & Partial<Pick<StudioClientImpl, "currentBootstrap">>) {}
+  get indexedHistory() { return !!this.target.currentBootstrap?.()?.historyDirectory; }
   retainRoot() {
     clearTimeout(this.#rootTimer);
     if (!this.#offRoot) {
@@ -295,6 +296,7 @@ class ConnectionReads {
       });
     }
     this.#offRoot ??= this.target.subscribe({ scope: "all" }, event => {
+      if (event.kind === "history.changed") return this.observeAuthority(event);
       if (!this.projects.size) this.observeAuthority(event);
       for (const project of this.projects.values()) project.observe(event);
     });
@@ -334,6 +336,15 @@ class ConnectionReads {
   }
   observeAuthority(event: ClientEvent) {
     this.#authority(event.authorityEpoch);
+    if (event.kind === "history.changed") {
+      // Secondary surfaces may be mounted before a document has a project
+      // context. Drop only this project's display reads, never other flights.
+      const { workspaceId } = event.change;
+      const matches = (key: string) => workspaceId ? key.startsWith(`${workspaceId}\0history.list\0`) : key.includes("\0history.list\0");
+      for (const key of this.metadata.entries.keys()) if (matches(key)) this.metadata.delete(key);
+      for (const key of this.pending.keys()) if (matches(key)) this.pending.delete(key);
+      return;
+    }
     if (event.kind === "resync.required") this.invalidate();
     if (event.kind !== "command.receipt" || event.receipt.status !== "completed") return;
     const name = event.receipt.commandName;
@@ -343,7 +354,8 @@ class ConnectionReads {
       : /^(skills\.|plugins\.)/.test(name) ? ["skills.", "mcp.", "agents.definitions.", "commands."]
       : name.startsWith("mcp.") ? ["mcp."]
       : name.startsWith("agents.definition.") ? ["agents.definitions."]
-      : /^(session\.(history\.|archive|unarchive|delete|create)|core\.prompt)/.test(name) ? ["history.list", "session.lease."]
+      : /^(session\.(history\.|archive|unarchive|delete|create)|core\.prompt)/.test(name)
+        ? this.indexedHistory ? ["session.lease."] : ["history.list", "session.lease."]
       : [];
     if (!prefixes.length) return;
     // Multiple workspace contexts can share the same configuration files.
@@ -440,9 +452,9 @@ export class ProjectReads {
     if (event.kind === "conversation.outbox.changed" && event.entry.workspaceId === this.workspaceId &&
         event.entry.phase === "submitted" && event.entry.sessionId) {
       this.invalidatePage(event.entry.sessionId);
-      this.invalidate("history.list");
+      if (!this.owner.indexedHistory) this.invalidate("history.list");
     }
-    if (event.kind === "snapshot") {
+    if (event.kind === "snapshot" && !this.owner.indexedHistory) {
       const sessionId = String(event.snapshot.sessionId);
       const nextTitle = event.snapshot.sessionTitle?.trim() || undefined;
       const hadSession = this.owner.sessionTitles.has(sessionId);
@@ -456,13 +468,14 @@ export class ProjectReads {
       event.kind === "conversation.changed"
       && event.update.kind === "conversation.message.started"
       && event.update.role === "user"
+      && !this.owner.indexedHistory
     ) {
       this.invalidate("history.list");
     }
     if (event.kind === "command.receipt" && event.receipt.status === "completed") {
       const name = event.receipt.commandName;
       if (name !== "session.titles.inspect" && /^(session\.|timeTravel\.|core\.prompt)/.test(name)) {
-        this.invalidate("history.list");
+        if (!this.owner.indexedHistory) this.invalidate("history.list");
         const result = event.receipt.result as { sessionId?: SessionId } | undefined;
         if (targetSessionId) this.invalidatePage(targetSessionId);
         if (result?.sessionId) this.invalidatePage(result.sessionId);

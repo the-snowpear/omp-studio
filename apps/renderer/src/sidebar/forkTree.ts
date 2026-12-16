@@ -220,53 +220,66 @@ function without(keys: ReadonlySet<string>, key: string): ReadonlySet<string> {
 
 export class ForkTreeMemory {
   private state: ForkTreeSnapshot;
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<(keys: readonly string[]) => void>();
 
   constructor(private readonly persist: boolean) {
     const stored = persist ? readStored() : { folded: [], expanded: [], detached: [] };
     this.state = { folded: new Set(stored.folded), expanded: new Set(stored.expanded), detached: new Set(stored.detached), sources: new Map(), arrived: undefined };
   }
 
-  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
+  /** Project stores only need to inspect the keys changed by this gesture.
+   * Settling an arrival is visual only and has no layout keys. */
+  subscribe = (listener: (keys: readonly string[]) => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
   snapshot = () => this.state;
 
   toggleFolded(key: string, folded = this.state.folded.has(key)): void {
     this.update({
       folded: folded ? without(this.state.folded, key) : new Set(this.state.folded).add(key),
       expanded: folded ? new Set(this.state.expanded).add(key) : without(this.state.expanded, key),
-    });
+    }, [key]);
   }
 
   /** Opens folds that hide a row the operator went to; a fold they close over it stays closed. */
   unfold(keys: Iterable<string>): void {
-    let folded = this.state.folded;
-    for (const key of keys) folded = without(folded, key);
-    if (folded !== this.state.folded) this.update({ folded });
+    const changed = [...keys].filter(key => this.state.folded.has(key));
+    if (!changed.length) return;
+    const folded = new Set(this.state.folded);
+    for (const key of changed) folded.delete(key);
+    this.update({ folded }, changed);
   }
 
   detach(key: string): void {
-    this.update({ detached: new Set(this.state.detached).add(key), arrived: key });
+    this.update({ detached: new Set(this.state.detached).add(key), arrived: key }, [key]);
   }
 
   reattach(key: string, path: readonly string[]): void {
     const folded = new Set(this.state.folded);
     for (const ancestor of path) folded.delete(ancestor);
-    this.update({ detached: without(this.state.detached, key), folded, arrived: key });
+    this.update({ detached: without(this.state.detached, key), folded, arrived: key }, [key, ...path]);
   }
 
   recordFork(targetId: string | null, workspaceId: string, sessionId: string, source: string): void {
     const key = forkKey(targetId, workspaceId, sessionId);
-    const folded = without(this.state.folded, forkKey(targetId, workspaceId, source));
+    const parent = forkKey(targetId, workspaceId, source);
+    const folded = without(this.state.folded, parent);
     const sources = new Map(this.state.sources).set(key, source);
-    if (sources.size > MAX_KEYS) sources.delete(sources.keys().next().value!);
-    this.update({ sources, folded, arrived: key });
+    const changed = folded === this.state.folded ? [key] : [key, parent];
+    if (sources.size > MAX_KEYS) {
+      const oldest = sources.keys().next().value!;
+      sources.delete(oldest);
+      changed.push(oldest);
+    }
+    this.update({ sources, folded, arrived: key }, changed);
   }
 
   settle(key: string): void {
     if (this.state.arrived === key) this.update({ arrived: undefined });
   }
 
-  private update(patch: Partial<ForkTreeSnapshot>): void {
+  private update(patch: Partial<ForkTreeSnapshot>, keys: readonly string[] = []): void {
     const next = { ...this.state, ...patch };
     if (this.persist && (next.folded !== this.state.folded || next.expanded !== this.state.expanded || next.detached !== this.state.detached)) {
       try {
@@ -280,7 +293,7 @@ export class ForkTreeMemory {
       }
     }
     this.state = next;
-    for (const listener of this.listeners) listener();
+    for (const listener of this.listeners) listener(keys);
   }
 }
 

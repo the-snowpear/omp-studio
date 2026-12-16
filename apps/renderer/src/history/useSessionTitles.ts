@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import type { StudioClient } from "@omp-studio/client-contract";
+import { useEffect, useRef, useState } from "react";
+import type { StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import type {
   SessionTitleRow,
   SessionTitlesResult,
 } from "@omp-studio/studio-protocol";
+import { translate, useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { waitReceipt, hostErrorMessage } from "../hostError";
 import type { NativeHistoryContext } from "./NativeArchivePane";
@@ -94,14 +95,17 @@ export function useSessionTitles(
   context: NativeHistoryContext | undefined,
   targets: readonly { id: string; title?: string | undefined }[],
   visible = true,
+  workspaceId?: WorkspaceId,
 ) {
+  const { resolvedLanguage } = useI18n();
+  const previous = useRef<{ client: StudioClient; scope: string; titles: Map<string, string | undefined> } | undefined>(undefined);
   const { preview } = usePreviewMode();
   const [rows, setRows] = useState<ReadonlyMap<string, SessionTitleRow>>(
       new Map(),
     ),
     [error, setError] = useState("");
   const key = JSON.stringify(
-    targets.slice(0, TITLE_BATCH_LIMIT).map((row) => [row.id, row.title]),
+    targets.slice(0, workspaceId ? targets.length : TITLE_BATCH_LIMIT).map((row) => [row.id, row.title]),
   );
   const enabled = !!(
     client &&
@@ -113,48 +117,73 @@ export function useSessionTitles(
     )
   );
   useEffect(() => {
-    let current = true;
-    setError("");
-    if (preview || !enabled) {
+    if (preview || !enabled || !client || !context?.sessionId) {
+      previous.current = undefined;
       setRows(new Map());
+      setError("");
       return;
     }
     if (!visible) return;
-    const pairs = JSON.parse(key) as [string, string | undefined][];
-    if (!pairs.some(([id]) => id)) {
-      setRows(new Map());
-      return;
+    const sessionId = context.sessionId;
+    const scope = JSON.stringify([workspaceId, sessionId]);
+    const pairs = new Map<string, string | undefined>(JSON.parse(key));
+    const prior = previous.current;
+    const retained = prior?.client === client && prior.scope === scope ? prior.titles : undefined;
+    const titles = new Map<string, string | undefined>();
+    const dirty = new Set<string>();
+    for (const [id, title] of pairs) {
+      if (retained?.has(id) && retained.get(id) === title) titles.set(id, title);
+      else if (id) dirty.add(id);
     }
-    let inFlight = false;
-    const refresh = async (force = false) => {
-      if (document.hidden || inFlight) return;
+    previous.current = { client, scope, titles };
+    setRows(old => new Map([...old].filter(([id]) => titles.has(id))));
+    setError("");
+    let current = true, inFlight = false, force = false;
+    const refresh = async () => {
+      if (document.hidden || inFlight || !current || !dirty.size) return;
       inFlight = true;
+      const batch = [...dirty].map(id => [id, pairs.get(id)] as [string, string | undefined]);
+      const bypass = force;
+      dirty.clear();
+      force = false;
       try {
-        const resolved = await inspectSharedTitles(client!, context!.sessionId!, pairs, force);
-        if (current) {
-          setRows(resolved);
-          setError("");
-        }
+        const resolved = await inspectSharedTitles(client, sessionId, batch, bypass);
+        if (!current) return;
+        for (const [id, title] of batch) titles.set(id, title);
+        setRows(old => {
+          const next = new Map(old);
+          for (const [id] of batch) {
+            const row = resolved.get(id);
+            if (row) next.set(id, row);
+            else next.delete(id);
+          }
+          return next;
+        });
+        setError("");
       } catch (cause) {
-        if (current) {
-          setRows(new Map());
-          setError(hostErrorMessage(cause, "Title metadata unavailable"));
-        }
+        // A transient failure cannot revoke metadata we already displayed.
+        if (current) setError(hostErrorMessage(cause, translate(resolvedLanguage, "sidebar.titleUnavailable")));
       } finally {
         inFlight = false;
+        if (dirty.size) void refresh();
       }
     };
-    void refresh(false);
-    const onVisible = () => {
-      if (!document.hidden) void refresh(true);
-    };
+    const unsubscribe = client.subscribe?.({ scope: "all" }, event => {
+      if (event.kind !== "history.changed") return;
+      const change = event.change;
+      if (workspaceId && change.workspaceId && workspaceId !== change.workspaceId) return;
+      for (const id of change.sessionIds ?? pairs.keys()) if (pairs.has(id)) dirty.add(id);
+      force = true;
+      void refresh();
+    });
+    const onVisible = () => { void refresh(); };
     document.addEventListener("visibilitychange", onVisible);
-    const timer = window.setInterval(() => void refresh(true), 15000);
+    void refresh();
     return () => {
       current = false;
-      window.clearInterval(timer);
+      unsubscribe?.();
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [client, context?.sessionId, enabled, key, visible, preview]);
+  }, [client, context?.sessionId, enabled, key, visible, preview, workspaceId, resolvedLanguage]);
   return { rows, error };
 }

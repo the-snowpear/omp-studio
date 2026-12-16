@@ -32,9 +32,10 @@ export function restoreScrollAnchor(
   if (!anchor || options.scrolling || options.dragging || options.scrollIntoView) return scrollTop;
   const { before, index, rowKey, offsetPx } = anchor;
   const head = before[index]!.projectHeadKey;
-  const positions = new Map(rows.map(row => [row.rowKey, row.start]));
   const clamp = (top: number) => Math.max(0, Math.min(top, options.maxScrollTop ?? Infinity));
   const key = head && options.collapsedHeads?.has(head) ? head : rowKey;
+  if (rows[index]?.rowKey === key) return clamp(rows[index]!.start + offsetPx);
+  const positions = new Map(rows.map(row => [row.rowKey, row.start]));
   const start = positions.get(key);
   if (start !== undefined) return clamp(start + offsetPx);
 

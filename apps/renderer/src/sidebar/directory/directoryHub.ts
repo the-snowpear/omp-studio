@@ -3,14 +3,18 @@ import { sessionComposerDraftBook, type ComposerDraftBook } from "../../composer
 import type { Outbox } from "../../composer/outbox";
 import { translate, type Locale } from "../../i18n";
 import { registerRendererResource } from "../../rendererResources";
+import { ensureSelectedSessionActive } from "../../sessionLifecycle";
 import type { TargetRegistry } from "../../workspaces/ExecutionTargets";
+import { buildRemoteHostBadge } from "../../workspaces/remoteHostBadge";
+import { unifiedProjectKey } from "../../workspaces/unifiedProjects";
+import type { SidebarProjectList } from "../expandMemory";
 import { forkTreeMemory, type ForkTreeMemory } from "../forkTree";
 import { projectKey } from "./identity";
 import { flatProjectRows, type ProjectDirectoryStore } from "./projectStore";
-import { compareId } from "./sorting";
+import { compareId, INITIAL_FAMILY_LIMIT } from "./sorting";
 import { TargetDirectoryController, type DirectoryClient } from "./targetController";
 import type {
-  DirectoryAction, DirectoryActionHandlers, DirectoryActionTarget, DirectoryProject, FlatDirectoryItem,
+  DirectoryAction, DirectoryActionHandlers, DirectoryActionTarget, DirectoryCatalog, DirectoryProject, FlatDirectoryItem,
   ProjectDirectoryProjection, ProjectScope, SessionScope, TargetId,
 } from "./types";
 
@@ -30,6 +34,8 @@ export class DirectoryCollection {
   private timestamp: number;
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly unregister: () => void;
+  private layout: SidebarProjectList | undefined;
+  private offLayout: (() => void) | undefined;
   protected disposed = false;
 
   constructor(protected readonly now: () => number = Date.now) {
@@ -62,6 +68,37 @@ export class DirectoryCollection {
     return this.stores.get(projectKey(targetId, workspaceId));
   }
 
+  private layoutKey(store: ProjectDirectoryStore) {
+    return store.workspaceId === CHAT_WORKSPACE_ID || store.getSnapshot().headerRow.capabilities.source === "preview"
+      ? store.workspaceId : unifiedProjectKey(store.targetId, store.workspaceId);
+  }
+
+  bindLayout(layout: SidebarProjectList) {
+    this.offLayout?.();
+    this.layout = layout;
+    this.offLayout = layout.subscribe(this.syncLayout);
+    this.syncLayout();
+  }
+
+  private syncLayout = () => this.batch(() => {
+    if (!this.layout) return;
+    const { expanded, limits } = this.layout.snapshot();
+    for (const store of this.stores.values()) {
+      const key = this.layoutKey(store);
+      store.setExpanded(expanded.has(key), limits[key] ?? INITIAL_FAMILY_LIMIT);
+    }
+  });
+
+  toggle(store: ProjectDirectoryStore) {
+    if (this.layout) this.layout.toggle(this.layoutKey(store));
+    else store.setExpanded(!store.getSnapshot().headerRow.expanded);
+  }
+
+  loadMore(store: ProjectDirectoryStore) {
+    if (this.layout) this.layout.showMore(this.layoutKey(store));
+    else store.loadMore();
+  }
+
   protected arrange(stores: readonly ProjectDirectoryStore[]) {
     const keys = stores.map(store => projectKey(store.targetId, store.workspaceId));
     const keep = new Set(keys);
@@ -78,6 +115,7 @@ export class DirectoryCollection {
       this.subscriptions.set(key, store.subscribe(() => this.publish()));
     });
     this.ordered = keys;
+    this.syncLayout();
     this.publish();
   }
 
@@ -104,6 +142,7 @@ export class DirectoryCollection {
   dispose() {
     this.disposed = true;
     clearInterval(this.timer);
+    this.offLayout?.();
     this.unregister();
     for (const off of this.subscriptions.values()) off();
     this.subscriptions.clear();
@@ -117,12 +156,14 @@ export class DirectoryCollection {
 }
 
 type Inventory = Pick<TargetRegistry, "getInventorySnapshot" | "subscribeInventory" | "listConnectedTargets" | "readyClient">;
-type DirectoryFocus = ProjectScope & { sessionId?: SessionId; draftId?: string };
+export type DirectoryFocus = ProjectScope & { sessionId?: SessionId; draftId?: string };
 export interface DirectoryHubOptions {
   readonly targets: Inventory;
   readonly language: Locale;
   readonly connect?: (id: string) => Promise<void>;
   readonly actions?: DirectoryActionHandlers;
+  /** In-memory, data-only checkpoint while the real workspace is parked. */
+  readonly retained?: Map<string, DirectoryCatalog>;
   readonly now?: () => number;
   readonly memory?: ForkTreeMemory;
   readonly draftBook?: (targetId: TargetId) => ComposerDraftBook;
@@ -132,10 +173,12 @@ export interface DirectoryHubOptions {
 export class ConversationDirectoryHub extends DirectoryCollection {
   private readonly controllers = new Map<TargetId, TargetDirectoryController>();
   private readonly offInventory: () => void;
-  private readonly memory: ForkTreeMemory;
+  readonly memory: ForkTreeMemory;
   private language: Locale;
   private focused: DirectoryFocus | undefined;
+  private foreground = true;
   private navigation = 0;
+  private waitingForInventory: (() => void) | undefined;
 
   constructor(private readonly options: DirectoryHubOptions) {
     super(options.now);
@@ -174,6 +217,7 @@ export class ConversationDirectoryHub extends DirectoryCollection {
       const profile = targetId === null ? undefined : profiles.get(targetId);
       const current = new Map<WorkspaceId, DirectoryProject>();
       const targetKind = targetId === null ? "local" : profile?.kind ?? "ssh";
+      const badge = profile && buildRemoteHostBadge(profile, inventory.statuses.find(item => item.id === targetId), this.language === "zh");
       if (targetId === null && model?.chatWorkspaceId) {
         current.set(model.chatWorkspaceId, {
           targetId, targetKind, workspaceId: model.chatWorkspaceId, name: translate(this.language, "pureChat.group"),
@@ -184,7 +228,8 @@ export class ConversationDirectoryHub extends DirectoryCollection {
         current.set(workspaceId, { targetId, targetKind, workspaceId, name: row.name, root: row.root });
       }
       for (const row of model?.workspaces ?? []) {
-        if (!link && profile?.workspaces && !current.has(row.workspaceId) && !controller.getProject(row.workspaceId)?.hasCatalog) continue;
+        if (!link && profile?.workspaces && !current.has(row.workspaceId) && !controller.getProject(row.workspaceId)?.hasCatalog
+          && !this.options.retained?.has(projectKey(targetId, row.workspaceId))) continue;
         current.set(row.workspaceId, {
           targetId, targetKind, workspaceId: row.workspaceId, name: row.name,
           ...(row.root && { root: row.root }), ...(row.unavailable && { unavailable: true }),
@@ -192,10 +237,16 @@ export class ConversationDirectoryHub extends DirectoryCollection {
       }
       for (const id of controller.projects.keys()) if (!current.has(id)) controller.removeProject(id);
       for (const project of current.values()) {
-        const store = controller.project(project);
+        const store = controller.project(badge ? { ...project, badge } : project);
+        const key = projectKey(targetId, project.workspaceId);
+        const cached = this.options.retained?.get(key);
+        if (!store.hasCatalog && cached) {
+          controller.restoreCached(store, cached);
+          this.options.retained?.delete(key);
+        }
         if (this.focused?.targetId === targetId && this.focused.workspaceId === project.workspaceId) {
-          controller.setFocused(project.workspaceId, this.focused.sessionId);
-          store.setActive(this.focused.sessionId, this.focused.draftId);
+          if (this.foreground) controller.setFocused(project.workspaceId, this.focused.sessionId);
+          store.setActive(this.focused.sessionId, this.focused.draftId, true);
         }
         projects.push(project);
       }
@@ -207,7 +258,7 @@ export class ConversationDirectoryHub extends DirectoryCollection {
   });
 
   setLanguage(language: Locale) {
-    if (language === this.language) return;
+    if (this.disposed || language === this.language) return;
     this.language = language;
     this.batch(() => {
       for (const controller of this.controllers.values()) controller.setLanguage(language);
@@ -226,8 +277,20 @@ export class ConversationDirectoryHub extends DirectoryCollection {
     this.focused = ref;
     if (!ref) return;
     const target = this.controllers.get(ref.targetId);
-    target?.setFocused(ref.workspaceId, ref.sessionId);
-    target?.getProject(ref.workspaceId)?.setActive(ref.sessionId, ref.draftId);
+    if (this.foreground) target?.setFocused(ref.workspaceId, ref.sessionId);
+    target?.getProject(ref.workspaceId)?.setActive(ref.sessionId, ref.draftId, true);
+  }
+
+  /** Losing OS focus keeps the selected row highlighted, but a turn that
+   * finishes while the operator is elsewhere is still unread. */
+  setWindowFocused(foreground: boolean) {
+    if (this.foreground === foreground) return;
+    this.foreground = foreground;
+    if (!this.focused) return;
+    const { targetId, workspaceId, sessionId } = this.focused;
+    const target = this.controllers.get(targetId);
+    if (foreground) target?.setFocused(workspaceId, sessionId);
+    else target?.setFocused();
   }
 
   markViewed(ref: SessionScope) { this.controllers.get(ref.targetId)?.markViewed(ref.workspaceId, ref.sessionId); }
@@ -238,15 +301,56 @@ export class ConversationDirectoryHub extends DirectoryCollection {
     for (const target of this.controllers.values()) target.tick();
   }
 
-  cancelNavigation() { this.navigation++; }
+  cancelNavigation() {
+    this.navigation++;
+    this.waitingForInventory?.();
+  }
 
-  async dispatch(action: DirectoryAction, target: DirectoryActionTarget): Promise<boolean> {
+  /** connect() completes transport synchronization before React commits its
+   * inventory. Wait for that publication instead of racing it with a lookup. */
+  private async committedLink(targetId: TargetId) {
+    const { targets } = this.options;
+    const read = () => targets.listConnectedTargets().find(item => item.targetId === targetId);
+    if (!read()) await new Promise<void>(resolve => {
+      const done = () => {
+        off();
+        this.waitingForInventory = undefined;
+        resolve();
+      };
+      const off = targets.subscribeInventory(() => {
+        const status = targets.getInventorySnapshot().inventory.statuses.find(item => item.id === targetId);
+        if (read() || !status || status.state === "failed" || status.state === "disconnected") done();
+      });
+      this.waitingForInventory = done;
+    });
+    return read();
+  }
+
+  owns(target: DirectoryActionTarget) {
+    const row = this.getProject(target.targetId, target.workspaceId)?.getRow(target.rowKey);
+    return !this.disposed && !!row && "capabilities" in row && row.capabilities === target.capabilities
+      && row.historyId === target.historyId && row.sessionId === target.sessionId && row.threadId === target.threadId
+      && row.draftId === target.draftId && row.leafId === target.leafId;
+  }
+
+  async reconnect(targetId: string) {
+    if (this.disposed || !this.options.connect) return false;
+    await this.options.connect(targetId);
+    if (this.disposed) return false;
+    await this.options.targets.readyClient(targetId);
+    return !this.disposed;
+  }
+
+  /** Navigation opens its own prepared document context, which must not be
+   * closed by the short-lived command dispatcher. */
+  async route(action: DirectoryAction, target: DirectoryActionTarget,
+    run: (client: StudioClient, current: () => boolean) => Promise<boolean>): Promise<boolean> {
     const { targetId, workspaceId, rowKey, capabilities } = target;
-    const handler = this.options.actions?.[action];
     const owner = this.controllers.get(targetId);
-    if (!handler || !owner || capabilities.source !== "real" || this.disposed) return false;
+    if (!owner || capabilities.source !== "real" || this.disposed) return false;
     const opening = action === "open";
-    const navigation = opening ? ++this.navigation : this.navigation;
+    if (opening) this.cancelNavigation();
+    const navigation = this.navigation;
     const current = () => !this.disposed && this.controllers.get(targetId) === owner
       && (!opening || navigation === this.navigation);
     if (!owner.connected) {
@@ -257,8 +361,8 @@ export class ConversationDirectoryHub extends DirectoryCollection {
     const client = await this.options.targets.readyClient(targetId);
     if (!current()) return false;
     if (!owner.connected && opening) {
-      const link = this.options.targets.listConnectedTargets().find(item => item.targetId === targetId);
-      if (!link || client !== link.client) return false;
+      const link = await this.committedLink(targetId);
+      if (!current() || !link || client !== link.client) return false;
       await owner.connect(client, link.generation);
     }
     const row = this.getProject(targetId, workspaceId)?.getRow(rowKey);
@@ -268,19 +372,46 @@ export class ConversationDirectoryHub extends DirectoryCollection {
     if (!opening && (capabilities.connection !== "connected" || capabilities.generation !== owner.connectionGeneration)) return false;
     if ((action === "reveal" || action === "openEditor") && !row.capabilities.localFiles) return false;
     const generation = owner.connectionGeneration;
-    const valid = () => current() && client === owner.client && generation === owner.connectionGeneration
-      && !!this.getProject(targetId, workspaceId)?.getRow(rowKey);
-    const performed = await withScopedWorkspace(client, row, async scoped => {
-      if (!valid()) return false;
-      await handler(row, scoped);
-      return true;
-    });
+    const valid = () => current() && client === owner.client && generation === owner.connectionGeneration && this.owns(row);
+    const performed = await run(client, valid);
     if (performed && opening && row.sessionId && valid()) owner.markViewed(workspaceId, row.sessionId);
     return performed;
   }
 
+  async dispatch(action: DirectoryAction, target: DirectoryActionTarget, handler = this.options.actions?.[action]): Promise<boolean> {
+    if (!handler) return false;
+    return this.route(action, target, (client, current) => withScopedWorkspace(client, target, async scoped => {
+      if (!current()) return false;
+      if ((action === "rename" || action === "pin") && target.sessionId) {
+        // A scoped selection may still be cold. The Runtime command must
+        // execute in the session named by the menu, including a local Chat.
+        const boot = (scoped as DirectoryClient).currentBootstrap?.() ?? await scoped.bootstrap();
+        if (!current()) return false;
+        if (boot.snapshot?.sessionId !== target.sessionId) {
+          const threadId = target.threadId ?? (boot.selected.sessionId === target.sessionId ? boot.selected.threadId : undefined);
+          await ensureSelectedSessionActive(scoped, { selectedSessionId: target.sessionId, ...(threadId && { selectedThreadId: threadId }) });
+          if (!current()) return false;
+        }
+      }
+      await handler(target, scoped);
+      return true;
+    }));
+  }
+
   override dispose() {
+    if (this.disposed) return;
+    this.cancelNavigation();
     this.offInventory();
+    const { retained } = this.options;
+    if (retained) {
+      retained.clear();
+      for (const [id, controller] of this.controllers) {
+        if (id === null) continue;
+        for (const store of controller.projects.values()) {
+          if (store.hasCatalog) retained.set(projectKey(id, store.workspaceId), store.cachedCatalog());
+        }
+      }
+    }
     super.dispose();
     for (const target of this.controllers.values()) target.dispose();
     this.controllers.clear();

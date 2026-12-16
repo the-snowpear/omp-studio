@@ -1,3 +1,5 @@
+@import "./directory.css";
+
 /* ============================================================
    OMP Studio — 复合侧栏
    左上操作区 / 项目+对话 / 可拖分隔 / 文件树 / 左下 OMP 状态
@@ -162,7 +164,7 @@
 
 /* Conversation row menus are portaled to the surface document. */
 #projectList { contain: layout style; }
-.sidebar:has(> .dock-left-cards[data-motion]) #projectList { overflow-anchor: none; }
+#projectList { overflow-anchor: none; }
 .sb-directory { min-height: calc(100% + var(--sb-scroll-floor, 0px)); }
 .sb-scroll {
   flex: 1;
@@ -194,9 +196,6 @@
 }
 .sb-chat-toggle[aria-expanded="true"] .sb-chat-chev { rotate: 90deg; }
 .sb-chat-toggle:hover .sb-chat-chev { color: var(--text-3); }
-#chatSectionRows:not([hidden]) { animation: var(--motion-unfold); }
-#chatSection { margin-bottom: var(--sp-6); }
-#chatSection .thread { padding-inline-start: var(--sp-8); }
 #projectList .sb-head-actions { opacity: 1; }
 .sb-chat-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-4); }
 
@@ -221,19 +220,6 @@
   border-radius: var(--r-8);
   cursor: pointer;
 }
-/* 悬停操作区：最右 +（在此项目下新建文件），其左 ⋯（更多）。功能未接入，仅占位。
-   display:none 时不在 tab 序里；:focus-within 让键盘聚焦操作按钮后保持可见
-   （与 .tree-row .fop 同一规则）。 */
-.p-actions {
-  display: none;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-  padding-right: var(--sp-4);
-}
-.project-head-row:hover .p-actions,
-.project-head-row:focus-within .p-actions { display: inline-flex; }
-.p-actions .icon-btn { width: 20px; height: 20px; }
 /* 本机文件夹与远端系统图标共用一个槽位，悬停或聚焦时原位切换为展开箭头。 */
 .project-head .tw {
   width: 15px;
@@ -244,7 +230,6 @@
   flex: none;
 }
 .project-head .tw .icon { width: 15px; height: 15px; }
-.project-head .tw .tw-chev { display: none; }
 .project-head .tw .tw-folder {
   display: inline-flex;
   color: var(--icon-folder);
@@ -255,10 +240,6 @@
 .project-head .tw .brand { width: 14px; height: 14px; color: var(--text); }
 .project-head[data-remote-tone="offline"] .tw-folder { filter: grayscale(1) contrast(0.65); }
 .project-head[data-remote-tone="offline"] .brand { color: var(--text-faint); }
-.project-head-row:hover .tw .tw-folder,
-.project-head-row:focus-within .tw .tw-folder { display: none; }
-.project-head-row:hover .tw .tw-chev,
-.project-head-row:focus-within .tw .tw-chev { display: inline-flex; }
 .project-head .p-label {
   display: flex;
   align-items: center;
@@ -373,33 +354,6 @@
   overflow-wrap: anywhere;
 }
 .t-actions .icon-btn { width: 20px; height: 20px; }
-/* 悬停态坐标推导（相对【行】右缘，再换算到【标题盒】右缘）：
-   .t-actions 距行右缘 4px（--sp-4），宽 42px（20 + 2 + 20），
-   ⋯ 左缘 = 4 + 42 = 46px；加 2px 余量 → 完全透明点在行右缘 48px 处。
-   时间戳收 0 后，标题右缘距行右缘 = .thread 右内边距 8px（--sp-8），
-   换算标题坐标：clear = 48 - 8 = 40px，带宽 18px → fade = 58px。
-   即：文字恰好在 ⋯ 按钮左缘前完全消失，之前保持可见。 */
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-meta,
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-wait {
-  opacity: 0;
-  max-width: 0;
-  /* 宽度归零后抵消 flex gap，标题右缘仍对齐 --sp-8 内边距。 */
-  margin-left: calc(-1 * var(--sp-6));
-}
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-wait {
-  padding-inline: 0;
-  border-width: 0;
-  visibility: hidden;
-}
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-title {
-  --title-fade: 58px;
-  --title-clear: 40px;
-}
-/* 等待态按胶囊实际语言宽度让出空间，悬停不额外为操作按钮留白。 */
-.thread-row[data-trailing-hover="keep"] .t-title {
-  --title-fade: 18px;
-  --title-clear: 0px;
-}
 @property --title-fade {
   syntax: "<length>";
   inherits: false;
@@ -409,29 +363,6 @@
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
-}
-/* 悬停自动滚读：长标题被右侧操作按钮遮挡时，文本滑到「尾端抵达渐隐带
-   起点」为止（完全可读的右边界），到头即停、不循环。终点位移在【悬停态
-   声明】里计算：100cqw = 标题盒宽 C（.t-title 的 container-type 提供），
-   transform 的 100% = 文本自身宽 W，终点 = C − W − 58px（58 = 悬停态
-   渐隐带宽，用字面量：--title-fade 注册为 inherits:false，子元素取不到）；
-   未溢出时被 min() 钳到 0，短标题纹丝不动（长标题位移为负 = 向左滚，
-   短标题为正 = 恒为 0）。
-   用 transition 而不是 @keyframes：cqw 写进 keyframes 时 Chromium 可能
-   回退按视口解析，终点恒为正、被钳 0，表现为完全不动；普通声明里的
-   cqw 在 computed-value 阶段稳定按容器解析。transition 只挂在悬停态，
-   移开悬停基态无过渡，瞬时复位；延时比 tooltip 的意图确认（--tip-delay）
-   再晚一拍（--dur-slower），确认是真的在阅读这行才开始滚。 */
-.thread .t-scroll {
-  display: inline-block;
-  white-space: nowrap;
-}
-.thread-row[data-trailing-hover]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-scroll {
-  transform: translateX(min(100cqw - 100% - 58px, 0px));
-  transition: transform var(--dur-marquee) var(--ease-out) calc(var(--tip-delay) + var(--dur-slower));
-}
-.thread-row[data-trailing-hover="keep"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-scroll {
-  transform: translateX(min(100cqw - 100% - 18px, 0px));
 }
 /* 「展开更多」：第 7 位起的出现口，与会话标题同左缘（文件夹槽 + gap）。 */
 .load-more {
@@ -458,11 +389,7 @@
      flex 分配（flex:1 1 0 + min-width:0），不依赖内容，inline-size
      包含在此无副作用。 */
   container-type: inline-size;
-  /* 右缘渐隐遮罩的两端做成变量，坐标相对【标题盒】右缘：--title-fade 是
-     渐隐带起点（不透明边界），--title-clear 是完全透明点，带宽 18px。
-     常态 clear=0：渐隐到标题右缘，只负责截断软化。悬停态换算见下方
-     .thread-row:hover 覆盖处的坐标推导。@property 注册后两个长度随
-     transition 平滑滑动；不支持的环境退化为瞬切，遮罩仍生效。 */
+  /* 右缘遮罩随行尾槽位平滑移动，标题盒宽度保持不变。 */
   --title-fade: 18px;
   --title-clear: 0px;
   mask-image: linear-gradient(to right, #000 calc(100% - var(--title-fade)), transparent calc(100% - var(--title-clear)));
@@ -476,12 +403,6 @@
   margin-left: 0;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  /* 悬停时宽度收到 0（与图标淡入同步），让标题右缘到行右缘的距离恒为
-     .thread 的 8px 右内边距——标题遮罩坐标才有精确解。max-width 用 80px
-     上限（shrink-to-fit，常态不影响实际宽度），overflow 防收窄时换行。 */
-  overflow: hidden;
-  max-width: 80px;
-  transition: opacity var(--dur-fast) var(--ease-out), max-width var(--dur-fast) var(--ease-out), margin-left var(--dur-fast) var(--ease-out);
 }
 .thread .t-meta.is-draft {
   display: inline-flex;
@@ -500,23 +421,17 @@
   color: var(--text-3);
 }
 .thread .t-badges { display: flex; gap: 3px; align-items: center; flex: none; }
-/* 状态胶囊参与行布局。被动状态与元数据一起淡出收宽，等待态持续可见。 */
+/* 阻断态胶囊留在原位。 */
 .t-wait {
   position: static;
   flex: 0 0 auto;
-  max-width: 60%;
+  max-inline-size: 100%;
   margin-left: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
   border-radius: var(--r-full);
-  transition: opacity var(--dur-fast) var(--ease-out),
-    max-width var(--dur-fast) var(--ease-out),
-    margin-left var(--dur-fast) var(--ease-out),
-    padding-inline var(--dur-fast) var(--ease-out),
-    border-width var(--dur-fast) var(--ease-out),
-    visibility var(--dur-fast) var(--ease-out);
 }
 /* 比 chip.xs 更高更宽，字号仍是 10.5px。 */
 .t-wait.chip.xs {
@@ -563,76 +478,6 @@
   justify-content: center;
 }
 
-/* ---------- 分叉树 ----------
-   分叉收在来源会话下，每层缩进 --fork-indent。连线由三段拼成：来源行
-   状态列中心往下的短茎（行 ::after）；每个分叉行上半段的弯钩（行
-   ::before，竖边 + 圆角底边）；非末位分叉家族整高的竖轨（家族
-   ::before），把下一个兄弟接上。线色与侧栏底色预混成实色，几段叠在
-   一起不会变深；画在行底色之上，悬停与选中时线也不断。 */
-.sb-directory {
-  --fork-indent: 15px;
-  /* 状态列中心：.thread 左内边距 + 14px 列宽的一半，再退半个线宽。 */
-  --fork-rail: calc(var(--sp-8) + 6.5px);
-  --fork-line: color-mix(in srgb, var(--text) 15%, var(--bg-inset));
-  --fork-line-hot: color-mix(in srgb, var(--text) 38%, var(--bg-inset));
-  --fork-line-active: color-mix(in srgb, var(--accent) 60%, var(--bg-inset));
-}
-.fork-family { position: relative; }
-.fork-kids { padding-left: var(--fork-indent); animation: var(--motion-unfold); }
-.fork-family:has(> .fork-kids) > .thread-row::after,
-.fork-kids > .fork-family:not(:last-child)::before {
-  content: "";
-  position: absolute;
-  width: 1px;
-  background: var(--wire, var(--fork-line));
-  pointer-events: none;
-  transition: background-color var(--dur-fast) var(--ease);
-}
-.fork-family:has(> .fork-kids) > .thread-row::after {
-  z-index: 1;
-  left: var(--fork-rail);
-  top: calc(50% + 6px);
-  bottom: 0;
-}
-.fork-kids > .fork-family:not(:last-child)::before {
-  left: calc(var(--fork-rail) - var(--fork-indent));
-  top: 0;
-  bottom: 0;
-}
-/* 状态列空着时钩子穿过它伸到标题前；列里有记号（转圈、错误、分叉节点）
-   时收到列前，记号就是这一支的端点。 */
-.fork-kids > .fork-family > .thread-row::before {
-  content: "";
-  position: absolute;
-  z-index: 1;
-  left: calc(var(--fork-rail) - var(--fork-indent));
-  top: 0;
-  height: 50%;
-  width: calc(var(--fork-indent) + var(--sp-8) + 14px - var(--fork-rail));
-  border-left: 1px solid var(--wire, var(--fork-line));
-  border-bottom: 1px solid var(--wire, var(--fork-line));
-  border-bottom-left-radius: var(--r-4);
-  pointer-events: none;
-  transition: width var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease);
-}
-.fork-kids > .fork-family > .thread-row:has(.t-gutter > *)::before {
-  width: calc(var(--fork-indent) + var(--sp-8) - var(--fork-rail));
-}
-/* 指向一行：它回到来源的那条路、它伸向自己分叉的几支一起变深。当前会话
-   的来路常亮强调色，写在后面，悬停别处时不被盖掉。 */
-.fork-kids > .fork-family:has(.thread-row:hover) > .thread-row::before,
-.fork-kids > .fork-family:has(~ .fork-family .thread-row:hover)::before,
-.fork-family:has(> .fork-kids .thread-row:hover) > .thread-row::after,
-.fork-family > .thread-row:hover::after,
-.fork-family:has(> .thread-row:hover) > .fork-kids > .fork-family > .thread-row::before,
-.fork-family:has(> .thread-row:hover) > .fork-kids > .fork-family:not(:last-child)::before {
-  --wire: var(--fork-line-hot);
-}
-.fork-kids > .fork-family:has(.thread.active) > .thread-row::before,
-.fork-kids > .fork-family:has(~ .fork-family .thread.active)::before,
-.fork-family:has(> .fork-kids .thread.active) > .thread-row::after {
-  --wire: var(--fork-line-active);
-}
 /* 来源行状态列里的节点：展开时空心，收起时实心。 */
 .thread .t-node {
   --node: var(--glyph-faint);
@@ -697,9 +542,6 @@
   animation: var(--motion-reveal), omp-mm-flash var(--dur-flash) var(--ease-out);
 }
 
-/* Leave room for the title and actions even in long chains. */
-.fork-kids .fork-kids .fork-kids .fork-kids { --fork-indent: 8px; }
-.fork-kids .fork-kids .fork-kids .fork-kids .fork-kids .fork-kids { --fork-indent: 0px; }
 .fork-path .t-path {
   display: flex;
   align-items: center;
@@ -718,8 +560,6 @@
 .fork-path .t-gutter { display: inline-flex; flex: none; width: 14px; justify-content: center; }
 .fork-path .t-path-current { flex: none; font-size: var(--fs-11); color: var(--blue); }
 .fork-path .t-title { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.fork-path:is(:hover, :focus-within) .t-path { padding-right: var(--sp-32); }
-.fork-path:is(:hover, :focus-within) .t-path-current { display: none; }
 .fork-path-preview {
   margin: var(--sp-4) var(--sp-8) var(--sp-8);
   padding: var(--sp-8);
@@ -875,7 +715,7 @@
   font-size: var(--fs-11);
   font-weight: var(--fw-semibold);
   line-height: 1;
-  /* 文件行悬停时徽章淡出并收宽，给浮层按钮让位（同 .thread .t-meta）。
+  /* 文件行悬停时徽章淡出并收宽，给浮层按钮让位。
      max-width 上限取字母实际宽度之上，常态不影响；min/max 同时过渡，
      收窄过程字母被 overflow 裁住。 */
   overflow: hidden;
@@ -953,11 +793,7 @@
   inherits: false;
   initial-value: 0px;
 }
-/* 项目对话列表与 Explorer 文件夹共用同一套对称展开/收起 + 逐条差异入场动效：
-   容器用 grid-template-rows: 0fr <-> 1fr 丝滑推进/收回，子项按次序微滞后滑入，
-   收起时子项零延迟同步轻收，与容器折合保持一致节奏。 */
-.tree-children,
-.project-body {
+.tree-children {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
@@ -967,8 +803,7 @@
     opacity var(--dur) var(--ease-in),
     visibility 0s var(--ease) var(--dur-slower);
 }
-.tree-row.open + .tree-children,
-.project-body[data-open="true"] {
+.tree-row.open + .tree-children {
   grid-template-rows: 1fr;
   opacity: 1;
   visibility: visible;
@@ -977,45 +812,33 @@
     opacity var(--dur-slow) var(--ease-out),
     visibility 0s var(--ease);
 }
-.tree-children-inner,
-.project-body-inner {
+.tree-children-inner {
   overflow: hidden;
   min-height: 0;
 }
-.tree-children-inner > *,
-.project-body-inner > * {
+.tree-children-inner > * {
   opacity: 0;
   transform: translate(calc(var(--shift-sm) * -1), calc(var(--shift-xs) * -1));
   transition:
     opacity var(--dur) var(--ease-in),
     transform var(--dur) var(--ease-in);
 }
-.tree-row.open + .tree-children > .tree-children-inner > *,
-.project-body[data-open="true"] > .project-body-inner > * {
+.tree-row.open + .tree-children > .tree-children-inner > * {
   opacity: 1;
   transform: translate(0, 0);
   transition:
     opacity var(--dur-slower) var(--ease-nav),
     transform var(--dur-slower) var(--ease-nav);
 }
-.tree-row.open + .tree-children > .tree-children-inner > :nth-child(2),
-.project-body[data-open="true"] > .project-body-inner > :nth-child(2) { transition-delay: calc(var(--dur-tactile) * 0.3); }
-.tree-row.open + .tree-children > .tree-children-inner > :nth-child(3),
-.project-body[data-open="true"] > .project-body-inner > :nth-child(3) { transition-delay: calc(var(--dur-tactile) * 0.6); }
-.tree-row.open + .tree-children > .tree-children-inner > :nth-child(4),
-.project-body[data-open="true"] > .project-body-inner > :nth-child(4) { transition-delay: calc(var(--dur-tactile) * 0.9); }
-.tree-row.open + .tree-children > .tree-children-inner > :nth-child(5),
-.project-body[data-open="true"] > .project-body-inner > :nth-child(5) { transition-delay: calc(var(--dur-tactile) * 1.2); }
-.tree-row.open + .tree-children > .tree-children-inner > :nth-child(6),
-.project-body[data-open="true"] > .project-body-inner > :nth-child(6) { transition-delay: calc(var(--dur-tactile) * 1.5); }
-.tree-row.open + .tree-children > .tree-children-inner > :nth-child(7),
-.project-body[data-open="true"] > .project-body-inner > :nth-child(7) { transition-delay: calc(var(--dur-tactile) * 1.8); }
-.tree-row.open + .tree-children > .tree-children-inner > :nth-child(8),
-.project-body[data-open="true"] > .project-body-inner > :nth-child(8) { transition-delay: calc(var(--dur-tactile) * 2.1); }
-.tree-row.open + .tree-children > .tree-children-inner > :nth-child(9),
-.project-body[data-open="true"] > .project-body-inner > :nth-child(9) { transition-delay: calc(var(--dur-tactile) * 2.4); }
-.tree-row.open + .tree-children > .tree-children-inner > :nth-child(n+10),
-.project-body[data-open="true"] > .project-body-inner > :nth-child(n+10) { transition-delay: calc(var(--dur-tactile) * 2.7); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(2) { transition-delay: calc(var(--dur-tactile) * 0.3); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(3) { transition-delay: calc(var(--dur-tactile) * 0.6); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(4) { transition-delay: calc(var(--dur-tactile) * 0.9); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(5) { transition-delay: calc(var(--dur-tactile) * 1.2); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(6) { transition-delay: calc(var(--dur-tactile) * 1.5); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(7) { transition-delay: calc(var(--dur-tactile) * 1.8); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(8) { transition-delay: calc(var(--dur-tactile) * 2.1); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(9) { transition-delay: calc(var(--dur-tactile) * 2.4); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(n+10) { transition-delay: calc(var(--dur-tactile) * 2.7); }
 .tree-new-row {
   display: flex;
   align-items: center;

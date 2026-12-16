@@ -10,11 +10,14 @@ import { useCallback, useEffect, useRef } from "react";
 import type {
   ResidentSessionRow,
   ResidentsReadModel,
+  SessionId,
+  WorkspaceId,
   WorkspaceListReadModel,
 } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import type { ProjectHistoryCache } from "../sidebar/useProjectHistories";
-import { isPlaceholderSessionTitle } from "../sidebar/provisionalThread";
+import { isPlaceholderSessionTitle } from "../sidebar/sessionTitle";
+import type { ConversationDirectoryHub } from "../sidebar/directory/directoryHub";
 import {
   desktopNotice,
   notifyAskConfirmation,
@@ -51,7 +54,8 @@ export interface ActivityCoordinatorInput {
   readonly workspaces: WorkspaceListReadModel | undefined;
   readonly selectedWorkspaceId: string | undefined;
   readonly focusedSessionId: string | undefined;
-  readonly projectHistories: ProjectHistoryCache;
+  readonly directory?: ConversationDirectoryHub | undefined;
+  readonly projectHistories?: ProjectHistoryCache;
   readonly notifyLongTasks: boolean;
   readonly notifyLongTaskMinutes: number;
 }
@@ -72,6 +76,7 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
     workspaces,
     selectedWorkspaceId,
     focusedSessionId,
+    directory,
     projectHistories,
     notifyLongTasks,
     notifyLongTaskMinutes,
@@ -106,7 +111,8 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
     (sessionId: string | undefined, workspaceId: string | undefined, fallback?: string): string | undefined => {
       if (fallback && !isPlaceholderSessionTitle(fallback)) return fallback;
       if (sessionId && workspaceId) {
-        const hit = projectHistories[workspaceId]?.model?.entries.find((e) => String(e.sessionId) === sessionId);
+        const hit = directory?.getProject(targetId, workspaceId as WorkspaceId)?.getEntry(sessionId as SessionId)
+          ?? projectHistories?.[workspaceId]?.model?.entries.find((e) => String(e.sessionId) === sessionId);
         if (hit?.title && !isPlaceholderSessionTitle(hit.title)) return hit.title;
       }
       if (sessionId && snapshot?.sessionId === sessionId && snapshot.sessionTitle && !isPlaceholderSessionTitle(snapshot.sessionTitle)) {
@@ -114,7 +120,7 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
       }
       return fallback;
     },
-    [projectHistories, snapshot?.sessionId, snapshot?.sessionTitle],
+    [directory, targetId, projectHistories, snapshot?.sessionId, snapshot?.sessionTitle],
   );
 
   // Sync focused session identity (only while on the workbench conversation view)
@@ -127,12 +133,13 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
     const markFocusedRead = () => {
       if (typeof document !== "undefined" && document.hasFocus()) {
         activityHub.markSessionRead(effectiveFocusedId);
+        if (selectedWorkspaceId) directory?.markViewed({ targetId, workspaceId: selectedWorkspaceId as WorkspaceId, sessionId: effectiveFocusedId as SessionId });
       }
     };
     markFocusedRead();
     window.addEventListener("focus", markFocusedRead);
     return () => window.removeEventListener("focus", markFocusedRead);
-  }, [isFocusedWindow, isConversationFocused, preview, focusedSessionId, targetId]);
+  }, [isFocusedWindow, isConversationFocused, preview, focusedSessionId, targetId, directory, selectedWorkspaceId]);
 
   // Single-session Plan review notification (also covers older Hosts without residents roster).
   useEffect(() => {

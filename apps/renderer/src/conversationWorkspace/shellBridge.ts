@@ -19,7 +19,8 @@ export type WorkbenchShellBinding = {
   route: Route;
   titlebar: ComponentProps<typeof Titlebar>;
   nav: ComponentProps<typeof AppNavRail>;
-  sidebar: ComponentProps<typeof AppSidebar>;
+  // The persistent shell supplies the directory independently of document publications.
+  sidebar: Omit<ComponentProps<typeof AppSidebar>, "directory">;
   sessionReferences: Omit<ComponentProps<typeof SessionReferencesProvider>, "children">;
 };
 

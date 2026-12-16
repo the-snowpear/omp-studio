@@ -3,6 +3,7 @@ import type {
   SessionHistoryBranchSummary, SessionHistoryEntry, SessionId, StudioClient, ThreadId, WorkspaceId,
 } from "@omp-studio/client-contract";
 import type { SessionKind } from "@omp-studio/studio-protocol";
+import type { RemoteHostBadgeInfo } from "../../workspaces/remoteHostBadge";
 
 export type TargetId = string | null;
 export type SessionScopeKey = `s:${string}\0${string}\0${string}`;
@@ -22,6 +23,7 @@ export interface DirectoryProject extends ProjectScope {
   readonly name: string;
   readonly root?: string;
   readonly targetKind?: "local" | "ssh" | "wsl";
+  readonly badge?: RemoteHostBadgeInfo;
   readonly unavailable?: boolean;
 }
 
@@ -77,6 +79,7 @@ export interface DirectoryTransition {
 }
 
 export type DirectoryEntry = SessionDirectoryIndexEntry;
+export type SessionMutationEntry = Pick<SessionHistoryEntry, "sessionId" | "threadId" | "historyId" | "title" | "sessionKind">;
 export type DirectoryBranches = ReadonlyMap<SessionId, readonly SessionHistoryBranchSummary[]>;
 export interface DirectoryCatalog {
   readonly entries: readonly DirectoryEntry[];
@@ -85,6 +88,7 @@ export interface DirectoryCatalog {
   readonly details?: DirectoryBranches;
   /** Older history.list rows sometimes have only a history and thread ID. */
   readonly historyOnly?: readonly SessionHistoryEntry[];
+  readonly legacyEntries?: ReadonlyMap<string, SessionHistoryEntry>;
 }
 
 export interface DirectoryThread extends DirectoryActionTarget, DirectoryRank {
@@ -93,6 +97,8 @@ export interface DirectoryThread extends DirectoryActionTarget, DirectoryRank {
   readonly title: string;
   readonly lifecycle: DirectoryLifecycle;
   readonly completed: boolean;
+  readonly compacting?: boolean;
+  readonly leaving?: boolean;
   readonly errored: boolean;
   readonly active: boolean;
   readonly hasDraft: boolean;
@@ -114,7 +120,7 @@ export interface TreePosition {
   readonly folded: boolean;
   readonly forks: number;
   readonly foldKey?: string;
-  readonly source?: { readonly rowKey: RowKey; readonly attached: boolean; readonly path: readonly string[] };
+  readonly source?: { readonly rowKey: RowKey; readonly title: string; readonly attached: boolean; readonly path: readonly string[] };
 }
 
 export interface UnifiedConversationRow extends DirectoryThread, TreePosition {
@@ -128,11 +134,13 @@ export interface DirectoryPathRow extends DirectoryActionTarget, TreePosition {
   readonly branch: SessionHistoryBranchSummary;
   readonly number: number;
   readonly active: boolean;
+  readonly running: boolean;
 }
 export interface ProjectHeaderRow extends DirectoryActionTarget {
   readonly kind: "project-head";
   readonly project: DirectoryProject;
   readonly expanded: boolean;
+  readonly current: boolean;
   readonly demoLabel?: string;
 }
 export interface OfflineBannerRow extends ProjectScope {

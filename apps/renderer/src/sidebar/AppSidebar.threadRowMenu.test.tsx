@@ -1,31 +1,15 @@
-/** @vitest-environment jsdom */
-
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ComponentProps } from "react";
-import type { EnvironmentId, HistoryEntryId, SessionHistoryEntry, SessionId, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
-import { AppSidebar } from "../App";
-import { DockProvider } from "../dock/DockContext";
-import { WORKBENCH_PANELS } from "../panels/registry";
-import { I18nProvider } from "../i18n";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { EnvironmentId, HistoryEntryId, SessionHistoryEntry, SessionId, ThreadId } from "@omp-studio/client-contract";
 import { zh } from "../i18n/locales/zh";
 import { PLATFORM } from "../platform";
-import { PreviewModeProvider } from "../preview/PreviewContext";
-import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
-
-vi.mock("../TerminalPane", () => ({ TerminalPane: () => null }));
+import { A as workspaceId, resident as residentRow } from "./directory/__tests__/fixture";
+import { mountSidebar, type SidebarProps } from "./directory/__tests__/sidebarFixture";
 
 // 目录项标签随平台变（fileManagerName），用 i18n 字典推导精确值——
 // 项目行菜单还带「在终端中打开」，正则 /中打开$/ 不再唯一。
 const explorerLabel = zh.shell.openInExplorer.replace("{fileManager}",
   PLATFORM === "darwin" ? zh.shell.fileManagerMac : PLATFORM === "linux" ? zh.shell.fileManagerLinux : zh.shell.fileManagerWindows);
-
-afterEach(() => {
-  cleanup();
-  window.localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY);
-});
-
-const workspaceId = "workspace-a" as WorkspaceId;
 
 const historyEntry: SessionHistoryEntry = {
   historyId: "history-1" as HistoryEntryId,
@@ -39,77 +23,26 @@ const historyEntry: SessionHistoryEntry = {
   status: "active",
 };
 
-function baseState() {
-  return {
-    loading: false,
-    route: "workbench",
-    events: [],
-    model: {
-      workspaces: {
-        workspaces: [{
-          workspaceId,
-          name: "omp-studio",
-          lastOpenedAt: "2026-08-25T00:00:00.000Z",
-          active: true,
-        }],
-        activeWorkspaceId: workspaceId,
-      },
-    },
-  } as ComponentProps<typeof AppSidebar>["state"];
-}
-
 function baseChrome() {
-  return {
-    collapsed: false,
-    skillsOpen: false,
-    explorerOpen: false,
-    expandedProjects: new Set([`local:${workspaceId}`]),
-    provisionalThreads: [],
-    activeProvisionalSessionId: undefined,
-    theme: "light",
-    sidebarWidth: 272,
-    splitRatio: 0.46,
-    selectedHistoryId: null,
-    selectedProject: null,
-    skillsEnabledCount: 0,
-    previewProjectId: "p1",
-    previewThreadId: "t0",
-    projectThreadLimits: {},
-    hiddenPreviewThreads: new Set<string>(),
-  } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
-}
-
-const client = {
-  query: vi.fn(),
-  command: vi.fn(),
-  subscribe: vi.fn(() => () => undefined),
-  bootstrap: vi.fn(),
-  close: vi.fn(),
-} as unknown as ComponentProps<typeof AppSidebar>["client"];
-
-function renderSidebar({ preview, chrome, state }: {
-  preview: boolean;
-  chrome: ComponentProps<typeof AppSidebar>["chrome"];
-  state: ComponentProps<typeof AppSidebar>["state"];
-}) {
-  window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
-  render(
-    <I18nProvider forcedLanguage="zh">
-      <PreviewModeProvider switchEnabled><DockProvider definitions={WORKBENCH_PANELS}>
-        <AppSidebar
-          state={state}
-          chrome={chrome}
-          client={client}
-          onRoute={() => undefined}
-          onOpenAppUpdateDialog={() => undefined}
-        />
-      </DockProvider></PreviewModeProvider>
-    </I18nProvider>,
-  );
+  return { collapsed: false, skillsOpen: false, explorerOpen: false, sidebarWidth: 272, splitRatio: 0.46,
+    skillsEnabledCount: 0, theme: "light" } as SidebarProps["chrome"];
 }
 
 describe("AppSidebar thread row more menu", () => {
-  it("opens project actions from the project row more button", () => {
+  it("resolves a full legacy document only when opening an indexed session", async () => {
+    const onSelectThread = vi.fn();
+    const view = await mountSidebar({ chrome: { onSelectThread },
+      entries: [{ ...historyEntry, sessionId: historyEntry.sessionId!, pinned: false, localBranchCount: 0 }],
+    });
+    const read = view.server.reads["history.list"];
+    read.mockReturnValue({ entries: [historyEntry], total: 1 });
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("已有会话"));
+    await waitFor(() => expect(onSelectThread).toHaveBeenCalledWith(historyEntry, workspaceId));
+    expect(read).toHaveBeenCalledExactlyOnceWith({ workspaceId, sessionId: historyEntry.sessionId, limit: 1 });
+  });
+
+  it("opens project actions from the project row more button", async () => {
     const project = { id: workspaceId, name: "omp-studio" };
     const onStartChatInProject = vi.fn();
     const onOpenProjectInEditor = vi.fn();
@@ -123,8 +56,8 @@ describe("AppSidebar thread row more menu", () => {
       onOpenProjectInEditor,
       onOpenProjectDirectory,
       onToggleProject,
-    } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
-    renderSidebar({ preview: false, chrome, state: baseState() });
+    } as unknown as SidebarProps["chrome"];
+    await mountSidebar({ chrome });
 
     const row = screen.getByRole("button", { name: project.name }).closest(".project-head-row");
     expect(row).not.toBeNull();
@@ -138,25 +71,13 @@ describe("AppSidebar thread row more menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("opens the top-bar thread actions on a history row and routes the pick to onThreadRowAction", () => {
+  it("opens the top-bar thread actions on a history row and routes the pick to onThreadRowAction", async () => {
     const onThreadRowAction = vi.fn();
     const chrome = {
       ...baseChrome(),
-      projectHistories: {
-        [String(workspaceId)]: {
-          status: "ready",
-          requestedLimit: 6,
-          model: { entries: [historyEntry], total: 1 },
-        },
-      },
       onThreadRowAction,
-    } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
-    // 行级会话动作与顶栏同语义：需要真实 Runtime 快照才可用。
-    const state = {
-      ...baseState(),
-      clientState: { connection: {}, interaction: {}, entities: { snapshot: { sessionId: "session-other" } } },
-    } as unknown as ComponentProps<typeof AppSidebar>["state"];
-    renderSidebar({ preview: false, chrome, state });
+    } as unknown as SidebarProps["chrome"];
+    await mountSidebar({ chrome, legacy: [historyEntry] });
 
     // 行按钮可访问名 = 标题 + 相对时间，用正则匹配标题；项目头也有同名 ⋯，必须先锁定行。
     const row = screen.getByRole("button", { name: new RegExp(historyEntry.title as string) }).closest(".thread-row");
@@ -175,17 +96,16 @@ describe("AppSidebar thread row more menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("keeps preview demo rows honest: session actions disabled, archive stays local", () => {
+  it("keeps preview demo rows honest: session actions disabled, archive stays local", async () => {
     const onArchivePreviewThread = vi.fn();
     const base = baseChrome();
     const chrome = {
       ...base,
-      expandedProjects: new Set([base.previewProjectId]),
       onArchivePreviewThread,
-    } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
-    renderSidebar({ preview: true, chrome, state: baseState() });
+    } as unknown as SidebarProps["chrome"];
+    await mountSidebar({ preview: true, chrome });
 
-    const row = screen.getByRole("button", { name: /新建对话（空白）/ }).closest(".thread-row");
+    const row = screen.getByRole("button", { name: /Audit and fix OSS/ }).closest(".thread-row");
     expect(row).not.toBeNull();
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "更多操作" }));
 
@@ -195,29 +115,18 @@ describe("AppSidebar thread row more menu", () => {
     expect(fork.getAttribute("data-tip")).toBe("预览模式下不可用");
 
     fireEvent.click(within(menu).getByRole("menuitem", { name: "归档会话" }));
-    expect(onArchivePreviewThread).toHaveBeenCalledWith("t0");
+    expect(onArchivePreviewThread).toHaveBeenCalledWith("t2");
   });
 
-  it("opens the same menu at the cursor on row right-click", () => {
+  it("opens the same menu at the cursor on row right-click", async () => {
     const onThreadRowAction = vi.fn();
     const onDeleteThread = vi.fn();
     const chrome = {
       ...baseChrome(),
-      projectHistories: {
-        [String(workspaceId)]: {
-          status: "ready",
-          requestedLimit: 6,
-          model: { entries: [historyEntry], total: 1 },
-        },
-      },
       onThreadRowAction,
       onDeleteThread,
-    } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
-    const state = {
-      ...baseState(),
-      clientState: { connection: {}, interaction: {}, entities: { snapshot: { sessionId: "session-other" } } },
-    } as unknown as ComponentProps<typeof AppSidebar>["state"];
-    renderSidebar({ preview: false, chrome, state });
+    } as unknown as SidebarProps["chrome"];
+    await mountSidebar({ chrome, legacy: [historyEntry] });
 
     const row = screen.getByRole("button", { name: new RegExp(historyEntry.title as string) }).closest(".thread-row");
     expect(row).not.toBeNull();
@@ -242,16 +151,13 @@ describe("AppSidebar thread row more menu", () => {
     { name: "current streaming session", resident: false, phase: "running", blocked: false },
     { name: "background streaming resident", resident: true, phase: "running", blocked: false },
     { name: "background compacting resident", resident: true, phase: "compacting", blocked: true },
-  ])("keeps the right Fork gate for a saved $name", ({ resident, phase, blocked }) => {
+  ])("keeps the right Fork gate for a saved $name", async ({ resident, phase, blocked }) => {
     const onThreadRowAction = vi.fn();
     const chrome = { ...baseChrome(), compactPending: false, onThreadRowAction,
-      projectHistories: { [String(workspaceId)]: { status: "ready", requestedLimit: 6, model: { entries: [historyEntry], total: 1 } } },
-    } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
-    const state = { ...baseState(), clientState: { connection: {}, interaction: {}, entities: {
-      snapshot: { sessionId: resident ? "another-session" : historyEntry.sessionId, isStreaming: !resident, isCompacting: false },
-      ...(resident ? { residents: { residents: [{ sessionId: historyEntry.sessionId, workspaceId, phase }] } } : {}),
-    } } } as unknown as ComponentProps<typeof AppSidebar>["state"];
-    renderSidebar({ preview: false, chrome, state });
+    } as unknown as SidebarProps["chrome"];
+    await mountSidebar({ chrome, legacy: [historyEntry],
+      residents: [residentRow("session-1", phase as "running" | "compacting")],
+      ...(!resident && { active: historyEntry.sessionId! }) });
     const row = screen.getByRole("button", { name: new RegExp(historyEntry.title as string) }).closest(".thread-row")!;
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "更多操作" }));
     const fork = screen.getByRole("menuitem", { name: "Fork 当前对话" }) as HTMLButtonElement;

@@ -28,7 +28,7 @@ afterEach(async () => {
   __resetAppSettingsForTests(null);
 });
 
-/** 预览数据默认落在已有消息的会话 t1；侧栏第一行是空白新对话 t0。 */
+/** 预览默认打开已有消息的会话 t1，空白对话从新建入口打开。 */
 async function mountWorkbench(preview = true, blankInitialSession = false) {
   window.history.replaceState(null, "", preview ? "/?preview=1&marks=off" : "/");
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
@@ -86,11 +86,9 @@ it("hides the whole context strip in a started conversation", async () => {
 
 it("shows the full context strip attached above the composer on a new conversation", async () => {
   await mountWorkbench();
-  const blank = [...document.querySelectorAll<HTMLElement>(".thread")]
-    .find((row) => row.textContent?.includes("新建对话（空白）"));
-  expect(blank).toBeTruthy();
-  fireEvent.click(blank!);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+  expect(document.querySelector("#projectList")?.textContent).not.toContain("新建对话（空白）");
+  fireEvent.click(document.querySelector(".new-convo-btn")!);
+  await waitFor(() => expect(document.querySelector(".composer-region > .draft-context:not([inert]) .ctx-strip")).not.toBeNull());
 
   const region = document.querySelector(".composer-region");
   expect(region).not.toBeNull();
@@ -117,12 +115,7 @@ it("shows the full context strip attached above the composer on a new conversati
 
 it.each([false, true])("keeps a fresh conversation free of tool cards while typing and restores them on an existing conversation (preview=%s)", async preview => {
   await mountWorkbench(preview);
-  if (preview) {
-    const blank = [...document.querySelectorAll<HTMLElement>(".thread")].find(row => row.textContent?.includes("新建对话（空白）"));
-    fireEvent.click(blank!);
-  } else {
-    fireEvent.click(document.querySelector(".new-convo-btn")!);
-  }
+  fireEvent.click(document.querySelector(".new-convo-btn")!);
   await waitFor(() => expect(document.querySelector(".composer-region > .draft-context:not([inert]) .ctx-strip")).not.toBeNull());
   expect(document.querySelector(".dock-rail-expanded, .dock-rail-compact")).toBeNull();
   const editor = document.querySelector<HTMLElement>('.composer [contenteditable="true"]')!;

@@ -10,6 +10,7 @@ import { type ThreadWaitKind } from "../sidebar/threadWait";
 import { type ProjectHistoryCache } from "../sidebar/useProjectHistories";
 import { type SelectedProject } from "./sessionSelection";
 import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
+import type { DirectoryActionTarget, SessionMutationEntry } from "../sidebar/directory/types";
 
 export type ClientStateSource = StudioClient & {
   getState?: () => ClientState;
@@ -40,10 +41,11 @@ export type Action =
 
 export type ShellDialog = "about" | "shortcuts";
 
-export type ArchivePending =
+export type ArchivePending = (
   | { kind: "provisional"; thread: ProvisionalProjectThread; streaming: boolean; workspaceId: WorkspaceId }
   | { kind: "preview"; threadId: string; title: string; streaming: boolean }
-  | { kind: "real"; entry: SessionHistoryEntry; streaming: boolean; workspaceId?: WorkspaceId };
+  | { kind: "real"; entry: SessionMutationEntry; streaming: boolean; workspaceId?: WorkspaceId }
+) & { readonly target?: DirectoryActionTarget };
 
 /** 侧栏会话行 ⋯ 菜单可执行的会话动作（与顶栏「对话选项」同一套）。 */
 export type ThreadRowActionKind = "rename" | "pin" | "fork" | "handoff" | "compact" | "export";
@@ -108,7 +110,7 @@ export type ShellChrome = {
   /** Select a submitted session before its persisted history row has replaced the provisional row. */
   onSelectProvisionalThread: (thread: ProvisionalProjectThread) => void;
   onSelectPreviewProject: (id: string) => void;
-  onSelectPreviewThread: (id: string, branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary, action?: PathAction) => void;
+  onSelectPreviewThread: (id: string, branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary, action?: PathAction, projectId?: string) => void;
   onPickProject: () => void;
   /** 左上应用菜单「新建项目」：打开工作台已有的创建项目对话框。 */
   onCreateProject: () => void;

@@ -429,12 +429,16 @@ describe("Composer draft persistence through desktop restart", () => {
     const h = freshDraftHost();
     seedDraftWindow(h.workspaceId, "initial", "New conversation", true);
     const editor = await mountDraft(h);
+    const existing = [...document.querySelectorAll("#sidebar .thread-row")];
     await chooseDraftModel();
     const book = sessionComposerDraftBook(null, false);
     await book.flush();
     expect(book.getNewChatsSnapshot()).toEqual([]);
     expect(await getDefaultDraftPersistence().listRecords()).toEqual([]);
-    expect(document.querySelectorAll("#sidebar .thread-row")).toHaveLength(0);
+    // The root Host has its own running resident. Staging a preset must
+    // neither create a blank draft nor replace that background row.
+    expect(document.querySelectorAll("#sidebar .thread-row[data-lifecycle=Draft]")).toHaveLength(0);
+    expect([...document.querySelectorAll("#sidebar .thread-row")]).toEqual(existing);
     typeDraft(editor, "Persist chosen model");
     const draft = book.getNewChatsSnapshot()[0]!;
     expect(draft).toMatchObject({ workspaceId: h.workspaceId, noContextFiles: true, preset: { model: { selector } } });

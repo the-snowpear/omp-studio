@@ -230,6 +230,37 @@ it("idle warming reads up to WARM_SESSION_BUDGET recent pages and is cancelled o
   await vi.runAllTimersAsync();
 });
 
+it("keeps secondary history warm until a matching indexed change and preserves unrelated in-flight reads", async () => {
+  vi.useFakeTimers();
+  const delayed = Promise.withResolvers<{ entries: []; total: number }>();
+  const query = vi.fn(async (_name: string, input: { workspaceId: string }) =>
+    input.workspaceId === "other" ? delayed.promise : { entries: [], total: 0 });
+  const target = {
+    currentBootstrap: () => ({ historyDirectory: true }),
+    subscribe: () => () => {},
+    openContext: async () => ({ query, subscribe: () => () => {}, close: async () => {} }),
+  } as unknown as StudioClient;
+  const workspaceId = "project" as WorkspaceId, other = "other" as WorkspaceId;
+  const a = acquireProjectReads(target, workspaceId), b = acquireProjectReads(target, other);
+  const read = () => a.reads.read("history.list", { workspaceId });
+  const { authorityEpoch, stateVersion, cursor, occurredAt } = contractFixtures.events[0]!;
+  const base = { authorityEpoch, stateVersion, cursor, occurredAt };
+  await read();
+  a.reads.observe({ ...base, kind: "snapshot", snapshot: { ...contractFixtures.bootstrap.snapshot!, sessionTitle: "Updated" } });
+  await read();
+  expect(query).toHaveBeenCalledOnce();
+  const pending = b.reads.read("history.list", { workspaceId: other });
+  a.reads.observe({ ...base, kind: "history.changed", change: { workspaceId, globalRevision: 2, reason: "title" } });
+  delayed.resolve({ entries: [], total: 0 });
+  await pending;
+  await b.reads.read("history.list", { workspaceId: other });
+  expect(query).toHaveBeenCalledTimes(2);
+  await read();
+  expect(query).toHaveBeenCalledTimes(3);
+  a.release(); b.release();
+  await vi.runAllTimersAsync();
+});
+
 it("invalidates cached history.list immediately on mid-turn snapshot title updates and explicit forced refreshes", async () => {
   vi.useFakeTimers();
   let currentTitle: string | undefined;

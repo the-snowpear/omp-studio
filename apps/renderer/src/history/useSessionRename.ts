@@ -10,8 +10,11 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import type { SessionHistoryMetadataPatch } from "../workbench/historyMetadataSync";
 import { renameNeedsSessionResume } from "../sidebar/sessionTitle";
 import { type ClientStateSource } from "../workbench/types";
+import type { ConversationDirectoryHub } from "../sidebar/directory/directoryHub";
+import type { DirectoryActionTarget } from "../sidebar/directory/types";
 
 interface useSessionRenameInput {
+  directory?: ConversationDirectoryHub | undefined;
   renameTargetSessionId: SessionId | undefined;
   selected: SessionHistoryEntry | undefined;
   renameTargetWorkspaceId: WorkspaceId | undefined;
@@ -28,8 +31,8 @@ interface useSessionRenameInput {
   withWorkspaceClient?: <T>(workspaceId: WorkspaceId | undefined, run: (scoped: StudioClient) => Promise<T>, sessionId?: SessionId) => Promise<T>;
 }
 
-export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive, withWorkspaceClient, renameChat }: useSessionRenameInput) {
-  const { resolvedLanguage } = useI18n();
+export function useSessionRename({ directory, renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive, withWorkspaceClient, renameChat }: useSessionRenameInput) {
+  const { resolvedLanguage, t } = useI18n();
   const { scope, isCurrent } = useSessionLifetime();
   const zhRef = useRef(resolvedLanguage === "zh");
   zhRef.current = resolvedLanguage === "zh";
@@ -38,9 +41,10 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
   const [renameValue, setRenameValue] = useOwnerState(scope, "");
   const [renameBusy, setRenameBusy] = useOwnerState(scope, false);
   const [renameError, setRenameError] = useOwnerState<string | undefined>(scope, undefined);
-  const renameContextRef = useOwnerRef<{ sessionId?: SessionId; threadId?: ThreadId; workspaceId?: WorkspaceId } | undefined>(scope, undefined);
+  type RenameContext = { sessionId?: SessionId; threadId?: ThreadId; workspaceId?: WorkspaceId; target?: DirectoryActionTarget };
+  const renameContextRef = useOwnerRef<RenameContext | undefined>(scope, undefined);
   /** initialTitle：行级菜单显式传入所在行标题；顶栏缺省用当前查看会话标题。 */
-  const openRenameDialog = (initialTitle?: string, context?: { sessionId?: SessionId; threadId?: ThreadId; workspaceId?: WorkspaceId }) => {
+  const openRenameDialog = (initialTitle?: string, context?: RenameContext) => {
     renameContextRef.current = context ?? {
       ...(renameTargetSessionId === undefined ? {} : { sessionId: renameTargetSessionId }),
       ...(selected?.threadId === undefined ? {} : { threadId: selected.threadId }),
@@ -68,6 +72,26 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
       };
       try {
         const context = renameContextRef.current;
+        if (context?.target) {
+          const target = context.target;
+          let renamed: string | undefined;
+          const sent = await directory?.dispatch("rename", target, async ({ sessionId }, scoped) => {
+            if (!sessionId) return;
+            if (!generate && target.capabilities.manifest?.capabilities.some(cap => cap.id === "session.history.rename" && cap.grade !== "unavailable")) {
+              const handle = await scoped.command("session.history.rename", { sessionId, targetSessionId: sessionId, title: next });
+              const result = await waitReceipt<{ result: { title: string } }>(scoped, handle.requestId);
+              renamed = result.result.title;
+            } else {
+              const handle = await scoped.command("operator.invoke", { commandId: "builtin.rename", arguments: next });
+              const outcome = await waitReceipt<OperatorInvokeOutcome>(scoped, handle.requestId);
+              if (outcome.snapshot.sessionId === sessionId) renamed = outcome.snapshot.sessionTitle?.trim();
+            }
+          });
+          if (!sent || !renamed) throw new Error(t("sidebar.actionFailed"));
+          await directory?.getTarget(target.targetId)?.reconcile(target.workspaceId);
+          finishRename(renamed);
+          return;
+        }
         const targetSessionId = context?.sessionId ?? renameTargetSessionId;
         const targetThreadId = context?.threadId ?? selected?.threadId;
         const targetWorkspaceId = context?.workspaceId ?? renameTargetWorkspaceId;

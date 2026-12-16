@@ -32,12 +32,14 @@ function sameAuthority(a: PublicAuthorityIdentity, b: PublicAuthorityIdentity) {
 async function legacyCatalog(client: StudioClient, workspaceId: WorkspaceId, revision: number, signal: AbortSignal): Promise<DirectoryCatalog> {
   const entries: DirectoryEntry[] = [];
   const historyOnly: SessionHistoryEntry[] = [];
+  const legacyEntries = new Map<string, SessionHistoryEntry>();
   const details = new Map<SessionId, readonly SessionHistoryBranchSummary[]>();
   let offset = 0;
   do {
     const page = await client.query("history.list", { workspaceId, status: "active", limit: 200, offset }, signal);
     signal.throwIfAborted();
     for (const row of page.entries) {
+      legacyEntries.set(row.historyId, row);
       const { sessionId, branches, pinned, ...entry } = row;
       if (!sessionId) { historyOnly.push(row); continue; }
       const local = branches?.filter(branch => branch.leafId && (!branch.sessionId || branch.sessionId === sessionId)) ?? [];
@@ -47,7 +49,7 @@ async function legacyCatalog(client: StudioClient, workspaceId: WorkspaceId, rev
     offset += page.entries.length;
     if (!page.entries.length || offset >= page.total) break;
   } while (true);
-  return { entries, historyOnly, details, workspaceRevision: revision, detailsRevision: revision };
+  return { entries, historyOnly, legacyEntries, details, workspaceRevision: revision, detailsRevision: revision };
 }
 
 async function readCatalog(connection: Connection, workspaceId: WorkspaceId, request: number, signal: AbortSignal): Promise<DirectoryCatalog | undefined> {
@@ -272,9 +274,15 @@ export class TargetDirectoryController {
 
   get connectionGeneration() { return this.generation; }
   get connected() { return !!this.connection; }
+  get supportsDirectory() { return !!this.connection?.boot.historyDirectory; }
   get client() { return this.connection?.client; }
   getProject(workspaceId: WorkspaceId) { return this.stores.get(workspaceId); }
   get projects(): ReadonlyMap<WorkspaceId, ProjectDirectoryStore> { return this.stores; }
+
+  restoreCached(store: ProjectDirectoryStore, catalog: DirectoryCatalog) {
+    store.replaceCatalog(catalog, this.now());
+    store.setCapabilities(this.capabilities(true));
+  }
 
   private capabilities(cached: boolean): DirectoryCapabilities {
     const boot = this.connection?.boot;

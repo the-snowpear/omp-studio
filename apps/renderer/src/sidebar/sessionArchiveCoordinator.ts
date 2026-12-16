@@ -1,8 +1,10 @@
-import type { SessionHistoryEntry, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { SidebarDirectory } from "../conversationWorkspace/useDirectory";
+import type { SessionMutationEntry, SessionScope } from "./directory/types";
 import type { ConversationRef } from "../conversationWorkspace/model";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { motionMs } from "../motion";
-import { findPreviewThread } from "../preview/fixtures";
+import { findPreviewThread, previewSessionId } from "../preview/fixtures";
 import { pushGlobalToast } from "../ToastHost";
 import type { ArchivePending } from "../workbench/types";
 import type { ProvisionalThreadStore } from "./provisionalThread";
@@ -29,7 +31,7 @@ export function isArchiving(ids: ReadonlySet<string>, entry: SessionIdentity) {
     || ids.has(entry.sessionId ?? "") || ids.has(entry.previewThreadId ?? "");
 }
 
-function entryIds(entry: SessionHistoryEntry): string[] {
+function entryIds(entry: SessionMutationEntry): string[] {
   return [entry.threadId, entry.historyId, ...(entry.sessionId ? [entry.sessionId] : [])];
 }
 
@@ -57,6 +59,7 @@ export class SessionArchiveCoordinator {
     readonly provisional: ProvisionalThreadStore,
     private readonly surface: () => Document,
     private readonly onArchived?: (workspaceId: WorkspaceId | undefined, ids: ReadonlySet<string>) => void,
+    private readonly directory?: () => SidebarDirectory | undefined,
   ) {}
 
   subscribe = (listener: () => void) => {
@@ -77,19 +80,37 @@ export class SessionArchiveCoordinator {
   start(pending: ArchivePending, context: ArchiveContext): boolean {
     const ids = archiveIds(pending);
     if (ids.some(id => this.snapshot.archivingIds.has(id))) return false;
+    const ref = this.scope(pending);
+    const project = ref && this.directory?.()?.getProject(ref.targetId, ref.workspaceId);
+    if (ref) project?.setArchiving(ref.sessionId, true);
     this.publish({ archivingIds: new Set([...this.snapshot.archivingIds, ...ids]) });
-    void this.run(pending, ids, context).catch(error => this.failure(error, false)).finally(() => {
+    void this.run(pending, ids, context, ref).catch(error => this.failure(error, false)).finally(() => {
+      if (ref) project?.setArchiving(ref.sessionId, false);
       this.publish({ archivingIds: without(this.snapshot.archivingIds, ids), leavingIds: without(this.snapshot.leavingIds, ids) });
     });
     return true;
   }
 
-  private async run(pending: ArchivePending, ids: string[], context: ArchiveContext) {
+  private scope(pending: ArchivePending): SessionScope | undefined {
+    if (pending.target?.sessionId) return { ...pending.target, sessionId: pending.target.sessionId };
+    if (pending.kind === "preview") {
+      const project = findPreviewThread(pending.threadId, false)?.project;
+      if (!project) return;
+      return { targetId: project.remote?.targetId ?? null, workspaceId: project.id as WorkspaceId,
+        sessionId: previewSessionId(pending.threadId) as SessionId };
+    }
+    const sessionId = pending.kind === "provisional" ? pending.thread.sessionId : pending.entry.sessionId;
+    if (sessionId && pending.workspaceId) return { targetId: this.history.targetId, workspaceId: pending.workspaceId, sessionId };
+  }
+
+  private async run(pending: ArchivePending, ids: string[], context: ArchiveContext, ref?: SessionScope) {
     if (pending.kind === "preview") {
       const { threadId } = pending;
-      await this.leave(ids, true);
+      await this.leave(ids, true, ref);
+      if (ref) this.directory?.()?.tombstone(ref);
       this.publish({ archivedPreviewThreads: new Set([...this.snapshot.archivedPreviewThreads, threadId]) });
       if (context.marks) this.success(pending, () => {
+        if (ref) void this.directory?.()?.restore(ref);
         this.publish({ archivedPreviewThreads: without(this.snapshot.archivedPreviewThreads, ids) });
       });
       return;
@@ -98,7 +119,7 @@ export class SessionArchiveCoordinator {
     const workspaceId = pending.workspaceId;
     const target = await context.readyClient(this.history.targetId);
     const entry = await this.withWorkspace(target, workspaceId, context, async client => {
-      let entry: SessionHistoryEntry;
+      let entry: SessionMutationEntry;
       if (pending.kind === "provisional") {
         const { sessionId, workspaceId } = pending.thread;
         const result = await client.query("history.list", { sessionId, workspaceId, limit: 1 });
@@ -112,7 +133,8 @@ export class SessionArchiveCoordinator {
       await waitReceipt(client, handle.requestId);
       return entry;
     });
-    await this.leave(ids, false);
+    await this.leave(ids, false, ref);
+    if (ref) this.directory?.()?.tombstone(ref);
     if (entry.sessionId) {
       const id = entry.sessionId;
       this.provisional.exclude(id);
@@ -126,32 +148,35 @@ export class SessionArchiveCoordinator {
     // A receipt is authoritative even when the follow-up history read fails.
     this.onArchived?.(workspaceId, new Set(ids));
     this.publish({ archivedIds: new Set([...this.snapshot.archivedIds, ...ids]) });
-    this.history.evictSessions([entry]);
+    const oldEntry = workspaceId && this.history.getProject(workspaceId)?.model?.entries.find(item => item.historyId === entry.historyId);
+    if (oldEntry) this.history.evictSessions([oldEntry]);
     this.refresh(target, workspaceId);
     this.success(entry, () => {
       void this.undo(entry, workspaceId, context).catch(error => this.failure(error, true));
     });
   }
 
-  private async leave(ids: string[], preview: boolean) {
+  private async leave(ids: string[], preview: boolean, ref?: SessionScope) {
     const duration = motionMs("fast");
     if (!duration) return;
     if (preview) await new Promise(resolve => setTimeout(resolve, motionMs("slow") - duration));
+    if (ref) this.directory?.()?.getProject(ref.targetId, ref.workspaceId)?.leave(ref.sessionId);
     this.publish({ leavingIds: new Set([...this.snapshot.leavingIds, ...ids]) });
     await new Promise(resolve => setTimeout(resolve, duration));
   }
 
-  private async undo(entry: SessionHistoryEntry, workspaceId: WorkspaceId | undefined, context: ArchiveContext) {
+  private async undo(entry: SessionMutationEntry, workspaceId: WorkspaceId | undefined, context: ArchiveContext) {
     const target = await context.readyClient(this.history.targetId);
     await this.withWorkspace(target, workspaceId, context, async client => {
       const handle = await client.command("session.unarchive", { threadId: entry.threadId });
       await waitReceipt(client, handle.requestId);
     });
-    this.restored(entry);
+    this.restored(entry, workspaceId);
     this.refresh(target, workspaceId);
   }
 
-  restored(entry: SessionHistoryEntry) {
+  restored(entry: SessionMutationEntry, workspaceId?: WorkspaceId) {
+    if (workspaceId && entry.sessionId) void this.directory?.()?.restore({ targetId: this.history.targetId, workspaceId, sessionId: entry.sessionId });
     if (entry.sessionId) this.provisional.unexclude(entry.sessionId);
     this.publish({ archivedIds: without(this.snapshot.archivedIds, entryIds(entry)) });
   }
@@ -175,11 +200,11 @@ export class SessionArchiveCoordinator {
     this.publish({ archiveRevision: this.snapshot.archiveRevision + 1 });
   }
 
-  private success(entry: SessionHistoryEntry | Extract<ArchivePending, { kind: "preview" }>, onClick: () => void) {
+  private success(entry: SessionMutationEntry | Extract<ArchivePending, { kind: "preview" }>, onClick: () => void) {
     pushGlobalToast({
       icon: "archive",
       message: (t, language) => "kind" in entry
-        ? t("history.demoArchiveToast", { name: findPreviewThread(entry.threadId, language === "zh")?.thread.title ?? entry.title })
+        ? t("history.demoArchiveToast", { name: findPreviewThread(entry.threadId, language === "zh", entry.target?.workspaceId)?.thread.title ?? entry.title })
         : t("history.archivedToast", { name: entry.title || t("conversation.untitledSession") }),
       action: { label: t => t("common.undo"), onClick },
     }, this.surface());

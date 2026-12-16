@@ -1,0 +1,191 @@
+/* All rows live in the same coordinate system. Only the virtualizer moves
+   them. A project fold animates the inner content, not the row's position. */
+#projectList .sb-directory {
+  position: relative;
+  --fork-rail: calc(var(--sp-8) + 6.5px);
+  --fork-line: color-mix(in srgb, var(--text) 16%, var(--bg-inset));
+  --fork-line-hot: color-mix(in srgb, var(--text) 41%, var(--bg-inset));
+  --fork-line-active: color-mix(in srgb, var(--accent) 69%, var(--bg-inset));
+}
+.directory-item {
+  position: absolute;
+  inset: 0 var(--sp-6) auto;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.directory-item[data-kind="section"],
+.directory-item[data-kind="project-head"][data-chat] { inset-inline: 0; }
+.directory-item[data-directory-enter] {
+  animation: omp-drop-in var(--dur-slower) var(--ease-nav) backwards;
+  animation-delay: calc(var(--entry) * var(--dur-tactile) / 24);
+}
+.directory-item .sb-section-head { height: 34px; padding-block: 0; }
+.directory-item .sb-section-head .project-flags { margin-left: var(--sp-4); }
+.directory-item .demo-mark {
+  border-radius: var(--r-4);
+  padding: 1px var(--sp-4);
+  color: var(--text-3);
+  background: var(--surface-2);
+  font: var(--fw-medium) var(--fs-11) / 1.4 var(--font-ui);
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+.directory-item .project-head-row { height: 32px; position: relative; }
+.directory-item .project-head { height: 100%; padding-block: 0; }
+.directory-item .project-head .tw { position: relative; }
+.directory-item .project-head .tw > span {
+  position: absolute;
+  display: inline-flex;
+  transition: opacity var(--dur-fast) var(--ease), rotate var(--dur) var(--ease-out);
+}
+.directory-item .tw .tw-chev { opacity: 0; }
+.directory-item .project-head[aria-expanded="true"] .tw-chev { rotate: 90deg; }
+.directory-item .project-head-row:is(:hover, :focus-within, [data-menu-open]) .tw-chev { opacity: 1; }
+.directory-item .project-head-row:is(:hover, :focus-within, [data-menu-open]) .tw-folder { opacity: 0; }
+.directory-item .project-head-row:is(:hover, :focus-within, [data-menu-open]) :is(.p-host, .project-flags, .demo-mark) { opacity: 0; }
+.directory-item .project-head-row:is(:hover, :focus-within, [data-menu-open]) .project-head {
+  mask-image: linear-gradient(to left, transparent 56px, black 72px);
+}
+.directory-item .p-actions {
+  position: absolute;
+  right: var(--sp-4);
+  display: inline-flex;
+  gap: var(--sp-2);
+  visibility: hidden;
+  opacity: 0;
+  transform: translateX(var(--shift-xs));
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease-out), visibility var(--dur-fast) var(--ease);
+}
+.directory-item .project-head-row:is(:hover, :focus-within, [data-menu-open]) .p-actions {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0);
+}
+.directory-item :is(.p-actions, .t-actions) .icon-btn { width: var(--tap-min); height: var(--tap-min); }
+.directory-item .load-more { width: calc(100% - var(--sp-8)); height: 28px; }
+.directory-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: var(--sp-6);
+  height: 100%;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+.directory-item :is(.thread-row, .thread, .t-path) { height: 32px; }
+.directory-item :is(.thread, .t-path) { padding-block: 0; }
+.directory-item :is(.thread, .t-path, .project-head, .load-more):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.directory-item .fork-path-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  height: 124px;
+}
+.directory-item .fork-path-preview p { min-height: 0; overflow: auto; flex: 1; width: 100%; }
+.directory-item .fork-path-preview .btn { flex: none; }
+
+/* The time, status and actions share a fixed overlay. The title owns the full
+   remaining width, with a mask that follows the active slot. Blocked rows
+   leave their chip in the flow, so translated text always has room. */
+.directory-item .directory-trailing {
+  display: inline-flex;
+  justify-content: flex-end;
+  flex: none;
+  min-width: 0;
+  max-inline-size: 60%;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease-out);
+}
+.directory-item .thread-row[data-trailing-hover="reveal"] .directory-trailing {
+  position: absolute;
+  right: var(--sp-8);
+}
+.directory-item .thread-row .t-title { --clear: 0px; --title-clear: var(--clear); --title-fade: calc(var(--clear) + 16px); }
+.directory-item .thread-row[data-trailing-hover="reveal"] .t-title { --clear: 4ch; }
+.directory-item .thread-row:is([data-status="none"], [data-status="running"]) .thread .t-title { --clear: 0px; }
+.directory-item .thread-row[data-status="time"] .thread .t-title { --clear: 7ch; }
+.directory-item .thread-row:is([data-status="completed"], [data-status="new-draft"]) .thread .t-title { --clear: 11ch; }
+.directory-item .thread-row[data-trailing-hover="reveal"]:not([data-cached]):is(:hover, :has(:focus-visible), :has(.t-actions :focus-within), [data-menu-open]) .thread .t-title {
+  --clear: 48px;
+}
+.directory-item .thread-row[data-trailing-hover="reveal"]:not([data-cached]):is(:hover, :has(:focus-visible), :has(.t-actions :focus-within), [data-menu-open]) :is(.directory-trailing, .t-path-current) {
+  opacity: 0;
+  transform: translateX(var(--shift-xs));
+}
+.directory-item .thread-row[data-menu-open][data-trailing-hover="reveal"] .t-actions { visibility: visible; opacity: 1; pointer-events: auto; }
+.directory-item .t-title .t-scroll { display: inline-block; white-space: nowrap; }
+.directory-item .thread-row .t-path .t-title {
+  container-type: inline-size;
+  --clear: 0px;
+  mask-image: linear-gradient(to right, black calc(100% - var(--title-fade)), transparent calc(100% - var(--title-clear)));
+  transition: --title-fade var(--dur-fast) var(--ease-out), --title-clear var(--dur-fast) var(--ease-out);
+}
+.directory-item .fork-path:not([data-cached]):is(:hover, :focus-within, [data-menu-open]) .t-title { --clear: var(--tap-min); }
+.directory-item .thread-row[data-read-motion]:is(:hover, :has(:focus-visible)) .t-scroll {
+  transform: translateX(min(0px, 100cqw - 100% - var(--clear) - 16px));
+  transition: transform var(--dur-marquee) var(--ease-out) calc(var(--tip-delay) + var(--dur-slower));
+}
+.directory-item .thread .t-pin { margin: 0; flex: none; }
+.directory-item .thread .session-title-card { margin: 0; }
+.directory-item .thread-row > .t-forks { max-height: 26px; }
+.directory-item .thread-row[data-cached] { opacity: .67; }
+.directory-item .thread-row[data-cached]:is(:hover, :focus-within) { opacity: .92; }
+.directory-item .thread-row[data-cached] .thread { cursor: pointer; }
+.directory-item .sb-remote-offline-row[data-cached] {
+  margin-block: 2px;
+  padding-block: 0;
+  height: 32px;
+  border-style: solid;
+  border-color: var(--border);
+  background: var(--surface-hover);
+}
+.directory-item .sb-remote-offline-row[data-cached] .sb-remote-offline-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  white-space: nowrap;
+}
+.directory-item .sb-remote-offline-row[data-cached] .sb-remote-offline-action::before {
+  content: "·";
+  color: var(--text-faint);
+  margin-right: var(--sp-6);
+}
+.directory-item .sb-history-feedback { max-height: 52px; overflow-y: auto; margin-block: 0; }
+.thread-row-popover[role="menu"] { max-height: calc(100dvh - 16px); overflow-y: auto; }
+
+/* Each visible slot owns its own segments. No family wrappers or sibling
+   searches are necessary to color the path to a hovered/selected row. */
+.directory-wires {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.directory-wires > span {
+  position: absolute;
+  left: calc(var(--fork-rail) + var(--wire-x));
+  top: 0;
+  bottom: 0;
+  color: var(--fork-line);
+  transition: color var(--dur-fast) var(--ease);
+}
+.directory-wires [data-wire-hot] { color: var(--fork-line-hot); }
+.directory-wires [data-wire-active] { color: var(--fork-line-active); }
+.directory-wires [data-continues], .directory-wires [data-stem] { border-left: 1px solid; }
+.directory-wires [data-stem] { top: 21px; }
+.directory-wires [data-elbow]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--wire-span);
+  height: 16px;
+  border: solid currentColor;
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: var(--r-4);
+}
+.directory-wires [data-continues][data-elbow]::before { left: -1px; }
