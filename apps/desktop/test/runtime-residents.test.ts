@@ -72,9 +72,9 @@ function createHarness(options: {
   const leases = new InMemorySessionLeaseStore();
   const snapshots = new Map<string, OperatorStateSnapshot>();
   const listeners = new Map<string, Set<(publication: FakePublication) => void>>();
-  const makePublication = (sessionId: string, terminalOutcomes: readonly CommandLedgerEntry[] = []) => ({
+  const makePublication = (sessionId: string, terminalOutcomes: readonly CommandLedgerEntry[] = [], publishedAt = new Date().toISOString()) => ({
     commitSeq: ++commitSeq,
-    publishedAt: new Date().toISOString(),
+    publishedAt,
     snapshot: snapshots.get(sessionId)!,
     terminalOutcomes,
   });
@@ -152,9 +152,10 @@ function createHarness(options: {
     sessionId: string,
     next: Partial<OperatorStateSnapshot>,
     terminalOutcomes: readonly CommandLedgerEntry[] = [],
+    publishedAt?: string,
   ) => {
     snapshots.set(sessionId, { ...snapshots.get(sessionId)!, ...next });
-    const current = makePublication(sessionId, terminalOutcomes);
+    const current = makePublication(sessionId, terminalOutcomes, publishedAt);
     for (const listener of listeners.get(sessionId) ?? []) listener(current);
   };
   return { port, snapshots, publish, stopped, starts, launches, leases, permissions };
@@ -407,4 +408,39 @@ test("Chat launch and recovery keep the active project and stay outside approval
     assert.equal(launches.at(-1)?.cwd, WORKSPACE_A.cwd);
     assert.ok(port.sessionFor!(id, CHAT_WORKSPACE_ID));
   } finally { off(); await port.stop(); }
+});
+
+test("resident publications suppress timestamp-only noise and forward lastTurnOutcome", async () => {
+  const harness = createHarness();
+  const { port } = harness;
+  const changes: DesktopResidentsChange[] = [];
+  const detach = port.attachResidentsSink!(change => changes.push(change));
+  try {
+    await port.start(context);
+    changes.length = 0;
+
+    harness.publish("fresh-1", { isStreaming: true }, [], "2026-12-16T00:00:01.000Z");
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0]?.residents[0]?.phase, "running");
+
+    // Repeated streaming ticks that only advance publishedAt/lastActivityAt must not emit.
+    harness.publish("fresh-1", { isStreaming: true }, [], "2026-12-16T00:00:02.000Z");
+    harness.publish("fresh-1", { isStreaming: true }, [], "2026-12-16T00:00:03.000Z");
+    assert.equal(changes.length, 1);
+
+    // Semantic changes (phase + lastTurnOutcome / lastTurnError) must emit and preserve outcome.
+    harness.publish("fresh-1", { isStreaming: false, lastTurnOutcome: "completed", lastTurnError: false }, [], "2026-12-16T00:00:04.000Z");
+    assert.equal(changes.length, 2);
+    assert.equal(changes[1]?.residents[0]?.phase, "idle");
+    assert.equal(changes[1]?.residents[0]?.lastTurnOutcome, "completed");
+    assert.equal(changes[1]?.residents[0]?.lastTurnError, false);
+
+    harness.publish("fresh-1", { lastTurnOutcome: "interrupted", lastTurnError: true }, [], "2026-12-16T00:00:05.000Z");
+    assert.equal(changes.length, 3);
+    assert.equal(changes[2]?.residents[0]?.lastTurnOutcome, "interrupted");
+    assert.equal(changes[2]?.residents[0]?.lastTurnError, true);
+  } finally {
+    detach();
+    await port.stop();
+  }
 });

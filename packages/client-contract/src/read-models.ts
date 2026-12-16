@@ -292,6 +292,8 @@ export interface ResidentSessionRow {
   readonly waitKind?: ResidentWaitKind;
   /** Present when the resident Worker knows whether the last turn stopped due to an API error. */
   readonly lastTurnError?: boolean;
+  /** How the last turn on the active branch ended; absent before any turn or on older Runtimes. */
+  readonly lastTurnOutcome?: "completed" | "interrupted";
   /** Latest in-memory session title observed from the resident Worker. */
   readonly title?: string;
   readonly titleSource?: SessionTitleSource;

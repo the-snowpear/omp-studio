@@ -198,11 +198,14 @@ function residentsEqual(left: ResidentsReadModel | undefined, right: ResidentsRe
     return next !== undefined &&
       previous.sessionId === next.sessionId &&
       previous.workspaceId === next.workspaceId &&
+      previous.sessionKind === next.sessionKind &&
       previous.phase === next.phase &&
       previous.pendingMessages === next.pendingMessages &&
       previous.waitKind === next.waitKind &&
-      previous.title === next.title && previous.titleSource === next.titleSource &&
-      previous.lastActivityAt === next.lastActivityAt;
+      previous.lastTurnError === next.lastTurnError &&
+      previous.lastTurnOutcome === next.lastTurnOutcome &&
+      previous.title === next.title &&
+      previous.titleSource === next.titleSource;
   });
 }
 

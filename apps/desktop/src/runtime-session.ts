@@ -233,6 +233,7 @@ export function createDesktopRuntimeSessionPort(
       pendingMessages: snapshot?.pendingMessages ?? 0,
       ...(waitKind === undefined ? {} : { waitKind }),
       ...(lastTurnError === undefined ? {} : { lastTurnError }),
+      ...(snapshot?.lastTurnOutcome === undefined ? {} : { lastTurnOutcome: snapshot.lastTurnOutcome }),
       // The resident roster is the only live channel for non-selected
       // sessions: surface their in-memory title so sidebar rows refresh
       // without a re-selection.
@@ -262,7 +263,7 @@ export function createDesktopRuntimeSessionPort(
     }
     const model = listResidents();
     const fingerprint = JSON.stringify({
-      residents: model.residents,
+      residents: model.residents.map(({ lastActivityAt: _lastActivityAt, ...row }) => row),
       activeSessionId: model.activeSessionId,
     });
     if (terminalOutcomes.length === 0 && fingerprint === lastResidentsFingerprint) return;
