@@ -15,14 +15,18 @@ import type {
   CommandReceipt,
   CommandRequestId,
   CommandResult,
+  HistoryCatalogChange,
   PlatformId,
   PublicAuthorityIdentity,
   QueryName,
   ResidentsReadModel,
+  SessionId,
   StateVersion,
+  SubscribeOptions,
   SubscriptionScope,
   SurfaceCapabilities,
   Unsubscribe,
+  WorkspaceId,
 } from "@omp-studio/client-contract";
 import { CHAT_WORKSPACE_ID, CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
 import type {
@@ -32,7 +36,7 @@ import type {
   OperatorStateSnapshot,
   SessionTelemetryReadResult,
 } from "@omp-studio/studio-protocol";
-import type { HostBackend } from "@omp-studio/studio-host";
+import type { CatalogChangeEvent, HostBackend } from "@omp-studio/studio-host";
 import { HostEventBus, receiptFromLedgerEntry } from "./events.js";
 import { environmentIdFor } from "./read-models.js";
 import {
@@ -177,7 +181,7 @@ const DEDUPE_KEY_CAPACITY = 512;
 const SUBSCRIPTION_CLOSE_ORDER = [
   "connection", "publication", "conversation", "conversationResync", "telemetry",
   "btw", "computer", "residents", "residentTerminalOutcomes", "interaction",
-  "gitProgress", "outbox", "evaluations", "gitExternal", "githubProgress",
+  "gitProgress", "outbox", "evaluations", "gitExternal", "githubProgress", "history",
 ] as const;
 
 /** FIFO trim for insertion-ordered dedupe sets; mirrors `CommandRegistry#evictOldest`. */
@@ -288,6 +292,10 @@ export class StudioHostClientFacade implements ClientTransport {
     this.#subscriptions.outbox = this.#options.conversations?.subscribe(entry => {
       this.#bus.emit({ kind: "conversation.outbox.changed", runtimeEpoch: null, stateVersion: null, entry });
     });
+    const onCatalogChanged = options.catalog.onChanged;
+    if (onCatalogChanged !== undefined) {
+      this.#subscriptions.history = onCatalogChanged((change) => this.#onCatalogChanged(change));
+    }
     this.#evaluations.bindEvents();
     this.#runtime.bindStreams();
     this.#workspace.bindEvents();
@@ -310,6 +318,7 @@ export class StudioHostClientFacade implements ClientTransport {
     const snapshot = this.#runtime.currentSnapshotRef();
     const connection = this.#runtime.connectionForBootstrap();
     const base: ClientBootstrapBase = {
+      ...(this.#options.catalog.directoryIndex !== undefined && { historyDirectory: true as const }),
       ...(this.#options.conversations && { conversationSubmit: true as const, worktreeLaunch: true as const, literalPrompt: true as const }),
       ...(this.#options.conversations?.supportsCancel && { conversationCancel: true as const }),
       ...(this.#options.conversations?.supportsReconcile && { conversationReconcile: true as const }),
@@ -447,11 +456,11 @@ export class StudioHostClientFacade implements ClientTransport {
     return accepted;
   }
 
-  subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): Unsubscribe {
+  subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void, options?: SubscribeOptions): Unsubscribe {
     if (this.#closed) {
       return () => {};
     }
-    return this.#bus.subscribe(scope, listener);
+    return this.#bus.subscribe(scope, listener, options);
   }
 
   pauseOutbox(): void { this.#options.conversations?.disconnect(this.#outboxOwner); }
@@ -501,6 +510,24 @@ export class StudioHostClientFacade implements ClientTransport {
       // explicit residents.list query still fails closed through its service.
       return undefined;
     }
+  }
+
+  #onCatalogChanged(change: CatalogChangeEvent): void {
+    if (this.#closed || this.#bus.historySubscriberCount === 0) return;
+    const mapped: HistoryCatalogChange = {
+      globalRevision: change.globalRevision,
+      ...(change.workspaceId === undefined ? {} : { workspaceId: change.workspaceId as WorkspaceId }),
+      ...(change.workspaceRevision === undefined ? {} : { workspaceRevision: change.workspaceRevision }),
+      ...(change.detailsRevision === undefined ? {} : { detailsRevision: change.detailsRevision }),
+      ...(change.sessionIds === undefined ? {} : { sessionIds: change.sessionIds as readonly SessionId[] }),
+      reason: change.reason,
+    };
+    this.#bus.emit({
+      kind: "history.changed",
+      change: mapped,
+      runtimeEpoch: null,
+      stateVersion: null,
+    });
   }
 
   #onResidentsChanged(residents: ResidentsReadModel): void {

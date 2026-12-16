@@ -38,7 +38,7 @@ export function createDeferredClientTransport() {
       if (!current.openContext) throw new Error("This Host needs an update to open concurrent conversations.");
       return current.openContext(scope);
     },
-    subscribe: (scope, listener) => observe(client => client.subscribe(scope, listener)),
+    subscribe: (scope, listener, options) => observe(client => client.subscribe(scope, listener, options)),
     onConnectionChange: listener => observe(client => client.onConnectionChange?.(listener)),
     async close() {
       const current = target;

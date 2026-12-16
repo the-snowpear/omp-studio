@@ -94,16 +94,21 @@ function parseSubscriptionId(value: unknown, what: string): string {
 export function parseSubscriptionRegistration(value: unknown): {
   readonly subscriptionId: string;
   readonly scope: SubscriptionScope;
+  readonly historyEvents?: true;
 } {
   if (!isPlainObject(value)) {
     throw new ValidationError("subscription: expected a plain object");
   }
-  if (Object.keys(value).some((key) => key !== "scope" && key !== "subscriptionId")) {
+  if (Object.keys(value).some((key) => key !== "scope" && key !== "subscriptionId" && key !== "historyEvents")) {
     throw new ValidationError("subscription: unexpected field");
+  }
+  if (value.historyEvents !== undefined && typeof value.historyEvents !== "boolean") {
+    throw new ValidationError("subscription: historyEvents must be a boolean");
   }
   return {
     subscriptionId: parseSubscriptionId(value.subscriptionId, "subscription"),
     scope: parseSubscriptionScope(value.scope),
+    ...(value.historyEvents === true ? { historyEvents: true as const } : {}),
   };
 }
 
@@ -227,7 +232,7 @@ export function createDesktopIpcBridge(bridge: DesktopIpcBridge): OmpStudioDeskt
       // registration (invalid scope) means Main never forwards, so the local
       // listener stays inert; the paired cancellation below is idempotent.
       void bridge
-        .invoke(DESKTOP_IPC_CHANNELS.subscribe, { scope, subscriptionId }, ...contextId ? [contextId] : [])
+        .invoke(DESKTOP_IPC_CHANNELS.subscribe, { scope, subscriptionId, historyEvents: true }, ...contextId ? [contextId] : [])
         .catch(() => undefined);
       let cancelled = false;
       return () => {

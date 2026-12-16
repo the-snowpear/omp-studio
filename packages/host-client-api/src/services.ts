@@ -68,6 +68,7 @@ import type {
   RuntimeUnavailableCode,
   ResidentsReadModel,
   SessionHistoryStatus,
+  SessionId,
   ThreadId,
   WorkspaceId,
   WorkspaceListReadModel,
@@ -113,6 +114,10 @@ import type {
 } from "@omp-studio/studio-protocol";
 import {
   StudioHostError,
+  type CatalogChangeEvent,
+  type CatalogDirectoryDetailsResult,
+  type CatalogDirectoryIndexResult,
+  type CatalogMutationHint,
   type HostBackend,
   type RuntimePublication,
   type StudioBtwForward,
@@ -403,6 +408,29 @@ export interface HostSessionCatalogProvider {
    * undefined when no catalog session derives the given thread id.
    */
   resolveThread?(threadId: string): Promise<Pick<HostCatalogEntry, "sessionId" | "sessionKind"> | undefined>;
+  /** Lightweight metadata + lineage directory index with bounded immutable snapshots. */
+  directoryIndex?(input: {
+    readonly workspaceId: WorkspaceId;
+    readonly status?: "active" | "archived";
+    readonly snapshotId?: string;
+    readonly cursor?: string;
+    readonly limit?: number;
+    readonly includeSessionIds?: readonly SessionId[];
+    readonly excludeSessionIds?: ReadonlySet<string>;
+  }): Promise<CatalogDirectoryIndexResult>;
+  /** On-demand local branch/path details for expanded sessions. */
+  directoryDetails?(input: {
+    readonly workspaceId: WorkspaceId;
+    readonly sessionIds: readonly SessionId[];
+    readonly branchCursor?: string;
+    readonly maxEncodedBytes?: number;
+  }): Promise<CatalogDirectoryDetailsResult>;
+  /** Subscribe to coalesced semantic catalog updates (`history.changed`). */
+  onChanged?(listener: (change: CatalogChangeEvent) => void): () => void;
+  /** Notify the shared catalog index of an explicit Host-side session mutation. */
+  notifyMutated?(hint?: CatalogMutationHint): void;
+  /** Dispose background watchers and cache worker when the owning Host shuts down. */
+  dispose?(): Promise<void> | void;
 }
 
 export type HostManagedSkillSources = (

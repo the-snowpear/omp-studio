@@ -1525,3 +1525,64 @@ test("terminal command receipts are capped so a long session cannot retain unbou
   assert.equal(state.commands[pendingId]?.status, "local_pending");
   assert.equal(Object.keys(state.commands).length, COMMAND_STATE_TERMINAL_CAP + 1);
 });
+
+test("history.changed advances cursor without waking shell state listeners and delivers to subscribers", async () => {
+  const transport = new MemoryClientTransport({ bootstrap: () => bootstrap() });
+  const client = new StudioClientImpl(transport);
+  try {
+    await client.bootstrap();
+    let stateNotifications = 0;
+    client.onState(() => { stateNotifications += 1; });
+    const received: ClientEvent[] = [];
+    client.subscribe({ scope: "all" }, (event) => received.push(event));
+
+    transport.emit({
+      kind: "history.changed",
+      authorityEpoch: 1 as AuthorityEpoch,
+      stateVersion: 0 as StateVersion,
+      cursor: "11" as EventCursor,
+      occurredAt: TS,
+      change: {
+        globalRevision: 1,
+        workspaceId: "ws-1" as WorkspaceId,
+        workspaceRevision: 2,
+        detailsRevision: 1,
+        sessionIds: ["sess-1" as SessionId],
+        reason: "title",
+      },
+    });
+
+    assert.equal(stateNotifications, 0, "history.changed must not wake shell stateListeners");
+    assert.equal(client.getState().connection.cursor, "11");
+    assert.equal(client.getState().connection.resyncRequired, false);
+    assert.equal(received.length, 1);
+    assert.equal(received[0]!.kind, "history.changed");
+  } finally {
+    await client.close();
+  }
+});
+
+test("unknown future event kind advances cursor in default branch without causing a cursor gap", () => {
+  let state = bootedState();
+  const futureEvent = {
+    kind: "future.unknown.event",
+    authorityEpoch: 1 as AuthorityEpoch,
+    stateVersion: 1 as StateVersion,
+    cursor: "11" as EventCursor,
+    occurredAt: TS,
+  } as unknown as ClientEvent;
+  state = reduceClientState(state, { type: "event", event: futureEvent });
+  assert.equal(state.connection.cursor, "11");
+  assert.equal(state.connection.resyncRequired, false);
+
+  const nextKnown: ClientEvent = {
+    kind: "state.changed",
+    authorityEpoch: 1 as AuthorityEpoch,
+    stateVersion: 1 as StateVersion,
+    cursor: "12" as EventCursor,
+    occurredAt: TS,
+  };
+  state = reduceClientState(state, { type: "event", event: nextKnown });
+  assert.equal(state.connection.cursor, "12");
+  assert.equal(state.connection.resyncRequired, false);
+});

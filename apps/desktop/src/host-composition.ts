@@ -1336,6 +1336,10 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
       catalog: {
         ...createWorkspaceSessionCatalog(() => workspace.current?.cwd, async id => (await resolveWorkspace(id)).cwd),
         ...(root.seams.catalog?.locate ? { locate: root.seams.catalog.locate.bind(root.seams.catalog) } : {}),
+        ...(root.seams.catalog?.directoryIndex ? { directoryIndex: root.seams.catalog.directoryIndex.bind(root.seams.catalog) } : {}),
+        ...(root.seams.catalog?.directoryDetails ? { directoryDetails: root.seams.catalog.directoryDetails.bind(root.seams.catalog) } : {}),
+        ...(root.seams.catalog?.onChanged ? { onChanged: root.seams.catalog.onChanged.bind(root.seams.catalog) } : {}),
+        ...(root.seams.catalog?.notifyMutated ? { notifyMutated: root.seams.catalog.notifyMutated.bind(root.seams.catalog) } : {}),
       },
       ...(root.seams.workspaces ? { workspaces: {
         list,
@@ -1399,7 +1403,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
         ...(wanted ? { sessionId: wanted as SessionId, threadId: threadIdFor(wanted) } : {}) } };
     },
     query: (request, signal) => facade.query(request, signal), command: request => facade.command(request),
-    subscribe: (scope, listener) => facade.subscribe(scope, listener),
+    subscribe: (scope, listener, options) => facade.subscribe(scope, listener, options),
     async close() {
       await startup.close();
       offResidents?.();
@@ -1480,7 +1484,10 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     this.#usageIdle = setInterval(() => { if (!this.isBusy()) syncUsage(); }, 5 * 60_000);
     this.#usageIdle.unref();
     let active = new Set<string>();
-    this.#unsubscribeSubmissions = this.#runtimeSession?.attachSubmissionSink?.(row => this.#facadeContext.conversations.confirm(row));
+    this.#unsubscribeSubmissions = this.#runtimeSession?.attachSubmissionSink?.(row => {
+      this.#facadeContext.conversations.confirm(row);
+      this.#facadeContext.seams.catalog?.notifyMutated?.({ workspaceId: row.workspaceId, sessionId: row.sessionId, reason: "updated" });
+    });
     this.#unsubscribeResidents = this.#runtimeSession?.attachResidentsSink?.((change) => {
       const { terminalOutcomes, ...residents } = change;
       if (residents.residents.some(row => row.phase === "idle" && active.has(row.sessionId))) syncUsage();
@@ -1805,6 +1812,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
           await pool.withWorkspaceMove!(paths, () => context.projectReads.archiveBudget.suspend(async () => {
             await publish(next => runProjectMoveRuntime(installed.entrypointPath, context.profileDirectory, next));
             context.projectReads.projectMoved(paths);
+            context.seams.catalog?.notifyMutated?.({ reason: "moved" });
           }));
         } finally {
           context.projectMoving.current = false;
@@ -1916,6 +1924,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     // so the composition cannot retain listeners after its facade is gone.
     await runCleanup(() => this.#unsubscribeResidents?.());
     await runCleanup(() => this.#unsubscribeWorkspace?.());
+    await runCleanup(() => this.#facadeContext.seams.catalog?.dispose?.());
     await runCleanup(() => this.#facadeContext.seams.disposeHostOperations?.());
     if ((this.#sessionStarted || this.#facadeContext.runtimeTouched.current) && this.#runtimeSession !== undefined) {
       await this.#runtimeSession.stop();
@@ -2004,6 +2013,9 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
             return projectReads.archive(cwd).findSubmission(sessionId, id);
           },
           runtimeSession?.approvalRevision,
+          ({ workspaceId, sessionId }) => {
+            seams.catalog?.notifyMutated?.({ workspaceId, sessionId, reason: "updated" });
+          },
         ),
         sessionViews: new WeakMap(),
         evaluationOwner: {},

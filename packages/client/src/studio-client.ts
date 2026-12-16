@@ -231,6 +231,12 @@ export class StudioClientImpl implements StudioClient {
     };
   }
 
+  /** Subscribe to transport-level event-stream readiness notifications (e.g. WebSocket ready). */
+  onEventsReady(listener: () => void): Unsubscribe {
+    if (this.closed) return () => {};
+    return this.transport.onEventsReady?.(listener) ?? (() => {});
+  }
+
   /** A lost transport is not evidence that an accepted operation failed. */
   transportLost(reason: string): void {
     if (this.closed) return;
@@ -278,7 +284,7 @@ export class StudioClientImpl implements StudioClient {
           return;
         }
         this.applyAction({ type: "event", event });
-      });
+      }, { acceptHistoryChanged: true });
     }
   }
 
@@ -292,7 +298,9 @@ export class StudioClientImpl implements StudioClient {
       // Notify the scoped event consumers, not every global shell subscriber.
       const streamProgressOnly =
         action.type === "event"
-        && (action.event.kind === "computer.changed" || action.event.kind === "conversation.changed")
+        && (action.event.kind === "computer.changed"
+          || action.event.kind === "conversation.changed"
+          || action.event.kind === "history.changed")
         && next.entities === previous.entities
         && next.commands === previous.commands
         && next.connection.stateVersion === previous.connection.stateVersion

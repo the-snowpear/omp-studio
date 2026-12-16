@@ -16,6 +16,8 @@ export function logicalHostView(host: SharedHostConnection, initial?: Binding): 
   let closed = false;
   let lifetime = new AbortController();
   let subscription: Promise<unknown> | undefined;
+  let subscribedWithHistory = false;
+  let wantsHistoryEvents = false;
   let rebinding: Promise<void> | undefined;
   const unavailable = () => new Error(desktopText("正在恢复与 Host 的连接。", "Reconnecting to the Host."));
   function observe(event: ClientEvent) {
@@ -33,7 +35,14 @@ export function logicalHostView(host: SharedHostConnection, initial?: Binding): 
     for (const listener of listeners) listener(event.event);
   });
   function subscribe() {
-    return subscription ??= host.call("subscribe", undefined, physical);
+    if (subscription && (!wantsHistoryEvents || subscribedWithHistory)) return subscription;
+    subscribedWithHistory = wantsHistoryEvents;
+    subscription = host.call(
+      "subscribe",
+      wantsHistoryEvents ? { historyEvents: true } : undefined,
+      physical,
+    );
+    return subscription;
   }
   function notify(ready: boolean) {
     connected = ready;
@@ -56,6 +65,7 @@ export function logicalHostView(host: SharedHostConnection, initial?: Binding): 
     if (!ready) {
       lifetime.abort();
       subscription = rebinding = physical = undefined;
+      subscribedWithHistory = false;
       notify(false);
       return;
     }
@@ -104,7 +114,8 @@ export function logicalHostView(host: SharedHostConnection, initial?: Binding): 
       if (closed || !connected) return Promise.reject(unavailable());
       return host.call("command", request, physical);
     },
-    subscribe(scope, listener) {
+    subscribe(scope, listener, options) {
+      if (options?.acceptHistoryChanged === true) wantsHistoryEvents = true;
       const selected = (event: ClientEvent) => {
         if (eventMatchesScope(event, scope)) listener(event);
       };

@@ -1,5 +1,6 @@
 import {
   LoopbackWebAdapter,
+  attachWebEventConnection,
   type WebAdapterHost,
 } from "@omp-studio/transport-web";
 import {
@@ -476,12 +477,19 @@ export async function startWebServer(options: WebServerOptions) {
         if (websocket.bufferedAmount > 4 * 1024 * 1024) websocket.terminate();
         else websocket.send(JSON.stringify(value));
       };
-      const off =
-        path === "/api/v1/events"
-          ? connection.host.subscribe({ scope: "all" }, send)
-          : options.control.subscribe((control) =>
-              send({ kind: "control.changed", control }),
-            );
+      let off: () => void;
+      if (path === "/api/v1/events") {
+        const events = attachWebEventConnection(connection, send);
+        websocket.on("message", (raw) => {
+          events.onMessage(String(raw));
+        });
+        off = () => events.dispose();
+      } else {
+        off = options.control.subscribe((control) =>
+          send({ kind: "control.changed", control }),
+        );
+        send({ kind: "mobile.ready" });
+      }
       const offTerminals =
         path === "/api/web/events"
           ? options.terminals.subscribe((event) => {
@@ -495,7 +503,6 @@ export async function startWebServer(options: WebServerOptions) {
               );
             })
           : () => {};
-      send({ kind: "mobile.ready" });
       if (path === "/api/web/events")
         send({ kind: "terminal.snapshot", rows: options.terminals.list() });
       let alive = true;

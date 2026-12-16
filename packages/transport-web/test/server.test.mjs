@@ -168,3 +168,63 @@ test('a WebSocket reconnect to a closed context is refused without throwing from
   const result = adapter.authenticateWebSocket({ url: '/api/v1/events?contextId=closed-context', headers: { origin: 'http://localhost', cookie } });
   assert.equal(result, undefined);
 });
+
+test('normal Web BrowserWebClientTransport negotiates historyEvents, awaits events.ready barrier, and falls back on older servers', async () => {
+  // 1) New server responding with events.ready: bootstrap waits for events.ready and fires onEventsReady.
+  const sentFrames = [];
+  const connectedUrls = [];
+  let readyCalls = 0;
+  let bootstrapFetched = false;
+  let activeSocket;
+  const modern = new BrowserWebClientTransport({
+    baseUrl: 'http://localhost',
+    fetcher: async () => {
+      bootstrapFetched = true;
+      return Response.json({ contractVersion: 2, selected: {} });
+    },
+    webSocketFactory: (url) => {
+      connectedUrls.push(url);
+      activeSocket = {
+        send(data) { sentFrames.push(JSON.parse(data)); },
+        close() { this.onclose?.(); },
+      };
+      return activeSocket;
+    },
+  });
+  modern.onEventsReady(() => { readyCalls += 1; });
+  const off = modern.subscribe({ scope: 'all' }, () => {});
+  assert.match(connectedUrls[0], /historyEvents=1/);
+  const bootPromise = modern.bootstrap();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(bootstrapFetched, false, 'bootstrap must wait for events.ready barrier');
+  activeSocket.onopen?.();
+  assert.deepEqual(sentFrames, [{ scope: { scope: 'all' }, historyEvents: true }]);
+  activeSocket.onmessage?.({ data: JSON.stringify({ kind: 'events.ready' }) });
+  await bootPromise;
+  assert.equal(bootstrapFetched, true);
+  assert.equal(readyCalls, 1);
+  assert.equal(modern.eventsReady, true);
+  off();
+  await modern.close();
+
+  // 2) Old server that never sends events.ready: releases automatically after fallback window without blocking.
+  let oldReadyCalls = 0;
+  let oldSocket;
+  const againstOld = new BrowserWebClientTransport({
+    baseUrl: 'http://localhost',
+    eventsReadyFallbackMs: 25,
+    fetcher: async () => Response.json({ contractVersion: 2, selected: {} }),
+    webSocketFactory: () => {
+      oldSocket = { send() {}, close() { this.onclose?.(); } };
+      return oldSocket;
+    },
+  });
+  againstOld.onEventsReady(() => { oldReadyCalls += 1; });
+  const offOld = againstOld.subscribe({ scope: 'all' }, () => {});
+  const oldBoot = againstOld.bootstrap();
+  oldSocket.onopen?.();
+  await oldBoot;
+  assert.equal(oldReadyCalls, 1);
+  offOld();
+  await againstOld.close();
+});

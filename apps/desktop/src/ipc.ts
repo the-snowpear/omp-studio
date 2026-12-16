@@ -295,23 +295,38 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
     }
   }
 
-  function openScope(target: ClientTransport, window: WindowSubscriptions, scope: SubscriptionScope): ScopeSubscription {
+  function openScope(
+    target: ClientTransport,
+    window: WindowSubscriptions,
+    scope: SubscriptionScope,
+    acceptHistoryChanged: boolean,
+  ): ScopeSubscription {
     const entry: ScopeSubscription = { ids: new Set(), hostUnsubscribe: undefined, disposed: false };
-    entry.hostUnsubscribe = target.subscribe(scope, (event: ClientEvent) => {
-      forward(window, entry, event);
-    });
+    entry.hostUnsubscribe = target.subscribe(
+      scope,
+      (event: ClientEvent) => {
+        forward(window, entry, event);
+      },
+      ...(acceptHistoryChanged ? [{ acceptHistoryChanged: true }] : []),
+    );
     return entry;
   }
 
-  function register(sender: DesktopSender, target: ClientTransport, request: { subscriptionId: string; scope: SubscriptionScope }, contextId?: string): void {
+  function register(
+    sender: DesktopSender,
+    target: ClientTransport,
+    request: { subscriptionId: string; scope: SubscriptionScope; historyEvents?: true },
+    contextId?: string,
+  ): void {
     const window = trackWindow(sender);
     // Same id twice: the first registration stands. Re-registering would
     // double-deliver to that listener and orphan the earlier Host subscription.
     if (window.byId.has(request.subscriptionId)) return;
-    const key = `${contextId ?? "default"}:${canonicalScopeKey(request.scope)}`;
+    const acceptHistoryChanged = request.historyEvents === true;
+    const key = `${contextId ?? "default"}:${acceptHistoryChanged ? "h1" : "h0"}:${canonicalScopeKey(request.scope)}`;
     let scope = window.byScope.get(key);
     if (scope === undefined) {
-      scope = openScope(target, window, request.scope);
+      scope = openScope(target, window, request.scope, acceptHistoryChanged);
       window.byScope.set(key, scope);
     }
     scope.ids.add(request.subscriptionId);

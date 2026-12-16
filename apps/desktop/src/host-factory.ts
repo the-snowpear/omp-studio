@@ -46,7 +46,7 @@ import type { Win32PlatformServices, Win32AuthorityLockServices, Win32EndpointPr
 import { Win32PlatformPort, Win32AuthorityLock, Win32PrivateEndpoint } from "@omp-studio/platform-win32";
 import type { DarwinPlatformServices, DarwinEndpointProviders } from "@omp-studio/platform-darwin";
 import { DarwinPlatformPort, DarwinPrivateEndpoint } from "@omp-studio/platform-darwin";
-import { CanvasProjectStore, WorkspaceRegistry, StudioHostError, createProcessProbe, ensurePrivateSocketDirectory, resolveCurrentWindowsUserSid, scanSessionCatalog, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
+import { CanvasProjectStore, SessionCatalogIndex, WorkspaceRegistry, StudioHostError, createProcessProbe, ensurePrivateSocketDirectory, resolveCurrentWindowsUserSid, scanSessionCatalog, workspacePathKey, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
 import { artifactLibraryForProfile } from "./artifact-library.js";
 import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
 import { startCanvasMedia } from "./canvas-media.js";
@@ -573,10 +573,20 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
       return (await registry.upsertByPath(chatCwd, undefined, "Chat", false, "chat")).canonicalPath;
     },
   };
+  const catalogIndex = new SessionCatalogIndex({
+    cacheDirectory: join(stateRoot, "cache"),
+    hasExclusiveAuthorityLock: true,
+    resolveWorkspaceId: (cwdKey) => {
+      if (workspacePathKey(chatWorkspace.cwd) === cwdKey) return CHAT_WORKSPACE_ID;
+      const match = registry.list().find((entry) => entry.managed !== "canvas" && workspacePathKey(entry.canonicalPath) === cwdKey);
+      return match?.workspaceId;
+    },
+    onDiagnostic: (info) => hostLog.write(info.level, info.event, info.detail),
+  });
   // Runtime 进程由 Host 生命周期管理；Worker 的停驻/唤醒由 OMP Runtime
   // 内部 AgentLifecycleManager 负责。桌面层不因空闲或容量淘汰 Runtime，
   // 避免后台切换时把 Worker 内存维护表现成 Bridge 断开。
-  const runtimeSession = createDesktopRuntimeSessionPort({ log: hostLog, workspaces: registry, chatWorkspace, ...(options.onPtyInputWait ? { onPtyInputWait: options.onPtyInputWait } : {}), ...(options?.managedBrowser ? { managedBrowser: true } : {}), ...(options?.memoryCredentials ? { memoryCredentials: options.memoryCredentials } : {}) });
+  const runtimeSession = createDesktopRuntimeSessionPort({ log: hostLog, workspaces: registry, chatWorkspace, onCatalogMutated: hint => catalogIndex.notifyMutated(hint), ...(options.onPtyInputWait ? { onPtyInputWait: options.onPtyInputWait } : {}), ...(options?.managedBrowser ? { managedBrowser: true } : {}), ...(options?.memoryCredentials ? { memoryCredentials: options.memoryCredentials } : {}) });
   const gitProcessRunner = new HostProcessRunner();
   const gitWriteQueue = new GitWriteQueue();
   const git = createDesktopGitService({
@@ -727,6 +737,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
         return registry.get(workspaceId)?.canonicalPath;
       },
       async () => { await ensureRegistry(); return registry.list().filter(entry => entry.managed !== "canvas"); },
+      catalogIndex,
     ),
     ...(options?.openUrl === undefined ? {} : { openUrl: options.openUrl }),
     ...(options?.revealDirectory === undefined ? {} : { revealDirectory: options.revealDirectory }),
@@ -740,6 +751,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
       stopPerformance?.(); stopPerformance = undefined;
       gitProcessRunner.cancelAll();
       git.dispose();
+      void catalogIndex.dispose();
     },
     getWorkspaceCwd: () => workspaceCwd.current,
     onRuntimeWorkspaceChanged: workspace => { workspaceCwd.current = workspace.cwd; },

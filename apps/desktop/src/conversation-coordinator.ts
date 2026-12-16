@@ -81,6 +81,7 @@ export class ConversationCoordinator {
     readonly journal = new DeliveryJournal(),
     readonly lookup?: Lookup,
     readonly approvalRevision?: () => number,
+    readonly onSettled?: (destination: Destination) => void,
   ) {
     this.#open = open;
     for (const row of journal.records.values()) {
@@ -177,6 +178,7 @@ export class ConversationCoordinator {
     }
     const confirmed = this.#store(record);
     await this.journal.durable(id);
+    if (found.itemId) this.onSettled?.(destination);
     return confirmed;
   }
 
@@ -197,6 +199,7 @@ export class ConversationCoordinator {
       this.#prune(lane);
     }
     this.#store(record);
+    this.onSettled?.({ workspaceId: record.entry.workspaceId, sessionId: record.entry.sessionId! });
   }
 
   #laneOf(id: string) {
@@ -272,7 +275,8 @@ export class ConversationCoordinator {
       if (same) throw new Error(desktopText("请先核对前一条消息。", "Resolve the previous message first."));
     }
     if (prior) this.#restored.delete(prior);
-    const entry: OutboxEntry = { id, attempt: (prior?.entry.attempt ?? 0) + 1, sourceWorkspaceId: workspaceId, workspaceId: lane.workspaceId, ...(draftId && { draftId }), ...(lane.sessionId && { sessionId: lane.sessionId }), phase: lane.paused ? "paused" : "queued" };
+    const submittedAt = prior?.entry.submittedAt ?? new Date().toISOString();
+    const entry: OutboxEntry = { id, attempt: (prior?.entry.attempt ?? 0) + 1, submittedAt, sourceWorkspaceId: workspaceId, workspaceId: lane.workspaceId, ...(draftId && { draftId }), ...(lane.sessionId && { sessionId: lane.sessionId }), phase: lane.paused ? "paused" : "queued" };
     const source = { workspaceId, ...(sessionId && { sessionId }), ...(draftId && { draftId }) };
     const record: DeliveryRecord = { entry, source, digest, stage: lane.sessionId ? "bound" : "accepted",
       ...(prior?.reservation && { reservation: prior.reservation }),

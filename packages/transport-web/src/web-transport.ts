@@ -8,6 +8,7 @@ import type {
   ClientTransport,
   CommandName,
   QueryName,
+  SubscribeOptions,
   SubscriptionScope,
   Unsubscribe,
 } from "@omp-studio/client-contract";
@@ -31,7 +32,7 @@ export interface OmpStudioWebApi {
   command<TName extends CommandName>(
     request: ClientCommandRequest<TName>,
   ): Promise<ClientCommandAccepted<TName>>;
-  subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): Unsubscribe;
+  subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void, options?: SubscribeOptions): Unsubscribe;
   close(): Promise<void>;
 }
 
@@ -109,7 +110,7 @@ export class WebClientTransport implements ClientTransport {
     return accepted;
   }
 
-  subscribe(scope: SubscriptionScope, listener: EventListener): Unsubscribe {
+  subscribe(scope: SubscriptionScope, listener: EventListener, options?: SubscribeOptions): Unsubscribe {
     this.#throwIfClosed();
     let teardown: Unsubscribe = () => {};
     // Delivery is gated on live membership, so events arriving after
@@ -119,7 +120,7 @@ export class WebClientTransport implements ClientTransport {
         listener(event);
       }
     };
-    const apiUnsubscribe = this.#api.subscribe(scope, wrapped);
+    const apiUnsubscribe = this.#api.subscribe(scope, wrapped, options);
     if (typeof apiUnsubscribe !== "function") {
       throw new WebTransportError(
         "TRANSPORT_ERROR",

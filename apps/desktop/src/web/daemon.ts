@@ -261,11 +261,16 @@ export async function startSharedHost(
           return (await target()).query(input, signal);
         case "subscribe": {
           const key = contextId ?? "";
+          const acceptHistoryChanged = Boolean(
+            input && typeof input === "object" && "historyEvents" in input && input.historyEvents === true,
+          );
           subscriptions.get(key)?.();
           subscriptions.set(
             key,
-            (await target()).subscribe({ scope: "all" }, (event) =>
-              peer.publish({ kind: "host.event", contextId: key, event }),
+            (await target()).subscribe(
+              { scope: "all" },
+              (event) => peer.publish({ kind: "host.event", contextId: key, event }),
+              ...(acceptHistoryChanged ? [{ acceptHistoryChanged: true }] : []),
             ),
           );
           return { ok: true };
