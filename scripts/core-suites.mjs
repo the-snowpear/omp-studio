@@ -85,8 +85,13 @@ export const CORE_RENDERER_SUITES = [
   "src/conversation/useConversation.test.ts",
   "src/InteractionDeck.test.tsx",
   "src/sessionLifecycle.test.ts",
-  // Sidebar rows stay bound to the workspace their session was created in.
-  "src/sidebar/provisionalThread.test.ts",
+  // Stable rows, isolated project reads and viewport/focus retention across targets.
+  "src/sidebar/directory/__tests__/directory.test.ts",
+  "src/sidebar/directory/__tests__/catalogTransitions.test.ts",
+  "src/sidebar/directory/__tests__/targetController.test.ts",
+  "src/sidebar/directory/__tests__/directoryHub.test.ts",
+  "src/sidebar/directory/__tests__/scrollAnchor.test.ts",
+  "src/sidebar/directory/__tests__/ConversationDirectory.test.tsx",
   "src/HistoryPage.test.tsx",
   "src/settings/DesktopUpdateRecovery.test.tsx",
   "src/notifications/serviceDismissals.test.tsx",

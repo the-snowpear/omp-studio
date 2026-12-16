@@ -1,9 +1,5 @@
 import type { SessionId, WorkspaceId } from "@omp-studio/client-contract";
 import { draftTitlePreview } from "../composer/draftSanitize";
-import type { ProjectHistoryCache } from "./useProjectHistories";
-
-export const PROVISIONAL_THREAD_TITLE_CODE_POINTS = 20;
-export type SessionTitleState = "missing" | "stable";
 
 const DEFAULT_SESSION_TITLES = new Set(["未命名会话", "untitled session"]);
 
@@ -29,25 +25,15 @@ export function sidebarThreadTitle(
 
 /**
  * Resolve the workspace that owns a session mutation.  Resident identity is
- * authoritative for the live session; cache membership handles a selected
- * history row; the selected/active project values are only fallbacks.
+ * authoritative for the live session. A catalog match is scoped to a target.
  */
 export function workspaceForSession(input: {
-  readonly sessionId?: SessionId;
-  readonly residentWorkspaceId?: WorkspaceId;
-  readonly projectHistoryCache: ProjectHistoryCache;
-  readonly selectedWorkspaceId?: WorkspaceId;
-  readonly activeWorkspaceId?: WorkspaceId;
+  readonly residentWorkspaceId?: WorkspaceId | undefined;
+  readonly catalogWorkspaceId?: WorkspaceId | undefined;
+  readonly selectedWorkspaceId?: WorkspaceId | undefined;
+  readonly activeWorkspaceId?: WorkspaceId | undefined;
 }): WorkspaceId | undefined {
-  if (input.residentWorkspaceId !== undefined) return input.residentWorkspaceId;
-  if (input.sessionId !== undefined) {
-    for (const [workspaceId, history] of Object.entries(input.projectHistoryCache)) {
-      if (history.model?.entries.some((entry) => entry.sessionId === input.sessionId)) {
-        return workspaceId as WorkspaceId;
-      }
-    }
-  }
-  return input.selectedWorkspaceId ?? input.activeWorkspaceId;
+  return input.residentWorkspaceId ?? input.catalogWorkspaceId ?? input.selectedWorkspaceId ?? input.activeWorkspaceId;
 }
 
 /** A history row is only a view until its Runtime is selected. Mutations must

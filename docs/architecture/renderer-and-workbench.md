@@ -31,6 +31,17 @@ flowchart LR
 - **虚拟化与跟底**：`@tanstack/react-virtual` 动态测高（缓存上限 8,192 行，首次未测先挂尾 20 行）；唯一 `ResizeObserver` 负责自动跟底，用户手势上滚即脱离。
 - **会话切换稳态（`conversationSwitchPhase.ts`）**：切换会话采用 `leaving`（保留旧 DOM 防白屏）→ `settling`（隐身测量两帧稳定行高）→ 淡入，消除闪烁与跳动。
 
+### 2.1 左侧对话目录
+
+`ConversationWorkspaceStore` 持有当前工作台的目录。切换文档复用同一个 `PersistentWorkbenchShell` 和 `AppSidebar`。侧栏直接订阅目录，正文流的进度更新不参与排序。切换预览或卸载工作台时释放订阅、共享时钟和资源计数。预览目录 `PreviewDirectorySource` 只读取演示数据，语言切换时重新订阅对应的会话树。
+
+- **Host 和连接**　JSONL 是历史来源。Host 共享 `SessionCatalogIndex`，SQLite Worker 保存可重建缓存。声明 `historyDirectory` 的连接通过 `history.directoryIndex` 续读不可变快照，展开历史路径时单独读取 `history.directoryDetails`。订阅就绪与 `history.changed` 驱动对账，读完一整份快照再发布。旧 Host 由同一控制器降级读取 `history.list`。历史页、首页与命令面板仍可单独读取完整历史记录。
+- **数据归属**　`ConversationDirectoryHub` 按执行目标组织 `TargetDirectoryController`。每个目标和工作区有自己的 `ProjectDirectoryStore`，分别订阅项目、目录记录和行。切换连接时核对权威身份与世代，工作区修订互不影响。离线后保留本次运行已加载的只读目录，点击缓存行先重连所属主机。
+- **行与动作**　`RowIdentityRegistry` 用稳定的 `rowKey` 串联草稿、提交、绑定、等待目录和持久记录。归档或删除留下标记，迟到的回复无法恢复旧行。单例菜单捕获含目标、工作区、会话与能力的 `DirectoryActionTarget`，执行前核对所属连接。按需打开的命令上下文由调用者释放。
+- **视图**　`treeProjection` 在项目内按家族排序，首屏和剩余数按顶层家族计。完成徽章只影响行尾。`ConversationDirectory` 用 `@tanstack/react-virtual` 展示扁平行，保留焦点、菜单、拖拽与离场行。列表变动时按首个可见行及其像素偏移补偿，主动滚动和定位优先。
+
+详见[目录设计](../../doc/sidebar-directory-architecture.md)和[基准与验收结果](../../doc/sidebar-directory-perf-results.md)。
+
 ---
 
 ## 3. Chip Composer、草稿持久化与秘密隔离

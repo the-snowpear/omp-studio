@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { SessionId, WorkspaceId } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PreviewDirectorySource } from "../preview/directoryPreview";
 import { defaultPreviewSelection } from "../preview/fixtures";
 import { ConversationDirectoryHub } from "../sidebar/directory/directoryHub";
-import type { DirectoryCatalog } from "../sidebar/directory/types";
+import type { DirectoryCatalog, TargetId } from "../sidebar/directory/types";
 import { SidebarProjectList } from "../sidebar/expandMemory";
 import { useExecutionTarget, useExecutionTargets } from "../workspaces/ExecutionTargets";
 import type { ConversationWorkspaceStore } from "./store";
@@ -65,6 +66,22 @@ export function useDirectoryOwner(enabled: boolean, workspace?: ConversationWork
 
 const none = () => undefined;
 const inactive = () => none;
+
+/** Only the selected document's catalog entry is part of the workbench.
+ * Paging and changes to sibling rows stay in the directory. */
+export function useDocumentCatalog(hub: ConversationDirectoryHub | undefined, targetId: TargetId,
+  workspaceId: WorkspaceId | undefined, sessionId: SessionId | undefined, historyId: string | null) {
+  const project = useSyncExternalStore(hub?.subscribe ?? inactive,
+    () => workspaceId ? hub?.getProject(targetId, workspaceId) : undefined);
+  const entry = useSyncExternalStore(project?.subscribeCatalog ?? inactive, () => {
+    if (!project) return undefined;
+    if (historyId) return project.getEntryByHistory(historyId) ?? project.getHistory(historyId);
+    return sessionId && project.getEntry(sessionId);
+  });
+  const id = entry?.sessionId ?? sessionId;
+  const title = useSyncExternalStore(project?.subscribe ?? inactive, () => id && project?.titleFor(id));
+  return { project, entry, title };
+}
 
 /** The legacy single-document shell has no persistent workspace owner. */
 export function useDocumentDirectory(workspace?: ConversationWorkspaceStore) {

@@ -8,7 +8,8 @@ import type { SidebarDirectory } from "../../conversationWorkspace/useDirectory"
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { motionMs } from "../../motion";
-import { DirectorySessionPathRow } from "../SessionPathRow";
+import { sessionSwitchPerformance } from "../../sessionSwitchPerformance";
+import { SessionPathRow } from "../SessionPathRow";
 import { ConversationDirectoryHub } from "./directoryHub";
 import { ConversationThreadRow, DirectoryClock } from "./ConversationThreadRow";
 import { DirectoryRowMenu } from "./DirectoryRowMenu";
@@ -35,6 +36,7 @@ function highlight(root: HTMLElement, attribute: string, keys: ReadonlySet<strin
 }
 
 export const ConversationDirectory = memo(function ConversationDirectory({ directory, actions }: Props) {
+  useLayoutEffect(() => { sessionSwitchPerformance.mark("directory.commit"); });
   const { t, resolvedLanguage } = useI18n();
   const real = directory instanceof ConversationDirectoryHub ? directory : undefined;
   const list = useRef<HTMLDivElement>(null);
@@ -213,7 +215,7 @@ export const ConversationDirectory = memo(function ConversationDirectory({ direc
           return <ConversationThreadRow store={store!} rowKey={row.rowKey} events={events} pending={pendingHere} menuOpen={menuOpen}
             arrived={!!arrived && row.foldKey === arrived} draggable={!!actions.workspace} />;
         case "path":
-          return <DirectorySessionPathRow row={row} expanded={row.rowKey === previewPath} events={events} menuOpen={menuOpen} />;
+          return <SessionPathRow row={row} expanded={row.rowKey === previewPath} events={events} menuOpen={menuOpen} />;
         case "offline":
           return <OfflineBannerRow header={header!} pending={pendingHere} onConnect={() => row.connection === "offline-cached"
             ? events.invoke("open", header!) : reconnect(header!, row.rowKey)} />;

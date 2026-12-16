@@ -277,6 +277,16 @@ export class TargetDirectoryController {
   get supportsDirectory() { return !!this.connection?.boot.historyDirectory; }
   get client() { return this.connection?.client; }
   getProject(workspaceId: WorkspaceId) { return this.stores.get(workspaceId); }
+  /** A copied session ID is ambiguous until its owning workspace is known. */
+  findWorkspace(id: SessionId, preferred?: WorkspaceId) {
+    if (preferred && this.stores.get(preferred)?.getEntry(id)) return preferred;
+    let found: WorkspaceId | undefined;
+    for (const [workspaceId, store] of this.stores) if (store.getEntry(id)) {
+      if (found) return undefined;
+      found = workspaceId;
+    }
+    return found;
+  }
   get projects(): ReadonlyMap<WorkspaceId, ProjectDirectoryStore> { return this.stores; }
 
   restoreCached(store: ProjectDirectoryStore, catalog: DirectoryCatalog) {
@@ -561,11 +571,14 @@ export class TargetDirectoryController {
 
   observeOutbox(entry: OutboxEntry, fallbackTitle?: string, draftTime?: number) {
     const changed = this.identities.observe(entry, fallbackTitle, draftTime);
+    const confirmed = changed.size > 0 && entry.phase === "submitted";
+    if (entry.phase === "submitted" && entry.sessionId && fallbackTitle
+      && this.identities.rememberSubmittedTitle(entry.workspaceId, entry.sessionId, fallbackTitle)) changed.add(entry.workspaceId);
     if (entry.sessionId && changed.size && entry.phase !== "cancelled" && entry.phase !== "removed") {
       this.completed.markViewed(entry.workspaceId, entry.sessionId);
     }
     this.publishChanges(changed);
-    if (entry.phase === "submitted" && !this.connection?.boot.historyDirectory) void this.reconcile(entry.workspaceId);
+    if (confirmed && !this.connection?.boot.historyDirectory) void this.reconcile(entry.workspaceId);
   }
 
   setResidents(rows: readonly ResidentSessionRow[]) {

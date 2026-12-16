@@ -307,8 +307,8 @@ describe("conversation windows", () => {
     localStorage.setItem("omp.sidebar.expandedProjects", JSON.stringify({ expandedProjects: [remote.workspaceId] }));
     await mount(false, client({ reportActiveProject: true, openContext: openLocalContext }));
     await waitFor(() => expect(sidebarProject("First project")?.getAttribute("aria-expanded")).toBe("true"));
-    const localRow = () => projectList();
-    await within(localRow()).findByText("Second conversation");
+    const directory = projectList();
+    const localThread = await within(directory).findByText("Second conversation");
     const owner = document.querySelector(".cw-main-conversation [data-conversation-document]");
     await waitFor(() => expect(sidebarProject("SSH project")).toBeDefined());
     fireEvent.click(sidebarProject("SSH project"));
@@ -335,8 +335,11 @@ describe("conversation windows", () => {
     await waitFor(() => expect(document.querySelector(".tb-crumb [data-remote-kind=ssh]")).not.toBeNull());
     expect(sidebarProject("SSH project").getAttribute("aria-expanded")).toBe("true");
 
-    fireEvent.click(await within(localRow()).findByText("Second conversation"));
+    expect(projectList()).toBe(directory);
+    expect(within(directory).getByText("Second conversation")).toBe(localThread);
+    fireEvent.click(localThread);
     await waitFor(() => expect(openLocalContext).toHaveBeenCalledWith({ workspaceId: remote.workspaceId, sessionId: "second-session" }));
+    expect(projectList()).toBe(directory);
     expect(remote.select).not.toHaveBeenCalled();
   });
 

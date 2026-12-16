@@ -1,6 +1,7 @@
 import type { SessionHistoryEntry, SessionHistoryReadModel, SessionId } from "@omp-studio/client-contract";
-import { isPlaceholderSessionTitle } from "../sidebar/provisionalThread";
-import type { ProjectHistoryCache } from "../sidebar/useProjectHistories";
+import { isPlaceholderSessionTitle } from "../sidebar/sessionTitle";
+
+type ProjectHistoryCache = Readonly<Record<string, { readonly model?: SessionHistoryReadModel }>>;
 
 export type SessionHistoryMetadataPatch = Partial<Pick<SessionHistoryEntry, "title" | "pinned" | "status">>;
 

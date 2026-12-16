@@ -293,7 +293,6 @@ describe("ActivityCenter & unified notification hub", () => {
         workspaces: undefined,
         selectedWorkspaceId: "ws-ssh",
         focusedSessionId: "s-ssh",
-        projectHistories: {},
         notifyLongTasks: false,
         notifyLongTaskMinutes: 5,
       };

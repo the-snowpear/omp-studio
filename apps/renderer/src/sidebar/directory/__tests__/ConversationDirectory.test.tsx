@@ -93,7 +93,9 @@ describe("one virtualized conversation directory", () => {
     scroll(68 + 32 * 240 + 7);
     const anchor = button("Conversation 240");
     const fixed = () => {
+      expect(list().querySelectorAll(".directory-item").length).toBeLessThanOrEqual(6 + 2 * 5);
       expect(button("Conversation 240")).toBe(anchor);
+      expect(position(button("Conversation 246"))).toBe(185);
       expect(Math.abs(position(anchor) + 7)).toBeLessThanOrEqual(1);
     };
     fixed();
@@ -116,7 +118,7 @@ describe("one virtualized conversation directory", () => {
     const before = position(next);
     act(() => view.target.tombstone(A, id("Conversation 240")));
     expect(Math.abs(position(next) - before)).toBeLessThanOrEqual(1);
-    expect(view.rows().length).toBeLessThanOrEqual(6 + 2 * 5 + 1);
+    expect(view.rows().length).toBeLessThanOrEqual(6 + 2 * 5);
     expect(anchor.isConnected).toBe(false);
   });
 
@@ -155,6 +157,44 @@ describe("one virtualized conversation directory", () => {
     act(() => view.target.tombstone(A, id("Conversation 163")));
     expect(leaving.isConnected).toBe(false);
     expect(trigger.isConnected).toBe(false);
+  });
+
+  it("keeps a running child and its off-page ancestor mounted while another project updates mid-snapshot", async () => {
+    const root = entry("Ancestor", 1);
+    const child = entry("Running fork", 2, { parentSessionId: root.sessionId });
+    const first = dataset.slice(0, 24);
+    const running = resident("Running fork", "running");
+    const view = await mountSidebar({ workspaces: { workspaces: projects }, residents: [running],
+      configure(server) {
+        server.index.mockImplementation(({ workspaceId }) => page(workspaceId, 1, workspaceId === A ? [...first, root, child] : []));
+      },
+    });
+    const parentNode = button("Ancestor"), childNode = button("Running fork");
+    const verify = () => {
+      expect(button("Ancestor")).toBe(parentNode);
+      expect(button("Running fork")).toBe(childNode);
+      expect(childNode.querySelector(".t-spin")).not.toBeNull();
+    };
+    const arrived = Promise.withResolvers<void>();
+    const tail = Promise.withResolvers<ReturnType<typeof page>>();
+    view.server.index.mockImplementation(({ workspaceId, cursor }) => {
+      if (workspaceId === B) return page(B, 2, [entry("Other project")]);
+      if (!cursor) return page(A, 2, first, { snapshotId: "snapshot", nextCursor: "next", totalSessions: first.length + 2 });
+      arrived.resolve();
+      return tail.promise;
+    });
+    await act(async () => { view.server.change(A, 2); await arrived.promise; });
+    verify();
+    await act(async () => {
+      view.server.change(B, 2);
+      view.server.emit({ kind: "residents.changed", residents: {
+        residents: [running, resident("Other project", "running", { workspaceId: B })], generatedAt: time(2),
+      } });
+    });
+    expect(button("Other project").querySelector(".t-spin")).not.toBeNull();
+    verify();
+    await act(async () => { tail.resolve(page(A, 2, [root, child], { totalSessions: first.length + 2 })); });
+    verify();
   });
 
   it("keeps the pending focus in an inactive Electron window that has not delivered focusin yet", async () => {

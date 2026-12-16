@@ -188,6 +188,14 @@ export function secondaryRead<K extends SecondaryName>(client: StudioClient, nam
   return { peek: () => cached()?.data, invalidate, refresh, preload: () => { void refresh(true).catch(() => {}); } };
 }
 
+/** A draft may paint the last full recent page while its scoped client opens.
+ * This display cache shares authority, language and invalidation with History. */
+export function recentHistoryPage(client: StudioClient, workspaceId: WorkspaceId | undefined, locale: Locale) {
+  return secondaryRead(client, "history.list", { workspaceId, locale }, {
+    limit: 20, status: "active", ...(workspaceId && { workspaceId }),
+  });
+}
+
 /** Pointer intent only. Aborting drops queued work and prevents late cache writes. */
 export function prefetchConversationPage(client: StudioClient, workspaceId: WorkspaceId, sessionId: SessionId, signal: AbortSignal): void {
   const owner = cacheOwner(client) ?? connectionReads(client);

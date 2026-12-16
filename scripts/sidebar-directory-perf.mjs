@@ -15,6 +15,8 @@
  *   node scripts/sidebar-directory-perf.mjs
  *   node scripts/sidebar-directory-perf.mjs --scales 500,2000,5000 --report outputs/sidebar-directory-perf.json
  *   node scripts/sidebar-directory-perf.mjs --skip-browser
+ *   node scripts/sidebar-directory-perf.mjs --browser-only --baseline-ref 41920301 --report outputs/sidebar-directory-perf-control.json
+ *   node scripts/sidebar-directory-perf.mjs --phase4 --report outputs/sidebar-directory-perf-phase4.json
  */
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -82,7 +84,8 @@ async function rmWithRetry(dir) {
 function parseArgs(argv) {
   const opts = {
     scales: [500, 2000, 5000],
-    report: join(ROOT, "outputs", "sidebar-directory-perf-phase0.json"),
+    phase4: argv.includes("--phase4"),
+    report: join(ROOT, "outputs", argv.includes("--phase4") ? "sidebar-directory-perf-phase4.json" : "sidebar-directory-perf-phase0.json"),
     skipBrowser: false,
     browserOnly: false,
     internalWorker: null,
@@ -94,6 +97,9 @@ function parseArgs(argv) {
       opts.scales = argv[++i].split(",").map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
     } else if (arg === "--report" && argv[i + 1]) {
       opts.report = resolve(ROOT, argv[++i]);
+    } else if (arg === "--baseline-ref" && argv[i + 1]) {
+      opts.baselineRef = argv[++i];
+      assert.match(opts.baselineRef, /^[\da-f]{7,40}$/i, "Supply a Git commit for the legacy sidebar stylesheet");
     } else if (arg === "--skip-browser") {
       opts.skipBrowser = true;
     } else if (arg === "--browser-only") {
@@ -244,7 +250,7 @@ function buildStandardSessionLines({
   return { text: lines.join("\n") + "\n", leafId: prevId, rootAssistantId };
 }
 
-async function generateCorpus(baseDir, count) {
+async function generateCorpus(baseDir, count, dense = false) {
   const agentDir = join(baseDir, `agent-${count}`);
   const sessionsRoot = join(agentDir, "sessions");
   const archiveRoot = join(agentDir, "archive", "sessions");
@@ -271,11 +277,16 @@ async function generateCorpus(baseDir, count) {
 
   const writeJobs = [];
   const queueSession = (ws, opts) => {
+    if (dense) {
+      ws = workspaces[0];
+      opts = { ...opts, title: ZH_TITLE_BASE.repeat(2).slice(0, 120) };
+    }
     const file = join(ws.subDir, `${opts.fileStamp}_${opts.id}.jsonl`);
     const built = buildStandardSessionLines({ ...opts, cwd: ws.cwd });
     if (opts.pinned) pinnedIds.push(opts.id);
     manifest.push({
       id: opts.id,
+      leafId: built.leafId,
       workspaceId: ws.workspaceId,
       cwd: ws.cwd,
       file,
@@ -2334,13 +2345,15 @@ class SimpleCdpClient {
   }
 }
 
-function buildRenderHarnessHtml() {
+function buildRenderHarnessHtml(production = false) {
   return `<!doctype html>
 <html lang="zh" data-theme="dark" data-light="off">
 <head>
 <meta charset="utf-8" />
 <link rel="stylesheet" href="/styles/tokens.css" />
+${production ? '<link rel="stylesheet" href="/styles/base.css" /><link rel="stylesheet" href="/styles/components.css" />' : ""}
 <link rel="stylesheet" href="/styles/sidebar.css" />
+${production ? '<link rel="stylesheet" href="/directory-bench.css" />' : ""}
 <style>
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font-ui); }
   .sidebar { width: 280px; height: 760px; }
@@ -2589,13 +2602,31 @@ function countHoverMatched() {
   return document.querySelectorAll(".thread-row:hover").length;
 }
 
-window.__bench = { mountLegacyDom, mountVirtualizedDom, runScrollSweep, getVisibleRowCenters, resetLoaf, readLoaf, countLiveDom, countHoverMatched };
+let hoverFrame, hoverFrames;
+function startHover() {
+  resetLoaf();
+  hoverFrames = [];
+  let last;
+  function sample() {
+    const now = performance.now();
+    if (last !== undefined) hoverFrames.push(now - last);
+    last = now;
+    hoverFrame = requestAnimationFrame(sample);
+  }
+  hoverFrame = requestAnimationFrame(sample);
+}
+function finishHover() {
+  cancelAnimationFrame(hoverFrame);
+  return { intervals: hoverFrames, loaf: readLoaf() };
+}
+window.__bench = { mountLegacyDom, mountVirtualizedDom, runScrollSweep, getVisibleRowCenters, startHover, finishHover, countLiveDom, countHoverMatched };
 </script>
+${production ? '<script src="/directory-bench.js"></script>' : ""}
 </body>
 </html>`;
 }
 
-async function benchChromiumRender(scales) {
+async function benchChromiumRender(scales, production, baselineRef) {
   const exe = findBrowserExecutable();
   if (!exe) {
     return { skipped: true, reason: "No Chrome/Edge executable found" };
@@ -2603,8 +2634,25 @@ async function benchChromiumRender(scales) {
 
   // Start local HTTP server serving real tokens.css / motion.css / light.css / sidebar.css
   const stylesDir = join(ROOT, "apps/renderer/src/styles");
-  const harnessHtml = buildRenderHarnessHtml();
+  // Reproduce the legacy selectors from Git without switching worktrees.
+  const oldSidebar = baselineRef && execFileSync("git", ["show", `${baselineRef}:apps/renderer/src/styles/sidebar.css`], { cwd: ROOT });
+  const harnessHtml = buildRenderHarnessHtml(!!production);
   const server = createServer((req, res) => {
+    if (oldSidebar && req.url === "/styles/sidebar.css") {
+      res.writeHead(200, { "content-type": "text/css; charset=utf-8" });
+      res.end(oldSidebar);
+      return;
+    }
+    if (production && req.url === "/directory-bench.js") {
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      res.end(production.js);
+      return;
+    }
+    if (production && req.url === "/directory-bench.css") {
+      res.writeHead(200, { "content-type": "text/css; charset=utf-8" });
+      res.end(production.css);
+      return;
+    }
     if (req.url === "/" || req.url === "/index.html") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(harnessHtml);
@@ -2645,7 +2693,7 @@ async function benchChromiumRender(scales) {
       `--user-data-dir=${userDataDir}`,
       pageUrl,
     ],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
   );
 
   const chromeExited = waitExit(chrome);
@@ -2695,13 +2743,13 @@ async function benchChromiumRender(scales) {
 
     const evalJs = async (expression) => {
       const res = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (res.exceptionDetails) throw new Error(res.exceptionDetails.text || JSON.stringify(res.exceptionDetails));
+      if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text);
       return res.result.value;
     };
 
     // Wait for __bench ready
-    for (let i = 0; i < 40; i++) {
-      const ready = await evalJs("Boolean(window.__bench)");
+    for (let i = 0; i < 120; i++) {
+      const ready = await evalJs(production ? "Boolean(window.__bench?.mountDirectory)" : "Boolean(window.__bench)");
       if (ready) break;
       await delay(50);
     }
@@ -2726,8 +2774,9 @@ async function benchChromiumRender(scales) {
 
       // 2) Real CDP mouse hover sweep across visible fork-family rows
       //    Wait 2 rAFs + read layout per move so Blink runs real :hover style recalc & transition frames
+      if (production) await evalJs("window.__bench.returnToTop()");
       const pts = await evalJs("window.__bench.getVisibleRowCenters(24)");
-      await evalJs("window.__bench.resetLoaf()");
+      await evalJs("window.__bench.startHover()");
       const hBefore = await getPerfMetrics();
       const hoverIntervals = [];
       let hoverMatchedSteps = 0;
@@ -2743,7 +2792,7 @@ async function benchChromiumRender(scales) {
         }
       }
       const hAfter = await getPerfMetrics();
-      const hoverLoaf = await evalJs("window.__bench.readLoaf()");
+      const hover = await evalJs("window.__bench.finishHover()");
       const hoverSteps = Math.max(1, hoverIntervals.length);
 
       return {
@@ -2752,6 +2801,7 @@ async function benchChromiumRender(scales) {
         domNodes: dom.nodes,
         liveDomElements,
         mountedDomRows: mounted.mountedDomRows ?? mounted.rowCount,
+        ...(production && { checks: await evalJs("window.__bench.checkDirectory()") }),
         scroll: {
           frameIntervalMs: summarize(scrollRes.intervals),
           layoutMsPerFrame: Number((((sAfter.LayoutDuration - sBefore.LayoutDuration) * 1000) / scrollFrames).toFixed(3)),
@@ -2763,16 +2813,34 @@ async function benchChromiumRender(scales) {
           hoverMatchedSteps,
           totalSteps: hoverSteps,
           stepMs: summarize(hoverIntervals),
+          frameIntervalMs: summarize(hover.intervals),
           layoutMsTotal: Number(((hAfter.LayoutDuration - hBefore.LayoutDuration) * 1000).toFixed(2)),
           styleMsTotal: Number(((hAfter.RecalcStyleDuration - hBefore.RecalcStyleDuration) * 1000).toFixed(2)),
           scriptMsTotal: Number(((hAfter.ScriptDuration - hBefore.ScriptDuration) * 1000).toFixed(2)),
           layoutMsPerHover: Number((((hAfter.LayoutDuration - hBefore.LayoutDuration) * 1000) / hoverSteps).toFixed(3)),
           styleMsPerHover: Number((((hAfter.RecalcStyleDuration - hBefore.RecalcStyleDuration) * 1000) / hoverSteps).toFixed(3)),
-          loaf: hoverLoaf,
+          loaf: hover.loaf,
         },
       };
     };
 
+    if (production) {
+      const byScale = {};
+      for (const scale of scales) {
+        const result = await runOneProfile(`directory-${scale}`, `window.__bench.mountDirectory(${scale})`);
+        assert.ok(result.hoverSweep.totalSteps > 0 && result.hoverSweep.hoverMatchedSteps === result.hoverSweep.totalSteps);
+        assert.equal(result.checks.heartbeatCommits, 0);
+        assert.equal(result.checks.heartbeatUpdates, 0);
+        assert.equal(result.checks.titleProjectUpdates, 1);
+        assert.equal(result.checks.titleRowCommits, 1);
+        assert.equal(result.checks.uncoveredFrames, 0, JSON.stringify(result.checks));
+        assert.ok(result.checks.peakMounted <= result.checks.mountBudget, JSON.stringify(result.checks));
+        byScale[scale] = result;
+        console.log(`  - React ${scale}: max DOM rows=${result.checks.peakMounted}, scroll P95=${result.scroll.frameIntervalMs.p95}ms, hover P95=${result.hoverSweep.frameIntervalMs.p95}ms`);
+      }
+      await evalJs("window.__bench.release()");
+      return { chromium: await evalJs("navigator.userAgent"), byScale };
+    }
     const baselineByScale = {};
     for (const scale of scales) {
       baselineByScale[scale] = await runOneProfile(`legacy-${scale}`, `window.__bench.mountLegacyDom(${scale}, "baseline")`);
@@ -2790,6 +2858,8 @@ async function benchChromiumRender(scales) {
 
     return {
       executable: exe,
+      chromium: await evalJs("navigator.userAgent"),
+      baselineRef,
       baselineByScale,
       abSplit,
     };
@@ -2817,11 +2887,21 @@ async function main() {
   const workDir = join(tmpdir(), `omp-sidebar-dir-perf-${randomUUID()}`);
   await mkdir(workDir, { recursive: true });
 
-  console.log("=== OMP Studio Sidebar Directory Performance & SQLite Stress Suite (Phase 0) ===");
+  console.log(`=== OMP Studio Sidebar Directory Performance (Phase ${opts.phase4 ? 4 : 0}) ===`);
   console.log(`Commit: ${gitHead} | Node: ${process.version} | CPU: ${cpus()[0]?.model} (${cpus().length} cores)`);
   console.log(`Scales: ${opts.scales.join(", ")} sessions | Projects: ${PROJECT_COUNT} | Deep fork: ${DEEP_FORK_DEPTH} | Giant branches: ${GIANT_BRANCH_COUNT} | RTT: ${RTT_MS}ms\n`);
 
   try {
+    if (opts.phase4) {
+      const { runProduction } = await import("./sidebar-directory-production.mjs");
+      const report = await runProduction(opts, {
+        root: ROOT, workDir, gitHead, generateCorpus, createRttPipePair, benchChromiumRender, summarize, rtt: RTT_MS,
+      });
+      await mkdir(dirname(opts.report), { recursive: true });
+      await writeFile(opts.report, JSON.stringify(report, null, 2), "utf8");
+      console.log(`Report written to ${opts.report}`);
+      return;
+    }
     let currentBaseline = null;
     let ipcRtt = null;
     let memoryVsSqlite = null;
@@ -2902,7 +2982,7 @@ async function main() {
     let chromiumRender = { skipped: true, reason: "--skip-browser specified" };
     if (!opts.skipBrowser) {
       console.log("\n[5/5] Measuring Real Chromium Render, Style/Layout & LoAF (>50ms)...");
-      chromiumRender = await benchChromiumRender(opts.scales);
+      chromiumRender = await benchChromiumRender(opts.scales, undefined, opts.baselineRef);
       if (!chromiumRender.skipped) {
         for (const scale of opts.scales) {
           const b = chromiumRender.baselineByScale[scale];

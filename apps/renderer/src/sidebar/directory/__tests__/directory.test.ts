@@ -77,7 +77,7 @@ describe("one row across composer, delivery and catalog", () => {
     const visible = draftRowKey(draftKey(null, "d0"));
     const registry = new RowIdentityRegistry(null, () => 0, (_, key) => key === visible);
     const names = Array.from({ length: 16_385 }, (_, i) => String(i));
-    registry.reconcile(A, new Map(names.map(name => [id(name), true])), 1, 0);
+    registry.reconcile(A, new Map(names.map(name => [id(name), { title: name }])), 1, 0);
     for (const name of names) registry.observe(delivery("submitted", { id: name, draftId: `d${name}`, sessionId: id(name) }));
     const rows = registry.transitions(A);
     expect(rows).toHaveLength(16_384);

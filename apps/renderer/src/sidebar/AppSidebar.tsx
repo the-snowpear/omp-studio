@@ -288,7 +288,6 @@ export function AppSidebar({ route, runtime, runtimeSessionId, managedSkillsAvai
   };
   const projectShare = chrome.splitRatio * 100;
   const fileShare = 100 - projectShare;
-  /** An empty fork is a draft bound to its new session, so it nests like any other fork. */
   return (
     <aside ref={sidebarRef} className={`sidebar${chrome.collapsed ? " collapsed" : ""}${leftCardsExpanded ? "" : " explorer-collapsed"}`} id="sidebar" inert={chrome.collapsed} aria-label={zh ? "工作台侧栏" : "Workbench sidebar"}>
       <div className="sidebar-resizer" id="sbResizer" role="separator" aria-orientation="vertical" aria-label={t("shell.adjustPanelWidth")} aria-valuemin={200} aria-valuemax={400} aria-valuenow={chrome.sidebarWidth} tabIndex={0} onPointerDown={onResizePointerDown} onKeyDown={onResizeKeyDown} onDoubleClick={() => chrome.onResizeSidebar(272)} />

@@ -3,8 +3,6 @@ import { conversationPanelId, type DockPinMode, type DockTarget } from "../dock/
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { SessionHistoryEntry, StudioClient, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { SessionArchiveCoordinator } from "../sidebar/sessionArchiveCoordinator";
-import { ProjectHistoryStore } from "../sidebar/useProjectHistories";
-import { ProvisionalThreadStore } from "../sidebar/provisionalThread";
 import { WorkbenchWindows, type WindowLayout, type WorkbenchWindow } from "../dock/windows";
 import { clampFloat } from "../dock/model";
 import { DocumentHosts } from "./hosts";
@@ -81,29 +79,25 @@ export class ConversationWorkspaceStore {
   }
   private catalogs = new Map<string | null, WorkspaceListReadModel>();
   private archives = new Map<string | null, SessionArchiveCoordinator>();
-  private histories = new Map<string | null, ProjectHistoryStore>();
-  private provisionals = new Map<string | null, ProvisionalThreadStore>();
   private documentClients = new Map<string, { client: StudioClient; prepared: boolean }>();
   deletedPreviewSessions: ReadonlySet<string> = new Set();
   deletionNotice: { readonly title: string; readonly cleanupWarning?: string | undefined; readonly preview?: boolean } | null = null;
   catalog(target: string | null) { return this.catalogs.get(target); }
   rememberCatalog(target: string | null, value: WorkspaceListReadModel) { this.catalogs.set(target, value); }
-  history(target: string | null) { let value = this.histories.get(target); if (!value) { value = new ProjectHistoryStore(target); this.histories.set(target, value); } return value; }
   archive(target: string | null) {
     let coordinator = this.archives.get(target);
     if (!coordinator) {
-      coordinator = new SessionArchiveCoordinator(this.history(target), this.provisional(target), () => {
+      coordinator = new SessionArchiveCoordinator(target, () => {
         const active = this.state.activeDocumentId;
         return (active && this.hosts.existing(active)?.surface) || document;
       }, (workspaceId, ids) => {
-        // A provisional document may have acquired its final identity while the move ran.
+        // A document awaiting its catalog entry may have acquired its final identity while the move ran.
         this.removeSessionViews(target, workspaceId, ids, translate(activeLanguage(), "menu.newThread"));
       }, () => this.directory);
       this.archives.set(target, coordinator);
     }
     return coordinator;
   }
-  provisional(target: string | null) { let value = this.provisionals.get(target); if (!value) { value = new ProvisionalThreadStore(); this.provisionals.set(target, value); } return value; }
   cancelDrag?: (() => void) | undefined;
   private legacyCoordinates = false;
   get geometry() { return this.manager.geometry; }

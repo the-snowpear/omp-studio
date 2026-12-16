@@ -15,7 +15,6 @@ import type {
   WorkspaceListReadModel,
 } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
-import type { ProjectHistoryCache } from "../sidebar/useProjectHistories";
 import { isPlaceholderSessionTitle } from "../sidebar/sessionTitle";
 import type { ConversationDirectoryHub } from "../sidebar/directory/directoryHub";
 import {
@@ -55,7 +54,6 @@ export interface ActivityCoordinatorInput {
   readonly selectedWorkspaceId: string | undefined;
   readonly focusedSessionId: string | undefined;
   readonly directory?: ConversationDirectoryHub | undefined;
-  readonly projectHistories?: ProjectHistoryCache;
   readonly notifyLongTasks: boolean;
   readonly notifyLongTaskMinutes: number;
 }
@@ -77,7 +75,6 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
     selectedWorkspaceId,
     focusedSessionId,
     directory,
-    projectHistories,
     notifyLongTasks,
     notifyLongTaskMinutes,
   } = input;
@@ -111,8 +108,7 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
     (sessionId: string | undefined, workspaceId: string | undefined, fallback?: string): string | undefined => {
       if (fallback && !isPlaceholderSessionTitle(fallback)) return fallback;
       if (sessionId && workspaceId) {
-        const hit = directory?.getProject(targetId, workspaceId as WorkspaceId)?.getEntry(sessionId as SessionId)
-          ?? projectHistories?.[workspaceId]?.model?.entries.find((e) => String(e.sessionId) === sessionId);
+        const hit = directory?.getProject(targetId, workspaceId as WorkspaceId)?.getEntry(sessionId as SessionId);
         if (hit?.title && !isPlaceholderSessionTitle(hit.title)) return hit.title;
       }
       if (sessionId && snapshot?.sessionId === sessionId && snapshot.sessionTitle && !isPlaceholderSessionTitle(snapshot.sessionTitle)) {
@@ -120,7 +116,7 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
       }
       return fallback;
     },
-    [directory, targetId, projectHistories, snapshot?.sessionId, snapshot?.sessionTitle],
+    [directory, targetId, snapshot?.sessionId, snapshot?.sessionTitle],
   );
 
   // Sync focused session identity (only while on the workbench conversation view)

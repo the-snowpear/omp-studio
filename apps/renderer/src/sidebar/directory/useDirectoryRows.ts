@@ -7,16 +7,18 @@ import type { FlatDirectoryItem, ProjectHeaderRow } from "./types";
 
 const PROJECTS = { kind: "section", rowKey: "projects" } as const;
 const EMPTY = { kind: "no-projects", rowKey: "no-projects" } as const;
+export const DIRECTORY_OVERSCAN = 5;
+export const DIRECTORY_ROW_HEIGHT = 32;
 type Item = FlatDirectoryItem | typeof PROJECTS | typeof EMPTY;
 
 function rowHeight(item: Item, previewPath?: string) {
   switch (item.kind) {
     case "no-projects": return 88;
     case "offline": return item.connection === "offline-cached" ? 36 : 60;
-    case "path": return item.rowKey === previewPath ? 164 : 32;
+    case "path": return item.rowKey === previewPath ? 164 : DIRECTORY_ROW_HEIGHT;
     case "status": return 44;
     case "project-head": case "section": return 34;
-    default: return 32;
+    default: return DIRECTORY_ROW_HEIGHT;
   }
 }
 
@@ -58,6 +60,7 @@ export function useDirectoryRows(list: RefObject<HTMLDivElement | null>, rows: r
   const layout = useMemo(() => layoutOf(rows, previewPath, error), [rows, previewPath, error]);
   const last = useRef<Layout | undefined>(undefined);
   const offset = useRef(initialOffset);
+  const viewportHeight = useRef(0);
   const scrolling = useRef(false);
   const notifyOffset = useRef<((value: number, scrolling: boolean) => void) | undefined>(undefined);
   const batch = useRef<{ header: ProjectHeaderRow; before: Layout; top: number } | undefined>(undefined);
@@ -80,7 +83,10 @@ export function useDirectoryRows(list: RefObject<HTMLDivElement | null>, rows: r
         }
       }
     }
-    const indexes = new Set(defaultRangeExtractor(range));
+    // Two partially visible edges can span one more row than fits in the
+    // viewport. Charge it to overscan before adding retained interactions.
+    const budget = Math.ceil(viewportHeight.current / DIRECTORY_ROW_HEIGHT) + 2 * range.overscan;
+    const indexes = new Set(defaultRangeExtractor(range).slice(0, budget));
     // In an inactive Electron window focus() updates activeElement without
     // firing focusin. Preserve that pending keyboard target on the next scroll.
     const active = list.current?.ownerDocument.activeElement;
@@ -99,14 +105,17 @@ export function useDirectoryRows(list: RefObject<HTMLDivElement | null>, rows: r
     getItemKey: useCallback((index: number) => layout.positions[index]!.rowKey, [layout]),
     estimateSize: index => layout.positions[index]!.size,
     rangeExtractor: retain,
-    overscan: 5,
+    overscan: DIRECTORY_OVERSCAN,
     initialOffset,
-    useFlushSync: false,
+    // A scrollbar drag can move an entire viewport before the next paint.
+    // Commit range changes in the scroll event so no empty frame is exposed.
+    useFlushSync: true,
     observeElementRect(instance, update) {
       return observeElementRect(instance, rect => {
         const element = instance.scrollElement!;
         // A hidden/restoring surface may not have its first layout yet.
-        update({ width: rect.width, height: rect.height || element.clientHeight || element.ownerDocument.defaultView!.innerHeight });
+        viewportHeight.current = rect.height || element.clientHeight || element.ownerDocument.defaultView!.innerHeight;
+        update({ width: rect.width, height: viewportHeight.current });
       });
     },
     observeElementOffset(instance, update) {

@@ -36,7 +36,7 @@ import { hostErrorMessage } from "./hostError";
 import { DeleteSessionDialog } from "./history/DeleteSessionDialog";
 import { type ArchivedDeleteOutcome, type DeleteArchivedSessions } from "./history/sessionDeletion";
 import { useArchivedHistory } from "./history/useArchivedHistory";
-import { withoutDeletedSessions } from "./sidebar/useProjectHistories";
+import { withoutDeletedSessions } from "./history/sessionDeletion";
 import { useTimeTravelSettings } from "./history/useTimeTravelSettings";
 import { TimeTravelPane, type WithTimeTravelClient } from "./history/TimeTravelPane";
 import { TimeTravelEntry } from "./history/TimeTravelActivation";

@@ -93,7 +93,7 @@ export async function mountSidebar(options: Options = {}) {
   function Sidebar() {
     const actions = useDirectoryActions({
       directory: source, workspace: undefined, targetId: null, chrome, go: noop, beginNavigation: () => () => true,
-      openRemoteSession: async () => false,
+      openRemoteSession: async () => false, openBound: noop,
       desktopReason: chrome.projectShellFunctionsUnavailable, rename: noop, remove: noop, pinChanged: noop,
       localFiles(action, row) {
         const project = { id: row.workspaceId, name: row.workspaceName };

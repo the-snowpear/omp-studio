@@ -1,7 +1,8 @@
-import type { ResidentSessionRow, SessionHistoryBranchSummary, SessionId } from "@omp-studio/client-contract";
+import type { HistoryEntryId, ResidentSessionRow, SessionHistoryBranchSummary, SessionId } from "@omp-studio/client-contract";
 import type { SessionTitleRow } from "@omp-studio/studio-protocol";
 import { translate, type Locale } from "../../i18n";
 import { forkKey, type ForkTreeMemory } from "../forkTree";
+import { sidebarThreadTitle } from "../sessionTitle";
 import { projectKey, RowIdentityRegistry } from "./identity";
 import { FAMILY_PAGE_SIZE, INITIAL_FAMILY_LIMIT } from "./sorting";
 import { mergeThreads, projectTree } from "./treeProjection";
@@ -50,13 +51,16 @@ export class ProjectDirectoryStore {
   private rows = new Map<string, FlatDirectoryItem>();
   private projection!: ProjectDirectoryProjection;
   private entries = new Map<SessionId, DirectoryEntry>();
+  private byHistory = new Map<string, DirectoryEntry>();
+  private readonly catalogListeners = new Set<Listener>();
+  private readonly removedHistory = new Set<HistoryEntryId>();
   private historyOnly: NonNullable<DirectoryCatalog["historyOnly"]> = [];
   private legacyEntries: DirectoryCatalog["legacyEntries"];
   private residents = new Map<SessionId, ResidentSessionRow>();
   private details: DirectoryBranches = new Map();
-  private readonly archiving = new Set<SessionId>();
-  private readonly held = new Map<SessionId, DirectoryThread>();
-  private readonly leaving = new Set<SessionId>();
+  private readonly archiving = new Set<SessionId | RowKey>();
+  private readonly held = new Map<SessionId | RowKey, DirectoryThread>();
+  private readonly leaving = new Set<SessionId | RowKey>();
   private readonly revealed = new Set<string>();
   private current = false;
   private liveTitle: { sessionId: SessionId; title: string } | undefined;
@@ -89,12 +93,36 @@ export class ProjectDirectoryStore {
   get catalogSize() { return this.entries.size + this.historyOnly.length; }
   cachedCatalog(): DirectoryCatalog {
     const entries = [...this.entries.values()].filter(row => !this.options.identities.blocked(this.workspaceId, row.sessionId));
-    return { entries, historyOnly: this.historyOnly, details: this.details, workspaceRevision: -1, detailsRevision: -1,
+    return { entries, historyOnly: this.visibleHistoryOnly(), details: this.details, workspaceRevision: -1, detailsRevision: -1,
       ...(this.legacyEntries && { legacyEntries: this.legacyEntries }) };
   }
   getSnapshot = () => this.projection;
   getRow = (rowKey: string) => this.rows.get(rowKey);
   getEntry = (id: SessionId) => this.entries.get(id);
+  getEntryByHistory = (id: string) => this.byHistory.get(id);
+  titleFor(id: SessionId) {
+    const entry = this.entries.get(id);
+    const live = this.liveTitle?.sessionId === id ? this.liveTitle.title : this.residents.get(id)?.title;
+    const title = this.options.identities.submittedTitle(this.workspaceId, id);
+    if (!entry && !title && !live) return;
+    return sidebarThreadTitle(entry ?? { sessionId: id }, title ? { sessionId: id, title } : undefined,
+      translate(this.options.language, "conversation.untitledSession"), live);
+  }
+  /** A document can stay open when its row is folded or outside the page. */
+  subscribeCatalog = (notify: Listener) => {
+    this.catalogListeners.add(notify);
+    return () => { this.catalogListeners.delete(notify); };
+  };
+
+  /** Older Hosts can identify an archived thread only by its history ID. */
+  private visibleHistoryOnly() {
+    return this.removedHistory.size ? this.historyOnly.filter(entry => !this.removedHistory.has(entry.historyId)) : this.historyOnly;
+  }
+  setHistoryRemoved(id: HistoryEntryId, removed: boolean) {
+    if (removed) this.removedHistory.add(id);
+    else this.removedHistory.delete(id);
+    this.refresh();
+  }
   getHistory = (historyId: string) => this.legacyEntries?.get(historyId);
   getTitleMark = (id: SessionId) => this.titleMarks.get(id);
   setTitleMarks(marks: ReadonlyMap<string, SessionTitleRow>) {
@@ -160,12 +188,12 @@ export class ProjectDirectoryStore {
     this.refresh();
   }
 
-  setArchiving(id: SessionId, pending: boolean) {
+  setArchiving(id: SessionId | RowKey, pending: boolean) {
     if (pending === this.archiving.has(id)) return;
     if (pending) {
       this.archiving.add(id);
       // history.changed can remove the catalog entry before the command receipt.
-      const row = this.projection.bodyRows.find(item => item.kind === "thread" && item.sessionId === id);
+      const row = this.projection.bodyRows.find(item => item.kind === "thread" && (item.sessionId ?? item.rowKey) === id);
       if (row?.kind === "thread") this.held.set(id, { ...row, active: false, lifecycle: "Archiving" });
     } else {
       this.archiving.delete(id);
@@ -175,7 +203,7 @@ export class ProjectDirectoryStore {
     this.refresh();
   }
 
-  leave(id: SessionId) {
+  leave(id: SessionId | RowKey) {
     if (!this.archiving.has(id)) return;
     this.leaving.add(id);
     this.refresh();
@@ -195,14 +223,24 @@ export class ProjectDirectoryStore {
   }
 
   replaceCatalog(catalog: DirectoryCatalog, readStarted: number) {
-    this.entries = new Map(catalog.entries.map(entry => [entry.sessionId, entry]));
+    const entries = new Map<SessionId, DirectoryEntry>();
+    this.byHistory.clear();
+    for (const incoming of catalog.entries) {
+      const old = this.entries.get(incoming.sessionId);
+      const entry = old && sameFields(old, incoming) ? old : incoming;
+      entries.set(entry.sessionId, entry);
+      this.byHistory.set(entry.historyId, entry);
+    }
+    this.entries = entries;
     this.historyOnly = catalog.historyOnly ?? [];
     this.legacyEntries = catalog.legacyEntries;
+    for (const id of this.removedHistory) if (!this.legacyEntries?.has(id)) this.removedHistory.delete(id);
     this.options.identities.reconcile(this.workspaceId, this.entries, catalog.workspaceRevision, readStarted);
     this.details = new Map([...(catalog.details ?? this.details)].filter(([id]) => this.entries.get(id)?.localBranchCount));
     this.failed = false;
     this.loaded = true;
     this.refresh();
+    for (const notify of this.catalogListeners) notify();
   }
 
   setFailed(failed: boolean) {
@@ -249,13 +287,13 @@ export class ProjectDirectoryStore {
     const { targetId, workspaceId } = this.project;
     const { memory, identities, completed, language, marks, capabilities } = this.options;
     const threads = mergeThreads({
-      project: this.project, capabilities, entries: this.entries, historyOnly: this.historyOnly, residents: this.residents,
+      project: this.project, capabilities, entries: this.entries, historyOnly: this.visibleHistoryOnly(), residents: this.residents,
       transitions: identities.transitions(workspaceId), archiving: this.archiving, draftSessions: this.draftSessions,
       activeSessionId: this.activeSessionId, activeDraftId: this.activeDraftId, liveTitle: this.liveTitle, completed,
       excluded: id => identities.blocked(workspaceId, id), untitled: translate(language, "conversation.untitledSession"),
     });
     for (const [id, held] of this.held) {
-      const index = threads.findIndex(row => row.sessionId === id);
+      const index = threads.findIndex(row => (row.sessionId ?? row.rowKey) === id);
       threads[index < 0 ? threads.length : index] = { ...held, capabilities, leaving: this.leaving.has(id) };
     }
     const { connection } = capabilities;
@@ -325,6 +363,7 @@ export class ProjectDirectoryStore {
   dispose() {
     this.unsubscribeMemory();
     this.listeners.clear();
+    this.catalogListeners.clear();
     this.rowListeners.clear();
     this.options.identities.removeProject(this.workspaceId);
   }

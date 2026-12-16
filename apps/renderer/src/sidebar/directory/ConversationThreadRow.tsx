@@ -4,6 +4,7 @@ import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { MOTION_EASE, MOTION_MS, motionReduced } from "../../motion";
 import { previewSessionTitle } from "../../preview/sessionTitlePreview";
+import { sessionSwitchPerformance } from "../../sessionSwitchPerformance";
 import { ThreadSpin } from "../ThreadSpin";
 import { ThreadTrailingSlot } from "../ThreadTrailingSlot";
 import { relativeThreadTime, resolveThreadTrailingState, trailingHoverMode, type ThreadTrailingState } from "../threadTrailing";
@@ -49,6 +50,7 @@ export const ConversationThreadRow = memo(function ConversationThreadRow({ store
   const { t } = useI18n();
   const subscribe = useCallback((notify: () => void) => store.subscribeRow(rowKey, notify), [store, rowKey]);
   const row = useSyncExternalStore(subscribe, () => store.getRow(rowKey));
+  useLayoutEffect(() => { sessionSwitchPerformance.mark("directory.thread.commit"); });
   if (row?.kind !== "thread") return null;
   const { title, active, running, completed, wait, errored, lifecycle } = row;
   const archiving = lifecycle === "Archiving";
@@ -82,7 +84,7 @@ export const ConversationThreadRow = memo(function ConversationThreadRow({ store
     </button>
     {actions && <span className="t-actions">
       <MoreButton row={row} events={events} open={menuOpen} />
-      {!draft && row.sessionId && <button type="button" className="icon-btn" data-tip={t("history.archiveSession")}
+      {!draft && (row.sessionId || row.threadId) && <button type="button" className="icon-btn" data-tip={t("history.archiveSession")}
         aria-label={t("history.archiveSession")} onClick={() => events.invoke("archive", row)}><Icon name="archive" extra="sm" /></button>}
     </span>}
   </div>;

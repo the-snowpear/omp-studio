@@ -6,7 +6,7 @@ import { historyRowKey, pathKey, sessionKey, sessionRowKey } from "./identity";
 import { compareId, compareRank, deliveryActivity, familyRank } from "./sorting";
 import type {
   DirectoryBodyRow, DirectoryBranches, DirectoryCapabilities, DirectoryEntry, DirectoryProject, DirectoryRank,
-  DirectoryThread, DirectoryTransition, TreePosition, WireColumn,
+  DirectoryThread, DirectoryTransition, RowKey, TreePosition, WireColumn,
 } from "./types";
 
 export interface ProjectInputs {
@@ -20,7 +20,7 @@ export interface ProjectInputs {
   readonly activeDraftId: string | undefined;
   readonly liveTitle?: { sessionId: SessionId; title: string } | undefined;
   readonly draftSessions: ReadonlySet<SessionId>;
-  readonly archiving: ReadonlySet<SessionId>;
+  readonly archiving: ReadonlySet<SessionId | RowKey>;
   readonly untitled: string;
   readonly completed: (id: SessionId) => boolean;
   readonly excluded: (id: SessionId) => boolean;
@@ -60,7 +60,7 @@ export function mergeThreads(input: ProjectInputs): DirectoryThread[] {
       : transition?.activeAt ?? Date.parse(resident!.lastActivityAt);
     rows.push({
       kind: "thread", targetId, workspaceId, workspaceName: project.name, rowKey, capabilities, title,
-      lifecycle: id && input.archiving.has(id) ? "Archiving" : entry ? "Persisted" : transition?.lifecycle ?? "Bound",
+      lifecycle: input.archiving.has(id ?? rowKey) ? "Archiving" : entry ? "Persisted" : transition?.lifecycle ?? "Bound",
       sortId: key || rowKey, activeAt, running, errored, pinned: !!entry?.pinned,
       completed: !!id && !running && !wait && !errored && input.completed(id),
       ...(resident?.phase === "compacting" && { compacting: true }),

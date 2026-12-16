@@ -5,9 +5,6 @@ import { type ClientState } from "@omp-studio/client";
 import { type ShellEventLogEntry } from "../shellMemory";
 import { type FileMenuAction, type FileMenuTarget, type FileOpenerOption } from "../menus";
 import { type ShellModel as Model } from "../shellModelLoader";
-import { type ProvisionalProjectThread } from "../sidebar/provisionalThread";
-import { type ThreadWaitKind } from "../sidebar/threadWait";
-import { type ProjectHistoryCache } from "../sidebar/useProjectHistories";
 import { type SelectedProject } from "./sessionSelection";
 import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import type { DirectoryActionTarget, SessionMutationEntry } from "../sidebar/directory/types";
@@ -42,7 +39,7 @@ export type Action =
 export type ShellDialog = "about" | "shortcuts";
 
 export type ArchivePending = (
-  | { kind: "provisional"; thread: ProvisionalProjectThread; streaming: boolean; workspaceId: WorkspaceId }
+  | { kind: "bound"; sessionId: SessionId; title: string; streaming: boolean; workspaceId: WorkspaceId }
   | { kind: "preview"; threadId: string; title: string; streaming: boolean }
   | { kind: "real"; entry: SessionMutationEntry; streaming: boolean; workspaceId?: WorkspaceId }
 ) & { readonly target?: DirectoryActionTarget };
@@ -63,10 +60,6 @@ export type ShellChrome = {
   collapsed: boolean;
   skillsOpen: boolean;
   explorerOpen: boolean;
-  /** Each directory owns its expansion, independent of the active draft. */
-  expandedProjects: ReadonlySet<string>;
-  /** Real-mode active history, keyed by opaque workspace id. */
-  projectHistories: ProjectHistoryCache;
   /** Real mode: the project list is still being fetched. */
   projectsLoading: boolean;
   /** Unified cross-target project list (local + SSH + WSL live & bookmarked). */
@@ -77,23 +70,15 @@ export type ShellChrome = {
   onOpenUnifiedProject?: (item: UnifiedProjectItem, options?: { newChat?: boolean }) => void;
   /** Forget an offline remote project bookmark from the local sidebar list. */
   onForgetRemoteProject?: (item: UnifiedProjectItem) => void;
-  /** Renderer-only transitions for submitted sessions and the legacy fallback. */
-  provisionalThreads: ReadonlyArray<ProvisionalProjectThread>;
-  activeDraftId?: string | undefined;
   onSelectDraft: (draft: import("../composer/draftStore").NewChatDraftSummary) => void;
   onDiscardDraft: (draft: import("../composer/draftStore").NewChatDraftSummary) => void;
-  /** Current blank-history workbench, used only for active-row styling. */
-  activeProvisionalSessionId?: SessionId;
   theme: "light" | "dark";
   sidebarWidth: number;
   splitRatio: number;
-  selectedHistoryId: string | null;
   selectedProject: SelectedProject | null;
   skillsEnabledCount: number;
   previewProjectId: string;
   previewThreadId: string;
-  /** PreviewDeck 当前卡（t3）对应的侧栏胶囊；undefined = 队列已空。 */
-  previewDeckWait?: ThreadWaitKind;
   onToggleSidebar: () => void;
   onToggleSkills: () => void;
   onSkillsEnabledCount: (count: number) => void;
@@ -102,13 +87,7 @@ export type ShellChrome = {
   onResizeSidebar: (width: number) => void;
   onResizeSplit: (ratio: number) => void;
   onSelectProject: (project: SelectedProject) => void;
-  /** 项目头点击：已展开的项目收起会话列表（保持选中），否则选中并展开。 */
-  onToggleProject: (project: SelectedProject) => void;
-  /** Lazy-load one project's active history when its row is expanded. */
-  onLoadProjectHistory: (workspaceId: string) => void;
   onSelectThread: (entry: SessionHistoryEntry, workspaceId?: WorkspaceId, branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary, action?: PathAction) => void;
-  /** Select a submitted session before its persisted history row has replaced the provisional row. */
-  onSelectProvisionalThread: (thread: ProvisionalProjectThread) => void;
   onSelectPreviewProject: (id: string) => void;
   onSelectPreviewThread: (id: string, branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary, action?: PathAction, projectId?: string) => void;
   onPickProject: () => void;
@@ -120,11 +99,8 @@ export type ShellChrome = {
   /** 会话行悬停「归档」：打开确认弹窗；确认后仅预览模式本地隐藏。 */
   onArchivePreviewThread: (threadId: string) => void;
   /** 真实模式「归档」：打开确认弹窗；确认后 session.archive，会话物理移入 OMP 冷归档（gzip）。 */
-  onArchiveThread: (entry: SessionHistoryEntry, workspaceId?: WorkspaceId) => void;
-  /** Resolve and archive a submitted session whose sidebar row is still provisional. */
-  onArchiveProvisionalThread: (thread: ProvisionalProjectThread) => void;
+  onArchiveThread: (entry: SessionMutationEntry, workspaceId?: WorkspaceId) => void;
   onDeleteThread: (entry: SessionHistoryEntry, workspaceId: WorkspaceId) => void;
-  onDeleteProvisionalThread: (thread: ProvisionalProjectThread) => void;
   onDeletePreviewThread: (threadId: string) => void;
   /** 顶栏「对话选项」：打开重命名对话框（builtin.rename，标题持久化到会话槽）。 */
   onRenameThread: (target?: { sessionId: SessionId; workspaceId: WorkspaceId; title: string }) => void;
@@ -144,15 +120,8 @@ export type ShellChrome = {
   onThreadRowAction: (entry: SessionHistoryEntry, workspaceId: WorkspaceId | undefined, action: ThreadRowActionKind) => void;
   /** 顶栏「归档」的目标会话；undefined = 不可用（原因见 archiveTargetReason）。 */
   archivingIds: ReadonlySet<string>;
-  archiveLeavingIds: ReadonlySet<string>;
-  archiveTarget: SessionHistoryEntry | undefined;
+  archiveTarget: SessionMutationEntry | undefined;
   archiveTargetReason: string | undefined;
-  /** 驻留 Runtime 正在使用的 sessionId；归档该会话时 Host 会先停止再移走文件。 */
-  residentSessionId: string | undefined;
-  /** 「展开更多」：该项目已展开的会话数 +10，必要时重查 history.list。 */
-  onLoadMoreThreads: (projectId: string) => void;
-  /** 各项目当前展开的会话条数（缺省 = PROJECT_THREADS_INITIAL）。 */
-  projectThreadLimits: Record<string, number>;
   /** 预览模式被「归档」隐藏的演示会话 id。 */
   hiddenPreviewThreads: ReadonlySet<string>;
   onOpenCapabilities: (tab?: CapTab, name?: string) => void;

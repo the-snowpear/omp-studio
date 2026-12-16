@@ -2,7 +2,7 @@ import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { useRef } from "react";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import type { Dispatch, SetStateAction } from "react";
-import type { OperatorInvokeOutcome, SessionHistoryEntry, SessionHistoryReadModel, SessionId, StudioClient, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
+import type { OperatorInvokeOutcome, SessionHistoryReadModel, SessionId, StudioClient, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { type IconName } from "../icons";
 import { useI18n } from "../i18n";
@@ -11,12 +11,12 @@ import type { SessionHistoryMetadataPatch } from "../workbench/historyMetadataSy
 import { renameNeedsSessionResume } from "../sidebar/sessionTitle";
 import { type ClientStateSource } from "../workbench/types";
 import type { ConversationDirectoryHub } from "../sidebar/directory/directoryHub";
-import type { DirectoryActionTarget } from "../sidebar/directory/types";
+import type { DirectoryActionTarget, SessionMutationEntry } from "../sidebar/directory/types";
 
 interface useSessionRenameInput {
   directory?: ConversationDirectoryHub | undefined;
   renameTargetSessionId: SessionId | undefined;
-  selected: SessionHistoryEntry | undefined;
+  selected: SessionMutationEntry | undefined;
   renameTargetWorkspaceId: WorkspaceId | undefined;
   threadTitle: string;
   workspaceActionQueue: { enqueue<T>(task: () => Promise<T>): Promise<T>; };

@@ -1,5 +1,6 @@
 import type { HistoryEntryId, OutboxEntry, SessionId, WorkspaceId } from "@omp-studio/client-contract";
 import type { NewChatDraftSummary } from "../../composer/draftStore";
+import { isPlaceholderSessionTitle } from "../sessionTitle";
 import { compareId, deliveryActivity, submissionTime } from "./sorting";
 import type {
   DirectoryTransition, DraftScopeKey, PathScopeKey, RowKey, SessionScopeKey, SubmissionScopeKey, TargetId,
@@ -74,7 +75,7 @@ export class RowIdentityRegistry {
   private readonly sessions = new Map<SessionScopeKey, Identity>();
   private readonly rows = new Map<RowKey, Identity>();
   private readonly projects = new Map<WorkspaceId, Set<Identity>>();
-  private readonly listed = new Map<WorkspaceId, ReadonlyMap<SessionId, unknown>>();
+  private readonly listed = new Map<WorkspaceId, ReadonlyMap<SessionId, { readonly title?: string }>>();
   private readonly tombstones = new Map<WorkspaceId, Map<SessionId, number>>();
   private readonly retired = new Map<SubmissionScopeKey, number>();
   readonly awaiting = new AwaitingCatalogStore();
@@ -86,6 +87,10 @@ export class RowIdentityRegistry {
   ) {}
 
   private session(workspaceId: WorkspaceId, id: SessionId) { return sessionKey(this.targetId, workspaceId, id); }
+
+  submittedTitle(workspaceId: WorkspaceId, id: SessionId) {
+    return this.sessions.get(this.session(workspaceId, id))?.title;
+  }
 
   private bucket(workspace: WorkspaceId) {
     let bucket = this.projects.get(workspace);
@@ -265,14 +270,14 @@ export class RowIdentityRegistry {
     const observedTime = !entry.submittedAt && (previous?.observedTime ?? (fallback === undefined));
     const activeAt = submissionTime(entry, previous?.activeAt ?? fallback, now);
     if (entry.sessionId || entry.workspaceId !== row.workspaceId) this.bind(row, entry.workspaceId, entry.sessionId ?? row.sessionId);
-    if (fallbackTitle && !row.persisted && !previous) row.title = fallbackTitle;
+    if (fallbackTitle && !row.persisted && !previous && !this.awaiting.has(row.rowKey)) row.title = fallbackTitle;
     changed.add(row.workspaceId);
     if (state === "confirmed") {
       this.finish(key, entry.revision ?? Infinity);
       row.anchor = activeAt;
       row.observedAnchor = observedTime;
       if (!row.persisted) this.awaiting.hold(row.rowKey, row.workspaceId, now);
-      else if (!row.draftId && !row.pending.size) this.drop(row);
+      else if (!row.draftId && !row.title && !row.pending.size) this.drop(row);
     } else {
       const delivery = { entry, owner: row, activeAt, observedTime };
       row.pending.set(key, delivery);
@@ -282,8 +287,21 @@ export class RowIdentityRegistry {
     return changed;
   }
 
+  /** A receipt can reach a document after the same acknowledgement arrived
+   * on the root connection. Keep only the first title until the Host names it. */
+  rememberSubmittedTitle(workspaceId: WorkspaceId, id: SessionId, title: string) {
+    if (this.blocked(workspaceId, id)) return false;
+    const entry = this.listed.get(workspaceId)?.get(id);
+    const existing = this.sessions.get(this.session(workspaceId, id));
+    if (existing?.title || (!existing && !entry) || !isPlaceholderSessionTitle(entry?.title)) return false;
+    const row = existing ?? this.create(workspaceId, undefined, id, this.now());
+    row.title = title;
+    this.trim();
+    return true;
+  }
+
   /** Reconcile only the project that completed a full, fenced catalog read. */
-  reconcile(workspaceId: WorkspaceId, entries: ReadonlyMap<SessionId, unknown>, revision: number, readStarted: number) {
+  reconcile(workspaceId: WorkspaceId, entries: ReadonlyMap<SessionId, { readonly title?: string }>, revision: number, readStarted: number) {
     this.listed.set(workspaceId, entries);
     // A snapshot started before the receipt can have a higher revision than
     // the last displayed page. Only a newer confirmed absence retires the fence.
@@ -299,7 +317,8 @@ export class RowIdentityRegistry {
       if (row.sessionId && entries.has(row.sessionId)) {
         row.persisted = true;
         this.awaiting.release(row.rowKey);
-        if (!row.draftId && !row.pending.size) this.drop(row);
+        if (!isPlaceholderSessionTitle(entries.get(row.sessionId)?.title)) delete row.title;
+        if (!row.draftId && !row.title && !row.pending.size) this.drop(row);
       } else if (row.persisted || this.awaiting.checked(row.rowKey, readStarted)) {
         row.persisted = false;
         this.awaiting.release(row.rowKey);

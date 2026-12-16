@@ -23,6 +23,7 @@ interface Options {
   openRemoteSession(client: StudioClient, row: UnifiedConversationRow | DirectoryPathRow, action: RowAction, current: () => boolean): Promise<boolean>;
   desktopReason: string | undefined;
   localFiles(action: "reveal" | "openEditor", row: ProjectHeaderRow): void;
+  openBound(row: UnifiedConversationRow): void;
   rename(row: UnifiedConversationRow): void;
   archive(row: UnifiedConversationRow): void;
   remove(row: UnifiedConversationRow): void;
@@ -150,8 +151,7 @@ export function useDirectoryActions(options: Options): DirectoryActions {
       if (!workspace && targetId === documentTarget) {
         if (action === "history") { options.go("history"); return; }
         if (action === "open" && !historyId && row.kind === "thread" && sessionId) {
-          chrome.onSelectProvisionalThread({ sessionId, workspaceId, title: row.title, titleState: "stable",
-            submitted: true, running: row.running, draftId });
+          options.openBound(row);
           return;
         }
         if (historyId && action !== "continue") {
