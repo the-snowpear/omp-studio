@@ -98,7 +98,44 @@ export type ContentPart = (typeof CONTENT_PARTS)[number];
 
 export type UnavailableReason = "binary_image" | "source_missing" | "evicted" | "unsupported";
 
+/** A first-party projection assertion, independent of the variable-sized payload. */
+export type ToolProjection = "native-v1" | "mcp-v1" | "mcp-summary";
+
+export interface FieldSanitizationNote {
+	readonly hasRedactions?: true;
+	readonly mediaStripped?: true;
+	readonly unsupportedStripped?: true;
+}
+
+export interface ToolOutputGap {
+	readonly mode: "tail" | "head-tail";
+	readonly elidedHeadBytes?: number;
+	readonly elidedMiddleBytes?: number;
+}
+
+export interface ToolChangeSummary {
+	readonly state: "confirmed" | "preview" | "empty" | "incomplete";
+	readonly files: readonly {
+		readonly path: string;
+		readonly op: "create" | "update" | "delete" | "move";
+		readonly add?: number;
+		readonly del?: number;
+		readonly replacements?: number;
+		readonly partial?: true;
+	}[];
+	readonly omittedFiles?: number;
+}
+
+export interface ToolMediaSummary {
+	readonly inlineCount: number;
+	readonly omittedCount: number;
+	readonly totalCount: number;
+	readonly frameRefTotal: number;
+	readonly frameRefsOmitted?: number;
+}
+
 export interface DeferredContentRef {
+	readonly toolProjection?: ToolProjection;
 	readonly ref: string;
 	readonly version: string;
 	readonly totalBytes: number;
@@ -169,6 +206,7 @@ export interface SessionTranscriptReadBlockByRelocate extends SessionTranscriptR
 export type SessionTranscriptReadBlockInput = SessionTranscriptReadBlockByRef | SessionTranscriptReadBlockByRelocate;
 
 export interface SessionTranscriptReadBlockResult extends DeferredContentRef {
+	readonly argumentsVerbatim?: true;
 	readonly text: string;
 	readonly offset: number;
 	readonly nextOffset?: number;
@@ -178,6 +216,7 @@ export interface SessionTranscriptReadBlockResult extends DeferredContentRef {
 
 export type ConversationContentBlock = {
 	omissions?: ContentOmissions;
+	sanitizations?: Partial<Record<ContentPart, FieldSanitizationNote>>;
 } & (
 	| {
 			type: "text";
@@ -195,6 +234,9 @@ export type ConversationContentBlock = {
 	  }
 	| {
 			type: "toolCall";
+			parentToolCallId?: string;
+			argumentsVerbatim?: true;
+			toolProjection?: ToolProjection;
 			presentation?: "reply";
 			toolCallId: string;
 			toolName: string;
@@ -203,6 +245,11 @@ export type ConversationContentBlock = {
 	  }
 	| {
 			type: "toolResult";
+			messageId?: string;
+			toolProjection?: ToolProjection;
+			changesSummary?: ToolChangeSummary;
+			mediaSummary?: ToolMediaSummary;
+			outputGap?: ToolOutputGap;
 			toolCallId: string;
 			toolName?: string;
 			output?: string;
@@ -547,6 +594,9 @@ export type ConversationRuntimeEvent =
 	  }
 	| {
 			kind: "conversation.tool.started";
+			argumentsVerbatim?: true;
+			toolProjection?: ToolProjection;
+			truncated?: boolean;
 			parentToolCallId?: string;
 			presentation?: "reply";
 			sessionId: SessionId;
@@ -559,6 +609,12 @@ export type ConversationRuntimeEvent =
 	  }
 	| (WorkTapeDetails & {
 			kind: "conversation.tool.updated";
+			messageId?: string;
+			jobId?: string;
+			outputGap?: ToolOutputGap;
+			metadataTruncated?: true;
+			toolProjection?: ToolProjection;
+			workTapeCleared?: readonly ("eval" | "program" | "changes")[];
 			askPreview?: StreamingAskPreview;
 			images?: readonly ConversationToolImage[];
 			presentation?: "reply";
@@ -574,6 +630,8 @@ export type ConversationRuntimeEvent =
 	  })
 	| {
 			kind: "conversation.tool.completed";
+			messageId?: string;
+			jobId?: string;
 			sessionId: SessionId;
 			turnId: string;
 			toolCallId: string;

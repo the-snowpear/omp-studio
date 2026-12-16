@@ -2807,14 +2807,15 @@ index cbd55d4ed8..88be89bbdd 100644
  	/**
  	 * {@link formDialog} for a caller that tells refusing from not answering (an MCP elicitation): the
 diff --git a/packages/coding-agent/src/extensibility/extensions/wrapper.ts b/packages/coding-agent/src/extensibility/extensions/wrapper.ts
-index 3ab767bff1..0b647fb455 100644
+index 3ab767bff1..3786476700 100644
 --- a/packages/coding-agent/src/extensibility/extensions/wrapper.ts
 +++ b/packages/coding-agent/src/extensibility/extensions/wrapper.ts
-@@ -227,6 +227,27 @@ function safetyCheckLines(checks: readonly ComputerSafetyCheck[], redact?: (text
+@@ -227,10 +227,33 @@ function safetyCheckLines(checks: readonly ComputerSafetyCheck[], redact?: (text
   * toolset shares the primary session's runner (for approval enforcement) but
   * must not be reported as the primary agent.
   */
 +export interface NestedToolObservation {
++	argumentsVerbatim?: true;
 +	sessionId: string;
 +	parentToolCallId: string;
 +	toolCallId: string;
@@ -2838,7 +2839,12 @@ index 3ab767bff1..0b647fb455 100644
  export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetails = unknown> implements AgentTool<
  	TParameters,
  	TDetails
-@@ -264,21 +285,33 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ > {
++	readonly preparesExecutionArguments = true;
+ 	declare name: string;
+ 	declare description: string;
+ 	declare parameters: TParameters;
+@@ -264,21 +287,33 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
  		context?: AgentToolContext,
  	): Promise<AgentToolResult<TDetails, TParameters>> {
  		const secrets = context?.toolSecrets;
@@ -2882,7 +2888,7 @@ index 3ab767bff1..0b647fb455 100644
  			const name = secrets.sanitizeText(original.name);
  			const stack = original.stack === undefined ? undefined : secrets.sanitizeText(original.stack);
  			if (
-@@ -307,6 +340,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+@@ -307,6 +342,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
  		signal?: AbortSignal,
  		onUpdate?: AgentToolUpdateCallback<TDetails, TParameters>,
  		context?: AgentToolContext,
@@ -2890,7 +2896,25 @@ index 3ab767bff1..0b647fb455 100644
  	): Promise<AgentToolResult<TDetails, TParameters>> {
  		// The agent loop emits `tool_call` at arg-prep time (session
  		// `beforeToolCall` wiring) so a handler revision lands before access
-@@ -530,7 +564,8 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+@@ -338,8 +374,15 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		const restrictions = approvalRestrictions(approvalSettings, this.runner.cwd);
+ 		const secrets = context?.toolSecrets;
+ 		const toolName = this.tool.name;
+-		const prepare = (input: typeof params): typeof params =>
+-			secrets ? (secrets.prepareArguments(input as Record<string, unknown>, toolName) as typeof params) : input;
++		const prepare = (input: typeof params): typeof params => {
++			if (!secrets) return input;
++			// A private preparer must not mutate an argument already visible to observers.
++			const prepared = secrets.prepareArguments(
++				structuredClone(input) as Record<string, unknown>,
++				toolName,
++			) as typeof params;
++			return Bun.deepEquals(prepared, input, true) ? input : prepared;
++		};
+ 		const originalPrivateParams = prepare(params);
+ 		const preResolved = resolveApproval(
+ 			this.tool,
+@@ -530,7 +573,8 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
  				await untilAborted(signal, () => this.runner.waitForToolApprovalPreview(toolCallId));
  			}
  
@@ -2900,7 +2924,7 @@ index 3ab767bff1..0b647fb455 100644
  			const safetyChecks = pendingSafetyChecks.length > 0;
  			// The broker reports the approval to handlers and the journal and settles it; this applies the answer.
  			// Named secrets never reach the prompt, an extension or the journal: the prompt renders the observable
-@@ -539,9 +574,9 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+@@ -539,9 +583,9 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
  			let releaseApprovalWait: (() => void) | undefined;
  			try {
  				outcome = await this.runner.approvalBroker.request(
@@ -2913,7 +2937,7 @@ index 3ab767bff1..0b647fb455 100644
  							reason: approvalCheck.reason,
  							sanitizeText: secrets?.sanitizeText,
  							appendix: safetyChecks
-@@ -549,7 +584,9 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+@@ -549,7 +593,9 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
  								: [],
  							sessionSubject: sessionScope?.subject,
  							grants: cacheTargets,
@@ -2924,7 +2948,7 @@ index 3ab767bff1..0b647fb455 100644
  					{
  						subject: {
  							sessionId: context?.sessionManager?.getSessionId() ?? "",
-@@ -611,7 +648,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+@@ -611,7 +657,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
  			if (typeof answer === "object" && approvalGrants) {
  				recordApprovalGrant(this.tool, resolvedArgs, approvalGrants, resolved.tier, answer);
  			}
@@ -2933,10 +2957,16 @@ index 3ab767bff1..0b647fb455 100644
  				if (!context) {
  					cancelPreflight();
  					throw new Error("Provider safety approval context is unavailable");
-@@ -623,6 +660,17 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+@@ -623,6 +669,24 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
  		// Execute the actual tool
  		let result: AgentToolResult<TDetails, TParameters>;
  		let executionError: Error | undefined;
++		const visibleParams = this.#observableArgs(effectiveParams, context);
++		const unchanged =
++			Bun.deepEquals(params, effectiveParams, true) &&
++			Bun.deepEquals(visibleParams, privateParams, true) &&
++			Bun.deepEquals(params, privateParams, true);
++		if (!context?.parentToolCallId) context?.toolCall?.confirmExecutionArguments?.(unchanged);
 +		const nested =
 +			context?.parentToolCallId && this.runner.sessionId
 +				? {
@@ -2944,7 +2974,8 @@ index 3ab767bff1..0b647fb455 100644
 +						parentToolCallId: context.parentToolCallId,
 +						toolCallId,
 +						toolName: this.tool.name,
-+						args: this.#observableArgs(effectiveParams, context),
++						args: visibleParams,
++						...(unchanged && { argumentsVerbatim: true as const }),
 +					}
 +				: undefined;
 +		if (nested) onStarted?.({ ...nested, phase: "start" });
@@ -3557,7 +3588,7 @@ index 7ad1bebc26..90305266a2 100644
  {% endif %}
  {% if hasMcpMount %}
 diff --git a/packages/coding-agent/src/sdk.ts b/packages/coding-agent/src/sdk.ts
-index 75ef978c53..ddcbb84466 100644
+index 75ef978c53..9538792d95 100644
 --- a/packages/coding-agent/src/sdk.ts
 +++ b/packages/coding-agent/src/sdk.ts
 @@ -1,4 +1,5 @@
@@ -3634,7 +3665,15 @@ index 75ef978c53..ddcbb84466 100644
  	/** MCP manager for server lifecycle management (undefined if MCP disabled) */
  	mcpManager?: MCPManager;
  	/** Warning if session was restored with a different model than saved */
-@@ -2047,14 +2061,49 @@ export function createAutoLearnCaptureRunner(
+@@ -1750,6 +1764,7 @@ const CAPTURE_ADVERTISED_KEYS = [
+ /** `AgentTool` keys that run code or let a call reach an effect; a refused copy has none of them. */
+ const CAPTURE_DROPPED_KEYS = [
+ 	"execute",
++	"preparesExecutionArguments",
+ 	"servesToolCommandLine",
+ 	"openArgStream",
+ 	"docTopics",
+@@ -2047,14 +2062,49 @@ export function createAutoLearnCaptureRunner(
   * ```
   */
  export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
@@ -3686,7 +3725,7 @@ index 75ef978c53..ddcbb84466 100644
  	if (options.systemPromptTemplate !== undefined && options.customSystemPrompt !== undefined) {
  		throw new Error("systemPromptTemplate cannot be combined with a literal custom system prompt");
  	}
-@@ -2213,7 +2262,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2213,7 +2263,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  	// on the next prompt rebuild (see rebuildSystemPrompt).
  	let workspaceTreePromise: Promise<WorkspaceTree> | undefined = options.workspaceTree
  		? Promise.resolve(options.workspaceTree)
@@ -3695,7 +3734,7 @@ index 75ef978c53..ddcbb84466 100644
  			? scanWorkspaceTree(cwd)
  			: undefined;
  	// Conversation, directory, and transcript epoch the current tree describes.
-@@ -2281,7 +2330,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2281,7 +2331,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  	// another stat (and an fs worker) on the dead mount and wait the full deadline again.
  	const repoLookups = new Map<string, { lookup: Promise<ActiveRepoContext | null>; stuck: boolean }>();
  	const resolveRepoContext = async (repoCwd: string) => {
@@ -3704,7 +3743,7 @@ index 75ef978c53..ddcbb84466 100644
  		let entry = repoLookups.get(repoCwd);
  		if (entry?.stuck) return null;
  		if (!entry) {
-@@ -2301,9 +2350,18 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2301,9 +2351,18 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  	};
  	const activeRepoContextPromise = logger.time("resolveActiveRepoContext", resolveRepoContext, cwd);
  	activeRepoContextPromise.catch(() => {});
@@ -3725,7 +3764,7 @@ index 75ef978c53..ddcbb84466 100644
  	advisorConfigsPromise.catch(() => {});
  	const promptTemplatesPromise = options.promptTemplates
  		? Promise.resolve(options.promptTemplates)
-@@ -2335,6 +2393,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2335,6 +2394,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  	const agentKind: AgentKind = isSubagentSession ? SUB_AGENT_RULE_NAME : MAIN_AGENT_RULE_NAME;
  	// Visuals (Mermaid, SVG figures, table charts) are drawn only in the top-level TUI transcript.
  	const tuiTranscript = options.tuiTranscript === true && !isSubagentSession;
@@ -3733,7 +3772,7 @@ index 75ef978c53..ddcbb84466 100644
  	const resolvedAgentName = (options.agentName ?? agentKind).trim().toLowerCase();
  	const rawRulesPromise =
  		options.rules !== undefined
-@@ -2897,8 +2956,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2897,8 +2957,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			isToolActive: name => activeToolNames.has(name),
  			setActiveToolNames,
  			toolRegistry,
@@ -3744,7 +3783,7 @@ index 75ef978c53..ddcbb84466 100644
  			advertiseHeadlessAsk: options.advertiseHeadlessAsk,
  			advertiseVibeTools: options.advertiseVibeTools === true && isSubagentSession,
  			settingsApproval: options.settingsApproval === true && !isSubagentSession,
-@@ -2908,6 +2967,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2908,6 +2968,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			strictJobScope:
  				options.strictJobScope ??
  				(isSubagentSession && (!options.parentAgentId || cfgTaskPendingJobs.get(settings) === "block")),
@@ -3752,7 +3791,7 @@ index 75ef978c53..ddcbb84466 100644
  			// Explicit resolvers retain their existing pass-through contract. Ordinary
  			// sessions inherit stored affinity into the child's own provider session.
  			getApiKey: options.getApiKey,
-@@ -3044,10 +3104,26 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3044,10 +3105,26 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				// Session artifacts (local:// plans, outputs) are never commit material.
  				if (!journal || change.path.startsWith(`${journal.dir}${path.sep}`)) return;
  				const owner = change.agent ?? journalAgent;
@@ -3779,7 +3818,7 @@ index 75ef978c53..ddcbb84466 100644
  					path: change.path,
  					before: change.before,
  					after: change.after,
-@@ -3169,6 +3245,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3169,6 +3246,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			return [...enabled, ...mcpNamespaces.preludes(evalBound, taken)];
  		};
  		toolSession.getEvalPreludes = getEvalPreludes;
@@ -3788,7 +3827,7 @@ index 75ef978c53..ddcbb84466 100644
  		// SessionTools owns the advertised snapshot; before it exists the base
  		// prompt is built from, and therefore advertises, the live set.
  		toolSession.getAdvertisedEvalPreludes = () => session?.getAdvertisedEvalPreludes() ?? getEvalPreludes();
-@@ -4677,8 +4755,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4677,8 +4756,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// `auto` enforces the per-model policy (inline for Gemini, off otherwise), so
  		// a mid-session model switch re-decides it. Prompt and agent (description
  		// pruning) must agree: every prompt rebuild re-syncs the agent's pruning.
@@ -3802,7 +3841,7 @@ index 75ef978c53..ddcbb84466 100644
  		// Wire descriptions are pruned only when the prompt actually carries the tool inventory;
  		// the initial build sets it before the agent exists, later rebuilds re-sync the agent.
  		let pruneToolDescriptions = false;
-@@ -4691,6 +4772,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4691,6 +4773,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// constructed) and refreshed on every later rebuild via
  		// `setAdvisorMemoryPrompt`.
  		let advisorMemoryPrompt: string | undefined;
@@ -3811,7 +3850,7 @@ index 75ef978c53..ddcbb84466 100644
  		// The process agent dir uses the process-wide store; a session rooted in
  		// another agent dir keeps its own, closed when the session is disposed.
  		// Either opens only when a hint is first looked up, so a session that
-@@ -4744,8 +4827,20 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4744,8 +4828,20 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			toolNames,
  			tools,
  			toolCommands,
@@ -3832,7 +3871,7 @@ index 75ef978c53..ddcbb84466 100644
  			let activeRepoContext = initialActiveRepoContext;
  			// Re-discover rules and context files from disk on every session-scoped
  			// rebuild. The rule buckets are otherwise frozen at
-@@ -4756,7 +4851,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4756,7 +4852,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			// injection state is retained only for rule names that remain registered.
  			// Sessions handed an explicit rule set (subagents inherit the parent's) keep it
  			// but still re-bucket, so live `ttsr.*` filter changes apply to them too.
@@ -3841,7 +3880,7 @@ index 75ef978c53..ddcbb84466 100644
  				const disabledExtensions = [...cfgDisabledExtensions.get(settings)];
  				// These reads share only the cwd and discovery scope. Start them together:
  				// a slow repository lookup must not delay context files or rules, including
-@@ -4807,30 +4902,39 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4807,30 +4903,39 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  					setActiveRules(nextActiveRules);
  				}
  			}
@@ -3896,7 +3935,7 @@ index 75ef978c53..ddcbb84466 100644
  				};
  			}
  
-@@ -4905,9 +5009,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4905,9 +5010,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			const appendPrompt = composeAppendPrompt(appendParts, options.appendSystemPrompt);
  			// Owned/in-band tool dialects (non-native) require the full functions-
  			// namespace catalog; native tool calling lets the compact name list suffice.
@@ -3908,7 +3947,7 @@ index 75ef978c53..ddcbb84466 100644
  				const treeRoot = path.resolve(promptCwd);
  				const treeEpoch = hasSession ? session.transcriptEpoch : 0;
  				const conversation = sessionManager.getSessionId();
-@@ -4980,7 +5084,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4980,7 +5085,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				eagerTasksAlways: agentKind === "main" && cfgTaskEager.get(settings) === "always",
  				taskBatch: cfgTaskBatch.get(settings),
  				scoutAvailable: isScoutSpawnable(cfgTaskDisabledAgents.get(settings), options.spawns ?? "*"),
@@ -3917,7 +3956,7 @@ index 75ef978c53..ddcbb84466 100644
  				taskIrcEnabled: !restrictToolNames && isIrcEnabled(settings, options.taskDepth ?? 0, isSubagentSession),
  				autoQaEnabled: !restrictToolNames && isAutoQaEnabled(settings),
  				ovnfs: ovnfsCommand(settings),
-@@ -4989,13 +5093,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4989,13 +5094,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				resultShaping: spotlightExperiment && toolNames.includes("read") ? SHAPE_RULE : undefined,
  				workspaceTree: workspaceTreePromise ?? emptyWorkspaceTree,
  				includeWorkspaceTree,
@@ -3934,7 +3973,7 @@ index 75ef978c53..ddcbb84466 100644
  				includeModelInPrompt: cfgIncludeModelInPrompt.get(settings),
  				personality: agentKind === "sub" || options.printMode === true ? "none" : cfgPersonality.get(settings),
  				interactiveChrome: options.printMode !== true,
-@@ -5011,17 +5115,19 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5011,17 +5116,19 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			});
  
  			if (typeof options.systemPrompt !== "function") {
@@ -3956,7 +3995,7 @@ index 75ef978c53..ddcbb84466 100644
  			};
  		};
  
-@@ -5185,7 +5291,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5185,7 +5292,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		}
  
  		setSessionActiveToolNames(initialToolNames);
@@ -3969,7 +4008,7 @@ index 75ef978c53..ddcbb84466 100644
  			"buildSystemPrompt",
  			rebuildSystemPrompt,
  			initialToolNames,
-@@ -5295,8 +5405,14 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5295,8 +5406,14 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// conversation was sent, so the main loop and every advisor get their own.
  		// Only the main loop journals its reminders in the session.
  		const createTransformProviderContext = (journal?: DateCwdReminderJournal) => {
@@ -3985,7 +4024,7 @@ index 75ef978c53..ddcbb84466 100644
  				// First, so the obfuscator also redacts secrets a description read off an image.
  				let transformed = await imageDescriptions.transform(context, transformModel, signal);
  				transformed = obfuscateProviderContext(secrets.obfuscator, transformed);
-@@ -5319,6 +5435,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5319,6 +5436,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				// Keep per-request volatility out of the system prompt: the date/cwd
  				// reminder rides on the first user turn so open-weight providers keep
  				// their tool-schema prefix cache (#7404).
@@ -3993,7 +4032,7 @@ index 75ef978c53..ddcbb84466 100644
  				return dateCwdReminder.transform(
  					transformed,
  					formatLocalCalendarDate(),
-@@ -5336,7 +5453,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5336,7 +5454,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			await extensionRunner.emitAfterProviderResponse(response, model, signal);
  		};
  
@@ -4002,7 +4041,26 @@ index 75ef978c53..ddcbb84466 100644
  			toolContextStore.setUIContext(uiContext, hasUI);
  		};
  
-@@ -6036,6 +6153,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5640,7 +5758,17 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 				const obfuscator = secrets.obfuscator;
+ 				if (obfuscator?.obfuscates()) {
+ 					const safe = maskAssistantMessage(obfuscator, message);
+-					if (safe !== message) Object.assign(message, safe);
++					if (safe !== message) {
++						for (const [index, block] of safe.content.entries()) {
++							const original = message.content[index];
++							if (
++								block.type === "toolCall" &&
++								(original?.type !== "toolCall" || !Bun.deepEquals(original.arguments, block.arguments, true))
++							)
++								block.argumentsRewritten = true;
++						}
++						Object.assign(message, safe);
++					}
+ 				}
+ 			},
+ 			// Recovery only fires on turns without tool calls and appends a new one,
+@@ -6036,6 +6164,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			convertToLlm: convertToLlmFinal,
  			rebuildSystemPrompt,
  			systemPromptSources,

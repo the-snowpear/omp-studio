@@ -92,7 +92,7 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
     if (inline && tag === "p") return <Fragment key={key}>{children()}</Fragment>;
     switch (tag) {
       case "omp-token":
-        if (!policy.interactive || linked) return <Fragment key={key}>{restoreCapsuleText(textValue(node), map)}</Fragment>;
+        if (!policy.interactive || linked || policy.automaticImages === false) return <Fragment key={key}>{restoreCapsuleText(textValue(node), map)}</Fragment>;
         return <AtomChipView key={key} token={textValue(node)} />;
       case "omp-note":
         return policy.interactive
@@ -117,6 +117,7 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
       case "a":
         return <MarkdownLink key={key} href={String(props.href ?? "").trim()} policy={policy}>{children()}</MarkdownLink>;
       case "img": {
+        if (policy.automaticImages === false) return <span key={key}>{String(props.alt ?? "")}</span>;
         const width = size(props.width), height = size(props.height);
         return atomic(<ImageView src={String(props.src ?? "")} alt={String(props.alt ?? "")} local={policy.files} resources={policy.resources !== "none"}
           interactive={policy.interactive && !linked} {...(width && { width })} {...(height && { height })} />);

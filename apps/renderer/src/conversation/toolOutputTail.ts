@@ -12,6 +12,7 @@ export class ToolOutputTail {
   private start = 0;
   private appended = "";
   private bytes = 0;
+  droppedBytes = 0;
   private needsDecoder = false;
 
   constructor(private readonly limit: number) {}
@@ -24,18 +25,26 @@ export class ToolOutputTail {
     this.start = 0;
     this.appended = "";
     this.bytes = utf8ByteLength(text);
+    this.droppedBytes = truncated ? utf8ByteLength(value) - this.bytes : 0;
     this.needsDecoder = needsDecoder.test(text);
     return truncated;
   }
 
   append(value: string): boolean {
+    this.droppedBytes = 0;
     if (!value) return false;
     if (this.needsDecoder || needsDecoder.test(value)) return this.replace(this.text + value);
     const incoming = utf8ByteLength(value);
-    if (incoming > this.limit) return this.replace(value);
+    if (incoming > this.limit) {
+      const previous = this.bytes;
+      this.replace(value);
+      this.droppedBytes += previous;
+      return true;
+    }
     this.appended += value;
     this.bytes += incoming;
     if (this.bytes <= this.limit) return false;
+    const before = this.bytes;
     while (this.bytes > this.limit) {
       if (this.start === this.head.length) {
         this.head = this.appended;
@@ -46,6 +55,7 @@ export class ToolOutputTail {
       this.start += code > 0xffff ? 2 : 1;
       this.bytes -= code < 0x80 ? 1 : code < 0x800 ? 2 : code <= 0xffff ? 3 : 4;
     }
+    this.droppedBytes = before - this.bytes;
     return true;
   }
 }

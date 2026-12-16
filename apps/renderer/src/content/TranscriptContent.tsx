@@ -1,5 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { SessionId } from "@omp-studio/client-contract";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { toolSummaryOnly, type TimelineRow } from "../conversation/conversationViewModel";
+import { onAuthorityReset } from "../conversationWorkspace/projectReads";
+import type { SessionId, StudioClient } from "@omp-studio/client-contract";
 import type { AgentId, TranscriptContentCursor } from "@omp-studio/studio-protocol";
 import { createConversationSource, type ConversationSourceClient } from "../conversation/conversationSource";
 import { useI18n } from "../i18n";
@@ -22,8 +24,24 @@ export type ReadAccess = {
 const Access = createContext<ReadAccess | null>(null);
 export const useTranscriptContent = () => useContext(Access);
 
-export function TranscriptContentProvider({ children, client, sessionId, agentId, childSessionId, live, visible, loadContent }: {
+/** A detached document can outlive its virtualized card. Follow the canonical
+ * row when a running receipt settles, including inline and inaccessible results. */
+function documentTarget(target: OmittedField, rows?: readonly TimelineRow[]): OmittedField | undefined {
+  const { itemId, toolCallId, part } = target.location;
+  if (!rows || !toolCallId) return target;
+  const row = rows.find(item => item.type === "assistant" && item.itemId === itemId);
+  if (row?.type !== "assistant") return;
+  const tool = row.segments.flatMap(segment => segment.type === "batch" ? segment.tools : [])
+    .find(item => item.toolCallId === toolCallId);
+  if (!tool || toolSummaryOnly(tool)) return;
+  const field = tool.omittedFields?.find(entry => entry.location.part === part);
+  if (field) return !field.omission || field.omission.state === "deferred" ? field : undefined;
+  return { location: target.location, toolProjection: target.toolProjection, previousVersion: target.omission?.ref?.version };
+}
+
+export function TranscriptContentProvider({ children, client, sessionId, agentId, childSessionId, live, visible, loadContent, rows }: {
   children: ReactNode;
+  rows?: readonly TimelineRow[];
   client: ConversationSourceClient | null;
   sessionId: string | undefined;
   agentId?: string | undefined;
@@ -44,12 +62,19 @@ export function TranscriptContentProvider({ children, client, sessionId, agentId
     };
   }, [client, sessionId, agentId, childSessionId, loadContent, live]);
   const key = access?.key;
+  const document = viewer && viewer.key === key ? documentTarget(viewer.target, rows) : undefined;
+  useLayoutEffect(() => {
+    if (!key || !client) return;
+    const clear = () => expandedBlocksCache.invalidate(key);
+    const stop = typeof client.subscribe === "function" ? onAuthorityReset(client as StudioClient, clear) : undefined;
+    return () => { stop?.(); clear(); };
+  }, [client, key, live]);
   useEffect(() => key && visible ? expandedBlocksCache.retain(key) : undefined, [key, visible]);
-  useEffect(() => { setViewer(value => value?.key === key ? value : undefined); }, [key]);
+  useLayoutEffect(() => { if (viewer && !document) setViewer(undefined); }, [viewer, document]);
   return <Access.Provider value={access}>
     {children}
-    {access && viewer?.key === access.key && <TranscriptDocument key={JSON.stringify(viewer.target.location)}
-      access={access} target={viewer.target} visible={visible} onClose={() => setViewer(undefined)} />}
+    {access && document && <TranscriptDocument key={JSON.stringify([key, document.location, document.omission?.ref?.version, document.toolProjection])}
+      access={access} target={document} visible={visible} onClose={() => setViewer(undefined)} />}
   </Access.Provider>;
 }
 

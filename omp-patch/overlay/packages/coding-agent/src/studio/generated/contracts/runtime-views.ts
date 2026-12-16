@@ -289,6 +289,7 @@ export type RuntimeViewOperation =
 			sessionId: string;
 			sourceSessionId?: string;
 			agentId?: string;
+			itemId?: string;
 			toolCallId: string;
 			preferences?: ShellVizPreferences;
 	  }
@@ -297,6 +298,7 @@ export type RuntimeViewOperation =
 			sessionId: string;
 			sourceSessionId?: string;
 			agentId?: string;
+			itemId?: string;
 			toolCallId: string;
 	  }
 	| {
@@ -372,6 +374,8 @@ export interface RuntimeViewResultMap
 	"diagnostics.request.read": LiveRequestDiagnostics;
 	"shell.view.read": {
 		available: boolean;
+		itemId?: string;
+		unavailable?: "ambiguous" | "missing" | "disabled" | "unsupported";
 		presentation?: ShellVizPresentation;
 		reason?: string;
 	};

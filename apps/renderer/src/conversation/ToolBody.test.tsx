@@ -640,3 +640,20 @@ describe("tool output across live and persisted views", () => {
     ] })]).map(agent => agent.status)).toEqual(["aborted", "failed", "failed", "done"]);
   });
 });
+
+it.each(["mcp__server_read", "bash", "write"])("uses the restricted public MCP body for %s with no automatic images or internal links", name => {
+  const output = '![remote](https://example.invalid/icon.png) <img src="https://example.invalid/html.png" alt="html"> [log](artifact://77) [local](file:///private) [doc](omp://content)';
+  const query = vi.fn();
+  const tool: ToolView = { toolCallId: "x", toolName: name, status: "succeeded", result: {
+    type: "toolResult", toolCallId: "x", toolName: name, toolProjection: "mcp-v1", output, isError: false,
+    data: { serverName: "server", mcpToolName: "read", structuredContent: { accessToken: "[redacted]" } },
+  } };
+  const view = render(<TranscriptContentProvider client={{ query } as never} sessionId="s" visible live loadContent={vi.fn()}>
+    <ToolBody tool={tool} />
+  </TranscriptContentProvider>);
+  expect(view.container.querySelector('[data-content-preset="mcp-content"]')).toBeTruthy();
+  expect(view.container.querySelector("img")).toBeNull();
+  expect(view.container.querySelectorAll('a[href^="artifact:"],a[href^="file:"],a[href^="omp:"]')).toHaveLength(0);
+  fireEvent.click(view.container.querySelector('[data-content-preset="mcp-content"]')!);
+  expect(query).not.toHaveBeenCalled();
+});

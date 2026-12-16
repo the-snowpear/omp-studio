@@ -6,17 +6,19 @@ import { isAbsolute, join, resolve } from "node:path";
 import {
   CONVERSATION_LIMITS, CONTENT_PARTS, READ_BLOCK_MAX_ENCODED_BYTES, READ_BLOCK_MIN_ENCODED_BYTES,
   fitTranscriptFrame, matchesContentCursor, locatePublicField, projectionAuthority, readBlockSlice, transcriptPageStart,
-  type SessionTranscriptReadBlockInput, type SessionTranscriptReadBlockResult, type TranscriptContentCursor, type ContentOmission,
+  type SessionTranscriptReadBlockInput, type SessionTranscriptReadBlockResult, type TranscriptContentCursor,
   readSessionCompactionThreshold,
   type SessionCompactionRead,
-  conversationRedactKey,
-  publicConversationToolCallId,
+  archiveAtomResolver, projectArchiveBodyAtoms, type RichText, projectUserMessageBlocks, unavailableBinaryImageBlock,
+  projectConversationJson, isExecutionMessageRole, isReplyWriteCall, isHarnessInjectedUserMessage, publicConversationRole,
+  projectAdvisorContent, shortenHomePath as shorten,
+  publicConversationToolCallId, indexToolHistory, mcpName, toolOwnerKey, nativeJobId, normalizePendingAsyncJob, type NativeToolOwner,
   type ConversationContentBlock,
   type ConversationBranchNav,
   type ConversationRootBranchNav,
   type ConversationItem,
   type JsonValue,
-  workTapeResultDetails,
+  projectToolResultCore,
   sessionExecutionText, turnLatencyFromMessage,
   type OpaqueCursor,
   type SessionId,
@@ -384,7 +386,7 @@ export class StudioSessionArchiveReader {
     if (!item && input.ref) throw new SessionArchiveError("CURSOR_STALE", "Transcript entry left the active branch");
     const field = item?.kind === "message" ? locatePublicField(item, location) : undefined;
     if (!field) throw new SessionArchiveError("UNAVAILABLE", "Public content is unavailable");
-    const ref = authority.reference(field.location, field.text);
+    const ref = { ...authority.reference(field.location, field.text), ...field.evidence };
     if (input.ref && ref.version !== input.version) throw new SessionArchiveError("CURSOR_STALE", "Transcript content changed");
     const slice = readBlockSlice(ref, Buffer.from(field.text), input);
     if (!slice) throw invalid();
@@ -920,9 +922,10 @@ export class StudioSessionArchiveReader {
     if (reusable && cached.branch.length === branch.length && snapshot.entries.length === captionStart) return cached.state.items;
     const state = reusable ? { items: [...cached.state.items], toolOwners: new Map(cached.state.toolOwners), modelMentions: new Map(cached.state.modelMentions) } : createProjectionState();
     const from = reusable ? cached.branch.length : 0;
-    if (!reusable || from < branch.length) await foldBranch(state, branch, from, snapshot.sessionId, signal);
+    const history = indexToolHistory(snapshot.entries);
+    if (!reusable || from < branch.length) await foldBranch(state, branch, from, snapshot.sessionId, history, signal);
     applyArchiveStepSummaries(state.items, branch, snapshot.entries, captionStart);
-    applyArchiveJobResults(state.items, snapshot.entries, captionStart);
+    applyArchiveToolHistory(state.items, history.owners);
     this.#projectionCache.delete(path);
     // A projection retains the parsed branch. Do not let it smuggle an
     // oversized, deliberately uncached snapshot back into long-lived memory.
@@ -1467,9 +1470,9 @@ function isArchiveBranchContent(entry: ArchiveEntry): boolean {
   const message = entry.type === "message" ? (isRecord(entry.message) ? entry.message : {}) : { ...entry, role: "custom" };
   // Tool results are visible on their owning assistant item, but remain real
   // content leaves so switching branches keeps the entire persisted tool batch.
-  if (entry.type === "message" && (message.role === "toolResult" || message.role === "bashExecution" || message.role === "pythonExecution")) return true;
+  if (entry.type === "message" && (message.role === "toolResult" || isExecutionMessageRole(message.role))) return true;
   if (isHarnessInjectedUserMessage(message)) return false;
-  const role = publicArchiveConversationRole(message.role, message);
+  const role = publicConversationRole(message.role, message);
   if (role === undefined) return false;
   if (role === "advisor") {
     const notes = isRecord(message.details) ? message.details.notes : undefined;
@@ -1611,8 +1614,9 @@ function attachToolResult(
   result: Extract<ConversationContentBlock, { type: "toolResult" }>,
   parentId: string | null,
   rawToolCallId: string,
+  owner?: NativeToolOwner,
 ): { index: number; result: Extract<ConversationContentBlock, { type: "toolResult" }> } | undefined {
-  const ownerIndex = toolOwners.get(result.toolCallId);
+  const ownerIndex = toolOwners.get(owner ? toolOwnerKey(owner.itemId, rawToolCallId) : rawToolCallId);
   if (ownerIndex !== undefined) {
     const owner = items[ownerIndex];
     if (owner !== undefined && owner.kind === "message") return { index: ownerIndex, result };
@@ -1635,29 +1639,39 @@ function isBranchPrefix(previous: readonly ArchiveEntry[], next: readonly Archiv
   return true;
 }
 
-function applyArchiveJobResults(items: ConversationItem[], entries: readonly ArchiveEntry[], start: number): void {
-  const finals = new Map<string, Record<string, unknown>>();
-  for (let i = start; i < entries.length; i++) {
-    const entry = entries[i]!;
-    if (entry.type !== "custom" || entry.customType !== "job_result" || !isRecord(entry.data)) continue;
-    const { toolCallId, toolName, result } = entry.data;
-    if (typeof toolCallId !== "string" || typeof toolName !== "string" || !isRecord(result) || !isRecord(result.details) || !isRecord(result.details.async)) continue;
-    const { jobId, state } = result.details.async;
-    if (typeof jobId === "string") finals.set(toolCallId + "\0" + jobId, { ...result, toolName, toolCallId, isError: result.isError === true || state === "failed" });
+/** Re-evaluate ambiguous legacy matches after appends, including off-branch
+ * settlements. An earlier cached match may no longer be unique. */
+function applyArchiveToolHistory(items: ConversationItem[], owners: ReadonlyMap<string, NativeToolOwner>): void {
+  const facts = new Map<string, NativeToolOwner>();
+  for (const owner of owners.values()) {
+    if (!owner.argumentsVerbatim && !(owner.result && nativeJobId(owner.result))) continue;
+    const id = publicConversationToolCallId(owner.rawId, "").id;
+    facts.set(toolOwnerKey(owner.itemId, id), owner);
   }
-  if (!finals.size) return;
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]!;
-    if (item.kind !== "message") continue;
+  if (facts.size === 0) return;
+  for (const [index, item] of items.entries()) {
+    if (item.kind !== "message" || item.role !== "assistant") continue;
     let changed = false;
     const content = item.content.map(block => {
-      if (block.type !== "toolResult" || !isRecord(block.data) || !isRecord(block.data.async)) return block;
-      const final = finals.get(block.toolCallId + "\0" + block.data.async.jobId);
-      if (!final) return block;
+      if (block.type !== "toolResult" && block.type !== "toolCall") return block;
+      const owner = facts.get(toolOwnerKey(item.itemId, block.toolCallId));
+      if (!owner) return block;
+      if (block.type === "toolCall") {
+        if (!owner.argumentsVerbatim || block.arguments === undefined ||
+            JSON.stringify(block.arguments) !== JSON.stringify(owner.call.arguments)) return block;
+        changed = true;
+        return { ...block, argumentsVerbatim: true as const };
+      }
+      if (!owner.result || !nativeJobId(owner.result)) return block;
       changed = true;
-      return projectToolResult(final, block.toolCallId);
+      const mapped = projectToolResult(owner.final ?? owner.result, block.toolCallId, owner);
+      if (owner.final && mapped.output === undefined && !mapped.omissions?.output && mapped.toolProjection !== "mcp-summary") {
+        const previous = projectToolResult(owner.result, block.toolCallId);
+        if (previous.output !== undefined && mapped.toolProjection === previous.toolProjection) mapped.output = previous.output;
+      }
+      return normalizePendingAsyncJob({ ...mapped, messageId: item.itemId }, !!owner.final, false);
     });
-    if (changed) items[i] = { ...item, content };
+    if (changed) items[index] = { ...item, content };
   }
 }
 
@@ -1693,9 +1707,10 @@ function createProjectionState(): ProjectionState {
  * 把 `branch[from..]` 折进投影状态。这是一次纯前向折叠：中间结果只有 items 与
  * toolOwners，所以追加的分支可以接着上次的状态往下折，结果和整条重折一致。
  */
-async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[], from: number, sessionId: string, signal?: AbortSignal): Promise<void> {
+async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[], from: number, sessionId: string, history: ReturnType<typeof indexToolHistory>, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   const { items, toolOwners } = state;
+  const atoms = archiveAtomResolver(branch, homedir());
   let checkpoint = Date.now();
   for (let cursor = from; cursor < branch.length; cursor += 1) {
     const entry = branch[cursor]!;
@@ -1711,8 +1726,11 @@ async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[
       const message = isRecord(entry.message) ? entry.message : {};
       if (message.role === "toolResult") {
         const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
-        const mapped = projectToolResult(message, `tool:${entry.id}`);
-        const attached = attachToolResult(items, toolOwners, mapped, entry.parentId, rawId);
+        const owner = history.byResult.get(entry.id);
+        const mapped = projectToolResult(message, `tool:${entry.id}`, owner);
+        if (owner) mapped.messageId = owner.itemId;
+        if ((owner && owner.itemId !== entry.id && !toolOwners.has(toolOwnerKey(owner.itemId, rawId))) || (!owner && (message.executionId || message.messageId))) continue;
+        const attached = attachToolResult(items, toolOwners, mapped, entry.parentId, rawId, owner);
         if (attached !== undefined) {
           const owner = items[attached.index];
           if (owner !== undefined && owner.kind === "message") {
@@ -1756,41 +1774,26 @@ async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[
     if (projected === undefined) continue;
     if (projected.kind === "message" && projected.content.length === 0) continue;
     const index = items.length;
-    items.push(projected.kind === "message" && projected.role === "user" ? {
-      ...projected, content: projected.content.map(block => block.type === "text" ? {
-        ...block, text: block.text.replace(/<model agent="(m\d+)" name="[^"]*"\/>/gu, (tag, agent: string) => { const selector = state.modelMentions.get(agent); return selector ? "^" + selector : tag; }),
-      } : block),
-    } : projected);
-    if (projected.kind !== "message") continue;
-    for (const block of projected.content) {
-      if (block.type === "toolCall") toolOwners.set(block.toolCallId, index);
+    if (projected.kind !== "message") {
+      items.push(projected);
+      continue;
+    }
+    const content = projected.role === "user" ? projected.content.map(block => block.type === "text" ? {
+      ...block, text: block.text.replace(/<model agent="(m\d+)" name="[^"]*"\/>/gu, (tag, agent: string) => {
+        const selector = state.modelMentions.get(agent);
+        return selector ? "^" + selector : tag;
+      }),
+    } : block) : projected.content;
+    const body = content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
+    const authored = projected.role === "user" && isRecord(entry.message) ? entry.message.richText as RichText | undefined : undefined;
+    items.push({ ...projected, content, ...projectArchiveBodyAtoms(body, sessionId, authored, atoms, homedir()) });
+    const message = entry.type === "message" && isRecord(entry.message) ? entry.message : entry;
+    if (Array.isArray(message.content)) for (const block of message.content) {
+      if (!isRecord(block) || block.type !== "toolCall" || typeof block.id !== "string") continue;
+      toolOwners.set(block.id, index);
+      toolOwners.set(toolOwnerKey(entry.id, block.id), index);
     }
   }
-}
-
-function publicArchiveConversationRole(
-  role: unknown,
-  message: Record<string, unknown>,
-): Extract<ConversationItem, { kind: "message" }>["role"] | undefined {
-  if (
-    message.role === "custom" &&
-    message.customType === "studio-computer-continue" &&
-    message.attribution === "user" &&
-    message.display === true
-  ) {
-    return "user";
-  }
-  if (role === "user" || role === "assistant" || role === "system") return role;
-  if (
-    (role === "custom" || role === "hookMessage") &&
-    message.display === true &&
-    typeof message.customType === "string" &&
-    message.customType !== "async-result" &&
-    !message.customType.startsWith("irc:")
-  ) {
-    return message.customType === "advisor" ? "advisor" : message.customType === "agy-assistant-attachments" ? "assistant" : "extension";
-  }
-  return undefined;
 }
 
 function archiveCompactionMetadata(method: unknown, cold?: boolean): Pick<Extract<ConversationItem, { kind: "compaction" }>, "method" | "nativeMethod" | "cold"> {
@@ -1802,7 +1805,7 @@ function archiveCompactionMetadata(method: unknown, cold?: boolean): Pick<Extrac
 function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem | undefined {
   const createdAt = typeof entry.timestamp === "string" ? entry.timestamp : new Date(0).toISOString();
   if (entry.type === "custom_message") {
-    const role = publicArchiveConversationRole("custom", { ...entry, role: "custom" });
+    const role = publicConversationRole("custom", { ...entry, role: "custom" });
     if (role === undefined) return undefined;
     return {
       kind: "message",
@@ -1810,7 +1813,7 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
       parentId: entry.parentId,
       createdAt,
       role,
-      content: role === "advisor" ? projectAdvisorContent(entry.details, entry.content) : projectContent(entry.content, `extension:${entry.id}`),
+      content: role === "advisor" ? projectAdvisorContent(entry.details, entry.content, homedir()) : projectContent(entry.content, `extension:${entry.id}`),
       ...(entry.excludeFromContext === true ? { excludeFromContext: true } : {}),
       ...(entry.customType === "async-notify" ? { asyncNotify: true } : {}),
     };
@@ -1821,8 +1824,8 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
       return undefined;
     }
     if (isHarnessInjectedUserMessage(message)) return undefined;
-    const execution = message.role === "bashExecution" || message.role === "pythonExecution";
-    const role = execution ? "extension" : publicArchiveConversationRole(message.role, message);
+    const execution = isExecutionMessageRole(message.role);
+    const role = execution ? "extension" : publicConversationRole(message.role, message);
     if (role === undefined) return undefined;
     const turnLatency = role === "assistant" ? turnLatencyFromMessage(message) : undefined;
     return {
@@ -1834,7 +1837,9 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
       ...(role === "user" && sessionId && message.submissionSessionId === sessionId &&
         typeof message.clientSubmissionId === "string" && { clientSubmissionId: message.clientSubmissionId }),
       ...(turnLatency ? { turnLatency } : {}),
-      content: role === "advisor" ? projectAdvisorContent(message.details, message.content) : projectContent(execution ? sessionExecutionText(message) : message.content, `tool:${entry.id}`),
+      content: role === "advisor" ? projectAdvisorContent(message.details, message.content, homedir())
+        : role === "user" ? projectUserMessageBlocks(message.content, { homeDir: homedir() })
+          : projectContent(execution ? sessionExecutionText(message) : message.content, `tool:${entry.id}`),
       ...((execution || message.role === "custom") && message.excludeFromContext === true ? { excludeFromContext: true } : {}),
       ...(message.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
     };
@@ -1857,25 +1862,6 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
   return undefined;
 }
 
-/** Mirrors the Runtime projection when the archived session has no live process. */
-function projectAdvisorContent(details: unknown, content: unknown): ConversationContentBlock[] {
-  const blocks: Extract<ConversationContentBlock, { type: "text" }>[] = [];
-  if (isRecord(details) && Array.isArray(details.notes)) {
-    for (const note of details.notes) {
-      if (!isRecord(note) || typeof note.note !== "string") continue;
-      const block: (typeof blocks)[number] = { type: "text", text: shortenHomePath(note.note) };
-      if (typeof note.advisor === "string") block.advisor = sanitizeText(note.advisor, CONVERSATION_LIMITS.ITEM_ID_MAX_CHARS).text;
-      if (note.severity === "nit" || note.severity === "concern" || note.severity === "blocker") block.severity = note.severity;
-      blocks.push(block);
-    }
-  }
-  if (blocks.length) return blocks;
-  const texts = Array.isArray(content)
-    ? content.filter(part => isRecord(part) && part.type === "text" && typeof part.text === "string").map(part => part.text as string) : [];
-  const body = typeof content === "string" ? content : texts.some(text => text.length > 0) ? texts.join("\n") : "";
-  return body ? projectContent(body, "") : [];
-}
-
 function projectContent(value: unknown, fallbackPrefix: string): ConversationContentBlock[] {
   if (typeof value === "string") return [{ type: "text", text: shortenHomePath(value) }];
   if (!Array.isArray(value)) return [];
@@ -1891,105 +1877,37 @@ function projectContent(value: unknown, fallbackPrefix: string): ConversationCon
       const toolName = sanitizeText(item.name, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS);
       const args = projectPublicJson(item.arguments);
       const truncated = publicId.truncated || toolName.truncated || args.truncated;
-      const rawTarget = isRecord(item.arguments)
-        ? (typeof item.arguments.path === "string" ? item.arguments.path : item.arguments.file_path)
-        : undefined;
-      const isReplyWrite = toolName.text === "write" && typeof rawTarget === "string" && /^out:\/\//iu.test(rawTarget.trim());
+      const isReplyWrite = isReplyWriteCall(toolName.text, item.arguments);
       blocks.push({
         type: "toolCall",
         toolCallId: publicId.id.length > 0 ? publicId.id : `${fallbackPrefix}:${blocks.length}`,
+        toolProjection: mcpName(item.name) ? "mcp-v1" : "native-v1",
         toolName: toolName.text.length > 0 ? toolName.text : "tool",
         ...(isReplyWrite ? { presentation: "reply" } : {}),
         ...(args.value === undefined ? {} : { arguments: args.value }),
         ...(args.omission && { omissions: { arguments: args.omission } }),
+        ...(args.sanitization && { sanitizations: { arguments: args.sanitization } }),
         ...(truncated ? { truncated: true } : {}),
       });
     } else if (item.type === "image") {
       // Binary content never crosses the read plane; the online transcript
       // service emits the same empty truncated marker for image blocks.
-      blocks.push({ type: "text", text: "", truncated: true, omissions: { text: { state: "unavailable", reason: "binary_image" } } });
+      blocks.push(unavailableBinaryImageBlock());
     }
   }
   return blocks;
 }
 
-function projectToolResult(
-  message: Record<string, unknown>,
-  fallbackToolCallId: string,
-): Extract<ConversationContentBlock, { type: "toolResult" }> {
-  const outputs: string[] = [];
-  let omittedBinary = false;
-  if (typeof message.content === "string") outputs.push(message.content);
-  if (Array.isArray(message.content)) {
-    for (const item of message.content) {
-      if (isRecord(item) && item.type === "text" && typeof item.text === "string") outputs.push(item.text);
-      else if (isRecord(item) && item.type === "image") omittedBinary = true;
-    }
-  }
-  const output = shortenHomePath(outputs.join("\n"));
-  const details = projectPublicJson(workTapeResultDetails(message.details));
-  const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
-  const publicId = publicConversationToolCallId(rawId, fallbackToolCallId);
-  const nameSource = typeof message.toolName === "string" ? message.toolName : undefined;
-  const toolName =
-    nameSource === undefined ? undefined : sanitizeText(nameSource, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS);
-  let truncated =
-    details.truncated ||
-    publicId.truncated ||
-    toolName?.truncated === true ||
-    omittedBinary;
-  const mapped: Extract<ConversationContentBlock, { type: "toolResult" }> = {
-    type: "toolResult",
-    toolCallId: publicId.id.length > 0 ? publicId.id : fallbackToolCallId,
-    isError: message.isError === true,
-  };
-  if (toolName !== undefined && toolName.text.length > 0) mapped.toolName = toolName.text;
-  if (output) mapped.output = output;
-  if (details.omission) mapped.omissions = { data: details.omission };
-  if (omittedBinary) {
-    mapped.data = { omitted: "image" };
-    mapped.omissions ??= { data: { state: "unavailable", reason: "binary_image" } };
-    truncated = true;
-  }
-  if (details.value !== undefined) {
-    if (omittedBinary && details.value !== null && typeof details.value === "object" && !Array.isArray(details.value)) {
-      mapped.data = { ...(details.value as { readonly [key: string]: JsonValue }), omitted: "image" };
-    } else if (omittedBinary) {
-      mapped.data = { omitted: "image", details: details.value };
-    } else {
-      mapped.data = details.value;
-    }
-  }
-  if (truncated) mapped.truncated = true;
-  return mapped;
+function projectToolResult(message: Record<string, unknown>, fallbackToolCallId: string, owner?: NativeToolOwner) {
+  const args = owner && projectConversationJson(owner.call.arguments, homedir()).value;
+  return projectToolResultCore(message, fallbackToolCallId, { homeDir: homedir(), args,
+    toolName: typeof owner?.call.name === "string" ? owner.call.name : undefined });
 }
 
 /** Sanitization is irreversible. Size deferral happens later, on the whole frame. */
-function projectPublicJson(value: unknown): { value?: JsonValue; truncated: boolean; omission?: ContentOmission } {
-  if (value === undefined) return { truncated: false };
-  let omission: ContentOmission | undefined;
-  function sanitize(input: unknown, depth: number): JsonValue {
-    if (depth > CONVERSATION_LIMITS.JSON_VALUE_MAX_DEPTH) {
-      omission ??= { state: "unavailable", reason: "unsupported" };
-      return null;
-    }
-    if (typeof input === "string") return shortenHomePath(input);
-    if (input === null || typeof input === "boolean" || typeof input === "number") return input;
-    if (Array.isArray(input)) return input.map(item => sanitize(item, depth + 1));
-    if (!isRecord(input)) return null;
-    const result: Record<string, JsonValue> = {};
-    for (const [key, item] of Object.entries(input)) {
-      if (conversationRedactKey(key)) {
-        result[key] = "[redacted]";
-        omission = { state: "redacted" };
-      } else if (key !== "__proto__" && item !== undefined) {
-        result[key] = sanitize(item, depth + 1);
-      }
-    }
-    return result;
-  }
-  const projected = sanitize(value, 1);
-  return { value: projected, truncated: !!omission, ...(omission && { omission }) };
+function projectPublicJson(value: unknown) {
+  const projected = projectConversationJson(value, homedir());
+  return { ...projected, truncated: !!projected.omission };
 }
 
 function truncateText(value: string, maxBytes: number): { text: string; truncated: boolean } {
@@ -2000,19 +1918,8 @@ function truncateText(value: string, maxBytes: number): { text: string; truncate
   return { text: bytes.subarray(0, end).toString("utf8"), truncated: true };
 }
 
-/**
- * Mirrors the Runtime conversation-sanitizer `shortenHomePath`: only a leading
- * home prefix is rewritten, keeping archived transcripts free of absolute home
- * paths just like the online read plane.
- */
-function shortenHomePath(filePath: string, homeDir = homedir()): string {
-  if (!homeDir) return filePath;
-  if (!filePath.startsWith(homeDir)) return filePath;
-  const suffix = filePath.slice(homeDir.length);
-  if (suffix === "" || suffix.startsWith("/") || suffix.startsWith("\\")) {
-    return `~${suffix.replaceAll("\\", "/")}`;
-  }
-  return filePath;
+function shortenHomePath(text: string): string {
+  return shorten(text, homedir());
 }
 
 function sanitizeText(value: string, maxBytes: number): { text: string; truncated: boolean } {
@@ -2025,13 +1932,4 @@ function sameWorkspace(left: string, right: string): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Matches overlay `conversation-visibility.ts`: drop developer/custom, synthetic,
- * and agent-attributed steering user rows. A user-attributed steer is the
- * operator's own 插入纠偏 input and must render at its chronological position. */
-function isHarnessInjectedUserMessage(message: Record<string, unknown>): boolean {
-  if (message.role !== "user") return false;
-  if (message.synthetic === true) return true;
-  return message.steering === true && message.attribution !== "user";
 }

@@ -747,7 +747,7 @@ function BashBody({ tool }: { tool: ToolView }) {
             </div>
           ))}
         </ScrollPane>
-        <ShellView toolCallId={tool.toolCallId} running={running} maxRows={TOOL_ROWS_MAX} />
+        <ShellView itemId={tool.itemId} toolCallId={tool.toolCallId} running={running} maxRows={TOOL_ROWS_MAX} />
         <ToolWorkTape tool={tool} />
       </div>
       <CommandChanges tool={tool} />
@@ -1948,6 +1948,27 @@ function ManageSkillBody({ tool }: { tool: ToolView }) {
   );
 }
 
+/** The public MCP projection is also used for wrappers. Links in server
+ * content never become internal resources or terminal commands. */
+function McpBody({ tool }: { tool: ToolView }) {
+  const { resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const data = toolResultFields(tool);
+  const output = resolveToolTextOutput(tool);
+  return <>
+    {tool.progress && tool.status === "running" && <ProgressBar progress={tool.progress} label={tool.toolName} />}
+    {output !== undefined && <ScrollPane className="tc-answer tc-markdown tool-card-scroll">
+      <MarkdownText preset="mcp-content" text={output} streaming={tool.status === "running"} />
+    </ScrollPane>}
+    {data.structuredContent !== undefined && <details><summary>{zh ? "结构化结果" : "Structured result"}</summary>
+      <JsonBlock value={data.structuredContent} /></details>}
+    {data.rawContent !== undefined && <details><summary>{zh ? "公开内容" : "Public content"}</summary>
+      <JsonBlock value={data.rawContent} /></details>}
+    <MediaList value={tool.status === "running" && tool.images?.length ? tool.images : data.media} />
+    {tool.omittedFields?.length ? <TruncatedBlockBar fields={tool.omittedFields} /> : null}
+  </>;
+}
+
 function RestrictedToolBody({ tool }: { tool: ToolView }) {
   const { t } = useI18n();
   return <>
@@ -1970,6 +1991,9 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
   const { t } = useI18n();
   if (toolSummaryOnly(tool)) return <RestrictedToolBody tool={tool} />;
   const live = follow ?? tool.status === "running";
+  if ((tool.result?.toolProjection ?? tool.toolProjection) === "mcp-v1") {
+    return <ToolCardLive.Provider value={live}><McpBody tool={tool} /></ToolCardLive.Provider>;
+  }
   const inner =
     kind === "find" ? <FindBody tool={tool} /> :
     kind === "wait" || kind === "process" || kind === "agent_message" ? <CoordinationBody tool={tool} /> :

@@ -10,7 +10,7 @@ import type {
   JsonValue,
   OpaqueCursor,
 } from "@omp-studio/client-contract";
-import type { WorkTapeDetails, ConversationToolImage, StreamingAskPreview, TurnLatencyMeta, ConversationBranchNav, ConversationRootBranchNav, ConversationAtomReferences, RichTextPart } from "@omp-studio/studio-protocol";
+import type { ToolOutputGap, ToolProjection, WorkTapeDetails, ConversationToolImage, StreamingAskPreview, TurnLatencyMeta, ConversationBranchNav, ConversationRootBranchNav, ConversationAtomReferences, RichTextPart } from "@omp-studio/studio-protocol";
 import type { ComposerDoc } from "../composer/types";
 import type { ConversationIdentity } from "./conversationHost";
 import type { UserMessageThumb, UserThumbMap } from "./userMessageThumbs";
@@ -21,8 +21,13 @@ export type ToolStatus = "queued" | "running" | "succeeded" | "failed" | "aborte
 export type LiveBlock = { readonly blockId: string; readonly blockType: "text" | "thinking"; readonly text: string; readonly truncated?: boolean };
 export type LiveMessage = { readonly messageId: string; readonly turnId: string; readonly role: ConversationMessageItem["role"]; readonly createdAt: string; readonly blocks: readonly LiveBlock[]; readonly aborted: boolean };
 type LiveOutput = {
+  readonly toolProjection?: ToolProjection | undefined;
+  readonly argumentsVerbatim?: true | undefined;
+  readonly outputGap?: ToolOutputGap | undefined;
+  readonly metadataTruncated?: true | undefined;
+  readonly jobId?: string | undefined;
   readonly startedAt?: string;
-  readonly workTape?: WorkTapeDetails;
+  readonly workTape?: WorkTapeDetails | undefined;
   readonly askPreview?: StreamingAskPreview;
   readonly images?: readonly ConversationToolImage[];
 };
@@ -32,7 +37,7 @@ export type ConversationNotice = { readonly id: string; readonly level: "info" |
 export type HydrateStatus = "idle" | "loading" | "ready" | "error" | "resyncing" | "unavailable";
 export type ConversationState = {
   readonly generation: number; readonly identity: ConversationIdentity | null; readonly items: readonly ConversationItem[];
-  readonly liveMessages: { readonly [messageId: string]: LiveMessage }; readonly liveTools: { readonly [toolCallId: string]: LiveTool }; readonly liveOrder: readonly string[];
+  readonly liveMessages: { readonly [messageId: string]: LiveMessage }; readonly liveTools: { readonly [ownerKey: string]: LiveTool }; readonly liveOrder: readonly string[];
   readonly olderCursor?: OpaqueCursor; readonly headCursor?: OpaqueCursor; readonly hasMoreBefore: boolean; readonly hydrateStatus: HydrateStatus;
   readonly unavailableReason?: string; readonly error?: { readonly code: string; readonly message: string }; readonly notices: readonly ConversationNotice[];
   readonly pendingUsers: readonly PendingUser[]; readonly lastEventSeq?: number; readonly resyncRequired: boolean;
@@ -71,7 +76,7 @@ export type AssistantSegment = ContentState & (
   | { readonly type: "thinking"; readonly key: string; readonly text: string; readonly truncated?: boolean }
   | { readonly type: "batch"; readonly key: string; readonly tools: readonly ToolView[] });
 export type TimelineRow = ContentState & (
-  | { readonly type: "user"; readonly historical?: boolean; readonly branchNav?: ConversationBranchNav; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[]; readonly restoringThumbs?: true }
+  | { readonly type: "user"; readonly blocks?: readonly ConversationContentBlock[]; readonly historical?: boolean; readonly branchNav?: ConversationBranchNav; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[]; readonly restoringThumbs?: true }
   | { readonly type: "extension"; readonly historical?: boolean; readonly excludeFromContext?: boolean; readonly asyncNotify?: boolean; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences }
   | { readonly type: "advisor"; readonly itemId: string; readonly createdAt: string; readonly notes: readonly Extract<ConversationContentBlock, { type: "text" }>[] }
   | { readonly type: "assistant"; readonly stepSummary?: string; readonly turnLatency?: TurnLatencyMeta; readonly branchNav?: ConversationBranchNav; readonly persisted?: boolean; readonly itemId: string; readonly createdAt: string; readonly segments: readonly AssistantSegment[]; readonly status: "streaming" | "completed" | "aborted" | "error"; readonly presentation?: "process" | "reply"; readonly turnId?: string; readonly turnOpen?: boolean; readonly error?: ConversationMessageError }
@@ -176,7 +181,11 @@ function containsMcp(value: JsonValue | undefined): boolean {
 /** An old wrapper preview can lose every trace of the nested tool. Don't fetch
  * its body to find out whether it was safe to fetch. */
 export function toolSummaryOnly(tool: ToolView): boolean {
+  const projection = tool.result ? tool.result.toolProjection : tool.toolProjection;
+  if (projection === "mcp-summary") return true;
+  if (projection === "mcp-v1") return false;
   if (/^mcp(?:__|$)|\./iu.test(tool.toolName) || containsMcp(tool.result?.data)) return true;
+  if (projection === "native-v1") return false;
   const wrapper = /^(?:bash|powershell|eval|xdev)$/iu.test(tool.toolName) ||
     /^xd:\/\//iu.test(jsonString(jsonRecord(tool.arguments)?.path) ?? "");
   return wrapper && (tool.result?.omissions?.data !== undefined ||
@@ -248,22 +257,37 @@ function toolViews(
   for (const [toolCallId, call] of calls) {
     const persisted = results.get(toolCallId);
     const tool = liveById.get(toolCallId);
-    const result = backgroundToolState(persisted) || backgroundToolState(tool?.result)
-      ? tool?.result ?? persisted : persisted ?? tool?.result;
+    const state = backgroundToolState(persisted);
+    const result = state === "running" || state === "unknown" ? tool?.result ?? persisted : persisted ?? tool?.result;
     const cached = cache.get(toolCallId);
     if (cached && cached.call === call && cached.result === result && cached.live === tool && cached.turnOpen === turnOpen) {
       views.push(cached.view);
       continue;
     }
-    const status = tool && backgroundToolState(result) ? tool.status
-      : result ? toolResultStatus(result) : tool?.status ?? (turnOpen ? "running" : "missing");
+    const status = tool && (!result || ["running", "unknown"].includes(backgroundToolState(result) ?? ""))
+      ? tool.status : result ? toolResultStatus(result) : turnOpen ? "running" : "missing";
     const fields = [...(call ? omittedFields(itemId, call, 0) : []), ...(result ? omittedFields(itemId, result, 0) : [])];
+    const name = call?.toolName ?? tool!.toolName;
+    for (const field of fields) {
+      const block = field.location.part === "arguments" ? call : result;
+      if (block?.toolProjection === "mcp-v1" || /^(?:bash|powershell|eval|xdev)$/iu.test(name)
+        || jsonString(jsonRecord(call?.arguments)?.path)?.startsWith("xd://")) {
+        field.toolProjection = block?.toolProjection;
+      }
+    }
     const parentToolCallId = tool?.parentToolCallId ?? call?.parentToolCallId;
-    const args = call?.arguments ?? tool?.arguments;
+    const liveProof = tool?.argumentsVerbatim && !call?.omissions?.arguments && !call?.truncated;
+    const args = liveProof ? tool.arguments : call?.arguments ?? tool?.arguments;
+    const projection = result?.toolProjection ?? tool?.toolProjection ?? call?.toolProjection;
+    const gap = status === "running" ? tool?.outputGap : result?.outputGap;
     const view: ToolView = {
-      itemId, toolCallId, toolName: call?.toolName ?? tool!.toolName, status,
+      itemId, toolCallId, toolName: name, status,
       presentation: tool?.presentation ?? call?.presentation,
       replies: tool?.replies,
+      ...(projection && { toolProjection: projection }),
+      ...((liveProof || call?.argumentsVerbatim) && { argumentsVerbatim: true }),
+      ...(gap && { outputGap: gap }),
+      ...(tool?.metadataTruncated && { metadataTruncated: true }),
       ...(parentToolCallId && { parentToolCallId }),
       ...(fields.length && { omittedFields: fields }),
       ...(args !== undefined && { arguments: args }),
@@ -347,7 +371,7 @@ function persistedTimelineRow(state: ConversationState, item: ConversationItem, 
   if (item.role === "user") {
     const doc = state.userDisplays[item.itemId]; const thumbs = state.userThumbs[item.itemId];
     const restoringThumbs = state.restoringThumbs?.has(item.itemId) === true;
-    return cachedRow(cache, item.itemId, [item, doc, thumbs, restoringThumbs, turnId], () => ({ type: "user", ...bodyState(item), historical: true, ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(restoringThumbs && { restoringThumbs: true as const }), ...(thumbs === undefined ? {} : { thumbs }) }));
+    return cachedRow(cache, item.itemId, [item, doc, thumbs, restoringThumbs, turnId], () => ({ type: "user", ...bodyState(item), blocks: item.content, historical: true, ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(restoringThumbs && { restoringThumbs: true as const }), ...(thumbs === undefined ? {} : { thumbs }) }));
   }
   const turnOpen = state.openTurnItems[item.itemId] !== undefined; const error = state.messageErrors?.[item.itemId];
   return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error, turnId], toolCache => ({ type: "assistant", ...(item.contentCursor && { contentCursor: item.contentCursor }), persisted: true, ...(item.stepSummary ? { stepSummary: item.stepSummary } : {}), ...(item.turnLatency ? { turnLatency: item.turnLatency } : {}), ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(toolCache, item.itemId, item.content, tools, turnOpen, false, item.atomReferences), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnId === undefined ? {} : { turnId }), ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }), state);
@@ -381,7 +405,7 @@ export function buildTransientTimeline(state: ConversationState, persistedIds: R
       continue;
     }
     const tools = liveByMessage.get(messageId) ?? []; const content: ConversationContentBlock[] = message.blocks.map((block) => ({ type: block.blockType, text: block.text, ...(block.truncated ? { truncated: true } : {}) }));
-    rows.push(cachedRow(cache, messageId, [message, ...tools], toolCache => message.role === "user" ? { type: "user", itemId: message.messageId, createdAt: message.createdAt, text: message.blocks.filter((block) => block.blockType === "text").map((block) => block.text).join("\n"), turnId: message.turnId } : { type: "assistant", itemId: message.messageId, createdAt: message.createdAt, segments: assistantSegments(toolCache, messageId, content, tools, !message.aborted, !message.aborted), status: message.aborted ? "aborted" : "streaming", presentation: "process", turnId: message.turnId, ...(!message.aborted ? { turnOpen: true } : {}) }, state));
+    rows.push(cachedRow(cache, messageId, [message, ...tools], toolCache => message.role === "user" ? { type: "user", blocks: content, itemId: message.messageId, createdAt: message.createdAt, text: message.blocks.filter((block) => block.blockType === "text").map((block) => block.text).join("\n"), turnId: message.turnId } : { type: "assistant", itemId: message.messageId, createdAt: message.createdAt, segments: assistantSegments(toolCache, messageId, content, tools, !message.aborted, !message.aborted), status: message.aborted ? "aborted" : "streaming", presentation: "process", turnId: message.turnId, ...(!message.aborted ? { turnOpen: true } : {}) }, state));
   }
   for (const pending of state.pendingUsers) rows.push(cachedRow(cache, `pending:${pending.requestId}`, [pending], () => ({ type: "user", itemId: `pending:${pending.requestId}`, createdAt: "", text: pending.text, pending: pending.status, requestId: pending.requestId, ...(pending.error === undefined ? {} : { error: pending.error }), ...(pending.doc === undefined ? {} : { doc: pending.doc }) })));
   if (state.compacting !== undefined) rows.push(cachedRow(cache, COMPACTING_ROW_ID, [state.compacting.action], () => ({ type: "compacting", ...(state.compacting?.action ? { action: state.compacting.action } : {}) })));

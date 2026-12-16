@@ -18,6 +18,43 @@ export type WorkTapeDetails = {
   readonly changesOmitted?: number;
 };
 
+export type WorkTapeDomain = "eval" | "program" | "changes";
+export type WorkTapePatch = WorkTapeDetails & { readonly workTapeCleared?: readonly WorkTapeDomain[] };
+
+/** Preserve silent domains, replace present domains as groups, and carry
+ * explicit clears until a newer value for that domain arrives. */
+export function mergeWorkTape(previous: WorkTapePatch | undefined, next: WorkTapePatch): WorkTapePatch {
+  const domains = {
+    eval: ["evalHelpers", "waitingAgentIds", "waitingPhase"],
+    program: ["programChain", "activeStep"],
+    changes: ["changedFilesCount", "changesOmitted"],
+  } as const;
+  const result: Record<string, unknown> = {};
+  const clears: WorkTapeDomain[] = [];
+  for (const domain of Object.keys(domains) as WorkTapeDomain[]) {
+    const fields = domains[domain];
+    const source = fields.some(key => next[key] !== undefined) ? next :
+      next.workTapeCleared?.includes(domain) ? undefined : previous;
+    if (source && fields.some(key => source[key] !== undefined)) {
+      for (const key of fields) if (source[key] !== undefined) result[key] = source[key];
+    } else if (next.workTapeCleared?.includes(domain) || previous?.workTapeCleared?.includes(domain)) {
+      clears.push(domain);
+    }
+  }
+  return { ...result, ...(clears.length && { workTapeCleared: clears }) };
+}
+
+export function workTapeUpdate(details: unknown): WorkTapePatch {
+  if (!record(details)) return {};
+  const projected = projectWorkTape(details);
+  const cleared: WorkTapeDomain[] = [];
+  if ("cells" in details && !projected.evalHelpers) cleared.push("eval");
+  if ("trace" in details && !projected.programChain) cleared.push("program");
+  if (("changes" in details || "changesOmitted" in details) && projected.changedFilesCount === undefined) cleared.push("changes");
+  if (Array.isArray(details.workTapeCleared)) cleared.push(...details.workTapeCleared as WorkTapeDomain[]);
+  return mergeWorkTape(undefined, { ...projected, ...details, ...(cleared.length && { workTapeCleared: cleared }) });
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

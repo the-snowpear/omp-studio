@@ -7,6 +7,7 @@ import type {
 	ConversationContentBlock,
 	ConversationItem,
 	ConversationMessageItem,
+	ConversationRuntimeEvent,
 	DeferredContentRef,
 	JsonValue,
 	SessionTranscriptReadBlockInput,
@@ -59,15 +60,53 @@ export function transcriptEncodedBytes(value: unknown): number {
 	return typeof Buffer !== "undefined" ? Buffer.byteLength(json) : new TextEncoder().encode(json).byteLength;
 }
 
-export function publicField(block: ConversationContentBlock, part: ContentPart): string | undefined {
-	const omission = block.omissions?.[part];
-	if (omission) return;
+/** Pixels consume a separate inline budget. The signed field contains only
+ * their metadata and the recoverable frame references. */
+export function withoutToolPixels(value: JsonValue | undefined): JsonValue | undefined {
+	const data = objectValue(value);
+	if (!data || !Array.isArray(data.media)) return value;
+	const media = data.media.map(entry => {
+		const image = objectValue(entry);
+		if (!image || typeof image.data !== "string") return entry;
+		const { data: _pixels, ...metadata } = image;
+		return metadata;
+	});
+	return { ...data, media };
+}
+
+function partValue(block: ConversationContentBlock, part: ContentPart): JsonValue | undefined {
 	if (block.type === "text" || block.type === "thinking") return block.type === part ? block.text : undefined;
-	if (block.type === "toolCall") return part === "arguments" ? JSON.stringify(block.arguments) : undefined;
+	if (block.type === "toolCall") return part === "arguments" ? block.arguments : undefined;
 	if (part === "output") return block.output;
-	if (part === "data" && block.data !== undefined && !Array.isArray(objectValue(block.data)?.media))
-		return JSON.stringify(block.data);
+	if (part === "data") return withoutToolPixels(block.data);
 	return;
+}
+
+export function isPublicFieldReadable(block: ConversationContentBlock, part: ContentPart): boolean {
+	const state = block.omissions?.[part]?.state;
+	if (
+		state === "unavailable" ||
+		state === "redacted" ||
+		("toolProjection" in block && block.toolProjection === "mcp-summary")
+	)
+		return false;
+	const value = partValue(block, part);
+	return value !== undefined && (!block.sanitizations?.[part]?.hasRedactions || transcriptEncodedBytes(value) > 512);
+}
+
+export function publicField(block: ConversationContentBlock, part: ContentPart): string | undefined {
+	if (!isPublicFieldReadable(block, part) || block.omissions?.[part]?.state === "deferred") return;
+	const value = partValue(block, part);
+	return part === "arguments" || part === "data" ? JSON.stringify(value) : (value as string);
+}
+
+export function fieldEvidence(block: ConversationContentBlock, part: ContentPart) {
+	return {
+		...("toolProjection" in block && block.toolProjection && { toolProjection: block.toolProjection }),
+		...(block.type === "toolCall" &&
+			part === "arguments" &&
+			block.argumentsVerbatim && { argumentsVerbatim: true as const }),
+	};
 }
 
 /** Use the public tool id across live and persisted ordering. Text ordinals are absolute within the item. */
@@ -97,7 +136,13 @@ export function locatePublicField(item: ConversationMessageItem, location: Conte
 	)
 		return;
 	const text = publicField(block, location.part);
-	return text === undefined ? undefined : { location: fieldLocation(item.itemId, block, index, location.part), text };
+	return text === undefined
+		? undefined
+		: {
+				location: fieldLocation(item.itemId, block, index, location.part),
+				text,
+				evidence: fieldEvidence(block, location.part),
+			};
 }
 
 export function readBlockOffset(input: SessionTranscriptReadBlockInput, version: string) {
@@ -108,7 +153,9 @@ export function readBlockOffset(input: SessionTranscriptReadBlockInput, version:
 /** Account for escaping while scanning at most one frame of UTF-8. A file-backed
  * pending projection can supply just the range beginning at dataStart. */
 export function readBlockSlice(
-	ref: DeferredContentRef,
+	ref: DeferredContentRef & {
+		readonly argumentsVerbatim?: true;
+	},
 	bytes: Uint8Array,
 	input: SessionTranscriptReadBlockInput,
 	dataStart = 0,
@@ -194,7 +241,97 @@ function objectValue(value: JsonValue | undefined) {
 		: undefined;
 }
 
-const SUMMARY_KEYS = ["path", "file_path", "command", "summary", "diffStats", "exitCode", "status", "async", "omitted"];
+const SUMMARY_KEYS = [
+	"path",
+	"file_path",
+	"command",
+	"summary",
+	"diffStats",
+	"exitCode",
+	"status",
+	"omitted",
+	"serverName",
+	"mcpToolName",
+];
+
+const FRAME_REFERENCE_BYTES = 2048;
+
+/** Keep stable counts even if not all references or pixel data fit. */
+function mediaShell(record: Record<string, JsonValue>, shell: Record<string, JsonValue>) {
+	let left = FRAME_REFERENCE_BYTES - 2;
+	for (const key of ["media", "computerFrames"]) {
+		const entries = record[key];
+		if (!Array.isArray(entries)) continue;
+		const kept: JsonValue[] = [];
+		for (const entry of entries) {
+			const part = objectValue(entry);
+			if (typeof part?.data === "string") {
+				kept.push(entry);
+				continue;
+			}
+			const size = transcriptEncodedBytes(entry) + 1;
+			if (size > left) continue;
+			kept.push(entry);
+			left -= size;
+		}
+		shell[key] = kept;
+	}
+	if (typeof record.mediaOmitted === "number") shell.mediaOmitted = record.mediaOmitted;
+}
+
+function countFrames(value: JsonValue | undefined) {
+	const data = objectValue(value);
+	const frames = Array.isArray(data?.computerFrames) ? data.computerFrames.length : 0;
+	return (
+		frames + (Array.isArray(data?.media) ? data.media.filter(item => objectValue(item)?.computerFrame).length : 0)
+	);
+}
+
+function budgetMedia(items: readonly ConversationItem[], maxBytes: number) {
+	let left = Math.min(192 * 1024, Math.floor(maxBytes / 3));
+	return items.map(item =>
+		item.kind !== "message"
+			? item
+			: {
+					...item,
+					content: item.content.map((block): ConversationContentBlock => {
+						if (block.type !== "toolResult") return block;
+						const data = objectValue(block.data);
+						if (!data) return block;
+						const frameRefTotal = countFrames(data);
+						let inlineCount = 0,
+							omitted = 0;
+						const media = Array.isArray(data.media)
+							? data.media.map(entry => {
+									const image = objectValue(entry);
+									if (!image || typeof image.data !== "string") return entry;
+									const cost = transcriptEncodedBytes(entry);
+									if (cost <= left) {
+										left -= cost;
+										inlineCount++;
+										return entry;
+									}
+									omitted++;
+									const { data: _pixels, ...metadata } = image;
+									return metadata;
+								})
+							: undefined;
+						const omittedCount = omitted + (typeof data.mediaOmitted === "number" ? data.mediaOmitted : 0);
+						if (!media && !omittedCount && !frameRefTotal) return block;
+						return {
+							...block,
+							...(omitted && { data: { ...data, media: media! } }),
+							mediaSummary: {
+								inlineCount,
+								omittedCount,
+								totalCount: inlineCount + omittedCount + frameRefTotal,
+								frameRefTotal,
+							},
+						};
+					}),
+				},
+	);
+}
 
 function toolShell(value: JsonValue | undefined): Record<string, JsonValue> {
 	const record = objectValue(value),
@@ -205,6 +342,15 @@ function toolShell(value: JsonValue | undefined): Record<string, JsonValue> {
 			if (typeof part === "string") shell[key] = prefix(part, 512);
 			else if (part !== undefined && transcriptEncodedBytes(part) <= 512) shell[key] = part;
 		}
+	if (record) {
+		const job = objectValue(record.async);
+		if (typeof job?.state === "string")
+			shell.async = {
+				state: job.state,
+				...(typeof job.jobId === "string" && { jobId: job.jobId }),
+			};
+		mediaShell(record, shell);
+	}
 	return shell;
 }
 
@@ -243,7 +389,7 @@ function planFields(
 	const fields: Field[] = [];
 	function plan(part: ContentPart, value: JsonValue | undefined, primary = false) {
 		if (value === undefined) return;
-		const bytes = transcriptEncodedBytes(value);
+		const bytes = transcriptEncodedBytes(part === "data" ? withoutToolPixels(value) : value);
 		// Keeping a tiny field costs less than its recovery handle.
 		if (bytes <= 512) return;
 		const record = objectValue(value);
@@ -271,7 +417,11 @@ function planFields(
 						? { state: "unavailable", reason: "binary_image" }
 						: {
 								state: "deferred",
-								ref: authority.reference(fieldLocation(item.itemId, block, index, part), field),
+								ref: {
+									...authority.reference(fieldLocation(item.itemId, block, index, part), field),
+									...("toolProjection" in block &&
+										block.toolProjection && { toolProjection: block.toolProjection }),
+								},
 							};
 				return omission;
 			},
@@ -347,9 +497,16 @@ function compactBlock(
 		if (result === block) result = { ...block, truncated: true, omissions: { ...block.omissions } };
 		result.omissions![field.part] = field.omit();
 		if (result.type === "text" || result.type === "thinking") result.text = value as string;
-		else if (result.type === "toolCall") result.arguments = value;
-		else if (field.part === "data") result.data = value;
-		else result.output = value as string;
+		else if (result.type === "toolCall") {
+			result.arguments = value;
+			delete result.argumentsVerbatim;
+		} else if (field.part === "data") {
+			result.data = value;
+			if (result.mediaSummary) {
+				const lost = result.mediaSummary.frameRefTotal - countFrames(value);
+				if (lost > 0) result.mediaSummary = { ...result.mediaSummary, frameRefsOmitted: lost };
+			}
+		} else result.output = value as string;
 	}
 	return result;
 }
@@ -423,6 +580,7 @@ export function fitTranscriptFrame<T>(
 		items = items.slice(first);
 	}
 	let trimmed = first > 0;
+	items = budgetMedia(items, maxBytes);
 	let plans = items.map(item =>
 		item.kind === "message"
 			? item.content.map((block, index) => planFields(item, block, index + firstBlock, authority))
@@ -452,7 +610,11 @@ export function fitTranscriptFrame<T>(
 	if (!fits(shell) && item?.kind === "message") {
 		// The item itself is larger than the frame, even with all payloads stripped.
 		// Keep a contiguous prefix. The next request reads the SAME item by ordinal.
-		const full = firstBlock && original?.kind === "message" ? original : item;
+		// Media summaries are a display projection. Continuation signatures must
+		// always use the original item that the next request will reconstruct.
+		const full = input.find(
+			(source): source is ConversationMessageItem => source.kind === "message" && source.itemId === item.itemId,
+		)!;
 		const partial = (count: number) => ({
 			...item,
 			content: item.content.slice(0, count),
@@ -519,4 +681,95 @@ export function fitTranscriptFrame<T>(
 		} else high = mid - 1;
 	}
 	return best;
+}
+
+type ToolUpdate = Omit<
+	Extract<
+		ConversationRuntimeEvent,
+		{
+			kind: "conversation.tool.updated";
+		}
+	>,
+	"sessionId"
+> & {
+	sessionId: string;
+};
+
+/** Bound each optional metadata domain only if the complete envelope cannot
+ * fit. Ordinary frames retain every field, including pure Work Tape clears. */
+export function fitUpdateMetadata<T extends ToolUpdate>(metadata: T, max: number): T {
+	if (transcriptEncodedBytes(metadata) <= max) return metadata;
+	const next = { ...metadata, metadataTruncated: true as const, truncated: true };
+	const budget = Math.floor(max / 12);
+	for (const key of ["replies", "images", "programChain", "evalHelpers", "waitingAgentIds"] as const) {
+		const entries = next[key];
+		if (!entries || transcriptEncodedBytes(entries) <= budget) continue;
+		let left = budget;
+		const kept: unknown[] = [];
+		for (const entry of entries) {
+			const size = transcriptEncodedBytes(entry) + 1;
+			if (size > left) {
+				if (typeof entry === "string" && left > 4) kept.push(prefix(entry, left - 4));
+				break;
+			}
+			kept.push(entry);
+			left -= size;
+		}
+		Object.assign(next, { [key]: kept });
+	}
+	for (const key of ["askPreview", "progress", "activeStep", "waitingPhase"] as const) {
+		const value = next[key];
+		if (value !== undefined && transcriptEncodedBytes(value) > budget) {
+			if (key === "waitingPhase") Object.assign(next, { waitingPhase: prefix(String(value), budget - 2) });
+			else Reflect.deleteProperty(next, key);
+		}
+	}
+	return next;
+}
+
+/** Split on UTF-8 scalar boundaries after accounting for JSON escaping, the
+ * event identity, and all metadata. Only the first frame owns the metadata. */
+export function toolUpdateFrames<T extends ToolUpdate>(
+	update: T,
+	maximum: number = CONVERSATION_LIMITS.PAGE_MAX_BYTES,
+): T[] {
+	const { output, ...rest } = update;
+	const max = maximum - 1024;
+	const limit =
+		update.presentation === "reply"
+			? CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES
+			: update.updateMode === "append"
+				? CONVERSATION_LIMITS.DELTA_MAX_BYTES
+				: 64 * 1024;
+	if (
+		(output === undefined || (output.length <= limit && Buffer.byteLength(output) <= limit)) &&
+		transcriptEncodedBytes(update) <= max
+	)
+		return [update];
+	const metadata = fitUpdateMetadata(rest as T, max - 32);
+	if (output === undefined || !output.length) return [{ ...metadata, ...(output === "" && { output }) }];
+	const { kind, sessionId, turnId, messageId, toolCallId, jobId, presentation, toolProjection } = update;
+	const next = {
+		kind,
+		sessionId,
+		turnId,
+		messageId,
+		toolCallId,
+		jobId,
+		presentation,
+		toolProjection,
+		updateMode: "append",
+	} as T;
+	const frames: T[] = [];
+	for (let start = 0; start < output.length;) {
+		const base = start ? next : metadata;
+		const budget = max - transcriptEncodedBytes({ ...base, output: "" });
+		const cap = start ? CONVERSATION_LIMITS.DELTA_MAX_BYTES : limit;
+		// prefix() is scalar-aware. Slicing by code units first can split an astral pair.
+		const chunk = prefix(output.slice(start, start + cap + 2), Math.min(cap, budget));
+		if (!chunk) break;
+		frames.push({ ...base, output: chunk });
+		start += chunk.length;
+	}
+	return frames;
 }

@@ -1,10 +1,12 @@
+import type { DeferredContentRef } from "@omp-studio/studio-protocol";
 import { utf8ByteLength } from "@omp-studio/client-contract";
 import { registerRendererResource } from "../rendererResources";
 
 export const INLINE_BLOCK_BYTES = 256 * 1024;
 const MAX_BYTES = 16 * 1024 * 1024;
 
-type Entry = { scope: string; text: string; bytes: number };
+type PublicSource = Pick<DeferredContentRef, "source" | "toolProjection">;
+type Entry = { scope: string; text: string; bytes: number; origin?: PublicSource };
 
 /** Public display values only. Never retain an authority's access token or a client here. */
 export class ExpandedBlocksCache {
@@ -38,9 +40,11 @@ export class ExpandedBlocksCache {
     return () => { group.delete(notify); if (!group.size) this.listeners.delete(key); };
   }
 
-  get(key: string) {
+  get(key: string, expected?: PublicSource) {
     const entry = this.entries.get(key);
     if (!entry) return;
+    if (expected && (expected.toolProjection !== entry.origin?.toolProjection ||
+      (expected.toolProjection === "mcp-v1" && expected.source !== entry.origin?.source))) return;
     this.entries.delete(key);
     this.entries.set(key, entry);
     return entry.text;
@@ -54,13 +58,18 @@ export class ExpandedBlocksCache {
     this.listeners.get(key)?.forEach(notify => notify());
   }
 
-  put(scope: string, key: string, text: string) {
+  invalidate(scope: string) {
+    for (const [key, entry] of this.entries) if (entry.scope === scope) this.remove(key);
+  }
+
+  put(scope: string, key: string, text: string, source?: PublicSource) {
     const size = utf8ByteLength(text), bytes = size + utf8ByteLength(key) + utf8ByteLength(scope);
     if (size > INLINE_BLOCK_BYTES || bytes > this.limit) return;
     const prior = this.entries.get(key);
     if (prior) { this.bytes -= prior.bytes; this.entries.delete(key); }
     this.bytes += bytes;
-    this.entries.set(key, { scope, text, bytes });
+    const origin = source && { source: source.source, ...(source.toolProjection && { toolProjection: source.toolProjection }) };
+    this.entries.set(key, { scope, text, bytes, ...(origin && { origin }) });
     for (const includeActive of [false, true]) {
       for (const [id, entry] of this.entries) {
         if (this.bytes <= this.limit && this.entries.size <= 512) break;

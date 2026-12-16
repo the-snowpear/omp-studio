@@ -75,3 +75,62 @@ it("shares a 16 MiB budget across ten sessions and evicts inactive projections f
   for (let i = 0; i < 600; i++) cache.put(active, String(i), "😺");
   expect(cache.diagnostics().expandedEntries).toBe(512);
 });
+
+for (const from of ["runtime", "archive"] as const) {
+  const to = from === "runtime" ? "archive" : "runtime";
+  it.each(["v1", "v2"])("rejects a missing MCP projection on a continuation from " + from + " at version %s", async version => {
+    const old = projection("a".repeat(130000), "v1", from);
+    const other = projection("leak".repeat(33000), version, to);
+    const query = vi.fn(async (input: SessionTranscriptReadBlockInput) => {
+      if (!input.offset) return { ...old.slice(input), toolProjection: "mcp-v1" as const };
+      if (input.ref) throw { code: "CURSOR_STALE" };
+      return other.slice(input);
+    });
+    const reader = new BlockReader(query, scope, { ...old.target, toolProjection: "mcp-v1" });
+    await expect(reader.read(0, true)).rejects.toThrow(/projection/);
+    expect(query.mock.calls.at(-1)?.[0].offset).toBeGreaterThan(0);
+    expect(reader.currentTarget().omission).toBeUndefined();
+  });
+
+  it("restarts a protected same-version read at zero on a proven switch from " + from, async () => {
+    const old = projection("x".repeat(120_000), "v1", from);
+    const other = projection("y".repeat(120_000), "v1", to);
+    const query = vi.fn(async (input: SessionTranscriptReadBlockInput) => {
+      if (input.ref === from + ".private" && input.offset) throw { code: "CURSOR_STALE" };
+      return { ...(input.ref === from + ".private" ? old : other).slice(input), toolProjection: "mcp-v1" as const };
+    });
+    const reader = new BlockReader(query, scope, { ...old.target, toolProjection: "mcp-v1" });
+    expect((await reader.read(0, true)).text).toBe("y".repeat(120_000));
+    expect(query.mock.calls.at(-2)?.[0]).toMatchObject({ offset: 0, ref: to + ".private" });
+  });
+
+  it("keeps ordinary same-version continuation but revokes argument evidence from " + from, async () => {
+    const text = "a".repeat(120000), old = projection(text, "one", from), other = projection(text, "one", to);
+    const query = vi.fn(async (input: SessionTranscriptReadBlockInput) => {
+      if (input.ref && input.offset) throw { code: "CURSOR_STALE" };
+      return { ...(input.ref ? old : other).slice(input), argumentsVerbatim: true as const };
+    });
+    const page = await new BlockReader(query, scope, old.target).read(0, true);
+    expect(page.text).toBe(text);
+    expect(page.argumentsVerbatim).toBeUndefined();
+    expect(query.mock.calls).toHaveLength(3);
+  });
+}
+
+it("combines argument evidence only when every slice agrees, without keeping the proof on a text cache hit", async () => {
+  const value = projection("a".repeat(230000), "a", "runtime");
+  for (const missing of [-1, 0, 1, 2]) {
+    let part = 0;
+    const page = await new BlockReader(async input => ({
+      ...value.slice(input), ...(part++ !== missing && { argumentsVerbatim: true as const }),
+    }), scope, value.target).read(0, true);
+    expect(page.argumentsVerbatim).toBe(missing === -1 ? true : undefined);
+  }
+  const cache = new ExpandedBlocksCache();
+  cache.put("s", "k", "safe", { source: "runtime", toolProjection: "mcp-v1" });
+  expect(cache.get("k", { source: "archive", toolProjection: "mcp-v1" })).toBeUndefined();
+  expect(cache.get("k", { source: "runtime" })).toBeUndefined();
+  expect(cache.get("k", { source: "runtime", toolProjection: "mcp-v1" })).toBe("safe");
+  cache.invalidate("s");
+  expect(cache.get("k")).toBeUndefined();
+});

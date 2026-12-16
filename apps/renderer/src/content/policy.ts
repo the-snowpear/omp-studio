@@ -17,6 +17,7 @@ export const contentPolicies = {
   "plan-review": { ...user, magic: false, sourceOffsets: true },
   "file-preview": readOnly,
   "forge-content": restricted,
+  "mcp-content": { ...restricted, automaticImages: false },
   "static-preview": { ...restricted, interactive: false },
   "demo-preview": model,
 } as const satisfies Record<string, ContentPolicy>;

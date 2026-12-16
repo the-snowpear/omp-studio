@@ -38,7 +38,7 @@ export function TranscriptDocument({ access, target, visible, onClose }: {
     setHistory(pending.current.history);
     const { ref: _ref, ...display } = next;
     setPage(display);
-  });
+  }, () => setPage(undefined));
   useEffect(() => { run(0, false); }, [run]);
   useEffect(() => {
     const priorFocus = doc.activeElement as HTMLElement | null;

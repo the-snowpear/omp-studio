@@ -1,3 +1,4 @@
+import type { TimelineRow, ToolView } from "../conversation/conversationViewModel";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
@@ -132,4 +133,90 @@ it("exposes no read action for unavailable and redacted fields or demo data", ()
   mounted.rerender(view(null));
   expect(screen.queryByRole("button")).toBeNull();
   expect(query).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("revokes an open MCP page on an unproven or failed source switch, legacy=%s", async legacy => {
+  const { query, client } = connection();
+  const projected = { ...ref, toolProjection: "mcp-v1" as const };
+  const target = { ...field, toolProjection: "mcp-v1" as const, omission: { state: "deferred" as const, ref: projected } };
+  query.mockResolvedValueOnce({ ...projected, text: "trusted old", offset: 0, nextOffset: 22000, truncated: true });
+  query.mockResolvedValueOnce({ ...projected, text: "trusted next", offset: 22000, truncated: false });
+  const mounted = render(view(client, [target]));
+  click("在独立窗口查看");
+  await screen.findByText("trusted old");
+  click("下一页");
+  await screen.findByText("trusted next");
+  const slow = Promise.withResolvers<BlockPage>();
+  query.mockReturnValueOnce(slow.promise);
+  mounted.rerender(view(client, [target], "zh", false));
+  expect(screen.queryByText("trusted next")).toBeNull();
+  expect(query.mock.calls.at(-1)?.[1].offset).toBe(22000);
+  await act(async () => {
+    if (legacy) slow.resolve({ ...ref, source: "archive", ref: "archive.other", text: "private next", offset: 22000, truncated: false });
+    else slow.reject(new Error("unavailable"));
+  });
+  await screen.findByText("重试");
+  expect(document.body.textContent).not.toMatch(/trusted next|private next/);
+  expect(screen.getByRole("button", { name: /复制.*页/ }).hasAttribute("disabled")).toBe(true);
+});
+
+it("drops an expanded cached MCP result synchronously on reset, including its copy action", async () => {
+  const { client, query, announce } = connection();
+  const projected = { ...ref, toolProjection: "mcp-v1" as const, totalBytes: 12 };
+  query.mockResolvedValueOnce({ ...projected, text: "trusted text", offset: 0, truncated: false });
+  const fields: OmittedField[] = [{ location, toolProjection: "mcp-v1", omission: { state: "deferred", ref: projected } }];
+  render(view(client, fields));
+  click("展开完整内容");
+  await screen.findByText("trusted text");
+  click("收起全文");
+  click("展开完整内容");
+  expect(query).toHaveBeenCalledTimes(1);
+  const pending = Promise.withResolvers<BlockPage>();
+  query.mockReturnValueOnce(pending.promise);
+  announce(20);
+  expect(screen.queryByText("trusted text")).toBeNull();
+  expect(screen.queryByRole("button", { name: /复制全文/ })).toBeNull();
+  await act(async () => pending.resolve({ ...ref, source: "archive", ref: "archive.other", totalBytes: 12,
+    text: "private next", offset: 0, truncated: false }));
+  await screen.findByText("重试");
+  expect(document.body.textContent).not.toContain("private next");
+});
+
+it.each(["NEW", "", undefined])("revokes the old open document when a large receipt settles to %j", async replacement => {
+  const { client, query } = connection();
+  const receipt = { ...ref, totalBytes: 820004, toolProjection: "native-v1" as const };
+  const pending: OmittedField = { location, toolProjection: "native-v1", omission: { state: "deferred", ref: receipt } };
+  const tool: ToolView = {
+    toolName: "bash", itemId: "owner", toolCallId: "tool", status: "running", omittedFields: [pending],
+    result: { type: "toolResult", toolCallId: "tool", toolProjection: "native-v1", isError: false,
+      data: { async: { state: "running", jobId: "job" } } },
+  };
+  const show = (selected: ToolView) => {
+    const rows: TimelineRow[] = [{ type: "assistant", itemId: "owner", createdAt: "now", status: "completed",
+      segments: [{ type: "batch", key: "k", tools: [selected] }] }];
+    return <I18nProvider forcedLanguage="zh"><TranscriptContentProvider client={client} sessionId="s" visible live rows={rows} loadContent={async () => {}}>
+      <TruncatedBlockBar fields={selected.omittedFields} />
+    </TranscriptContentProvider></I18nProvider>;
+  };
+  query.mockResolvedValueOnce({ ...receipt, text: "OLD-RECEIPT", offset: 0, truncated: true, nextOffset: 10000 });
+  const mounted = render(show(tool));
+  click("在独立窗口查看");
+  await screen.findByText("OLD-RECEIPT");
+  const { omittedFields: _oldFields, ...clean } = tool;
+  if (replacement !== undefined) query.mockResolvedValueOnce({
+    ...receipt, version: "v2", totalBytes: replacement.length, text: replacement, offset: 0, truncated: false,
+  });
+  mounted.rerender(show({ ...clean, status: "succeeded", result: {
+    type: "toolResult", isError: false, toolCallId: "tool", data: { async: { state: "completed", jobId: "job" } },
+    ...(replacement === undefined ? { toolProjection: "mcp-summary" as const } : { toolProjection: "native-v1" as const, output: replacement }),
+  } }));
+  expect(screen.queryByText("OLD-RECEIPT")).toBeNull();
+  if (replacement === undefined) {
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(query).toHaveBeenCalledTimes(1);
+  } else {
+    await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
+    expect(query.mock.calls[1]?.[1]).toMatchObject({ relocate: { ...location, previousVersion: ref.version } });
+    expect(document.querySelector(".md-document-text")?.textContent).toBe(replacement);
+  }
 });
