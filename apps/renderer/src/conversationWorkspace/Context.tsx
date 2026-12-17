@@ -82,16 +82,34 @@ export function ConversationChromeSurface({ title, actions }: { title: ReactNode
   return <>{createPortal(<SurfaceProvider document={view.surface}>{title}</SurfaceProvider>, view.header.title)}{createPortal(<SurfaceProvider document={view.surface}>{actions}</SurfaceProvider>, view.header.actions)}</>;
 }
 
+type WindowRegistration = {
+  type: string;
+  listener: EventListenerOrEventListenerObject;
+  options: boolean | AddEventListenerOptions | undefined;
+  wrapped: EventListener;
+  targets: Window[];
+};
+
+const capture = (options?: boolean | EventListenerOptions) => typeof options === "boolean" ? options : !!options?.capture;
+
+function detach({ type, targets, wrapped, options }: WindowRegistration) {
+  for (const target of targets) target.removeEventListener(type, wrapped, options);
+}
+
 /** Existing shell hooks use a document-local selector and window-local events. */
 export function useConversationDom() {
   const surface = useSurfaceDocument(), view = useConversationView();
   const latest = useRef({ surface, view }); latest.current = { surface, view };
-  const registrations = useRef(new Map<EventListenerOrEventListenerObject, { type: string; options?: boolean | AddEventListenerOptions | undefined; wrapped: EventListener; targets: Window[] }>());
+  const registrations = useRef<WindowRegistration[]>([]);
   const eventTargets = (type: string): Window[] => {
     const { surface, view } = latest.current;
     return type === "keydown" || type.startsWith("omp") ? [...new Set([surfaceWindow(surface), window, ...(view ? [surfaceWindow(view.surface)] : [])])] : [surfaceWindow(surface)];
   };
   const scoped = useMemo(() => {
+    // A reading column shares one callback across resize and typography events.
+    // Match the same identity as EventTarget, including the capture phase.
+    const indexOf = (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) =>
+      registrations.current.findIndex(item => item.listener === listener && item.type === type && capture(item.options) === capture(options));
     const scopedDocument = new Proxy(document, {
       get(_target, property) {
         const { surface, view } = latest.current;
@@ -108,6 +126,7 @@ export function useConversationDom() {
         const target = surfaceWindow(latest.current.surface);
         if (property === "document") return scopedDocument;
         if (property === "addEventListener") return (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+          if (indexOf(type, listener, options) >= 0) return;
           const wrapped: EventListener = event => {
             const current = latest.current.view;
             if (current && (type === "keydown" || type.startsWith("omp"))) {
@@ -117,12 +136,12 @@ export function useConversationDom() {
             if (typeof listener === "function") listener(event); else listener.handleEvent(event);
           };
           const targets = eventTargets(type);
-          registrations.current.set(listener, { type, options, wrapped, targets });
+          registrations.current.push({ type, listener, options, wrapped, targets });
           for (const target of targets) target.addEventListener(type, wrapped, options);
         };
-        if (property === "removeEventListener") return (_type: string, listener: EventListenerOrEventListenerObject) => {
-          const registration = registrations.current.get(listener);
-          if (registration) { for (const target of registration.targets) target.removeEventListener(registration.type, registration.wrapped, registration.options); registrations.current.delete(listener); }
+        if (property === "removeEventListener") return (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+          const index = indexOf(type, listener, options);
+          if (index >= 0) detach(registrations.current.splice(index, 1)[0]!);
         };
         const value = Reflect.get(target, property, target);
         return typeof value === "function" ? value.bind(target) : value;
@@ -131,13 +150,16 @@ export function useConversationDom() {
     return { document: scopedDocument, window: scopedWindow as Window & typeof globalThis };
   }, []);
   useLayoutEffect(() => {
-    for (const registration of registrations.current.values()) {
+    for (const registration of registrations.current) {
       const targets = eventTargets(registration.type);
       for (const target of registration.targets) if (!targets.includes(target)) target.removeEventListener(registration.type, registration.wrapped, registration.options);
       for (const target of targets) if (!registration.targets.includes(target)) target.addEventListener(registration.type, registration.wrapped, registration.options);
       registration.targets = targets;
     }
   }, [surface, view?.surface]);
-  useLayoutEffect(() => () => { for (const registration of registrations.current.values()) for (const target of registration.targets) target.removeEventListener(registration.type, registration.wrapped, registration.options); registrations.current.clear(); }, []);
+  useLayoutEffect(() => () => {
+    registrations.current.forEach(detach);
+    registrations.current.length = 0;
+  }, []);
   return scoped;
 }

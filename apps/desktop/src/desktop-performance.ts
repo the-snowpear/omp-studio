@@ -11,7 +11,6 @@ const readDiagnostics = new Set<() => Readonly<Record<string, number>>>();
 export function registerHostReadDiagnostics(read: () => Readonly<Record<string, number>>): () => void {
   readDiagnostics.add(read); return () => { readDiagnostics.delete(read); };
 }
-let sink: HostLog | undefined;
 let nextInstance = 0;
 export function registerPerformanceController(controller: StudioRuntimeSessionController): () => void {
   controllers.add(controller);
@@ -28,8 +27,8 @@ export function collectHostPerformanceCounters(): Readonly<Record<string, number
   }
   return result;
 }
-export function logRendererPerformance(sample: MemorySample, decision: MemorySampleGateDecision, instance: number, log = sink): void {
-  log?.write("info", "performance.sample", formatMemorySampleLine(sample, { prefix: { instance, seq: decision.seq, reason: decision.reason ?? "first" } }), performanceSampleNumericFields(sample));
+export function logRendererPerformance(sample: MemorySample, decision: MemorySampleGateDecision, instance: number, log: HostLog): void {
+  log.write("info", "performance.sample", formatMemorySampleLine(sample, { prefix: { instance, seq: decision.seq, reason: decision.reason ?? "first" } }), performanceSampleNumericFields(sample));
 }
 export function sampleEventLoop(log: HostLog, role: "main" | "host"): () => void {
   const delay = monitorEventLoopDelay({ resolution: 10 });
@@ -44,7 +43,6 @@ export function sampleEventLoop(log: HostLog, role: "main" | "host"): () => void
 
 export function startHostPerformance(log: HostLog): () => void {
   const stopLoop = sampleEventLoop(log, "host");
-  sink = log;
   const instance = ++nextInstance;
   const registry = createCounterRegistry();
   const unregister = registry.register("host", collectHostPerformanceCounters);
@@ -57,5 +55,5 @@ export function startHostPerformance(log: HostLog): () => void {
     onScheduled: (handle) => (handle as { unref?: () => void }).unref?.(),
   });
   sampler.start(); void sampler.tick();
-  return () => { stopLoop(); sampler.dispose(); unregister(); if (sink === log) sink = undefined; };
+  return () => { stopLoop(); sampler.dispose(); unregister(); };
 }

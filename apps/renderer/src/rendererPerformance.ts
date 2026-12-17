@@ -1,4 +1,4 @@
-import { createCounterRegistry, createDiagnosticsSampler, createMemorySampleGate, type MemorySample } from "@omp-studio/studio-protocol";
+import { createCounterRegistry, createDiagnosticsSampler, createMemorySampleGate, RENDERER_COUNTERS, selectCounters, type MemorySample } from "@omp-studio/studio-protocol";
 import { collectRendererResources } from "./rendererResources";
 import { highlightPool } from "./highlight/service";
 import { mermaidQueue } from "./conversation/LazyMermaid";
@@ -31,7 +31,8 @@ export function createRendererPerformanceReporter(chrome: Reporter | undefined, 
     gate: createMemorySampleGate({ now: Date.now }),
     sample: () => {
       const heap = memory();
-      return { role: "renderer", ...(heap === undefined ? {} : { heapUsedBytes: heap.usedJSHeapSize, heapTotalBytes: heap.totalJSHeapSize }), counters: registry.collect() };
+      const counters = selectCounters(registry.collect(), RENDERER_COUNTERS);
+      return { role: "renderer", ...(heap === undefined ? {} : { heapUsedBytes: heap.usedJSHeapSize, heapTotalBytes: heap.totalJSHeapSize }), counters };
     },
     emit: (sample) => { void chrome.reportPerformanceSample!(sample).catch(() => {}); },
     setInterval: (callback, ms) => setInterval(callback, ms), clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),

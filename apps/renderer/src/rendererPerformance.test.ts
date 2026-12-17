@@ -1,10 +1,34 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createRendererPerformanceReporter } from "./rendererPerformance";
-import { collectRendererResources } from "./rendererResources";
+import { collectRendererResources, registerRendererResource } from "./rendererResources";
+import type { MemorySample } from "@omp-studio/studio-protocol";
+import { expandedBlocksCache } from "./content/expandedBlocksCache";
 import { createConversationEngine } from "./conversation/conversationEngine";
 import { createSubagentConversationEngine } from "./conversation/subagentConversationEngine";
 
 afterEach(() => vi.useRealTimers());
+it("reports live content budgets and Shiki without sending arbitrary provider keys or cached text", async () => {
+  vi.useFakeTimers();
+  const samples: MemorySample[] = [];
+  const off = registerRendererResource("content", () => ({ unlisted: 1 }));
+  expandedBlocksCache.put("scope", "private-key", "private-text");
+  const stop = createRendererPerformanceReporter({
+    reportPerformanceSample: async sample => { samples.push(sample); return true; },
+  }, () => ({ usedJSHeapSize: 12345678, totalJSHeapSize: 23456789 }));
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(samples[0]).toMatchObject({ heapUsedBytes: 12345678, counters: {
+      "conversation.content.active": expect.any(Number),
+      "conversation.content.expandedBytes": expandedBlocksCache.diagnostics().expandedBytes,
+      "highlight.submitted": expect.any(Number),
+    } });
+    expect(JSON.stringify(samples[0])).not.toMatch(/unlisted|private-|content\.highlightBytes/);
+    expandedBlocksCache.invalidate("scope");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(samples[1]?.counters["conversation.content.expandedBytes"]).toBe(0);
+  } finally { stop(); off(); expandedBlocksCache.invalidate("scope"); }
+});
+
 it("older preload starts no timer, missing heap is omitted and disposal stops the reporter", async () => {
   vi.useFakeTimers();
   const old = createRendererPerformanceReporter({}); expect(vi.getTimerCount()).toBe(0); old();

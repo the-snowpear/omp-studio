@@ -301,6 +301,7 @@ let relayContract = null;
 let completion = null;
 let heap = null;
 let dom = null;
+let reading = null;
 let error = null;
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -361,6 +362,18 @@ try {
   completion = await completedMessages(page, cdp);
   heap = await heapRetention(page, cdp, LONG_SEED, base);
   dom = await domScaling(page, cdp, LONG_SEED, base);
+  // A separate document keeps this idle, main-column case out of the streaming measurements.
+  const url = new URL(started.url);
+  url.searchParams.set("reading", "1");
+  await page.goto(url.href);
+  await page.waitForFunction(() => !!window.ompPerf);
+  await page.evaluate(() => window.ompPerf.reset({ turns: 145, toolsPerTurn: 4, outputLines: 0 }));
+  await page.setViewportSize({ width: 2560, height: 1392 });
+  await page.waitForFunction(() => {
+    const scroller = document.querySelector(".convo-scroll");
+    return scroller?.clientHeight >= 1392 && Math.abs(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) <= 1;
+  });
+  reading = await page.evaluate(() => window.ompPerf.readingStability());
 } catch (issue) {
   error = issue instanceof Error ? issue.message : String(issue);
 } finally {
@@ -373,7 +386,10 @@ const short = byName["short-history"];
 const long = byName["long-history"];
 const busy = byName["long+expanding-card"];
 const checks = [];
-if (error === null && short !== undefined && long !== undefined && busy !== undefined && contract !== null && switchContract !== null && expandContract !== null && detachedContract !== null && relayContract !== null && heap !== null && dom !== null && completion !== null) {
+if (error === null && short !== undefined && long !== undefined && busy !== undefined && contract !== null && switchContract !== null && expandContract !== null && detachedContract !== null && relayContract !== null && heap !== null && dom !== null && completion !== null && reading !== null) {
+  checks.push(check("large-viewport-gaps", reading.gaps, 0, "放大后顶部虚拟占位进入视口的帧数"));
+  checks.push(check("large-viewport-missing", reading.missing, 0, "可见工具摘要、变更卡、用户消息与回复头脱离视口或卸载的次数"));
+  checks.push(check("large-viewport-drift-px", reading.drift, 2, "放大后静止阅读列最大漂移"));
   checks.push(check("message-completed-p95-ms", completion.p95, 32, "事件发出至首个完成态绘制"));
   checks.push(check("message-completed-worst-ms", completion.worst, 100, "单次严重卡顿上限"));
   checks.push(check("message-completed-loaf-ms", completion.maxLoaf, 100, "收尾长动画帧"));
@@ -498,6 +514,7 @@ await writeFile(
     budgets: { HISTORY_RATIO, FRAME_CEILING_MS, STALL_RATIO },
     scenarios,
     completion,
+    reading,
   memory: heap === null || dom === null ? null : {
     heapBytes: { batch2: heap.first.heapBytes, batch3: heap.second.heapBytes },
     nodes: { lean: dom.lean.nodes, fat: dom.fat.nodes },

@@ -124,6 +124,29 @@ export function createCounterRegistry(): CounterRegistry {
   };
 }
 
+/** Shared by the renderer sampler and the desktop IPC boundary. Keep memory
+ * and activity ahead of cache detail in bounded logs. Highlight and Mermaid
+ * already have dedicated providers, so omit their content-harness aliases. */
+export const RENDERER_COUNTERS = [
+  "frames.long", "frames.maxMs", "frames.interactions", "frames.maxInputMs",
+  "conversation.engines.active", "conversation.engines.rows", "conversation.engines.listeners",
+  "conversation.engines.openBufferEvents", "conversation.engines.openBufferBytes",
+  "conversation.stores.active", "conversation.stores.rows", "conversation.stores.rowCache",
+  "conversation.stores.listeners", "conversation.stores.published",
+  "conversation.stores.directoryProjects", "conversation.stores.directorySessions", "conversation.stores.directorySubscribers",
+  "conversation.content.active", "conversation.content.markdownHastBytes", "conversation.content.expandedBytes",
+  "conversation.content.graphicBytes", "conversation.content.tableChartBytes", "conversation.content.gpuViews",
+  "highlight.workers", "highlight.running", "highlight.queued", "highlight.queueBytes", "highlight.cacheBytes",
+  "highlight.slotListeners", "highlight.timeouts", "highlight.crashes", "highlight.submitted", "highlight.started",
+  "highlight.cacheEntries", "mermaid.cacheBytes", "mermaid.cacheEntries", "mermaid.queued", "mermaid.running", "mermaid.slotListeners",
+  "conversation.content.expandedEntries", "conversation.content.expandedActiveScopes", "conversation.content.graphicEntries",
+  "conversation.content.graphicParsers", "conversation.content.tableChartEntries", "conversation.content.tableChartJobs",
+  "conversation.content.markdownHastEntries", "conversation.content.markdownHastHits", "conversation.content.markdownHastMisses",
+  "conversation.content.astDiffInputChars", "conversation.content.astDiffEntries",
+  "conversation.content.groupedDisplayInputChars", "conversation.content.groupedDisplayEntries",
+  "conversation.content.inlineDiffInputChars", "conversation.content.inlineDiffEntries",
+] as const;
+
 /** Pick a fixed subset of counters; unknown names are ignored, missing stay missing. */
 export function selectCounters(counters: PerformanceCounters, allowList: readonly string[]): PerformanceCounters {
   const result: Record<string, number> = {};

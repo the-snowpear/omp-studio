@@ -71,6 +71,10 @@ Electron Main 与独立 Host 分别通过 `performance.loop` 记录事件循环�
 
 日志位于 `%APPDATA%\omp-studio\logs\host-YYYY-MM-DD.log`，事件 `performance.sample` / `runtime.stderr`。`role` 为 `main-host`、`renderer` 或 `runtime`；`instance` 为进程内诊断序号，不是 PID。字段 `rssBytes`、`heapUsedBytes`、`heapTotalBytes`、`externalBytes`、`arrayBuffersBytes` 分开解释，不能相加；ArrayBuffer 可能已包含于 external。未知字段省略，不用 0 冒充未知。Runtime 的 `workerResidency` 编码依次为 active=0、sleeping=1、recycling=2、reviving=3、dormant=4、failed=5。
 
+桌面主进程直接写入 Renderer 样本，独立 Host 和内嵌 Host 共用这条路径。Renderer 与 IPC 接收端共用 [RENDERER_COUNTERS](../packages/studio-protocol/src/performance-diagnostics.ts)。新增本地探针不会自动进入日志。需要上报的字段在此登记，优先保留堆、队列和缓存字节数。IPC 上限为 4096 字节，日志正文上限为 1900 字符，末尾的 `…+N` 表示省略了 N 个计数。排查高内存时，对照同进程活跃和静置后的 `conversation.content.*`、`conversation.stores.*`、`highlight.*` 和 `mermaid.*`。缓存预算与进程私有内存的口径不同。
+
+`npm run perf:streaming` 的 `reading` 场景把 145 轮已完成的对话放大至 2560×1392，连续 90 帧检查虚拟列表顶部覆盖，以及工具摘要、变更卡、用户消息和回复头的 DOM 身份与位置。若这些指标稳定但屏幕仍闪烁，需另取原生窗口录屏和合成跟踪。DOM 指标无法判断 GPU 是否绘出了该帧。
+
 ## 重复验证
 
 先构建依赖，然后按范围运行测试。基准只使用合成 fixture，不读真实对话、历史 backup 或用户凭证。

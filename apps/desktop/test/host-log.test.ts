@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { formatMemorySampleLine, type MemorySample } from "@omp-studio/studio-protocol";
-import { parseRendererPerformanceSample } from "../src/chrome-performance-shared.js";
+import { registerChromePerformanceIpc } from "../src/chrome-performance.js";
+import type { ChromeMetricsIpcMain } from "../src/chrome-metrics.js";
 import { logRendererPerformance, startHostPerformance } from "../src/desktop-performance.js";
 import { createHostFileLog, performanceSampleNumericFields } from "../src/host-log.js";
 
@@ -131,12 +132,11 @@ test("main-host and renderer performance samples survive the final file logger",
   const log = createHostFileLog({ directory: DIRECTORY, append: appender.append });
   const stop = startHostPerformance(log);
   try {
-    const renderer = parseRendererPerformanceSample({
+    const renderer: MemorySample = {
       role: "renderer", heapUsedBytes: 456789012, heapTotalBytes: 567890123,
       counters: { "highlight.cacheBytes": 123456789, "conversation.engines.openBufferBytes": 12345 },
-    });
-    assert.ok(renderer);
-    logRendererPerformance(renderer, { log: true, seq: 12345, reason: "memory" }, 54321);
+    };
+    logRendererPerformance(renderer, { log: true, seq: 12345, reason: "memory" }, 54321, log);
     await appender.releaseAll(() => appender.lines.length === 2);
 
     const host = appender.lines.find((line) => line.includes("performance.sample role=main-host ")) ?? "";
@@ -150,4 +150,24 @@ test("main-host and renderer performance samples survive the final file logger",
   } finally {
     stop();
   }
+});
+
+test("the desktop writes content and highlight metrics without starting an embedded Host", async () => {
+  const appender = controlledAppend();
+  const log = createHostFileLog({ directory: DIRECTORY, append: appender.append });
+  let receive!: Parameters<ChromeMetricsIpcMain["handle"]>[1];
+  const ipc = registerChromePerformanceIpc({
+    ipcMain: { handle: (_, handler) => { receive = handler; }, removeHandler: () => {} },
+    isTrustedSender: () => true,
+    emit: (sample, decision, instance) => logRendererPerformance(sample, decision, instance, log),
+  });
+  try {
+    const sender = { isDestroyed: () => false, getURL: () => "https://app.invalid/" };
+    assert.equal(receive({ sender }, { role: "renderer", heapUsedBytes: 456789012, counters: {
+      "conversation.content.active": 3, "conversation.content.expandedBytes": 1234567,
+      "conversation.stores.directorySessions": 12, "highlight.submitted": 12345,
+    } }), true);
+    await appender.releaseAll(() => appender.lines.length === 1);
+    assert.match(appender.lines[0]!, /performance.sample role=renderer .*heapUsedBytes=456789012 .*conversation.content.expandedBytes=1234567 .*highlight.submitted=12345/u);
+  } finally { ipc.dispose(); }
 });

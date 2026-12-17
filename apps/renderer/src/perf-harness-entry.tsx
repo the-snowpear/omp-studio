@@ -26,6 +26,7 @@ import { renderWorkHarness } from "./render-work-harness";
 import { completionFixture } from "./test/contentCorpus";
 import { collectRendererResources } from "./rendererResources";
 import { ChipComposer } from "./composer/ChipComposer";
+import { useReadingColumn } from "./layout/useReadingColumn";
 
 import "./styles/tokens.css";
 import "./styles/base.css";
@@ -153,7 +154,7 @@ function historyItems(seed: PerfSeed, prefix = ""): readonly ConversationMessage
       kind: "message",
       itemId: `${prefix}u${turn}`,
       parentId: null,
-      createdAt: `2026-08-30T00:00:${String(turn).padStart(2, "0")}.000Z`,
+      createdAt: new Date(Date.UTC(2026, 7, 30, 0, 0, turn * 2)).toISOString(),
       role: "user",
       content: [{ type: "text", text: `第 ${turn} 个请求` }],
     });
@@ -164,10 +165,17 @@ function historyItems(seed: PerfSeed, prefix = ""): readonly ConversationMessage
       ).join("\n")}\n\`\`\``).join("\n\n")
       : PROSE;
     const content: ConversationMessageItem["content"][number][] = [{ type: "text", text }];
+    if (readingProbe) {
+      const path = `notes/${turn}.md`, toolCallId = `write-${turn}`;
+      content.push(
+        { type: "toolCall", toolCallId, toolName: "write", arguments: { path, content: PROSE } },
+        { type: "toolResult", toolCallId, toolName: "write", isError: false, output: "Saved", data: { resolvedPath: path } },
+      );
+    }
     for (let tool = 0; tool < seed.toolsPerTurn; tool += 1) {
-      if (seed.codeBlocks !== undefined) {
+      if (readingProbe || seed.codeBlocks !== undefined) {
         const source = Array.from({ length: 80 }, (_, row) => `const read_${tool}_${row} = "结果"; // TODO: check`).join("\n");
-        content.push({ type: "toolCall", toolCallId: `${turn}-t${tool}`, toolName: "read", arguments: { path: "fixture.ts" } } as never);
+        content.push({ type: "toolCall", toolCallId: `${turn}-t${tool}`, toolName: "read", arguments: { path: readingProbe ? `source-${tool}.ts` : "fixture.ts" } });
         content.push({ type: "toolResult", toolCallId: `${turn}-t${tool}`, toolName: "read", isError: false, data: { preview: source.split("\n") } } as never);
         continue;
       }
@@ -178,7 +186,7 @@ function historyItems(seed: PerfSeed, prefix = ""): readonly ConversationMessage
       kind: "message",
       itemId: `${prefix}a${turn}`,
       parentId: null,
-      createdAt: `2026-08-30T00:01:${String(turn).padStart(2, "0")}.000Z`,
+      createdAt: new Date(Date.UTC(2026, 7, 30, 0, 0, turn * 2 + 1)).toISOString(),
       role: "assistant",
       content,
     });
@@ -238,6 +246,7 @@ class PerfHarness {
 
   private seed(store: ConversationStore, seed: PerfSeed, prefix = ""): void {
     store.hydrate({ items: historyItems(seed, prefix), headCursor: "head" as OpaqueCursor, hasMoreBefore: false });
+    if (readingProbe) return;
     this.push(store, { kind: "conversation.message.started", sessionId: this.sessionId, turnId: TURN, messageId: LIVE_MESSAGE, role: "assistant", createdAt: "2026-08-30T00:02:00.000Z" });
     this.push(store, { kind: "conversation.message.delta", sessionId: this.sessionId, turnId: TURN, messageId: LIVE_MESSAGE, blockId: "b0", blockType: "text", delta: PROSE });
     this.push(store, { kind: "conversation.tool.started", sessionId: this.sessionId, turnId: TURN, messageId: LIVE_MESSAGE, toolCallId: LIVE_TOOL, toolName: "bash", startedAt: "2026-08-30T00:02:01.000Z", arguments: { command: "npm run build" } });
@@ -764,8 +773,39 @@ async function detachedExpansion() {
   return { drift, grew, samples, distance: distance() };
 }
 
+/** After a window grows, the top of a long transcript must stay covered even
+ * when the virtual list replaces unmounted rows with identical padding. */
+async function readingStability() {
+  const scroller = document.querySelector<HTMLElement>(".convo-scroll")!;
+  const list = scroller.querySelector<HTMLElement>(".convo-virtual-list")!;
+  const top = scroller.getBoundingClientRect().top;
+  const visible = (node: HTMLElement) => {
+    const box = node.getBoundingClientRect();
+    return box.height > 0 && box.bottom > top && box.top < top + scroller.clientHeight;
+  };
+  const anchors = [".batch-sum", ".turn-diff", ".ev-user", ".ev-assistant > .ev-head"].map(selector => {
+    const node = Array.from(list.querySelectorAll<HTMLElement>(selector)).find(visible);
+    if (!node) throw new Error(`No visible ${selector} after resize`);
+    return { node, y: node.getBoundingClientRect().top };
+  });
+  let gaps = 0, missing = 0, drift = 0;
+  const frames = 90;
+  for (let i = 0; i < frames; i++) {
+    await frame();
+    await afterPaint();
+    if (!list.firstElementChild || list.firstElementChild.getBoundingClientRect().top > top + 1) gaps++;
+    for (const { node, y } of anchors) {
+      if (!node.isConnected || !visible(node)) missing++;
+      else drift = Math.max(drift, Math.abs(node.getBoundingClientRect().top - y));
+    }
+  }
+  return { frames, gaps, missing, drift };
+}
+
 function HarnessView() {
   const scrollerRef = useRef<HTMLElement | null>(null);
+  const column = useRef<HTMLDivElement>(null);
+  useReadingColumn(column, { mode: "standard", customWidth: 768 }, false);
   const store = useSyncExternalStore(harness.subscribe, harness.getStore.bind(harness));
   const storeSnapshot = useSyncExternalStore(
     store?.subscribe ?? (() => () => undefined),
@@ -782,7 +822,7 @@ function HarnessView() {
     [storeSnapshot],
   );
   return (
-    <div className="app-body" style={{ display: "flex", position: "relative", height: "100vh", overflow: "hidden", ...(inputProbe ? { paddingBottom: 80 } : {}) }}>
+    <div ref={readingProbe ? column : undefined} className={readingProbe ? "convo-wrap" : "app-body"} style={{ display: "flex", position: "relative", height: "100vh", overflow: "hidden", ...(inputProbe ? { paddingBottom: 80 } : {}) }}>
       {/* minimap 由 ConversationPane 自己渲染，与本 pane 共用同一个 scroller。
           这里曾再挂一个：两条轨道同时测量同一份 DOM，流式帧里的布局开销被算了两遍。 */}
       <ConversationPane
@@ -798,6 +838,7 @@ function HarnessView() {
 }
 
 const inputProbe = new URLSearchParams(location.search).has("composer");
+const readingProbe = new URLSearchParams(location.search).has("reading");
 const host = document.getElementById("root");
 if (host !== null) createRoot(host).render(<HarnessView />);
 
@@ -811,6 +852,7 @@ declare global {
       sessionSwitch(): Promise<SwitchPerfResult>;
       expandJitter(): Promise<ExpandPerfResult>;
       detachedExpansion: typeof detachedExpansion;
+      readingStability: typeof readingStability;
       toolRelay(): Promise<ToolRelayResult>;
       complete: PerfHarness["complete"];
     };
@@ -825,6 +867,7 @@ window.ompPerf = {
   sessionSwitch: sessionSwitchContract,
   expandJitter: expandJitterContract,
   detachedExpansion,
+  readingStability,
   toolRelay: () => harness.toolRelay(),
   complete: (sample) => harness.complete(sample),
 };

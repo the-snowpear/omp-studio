@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TYPOGRAPHY_CHANGE } from "../settings/typography";
 import {
   readingColumnGeometry,
   readingColumnHeightTier,
@@ -98,6 +99,22 @@ describe("main reading column geometry", () => {
     width.mockReturnValue(1200);
     rerender("custom");
     expect(element.style.getPropertyValue("--conversation-width")).toBe("900px");
+  });
+
+  it("releases both typography and resize listeners when a reading column closes", () => {
+    const element = document.createElement("div");
+    const width = vi.spyOn(element, "clientWidth", "get").mockReturnValue(960);
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(cb => frames.push(cb));
+    for (let i = 0; i < 5; i++) {
+      const { unmount } = renderHook(() => useReadingColumn({ current: element }, standard, false));
+      unmount();
+    }
+    width.mockClear();
+    window.dispatchEvent(new Event(TYPOGRAPHY_CHANGE));
+    window.dispatchEvent(new Event("resize"));
+    for (const frame of frames.splice(0)) frame(0);
+    expect(width).not.toHaveBeenCalled();
   });
 
   it("writes and clears data-reading-short as the conversation container height changes", () => {
