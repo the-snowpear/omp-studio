@@ -1089,6 +1089,94 @@ export function projectToolMediaCore(
 	};
 }
 
+function declaredPath(args: NativeRecord) {
+	return args.path ?? args.file_path ?? args.transportPath;
+}
+
+export function isPlanToolName(name: string): boolean {
+	return /^(?:write|propose|bash|eval|powershell|xdev)$/iu.test(name.trim());
+}
+
+export function isPlanArtifactPath(path: string): boolean {
+	const normalized = path.trim().toLowerCase();
+	return normalized.startsWith("local://") && normalized.endsWith("plan.md");
+}
+
+function planTitle(data: NativeRecord, args: NativeRecord) {
+	for (const title of [data.title, args.title]) {
+		if (typeof title === "string" && title.trim()) return title.trim();
+	}
+	const content = typeof args.content === "string" && args.content.trim();
+	if (!content || content === "?") return;
+	if (content.startsWith("{")) {
+		try {
+			const title = record(JSON.parse(content))?.title;
+			if (typeof title === "string" && title.trim()) return title.trim();
+		} catch {
+			/* A plain text slug is also a valid proposal. */
+		}
+	}
+	if (content.length < 120 && !content.includes("\n")) return content;
+}
+
+/** One outer invocation owns one inline card. A later draft only supplies
+ * subsequent submissions, never the proposal that preceded it. */
+export interface ToolPlan<Body = string> {
+	proposal?: {
+		title?: string | undefined;
+		planFilePath?: string | undefined;
+		body?: Body | undefined;
+	};
+	draft?: Body | undefined;
+	draftPath?: string | undefined;
+}
+
+export function projectToolPlan(name: string, details: unknown, input: unknown, depth = 0): ToolPlan | undefined {
+	if (depth > 8 || !isPlanToolName(name)) return;
+	const kind = name.trim().toLowerCase();
+	const data = record(details) ?? {},
+		args = record(input) ?? {};
+	const xdev = record(data.xdev);
+	if (data.mode === "help" || args.mode === "help" || xdev?.mode === "help" || data.isError === true) return;
+	if (xdev && typeof xdev.tool === "string") {
+		return projectToolPlan(xdev.tool, xdev.inner, xdev.args ?? args, depth + 1);
+	}
+	if (kind === "bash" || kind === "eval" || kind === "powershell") {
+		if (!Array.isArray(data.toolCommands)) return;
+		const found: ToolPlan = {};
+		for (const row of data.toolCommands) {
+			const call = record(row);
+			if (call?.mode !== "execute" || call.exitCode !== 0 || typeof call.tool !== "string") continue;
+			const step = projectToolPlan(call.tool, call.inner, call.args, depth + 1);
+			if (step?.proposal) {
+				const planFilePath = step.proposal.planFilePath ?? found.draftPath ?? found.proposal?.planFilePath;
+				const previous = found.draftPath ?? found.proposal?.planFilePath;
+				const body =
+					step.proposal.body ?? (previous === planFilePath ? (found.draft ?? found.proposal?.body) : undefined);
+				found.proposal = { ...step.proposal, planFilePath, ...(body && { body }) };
+				delete found.draft;
+				delete found.draftPath;
+			}
+			if (step?.draft) {
+				found.draft = step.draft;
+				found.draftPath = step.draftPath;
+			}
+		}
+		return found.proposal || found.draft ? found : undefined;
+	}
+	if (kind === "write") {
+		const path = declaredPath(args);
+		if (typeof path !== "string") return;
+		if (isPlanArtifactPath(path))
+			return { draftPath: path.trim(), draft: typeof args.content === "string" ? args.content : "" };
+		if (!/^xd:\/\/propose\/?$/iu.test(path.trim()) || args.content === "?") return;
+	} else if (kind !== "propose") return;
+	const title = planTitle(data, args);
+	const planFilePath = typeof data.planFilePath === "string" ? data.planFilePath.trim() : undefined;
+	const body = typeof data.planContent === "string" && data.planContent;
+	return { proposal: { ...(title && { title }), ...(planFilePath && { planFilePath }), ...(body && { body }) } };
+}
+
 export interface AppliedToolChange {
 	readonly file: ToolChangeSummary["files"][number];
 	readonly kind: "edit" | "write" | "ast_edit";
@@ -1098,7 +1186,7 @@ export interface AppliedToolChange {
 	readonly dispatchIndex?: number;
 }
 
-function diffCounts(diff: unknown) {
+export function diffCounts(diff: unknown) {
 	let add = 0,
 		del = 0;
 	if (typeof diff === "string") {
@@ -1108,8 +1196,9 @@ function diffCounts(diff: unknown) {
 		}
 	} else if (Array.isArray(diff)) {
 		for (const row of diff) {
-			if (row?.[0] === "+") add++;
-			if (row?.[0] === "-") del++;
+			if (!Array.isArray(row)) continue;
+			if (row[0] === "+") add++;
+			if (row[0] === "-") del++;
 		}
 	} else return {};
 	return { add, del };
@@ -1119,16 +1208,92 @@ function fileFailure(entry: NativeRecord) {
 	return entry.isError === true || !!entry.errorText || !!entry.displayErrorText;
 }
 
+function resourcePath(value: unknown) {
+	return typeof value === "string" && /^[a-z][a-z0-9+.-]*:\/\//iu.test(value.trimStart());
+}
+
 function changePath(path: unknown) {
 	if (
 		typeof path !== "string" ||
 		!path ||
-		/^[a-z][a-z0-9+.-]*:\/\//iu.test(path) ||
+		resourcePath(path) ||
 		/\.(?:sqlite3?|db)[/\\]/iu.test(path) ||
 		path.includes(" → ")
 	)
 		return;
 	return path.replaceAll("\\", "/").trim();
+}
+
+/** Shared by the file projector (lines) and the inline highlighter (tokens).
+ * Keep the LCS workspace bounded even for two completely unrelated files. */
+export function visitSequenceDiff(
+	a: readonly string[],
+	b: readonly string[],
+	visit: (mark: "-" | "+" | " ", oldIndex: number, newIndex: number) => void,
+): boolean {
+	const width = b.length + 1,
+		cells = (a.length + 1) * width;
+	const maxSide = 512 + 1; // two 512-token lines, including the empty suffix
+	if (cells > maxSide * maxSide) return false;
+	const lengths = new Uint16Array(cells);
+	for (let i = a.length - 1; i >= 0; i--) {
+		for (let j = b.length - 1; j >= 0; j--) {
+			const k = i * width + j;
+			lengths[k] = a[i] === b[j] ? 1 + lengths[k + width + 1]! : Math.max(lengths[k + width]!, lengths[k + 1]!);
+		}
+	}
+	let i = 0,
+		j = 0;
+	while (i < a.length || j < b.length) {
+		const k = i * width + j;
+		if (i < a.length && j < b.length && a[i] === b[j]) visit(" ", i++, j++);
+		else if (j === b.length || (i < a.length && lengths[k + width]! >= lengths[k + 1]!)) visit("-", i++, j);
+		else visit("+", i, j++);
+	}
+	return true;
+}
+
+/** FileChanges only observes shell-native writes. Absence of a path there
+ * says nothing about whether a sequence of dispatched edits was undone. */
+function netDispatchChange(list: AppliedToolChange[]): AppliedToolChange | undefined {
+	const first = list[0]!,
+		last = list.at(-1)!;
+	if (list.length === 1) return first;
+	const { path } = last.file;
+	const structural = list.some(({ file }) => file.op === "move" || file.op === "delete");
+	const op = structural ? last.file.op : first.file.op === "create" ? "create" : "update";
+	const oldText = first.fields.oldText,
+		newText = last.fields.newText;
+	const combined = { ...last, args: {}, fields: { diffOmitted: true } };
+	if (!structural && typeof oldText === "string" && typeof newText === "string") {
+		if (oldText === newText) return;
+		const a = oldText ? oldText.split("\n") : [],
+			b = newText ? newText.split("\n") : [];
+		let start = 0;
+		while (start < a.length && start < b.length && a[start] === b[start]) start++;
+		while (a.length > start && b.length > start && a.at(-1) === b.at(-1)) {
+			a.pop();
+			b.pop();
+		}
+		const diff: JsonValue[] = [];
+		let add = 0,
+			del = 0;
+		const exact = visitSequenceDiff(a.slice(start), b.slice(start), (mark, i, j) => {
+			if (mark === "+") add++;
+			if (mark === "-") del++;
+			if (diff.length < 500)
+				diff.push([mark, start + i + 1, start + j + 1, mark === "+" ? b[start + j]! : a[start + i]!]);
+		});
+		if (exact)
+			return {
+				...combined,
+				kind: "edit",
+				fields: { oldText, newText, diff, ...(a.length - start + add > diff.length && { diffOmitted: true }) },
+				file: { path, op, add, del, ...(list.some(change => change.file.partial) && { partial: true }) },
+			};
+	}
+	// No reliable endpoints: never report the last intermediate hunk as a net diff.
+	return { ...combined, file: { path, op, partial: true } };
 }
 
 /** Keep the observed net change ahead of synthetic cards from the same shell.
@@ -1155,7 +1320,7 @@ export function appliedToolChanges(
 	if (kind === "bash" || kind === "eval" || kind === "powershell") {
 		const partial = failed || data.timedOut === true || !!data.exitCode;
 		const net = new Map<string, AppliedToolChange>();
-		const nested: AppliedToolChange[] = [];
+		const byPath = new Map<string, AppliedToolChange[]>();
 		const collect = (rows: unknown, observed: boolean) => {
 			if (!Array.isArray(rows)) return;
 			for (const [dispatchIndex, row] of rows.entries()) {
@@ -1171,36 +1336,26 @@ export function appliedToolChanges(
 				for (const change of changes) {
 					const file = partial ? { ...change.file, partial: true as const } : change.file;
 					if (observed) net.set(file.path, { ...change, file });
-					else if (!net.has(file.path)) nested.push({ ...change, file, dispatchIndex });
+					else if (!net.has(file.path)) {
+						const list = byPath.get(file.path) ?? [];
+						list.push({ ...change, file, dispatchIndex });
+						byPath.set(file.path, list);
+					}
 				}
 			}
 		};
 		collect(data.changes, true);
 		collect(data.toolCommands, false);
-		// Multiple dispatches can write a path and restore it. A complete parent
-		// snapshot (including an explicit empty observation) is the net authority.
-		const byPath = new Map<string, AppliedToolChange[]>();
-		for (const change of nested) {
-			const list = byPath.get(change.file.path) ?? [];
-			list.push(change);
-			byPath.set(change.file.path, list);
-		}
 		const landed = [...net.values()];
 		for (const list of byPath.values()) {
-			const first = list[0]!,
-				last = list.at(-1)!;
-			if (typeof first.fields.oldText === "string" && first.fields.oldText === last.fields.newText) continue;
-			// FileChanges omits the whole array when the final write restored the
-			// original bytes. Never sum multiple dispatches as an observed net diff.
-			if (list.length > 1 && list.every(change => change.kind !== "ast_edit")) {
-				if (!data.changesOmitted) continue;
-				landed.push({ ...last, file: { path: last.file.path, op: last.file.op, partial: true } });
-			} else landed.push(...list);
+			const change = netDispatchChange(list);
+			if (change) landed.push(change);
 		}
 		return landed;
 	}
+	const declared = declaredPath(args);
 	if (kind === "ast_edit") {
-		if (data.applied !== true || !Array.isArray(data.fileReplacements)) return [];
+		if (resourcePath(declared) || data.applied !== true || !Array.isArray(data.fileReplacements)) return [];
 		return data.fileReplacements.flatMap(value => {
 			const fields = record(value),
 				path = changePath(fields?.path);
@@ -1225,15 +1380,22 @@ export function appliedToolChanges(
 	for (const entry of rows) {
 		const fields = record(entry);
 		if (!fields || fileFailure(fields)) continue;
-		const path = changePath(fields.move ?? fields.resolvedPath ?? fields.path ?? (!perFile ? args.path : undefined));
-		if (!path || (typeof fields.oldText === "string" && fields.oldText === fields.newText && !fields.move)) continue;
-		const op = fields.move
-			? "move"
-			: fields.op === "delete" || (!perFile && args.op === "delete")
-				? "delete"
-				: fields.op === "create" || kind === "write"
-					? "create"
-					: "update";
+		const logical = perFile ? fields.path : declared;
+		if (resourcePath(logical) || resourcePath(fields.path)) continue;
+		const path = changePath(fields.move ?? fields.resolvedPath ?? fields.path ?? logical);
+		const op =
+			fields.move || fields.op === "move"
+				? "move"
+				: fields.op === "delete" || (!perFile && args.op === "delete")
+					? "delete"
+					: fields.op === "create" || kind === "write"
+						? "create"
+						: "update";
+		if (
+			!path ||
+			(op !== "move" && op !== "delete" && typeof fields.oldText === "string" && fields.oldText === fields.newText)
+		)
+			continue;
 		const text = fields.newText ?? args.content;
 		const lines =
 			typeof fields.lines === "number"
@@ -1289,6 +1451,7 @@ export function extractBoundedChangesSummary(
 		!files.length &&
 		!failed &&
 		!data.touchesNoFiles &&
+		!resourcePath(declaredPath(record(args) ?? {})) &&
 		((name === "edit" && !Array.isArray(data.perFileResults)) || (name === "ast_edit" && !!data.filesTouched));
 	return {
 		state: omittedFiles || unknown ? "incomplete" : files.length ? "confirmed" : "empty",

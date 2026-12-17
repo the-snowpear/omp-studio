@@ -15,6 +15,8 @@ import type {
 	TranscriptContentCursor,
 } from "./conversation";
 
+import { projectToolPlan } from "./transcript-projection";
+
 /** The same public bytes are budgeted in the archive reader and the live Runtime.
  * Signing is supplied by the executing service. Nothing here owns data or credentials. */
 export interface ProjectionAuthority {
@@ -244,6 +246,9 @@ function objectValue(value: JsonValue | undefined) {
 const SUMMARY_KEYS = [
 	"path",
 	"file_path",
+	"transportPath",
+	"title",
+	"mode",
 	"command",
 	"summary",
 	"diffStats",
@@ -333,7 +338,14 @@ function budgetMedia(items: readonly ConversationItem[], maxBytes: number) {
 	);
 }
 
-function toolShell(value: JsonValue | undefined): Record<string, JsonValue> {
+type ToolCall = Extract<
+	ConversationContentBlock,
+	{
+		type: "toolCall";
+	}
+>;
+
+function toolShell(value: JsonValue, block: ConversationContentBlock, call?: ToolCall): Record<string, JsonValue> {
 	const record = objectValue(value),
 		shell: Record<string, JsonValue> = {};
 	if (record)
@@ -349,6 +361,25 @@ function toolShell(value: JsonValue | undefined): Record<string, JsonValue> {
 				state: job.state,
 				...(typeof job.jobId === "string" && { jobId: job.jobId }),
 			};
+		if (block.type === "toolResult" && !block.isError && block.toolProjection !== "mcp-summary") {
+			const name = block.toolName ?? call?.toolName ?? "";
+			const prior = block.omissions?.data?.state === "deferred" && objectValue(record.planSummary);
+			const plan = prior ? undefined : projectToolPlan(name, record, call?.arguments);
+			if (prior) shell.planSummary = prior;
+			else if (plan?.proposal || (plan?.draft && (name !== "write" || record.xdev))) {
+				const proposal = plan.proposal;
+				shell.planSummary = {
+					...(proposal && { proposed: true }),
+					...(proposal?.title && { title: prefix(proposal.title, 512) }),
+					...(proposal?.planFilePath &&
+						transcriptEncodedBytes(proposal.planFilePath) <= 512 && { planFilePath: proposal.planFilePath }),
+					...(plan.draftPath && transcriptEncodedBytes(plan.draftPath) <= 512 && { draftPath: plan.draftPath }),
+					...(proposal?.body && { hasPlanContent: true }),
+					...(plan.draft && { hasDraft: true }),
+				};
+			}
+			if (objectValue(record.xdev)?.mode === "help") shell.mode = "help";
+		}
 		mediaShell(record, shell);
 	}
 	return shell;
@@ -385,6 +416,7 @@ function planFields(
 	block: ConversationContentBlock,
 	index: number,
 	authority: ProjectionAuthority,
+	call?: ToolCall,
 ): Field[] {
 	const fields: Field[] = [];
 	function plan(part: ContentPart, value: JsonValue | undefined, primary = false) {
@@ -404,6 +436,7 @@ function planFields(
 						? bytes
 						: 0;
 		let omission: ContentOmission | undefined;
+		let previewShell: Record<string, JsonValue> | undefined;
 		fields.push({
 			part,
 			bytes,
@@ -428,7 +461,8 @@ function planFields(
 			preview(aux, body) {
 				const target = Math.floor(body * protectedBytes);
 				if (typeof value === "string") return prefix(value, primary ? target : aux);
-				const shell = toolShell(value);
+				previewShell ??= toolShell(value, block, call);
+				const shell = { ...previewShell };
 				if (reply !== undefined) shell.content = body === 1 ? reply : prefix(reply, target);
 				if (replies) {
 					if (body === 1) shell.replies = replies;
@@ -448,10 +482,10 @@ function planFields(
 				// Ordinary tool payloads retain a bounded preview of public fields
 				// as well as the stable path/command/summary fields.
 				if (record && aux > 0) {
-					let left = aux - transcriptEncodedBytes(toolShell(value));
+					let left = aux - transcriptEncodedBytes(previewShell);
 					for (const [key, member] of Object.entries(record)) {
 						if (left <= 16) break;
-						if (Object.hasOwn(shell, key) || key === "__proto__") continue;
+						if (Object.hasOwn(shell, key) || key === "__proto__" || key === "planSummary") continue;
 						const size = transcriptEncodedBytes(key) + 2;
 						if (size >= left) continue;
 						const preview = typeof member === "string" ? prefix(member, left - size - 2) : member;
@@ -581,11 +615,20 @@ export function fitTranscriptFrame<T>(
 	}
 	let trimmed = first > 0;
 	items = budgetMedia(items, maxBytes);
-	let plans = items.map(item =>
-		item.kind === "message"
-			? item.content.map((block, index) => planFields(item, block, index + firstBlock, authority))
-			: [],
-	);
+	let plans = items.map(item => {
+		if (item.kind !== "message") return [];
+		const calls = new Map<string, ToolCall>();
+		for (const part of item.content) if (part.type === "toolCall") calls.set(part.toolCallId, part);
+		return item.content.map((block, index) =>
+			planFields(
+				item,
+				block,
+				index + firstBlock,
+				authority,
+				block.type === "toolResult" ? calls.get(block.toolCallId) : undefined,
+			),
+		);
+	});
 	const build = (aux: number, body: number) =>
 		frame(
 			items.map((item, index) => compactItem(item, plans[index]!, aux, body)),

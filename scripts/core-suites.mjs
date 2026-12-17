@@ -90,6 +90,7 @@ export const CORE_RENDERER_SUITES = [
   "src/conversation/tools/__tests__/adapters.hydration.test.tsx",
   "src/content/blockReader.test.ts",
   "src/content/TranscriptContent.test.tsx",
+  "src/conversation/TranscriptContent.plans.test.tsx",
   "src/conversation/conversationProtocolPlaceholder.test.tsx",
   "src/conversation/useConversation.test.ts",
   "src/InteractionDeck.test.tsx",

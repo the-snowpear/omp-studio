@@ -176,6 +176,37 @@ test("cold JSONL preserves authored positions, references, executions and eleven
   }
 });
 
+test("cold history preserves write totals and reopens the correct nested plan across reused IDs", async t => {
+  const planContent = "# Formal\n" + "x".repeat(250 * 1024);
+  const write = { path: "src/a.ts", content: "a\n".repeat(125000) };
+  const draft = { path: "local://alpha-plan.md", content: "# Draft" };
+  const proposal = { tool: "propose", mode: "execute", exitCode: 0, inner: { title: "Alpha", planContent } };
+  const entries = [message("question", null, { role: "user", content: "x".repeat(800 * 1024) })];
+  for (const [id, name, args, details] of [
+    ["file", "write", write, { resolvedPath: write.path }],
+    ["draft", "write", draft, { resolvedPath: "C:/workspace/alpha-plan.md" }],
+    ["proposal", "bash", { command: "propose" }, { toolCommands: [proposal] }],
+  ] as const) {
+    entries.push(message(id, entries.at(-1)!.id, { role: "assistant", content: [{ type: "toolCall", id: "same", name, arguments: args }] }));
+    entries.push(message("r-" + id, id, { role: "toolResult", toolCallId: "same", toolName: name, details, content: [plain("ok")] }));
+  }
+  const { reader } = await fixture(t, entries);
+  const page = await reader.readPage({ sessionId, limit: 50 });
+  const [call, file] = blocks(page.items, "file");
+  assert.ok(call?.type === "toolCall" && call.omissions?.arguments?.state === "deferred");
+  assert.ok(file?.type === "toolResult" && !file.omissions?.data);
+  assert.deepEqual(file.changesSummary?.files, [{ path: write.path, op: "create", add: 125001, del: 0 }]);
+  const internal = blocks(page.items, "draft")[1];
+  assert.ok(internal?.type === "toolResult");
+  assert.deepEqual(internal.changesSummary?.files, []);
+  const plan = blocks(page.items, "proposal")[1];
+  assert.ok(plan?.type === "toolResult" && plan.omissions?.data?.state === "deferred");
+  assert.equal((plan.data as { planSummary: { title: string } }).planSummary.title, "Alpha");
+  const { ref, version } = plan.omissions.data.ref;
+  const restored = await reader.readBlock({ sessionId: page.sessionId, ref, version });
+  assert.deepEqual(JSON.parse(restored.text), { toolCommands: [proposal] });
+});
+
 test("a page's byte pressure never changes whether sanitized non-pixel metadata is readable", async t => {
   for (const target of [88, 512, 513]) for (const pixels of [false, true]) {
     const base = { apiKey: "[redacted]", field: "", ...(pixels && { media: [{ type: "image", mimeType: "image/png" }] }) };

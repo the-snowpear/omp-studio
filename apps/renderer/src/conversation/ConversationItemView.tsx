@@ -6,7 +6,7 @@ import { BranchNavPill, type ConversationTreeActionsProps } from "./BranchNavPil
 import { AnnotationButton } from "../annotations/Annotations";
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessageError } from "@omp-studio/client-contract";
-import type { ConversationAtomReferences, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import { toolOwnerKey, type ConversationAtomReferences, type StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useAppSettings, type ToolActivityDetail } from "../settings/appSettings";
@@ -407,8 +407,8 @@ function AssistantTreeActions({ row, ...actions }: ConversationTreeActionsProps 
 }
 
 export type RowPlanBind = {
-  /** Inline plan cards keyed by the `write xd://propose` `toolCallId` in this row. */
-  readonly byToolCallId?: Readonly<Record<string, PlanCreatedLink>>;
+  /** Every merged segment keeps its original message and call identity. */
+  readonly byOwner?: Readonly<Record<string, PlanCreatedLink>>;
   /** Row-tail fallback used only when `attachEvenWithoutPropose` has no `xd://propose` call. */
   readonly fallback?: PlanCreatedLink;
 };
@@ -434,6 +434,7 @@ function renderAssistantSegments(
     allowCopy?: boolean;
     replyActions?: ReadonlyMap<AssistantSegment, ReactNode> | undefined;
     inlinePlans?: Readonly<Record<string, PlanCreatedLink>>;
+    ownerOf?: (segment: AssistantSegment) => string | undefined;
     demo?: boolean;
     sessionId?: string;
   },
@@ -449,7 +450,6 @@ function renderAssistantSegments(
   // key 会让正文和整条工具链在落盘那一刻卸载重挂载。
   let bodyCount = 0;
   let chainCount = 0;
-  let planCount = 0;
   // 每个 batch 段是一次模型响应（一轮）的工具调用；链内按轮次奇偶交替左侧竖线颜色。
   let roundCount = 0;
   while (index < segments.length) {
@@ -528,19 +528,21 @@ function renderAssistantSegments(
         const round = roundCount;
         roundCount += 1;
         for (const tool of process.tools) {
-          const inlinePlan = options.inlinePlans?.[tool.toolCallId];
-          if (inlinePlan !== undefined) {
+          const itemId = tool.itemId ?? options.ownerOf?.(process);
+          const owner = options.inlinePlans && itemId !== undefined ? toolOwnerKey(itemId, tool.toolCallId) : undefined;
+          const inlinePlan = owner && options.inlinePlans?.[owner];
+          if (inlinePlan) {
             flushChain(false);
             nodes.push(
               <PlanCreatedCard
-                key={`plan-${planCount}`}
+                key={owner}
+                {...inlinePlan}
                 toolCallId={tool.toolCallId}
+                itemId={itemId}
                 title={inlinePlan.title ?? "Plan"}
-                onOpen={inlinePlan.onOpen}
                 {...(inlinePlan.demo === true || options.demo === true ? { demo: true } : {})}
               />,
             );
-            planCount += 1;
             continue;
           }
           if (toolActivity !== "hidden") {
@@ -605,16 +607,18 @@ function AssistantRunViewInner({
     if (reply) replyActions.set(reply, <AssistantTreeActions row={row} {...treeActions} />);
   }
   let inlinePlans: Record<string, PlanCreatedLink> | undefined;
+  const planOwners = new Map<AssistantSegment, string>();
   let streamingSegments: Set<AssistantSegment> | undefined;
   for (const entry of entries) {
     if (entry.row.status === "streaming") {
       streamingSegments ??= new Set();
       for (const segment of entry.row.segments) streamingSegments.add(segment);
     }
-    if (entry.planBind?.byToolCallId !== undefined) {
-      inlinePlans = inlinePlans === undefined
-        ? { ...entry.planBind.byToolCallId }
-        : { ...inlinePlans, ...entry.planBind.byToolCallId };
+    if (entry.planBind?.byOwner) {
+      Object.assign(inlinePlans ??= {}, entry.planBind.byOwner);
+      for (const segment of entry.row.segments) {
+        if (segment.type === "batch") planOwners.set(segment, entry.row.itemId);
+      }
     }
   }
   const displayOptions = {
@@ -626,7 +630,7 @@ function AssistantRunViewInner({
     showStreaming: appSettings.streaming,
     ...(onInspectSubagent === undefined ? {} : { onInspectSubagent }),
     ...(liveAgents === undefined ? {} : { liveAgents }),
-    ...(inlinePlans === undefined ? {} : { inlinePlans }),
+    ...(inlinePlans && { inlinePlans, ownerOf: (segment: AssistantSegment) => planOwners.get(segment) }),
     ...(demo === true ? { demo: true } : {}),
     ...(sessionId === undefined ? {} : { sessionId }),
   } as const;
@@ -646,8 +650,8 @@ function AssistantRunViewInner({
     return fallbackPlan === undefined ? null : (
       <PlanCreatedCard
         key={`plan-${entry.row.itemId}`}
+        {...fallbackPlan}
         title={fallbackPlan.title ?? "Plan"}
-        onOpen={fallbackPlan.onOpen}
         {...(fallbackPlan.demo === true || demo === true ? { demo: true } : {})}
       />
     );
@@ -926,8 +930,8 @@ export const ConversationItemView = memo(function ConversationItemView({
     const fallbackPlan = planBind?.fallback ?? planLink;
     const createdPlan = fallbackPlan === undefined ? null : (
       <PlanCreatedCard
+        {...fallbackPlan}
         title={fallbackPlan.title ?? "Plan"}
-        onOpen={fallbackPlan.onOpen}
         {...(fallbackPlan.demo === true || demo === true ? { demo: true } : {})}
       />
     );
@@ -948,7 +952,7 @@ export const ConversationItemView = memo(function ConversationItemView({
       showStreaming: appSettings.streaming,
       ...(onInspectSubagent === undefined ? {} : { onInspectSubagent }),
       ...(liveAgents === undefined ? {} : { liveAgents }),
-      ...(planBind?.byToolCallId === undefined ? {} : { inlinePlans: planBind.byToolCallId }),
+      ...(planBind?.byOwner && { inlinePlans: planBind.byOwner, ownerOf: () => row.itemId }),
       ...(demo === true ? { demo: true } : {}),
       ...(sessionId === undefined ? {} : { sessionId }),
     } as const;

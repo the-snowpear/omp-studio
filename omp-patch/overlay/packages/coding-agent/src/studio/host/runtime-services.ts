@@ -135,7 +135,15 @@ export function createStudioRuntimeServices({
 	const liveAudio = new StudioLiveAudioService(session);
 	const live = new StudioLiveService(liveSessionFactory ?? liveAudio.factory);
 	liveAudio.bindControl(live);
-	const modes = new StudioModeControlService(session);
+	const projections = new DeferredProjectionStore();
+	const modes = new StudioModeControlService(session, (reviewId, body) =>
+		projections
+			.authority({
+				runtimeEpoch: bridgeConfig.runtimeEpoch as number,
+				sessionId: session.sessionManager.getSessionId(),
+			})
+			.reference({ itemId: reviewId, blockIndex: 0, part: "text" }, body),
+	);
 	const extensionModes = new StudioExtensionModes(session, modes, loop);
 	const models = new StudioModelControlService(session);
 	const workbench = new StudioWorkbenchService(
@@ -230,9 +238,9 @@ export function createStudioRuntimeServices({
 	const { agents, jobs } = createStudioAgentServices(session, registry, interaction, toolSession);
 	workbench.agentHub = agents;
 	workbench.views.agentPeersReader = () => agents.listPeers();
-	const projections = new DeferredProjectionStore();
 	const transcript = new StudioSessionTranscriptService(() => ({
 		projections,
+		reviewDocument: () => modes.reviewDocument,
 		runtimeEpoch: bridgeConfig.runtimeEpoch as number,
 		sessionId: session.sessionManager.getSessionId(),
 		sessionManager: session.sessionManager,

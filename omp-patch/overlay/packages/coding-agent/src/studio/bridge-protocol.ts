@@ -25,7 +25,7 @@ import { isUpgradeOperationKind, validateUpgradeOperation, type UpgradeOperation
 import * as crypto from "node:crypto";
 import { isAbsolute } from "node:path";
 export * from "./bridge-capabilities";
-import type { OperatorStateSnapshot } from "./generated/contracts/state";
+import type { OperatorStateSnapshot, PlanState } from "./generated/contracts/state";
 import type { GenerationSpeedTelemetry } from "./generated/contracts/telemetry";
 import {
 	CONVERSATION_LIMITS,
@@ -525,7 +525,7 @@ export interface StudioOperatorStateSnapshot extends Pick<
 	hintCompression?: { skills: number; mcp: number };
 	activeMode: "normal" | "plan" | "goal" | "vibe";
 	approvalMode: "always-ask" | "always-ask-cached" | "write" | "yolo";
-	plan?: { status: "off" | "active" | "paused" | "review"; planReference?: string; title?: string; body?: string };
+	plan?: PlanState;
 	goal?: {
 		status: "off" | "active" | "paused" | "complete";
 		objective?: string;

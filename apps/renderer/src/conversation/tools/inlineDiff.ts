@@ -1,3 +1,4 @@
+import { visitSequenceDiff } from "@omp-studio/studio-protocol";
 import type { EditDiffRow } from "./extractChanges";
 import { cachedParser } from "./parseCache";
 
@@ -26,30 +27,19 @@ function compare(before: string, after: string): Pair {
   if (left < before.length && /[\uDC00-\uDFFF]/u.test(before[left]!)) { left++; right++; }
   const a = split(before.slice(start, left)), b = split(after.slice(start, right));
   const minus: Range[] = [], plus: Range[] = [];
-  const width = b.length + 1;
-  const lengths = new Uint16Array((a.length + 1) * width);
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      const k = i * width + j;
-      lengths[k] = a[i] === b[j] ? 1 + lengths[k + width + 1]! : Math.max(lengths[k + width]!, lengths[k + 1]!);
-    }
-  }
-  let i = 0, j = 0, x = start, y = start, del = start, add = start;
+  let x = start, y = start, del = start, add = start;
   const flush = () => {
     if (x > del) minus.push([del, x]);
     if (y > add) plus.push([add, y]);
   };
-  while (i < a.length && j < b.length) {
-    const k = i * width + j;
-    if (a[i] === b[j]) {
+  visitSequenceDiff(a, b, (mark, i, j) => {
+    if (mark === " ") {
       flush();
-      del = x += a[i++]!.length;
-      add = y += b[j++]!.length;
-    } else if (lengths[k + width]! >= lengths[k + 1]!) x += a[i++]!.length;
-    else y += b[j++]!.length;
-  }
-  x = left;
-  y = right;
+      del = x += a[i]!.length;
+      add = y += b[j]!.length;
+    } else if (mark === "-") x += a[i]!.length;
+    else y += b[j]!.length;
+  });
   flush();
   return [minus, plus];
 }

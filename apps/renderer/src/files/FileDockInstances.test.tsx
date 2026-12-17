@@ -7,6 +7,7 @@ import type { ConversationWorkspaceStore } from "../conversationWorkspace/store"
 import { DockStore } from "../dock/store";
 import type { FilePanelDescriptor, FilePanelId } from "../dock/types";
 import { FileDockInstances } from "./FileDockInstances";
+import { useOpenFile } from "./fileLinks";
 import type { FileViewerActions } from "./fileActions";
 import { PreviewSurface } from "../preview/PreviewContext";
 import type { FileDocument } from "./fileDocuments";
@@ -92,6 +93,32 @@ it("adds workspace-owned file context to the current conversation, then follows 
   act(() => source.source.dispatch({ type: "file-state", panel: source.panel, patch: { scope: "conversation" } }));
   fireEvent.click(add);
   expect(source.sourceActions.addContext).toHaveBeenCalledTimes(2); expect(source.activeActions.addContext).toHaveBeenCalledTimes(1);
+});
+
+it.each(["missing", "unreadable", "ready"])("opens a workspace plan once, reporting %s to its originating card", async state => {
+  const source = setup(), failed = vi.fn(), opened = vi.fn();
+  const path = "design-plan.md";
+  const file = { workspaceId: "workspace", path, id: path, name: path, mime: "text/markdown", size: 6, version: "v1", writable: true };
+  const read = vi.fn(() => ({ file, text: "# Plan", encoding: "utf8", bom: false, lineEnding: "lf" }));
+  source.query.mockImplementation(async (name, input) => {
+    if (name === "workspace.paths.resolve") return { resolutions: input.paths.map(path => ({ path, kind: "file" })) };
+    if (state === "missing" || (name === "workspace.file.readText" && state === "unreadable")) throw new Error(state);
+    return (name === "workspace.file.readText" ? read() : file) as unknown as WorkspaceFileInfo;
+  });
+  function OpenPlan() {
+    const open = useOpenFile();
+    return <button onClick={() => open({ path, ownerId: "source", onUnavailable: failed, onOpened: opened })}>Plan</button>;
+  }
+  render(<>{source.ui()}<OpenPlan /></>);
+  await screen.findByTestId("source-file");
+  fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+  await waitFor(() => expect(state === "ready" ? opened : failed).toHaveBeenCalledTimes(1));
+  expect(state === "ready" ? failed : opened).not.toHaveBeenCalled();
+  expect(source.query.mock.calls.filter(([name]) => name === "workspace.file.readText")).toHaveLength(state === "missing" ? 0 : 1);
+  if (state === "ready") {
+    const pane = await screen.findByTestId(path);
+    expect((within(pane).getByRole("textbox") as HTMLTextAreaElement).value).toBe("# Plan");
+  } else expect(Object.keys(source.source.getSnapshot().layout.fileViews)).toEqual([source.panel]);
 });
 
 it("does not create an unresolved file panel when inspection reports a deleted file", async () => {

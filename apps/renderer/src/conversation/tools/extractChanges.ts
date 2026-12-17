@@ -1,5 +1,5 @@
 import type { JsonValue } from "@omp-studio/client-contract";
-import { appliedToolChanges, toolOwnerKey, type ToolChangeSummary } from "@omp-studio/studio-protocol";
+import { appliedToolChanges, diffCounts, toolOwnerKey, type ToolChangeSummary } from "@omp-studio/studio-protocol";
 import { type AssistantSegment, type ToolView, jsonRecord, jsonString } from "../conversationViewModel";
 import { normalizeToolEnvelope, toolResultFields, type ToolRecord } from "./envelope";
 
@@ -46,22 +46,7 @@ export function editDiffRows(diff: JsonValue | undefined): EditDiffRow[] {
 }
 
 export function editDiffStats(diff: JsonValue | undefined): { readonly add: number; readonly del: number } {
-  let add = 0;
-  let del = 0;
-  // The composer only needs counts; do not allocate display rows for every historical edit.
-  if (Array.isArray(diff)) {
-    for (const row of diff) {
-      if (!Array.isArray(row)) continue;
-      if (row[0] === "+") add++;
-      if (row[0] === "-") del++;
-    }
-  } else if (typeof diff === "string") {
-    for (const line of diff.split("\n")) {
-      if (line.startsWith("+++ ") || line.startsWith("--- ")) continue;
-      if (line.startsWith("+")) add++;
-      if (line.startsWith("-")) del++;
-    }
-  }
+  const { add = 0, del = 0 } = diffCounts(diff);
   return { add, del };
 }
 
@@ -120,7 +105,9 @@ function ownChanges(tool: ToolView): readonly FileChange[] {
   const settled = tool.status === "succeeded" || tool.status === "failed";
   if (!source && !settled) return [];
   const summary = tool.result?.changesSummary;
-  const unavailable = tool.result?.omissions?.data || tool.omittedFields?.some(field => field.location.part === "data");
+  const unavailable = tool.result?.omissions?.data ||
+    tool.omittedFields?.some(({ location }) => location.part === "data" || (summary && location.part === "arguments")) ||
+    (summary && kind === "write" && typeof args.content !== "string");
   if (unavailable || (tool.result?.truncated && !tool.result.omissions && !summary)) {
     if (!summary || summary.state === "preview" || summary.state === "empty") return [];
     return summary.files.map(file => ({
@@ -146,7 +133,7 @@ function ownChanges(tool: ToolView): readonly FileChange[] {
   const confirmed = appliedToolChanges(kind, details, args, isError || !settled);
   return confirmed.map(change => {
     let fields = change.fields as ToolRecord;
-    if (change.kind === "ast_edit") {
+    if (change.kind === "ast_edit" && !fields.diffOmitted) {
       const dispatch = change.dispatchIndex !== undefined && Array.isArray(result.toolCommands)
         ? jsonRecord(result.toolCommands[change.dispatchIndex]) : undefined;
       const details = jsonRecord(dispatch?.inner) ?? result;

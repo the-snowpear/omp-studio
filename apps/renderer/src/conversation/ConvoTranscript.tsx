@@ -1,16 +1,14 @@
 import { InlineBtwNotes } from "../btw/InlineBtwNote";
-import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import { toolOwnerKey, type StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import { blockReaderKey } from "../content/blockReader";
+import { matchesPlanReview, planSteps, type PlanBody, type PlanSource } from "./planExtraction";
 import { useI18n } from "../i18n";
 import { AssistantRunView, ConversationItemView, type AssistantRunEntry, type RowPlanBind } from "./ConversationItemView";
 import { timelineRowKey, timelineShapeToken, timelineStructureToken, type AssistantSegment, type TimelineRow } from "./conversationViewModel";
 import {
   collectTurnFileChanges,
-  isPlanProposeTool,
-  planArtifactWriteContent,
-  planProposalRawTitle,
   sessionChangeTurnIdForRange,
   sessionChangeTurnRanges,
-  planProposedContent,
   type SubagentHubTarget,
   type TurnFileChange,
 } from "./toolMeta";
@@ -146,27 +144,23 @@ export function turnChangeBinds(
   return binds;
 }
 
-function resolvedPlanLink(planLink: PlanCreatedLink, title: string, body?: string): PlanCreatedLink {
+function resolvedPlanLink(planLink: PlanCreatedLink, title: string, source?: PlanBody, planFilePath?: string, latest = true): PlanCreatedLink {
   return {
-    onOpen: (origin) => planLink.onOpen(origin, body !== undefined ? { title, body } : undefined),
-    title,
-    ...(body === undefined ? {} : { body }),
-    ...(planLink.demo === true ? { demo: true } : {}),
+    onOpen: planLink.onOpen,
+    title, latest, planFilePath, onSelect: planLink.onSelect,
+    ...(matchesPlanReview(latest, planFilePath, title, planLink.planFilePath, planLink.title) && { liveBody: planLink.liveBody }),
+    ...(typeof source === "object" ? { deferred: source } : source !== undefined && { body: source }),
+    ...(planLink.demo === true && { demo: true }),
   };
 }
 
 export type PlanBindCacheEntry = {
-  readonly sig: string;
+  readonly sig: readonly string[];
   readonly linkRef: PlanCreatedLink;
   readonly bind: RowPlanBind;
 };
 
-/**
- * Pin each Created Plan card inline at the exact `write xd://propose` tool call.
- * After approval the execution turn continues below the card in the same assistant run;
- * `read xd://propose` doc lookups are ignored, and `attachEvenWithoutPropose` only
- * falls back to the tail row when no `xd://propose` exists in the transcript.
- */
+/** Represent a submission at its owning call, even in a merged assistant run. */
 export function planCreatedBinds(
   rows: readonly TimelineRow[],
   planLink?: PlanCreatedLink,
@@ -177,37 +171,28 @@ export function planCreatedBinds(
 
   type MatchedProposal = {
     readonly rowIndex: number;
-    readonly toolCallId: string;
+    readonly owner: string;
     readonly rawTitle: string | undefined;
-    readonly body: string | undefined;
+    readonly body: PlanBody | undefined;
+    readonly planFilePath?: string | undefined;
   };
   const proposals: MatchedProposal[] = [];
-  let runningBody = "";
-
-  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-    const row = rows[rowIndex];
-    if (row?.type !== "assistant") {
-      runningBody = "";
+  let previousPlan: PlanSource | undefined;
+  for (const [rowIndex, row] of rows.entries()) {
+    if (row.type !== "assistant") {
+      previousPlan = undefined;
       continue;
     }
-    for (const segment of row.segments) {
-      if (segment.type !== "batch") continue;
-      for (const call of segment.tools) {
-        if (call.status === "failed" || call.status === "aborted" || call.status === "missing") continue;
-        const written = planArtifactWriteContent(call);
-        if (written !== undefined) {
-          runningBody = written;
-          continue;
-        }
-        if (!isPlanProposeTool(call)) continue;
-        runningBody = planProposedContent(call) ?? runningBody;
-        proposals.push({
-          rowIndex,
-          toolCallId: call.toolCallId,
-          rawTitle: planProposalRawTitle(call),
-          body: runningBody || undefined,
-        });
-      }
+    for (const step of planSteps(row.segments, previousPlan)) {
+      previousPlan = step;
+      if (!step.proposal) continue;
+      proposals.push({
+        rowIndex,
+        owner: toolOwnerKey(step.call.itemId ?? row.itemId, step.call.toolCallId),
+        rawTitle: step.title,
+        body: step.body,
+        planFilePath: step.planFilePath,
+      });
     }
   }
 
@@ -223,18 +208,20 @@ export function planCreatedBinds(
         entry = { sigParts: [], map: {} };
         grouped.set(proposal.rowIndex, entry);
       }
-      entry.sigParts.push(`${proposal.toolCallId}\0${title}\0${body ?? ""}\0${planLink.demo === true ? "1" : "0"}`);
-      entry.map[proposal.toolCallId] = resolvedPlanLink(planLink, title, body);
+      // Keep full markdown by reference instead of serializing it into a second cache key.
+      const signature = typeof body === "object" ? [body.kind, body.toolName, blockReaderKey("", body.target)] : typeof body;
+      entry.sigParts.push(JSON.stringify([proposal.owner, title, proposal.planFilePath, isLast, signature]), typeof body === "string" ? body : "");
+      entry.map[proposal.owner] = resolvedPlanLink(planLink, title, body, proposal.planFilePath, isLast);
     }
     for (const [rowIndex, entry] of grouped) {
       const row = rows[rowIndex];
       const cacheKey = row?.type === "assistant" ? `inline:${row.itemId}` : `inline:${rowIndex}`;
-      const sig = entry.sigParts.join("\n");
+      const sig = entry.sigParts;
       const previous = cache?.get(cacheKey);
-      if (previous !== undefined && previous.sig === sig && previous.linkRef === planLink) {
+      if (previous?.linkRef === planLink && previous.sig.length === sig.length && previous.sig.every((part, i) => part === sig[i])) {
         binds[rowIndex] = previous.bind;
       } else {
-        const bind: RowPlanBind = { byToolCallId: entry.map };
+        const bind: RowPlanBind = { byOwner: entry.map };
         cache?.set(cacheKey, { sig, linkRef: planLink, bind });
         binds[rowIndex] = bind;
       }
@@ -249,9 +236,9 @@ export function planCreatedBinds(
       const body = planLink.body;
       const row = rows[last];
       const cacheKey = row?.type === "assistant" ? `fallback:${row.itemId}` : `fallback:${last}`;
-      const sig = `${title}\0${body ?? ""}\0${planLink.demo === true ? "1" : "0"}`;
+      const sig = [title, body ?? ""];
       const previous = cache?.get(cacheKey);
-      if (previous !== undefined && previous.sig === sig && previous.linkRef === planLink) {
+      if (previous?.linkRef === planLink && previous.sig[0] === title && previous.sig[1] === sig[1]) {
         binds[last] = previous.bind;
       } else {
         const bind: RowPlanBind = { fallback: resolvedPlanLink(planLink, title, body) };
@@ -564,8 +551,8 @@ export function ConvoTranscript({
       </MessageArrivalProvider>
       {planLink !== undefined && planLink.attachEvenWithoutPropose === true && latestAssistant < 0 ? (
         <PlanCreatedCard
+          {...planLink}
           title={planLink.title ?? "Plan"}
-          onOpen={planLink.onOpen}
           {...(planLink.demo === true || demo === true ? { demo: true } : {})}
         />
       ) : null}
