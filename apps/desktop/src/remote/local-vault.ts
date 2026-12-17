@@ -88,7 +88,7 @@ export class LocalCredentialVault implements ModelCredentials {
 
   async value(raw: string, signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted();
-    if (!raw.startsWith("!")) return Object.hasOwn(process.env, raw) ? process.env[raw] || raw : raw;
+    if (!raw.startsWith("!")) return Object.keys(process.env).includes(raw) ? process.env[raw] || raw : raw;
     try {
       const { stdout } = await runShell(raw.slice(1), { timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true, ...(signal && { signal }) });
       if (stdout.trim()) return stdout.trim();
@@ -109,12 +109,13 @@ export class LocalCredentialVault implements ModelCredentials {
     return new CredentialRelay(() => this.endpoint());
   }
 
-  follow(changed: () => void): () => void {
+  async follow(changed: () => void): Promise<() => void> {
+    const directory = this.options.agentDirectory();
+    await mkdir(directory, { recursive: true });
     const controller = new AbortController(); let timer: NodeJS.Timeout | undefined;
     const schedule = () => { clearTimeout(timer); timer = setTimeout(changed, 300); };
     void (async () => {
-      const directory = this.options.agentDirectory(); await mkdir(directory, { recursive: true });
-      for await (const event of watch(directory, { signal: controller.signal })) if (["models.yml", "config.yml"].includes(String(event.filename))) schedule();
+      for await (const event of watch(directory, { signal: controller.signal })) if (!event.filename || ["models.yml", "config.yml"].includes(String(event.filename))) schedule();
     })().catch(() => {});
     void (async () => {
       const file = await this.options.brokerFile();

@@ -241,11 +241,35 @@ for (const kind of ["ssh", "wsl"] as const) test(kind + " confirms and provision
   assert.equal(snapshots.at(-1)?.modelsYml,previous.modelsYml);
   assert.notEqual(snapshots.at(-1)?.bindings?.[0]?.routeId,previous.bindings?.[0]?.routeId);
   assert.notEqual(snapshots.at(-1)?.brokerToken,previous.brokerToken);
+
+  // A stale dialog must not cancel the accepted revocation while another vault read is in flight.
+  let started!: () => void, resume!: () => void;
+  const reading = new Promise<void>(resolve => { started = resolve; });
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  vault.nativeKeys = async () => { started(); await gate; return new Map(); };
+  const { version } = await manager.gatewayCandidates(id);
+  const revoke = manager.gatewayDecide(id, { version, decisions: [{providerId:"magpie", choice:"disabled"}] });
+  await reading;
+  try {
+    await assert.rejects(manager.gatewayDecide(id, {version, decisions:[{providerId:"magpie",choice:"on-target"}]}));
+  } finally { resume(); }
+  await revoke;
+  assert.deepEqual(snapshots.at(-1)?.settings.disabledProviders, ["magpie", "second"]);
+  assert.deepEqual(snapshots.at(-1)?.bindings, []);
   await manager.disconnect(id);
   const count = snapshots.length;
   supported = false;
   await assert.rejects(manager.connect(id),/Host/);
   assert.equal(snapshots.length,count);
+  // A legacy peer may still receive the original public-only configuration.
+  vault.nativeKeys = async () => new Map();
+  await writeFile(join(root, "models.yml"), JSON.stringify({
+    providers: { public: { baseUrl: "https://public.example/v1", api: "openai-completions" } },
+  }));
+  await manager.connect(id);
+  assert.match(snapshots.at(-1)!.modelsYml, /public\.example/);
+  assert.equal(snapshots.at(-1)!.bindings, undefined);
+  await manager.disconnect(id);
   await manager.remove(id);
   assert.doesNotMatch(await readFile(join(root,"model-gateway.json"),"utf8"),/magpie|installed/);
 });

@@ -6,10 +6,17 @@ import { test } from "node:test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { parse } from "yaml";
+import { brokerCredentials, type CredentialRelay } from "../src/remote/credential-relay.js";
 import { GatewayDecisions } from "../src/remote/gateway-decisions.js";
 import { projectModels } from "../src/remote/gateway-projection.js";
 import { LocalCredentialVault } from "../src/remote/local-vault.js";
 import { RemoteProvisioner, type GatewayBinding } from "../src/remote/provisioning.js";
+
+async function testEndpoint(relay: CredentialRelay) {
+  await new Promise<void>(resolve => relay.http.listen(0, "127.0.0.1", resolve));
+  const port = (relay.http.address() as AddressInfo).port;
+  return { url: "http://127.0.0.1:" + port, token: relay.token };
+}
 
 test("model provisioning preserves unrelated remote settings and never persists OAuth refresh tokens", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-provisioning-"));
@@ -37,7 +44,7 @@ test("the local credential relay filters MCP secrets and refreshes OAuth at the 
   const relay = vault.createRelay();
   relay.replace(new Set());
   try {
-    const endpoint = await relay.endpoint(), headers = { Authorization: `Bearer ${endpoint.token}` };
+    const endpoint = await testEndpoint(relay), headers = { Authorization: `Bearer ${endpoint.token}` };
     const snapshot = await (await fetch(`${endpoint.url}/v1/snapshot`, { headers })).text();
     assert.match(snapshot, /anthropic/); assert.doesNotMatch(snapshot, /mcp-secret|mcp:private|local-only-secret/);
     const refresh = await fetch(`${endpoint.url}/v1/credential/1/refresh`, { method: "POST", headers });
@@ -145,7 +152,7 @@ test("isolated broker views filter provider keys, usage, disabled rows and refre
   });
   viewA.replace(new Set(["private"]));
   viewB.replace(new Set(["visible"]));
-  const a = await viewA.endpoint(), b = await viewB.endpoint();
+  const a = await testEndpoint(viewA), b = await testEndpoint(viewB);
   const call = (endpoint:typeof a,path:string,token = endpoint.token) => fetch(endpoint.url + path,
     {method:path.endsWith("refresh")?"POST":"GET",headers:{authorization:"Bearer "+token}});
   for (const path of ["/v1/snapshot","/v1/usage","/v1/usage/history","/v1/credentials/disabled"]) {
@@ -160,4 +167,15 @@ test("isolated broker views filter provider keys, usage, disabled rows and refre
   viewB.replace(new Set(["private","visible"]));
   assert.equal((await call(b,"/v1/credential/2/refresh")).status,403);
   assert.equal(refreshes,1);
+});
+
+test("an unreadable broker snapshot cannot leak credential material in the attachment error", async t => {
+  const server = createServer((_req, res) => res.end('synthetic-bearer-secret is not JSON'));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  await assert.rejects(brokerCredentials({url, token: "private-token"}), (error: Error) => {
+    assert.doesNotMatch(error.message, /synthetic|secret|private-token/);
+    return true;
+  });
 });

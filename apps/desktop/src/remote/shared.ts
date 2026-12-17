@@ -14,13 +14,14 @@ export type RemoteNetworkMode = "remote-first" | "remote-only" | "local-only";
 export type RemotePreparationStage = "probe" | "confirmation" | "download" | "upload" | "install" | "verify" | "configure" | "connect";
 export type RemoteTargetKind = "ssh" | "wsl";
 export type GatewayChoice = "disabled" | "on-host" | "on-target";
-export type GatewayRestriction = "wildcard" | "unsafe-url" | "mixed" | "credentials" | "protocol" | "source-disabled";
+export type GatewayRestriction = "wildcard" | "unsafe-url" | "mixed" | "credentials" | "protocol" | "custom-compaction" | "source-disabled";
 export type GatewayFailure = "unreachable" | "credentials" | "unauthorized" | "rate-limit" | "upstream" | "interrupted" | "timeout" | "sync";
 export interface GatewayStatus {
   providerId: string;
   choice: GatewayChoice;
   state: "pending" | "ready" | "disabled" | "unreachable";
   error?: GatewayFailure;
+  destinations?: string[];
 }
 export interface GatewayCandidate extends GatewayStatus {
   destinations: string[];

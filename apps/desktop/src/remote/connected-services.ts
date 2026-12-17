@@ -1,4 +1,3 @@
-import { connectTcp } from "./network-proxy.js";
 import { NetworkStreams } from "./network-stream.js";
 import { localNetworkConnect } from "./local-network.js";
 import { GatewayAttachment } from "./gateway-attachment.js";
@@ -17,8 +16,7 @@ export async function connectRemoteServices(manager: RemoteConnectionManager, id
   const unbind = manager.bindGateway(id, models);
   let closed = false;
   const streams = new NetworkStreams(transport.peer, async (destination, stream) => {
-    if (destination.service === "model-gateway") return models.accept(destination, stream);
-    if (destination.service === "broker") { const endpoint = new URL((await models.broker()).url); return connectTcp(endpoint.hostname, Number(endpoint.port || 80)); }
+    if (destination.service) return models.accept(destination, stream);
     return localNetworkConnect(destination, profile.localProxyUrl, resolveProxy);
   });
   const offRoute = transport.peer.onEvent(event => {

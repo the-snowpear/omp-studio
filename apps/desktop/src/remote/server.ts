@@ -162,7 +162,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
         }
         case "provisioning.apply": {
           if (!host.provision) throw new Error("Remote provisioning is unavailable");
-          if (peer !== attached) throw new Error("Remote control attachment expired");
+          if (peer !== attached) throw new Error(desktopText("远端控制连接已失效", "Remote control attachment expired"));
           return host.provision(input as RemoteProvisioning);
         }
         case "memory.credentials.replace": {
