@@ -1,0 +1,109 @@
+/* Keep decisions scrollable while both the target name and actions stay visible. */
+.ssh-dialog.model-gateway {
+  width: min(604px, calc(100vw - 32px));
+  max-height: min(760px, calc(100dvh - 36px));
+  overflow: visible;
+}
+.ssh-dialog.model-gateway[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.model-gateway .ssh-dialog-head { padding-bottom: var(--sp-16); }
+.model-gateway .ssh-dialog-foot { border-radius: 0 0 var(--r-10) var(--r-10); }
+.gateway-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-top: 0;
+  gap: var(--sp-12);
+  align-content: start;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+.gateway-body p, .gateway-network, .gateway-network dd, .gateway-providers { margin: 0; }
+.gateway-network {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8) var(--sp-20);
+  justify-content: space-between;
+  padding: var(--sp-10) var(--sp-12);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+}
+.gateway-network > div, .gateway-network dt, .gateway-name, .gateway-check, .gateway-failure {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+.gateway-network dt { color: var(--text-3); gap: var(--sp-6); }
+.gateway-network dd { font-weight: var(--fw-medium); color: var(--text); }
+.gateway-providers { list-style: none; padding: 0; border-top: 1px solid var(--border); }
+.gateway-provider {
+  display: grid;
+  gap: var(--sp-6) var(--sp-16);
+  grid-template-columns: minmax(0, 1fr) minmax(206px, 39%);
+  align-items: center;
+  padding: var(--sp-14) 0;
+  border-bottom: 1px solid var(--border);
+}
+.gateway-identity { min-width: 0; overflow-wrap: anywhere; }
+.gateway-name { flex-wrap: wrap; }
+.gateway-name strong { font-size: var(--fs-14); font-weight: var(--fw-semibold); color: var(--text); }
+.gateway-name span { font-size: var(--fs-11); color: var(--callout-warning); }
+.gateway-name [data-state="edited"] { color: var(--accent); }
+.gateway-name [data-state="unreachable"], .gateway-failure, .gateway-check .is-error { color: var(--danger); }
+.gateway-api { font-size: var(--fs-11); color: var(--text-3); }
+.gateway-identity code { display: block; font: var(--fs-11)/1.6 var(--font-mono); color: var(--text-2); white-space: normal; }
+.gateway-choice.app-select { width: 100%; min-width: 0; height: 34px; text-align: left; }
+.gateway-reason, .gateway-check { grid-column: 1 / -1; font-size: var(--fs-12); }
+.gateway-reason { color: var(--callout-warning); }
+.gateway-check, .gateway-failure { justify-content: space-between; }
+.gateway-check .btn, .gateway-failure .btn { flex: none; }
+.gateway-notes { display: grid; gap: var(--sp-8); }
+.gateway-direct {
+  grid-column: 1 / -1;
+  padding: var(--sp-10) var(--sp-12);
+  margin-top: var(--sp-6);
+  background: var(--warning-soft);
+  border-radius: var(--r-6);
+  animation: var(--motion-fade);
+}
+.gateway-notes:empty { display: none; }
+.gateway-notes p { display: flex; align-items: flex-start; gap: var(--sp-8); text-wrap: pretty; }
+.gateway-notes p .icon { margin-top: var(--sp-2); flex: none; }
+.gateway-notes .is-caution { color: var(--callout-warning); }
+.gateway-empty { padding: var(--sp-20); text-align: center; }
+.gateway-empty strong { color: var(--text); font-size: var(--fs-14); }
+.gateway-empty p { margin-top: var(--sp-6); }
+.gateway-menu-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--sp-12);
+  row-gap: var(--sp-4);
+  padding: var(--sp-8) var(--sp-10);
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.gateway-menu-facts dd { margin: 0; text-align: end; color: var(--text-2); }
+.ssh-gateway-setting { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; }
+.ssh-gateway-setting p { margin: 0; color: var(--text-3); font-size: var(--fs-11); line-height: 1.5; }
+.ssh-gateway-setting button { margin-left: auto; flex: none; }
+.mc-gateway-summary {
+  margin: var(--sp-8) var(--sp-16);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.mc-gateway-summary strong { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.mc-gateway-summary .btn { margin-left: auto; }
+@media (max-width: 530px) {
+  .gateway-provider { grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); }
+  .gateway-network { display: grid; }
+  .gateway-network > div { justify-content: space-between; }
+  .model-gateway .ssh-dialog-foot { flex-wrap: wrap; padding-inline: var(--sp-12); }
+}

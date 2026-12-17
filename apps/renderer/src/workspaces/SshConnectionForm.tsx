@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
+import { useGatewayMenu } from "./ModelGateway";
 import { SshField, SshSegmented } from "./sshParts";
 import type { RemoteConnectionProfile, RemoteNetworkMode } from "../../../desktop/src/remote/shared";
 
@@ -41,7 +42,8 @@ export function SshConnectionForm({
   onCancel,
   inline = false,
 }: SshConnectionFormProps) {
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
+  const gateway = useGatewayMenu();
   const zh = resolvedLanguage === "zh";
   const fieldId = useId();
   const [name, setName] = useState(initial?.name ?? "");
@@ -157,6 +159,13 @@ export function SshConnectionForm({
             ? (zh ? "使用系统 SSH 配置、密钥与 ssh-agent" : "Uses your system SSH config, keys and ssh-agent")
             : (zh ? "连接时询问密码，不会保存" : "Asks for the password when connecting; never saved")}
         />
+        <div className="ssh-gateway-setting">
+          <Icon name="server" extra="sm" />
+          <p>{t("modelGateway.separate")}</p>
+          {initial && <button type="button" className="btn small outline" disabled={busy} onClick={() => gateway.open(initial)}>
+            {t("modelGateway.title")}
+          </button>}
+        </div>
         <div className="ssh-advanced-group">
           <button
             type="button"
@@ -172,16 +181,16 @@ export function SshConnectionForm({
           <div id={`${fieldId}-advanced`} className={advanced ? "ssh-advanced is-open" : "ssh-advanced"} inert={!advanced}>
             <div>
               <SshSegmented<RemoteNetworkMode>
-                label={zh ? "联网方式" : "Network"}
+                label={t("modelGateway.policy")}
                 value={networkMode}
                 disabled={busy}
                 onChange={setNetworkMode}
                 options={(["remote-first", "remote-only", "local-only"] as const).map((value) => ({ value, label: networkLabels[value] }))}
                 hint={networkMode === "remote-first"
-                  ? (zh ? "远端直接联网，失败时经本机转发" : "The remote connects directly and falls back through this computer")
+                  ? (zh ? "代理优先从远端访问公网，建连失败时可经本机转发。" : "Internet requests use the remote host first. If it cannot connect, the proxy can use this computer.")
                   : networkMode === "remote-only"
-                    ? (zh ? "只使用远端自身的网络" : "Uses only the remote host’s own network")
-                    : (zh ? "所有请求经本机网络转发" : "All traffic goes through this computer")}
+                    ? (zh ? "代理仅从远端访问公网。本机模型网关可单独启用。" : "The proxy uses the remote host for internet access. Local model gateways are independent.")
+                    : (zh ? "代理经本机访问公网。私有地址仍由远端连接，回环模型另行授权。" : "The proxy uses this computer for internet access. Private addresses stay remote. Loopback models require separate approval.")}
               />
               <SshField label={zh ? "远端安装目录" : "Remote install directory"} optional={zh ? "留空自动选择" : "Auto if empty"} htmlFor={`${fieldId}-root`}>
                 <input

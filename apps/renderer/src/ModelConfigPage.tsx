@@ -5,6 +5,9 @@ import { ProviderLimitField, useProviderLimits, type ProviderLimitEdit } from ".
 import { useProviderDiscovery } from "./models/config/useProviderDiscovery";
 import "./styles/models-roles.css";
 import { useListReorder } from "./models/useListReorder";
+import { useExecutionTarget, useTargetMemory } from "./workspaces/ExecutionTargets";
+import { useGatewayMenu, useGatewaySummary } from "./workspaces/ModelGateway";
+import { previewGatewayProfile } from "./preview/modelGatewayPreview";
 import { AppSelect } from "./AppSelect";
 import { PageTabBar } from "./PageTabBar";
 import { isOpenCodeProvider, NativeModelAccessPane } from "./models/NativeModelAccessPane";
@@ -75,6 +78,26 @@ const PreviewModels = lazyPanel(async () => {
 export function ModelConfigPage(props: ModelPageProps) {
   const { preview } = usePreviewMode();
   return preview ? <PreviewModels {...props} /> : <ModelContent {...props} />;
+}
+
+/** The editor continues to use the local client. Only this status follows the execution target. */
+function TargetModelAccess() {
+  const { t } = useI18n();
+  const { preview, marks } = usePreviewMode();
+  const target = useExecutionTarget();
+  const gateway = useGatewayMenu();
+  const [demo] = useTargetMemory<{ kind: "ssh" | "wsl"; name: string } | null>("preview-execution-target", () => null);
+  const profile = preview ? demo && previewGatewayProfile(demo.name, demo.name, demo.kind)
+    : target.inventory.profiles.find(row => row.id === target.id);
+  const status = preview ? undefined : target.inventory.statuses.find(row => row.id === target.id);
+  const summary = useGatewaySummary(profile?.id ?? "", status);
+  if (!profile || (!preview && !status?.gateway?.length)) return null;
+  return <div className="mc-gateway-summary">
+    <Icon name="server" extra="sm" /><strong>{profile.name}</strong>
+    <span>{t("modelGateway.short")} · {summary}</span>
+    {preview && marks && <span className="chip xs">{t("modelGateway.demo")}</span>}
+    <button type="button" className="btn small outline" onClick={() => gateway.open(profile)}>{t("modelGateway.manage")}</button>
+  </div>;
 }
 
 function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false, capabilities, demo }: ModelPageProps & { demo?: Demo }) {
@@ -1622,6 +1645,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
       ) : null}
       {!preview && loadError ? <div className="role-issue-banner mc-page-banner"><Icon name="alert" extra="sm" /><div><div className="rib-title">{t("modelConfig.loadErrorTitle")}</div><div className="rib-text">{loadError}</div></div></div> : null}
 
+      <TargetModelAccess />
       <div id="mcPanels" tabIndex={-1}>
         {visited.has("presets") && (<section id="mcPanelPresets" role="tabpanel" aria-labelledby="mcTabPresets" hidden={shownTab !== "presets"} {...tabPanelMotion("presets")}>
           <ModelPresetsPane client={client} sessionId={sessionId} available={runtimeAvailable} capabilities={capabilities} visible={shownTab === "presets"} />
