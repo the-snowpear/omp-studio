@@ -19,11 +19,13 @@ import type {
   CommandReceipt,
   CommandRequestId,
   EventCursor,
+  HistoryCatalogChange,
   RuntimeConnection,
   RuntimeEpoch,
   ResidentsReadModel,
   SessionId,
   StateVersion,
+  SubscribeOptions,
   SubscriptionScope,
   Unsubscribe,
   OperationProgress,
@@ -79,6 +81,7 @@ export type HostEventSeed =
   | (HostEventSeedBase & { readonly kind: "runtime.changed"; readonly connection: RuntimeConnection })
   | (HostEventSeedBase & { readonly kind: "resync.required"; readonly reason: string })
   | (HostEventSeedBase & { readonly kind: "diagnostics.changed" })
+  | (HostEventSeedBase & { readonly kind: "history.changed"; readonly change: HistoryCatalogChange })
   | (HostEventSeedBase & { readonly kind: "residents.changed"; readonly residents: ResidentsReadModel })
   | (HostEventSeedBase & { readonly kind: "operation.progress"; readonly progress: OperationProgress })
   | (HostEventSeedBase & { readonly kind: "git.repository.changed"; readonly repository: GitRepositoryChanged })
@@ -110,6 +113,7 @@ export type HostEventSeed =
 interface Subscriber {
   readonly scope: SubscriptionScope;
   readonly listener: (event: ClientEvent) => void;
+  readonly acceptHistoryChanged: boolean;
 }
 
 export { eventMatchesScope };
@@ -250,6 +254,7 @@ export class HostEventBus {
   readonly #context: () => HostEventContext;
   readonly #cursor = new HostEventCursor();
   readonly #subscribers = new Set<Subscriber>();
+  #historySubscriberCount = 0;
   #closed = false;
 
   constructor(
@@ -267,14 +272,29 @@ export class HostEventBus {
     return this.#cursor.current();
   }
 
-  subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): Unsubscribe {
+  /** Number of active logical subscribers that opted into `history.changed`. */
+  get historySubscriberCount(): number {
+    return this.#historySubscriberCount;
+  }
+
+  subscribe(
+    scope: SubscriptionScope,
+    listener: (event: ClientEvent) => void,
+    options?: SubscribeOptions,
+  ): Unsubscribe {
     if (this.#closed) {
       return () => {};
     }
-    const subscriber: Subscriber = { scope, listener };
+    const acceptHistoryChanged = options?.acceptHistoryChanged === true;
+    const subscriber: Subscriber = { scope, listener, acceptHistoryChanged };
     this.#subscribers.add(subscriber);
+    if (acceptHistoryChanged) {
+      this.#historySubscriberCount += 1;
+    }
     return () => {
-      this.#subscribers.delete(subscriber);
+      if (this.#subscribers.delete(subscriber) && subscriber.acceptHistoryChanged) {
+        this.#historySubscriberCount -= 1;
+      }
     };
   }
 
@@ -295,10 +315,21 @@ export class HostEventBus {
       cursor: this.#cursor.next(),
       occurredAt: seed.occurredAt ?? this.#clock(),
     } as ClientEvent;
+    const compatEvent: ClientEvent | undefined = event.kind === "history.changed"
+      ? {
+          kind: "state.changed",
+          authorityEpoch: event.authorityEpoch,
+          ...(event.runtimeEpoch === undefined ? {} : { runtimeEpoch: event.runtimeEpoch }),
+          stateVersion: event.stateVersion,
+          cursor: event.cursor,
+          occurredAt: event.occurredAt,
+        }
+      : undefined;
     for (const subscriber of [...this.#subscribers]) {
-      if (eventMatchesScope(event, subscriber.scope)) {
+      const delivered = compatEvent !== undefined && !subscriber.acceptHistoryChanged ? compatEvent : event;
+      if (eventMatchesScope(delivered, subscriber.scope)) {
         try {
-          subscriber.listener(event);
+          subscriber.listener(delivered);
         } catch {
           // Isolate sibling listeners so one throw cannot starve the rest.
         }
@@ -311,6 +342,7 @@ export class HostEventBus {
   close(): void {
     this.#closed = true;
     this.#subscribers.clear();
+    this.#historySubscriberCount = 0;
   }
 
   /** Re-open after close is never allowed; used by the facade's closed guard. */

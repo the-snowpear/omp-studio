@@ -110,6 +110,10 @@ import type {
   RuntimeConnection,
   RuntimeInstallState,
   ResidentsReadModel,
+  SessionDirectoryDetailsInput,
+  SessionDirectoryDetailsResult,
+  SessionDirectoryIndexInput,
+  SessionDirectoryIndexResult,
   SessionHistoryMatch,
   SessionHistoryReadModel,
   SessionHistoryStatus,
@@ -162,6 +166,8 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
     readonly status?: SessionHistoryStatus;
     readonly workspaceId?: WorkspaceId;
   };
+  "history.directoryIndex": SessionDirectoryIndexInput;
+  "history.directoryDetails": SessionDirectoryDetailsInput;
   "residents.list": EmptyInput;
   "session.state": EmptyInput;
   "home.get": EmptyInput;
@@ -270,6 +276,8 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
   "diagnostics.get": DiagnosticReadModel;
   "history.locate": readonly SessionHistoryMatch[];
   "history.list": SessionHistoryReadModel;
+  "history.directoryIndex": SessionDirectoryIndexResult;
+  "history.directoryDetails": SessionDirectoryDetailsResult;
   "residents.list": ResidentsReadModel;
   /** Reused from the protocol as a public shape. */
   "session.state": OperatorStateSnapshot;
@@ -702,6 +710,8 @@ export interface ConversationSubmission {
 export interface OutboxEntry {
   readonly revision?: number;
   readonly attempt?: number;
+  /** Host-fixed first admission timestamp persisted in DeliveryJournal. */
+  readonly submittedAt?: string;
   readonly itemId?: string;
   /** The original project stays stable when a worktree is selected. */
   readonly sourceWorkspaceId?: WorkspaceId;

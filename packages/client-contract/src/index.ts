@@ -77,6 +77,7 @@ export interface ClientSelection {
  * initial read model snapshot and the resume cursor. Excludes all secrets.
  */
 export interface ClientBootstrap {
+  readonly historyDirectory?: true;
   readonly conversationSubmit?: true;
   /** Host can atomically arbitrate cancellation by submission id before dispatch. */
   readonly conversationCancel?: true;
@@ -123,6 +124,11 @@ export interface CommandOptions {
   readonly idempotencyKey?: IdempotencyKey;
 }
 
+/** Optional per-subscription capability flags negotiated on one logical link. */
+export interface SubscribeOptions {
+  readonly acceptHistoryChanged?: boolean;
+}
+
 /**
  * Transport adapter boundary. P0 adapters are in-process/in-memory semantic
  * adapters; Desktop IPC and HTTP/WebSocket adapters implement the same
@@ -132,6 +138,8 @@ export interface ClientTransport {
   /** Suspend unstarted turns when the owning connection goes away. */
   pauseOutbox?(): void;
   onConnectionChange?(listener: (connected: boolean) => void): Unsubscribe;
+  /** Fires when an asynchronous event stream (e.g. WebSocket) finishes attaching. */
+  onEventsReady?(listener: () => void): Unsubscribe;
   readonly supportsContexts?: boolean;
   /** An independent projection over the same Host and resident Runtime pool. */
   openContext?(scope: ClientContextScope): Promise<ClientTransport>;
@@ -142,7 +150,7 @@ export interface ClientTransport {
   command<TName extends CommandName>(
     request: ClientCommandRequest<TName>,
   ): Promise<ClientCommandAccepted<TName>>;
-  subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): Unsubscribe;
+  subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void, options?: SubscribeOptions): Unsubscribe;
   close(): Promise<void>;
 }
 

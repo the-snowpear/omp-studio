@@ -35,6 +35,8 @@ interface ResidentRuntime {
   lastSelected: number;
   lastActivityAt: string;
   lastCommitSeq: number;
+  lastObservedTitle: string | undefined;
+  wasStreaming: boolean;
   unsubscribePublication: (() => void) | undefined;
   unsubscribeConversation: (() => void) | undefined;
   heartbeatTimer: ReturnType<typeof setInterval> | undefined;
@@ -233,6 +235,7 @@ export function createDesktopRuntimeSessionPort(
       pendingMessages: snapshot?.pendingMessages ?? 0,
       ...(waitKind === undefined ? {} : { waitKind }),
       ...(lastTurnError === undefined ? {} : { lastTurnError }),
+      ...(snapshot?.lastTurnOutcome === undefined ? {} : { lastTurnOutcome: snapshot.lastTurnOutcome }),
       // The resident roster is the only live channel for non-selected
       // sessions: surface their in-memory title so sidebar rows refresh
       // without a re-selection.
@@ -262,7 +265,7 @@ export function createDesktopRuntimeSessionPort(
     }
     const model = listResidents();
     const fingerprint = JSON.stringify({
-      residents: model.residents,
+      residents: model.residents.map(({ lastActivityAt: _lastActivityAt, ...row }) => row),
       activeSessionId: model.activeSessionId,
     });
     if (terminalOutcomes.length === 0 && fingerprint === lastResidentsFingerprint) return;
@@ -322,6 +325,12 @@ export function createDesktopRuntimeSessionPort(
     if (evaluationSessions.delete(previousId)) evaluationSessions.add(sessionId);
     try { await previousLease.release(); }
     catch (error) { options.log?.write("warn", "runtime.worker.lease-release-failed", errorDetail(error)); }
+    options.onCatalogMutated?.({
+      workspaceId: resident.workspace.workspaceId,
+      cwd: resident.workspace.cwd,
+      sessionId,
+      reason: "updated",
+    });
     emitResidents();
   }
 
@@ -341,6 +350,8 @@ export function createDesktopRuntimeSessionPort(
     const current = session.controller.publication();
     resident.lastCommitSeq = current?.commitSeq ?? resident.lastCommitSeq;
     resident.lastActivityAt = current?.publishedAt ?? new Date().toISOString();
+    resident.lastObservedTitle = current?.snapshot.sessionTitle;
+    resident.wasStreaming = current?.snapshot.isStreaming === true;
     const waiting = new Set<string>();
     resident.unsubscribePublication = session.onPublication((publication) => {
       if (publication.commitSeq <= resident.lastCommitSeq) return;
@@ -351,6 +362,19 @@ export function createDesktopRuntimeSessionPort(
       waiting.clear();
       for (const id of nextWaiting) waiting.add(id);
       resident.lastActivityAt = publication.publishedAt;
+      const nextTitle = publication.snapshot.sessionTitle;
+      const titleChanged = nextTitle !== resident.lastObservedTitle;
+      resident.lastObservedTitle = nextTitle;
+      const streamingEnded = resident.wasStreaming === true && publication.snapshot.isStreaming !== true;
+      resident.wasStreaming = publication.snapshot.isStreaming === true;
+      if (titleChanged || streamingEnded) {
+        options.onCatalogMutated?.({
+          workspaceId: resident.workspace.workspaceId,
+          cwd: resident.workspace.cwd,
+          sessionId: publication.snapshot.sessionId,
+          reason: titleChanged ? "title" : "updated",
+        });
+      }
       if (publication.snapshot.sessionId !== resident.sessionId) {
         void runExclusive(async permit => {
           try {
@@ -691,6 +715,8 @@ export function createDesktopRuntimeSessionPort(
         lastSelected: 0,
         lastActivityAt: new Date().toISOString(),
         lastCommitSeq: 0,
+        lastObservedTitle: snapshot.sessionTitle,
+        wasStreaming: snapshot.isStreaming === true,
         unsubscribePublication: undefined,
         unsubscribeConversation: undefined,
         heartbeatTimer: undefined,

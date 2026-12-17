@@ -1,4 +1,5 @@
-import { createContext, memo, useCallback, useContext, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { AppBackgroundLayer } from "../background/AppBackgroundLayer";
 import { BackgroundProvider } from "../background/BackgroundProvider";
 import { SessionReferencesProvider } from "../composer/SessionReferences";
@@ -15,6 +16,7 @@ import { ExecutionTargetScope } from "../workspaces/ExecutionTargets";
 import { ConversationViewContext } from "./Context";
 import type { ConversationWorkspaceStore } from "./store";
 import type { WorkbenchShellBinding } from "./shellBridge";
+import { useDirectoryOwner } from "./useDirectory";
 
 const Context = createContext<{
   store: ConversationWorkspaceStore;
@@ -36,6 +38,7 @@ function WorkspaceBackgroundProvider({ store, preview, children }: { store: Conv
 
 /** Subscribing here updates chrome without sending shell publications back through document renders. */
 export function WorkspaceShellProvider({ store, preview, children }: { store: ConversationWorkspaceStore; preview: boolean; children: ReactNode }) {
+  useDirectoryOwner(true, store);
   const collapsed = useSyncExternalStore(store.shellBridge.subscribe, () => store.shellBridge.getSnapshot()?.nav.collapsed ?? false);
   const { profile } = useOperatorProfile();
   const railAvatarRef = useRef<HTMLElement>(null);
@@ -82,8 +85,14 @@ const Background = memo(function Background() {
 const DocumentChrome = memo(function DocumentChrome({ region }: { region: "title" | "sidebar" }) {
   const { store, footerAvatarRef, footerRef } = useContext(Context)!;
   const binding = useSyncExternalStore(store.shellBridge.subscribe, () => store.shellBridge.getRegionSnapshot(region));
+  const directory = useSyncExternalStore(store.subscribeDirectory, store.getDirectory);
+  useLayoutEffect(() => {
+    if (region !== "sidebar" || !binding?.documentId) return;
+    const frame = requestAnimationFrame(() => sessionSwitchPerformance.mark("switch.highlightPaint"));
+    return () => cancelAnimationFrame(frame);
+  }, [region, binding?.documentId]);
   return binding && <ActiveShellContext binding={binding}>
-    {region === "title" ? <Titlebar {...binding.titlebar} /> : <AppSidebar {...binding.sidebar} renderFilesPanels={false} avatarRef={footerAvatarRef} footerBoxRef={footerRef} />}
+    {region === "title" ? <Titlebar {...binding.titlebar} /> : <AppSidebar {...binding.sidebar} directory={directory} renderFilesPanels={false} avatarRef={footerAvatarRef} footerBoxRef={footerRef} />}
   </ActiveShellContext>;
 });
 

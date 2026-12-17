@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { isInaccessible } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHAT_WORKSPACE_ID, type ClientContextScope, type ClientTransport, type QueryInput, type SessionId } from "@omp-studio/client-contract";
-import type { RemoteConnectionStatus, RemoteInventory } from "../../../desktop/src/remote/shared";
+import { CHAT_WORKSPACE_ID, type ClientContextScope, type ClientTransport, type EventCursor, type QueryInput, type SessionId } from "@omp-studio/client-contract";
+import type { RemoteApi, RemoteConnectionStatus, RemoteInventory } from "../../../desktop/src/remote/shared";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import { App } from "../App";
@@ -115,7 +115,7 @@ async function mount(preview = false, input = client(), workbenchResizes?: Set<(
   await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
 }
 
-function remoteProjectHistories(options: { rejectSessionBootstrap?: string; paths?: boolean } = {}) {
+function remoteProjectHistories(options: { rejectSessionBootstrap?: string; paths?: boolean; reconnect?: boolean } = {}) {
   const workspaceId = contractFixtures.bootstrap.residents!.residents[0]!.workspaceId;
   const ssh = "sidebar-ssh";
   const wsl = "wsl:sidebar-test";
@@ -130,8 +130,15 @@ function remoteProjectHistories(options: { rejectSessionBootstrap?: string; path
   const contexts = new Map<string, ClientContextScope>();
   let nextContext = 0;
   let connectAttempts = 0;
+  const inventoryListeners = new Set<() => void>();
+  const eventListeners = new Set<Parameters<RemoteApi["onEvent"]>[0]>();
+  const disconnect = (id: string) => {
+    const status = statuses.find(row => row.id === id)!;
+    status.state = "disconnected";
+    for (const listener of inventoryListeners) listener();
+  };
   const connect = vi.fn(async (id: string) => {
-    if (++connectAttempts === 1) throw new Error("test-secret-that-must-not-be-shown");
+    if (++connectAttempts === 1 && !options.reconnect) throw new Error("test-secret-that-must-not-be-shown");
     const status = statuses.find(row => row.id === id)!;
     status.state = "connected";
     status.generation = 2;
@@ -172,9 +179,13 @@ function remoteProjectHistories(options: { rejectSessionBootstrap?: string; path
     ({ commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() }));
   vi.stubGlobal("ompStudioRemote", {
     list: async () => structuredClone({ profiles, statuses }), connect, select, openContext, query, command,
-    onChanged: () => () => {}, onEvent: () => () => {}, closeContext,
+    onChanged: (listener: () => void) => { inventoryListeners.add(listener); return () => inventoryListeners.delete(listener); },
+    onEvent: (listener: Parameters<RemoteApi["onEvent"]>[0]) => {
+      eventListeners.add(listener);
+      return () => { eventListeners.delete(listener); };
+    }, closeContext,
     bootstrap: async (_id: string, context?: string) => {
-      const value = structuredClone(contractFixtures.bootstrap);
+      const value = { ...structuredClone(contractFixtures.bootstrap), cursor: "0" as EventCursor };
       const sessionId = context ? contexts.get(context)?.sessionId : undefined;
       if (options.paths && sessionId) {
         return { ...value, snapshot: { ...value.snapshot, sessionId },
@@ -186,11 +197,18 @@ function remoteProjectHistories(options: { rejectSessionBootstrap?: string; path
       return { ...value, selected: { ...value.selected, workspaceId, ...(sessionId ? { sessionId } : {}) } };
     },
   });
-  return { ssh, wsl, workspaceId, connect, query, command, select, openContext, closeContext };
+  return { ssh, wsl, workspaceId, connect, disconnect, query, command, select, openContext, closeContext, eventListeners };
 }
 
 function sidebarProject(name: string) {
   return [...document.querySelectorAll<HTMLElement>("#projectList .project-head")].find(row => row.querySelector(".p-name")?.textContent === name)!;
+}
+const projectList = () => document.querySelector<HTMLElement>("#projectList")!;
+function projectItems(name: string, selector: string) {
+  const head = sidebarProject(name).closest<HTMLElement>("[data-dir-key]")!.dataset;
+  return [...projectList().querySelectorAll<HTMLElement>("[data-dir-key]")]
+    .filter(item => item.dataset.workspace === head.workspace && item.dataset.host === head.host)
+    .flatMap(item => [...item.querySelectorAll<HTMLElement>(selector)]);
 }
 function drag(element: Element, cancel = false) {
   const canvas = document.querySelector<HTMLElement>("[data-conversation-canvas]")!;
@@ -201,15 +219,78 @@ function drag(element: Element, cancel = false) {
   else fireEvent.pointerUp(window, { clientX: 550, clientY: 200 });
 }
 describe("conversation windows", () => {
+  it("pins a cold SSH session in its own context without selecting the remote or opening a local context", async () => {
+    const remote = remoteProjectHistories();
+    const localOpen = vi.fn();
+    const sessionId = "SSH-session-2" as SessionId;
+    let receipt = 0;
+    remote.command.mockImplementation(async (id, { requestId, commandName }, contextId) => {
+      const { authorityEpoch, stateVersion, occurredAt } = contractFixtures.events[0]!;
+      const cursor = String(++receipt) as EventCursor;
+      const snapshot = { ...contractFixtures.bootstrap.snapshot!, sessionId };
+      const result = commandName === "session.resume" ? snapshot : { snapshot, result: { targetSessionId: sessionId, pinned: true } };
+      for (const notify of remote.eventListeners) notify({
+        id, generation: 1, ...(contextId && { contextId }),
+        event: { kind: "command.receipt", authorityEpoch, stateVersion, cursor, occurredAt,
+          receipt: { requestId, commandName, status: "completed", observedAt: occurredAt, result } },
+      });
+      return { commandName, requestId, status: "accepted", acceptedAt: occurredAt };
+    });
+    await mount(false, client({ openContext: localOpen }));
+    await waitFor(() => expect(sidebarProject("SSH project")).toBeDefined());
+    fireEvent.click(sidebarProject("SSH project"));
+    const thread = await within(projectList()).findByText("SSH conversation 2");
+    fireEvent.contextMenu(thread);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
+    await waitFor(() => expect(remote.command).toHaveBeenCalledWith(remote.ssh,
+      expect.objectContaining({ commandName: "session.history.pin", input: { sessionId, targetSessionId: sessionId, pinned: true } }),
+      expect.any(String)));
+    const context = remote.command.mock.calls[0]![2]!;
+    expect(remote.openContext).toHaveBeenCalledWith(remote.ssh, { workspaceId: remote.workspaceId, sessionId });
+    expect(remote.command).toHaveBeenNthCalledWith(1, remote.ssh,
+      expect.objectContaining({ commandName: "session.resume", input: { threadId: "SSH-thread-2" } }), context);
+    expect(remote.command.mock.calls[1]![2]).toBe(context);
+    await waitFor(() => expect(remote.closeContext).toHaveBeenCalledWith(remote.ssh, context));
+    expect(localOpen).not.toHaveBeenCalled();
+    expect(remote.select).not.toHaveBeenCalled();
+    expect(thread.closest(".thread")?.classList.contains("active")).toBe(false);
+  });
+
+  it("keeps the SSH cache mounted and waits for the reconnected target before opening a cached session", async () => {
+    const remote = remoteProjectHistories({ reconnect: true });
+    const localOpen = vi.fn();
+    await mount(false, client({ openContext: localOpen }));
+    await waitFor(() => expect(sidebarProject("SSH project")).toBeDefined());
+    fireEvent.click(sidebarProject("SSH project"));
+    const thread = await within(projectList()).findByText("SSH conversation 1");
+    const node = thread.closest(".thread-row")!;
+    await act(async () => remote.disconnect(remote.ssh));
+    await within(projectList()).findByText("Reconnect");
+    expect(node.isConnected).toBe(true);
+    expect(node.querySelector(".t-actions")).toBeNull();
+    fireEvent.click(thread);
+    await waitFor(() => expect(remote.openContext).toHaveBeenCalledWith(remote.ssh,
+      { workspaceId: remote.workspaceId, sessionId: "SSH-session-1" }));
+    await waitFor(() => expect(node.querySelector(".thread.active")).toBeTruthy());
+    expect(remote.connect).toHaveBeenCalledExactlyOnceWith(remote.ssh, undefined);
+    expect(localOpen).not.toHaveBeenCalled();
+    expect(remote.select).not.toHaveBeenCalled();
+  });
+
   it("previews an SSH path locally, then sends the selected leaf only to its prepared remote context", async () => {
     const remote = remoteProjectHistories({ paths: true });
     const localOpen = vi.fn();
     await mount(false, client({ reportActiveProject: true, openContext: localOpen }));
     await waitFor(() => expect(sidebarProject("SSH project")).toBeDefined());
     fireEvent.click(sidebarProject("SSH project"));
-    const ssh = sidebarProject("SSH project").closest<HTMLElement>(".project")!;
+    const ssh = projectList();
     const child = await within(ssh).findByText("2FA");
-    expect(child.closest(".fork-kids")?.parentElement?.querySelector(".t-path")?.textContent).toContain("Email");
+    expect(within(ssh).queryByText("Email")).toBeNull();
+    fireEvent.contextMenu(within(ssh).getByText("Login"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show history paths (2)" }));
+    const parentPath = within(ssh).getByText("Email").closest<HTMLElement>("[data-dir-key]")!;
+    const elbow = child.closest("[data-dir-key]")?.querySelector<HTMLElement>("[data-elbow]");
+    expect(elbow?.dataset.wireKey).toBe(parentPath.dataset.dirKey);
     fireEvent.click(within(ssh).getByText("Email"));
     expect(remote.openContext).not.toHaveBeenCalled();
     fireEvent.click(within(ssh).getByRole("button", { name: "Switch to this path" }));
@@ -226,22 +307,26 @@ describe("conversation windows", () => {
     localStorage.setItem("omp.sidebar.expandedProjects", JSON.stringify({ expandedProjects: [remote.workspaceId] }));
     await mount(false, client({ reportActiveProject: true, openContext: openLocalContext }));
     await waitFor(() => expect(sidebarProject("First project")?.getAttribute("aria-expanded")).toBe("true"));
-    const localRow = () => sidebarProject("First project").closest<HTMLElement>(".project")!;
-    await within(localRow()).findByText("Second conversation");
+    const directory = projectList();
+    const localThread = await within(directory).findByText("Second conversation");
     const owner = document.querySelector(".cw-main-conversation [data-conversation-document]");
     await waitFor(() => expect(sidebarProject("SSH project")).toBeDefined());
     fireEvent.click(sidebarProject("SSH project"));
-    const ssh = sidebarProject("SSH project").closest<HTMLElement>(".project")!;
-    await within(ssh).findByText("SSH conversation 6");
-    expect(within(ssh).queryByText("SSH conversation 7")).toBeNull();
+    const ssh = projectList();
+    // The remote bootstrap also carries a running, not-yet-cataloged session.
+    await within(ssh).findByText("SSH conversation 5");
+    expect(projectItems("SSH project", ".thread")).toHaveLength(6);
+    expect(projectItems("SSH project", ".t-spin")).toHaveLength(1);
+    expect(within(ssh).queryByText("SSH conversation 6")).toBeNull();
     expect(sidebarProject("First project").getAttribute("aria-expanded")).toBe("true");
     expect(document.querySelector(".cw-main-conversation [data-conversation-document]")).toBe(owner);
     expect(remote.select).not.toHaveBeenCalled();
     expect(remote.openContext).not.toHaveBeenCalled();
 
-    fireEvent.click(ssh.querySelector(".load-more")!);
+    fireEvent.click(projectItems("SSH project", ".load-more")[0]!);
     await within(ssh).findByText("SSH conversation 8");
-    expect(remote.query).toHaveBeenCalledWith(remote.ssh, expect.objectContaining({ queryName: "history.list", input: { workspaceId: remote.workspaceId, limit: 16, status: "active" } }), undefined);
+    // One complete legacy index serves both the initial six families and the next page.
+    expect(remote.query.mock.calls.filter(([id, request]) => id === remote.ssh && request.queryName === "history.list")).toHaveLength(1);
     expect(JSON.parse(localStorage.getItem("omp.sidebar.expandedProjects")!).expandedProjects).toEqual([
       unifiedProjectKey(null, remote.workspaceId), unifiedProjectKey(remote.ssh, remote.workspaceId),
     ]);
@@ -250,8 +335,11 @@ describe("conversation windows", () => {
     await waitFor(() => expect(document.querySelector(".tb-crumb [data-remote-kind=ssh]")).not.toBeNull());
     expect(sidebarProject("SSH project").getAttribute("aria-expanded")).toBe("true");
 
-    fireEvent.click(await within(localRow()).findByText("Second conversation"));
+    expect(projectList()).toBe(directory);
+    expect(within(directory).getByText("Second conversation")).toBe(localThread);
+    fireEvent.click(localThread);
     await waitFor(() => expect(openLocalContext).toHaveBeenCalledWith({ workspaceId: remote.workspaceId, sessionId: "second-session" }));
+    expect(projectList()).toBe(directory);
     expect(remote.select).not.toHaveBeenCalled();
   });
 
@@ -263,7 +351,7 @@ describe("conversation windows", () => {
     fireEvent.input(editor);
     await waitFor(() => expect(sidebarProject("SSH project")).toBeDefined());
     fireEvent.click(sidebarProject("SSH project"));
-    const project = sidebarProject("SSH project").closest<HTMLElement>(".project")!;
+    const project = projectList();
     fireEvent.click(await within(project).findByText("SSH conversation 1"));
 
     expect((await within(project).findByRole("alert")).textContent).toContain("Could not open the conversation on its host.");
@@ -283,7 +371,7 @@ describe("conversation windows", () => {
     fireEvent.input(editor);
     await waitFor(() => expect(sidebarProject("WSL project")).toBeDefined());
     fireEvent.click(sidebarProject("WSL project"));
-    const wslRow = () => sidebarProject("WSL project").closest<HTMLElement>(".project")!;
+    const wslRow = () => projectList();
     const connectButton = () => wslRow().querySelector<HTMLButtonElement>(".sb-remote-offline-row")!;
     await act(async () => { updateAppSettings({ language: "zh" }); });
     expect(connectButton().textContent).toContain("点击连接以查看历史会话");
@@ -323,9 +411,9 @@ describe("conversation windows", () => {
     localStorage.setItem("omp.sidebar.expandedProjects", saved);
     await mount(true, client(), undefined, marks);
     fireEvent.click(sidebarProject("prod-api"));
-    await within(sidebarProject("prod-api").closest<HTMLElement>(".project")!).findByText("Investigate remote gRPC pool timeout alert");
+    await within(projectList()).findByText("Investigate remote gRPC pool timeout alert");
     fireEvent.click(sidebarProject("ml-worker"));
-    await within(sidebarProject("ml-worker").closest<HTMLElement>(".project")!).findByText("Verify CUDA inference throughput in WSL");
+    await within(projectList()).findByText("Verify CUDA inference throughput in WSL");
     fireEvent.click(sidebarProject("ml-worker"));
     await act(async () => { updateAppSettings({ language: "zh" }); });
     expect(sidebarProject("ml-worker").getAttribute("aria-expanded")).toBe("false");
@@ -346,7 +434,7 @@ describe("conversation windows", () => {
     const originalRow = await waitFor(() => {
       const row = document.querySelector<HTMLElement>("#projectList .thread:not(.active)");
       expect(row).not.toBeNull();
-      expect(Boolean(row?.closest("#chatSection"))).toBe(chat);
+      expect(Boolean(row?.closest("[data-chat]"))).toBe(chat);
       return row!;
     });
     const originalTitle = originalRow.querySelector(".t-scroll")!.textContent;
@@ -1123,7 +1211,7 @@ describe("conversation windows", () => {
     expect(document.querySelector(".cw-directory")).toBeNull();
     expect(screen.queryByRole("button", { name: "刷新目录" })).toBeNull();
     const first = document.querySelector(".cw-main-conversation .cw-document")!;
-    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));
+    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /Audit and fix OSS/ }));
     await waitFor(() => expect(document.querySelector(".dock-conversation-window")).not.toBeNull());
     const floating = document.querySelector(".dock-conversation-window")!;
     const owner = floating.querySelector<HTMLElement>(".cw-document")!.dataset.conversationDocument;
@@ -1166,7 +1254,7 @@ describe("conversation windows", () => {
   });
   it("translates the original frame with its body and complete header and restores them on Escape", async () => {
     await mount(true);
-    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));
+    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /Audit and fix OSS/ }));
     await waitFor(() => expect(document.querySelector('.dock-conversation-window .cw-document #appRoot[aria-busy="false"]')).not.toBeNull());
     await landed();
     const floating = document.querySelector<HTMLElement>("[data-conversation-view].dock-conversation-window")!;
@@ -1211,7 +1299,7 @@ describe("conversation windows", () => {
     // sidebar draft row (keyed by session id) opens a new empty document and the
     // per-document composer book no longer shares the draft.
     await mount(false, client({ reportContextSession: true }));
-    const project = [...document.querySelectorAll<HTMLElement>("#projectList .project")].find(row => row.textContent?.includes("First project"))!;
+    const project = sidebarProject("First project").closest(".project-head-row")!;
     fireEvent.click(project.querySelector("button[aria-label='New chat in this project']")!);
     const editor = () => document.querySelector(".cw-main-conversation [contenteditable=true]")!;
     await waitFor(() => expect(editor()).not.toBeNull());
@@ -1240,8 +1328,7 @@ describe("conversation windows", () => {
     localStorage.setItem("omp.sidebar.expandedProjects", JSON.stringify({ expandedProjects: ["ws-second"] }));
     await mount(false);
     const projectHeader = (name: string) => [...document.querySelectorAll<HTMLElement>("#projectList .project-head")].find(node => node.textContent?.includes(name))!;
-    const rowsIn = (project: string) => [...document.querySelectorAll<HTMLElement>("#projectList .project")].find(row => row.textContent?.includes(project))!
-      .querySelectorAll<HTMLElement>(".thread");
+    const rowsIn = (project: string) => projectItems(project, ".thread");
     const rowIn = (project: string, title: string) => [...rowsIn(project)].find(row => row.textContent?.includes(title))!;
     // Startup restored memory: the second project is expanded, the first collapsed.
     await waitFor(() => expect(projectHeader("Second project").getAttribute("aria-expanded")).toBe("true"));
@@ -1266,9 +1353,8 @@ describe("conversation windows", () => {
     // list appearing to "auto-collapse").
     localStorage.setItem("omp.sidebar.expandedProjects", JSON.stringify({ expandedProjects: ["ws-second"] }));
     await mount(false, client({ historyCount: 8 }));
-    const projectRows = () => [...document.querySelectorAll<HTMLElement>("#projectList .project")].find(row => row.textContent?.includes("Second project"))!;
-    const rowsInProject = () => projectRows().querySelectorAll<HTMLElement>(".thread");
-    const loadMore = () => projectRows().querySelector<HTMLElement>(".load-more");
+    const rowsInProject = () => projectItems("Second project", ".thread");
+    const loadMore = () => projectItems("Second project", ".load-more")[0] ?? null;
     // Default limit (6) of the 8 sessions: the 「展开」button offers the rest.
     await waitFor(() => expect(rowsInProject().length).toBe(6));
     expect(loadMore()).not.toBeNull();
@@ -1285,7 +1371,7 @@ describe("conversation windows", () => {
     const main = document.querySelector<HTMLElement>(".cw-main-conversation")!;
     const body = main.querySelector<HTMLElement>(".cw-document")!;
     const owner = body.dataset.conversationDocument;
-    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));
+    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /Audit and fix OSS/ }));
     await waitFor(() => expect(document.querySelectorAll("[data-conversation-view].dock-conversation-window")).toHaveLength(1));
     const bOwner = document.querySelector<HTMLElement>(".cw-shared-conversationTitle")!.dataset.conversationOwner;
     expect(bOwner).not.toBe(owner);
@@ -1306,7 +1392,7 @@ describe("conversation windows", () => {
     const mainBody = document.querySelector<HTMLElement>(".cw-main-conversation .cw-document")!;
     const mainEditor = mainBody.querySelector<HTMLElement>("[contenteditable=true]")!;
     mainEditor.textContent = "并排之后保留"; fireEvent.input(mainEditor);
-    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));
+    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /Audit and fix OSS/ }));
     await waitFor(() => expect(document.querySelector("[data-conversation-view].dock-conversation-window")).not.toBeNull());
     const floating = document.querySelector<HTMLElement>("[data-conversation-view].dock-conversation-window")!;
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -1337,10 +1423,10 @@ describe("conversation windows", () => {
   });
   it("keeps title-menu keyboard input, drag cancellation and window controls independent", async () => {
     await mount(true);
-    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));
+    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /Audit and fix OSS/ }));
     await waitFor(() => expect(document.querySelector(".cw-window-title-menu")).not.toBeNull());
     const floating = document.querySelector<HTMLElement>(".dock-conversation-window")!;
-    const title = within(floating).getByRole("button", { name: /New chat/ });
+    const title = within(floating).getByRole("button", { name: /Audit and fix OSS/ });
     await new Promise(resolve => setTimeout(resolve, 0));
     fireEvent.keyDown(title, { key: "ArrowDown" });
     expect(screen.getByRole("menuitem", { name: /Fork/ }).hasAttribute("disabled")).toBe(false);
@@ -1360,7 +1446,7 @@ describe("conversation windows", () => {
     await mount(true);
     const main = document.querySelector<HTMLElement>(".cw-main-conversation")!;
     const mainOwner = main.querySelector<HTMLElement>(".cw-document")!.dataset.conversationDocument;
-    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));
+    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /Audit and fix OSS/ }));
     await waitFor(() => expect(document.querySelectorAll(".dock-conversation-window")).toHaveLength(1));
     const first = document.querySelector<HTMLElement>(".dock-conversation-window")!;
     const owner = first.querySelector<HTMLElement>(".cw-document")!.dataset.conversationDocument;
@@ -1455,7 +1541,7 @@ describe("conversation windows", () => {
   });
   it("moves the breadcrumb into window title rows and lists conversation tabs only once the main area is empty", async () => {
     await mount(true);
-    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));
+    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /Audit and fix OSS/ }));
     await waitFor(() => expect(windows()).toHaveLength(1));
     await landed();
     expect(document.querySelector(".topbar .tb-left")).not.toBeNull();
@@ -1479,7 +1565,7 @@ describe("conversation windows", () => {
   });
   it("restores, focuses and closes conversation windows from the tabs without capsules or a replacement draft", async () => {
     await mount(true);
-    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));
+    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /Audit and fix OSS/ }));
     await waitFor(() => expect(windows()).toHaveLength(1));
     await landed();
     drag(document.querySelector(".topbar")!);
@@ -1525,7 +1611,7 @@ describe("conversation windows", () => {
   });
   it("lists tool windows beside conversations and opens a tool or a conversation from the tab bar's +", async () => {
     await mount(true);
-    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /New chat \(empty\)/ }));
+    drag(within(document.querySelector<HTMLElement>("#projectList")!).getByRole("button", { name: /Audit and fix OSS/ }));
     await waitFor(() => expect(windows()).toHaveLength(1));
     await landed();
     drag(document.querySelector(".topbar")!);

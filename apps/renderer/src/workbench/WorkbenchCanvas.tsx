@@ -79,7 +79,7 @@ import { conversationViewLeases } from "../conversation/conversationViews";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConversationWidth } from "../settings/ConversationWidthContext";
 import { useReadingColumn } from "../layout/useReadingColumn";
-import type { ClientInteraction, TurnPreferences, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
+import type { ClientInteraction, TurnPreferences, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, OutboxEntry, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
 import { CHAT_WORKSPACE_ID, isSystemFilePath } from "@omp-studio/client-contract";
 import { sameDraft, useOutbox, type Delivery, type OutboxPrompt } from "../composer/outbox";
 import { SubmissionContext } from "../composer/SubmissionProgress";
@@ -188,9 +188,8 @@ import type { PlanOperationResult } from "../deck/PlanCard";
 import { type PlanActionDetail, type PlanActionId } from "../deck/types";
 import { residentForSession } from "../sidebar/threadRunning";
 import { sidebarProjectOrder } from "../sidebar/projectOrder";
-import { provisionalThreadTitle } from "../sidebar/provisionalThread";
 import { createDraftId, sessionComposerDraftBook, type ComposerDraftRecord } from "../composer/draftStore";
-import { localizeDraftSnapshot } from "../composer/draftSanitize";
+import { draftTitlePreview, localizeDraftSnapshot } from "../composer/draftSanitize";
 import { type ThreadWaitKind } from "../sidebar/threadWait";
 import { connectedSessionId, ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
 import { isNewConversationSurface, shouldShowConversationWelcome } from "../conversation/welcomeGate";
@@ -283,7 +282,7 @@ function formatDiffCount(value: number): string {
   return String(value);
 }
 
-export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftWorktree, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onInspectSkill, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenRecentIds, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftWorktree, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onInspectSkill, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenRecentIds, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onHistoryMutation, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   sessionKind?: SessionKind;
   chatSystemPrompt?: ChatSystemPromptConfig | undefined;
   onChangeSessionKind?: (kind: SessionKind) => void;
@@ -352,17 +351,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   onSlashUi: (ui: SlashNativeUi) => void;
   onDraftSkillsChange?: (names: ReadonlySet<string>, sessionId?: string) => void;
   onUsedSkillsChange?: (identityKey: string, names: ReadonlySet<string>) => void;
-  onSessionTitleMaybeChanged?: () => void;
-  onProvisionalSessionChange?: (state: {
-    readonly sessionId?: SessionId;
-    readonly workspaceId?: WorkspaceId;
-    readonly visible: boolean;
-    readonly title?: string;
-    readonly running: boolean;
-    readonly submitted: boolean;
-    /** The surface stopped owning this session; its unsent draft row is removed. */
-    readonly final?: boolean;
-  }) => void;
+  onHistoryMutation?: () => void;
   /** Refresh Host history after Runtime's `/pin` command persists its global pin file. */
   onPinCompleted?: () => Promise<void>;
   /** BTW 浮窗状态由 AppShell 持有，工作台只负责画它与侧栏页。 */
@@ -384,7 +373,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   composerDraft?: ComposerSnapshot;
   composerDraftOwner?: string;
   onComposerDraftRestored?: (record: ComposerDraftRecord) => void;
-  onComposerSubmitted?: (sessionId: string, title?: string) => void;
+  onComposerSubmitted?: (entry: OutboxEntry, title?: string) => void;
   composerInsertion?: { owner: string | undefined; text: string } | undefined;
   onComposerInsertionApplied?: () => void;
   fileViewerActions?: FileViewerActions;
@@ -449,7 +438,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       persistDraftChanges.current = previousPersistence;
     }
   }, [composerRef, commitDraft, notifyDraftChange, applyingDraft, sessionCurrent]);
-  const [submittedPrompt, setSubmittedPrompt] = useOwnerState<{ readonly sessionId?: SessionId; readonly title: string; readonly submitted?: boolean } | undefined>(scope, undefined);
   const [busy, setBusy] = useOwnerState(scope, false);
 
   const [planSaveBusy, setPlanSaveBusy] = useOwnerState(scope, false);
@@ -615,7 +603,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     restoredDraftOwner.current = undefined;
     const restoredSnapshot = composerDraftRef.current ?? emptySnapshot();
     replaceDraft(restoredSnapshot, { persist: false });
-    setSubmittedPrompt((current) => current !== undefined && selectedSessionId !== undefined && current.sessionId === selectedSessionId ? current : undefined);
     setComposerError(undefined);
     setQueueEdit(undefined);
   }, [scope, selectedSessionId, selectedThreadId, viewIdentity]);
@@ -632,14 +619,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (state.loading || !terminalConversationId || !terminalSessionId) return;
     void sessionAction(() => terminalStore.rebindConversation(terminalConversationId, terminalSessionId, terminalTarget, terminalWorkspace).catch(setTerminalBindingError));
   }, [scope, terminalStore, terminalConversationId, terminalSessionId, terminalTarget, terminalWorkspace, terminalBindings, state.loading]);
-  const submittedPromptTitle = submittedPrompt !== undefined
-    && (
-      submittedPrompt.sessionId === undefined
-      || submittedPrompt.sessionId === snapshot?.sessionId
-      || (selectedSessionId !== undefined && submittedPrompt.sessionId === selectedSessionId)
-    )
-    ? submittedPrompt.title
-    : undefined;
   const rosterAgents = viewedAgents ?? (selectedSessionId === undefined || selectedSessionId === snapshot?.sessionId ? snapshot?.agents : undefined);
   const agentParentSessionId = preview ? `preview:${previewThreadId ?? "current"}` : selectedSessionId ?? snapshot?.sessionId;
   const agentScope = agentSwarmScope(executionTarget.id, workspaceId, agentParentSessionId, preview);
@@ -1203,9 +1182,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             selected = false;
           }
         }
-        // selectBranchedSession refreshes immediately; retain the existing delayed
-        // title/history refresh path for runtimes that omit a session id.
-        onSessionTitleMaybeChanged?.();
+        if (!selected) onHistoryMutation?.();
       }
       setStatusToast(planSaveAndQuitNotice(result, selected, zhRef.current));
       return true;
@@ -1215,7 +1192,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       planSaveBusyRef.current = false;
       setPlanSaveBusy(false);
     }
-  }, [can, client, onBranchedSession, onSessionTitleMaybeChanged, pickPlanSaveTarget]);
+  }, [can, client, onBranchedSession, onHistoryMutation, pickPlanSaveTarget]);
   const commandRows = useMemo(() => Object.values(commands).slice(-20).reverse(), [commands]);
   // The bottom dock's two ledgers read demo fixtures while preview is on, so a
   // reviewer sees the real row types, counts and statuses without a Runtime.
@@ -1235,10 +1212,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   // keeps the old verdict; its queue is a local fixture, never a Host write.
   const composerTarget = { selectedSessionId, sessionCreating: sessionCreating || draftPresetEditable, liveSessionId: snapshot?.sessionId };
   const composerOwner = composerOwnerSessionId(composerTarget) as SessionId | undefined;
-  useEffect(() => {
-    if (submittedPrompt === undefined || submittedPrompt.sessionId !== undefined || composerOwner === undefined) return;
-    setSubmittedPrompt({ ...submittedPrompt, sessionId: composerOwner });
-  }, [scope, composerOwner, submittedPrompt]);
   const draftBook = sessionComposerDraftBook(executionTarget.id, preview);
   const draftsHydrated = useSyncExternalStore(draftBook.subscribePresence, () => draftBook.hydrated);
   const persistenceOwner = composerDraftOwner ?? (preview ? previewThreadId : composerOwner ?? mdi?.document.id);
@@ -1482,31 +1455,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const composerLightState = pendingInteraction !== null || planReview !== undefined || previewDeckActive
     ? "waiting"
     : composerRunning ? "running" : "idle";
-  // Title freezes on the first accepted prompt; later drafts never override it.
-  const provisionalTitle = submittedPromptTitle ?? provisionalThreadTitle(draft.text);
-  const provisionalOwner = composerOwner ?? (!preview ? mdi?.document.id as SessionId | undefined : undefined);
-  const lastComposerOwnerRef = useOwnerRef<SessionId | undefined>(scope, undefined);
-  useEffect(() => {
-    // The surface stopped owning the previous session (session switch or new
-    // chat): report it as hidden one last time. Without this final report an
-    // unsent draft row stays in the sidebar forever — it has no history entry
-    // and no row menu, so only a restart could remove it. Sent conversations
-    // keep their row; the reconciler decides that.
-    const previousOwner = lastComposerOwnerRef.current;
-    lastComposerOwnerRef.current = provisionalOwner;
-    if (!preview && previousOwner !== undefined && previousOwner !== provisionalOwner) {
-      onProvisionalSessionChange?.({ sessionId: previousOwner, visible: false, running: false, submitted: false, final: true });
-    }
-    const visible = textReady || provisionalTitle !== undefined || running;
-    onProvisionalSessionChange?.({
-      ...(provisionalOwner === undefined ? {} : { sessionId: provisionalOwner }),
-      ...(workspaceId === undefined ? {} : { workspaceId: workspaceId as WorkspaceId }),
-      visible,
-      ...(provisionalTitle === undefined ? {} : { title: provisionalTitle }),
-      running,
-      submitted: submittedPrompt?.submitted === true || sessionStreaming,
-    });
-  }, [scope, onProvisionalSessionChange, provisionalTitle, running, provisionalOwner, submittedPromptTitle, submittedPrompt?.submitted, sessionStreaming, textReady, workspaceId, preview]);
   useEffect(() => {
     if (preview || !snapshot || !composerOwner || executionTarget.id) return;
     conversationViewLeases.setOwnerKnown();
@@ -2042,7 +1990,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     clear?: () => void, replaceId?: string) => {
     const { id, sessionId, prompt } = input;
     const source = input.draftId ?? outboxDraftId;
-    const title = provisionalThreadTitle(body.text);
+    const title = draftTitlePreview(body.text);
     handledReturns.current.delete(id);
     outbox.submit(client, input, recovery, entry => {
       if (entry.phase === "cancelled" || entry.phase === "failed" || entry.phase === "removed") {
@@ -2050,7 +1998,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         if (sessionCurrent()) {
           convoRef.current.dropPending(id);
           setComposerSubmitted(false);
-          setSubmittedPrompt(undefined);
           if (entry.phase === "cancelled" && entry.error) setStatusToast(entry.error);
         }
       }
@@ -2067,8 +2014,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       }
       if (entry.phase === "submitted") {
         if (sessionCurrent()) {
-          setSubmittedPrompt(current => current && { ...current, sessionId: bound, submitted: true });
-          onComposerSubmitted?.(bound, title);
+          onComposerSubmitted?.(entry, title);
         } else draftBook.promoteToHistory(bound);
       }
     }, zh, replaceId);
@@ -2080,7 +2026,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (clear) turn.setIntent(undefined);
     setComposerSubmitted(true);
     setSurfaceWelcome(false);
-    if (title) setSubmittedPrompt({ title, ...(sessionId && { sessionId }) });
     const pending: PendingUser = {
       requestId: id, text: prompt.text, draft: recovery.text, doc: body.doc, status: "pending",
       ...(sessionId && { sessionId }),
@@ -2211,7 +2156,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       await sessionWait(() => waitReceipt(client, handle.requestId, null));
       if (JSON.stringify(takeComposerSnapshot().doc) === JSON.stringify(payload.doc)) replaceDraft(emptySnapshot());
       await sessionWait(() => reloadConversation.current());
-      onSessionTitleMaybeChanged?.();
+      onHistoryMutation?.();
     } catch (error) {
       setComposerError(hostErrorMessage(error, zh ? "执行失败，草稿已保留。" : "Execution failed. Your draft is preserved."));
     } finally { setExecuting(false); }
@@ -2812,7 +2757,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       if (result?.phase === "removed") {
         convo.dropPending(id);
         setPendingRows(rows => rows.filter(row => row.requestId !== id));
-        if (!result.sessionId) { setComposerSubmitted(false); setSubmittedPrompt(undefined); }
+        if (!result.sessionId) setComposerSubmitted(false);
       }
       if (action === "stop" && result?.phase === "dispatching" && result.sessionId &&
           result.sessionId === composerOwner && sessionCurrent() && abortAllowed) await stopTurn();

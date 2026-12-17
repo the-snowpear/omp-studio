@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { MemoryClientTransport } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientEvent, ConversationSubmission, OutboxEntry, SessionId, WorkspaceId } from "@omp-studio/client-contract";
 import { ConversationCoordinator } from "../src/conversation-coordinator.js";
+import { DeliveryJournal } from "../src/delivery-journal.js";
 
 const sessionId = "created" as SessionId;
 const workspaceId = "project" as WorkspaceId;
@@ -388,3 +392,41 @@ for (const trigger of ["approval", "queued"] as const) {
     assert.equal(calls.length, 1);
   });
 }
+
+test("OutboxEntry.submittedAt is fixed at first admission, persisted in DeliveryJournal across restart, and preserved on retry", async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), "omp-outbox-submitted-at-"));
+  let coord1: ConversationCoordinator | undefined;
+  let coord2: ConversationCoordinator | undefined;
+  t.after(async () => {
+    await coord2?.close();
+    await coord1?.close();
+    await rm(profile, { recursive: true, force: true });
+  });
+  const owner = {};
+  const journal1 = await DeliveryJournal.open(profile);
+  coord1 = new ConversationCoordinator(
+    async () => { throw new Error("offline"); },
+    journal1,
+  );
+  const first = await coord1.admit(owner, message("sub-ts-1"));
+  assert.equal(typeof first.submittedAt, "string");
+  assert.ok(Number.isFinite(Date.parse(first.submittedAt!)));
+  const originalSubmittedAt = first.submittedAt;
+  // Wait for job failure to settle and persist.
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  await coord1.close();
+  coord1 = undefined;
+
+  // Reopen journal in a fresh Host process and verify submittedAt survives restart and retry unchanged.
+  const journal2 = await DeliveryJournal.open(profile);
+  coord2 = new ConversationCoordinator(
+    async () => { throw new Error("still-offline"); },
+    journal2,
+  );
+  const restored = coord2.list().find((entry) => entry.id === "sub-ts-1");
+  assert.equal(restored?.submittedAt, originalSubmittedAt);
+
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  const retried = await coord2.admit(owner, { ...message("sub-ts-1"), retry: true });
+  assert.equal(retried.submittedAt, originalSubmittedAt, "retry must preserve original first-admission submittedAt");
+});

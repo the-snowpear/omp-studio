@@ -181,5 +181,6 @@ export type FacadeSubscriptions = {
     | "publication" | "connection" | "conversation" | "conversationResync"
     | "telemetry" | "btw" | "tan" | "computer" | "residents" | "residentTerminalOutcomes"
     | "interaction" | "gitProgress" | "outbox" | "evaluations" | "gitExternal" | "githubProgress"
+    | "history"
   ]?: Unsubscribe | undefined;
 };

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { PublicAuthorityIdentity, RuntimeInstallState, SessionId, WorkspaceId } from "@omp-studio/client-contract";
+import type { ClientEvent, PublicAuthorityIdentity, RuntimeInstallState, SessionId, StateVersion, WorkspaceId } from "@omp-studio/client-contract";
 import { StudioHostClientFacade, createDefaultHostDiagnosticsFactory } from "../src/index.js";
-import type { HostBackend } from "@omp-studio/studio-host";
+import type { CatalogChangeEvent, HostBackend } from "@omp-studio/studio-host";
 
 test("history.list stably puts pinned sessions first before applying the limit", async () => {
   const facade = new StudioHostClientFacade({
@@ -184,4 +184,188 @@ test("content reads negotiate the current session and never forward a handle to 
     await read(locate, AbortSignal.abort());
     assert.deepEqual(sent, ["live:locate", "archive:locate", "archive:locate"]);
   } finally { await facade.close(); }
+});
+
+test("new Host exposes historyDirectory capability, directoryIndex/directoryDetails queries, and per-subscriber history.changed opt-in", async () => {
+  let emitCatalogChange: ((change: CatalogChangeEvent) => void) | undefined;
+  let emitResidents: ((model: import("@omp-studio/client-contract").ResidentsReadModel) => void) | undefined;
+  const facade = new StudioHostClientFacade({
+    authority: {
+      authorityId: "auth-dir" as PublicAuthorityIdentity["authorityId"],
+      authorityEpoch: 9 as PublicAuthorityIdentity["authorityEpoch"],
+    },
+    platform: "win32",
+    arch: "x64",
+    backend: {} as HostBackend,
+    capabilityManifest: () => undefined,
+    commandManifest: () => undefined,
+    residents: {
+      list: () => ({ residents: [], generatedAt: "2026-08-23T00:00:00.000Z" }),
+      onChanged: (listener) => { emitResidents = listener; return () => { emitResidents = undefined; }; },
+    },
+    catalog: {
+      list: async () => [],
+      onChanged: (listener) => { emitCatalogChange = listener; return () => { emitCatalogChange = undefined; }; },
+      directoryIndex: async (input) => ({
+        workspaceRevision: 3,
+        detailsRevision: 2,
+        entries: [
+          {
+            sessionId: "sess-a",
+            title: "Hello directory",
+            status: input.status ?? "active",
+            pinned: true,
+            startedAt: "2026-08-23T00:00:00.000Z",
+            lastActiveAt: "2026-08-23T01:00:00.000Z",
+            localBranchCount: 2,
+          },
+        ],
+        extraEntries: [],
+        totalSessions: 1,
+      }),
+      directoryDetails: async (input) => ({
+        detailsRevision: 2,
+        rows: input.sessionIds.map((id) => ({
+          sessionId: id,
+          branches: [
+            { branchId: "leaf-1", leafId: "leaf-1", depth: 1, firstPrompt: "Branch 1", lastActiveAt: "2026-08-23T01:00:00.000Z", isActive: true },
+            { branchId: "leaf-2", leafId: "leaf-2", depth: 1, firstPrompt: "Branch 2", lastActiveAt: "2026-08-23T00:30:00.000Z", isActive: false },
+          ],
+        })),
+      }),
+    },
+    diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async (): Promise<RuntimeInstallState> => ({ status: "installed", signature: "unknown" }),
+  });
+
+  try {
+    // 1) New Client <-> New Host capability + queries.
+    const boot = await facade.bootstrap();
+    assert.equal(boot.historyDirectory, true);
+
+    const idx = await facade.query({
+      queryName: "history.directoryIndex",
+      input: { workspaceId: "ws-1" as WorkspaceId, status: "active" },
+    });
+    assert.ok(idx.ok);
+    assert.equal(idx.result.authorityId, "auth-dir");
+    assert.equal(idx.result.authorityEpoch, 9);
+    assert.equal(idx.result.workspaceRevision, 3);
+    assert.equal(idx.result.detailsRevision, 2);
+    assert.equal(idx.result.entries[0]!.localBranchCount, 2);
+    assert.ok(idx.result.entries[0]!.historyId.startsWith("hist-"));
+    assert.ok(idx.result.entries[0]!.threadId.startsWith("thread-"));
+
+    const details = await facade.query({
+      queryName: "history.directoryDetails",
+      input: { workspaceId: "ws-1" as WorkspaceId, sessionIds: ["sess-a" as SessionId] },
+    });
+    assert.ok(details.ok);
+    assert.equal(details.result.detailsRevision, 2);
+    assert.equal(details.result.rows[0]!.branches.length, 2);
+    assert.equal(details.result.rows[0]!.branches[0]!.sessionId, "sess-a");
+
+    // 2) Single-point input validation rejects invalid inputs.
+    const tooManyDetails = await facade.query({
+      queryName: "history.directoryDetails",
+      input: {
+        workspaceId: "ws-1" as WorkspaceId,
+        sessionIds: Array.from({ length: 17 }, (_, i) => `s-${i}` as SessionId),
+      },
+    });
+    assert.equal(tooManyDetails.ok, false);
+    if (!tooManyDetails.ok) assert.equal(tooManyDetails.error.code, "INVALID_ARGUMENT");
+
+    // 3) Logical connection-level opt-in: old subscriber receives same-cursor state.changed,
+    //    new subscriber receives full history.changed, zero cursor gap!
+    const oldEvents: ClientEvent[] = [];
+    const newEvents: ClientEvent[] = [];
+    const offOld = facade.subscribe({ scope: "all" }, (event) => oldEvents.push(event));
+    const offNew = facade.subscribe({ scope: "all" }, (event) => newEvents.push(event), { acceptHistoryChanged: true });
+
+    emitCatalogChange?.({
+      globalRevision: 1,
+      workspaceId: "ws-1",
+      workspaceRevision: 4,
+      detailsRevision: 2,
+      sessionIds: ["sess-a"],
+      reason: "title",
+    });
+
+    assert.equal(newEvents.length, 1);
+    assert.equal(oldEvents.length, 1);
+    assert.equal(newEvents[0]!.kind, "history.changed");
+    assert.equal(oldEvents[0]!.kind, "state.changed");
+    assert.equal(oldEvents[0]!.cursor, newEvents[0]!.cursor, "projected state.changed must occupy the exact same cursor");
+    assert.equal(oldEvents[0]!.authorityEpoch, newEvents[0]!.authorityEpoch);
+    assert.equal(oldEvents[0]!.stateVersion, 0 as StateVersion);
+
+    // Unsubscribe the new client -> historySubscriberCount drops to 0 -> no more history.changed emitted!
+    offNew();
+    emitCatalogChange?.({
+      globalRevision: 2,
+      workspaceId: "ws-1",
+      workspaceRevision: 5,
+      detailsRevision: 2,
+      sessionIds: ["sess-a"],
+      reason: "updated",
+    });
+    assert.equal(oldEvents.length, 1, "when no subscriber opts in, catalog changes emit nothing");
+
+    // Next real event advances cursor cleanly right after cursor 1 -> cursor 2!
+    emitResidents?.({
+      residents: [{
+        sessionId: "sess-a" as SessionId,
+        workspaceId: "ws-1" as WorkspaceId,
+        phase: "running",
+        pendingMessages: 0,
+        lastActivityAt: "2026-08-23T01:01:00.000Z",
+      }],
+      generatedAt: "2026-08-23T01:01:00.000Z",
+    });
+    assert.equal(oldEvents.length, 2);
+    assert.equal(oldEvents[1]!.kind, "residents.changed");
+    assert.equal(Number(oldEvents[1]!.cursor), Number(oldEvents[0]!.cursor) + 1);
+    offOld();
+  } finally {
+    await facade.close();
+  }
+});
+
+test("legacy Host without directoryIndex omits historyDirectory and fails closed while keeping history.list intact", async () => {
+  const facade = new StudioHostClientFacade({
+    authority: {
+      authorityId: "auth-legacy" as PublicAuthorityIdentity["authorityId"],
+      authorityEpoch: 1 as PublicAuthorityIdentity["authorityEpoch"],
+    },
+    platform: "win32",
+    arch: "x64",
+    backend: {} as HostBackend,
+    capabilityManifest: () => undefined,
+    commandManifest: () => undefined,
+    catalog: {
+      list: async () => [
+        { sessionId: "legacy-1", title: "Legacy row", modifiedAt: "2026-08-23T01:00:00.000Z", messageCount: 1, status: "active" },
+      ],
+    },
+    diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async (): Promise<RuntimeInstallState> => ({ status: "installed", signature: "unknown" }),
+  });
+
+  try {
+    const boot = await facade.bootstrap();
+    assert.equal(boot.historyDirectory, undefined);
+    const dir = await facade.query({
+      queryName: "history.directoryIndex",
+      input: { workspaceId: "ws-1" as WorkspaceId },
+    });
+    assert.equal(dir.ok, false);
+    if (!dir.ok) assert.equal(dir.error.code, "CAPABILITY_UNAVAILABLE");
+
+    const list = await facade.query({ queryName: "history.list", input: {} });
+    assert.ok(list.ok);
+    assert.equal(list.result.entries[0]?.sessionId, "legacy-1");
+  } finally {
+    await facade.close();
+  }
 });

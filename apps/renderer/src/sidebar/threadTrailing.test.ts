@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { I18nProvider } from "../i18n";
 import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
 import {
+  forkBadgeClearPx,
   resolveThreadTrailingState,
+  trailingClearPx,
   trailingHoverMode,
   type ThreadTrailingInput,
   type ThreadTrailingState,
@@ -60,6 +62,16 @@ describe("thread trailing priority", () => {
       "keep", "keep", "keep", "reveal", "reveal", "reveal", "reveal", "reveal", "reveal",
     ]);
   });
+
+  it("scales title fade clearance to short timestamps, dates, status chips, and folded fork counts", () => {
+    const shortTime = trailingClearPx({ kind: "time", label: "7m" }, true);
+    const fullDate = trailingClearPx({ kind: "time", label: "2026/12/10" }, true);
+    expect(shortTime).toBeLessThan(28);
+    expect(fullDate).toBeGreaterThan(56);
+    expect(trailingClearPx({ kind: "time", label: "7m" }, true, 6)).toBe(forkBadgeClearPx(6));
+    expect(forkBadgeClearPx(12)).toBeGreaterThan(forkBadgeClearPx(6));
+    expect(trailingClearPx({ kind: "completed" }, true)).toBeLessThan(trailingClearPx({ kind: "completed" }, false));
+  });
 });
 
 describe("ThreadTrailingSlot", () => {
@@ -73,7 +85,7 @@ describe("ThreadTrailingSlot", () => {
     [{ kind: "wait", waitKind: "approval" }, "amber", "待确认"],
     [{ kind: "wait", waitKind: "plan" }, "purple", "待审核"],
     [{ kind: "wait", waitKind: "ask" }, "blue", "待回答"],
-    [{ kind: "completed" }, "gray", "本轮已结束"],
+    [{ kind: "completed" }, "gray", "已完成"],
     [{ kind: "new-draft" }, "gray", "草稿"],
   ] as const)("renders %j as an accessible %s status capsule", (state, tone, label) => {
     const { getByRole } = render(localizedSlot(state));
@@ -115,15 +127,15 @@ describe("ThreadTrailingSlot", () => {
     });
     const { container, getByRole, getAllByRole, rerender } = render(view("zh"));
     const icon = getByRole("img", { name: "有未发送草稿" });
-    expect(getAllByRole("status").map(slot => slot.textContent)).toEqual(["草稿", "本轮已结束", "待审核"]);
+    expect(getAllByRole("status").map(slot => slot.textContent)).toEqual(["草稿", "已完成", "待审核"]);
 
     rerender(view("en"));
     expect(getByRole("img", { name: "Unsent draft" })).toBe(icon);
-    expect(getAllByRole("status").map(slot => slot.textContent)).toEqual(["Draft", "Turn ended", "Pending Review"]);
+    expect(getAllByRole("status").map(slot => slot.textContent)).toEqual(["Draft", "Completed", "Pending Review"]);
 
     rerender(view("zh"));
     expect(getByRole("img", { name: "有未发送草稿" })).toBe(icon);
-    expect(getAllByRole("status").map(slot => slot.textContent)).toEqual(["草稿", "本轮已结束", "待审核"]);
+    expect(getAllByRole("status").map(slot => slot.textContent)).toEqual(["草稿", "已完成", "待审核"]);
     expect(container.querySelectorAll(".t-meta.is-draft")).toHaveLength(1);
   });
 });

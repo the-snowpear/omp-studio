@@ -184,7 +184,7 @@ export class SshRemoteTransport implements ClientTransport {
       const envelope = value as { contextId?: string; event?: ClientEvent };
       if (envelope.contextId === contextId && envelope.event) for (const listener of listeners) listener(envelope.event);
     });
-    await this.peer.request("subscribe", { contextId, input: { scope: "all" } });
+    await this.peer.request("subscribe", { contextId, input: { scope: "all", historyEvents: true } });
     return {
       bootstrap: () => this.peer.request("bootstrap", { contextId }),
       query: (input, signal) => this.peer.request("query", { contextId, input }, undefined, signal),
@@ -205,7 +205,7 @@ export class SshRemoteTransport implements ClientTransport {
   async close(): Promise<void> { this.peer.close(connectionCancelled(this.noun)); await this.#termination; }
 
   #ensureSubscription(): Promise<unknown> {
-    this.#subscription ??= this.peer.request("subscribe", { scope: "all" });
+    this.#subscription ??= this.peer.request("subscribe", { scope: "all", historyEvents: true });
     return this.#subscription;
   }
 }

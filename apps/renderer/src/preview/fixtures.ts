@@ -801,8 +801,9 @@ export function findPreviewProject(id: string, zh = isZh()): PreviewProject | un
   return getPreviewProjects(zh).find((project) => project.id === id);
 }
 
-export function findPreviewThread(id: string, zh = isZh()): { project: PreviewProject; thread: PreviewThread } | undefined {
+export function findPreviewThread(id: string, zh = isZh(), projectId?: string): { project: PreviewProject; thread: PreviewThread } | undefined {
   for (const project of [...getPreviewProjects(zh), getPreviewChatProject(zh)]) {
+    if (projectId && project.id !== projectId) continue;
     const thread = project.threads.find((entry) => entry.id === id);
     if (thread) return { project, thread };
   }

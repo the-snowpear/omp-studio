@@ -8,8 +8,8 @@ import { MAX_SESSION_HEADER_BYTES, readSessionHeaderPrefix, SESSION_HEADER_PREFI
 import { sameWorkspacePath, workspacePathKey } from "./workspace-path.js";
 
 const STUDIO_SESSION_ORIGIN = "studio-host";
-const SESSION_PINS_FILENAME = "session-pins.json";
-const DEFAULT_MAX_SESSION_BYTES = 512 * 1024 * 1024;
+export const SESSION_PINS_FILENAME = "session-pins.json";
+export const DEFAULT_MAX_SESSION_BYTES = 512 * 1024 * 1024;
 
 /** Optional pin metadata must never be able to make history discovery unbounded. */
 export const SESSION_PINS_MAX_BYTES = 64 * 1024;
@@ -99,7 +99,7 @@ export interface SessionCatalogOptions {
   prefixBytes?: number;
 }
 
-interface ParsedHeader {
+export interface ParsedSessionHeader {
   parentFile?: string;
   branchOf?: string;
   forkPointId?: string;
@@ -114,6 +114,8 @@ interface ParsedHeader {
   cwd?: string;
   forkedFromSessionId?: string;
 }
+
+type ParsedHeader = ParsedSessionHeader;
 
 export function defaultOmpSessionsRoot(environment: NodeJS.ProcessEnv = process.env): string {
   return resolve(defaultOmpAgentDir(environment), "sessions");
@@ -321,7 +323,7 @@ function attachWorkspaceLineage(entries: Array<ConsideredFile & { entry: Session
 
 /** Propagate each visible leaf towards its root once. A shared prefix has no
  * unique owner. Metadata after a reply (e.g. a tool result) follows that reply. */
-function indexPathOwners(nodes: ReadonlyMap<string, ApprovalNode>, branches: readonly SessionCatalogBranch[]) {
+export function indexPathOwners(nodes: ReadonlyMap<string, ApprovalNode>, branches: readonly SessionCatalogBranch[]): Map<string, string | null> {
   const owners = new Map<string, string | null>();
   for (const branch of branches) {
     if (!branch.leafId) continue;
@@ -427,7 +429,7 @@ async function mapConcurrent<T, R>(items: readonly T[], limit: number, run: (ite
  * files are intentionally treated as an empty set so history discovery never
  * becomes unavailable because of optional metadata.
  */
-async function loadPinnedSessionIds(agentDir: string): Promise<ReadonlySet<string>> {
+export async function loadPinnedSessionIds(agentDir: string): Promise<ReadonlySet<string>> {
   const pinPath = join(agentDir, SESSION_PINS_FILENAME);
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
@@ -474,15 +476,15 @@ function sameWorkspaceCwd(left: string, right: string): boolean {
   return sameWorkspacePath(left, right);
 }
 
-function classifyOrigin(value: string | undefined): CatalogSessionOrigin {
+export function classifyOrigin(value: string | undefined): CatalogSessionOrigin {
   if (value === STUDIO_SESSION_ORIGIN) return "studio";
   if (value === undefined) return "cli";
   return "unknown";
 }
 
-async function listCandidateFiles(
+export async function listCandidateFiles(
   root: string,
-  note: (code: SessionCatalogDiagnosticCode) => void,
+  note: (code: SessionCatalogDiagnosticCode) => void = () => {},
 ): Promise<string[]> {
   let entries: Dirent<string>[];
   try {
@@ -521,7 +523,7 @@ async function listCandidateFiles(
   return files.sort();
 }
 
-async function listArchivedCandidateFiles(root: string): Promise<string[]> {
+export async function listArchivedCandidateFiles(root: string): Promise<string[]> {
   // The cold-archive tree may simply not exist yet; that is not a diagnostic.
   let entries: Dirent<string>[];
   try {
@@ -553,7 +555,7 @@ async function listArchivedCandidateFiles(root: string): Promise<string[]> {
   return files.sort();
 }
 
-async function readSessionHeader(
+export async function readSessionHeader(
   file: string,
   byteLimit: number,
   maxSessionBytes: number,
@@ -570,7 +572,7 @@ async function readSessionHeader(
   return header;
 }
 
-function parseCatalogPrefix(text: string): ParsedHeader | undefined {
+export function parseCatalogPrefix(text: string): ParsedHeader | undefined {
   let titleSlot: string | undefined;
   let headerTitle: string | undefined;
   let latestTitleChange: string | undefined;
@@ -649,7 +651,7 @@ function parseCatalogPrefix(text: string): ParsedHeader | undefined {
   return buildParsedHeader();
 }
 
-interface ApprovalNode {
+export interface ApprovalNode {
   visible?: boolean;
   prompt?: string;
   at?: string;
@@ -660,6 +662,23 @@ interface ApprovalNode {
   /** Tail outcome for `type === "message"` entries along the active branch. */
   messageOutcome?: "error" | "other";
 }
+
+export interface IncrementalActivityState {
+  passedForkPoint: boolean;
+  branches?: SessionCatalogBranch[];
+  firstPrompt?: string;
+  bytes: number;
+  size: number;
+  mtimeMs: number;
+  ino: string;
+  nodes: Map<string, ApprovalNode>;
+  leaf: string | null;
+  lastSelfSelected: string | null;
+  waiting: boolean;
+  lastTurnError: boolean;
+  lastActivityAt?: string;
+}
+
 interface ApprovalScan {
   passedForkPoint: boolean;
   branches?: SessionCatalogBranch[];
@@ -677,7 +696,7 @@ interface ApprovalScan {
 }
 const approvalCache = new Map<string, ApprovalScan>();
 
-function branchWaitingForApproval(nodes: ReadonlyMap<string, ApprovalNode>, leaf: string | null): boolean {
+export function branchWaitingForApproval(nodes: ReadonlyMap<string, ApprovalNode>, leaf: string | null): boolean {
   const resolved = new Set<string>();
   const results = new Set<string>();
   const seen = new Set<string>();
@@ -694,7 +713,7 @@ function branchWaitingForApproval(nodes: ReadonlyMap<string, ApprovalNode>, leaf
   return false;
 }
 
-function branchLastTurnError(nodes: ReadonlyMap<string, ApprovalNode>, leaf: string | null): boolean {
+export function branchLastTurnError(nodes: ReadonlyMap<string, ApprovalNode>, leaf: string | null): boolean {
   const seen = new Set<string>();
   for (let id = leaf; id !== null && !seen.has(id);) {
     seen.add(id);
@@ -706,7 +725,7 @@ function branchLastTurnError(nodes: ReadonlyMap<string, ApprovalNode>, leaf: str
   return false;
 }
 
-function scanBranches(nodes: ReadonlyMap<string, ApprovalNode>, activeLeafId: string | null): SessionCatalogBranch[] {
+export function scanBranches(nodes: ReadonlyMap<string, ApprovalNode>, activeLeafId: string | null): SessionCatalogBranch[] {
   const nearest = new Map<string, string | null>();
   const ends = new Set<string>();
   const visibleParent = new Map<string, string | null>();
@@ -840,12 +859,142 @@ function sessionIdFromReference(value: unknown): string | undefined {
   return /^[A-Za-z0-9-]{1,128}$/u.test(id) ? id : undefined;
 }
 
-function sanitizeTitle(value: string | undefined): string | undefined {
+/**
+ * Incremental activity scanner parameterized by external cache state and lossless
+ * string `ino` (NTFS 64-bit inodes exceed `Number.MAX_SAFE_INTEGER`).
+ */
+export async function scanSessionActivityIncremental(
+  file: string,
+  stat: { readonly size: number; readonly mtimeMs: number; readonly ino: string },
+  prior: IncrementalActivityState | undefined,
+  forkPointId?: string,
+): Promise<IncrementalActivityState> {
+  const { size, mtimeMs, ino } = stat;
+  const cached = prior !== undefined && prior.ino === ino ? prior : undefined;
+  if (cached !== undefined && cached.size === size && cached.mtimeMs === mtimeMs) return cached;
+  const append = cached !== undefined && size > cached.size;
+  const nodes = new Map(append ? cached.nodes : []);
+  let leaf = append ? cached.leaf : null;
+  let lastSelfSelected = append ? cached.lastSelfSelected : null;
+  let bytes = append ? cached.bytes : 0;
+  let lastActivityAt = append ? cached.lastActivityAt : undefined;
+  let firstPrompt = append ? cached.firstPrompt : undefined;
+  let passedForkPoint = append ? cached.passedForkPoint : forkPointId === undefined;
+  if (size === 0) {
+    return {
+      passedForkPoint,
+      bytes: 0,
+      size: 0,
+      mtimeMs,
+      ino,
+      nodes,
+      leaf: null,
+      lastSelfSelected: null,
+      waiting: false,
+      lastTurnError: false,
+    };
+  }
+  const input = createReadStream(file, { start: bytes, end: size - 1 });
+  let parts: Buffer[] = [];
+  let partBytes = 0;
+  try {
+    for await (const chunk of input) {
+      const buffer = chunk as Buffer;
+      let start = 0;
+      for (let end = buffer.indexOf(10); end >= 0; end = buffer.indexOf(10, start)) {
+        const tail = buffer.subarray(start, end);
+        const line = (parts.length ? Buffer.concat([...parts, tail], partBytes + tail.length) : tail).toString("utf8");
+        bytes += partBytes + tail.length + 1;
+        parts = [];
+        partBytes = 0;
+        start = end + 1;
+        let row: unknown;
+        try { row = JSON.parse(line); } catch { continue; }
+        if (!isRecord(row)) continue;
+        if (row.type === "message" || (row.type === "custom_message" && row.display === true)) {
+          const time = normalizeTimestamp(typeof row.timestamp === "string" ? row.timestamp : undefined);
+          if (time && (!lastActivityAt || time > lastActivityAt)) lastActivityAt = time;
+        }
+        if (row.type === "session" || row.type === "title" || typeof row.id !== "string") continue;
+        const node: ApprovalNode = { parentId: typeof row.parentId === "string" ? row.parentId : null };
+        if (row.type === "custom" && isRecord(row.data) && typeof row.data.toolCallId === "string") {
+          if (row.customType === "tool_approval_requested") {
+            node.request = {
+              toolCallId: row.data.toolCallId,
+              ...(typeof row.data.parentToolCallId === "string" ? { parentToolCallId: row.data.parentToolCallId } : {}),
+            };
+          } else if (row.customType === "tool_approval_resolved") {
+            node.resolved = row.data.toolCallId;
+          }
+        } else if (row.type === "message" && isRecord(row.message)) {
+          node.messageOutcome = row.message.role === "assistant" && row.message.stopReason === "error" ? "error" : "other";
+          if (row.message.role === "toolResult" && typeof row.message.toolCallId === "string") {
+            node.result = row.message.toolCallId;
+          }
+        }
+        if (isRecord(row.message) && (row.message.role === "user" || row.message.role === "assistant")) {
+          const { role, stopReason, content } = row.message;
+          const discarded = role === "assistant" && (stopReason === "error" || stopReason === "aborted");
+          node.visible = !discarded || (typeof content === "string" ? !!content.trim() :
+            Array.isArray(content) && content.some(part => isRecord(part) && (
+              part.type === "toolCall" || part.type === "image" ||
+              (part.type === "text" && typeof part.text === "string" && !!part.text.trim()) ||
+              (part.type === "thinking" && typeof part.thinking === "string" && !!part.thinking.trim())
+            )));
+          const time = normalizeTimestamp(typeof row.timestamp === "string" ? row.timestamp : undefined);
+          if (time) node.at = time;
+          if (role === "user") {
+            const text = typeof content === "string" ? content : Array.isArray(content)
+              ? content.find(part => isRecord(part) && part.type === "text" && typeof part.text === "string" && part.text.trim())?.text
+              : undefined;
+            const prompt = typeof text === "string" ? sanitizeTitle(text.trimStart()) : undefined;
+            if (prompt) {
+              node.prompt = prompt;
+              if (passedForkPoint) firstPrompt ??= prompt;
+            }
+          }
+        }
+        if (row.id === forkPointId) passedForkPoint = true;
+        nodes.set(row.id, node);
+        leaf = row.activeLeafId === null ? null : typeof row.activeLeafId === "string" ? row.activeLeafId : row.id;
+        if (leaf === row.id) lastSelfSelected = row.id;
+      }
+      if (start < buffer.length) {
+        const remaining = buffer.subarray(start);
+        parts.push(remaining);
+        partBytes += remaining.length;
+      }
+    }
+  } finally {
+    input.destroy();
+  }
+  if (leaf !== null && !nodes.has(leaf)) leaf = lastSelfSelected;
+  const waiting = branchWaitingForApproval(nodes, leaf);
+  const lastTurnError = branchLastTurnError(nodes, leaf);
+  const branches = scanBranches(nodes, leaf);
+  return {
+    passedForkPoint,
+    ...(branches.length ? { branches } : {}),
+    ...(firstPrompt ? { firstPrompt } : {}),
+    bytes,
+    size,
+    mtimeMs,
+    ino,
+    nodes,
+    leaf,
+    lastSelfSelected,
+    waiting,
+    lastTurnError,
+    ...(lastActivityAt ? { lastActivityAt } : {}),
+  };
+}
+
+export function sanitizeTitle(value: string | undefined): string | undefined {
   const title = value?.split(/\r?\n/u)[0]?.replace(/[\x00-\x1f\x7f]/gu, "").trim();
   return title === undefined || title.length === 0 ? undefined : title.slice(0, 240);
 }
 
-function normalizeTimestamp(value: string | undefined): string | undefined {
+export function normalizeTimestamp(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;

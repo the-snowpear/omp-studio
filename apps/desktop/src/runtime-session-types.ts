@@ -1,7 +1,7 @@
 /** Shared options for resident coordination and single Runtime workers. */
 import type { spawn } from "node:child_process";
 import type { Socket } from "node:net";
-import type { RuntimeContainmentPort, SessionLeaseStore, WindowsBridgeAclPort, WorkspaceRegistry } from "@omp-studio/studio-host";
+import type { CatalogMutationHint, RuntimeContainmentPort, SessionLeaseStore, WindowsBridgeAclPort, WorkspaceRegistry } from "@omp-studio/studio-host";
 import type { ChatSystemPromptConfig, OperatorStateSnapshot, SessionKind } from "@omp-studio/studio-protocol";
 import type { DesktopRuntimeSession, DesktopRuntimeSessionContext, DesktopRuntimeSessionPort } from "./host-composition.js";
 import type { HostLog } from "./host-log.js";
@@ -52,6 +52,8 @@ export interface DesktopRuntimeSessionPortOptions {
   readonly spawnProcess?: typeof spawn;
   /** Host-owned diagnostic log; omitted in tests that do not care about files. */
   readonly log?: HostLog;
+  /** Optional catalog mutation sink notified when titles, identities or turns update. */
+  readonly onCatalogMutated?: (hint: CatalogMutationHint) => void;
   /** Process containment; defaults to a Windows Job or POSIX process group. */
   readonly containment?: RuntimeContainmentPort;
   /** Studio protocol versions the Host supports; defaults to the protocol default. */

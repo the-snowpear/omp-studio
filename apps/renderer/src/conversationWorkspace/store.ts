@@ -3,8 +3,6 @@ import { conversationPanelId, type DockPinMode, type DockTarget } from "../dock/
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { SessionHistoryEntry, StudioClient, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { SessionArchiveCoordinator } from "../sidebar/sessionArchiveCoordinator";
-import { ProjectHistoryStore } from "../sidebar/useProjectHistories";
-import { ProvisionalThreadStore } from "../sidebar/provisionalThread";
 import { WorkbenchWindows, type WindowLayout, type WorkbenchWindow } from "../dock/windows";
 import { clampFloat } from "../dock/model";
 import { DocumentHosts } from "./hosts";
@@ -14,9 +12,13 @@ import { activeLanguage, isZh, translate } from "../i18n";
 import { createDraftId, hasPersistableDraft, sessionComposerDraftBook } from "../composer/draftStore";
 import { snapTree, WINDOW_MINIMUM, type SnapRatios, type SnapNode, type SnapTemplate, type WindowSnapLayout } from "../dock/snap";
 import type { PathRequest } from "../workbench/types";
+import type { SidebarDirectory } from "./useDirectory";
+import type { ActionRow, RowAction } from "../sidebar/directory/view";
 
 type ConversationActionKind = "rename" | "fork" | "handoff" | "compact" | "export" | "archive" | "delete";
-export type ConversationAction = { id: string; kind: "path"; request: PathRequest } | { id: string; kind: ConversationActionKind; entry: SessionHistoryEntry; workspaceId: string };
+export type ConversationAction = { id: string; kind: "path"; request: PathRequest }
+  | { id: string; kind: "directory"; action: RowAction; target: ActionRow }
+  | { id: string; kind: ConversationActionKind; entry: SessionHistoryEntry; workspaceId: string };
 export const WORKSPACE_STORAGE_KEY = "omp.conversation-workspace.v1";
 type WorkspaceMetadata = Omit<ConversationWorkspaceLayout, "views" | "snap" | "snapAssistCell">;
 const initial = (): WorkspaceMetadata => ({ version: 4, coordinateVersion: 1, documents: [], activeViewId: null, activeDocumentId: null, sidebarWidth: 272, sidebarVisible: true, panelWidth: 480, bottomHeight: 240, railCollapsed: false });
@@ -63,31 +65,39 @@ export class ConversationWorkspaceStore {
   readonly windows = this.manager.focus;
   readonly hosts = new DocumentHosts();
   readonly shellBridge = new WorkbenchShellBridge();
+  private readonly directoryListeners = new Set<() => void>();
+  private source: SidebarDirectory | undefined;
+  get directory() { return this.source; }
+  getDirectory = () => this.source;
+  subscribeDirectory = (listener: () => void) => {
+    this.directoryListeners.add(listener);
+    return () => { this.directoryListeners.delete(listener); };
+  };
+  attachDirectory(directory: SidebarDirectory | undefined) {
+    this.source = directory;
+    for (const listener of this.directoryListeners) listener();
+  }
   private catalogs = new Map<string | null, WorkspaceListReadModel>();
   private archives = new Map<string | null, SessionArchiveCoordinator>();
-  private histories = new Map<string | null, ProjectHistoryStore>();
-  private provisionals = new Map<string | null, ProvisionalThreadStore>();
   private documentClients = new Map<string, { client: StudioClient; prepared: boolean }>();
   deletedPreviewSessions: ReadonlySet<string> = new Set();
   deletionNotice: { readonly title: string; readonly cleanupWarning?: string | undefined; readonly preview?: boolean } | null = null;
   catalog(target: string | null) { return this.catalogs.get(target); }
   rememberCatalog(target: string | null, value: WorkspaceListReadModel) { this.catalogs.set(target, value); }
-  history(target: string | null) { let value = this.histories.get(target); if (!value) { value = new ProjectHistoryStore(target); this.histories.set(target, value); } return value; }
   archive(target: string | null) {
     let coordinator = this.archives.get(target);
     if (!coordinator) {
-      coordinator = new SessionArchiveCoordinator(this.history(target), this.provisional(target), () => {
+      coordinator = new SessionArchiveCoordinator(target, () => {
         const active = this.state.activeDocumentId;
         return (active && this.hosts.existing(active)?.surface) || document;
       }, (workspaceId, ids) => {
-        // A provisional document may have acquired its final identity while the move ran.
+        // A document awaiting its catalog entry may have acquired its final identity while the move ran.
         this.removeSessionViews(target, workspaceId, ids, translate(activeLanguage(), "menu.newThread"));
-      });
+      }, () => this.directory);
       this.archives.set(target, coordinator);
     }
     return coordinator;
   }
-  provisional(target: string | null) { let value = this.provisionals.get(target); if (!value) { value = new ProvisionalThreadStore(); this.provisionals.set(target, value); } return value; }
   cancelDrag?: (() => void) | undefined;
   private legacyCoordinates = false;
   get geometry() { return this.manager.geometry; }
@@ -322,7 +332,8 @@ export class ConversationWorkspaceStore {
     draftTitle: string,
     keepPageDocument?: string,
   ) {
-    const documents = this.metadata.documents.filter(({ ref }) => ref.targetId === targetId && (
+    const documents = this.metadata.documents.filter(({ ref }) => ref.targetId === targetId
+      && (!workspaceId || !ref.workspaceId || ref.workspaceId === workspaceId) && (
       this.demo ? identities.has(ref.previewThreadId ?? "")
         : identities.has(ref.sessionId ?? "") || identities.has(ref.historyId ?? "") || identities.has(ref.threadId ?? "")
           || (!ref.sessionId && identities.has(ref.draftId ?? ""))
@@ -374,6 +385,13 @@ export class ConversationWorkspaceStore {
     if (!view) return null;
     const document = this.documentFor(view)!;
     this.actions.set(document.id, { id: createDraftId(), kind: "path", request });
+    this.publish(false);
+    return view;
+  }
+  requestDirectoryAction(ref: ConversationRef, title: string, target: ActionRow, action: RowAction) {
+    const view = this.openFromDirectory(ref, title);
+    if (!view) return null;
+    this.actions.set(this.documentFor(view)!.id, { id: createDraftId(), kind: "directory", target, action });
     this.publish(false);
     return view;
   }
