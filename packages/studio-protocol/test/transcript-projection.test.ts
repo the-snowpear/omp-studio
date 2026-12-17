@@ -167,6 +167,38 @@ test("clipped known copies can be rebuilt but never regain a raw attachment acti
   assert.doesNotMatch(JSON.stringify(result), /private-id|secret-first|secret-second/u);
 });
 
+test("shell dispatches use the first and final file contents only when there is no observed net change", () => {
+  const edit = (oldText: string, newText: string, extra = {}) => ({
+    tool: "edit", mode: "execute", exitCode: 0, inner: { path: "a.ts", oldText, newText, ...extra },
+  });
+  const one = edit("one", "two"), last = edit("two", "three");
+  const summary = (toolCommands: unknown[], changes?: unknown[]) =>
+    extractBoundedChangesSummary("bash", { toolCommands, changes })?.files;
+  assert.deepEqual(summary([one, last]), [{ path: "a.ts", op: "update", add: 1, del: 1 }]);
+  assert.deepEqual(summary([one, edit("two", "one")]), []);
+  assert.deepEqual(summary([one, edit("two", "one", { op: "delete" })]),
+    [{ path: "a.ts", op: "delete", partial: true }]);
+  assert.deepEqual(summary([one, last], [edit("one", "three\nfour", { diff: "-one\n+three\n+four" })]),
+    [{ path: "a.ts", op: "update", add: 2, del: 1 }]);
+  assert.deepEqual(summary([edit("a\nb\nc\nd", "intermediate"), edit("intermediate", "a\nC\nc\nd\ne")], []),
+    [{ path: "a.ts", op: "update", add: 2, del: 1 }]);
+});
+
+test("logical resource writes never masquerade as project files via resolved paths", () => {
+  const resolvedPath = "C:\\workspace\\alpha-plan.md";
+  for (const scheme of ["local", "xd", "omp", "cfg", "proc", "agent"]) {
+    const path = scheme + "://alpha-plan.md";
+    for (const args of [{ path }, { file_path: path }, { transportPath: path }]) {
+      assert.deepEqual(extractBoundedChangesSummary("write", { resolvedPath }, false, args)?.files, []);
+      assert.deepEqual(extractBoundedChangesSummary("edit", { resolvedPath, diff: "+internal" }, false, args)?.files, []);
+    }
+    assert.deepEqual(extractBoundedChangesSummary("edit", { perFileResults: [{ path, resolvedPath, diff: "+internal" }] })?.files, []);
+    assert.deepEqual(extractBoundedChangesSummary("ast_edit", { applied: true, fileReplacements: [{ path: resolvedPath, count: 1 }] }, false, { path })?.files, []);
+  }
+  assert.deepEqual(extractBoundedChangesSummary("write", { resolvedPath }, false, { path: "alpha-plan.md", content: "x" })?.files,
+    [{ path: "C:/workspace/alpha-plan.md", op: "create", add: 1, del: 0 }]);
+});
+
 test("the producer resolves a parent's net write, restoration and partial nested apply before fitting", () => {
   const write = (content: string) => ({ mode: "execute", tool: "write", exitCode: 0,
     args: { path: "same.ts", content }, inner: { resolvedPath: "same.ts" } });
@@ -174,7 +206,8 @@ test("the producer resolves a parent's net write, restoration and partial nested
   const toolCommands = [one, two];
   assert.deepEqual(extractBoundedChangesSummary("bash", { changes: [two], toolCommands })?.files,
     [{ path: "same.ts", op: "create", add: 2, del: 0 }]);
-  assert.deepEqual(extractBoundedChangesSummary("bash", { toolCommands }), { state: "empty", files: [] });
+  assert.deepEqual(extractBoundedChangesSummary("bash", { toolCommands }),
+    { state: "confirmed", files: [{ path: "same.ts", op: "create", partial: true }] });
   const apply = { mode: "execute", tool: "resolve", exitCode: 1, inner: {
     action: "apply", sourceToolName: "ast_edit", sourceResultDetails: { applied: true, fileReplacements: [{ path: "other", count: 4 }] },
   } };

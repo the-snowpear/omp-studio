@@ -106,6 +106,30 @@ test("encoded slices make scalar-safe progress through quotes, control character
   assert.equal(reset.offset, 0);
 });
 
+test("deferred plans keep only a bounded title and evidence of the structured body", () => {
+  const title = "Review the branch", planContent = "# " + "p".repeat(250 * 1024);
+  const inner = { title, planContent, planFilePath: "local://branch-plan.md" };
+  const propose = { tool: "propose", mode: "execute", exitCode: 0, inner };
+  for (const toolName of ["propose", "bash", "eval", "write"]) {
+    const details = toolName === "propose" ? inner : toolName === "write" ? { xdev: propose } :
+      { toolCommands: [propose, { ...propose, mode: "help" }, { ...propose, exitCode: 1 }] };
+    const tool = projectToolResultCore({ toolCallId: "plan", toolName, details }, "plan");
+    const result = fitTranscriptFrame([message([text("x".repeat(800 * 1024)), tool])], frame, authority)!;
+    const block = (result.items[0] as ConversationMessageItem).content[1];
+    assert.ok(block?.type === "toolResult" && block.omissions?.data?.state === "deferred");
+    const shell = block.data as { title?: string; planSummary?: { title?: string; planFilePath?: string; hasPlanContent?: boolean } };
+    if (toolName === "propose") assert.equal(shell.title, title);
+    assert.equal(shell.planSummary?.title, title);
+    assert.equal(shell.planSummary?.planFilePath, inner.planFilePath);
+    assert.equal(shell.planSummary?.hasPlanContent, true);
+    assert.ok(transcriptEncodedBytes(shell) < 1024);
+    assert.ok(transcriptEncodedBytes(result) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+    const { ref, version } = block.omissions.data.ref;
+    assert.deepEqual(authority.resolve(ref, version), { itemId: "answer", toolCallId: "plan", part: "data" });
+    assert.ok(publicField(tool, "data")!.includes(planContent));
+  }
+});
+
 test("large same-turn prose retains PNG pixels, async identity, projection and confirmed changes", () => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZ8AAAAASUVORK5CYII=";
   const tool = projectToolResultCore({ toolCallId: "build", toolName: "edit", details: {

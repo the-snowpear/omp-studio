@@ -500,6 +500,10 @@ export class StudioStateProjector {
 			snapshot.plan = {
 				status: plan.status,
 				...(plan.planFilePath ? { planReference: plan.planFilePath } : {}),
+				...(plan.status === "review" || plan.reviewHidden ? { reviewHidden: !!plan.reviewHidden } : {}),
+				...(plan.body && plan.body.length > PLAN_BODY_MAX_CHARS
+					? { bodyTruncated: true as const, bodyRef: this.#modeService.reviewDocument?.ref }
+					: {}),
 				...(plan.title ? { title: plan.title } : {}),
 				...(plan.body ? { body: truncatePlanBody(plan.body) } : {}),
 			};

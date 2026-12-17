@@ -1,5 +1,5 @@
 import type {
-  ContentLocation, ContentOmission, DeferredContentRef, SessionTranscriptReadBlockBase,
+  ContentLocation, ContentOmission, DeferredContentRef, JsonValue, SessionTranscriptReadBlockBase,
   SessionTranscriptReadBlockInput, SessionTranscriptReadBlockResult, ToolProjection,
 } from "@omp-studio/studio-protocol";
 import { INLINE_BLOCK_BYTES } from "./expandedBlocksCache";
@@ -15,6 +15,15 @@ export type OmittedField = {
 export type BlockScope = Pick<SessionTranscriptReadBlockBase, "sessionId" | "agentId" | "childSessionId">;
 export type BlockQuery = (input: SessionTranscriptReadBlockInput, signal: AbortSignal) => Promise<SessionTranscriptReadBlockResult>;
 export type BlockPage = SessionTranscriptReadBlockResult;
+/** A one-shot structured document needs the whole referenced JSON value,
+ * even when its escaped representation exceeds the inline display limit. */
+export type BlockReadMode = boolean | "complete";
+
+export function parseBlockField(text: string): JsonValue {
+  // Legacy references may carry plain text instead of a serialized JSON value.
+  try { return JSON.parse(text) as JsonValue; }
+  catch { return text; }
+}
 
 export function fieldProjection(target: OmittedField) {
   return target.toolProjection ?? target.omission?.ref?.toolProjection;
@@ -101,23 +110,32 @@ export class BlockReader {
     return result;
   }
 
-  async read(offset: number, inline = false) {
+  async read(offset: number, inline: BlockReadMode = false) {
     this.cancel();
     const { signal } = this.controller = new AbortController();
-    let page = await this.page(offset, signal);
-    if (!inline || page.totalBytes > INLINE_BLOCK_BYTES) return page;
+    const requested = inline === "complete" ? this.target.omission?.ref : undefined;
+    const limit = requested?.totalBytes ?? INLINE_BLOCK_BYTES;
+    const next = async (offset: number) => {
+      const page = await this.page(offset, signal);
+      if (requested && (requested.version !== page.version || page.totalBytes > limit)) {
+        throw new Error("Public document changed");
+      }
+      return page;
+    };
+    let page = await next(offset);
+    if (!inline || page.totalBytes > limit) return page;
     let text = page.text;
     let proof = page.argumentsVerbatim;
     let restarted = false;
     while (page.nextOffset !== undefined) {
       const source = page.source, version = page.version;
-      page = await this.page(page.nextOffset, signal);
+      page = await next(page.nextOffset);
       if (!page.argumentsVerbatim || source !== page.source || version !== page.version) proof = undefined;
       if (page.restartedFromZero) {
         if (restarted) throw new Error("Public projection changed repeatedly");
         restarted = true;
       }
-      if (page.totalBytes > INLINE_BLOCK_BYTES) return page;
+      if (page.totalBytes > limit) return page;
       text = page.restartedFromZero ? page.text : text + page.text;
     }
     const { argumentsVerbatim: _sliceEvidence, ...full } = page;

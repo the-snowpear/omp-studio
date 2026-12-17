@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { extractBoundedChangesSummary, type JsonValue } from "@omp-studio/studio-protocol";
 import type { AssistantSegment, ToolView } from "../../conversationViewModel";
+import { buildChangesDockMeter } from "../../ChangesDockMeter";
 import { sessionFileDiffs } from "../../sessionDiff";
 import { collectTurnFileChanges } from "../../turnChanges";
 import { applyHydratedOverlay, normalizeToolEnvelope } from "../envelope";
@@ -51,6 +52,16 @@ describe("settled file changes", () => {
     const changed = call("bash", { changes: [net], toolCommands: [first, second] });
     expect(collectTurnFileChanges(batch(changed))).toMatchObject([{ path, add: 1, del: 1 }]);
     expect(sessionFileDiffs(batch(changed)).get(path)?.hunks).toHaveLength(1);
+    const nested = call("bash", { toolCommands: [first, second] });
+    expect(collectTurnFileChanges(batch(nested))).toMatchObject([{ path, add: 1, del: 1 }]);
+    expect(sessionFileDiffs(batch(nested)).get(path)?.hunks[0]?.lines).toMatchObject([
+      { mark: "-", text: "first" }, { mark: "+", text: "last" },
+    ]);
+    const noSnapshots = call("bash", { toolCommands: [net, net] });
+    expect(extractChanges(noSnapshots).map(change => change.file)).toEqual([{ path, op: "update", partial: true }]);
+    expect(sessionFileDiffs(batch(noSnapshots)).get(path)).toMatchObject({
+      hunks: [{ operation: "update", lines: [] }], partial: true, truncated: true,
+    });
     const back = dispatch("edit", { path, oldText: "second", newText: "first" });
     expect(extractChanges(call("bash", { toolCommands: [first, back] }))).toEqual([]);
     expect(extractChanges(call("bash", { changes: [], toolCommands: [first, back] }))).toEqual([]);
@@ -69,6 +80,27 @@ describe("settled file changes", () => {
     const data = { toolCommands: [dispatch("edit", { perFileResults: rows }, 1)] };
     expect(collectTurnFileChanges(batch(call("bash", data)))).toMatchObject([{ path, add: 1, del: 0, partial: true }]);
     expect(extractChanges({ ...call("edit", { perFileResults: [] }), arguments: { path, diff: "+1│wrong" } })).toEqual([]);
+  });
+
+  it("keeps pre-frame write totals when only arguments are omitted or content is missing", () => {
+    const tool = call("write", { resolvedPath: path });
+    const args = { path, content: "x\n".repeat(125_000) };
+    const summary = extractBoundedChangesSummary("write", tool.result!.data, false, args)!;
+    const result = { ...tool.result!, changesSummary: summary };
+    const location = { itemId: "A", toolCallId: tool.toolCallId, part: "arguments" } as const;
+    const ref = { ref: "runtime.1", part: "arguments", source: "runtime", version: "v", totalBytes: JSON.stringify(args).length } as const;
+    const compressed: ToolView = { ...tool, result, arguments: { path, content: "x" },
+      omittedFields: [{ location, omission: { state: "deferred", ref } }] };
+    for (const view of [compressed, { ...tool, result, arguments: { path } }]) {
+      expect(extractChanges(view)).toMatchObject([{ summaryOnly: true, file: { path, add: 125001, del: 0 } }]);
+      expect(collectTurnFileChanges(batch(view))).toMatchObject([{ path, add: 125001, del: 0, status: "added" }]);
+      const files = collectTurnFileChanges(batch(view));
+      expect(buildChangesDockMeter({ files, preview: false, marks: true, zh: false }).label).toBe("1 file · +125001");
+      expect(sessionFileDiffs(batch(view)).get(path)).toEqual({ hunks: [], truncated: true });
+    }
+    const restored = applyHydratedOverlay(normalizeToolEnvelope(compressed), { arguments: args }).tool;
+    expect(extractChanges(restored)[0]?.summaryOnly).toBeUndefined();
+    expect(collectTurnFileChanges(batch(restored))).toEqual(collectTurnFileChanges(batch(compressed)));
   });
 
   it("keeps pre-frame totals before and after a 250 KiB structured field is restored", () => {

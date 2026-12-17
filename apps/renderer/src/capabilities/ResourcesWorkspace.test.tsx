@@ -54,6 +54,30 @@ beforeEach(() => { receipts.values.clear(); localStorage.clear(); window.history
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState({}, "", "/"); });
 
 describe("local resource workspace", () => {
+  it("reports exactly one result per plan file, including a missing file in an already open editor", async () => {
+    const result = vi.fn();
+    const client = clientWith((kind, input) => {
+      if (kind === "resource.local.list") return { files: FILES, truncated: false };
+      if (input.uri === "local://missing-plan.md") throw new Error("Plan file missing");
+      return { uri: input.uri, version: VERSION, text: "Current plan" };
+    });
+    const view = (name: string, request: number) => <I18nProvider forcedLanguage="zh">
+      <LocalFilesPane client={client} available sessionId="s" initialName={name} requestId={request} onOpenResult={result} />
+    </I18nProvider>;
+    const mounted = render(view("local://PLAN.md", 1));
+    await ready();
+    expect(result).toHaveBeenCalledExactlyOnceWith(true);
+    mounted.rerender(view("local://missing-plan.md", 2));
+    await waitFor(() => expect(result.mock.calls).toEqual([[true], [false]]));
+    expect(editor().value).toBe("Current plan");
+    expect(client.command.mock.calls.filter(([name]) => name === "resource.local.open").map(([, input]) => input.uri))
+      .toEqual(["local://PLAN.md", "local://missing-plan.md"]);
+    mounted.unmount();
+    result.mockClear();
+    render(view("local://missing-plan.md", 3));
+    await waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith(false));
+  });
+
   it("opens the caller's target, searches real files, and saves to the original URI with its version", async () => {
     const client = clientWith();
     render(surface(client, "s", false, true, "notes.md"));

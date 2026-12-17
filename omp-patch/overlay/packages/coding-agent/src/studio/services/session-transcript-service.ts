@@ -62,6 +62,7 @@ import {
 	type ConversationItem,
 	type ConversationRole,
 	type ConversationTranscriptPage,
+	type DeferredContentRef,
 	type TranscriptContentCursor,
 	type SessionTranscriptReadBlockInput,
 	type SessionTranscriptReadBlockResult,
@@ -92,6 +93,7 @@ export type StudioToolResultResolver = (
 ) => Extract<ConversationContentBlock, { type: "toolResult" }> | undefined;
 export type StudioSessionTranscriptContext = {
 	projections?: DeferredProjectionStore;
+	reviewDocument?: () => { ref: DeferredContentRef; text: string } | undefined;
 	toolResult?: StudioToolResultResolver;
 	runtimeEpoch: number;
 	sessionId: string;
@@ -651,6 +653,7 @@ export function projectConversationBranch(
 
 export type ConversationTranscriptSource = ProjectionScope & {
 	projections?: DeferredProjectionStore;
+	reviewDocument?: StudioSessionTranscriptContext["reviewDocument"];
 	toolResult?: StudioToolResultResolver;
 	branchLeafId: string;
 	branch: readonly SessionEntry[];
@@ -864,6 +867,12 @@ export function durableProjection(
 	};
 }
 
+function publicBlockSlice(ref: DeferredContentRef, text: string, input: SessionTranscriptReadBlockInput) {
+	const page = readBlockSlice(ref, Buffer.from(text), input);
+	if (!page) throw new StudioSessionTranscriptError("INVALID_ARGUMENT", "Invalid block offset");
+	return page;
+}
+
 export function readConversationTranscriptBlock(
 	source: ConversationTranscriptSource,
 	input: SessionTranscriptReadBlockInput,
@@ -879,6 +888,10 @@ export function readConversationTranscriptBlock(
 	const authority = source.projections?.authority(source) ?? runtimeAuthority(source, secret);
 	const at = input.relocate ?? authority.resolve(input.ref, input.version);
 	if (!at) throw staleBlock("source_switched");
+	// A review is ephemeral: only its current signed handle may read it. No
+	// relocation by item ID can turn an old submission into an editable draft.
+	const document = input.ref && at.part === "text" ? source.reviewDocument?.() : undefined;
+	if (document && document.ref.ref === input.ref) return publicBlockSlice(document.ref, document.text, input);
 	const onBranch = (id: string) => source.branch.some(entry => entry.id === id);
 	const indexed = indexConversationBranch(source.branch).find(entry => entry.itemId === at.itemId);
 	const item = indexed
@@ -899,9 +912,7 @@ export function readConversationTranscriptBlock(
 		throw blockUnavailable();
 	}
 	if (input.version !== undefined && input.version !== ref.version) throw staleBlock("ref_version_mismatch");
-	const result = readBlockSlice(ref, Buffer.from(field.text), input);
-	if (!result) throw new StudioSessionTranscriptError("INVALID_ARGUMENT", "Invalid block offset");
-	return result;
+	return publicBlockSlice(ref, field.text, input);
 }
 
 /** Signed opaque cursor for the active session branch. Independent of agent.transcript.read. */
@@ -962,6 +973,7 @@ export class StudioSessionTranscriptService {
 		return {
 			runtimeEpoch: context.runtimeEpoch,
 			...(context.projections && { projections: context.projections }),
+			...(context.reviewDocument && { reviewDocument: context.reviewDocument }),
 			...(context.toolResult ? { toolResult: context.toolResult } : {}),
 			sessionId,
 			branchLeafId: leafId,

@@ -18,6 +18,8 @@ export interface FileOpenIntent extends FileReference {
   ownerId?: string;
   targetId?: string | null;
   onOpened?: () => void;
+  /** The caller can display an archived document when the original cannot be opened. */
+  onUnavailable?: () => void;
   rect?: { x: number; y: number; width: number; height: number };
   /** Preferred dock region when opening a new file tab (default: floating window). */
   region?: "right" | "float";

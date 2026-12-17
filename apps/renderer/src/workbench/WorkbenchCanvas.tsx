@@ -21,6 +21,7 @@ import { useWorkbenchResizers } from "../layout/useWorkbenchResizers";
 import { useWorkbenchBranches } from "../git/useWorkbenchBranches";
 import { WorkbenchBranchMenu } from "../git/WorkbenchBranchMenu";
 import { FileDockInstances } from "../files/FileDockInstances";
+import { fileKind, parseFileReference } from "../files/fileTypes";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
 import { TanDockInstances } from "../tan/TanDockInstances";
 import { tanPanelId } from "../dock/types";
@@ -62,6 +63,7 @@ import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import { buildRemoteHostBadge } from "../workspaces/remoteHostBadge";
 import { AppSelect } from "../AppSelect";
 import { PlanExecutionPicker, useNativePlanReview } from "../deck/PlanExecutionPicker";
+import { usePlanNavigation } from "./usePlanNavigation";
 import { WorktreeLaunchGate } from "../workspaces/SessionWorktreesPane";
 import { WorktreeLaunchCard } from "../workspaces/WorktreeLaunchCard";
 import { worktreeCardProps, type DraftWorktreeChoice } from "../workspaces/draftWorktreeLaunch";
@@ -162,7 +164,7 @@ import { projectAgentTestRuns, rerunTestPrompt } from "../conversation/agentTest
 import { revealConversationTarget } from "../conversation/conversationReveal";
 import { useConversation } from "../conversation/useConversation";
 import type { PendingUser } from "../conversation/conversationViewModel";
-import { tailInterrupted } from "../conversation/conversationViewModel";
+import { tailInterrupted, timelineStructureToken } from "../conversation/conversationViewModel";
 import { snapshotFromEditorFill, userMessageRestoreDisabledReason, type UserMessageEditorFill } from "../conversation/userMessageRestore";
 import { forkSupportFromManifest, useConversationTreeActions, type ForkDestination } from "../conversation/useConversationTreeActions";
 import type { ForkOpenMode } from "../conversation/ForkDialog";
@@ -522,11 +524,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const localFilesOpened = usePanelOpened("local-files");
   const spillOpened = usePanelOpened("spill-output");
   const [spill, setSpill] = useOwnerState<{ uri: string; scope: string; serial: number }>(scope);
-  const [localRequest, setLocalRequest] = useOwnerState<{ name: string; scope: string; serial: number }>(scope);
-  const [planDialogOpen, setPlanDialogOpen] = useOwnerState(scope, false);
+  const [localRequest, setLocalRequest] = useOwnerState<{
+    name: string; scope: string; serial: number; onOpenResult?: (opened: boolean) => void;
+  }>(scope);
   const [rememberedPlan, setRememberedPlan] = useOwnerState<{ title: string; body: string } | undefined>(scope, undefined);
-  const [selectedPlanDoc, setSelectedPlanDoc] = useOwnerState<{ title: string; body: string } | undefined>(scope, undefined);
-  const planDialogOriginRef = useOwnerRef<HTMLElement | null>(scope, null);
   const partialAsk = useOwnerRef<InteractionResponseValue | undefined>(scope, undefined);
   const [previewSkip, setPreviewSkip] = useOwnerState(scope, 0);
   const [previewDeckKind, setPreviewDeckKind] = useOwnerState<"plan" | "ask" | null>(scope, null);
@@ -534,8 +535,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const [askDeckLeaving, setAskDeckLeaving] = useOwnerState(scope, false);
   useEffect(() => {
     setRememberedPlan(undefined);
-    setSelectedPlanDoc(undefined);
-    setPlanDialogOpen(false);
   }, [scope, selectedSessionId, previewThreadId]);
   // 预览模式的排队栏演示：t1「跟踪上游 pi-web 更新到 omp-web」流式中显示 fixture
   // 两条消息；操作只改本地列表，不触 Host（AGENTS.md 预览规则）。
@@ -1128,7 +1127,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       if (feedback) {
         return submitPlanDecision("refine", feedback);
       }
-      const ok = await sessionWait(() => submitPlanDecision("dismiss"));
+      // Older runtimes require non-empty feedback on refine. They cannot reopen a closed card.
+      const decision = snapshot?.plan?.reviewHidden === undefined ? "dismiss" : "refine";
+      const ok = await sessionWait(() => submitPlanDecision(decision));
       if (ok) {
         setStatusToast(zhRef.current ? "请在输入框写下修改意见" : "Write your requested changes in the input box");
         queueMicrotask(() => { if (sessionCurrent()) composerInputRef.current?.focus(); });
@@ -1151,7 +1152,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     } finally {
       if (compacting) onCompactPending?.(false, token);
     }
-  }, [scope, onCompactPending, submitPlanDecision]);
+  }, [scope, onCompactPending, submitPlanDecision, snapshot?.plan?.reviewHidden]);
   /** 收集「保存并退出」的目标路径：桌面端经白名单 IPC 走 Main 的原生另存为
       对话框（默认 `<工作区>/PLAN.md`，返回工作区相对路径）；浏览器 dev /
       测试环境回退 window.prompt。Electron 渲染进程不支持 prompt，旧 preload
@@ -1336,86 +1337,35 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     resyncRequired: Boolean(connection?.resyncRequired),
     runtimeConnected,
   });
-  const planReview = !pureChat && !preview && snapshot?.plan?.status === "review" ? snapshot.plan : undefined;
+  const currentPlan = !pureChat && !preview && executionMatches ? snapshot?.plan : undefined;
+  const planReview = currentPlan?.status === "review" ? currentPlan : undefined;
   const planReviewDisabled = planReviewDeckDisabled({
     resyncRequired: Boolean(connection?.resyncRequired),
     runtimeConnected,
     canRespond: can("mode.plan.review.respond"),
   });
-  const liveReviewKey = pendingInteraction || planReview === undefined
-    ? ""
-    : `${planReview.planReference ?? ""}:${planReview.title ?? ""}:${planReview.body ?? ""}`;
+  const liveReviewVisible = !pendingInteraction && planReview !== undefined;
   const previewPlanThread = preview === true && previewThreadId === "t3";
   const previewDeckActive = previewPlanThread && previewDeckKind !== null;
   const previewPlanActive = previewDeckActive && previewDeckKind === "plan";
-  // `planReview` 是 `snapshot.plan`，每次 operator 状态更新都是新对象，所以直接
-  // 依赖它会在整个评审期间每帧往 state 写一个全新对象，React 永远无法 bail out。
-  // 按内容签名依赖，值真的变了才写；对象本身从 ref 读，不参与依赖比较。
-  const planReviewRef = useOwnerRef(scope, planReview);
-  planReviewRef.current = planReview;
-  const planReviewContentKey = planReview === undefined
-    ? ""
-    : `${planReview.title ?? "Plan"}|${planReview.body ?? ""}`;
+  // Rely on the public fields, not the transient operator snapshot object.
+  const reviewTitle = planReview?.title, reviewBody = planReview?.body;
   useEffect(() => {
-    if (planReviewContentKey === "") return;
-    const current = planReviewRef.current;
-    if (current === undefined) return;
-    setRememberedPlan({ title: current.title ?? "Plan", body: current.body ?? "" });
-  }, [scope, planReviewContentKey]);
+    if (reviewTitle !== undefined || reviewBody !== undefined) {
+      setRememberedPlan({ title: reviewTitle ?? "Plan", body: reviewBody ?? "" });
+    }
+  }, [scope, reviewTitle, reviewBody]);
   const previewPlanFixture = useMemo(() => {
     const item = getPreviewDeckItems(zh).find((entry) => entry.kind === "plan");
     return item?.kind === "plan" ? { title: item.title, body: item.body } : undefined;
   }, [zh]);
-  const transcriptPlan = useMemo(() => collectLatestPlanDocument(convo.rows), [convo.rows]);
+  const planStructure = timelineStructureToken(convo.rows);
+  const transcriptPlan = useMemo(() => collectLatestPlanDocument(convo.rows), [planStructure]);
   const planView = preview
     ? (previewPlanThread ? previewPlanFixture : transcriptPlan)
     : planReview === undefined
-      ? (selectedPlanDoc ?? rememberedPlan ?? transcriptPlan)
+      ? (rememberedPlan ?? transcriptPlan)
       : { title: planReview.title ?? "Plan", body: planReview.body ?? "" };
-  useEffect(() => {
-    if (liveReviewKey.length > 0) return;
-    if (!previewPlanActive) setPlanDialogOpen(false);
-  }, [scope, liveReviewKey, previewPlanActive]);
-  const planViewRef = useOwnerRef(scope, planView);
-  planViewRef.current = planView;
-  const planStatus = snapshot?.plan?.status;
-  const openPlanFromConversation = useCallback((origin: HTMLElement, doc?: { readonly title: string; readonly body: string }) => {
-    planDialogOriginRef.current = origin;
-    setSelectedPlanDoc(doc ? { title: doc.title, body: doc.body } : undefined);
-    if (preview || planStatus === "review") {
-      setPlanDialogOpen(true);
-      return;
-    }
-    if (doc !== undefined) {
-      setPlanDialogOpen(true);
-      return;
-    }
-    if (planStatus === "active" || planStatus === "paused") {
-      void sessionAction(() => run("mode.plan.review.open", {}));
-      return;
-    }
-    if (planViewRef.current !== undefined) {
-      setPlanDialogOpen(true);
-      return;
-    }
-    void sessionAction(() => run("mode.plan.review.open", {}));
-  }, [scope, planStatus, preview, run]);
-  const previewPlanTitle = previewPlanFixture?.title ?? "Plan";
-  const hasPlanReview = planReview !== undefined;
-  const activePlanReviewTitle = planReview?.title;
-  const planLink = useMemo(
-    () => ({
-      onOpen: openPlanFromConversation,
-      ...(activePlanReviewTitle
-        ? { title: activePlanReviewTitle }
-        : previewPlanThread
-          ? { title: previewPlanTitle, ...(previewPlanFixture?.body ? { body: previewPlanFixture.body } : {}) }
-          : {}),
-      ...(previewPlanThread ? { demo: true as const } : {}),
-      ...((hasPlanReview || previewPlanThread) ? { attachEvenWithoutPropose: true as const } : {}),
-    }),
-    [activePlanReviewTitle, hasPlanReview, openPlanFromConversation, previewPlanFixture?.body, previewPlanThread, previewPlanTitle],
-  );
   const textReady = !snapshotIsEmpty(draft);
   const conversationLive = executionMatches && (
     hasLiveActivityProgress(convo.state) ||
@@ -1548,10 +1498,18 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     setSpill(previous => ({ uri, scope: resourceScope, serial: (previous?.serial ?? 0) + 1 }));
     dock.store.dispatch({ type: "open", panel: "spill-output" });
   }, [scope, dock.store, resourceScope]);
-  const openLocalFiles = useCallback((name = "") => {
-    setLocalRequest(previous => ({ name, scope: resourceScope, serial: (previous?.serial ?? 0) + 1 }));
+  const openLocalFiles = useCallback((name = "", onUnavailable?: () => void) => {
+    const onOpenResult = (opened: boolean) => {
+      const fallback = onUnavailable;
+      onUnavailable = undefined;
+      if (opened || !fallback) return;
+      if (!localFilesOpened) dock.store.dispatch({ type: "hide", panels: ["local-files"] });
+      fallback();
+    };
+    setLocalRequest(previous => ({ name, scope: resourceScope, serial: (previous?.serial ?? 0) + 1,
+      ...(onUnavailable && { onOpenResult }) }));
     dock.store.dispatch({ type: "open", panel: "local-files" });
-  }, [scope, dock.store, resourceScope]);
+  }, [scope, dock.store, resourceScope, localFilesOpened]);
   const runWindow = useRunWindow(activityStatus !== null, runWindowKey);
   const activity = activityStatus === null
     ? undefined
@@ -1784,6 +1742,37 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   }, [sessionWait, client, workspaceId, onSelectThread, sessionCurrent, setStatusToast, t]);
   const canReadResources = preview || (resourceAvailable && !!resourceSessionId && can("resource.read"));
   const canOpenLocal = preview || (resourceAvailable && !!resourceSessionId && can("resource.local.open") && can("resource.local.list"));
+  const navigation = usePlanNavigation(scope, resourceScope, convo.state.generation, {
+    plan: currentPlan,
+    previewReview: previewPlanActive,
+    reopen: !preview && resourceAvailable && can("mode.plan.review.open") ? () => run("mode.plan.review.open", {}) : undefined,
+    openFile(path, onUnavailable) {
+      if (preview || fileKind(path) !== "markdown") return false;
+      if (path.startsWith("local://")) {
+        if (!canOpenLocal) return false;
+        openLocalFiles(path, onUnavailable);
+        return true;
+      }
+      const file = parseFileReference(path);
+      if (!workspaceId || pureChat || !file) return false;
+      return openFileInViewer({ ...file, workspaceId, targetId: executionTarget.id, onUnavailable });
+    },
+  });
+  const { expanded: planDialogOpen, setExpanded: setPlanDialogOpen, originRef: planDialogOriginRef } = navigation;
+  useEffect(() => {
+    if (!liveReviewVisible && !previewPlanActive) setPlanDialogOpen(false);
+  }, [liveReviewVisible, previewPlanActive, setPlanDialogOpen]);
+  const recoverable = currentPlan?.reviewHidden ? currentPlan : planReview;
+  const hasPlanReview = recoverable !== undefined;
+  const activePlanReviewTitle = recoverable?.title;
+  const planLink = useMemo(() => ({
+    onOpen: navigation.openHistory, onSelect: navigation.select,
+    liveBody: planReview?.bodyRef, planFilePath: recoverable?.planReference,
+    ...(activePlanReviewTitle ? { title: activePlanReviewTitle } : previewPlanThread ? previewPlanFixture : {}),
+    ...(previewPlanThread ? { demo: true as const } : {}),
+    ...((hasPlanReview || previewPlanThread) ? { attachEvenWithoutPropose: true as const } : {}),
+  }), [activePlanReviewTitle, hasPlanReview, navigation.openHistory, navigation.select, planReview?.bodyRef?.ref,
+    recoverable?.planReference, previewPlanFixture, previewPlanThread]);
   const resources = useMemo<ResourceRoutes>(() => ({
     preview,
     read: canReadResources ? openSpill : undefined,
@@ -2590,8 +2579,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return;
     }
     if (ui === "plan-review") {
-      if (preview || snapshot?.plan?.status === "review") {
-        setPlanDialogOpen(true);
+      if (preview || planReview) {
+        if (preview && !previewPlanActive) navigation.openHistory(null, planView);
+        else setPlanDialogOpen(true);
         return;
       }
       if (snapshot?.plan?.status === "active" || snapshot?.plan?.status === "paused") {
@@ -2599,10 +2589,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         return;
       }
       if (planView !== undefined) {
-        setPlanDialogOpen(true);
+        navigation.openHistory(null, planView);
         return;
       }
-      if (!preview) void sessionAction(() => run("mode.plan.review.open", {}));
+      void sessionAction(() => run("mode.plan.review.open", {}));
       return;
     }
     if (ui === "session-tree") {
@@ -2974,11 +2964,15 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             ) : planReview ? (
               <PlanReviewDeck key={planExecution.details?.reviewId ?? snapshot?.sessionId}
                 options={planExecution.details?.options}
-                onSaveMarkdown={!preview && snapshot?.sessionId && planExecution.details?.reviewId && can("mode.plan.review.save")
-                  ? markdown => run("mode.plan.review.save", { sessionId: snapshot.sessionId, reviewId: planExecution.details!.reviewId!, markdown }, true) : undefined}
+                onSaveMarkdown={navigation.complete && !preview && snapshot?.sessionId && planExecution.details?.reviewId && can("mode.plan.review.save")
+                  ? async markdown => {
+                    const saved = await run("mode.plan.review.save", { sessionId: snapshot.sessionId, reviewId: planExecution.details!.reviewId!, markdown }, true);
+                    if (saved) navigation.saved(markdown);
+                    return saved;
+                  } : undefined}
                 executionControl={nativePlanEnabled ? <PlanExecutionPicker details={planExecution.details} role={planExecution.role} onChange={planExecution.setRole} loading={planExecution.loading} error={planExecution.error} disabled={planSaveBusy || !planExecution.details?.available} /> : undefined}
                 title={planReview.title ?? "Plan"}
-                body={planReview.body ?? ""}
+                body={navigation.reviewBody}
                 expanded={planDialogOpen}
                 onExpandedChange={setPlanDialogOpen}
                 originRef={planDialogOriginRef}
@@ -3004,10 +2998,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 disabled={interactionDisabled}
               />
             ) : null}
-            {((!preview && planReview === undefined) || (preview && !previewPlanActive)) && planDialogOpen && planView !== undefined ? (
+            {navigation.history ? (
               <PlanViewDialog
-                title={planView.title}
-                body={planView.body}
+                {...navigation.history}
+                historical
                 originRef={planDialogOriginRef}
                 onClose={() => setPlanDialogOpen(false)}
               />
@@ -3699,7 +3693,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       <DisassemblerDock client={client} sessionId={snapshot?.sessionId} available={runtimeConnected && executionMatches && !connection?.resyncRequired} capabilities={capabilities} />
       </> : null}
       <PanelRegistration panels={{
-        "local-files": localFilesOpened && <LocalFilesPane key={resourceScope} client={client} sessionId={resourceSessionId} available={resourceAvailable} windowed initialName={localTarget?.name} requestId={localTarget?.serial} />,
+        "local-files": localFilesOpened && <LocalFilesPane key={resourceScope} client={client} sessionId={resourceSessionId} available={resourceAvailable} windowed initialName={localTarget?.name} requestId={localTarget?.serial} onOpenResult={localTarget?.onOpenResult} />,
         "spill-output": spillOpened && (spillTarget
           ? <SpillReader key={spillTarget.serial} client={client} sessionId={resourceSessionId} available={resourceAvailable} initialUri={spillTarget.uri} />
           : <WorkspaceEmpty icon="console" title={zh ? "尚未选择日志" : "No log selected"}>{zh ? "点击当前对话中的日志链接，查看完整输出。" : "Open a log link in this conversation to read its full output."}</WorkspaceEmpty>),

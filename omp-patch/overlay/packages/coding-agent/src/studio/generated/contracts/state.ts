@@ -3,6 +3,8 @@ import type { StudioAgentSnapshot, StudioJobAgentLink, StudioJobSnapshot } from 
 
 import type { ApprovalMode } from "./commands";
 
+import type { DeferredContentRef } from "./conversation";
+
 import type { ChatSystemPromptConfig, SessionKind } from "./session-kind";
 
 import type {
@@ -43,6 +45,13 @@ type ContractType_SESSION_THINKING_SELECTORS = readonly [
 export interface PlanState {
 	status: "off" | "active" | "paused" | "review";
 	planReference?: string;
+	/** Present while a proposal is recoverable. Refinement and execution retire it. */
+	reviewHidden?: boolean;
+	/** A live review can differ from the submitted transcript after an edit. */
+	bodyRef?: DeferredContentRef & {
+		readonly reviewId: string;
+	};
+	bodyTruncated?: true;
 	title?: string;
 	body?: string;
 }

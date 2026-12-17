@@ -17,7 +17,7 @@ export type BlockHydrationController = ReturnType<typeof useBlockHydrationContro
 
 /** The cache holds the only long-lived copy. Execution evidence is scoped to a
  * fresh read and that exact entry instance. A text-only hit never signs input. */
-export function useBlockHydrationController(target?: OmittedField) {
+export function useBlockHydrationController(target?: OmittedField, onComplete?: (text: string) => void) {
   const access = useTranscriptContent();
   const ref = target?.omission?.ref;
   const readable = !!(access && target && (!target.omission || target.omission.state === "deferred")
@@ -26,14 +26,16 @@ export function useBlockHydrationController(target?: OmittedField) {
   const read = useBlockRead(readable ? access : null, target, page => {
     if (!target || !access || !read.reader) return;
     const origin = reference(page);
-    if (page.totalBytes > INLINE_BLOCK_BYTES) {
+    if (page.totalBytes > INLINE_BLOCK_BYTES && !onComplete) {
       access.open({ ...target, omission: { state: "deferred", ref: origin } });
       read.cancel();
       return;
     }
     const key = blockCacheKey(access.key, target, page.version);
     if (expansion && expansion.key !== key) expandedBlocksCache.remove(expansion.key);
-    const instance = expandedBlocksCache.put(access.key, key, page.text, origin);
+    const instance = page.totalBytes <= INLINE_BLOCK_BYTES
+      ? expandedBlocksCache.put(access.key, key, page.text, origin) : undefined;
+    if (onComplete) { onComplete(page.text); return; }
     if (!instance) return;
     const proven = page.argumentsVerbatim && !page.truncated && page.offset === 0 &&
       page.version === ref?.version && page.source === ref.source && target.location.part === "arguments";
@@ -60,21 +62,22 @@ export function useBlockHydrationController(target?: OmittedField) {
       setExpansion(undefined);
       return;
     }
-    if (large) { open(); return; }
+    if (large && !onComplete) { open(); return; }
     const cached = read.currentTarget()?.omission?.ref;
     if (cached && permitsProjection(target, cached.toolProjection)) {
       const key = blockCacheKey(access.key, target, cached.version);
       const hit = expandedBlocksCache.entry(key, cached);
       if (hit) {
+        if (onComplete) { onComplete(hit.text); return; }
         read.resumeCached();
         setExpansion({ reader: read.reader, key, origin: cached, instance: hit.instance });
         return;
       }
     }
-    read.run(0, true);
+    read.run(0, onComplete ? "complete" : true);
   };
   return {
-    target, readable, large, pending, text, open, toggle, error: read.state === "error",
+    target, readable, large, pending, text, open, toggle, cancel: read.cancel, error: read.state === "error",
     argumentsVerbatim: text !== undefined && current?.argumentsVerbatim === true,
   };
 }

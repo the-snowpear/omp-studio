@@ -392,8 +392,8 @@ export function ConversationPane({
           {welcome ?? <EmptyConversation state={state} demo={demo} zh={zh} />}
           {planLink === undefined || planLink.attachEvenWithoutPropose !== true ? null : (
             <PlanCreatedCard
+              {...planLink}
               title={planLink.title ?? "Plan"}
-              onOpen={planLink.onOpen}
               {...(planLink.demo === true || demo === true ? { demo: true } : {})}
             />
           )}
