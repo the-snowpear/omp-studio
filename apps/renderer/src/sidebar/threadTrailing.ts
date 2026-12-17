@@ -48,3 +48,32 @@ export function resolveThreadTrailingState(input: ThreadTrailingInput): ThreadTr
 export function trailingHoverMode(state: ThreadTrailingState): ThreadTrailingHoverMode {
   return state.kind === "archiving" || state.kind === "wait" ? "keep" : "reveal";
 }
+
+function estimateTextWidthPx(label: string): number {
+  let width = 0;
+  for (const ch of label) {
+    width += ch.charCodeAt(0) > 127 ? 10.5 : ch === " " || ch === "/" || ch === "." || ch === "-" ? 3.8 : 6.2;
+  }
+  return Math.ceil(width);
+}
+
+/** Width inside `.t-title` occupied by the folded fork count pill on the right edge. */
+export function forkBadgeClearPx(forks: number): number {
+  if (forks <= 0) return 0;
+  return 28 + (String(forks).length - 1) * 7;
+}
+
+/** Exact title-mask clearance (at text-font-scale = 1) for a reveal-mode trailing slot. */
+export function trailingClearPx(state: ThreadTrailingState, zh: boolean, foldedForks = 0): number {
+  const fork = forkBadgeClearPx(foldedForks);
+  if (state.kind === "time") {
+    if (fork > 0) return fork;
+    return state.label ? estimateTextWidthPx(state.label) + 7 : 0;
+  }
+  if (state.kind === "running" || state.kind === "none") return fork;
+  let badge = 0;
+  if (state.kind === "completed") badge = zh ? 56 : 80;
+  else if (state.kind === "new-draft") badge = zh ? 45 : 52;
+  else if (state.kind === "draft-icon") badge = 18;
+  return fork > 0 ? fork + badge + 4 : badge;
+}

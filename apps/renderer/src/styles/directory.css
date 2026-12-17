@@ -189,11 +189,10 @@
   position: absolute;
   right: var(--sp-8);
 }
-.directory-item .thread-row .t-title { --clear: 0px; --title-clear: var(--clear); --title-fade: calc(var(--clear) + 16px); }
-.directory-item .thread-row[data-trailing-hover="reveal"] .t-title { --clear: 4ch; }
-.directory-item .thread-row:is([data-status="none"], [data-status="running"]) .thread .t-title { --clear: 0px; }
-.directory-item .thread-row[data-status="time"] .thread .t-title { --clear: 7ch; }
-.directory-item .thread-row:is([data-status="completed"], [data-status="new-draft"]) .thread .t-title { --clear: 11ch; }
+.directory-item .thread-row .t-title { --clear: 0px; --title-clear: var(--clear); --title-fade: calc(var(--clear) + 12px); }
+.directory-item .thread-row[data-trailing-hover="reveal"] .thread .t-title {
+  --clear: calc(var(--rest-clear, 0px) * var(--text-font-scale));
+}
 .directory-item .thread-row[data-trailing-hover="reveal"] > .t-forks {
   position: absolute;
   right: var(--sp-6);
@@ -216,24 +215,17 @@
   color: var(--accent);
   background: var(--accent-soft);
 }
-.directory-item .thread-row[data-trailing-hover="reveal"]:has(> .t-forks) .t-title { --clear: 42px; }
 .directory-item .thread-row[data-trailing-hover="reveal"][data-status="time"]:has(> .t-forks) .directory-trailing {
   opacity: 0;
 }
 .directory-item .thread-row[data-trailing-hover="reveal"]:is([data-status="completed"], [data-status="new-draft"], [data-status="draft-icon"]):has(> .t-forks) .directory-trailing {
-  right: calc(var(--sp-6) + 42px);
-}
-.directory-item .thread-row[data-trailing-hover="reveal"]:is([data-status="completed"], [data-status="new-draft"]):has(> .t-forks) .t-title {
-  --clear: calc(11ch + 40px);
-}
-.directory-item .thread-row[data-trailing-hover="reveal"][data-status="draft-icon"]:has(> .t-forks) .t-title {
-  --clear: calc(4ch + 40px);
+  right: calc(var(--sp-6) + var(--fork-clear, 26px) * var(--text-font-scale) + 4px);
 }
 .directory-item .fork-path[data-trailing-hover="reveal"]:has(> .t-forks) .t-path-current {
-  margin-inline-end: 38px;
+  margin-inline-end: calc(var(--fork-clear, 26px) * var(--text-font-scale) + 4px);
 }
 .directory-item .thread-row[data-trailing-hover="reveal"]:not([data-cached]):not(:has(> .t-forks:focus-visible)):is(:hover, :has(:focus-visible), :has(.t-actions :focus-within), [data-menu-open]) .thread .t-title {
-  --clear: 48px;
+  --clear: 46px;
 }
 .directory-item .thread-row[data-trailing-hover="reveal"]:not([data-cached]):not(:has(> .t-forks:focus-visible)):is(:hover, :has(:focus-visible), :has(.t-actions :focus-within), [data-menu-open]) :is(.directory-trailing, .t-path-current) {
   opacity: 0;
@@ -257,10 +249,10 @@
   mask-image: linear-gradient(to right, black calc(100% - var(--title-fade)), transparent calc(100% - var(--title-clear)));
   transition: --title-fade var(--dur-fast) var(--ease-out), --title-clear var(--dur-fast) var(--ease-out);
 }
-.directory-item .fork-path:has(> .t-forks) .t-path .t-title { --clear: 42px; }
+.directory-item .fork-path:has(> .t-forks) .t-path .t-title { --clear: calc(var(--fork-clear, 26px) * var(--text-font-scale)); }
 .directory-item .fork-path:not([data-cached]):not(:has(> .t-forks:focus-visible)):is(:hover, :focus-within, [data-menu-open]) .t-title { --clear: var(--tap-min); }
 .directory-item .thread-row[data-read-motion]:is(:hover, :has(:focus-visible)) .t-scroll {
-  transform: translateX(min(0px, 100cqw - 100% - var(--clear) - 16px));
+  transform: translateX(min(0px, 100cqw - 100% - var(--clear) - 12px));
   transition: transform var(--dur-marquee) var(--ease-out) calc(var(--tip-delay) + var(--dur-slower));
 }
 .directory-item .thread .t-pin { margin: 0; flex: none; }

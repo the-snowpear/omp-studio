@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { I18nProvider } from "../i18n";
 import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
 import {
+  forkBadgeClearPx,
   resolveThreadTrailingState,
+  trailingClearPx,
   trailingHoverMode,
   type ThreadTrailingInput,
   type ThreadTrailingState,
@@ -59,6 +61,16 @@ describe("thread trailing priority", () => {
     expect(states.map(trailingHoverMode)).toEqual([
       "keep", "keep", "keep", "reveal", "reveal", "reveal", "reveal", "reveal", "reveal",
     ]);
+  });
+
+  it("scales title fade clearance to short timestamps, dates, status chips, and folded fork counts", () => {
+    const shortTime = trailingClearPx({ kind: "time", label: "7m" }, true);
+    const fullDate = trailingClearPx({ kind: "time", label: "2026/12/10" }, true);
+    expect(shortTime).toBeLessThan(28);
+    expect(fullDate).toBeGreaterThan(56);
+    expect(trailingClearPx({ kind: "time", label: "7m" }, true, 6)).toBe(forkBadgeClearPx(6));
+    expect(forkBadgeClearPx(12)).toBeGreaterThan(forkBadgeClearPx(6));
+    expect(trailingClearPx({ kind: "completed" }, true)).toBeLessThan(trailingClearPx({ kind: "completed" }, false));
   });
 });
 

@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { createContext, memo, useCallback, useContext, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import { SessionTitleMark } from "../../history/SessionTitleMark";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
@@ -7,7 +7,7 @@ import { previewSessionTitle } from "../../preview/sessionTitlePreview";
 import { sessionSwitchPerformance } from "../../sessionSwitchPerformance";
 import { ThreadSpin } from "../ThreadSpin";
 import { ThreadTrailingSlot } from "../ThreadTrailingSlot";
-import { relativeThreadTime, resolveThreadTrailingState, trailingHoverMode, type ThreadTrailingState } from "../threadTrailing";
+import { forkBadgeClearPx, relativeThreadTime, resolveThreadTrailingState, trailingClearPx, trailingHoverMode, type ThreadTrailingState } from "../threadTrailing";
 import type { ProjectDirectoryStore } from "./projectStore";
 import { FoldButton, MoreButton } from "./RowControls";
 import type { RowKey, UnifiedConversationRow } from "./types";
@@ -15,13 +15,7 @@ import type { DirectoryEvents } from "./view";
 
 export const DirectoryClock = createContext(0);
 
-function TimeSlot({ activeAt }: { activeAt: number }) {
-  const { resolvedLanguage } = useI18n();
-  const now = useContext(DirectoryClock);
-  return <ThreadTrailingSlot state={{ kind: "time", label: relativeThreadTime(activeAt, resolvedLanguage === "zh", now) }} />;
-}
-
-function TrailingSlot({ state, activeAt }: { state: ThreadTrailingState; activeAt: number }) {
+function TrailingSlot({ state }: { state: ThreadTrailingState }) {
   const slot = useRef<HTMLSpanElement>(null);
   const previous = useRef(state.kind);
   useLayoutEffect(() => {
@@ -32,7 +26,7 @@ function TrailingSlot({ state, activeAt }: { state: ThreadTrailingState; activeA
     return () => fade?.cancel();
   }, [state.kind]);
   return <span className="directory-trailing" data-status={state.kind} ref={slot}>
-    {state.kind === "time" ? <TimeSlot activeAt={activeAt} /> : <ThreadTrailingSlot state={state} />}
+    <ThreadTrailingSlot state={state} />
   </span>;
 }
 
@@ -47,7 +41,8 @@ export const ConversationThreadRow = memo(function ConversationThreadRow({ store
   store: ProjectDirectoryStore; rowKey: RowKey; events: DirectoryEvents;
   pending: boolean; menuOpen: boolean; arrived: boolean; draggable: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
+  const now = useContext(DirectoryClock);
   const subscribe = useCallback((notify: () => void) => store.subscribeRow(rowKey, notify), [store, rowKey]);
   const row = useSyncExternalStore(subscribe, () => store.getRow(rowKey));
   useLayoutEffect(() => { sessionSwitchPerformance.mark("directory.thread.commit"); });
@@ -57,14 +52,25 @@ export const ConversationThreadRow = memo(function ConversationThreadRow({ store
   const draft = lifecycle === "Draft";
   const cached = row.capabilities.connection === "offline-cached";
   const actions = !archiving && !cached;
+  const zh = resolvedLanguage === "zh";
   const status = resolveThreadTrailingState({
     wait, running, completed, archiving, unsentNewChat: draft, hasDraft: row.hasDraft,
   });
-  const trailing = status.kind === "none" && row.historyId ? { kind: "time" as const, label: "" } : status;
+  const trailing: ThreadTrailingState = status.kind === "none" && row.historyId
+    ? { kind: "time", label: relativeThreadTime(row.activeAt, zh, now) }
+    : status;
+  const hoverMode = trailingHoverMode(trailing);
+  const foldedForks = row.folded && row.foldKey ? row.forks : 0;
+  const restClear = hoverMode === "reveal" ? trailingClearPx(trailing, zh, foldedForks) : 0;
+  const forkClear = hoverMode === "reveal" ? forkBadgeClearPx(foldedForks) : 0;
+  const rowStyle = hoverMode === "reveal"
+    ? ({ "--rest-clear": `${restClear}px`, ...(forkClear > 0 ? { "--fork-clear": `${forkClear}px` } : {}) } as CSSProperties)
+    : undefined;
   const description = cached ? t("sidebar.cachedReadOnly") : row.source ? t("sidebar.forkedFrom", { title: row.source.title }) : undefined;
   return <div className={["thread-row", wait && "has-wait", completed && "has-completed", errored && "has-error",
       archiving && "is-archiving", row.leaving && "is-leaving"].filter(Boolean).join(" ")}
-    data-trailing-hover={trailingHoverMode(trailing)} data-menu-open={menuOpen || undefined}
+    style={rowStyle}
+    data-trailing-hover={hoverMode} data-menu-open={menuOpen || undefined}
     data-fork-arrive={arrived ? "" : undefined} data-cached={cached || undefined}
     data-lifecycle={lifecycle} data-status={trailing.kind} data-read-motion={!motionReduced() || undefined}
     onContextMenu={event => archiving ? event.preventDefault() : events.menu(event, row)}>
@@ -80,7 +86,7 @@ export const ConversationThreadRow = memo(function ConversationThreadRow({ store
       <TitleMark row={row} store={store} />
       <span className="t-title"><span className="t-scroll">{title}</span></span>
       {pending ? <span className="spinner" role="status" aria-label={t("common.connecting")} />
-        : <TrailingSlot state={trailing} activeAt={row.activeAt} />}
+        : <TrailingSlot state={trailing} />}
     </button>
     {actions && <span className="t-actions">
       <MoreButton row={row} events={events} open={menuOpen} />
