@@ -331,6 +331,7 @@ export interface ModelServicesQueryResultMap {
 export interface ModelServicesCommandInputMap {
 	"models.available.refresh": {
 		sessionId: string;
+		provisioning?: true;
 	};
 	"models.systemTemplates.binding.set": {
 		sessionId: string;

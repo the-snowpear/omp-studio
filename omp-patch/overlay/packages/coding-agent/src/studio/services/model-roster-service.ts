@@ -235,7 +235,7 @@ export class StudioModelRosterService {
 	}
 
 	/** Explicit operator refresh, including native command-backed credentials and every provider kind. */
-	async refreshAll(sessionId: string): Promise<ModelAvailableRefreshResult> {
+	async refreshAll(sessionId: string, provisioning = false): Promise<ModelAvailableRefreshResult> {
 		validateModelAvailableOperation({ kind: "models.available.refresh", sessionId });
 		const registry = this.#current(sessionId);
 		const checkCurrent = () => {
@@ -247,9 +247,15 @@ export class StudioModelRosterService {
 		};
 		this.invalidate();
 		try {
-			await registry.authStorage.credentials.poll();
-			checkCurrent();
-			await registry.refresh("online", { refreshCommandCredentials: true });
+			if (provisioning) {
+				await this.session.settings.reloadFromDisk({ includeParents: true });
+				checkCurrent();
+				await registry.refresh("offline", { refreshCommandCredentials: true });
+			} else {
+				await registry.authStorage.credentials.poll();
+				checkCurrent();
+				await registry.refresh("online", { refreshCommandCredentials: true });
+			}
 			checkCurrent();
 			await this.session.refreshScopedModels();
 			checkCurrent();

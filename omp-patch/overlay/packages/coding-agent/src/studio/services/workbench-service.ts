@@ -266,7 +266,8 @@ export class StudioWorkbenchService {
 		this.liveAudio.dispose();
 	}
 	async executeModelServices(operation: ModelServicesOperation): Promise<unknown> {
-		if (operation.kind === "models.available.refresh") return this.modelRoster.refreshAll(operation.sessionId);
+		if (operation.kind === "models.available.refresh")
+			return this.modelRoster.refreshAll(operation.sessionId, operation.provisioning);
 		if (operation.kind === "models.available.read" || operation.kind === "models.available.release")
 			return this.modelRoster.available(operation);
 		if (operation.kind === "models.antigravity.readiness")

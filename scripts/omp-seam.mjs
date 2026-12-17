@@ -151,6 +151,8 @@ export const SEAM_GROUPS = Object.freeze([
 			"packages/coding-agent/src/wm-bench/runner.ts",
 			"packages/coding-agent/src/size-bench/runner.ts",
 			"packages/coding-agent/src/config/model-registry.ts",
+			"packages/ai/src/utils/proxy.ts",
+			"packages/ai/src/utils/transport-fetch.ts",
 			"packages/ai/src/auth-broker/discover.ts",
 			"packages/ai/src/auth-broker/hybrid-store.ts",
 			"packages/ai/src/auth/pool.ts",
