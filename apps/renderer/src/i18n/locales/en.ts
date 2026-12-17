@@ -21,7 +21,7 @@ export const en: LocaleDictionary = {
     configured: "Configured",
     changed: "Unsaved",
     offline: "Applies on the next connection. You’ll need to confirm again if the target was reinstalled.",
-    allowance: "Inputs and outputs pass through both machines. Credentials stay here, but this target can use your provider quota. Only authorize trusted devices.",
+    allowance: "Local gateways keep keys here. Both computers handle prompts and responses, and the target can use your quota. Authorize only trusted devices.",
     targetWarning: "The target connects to the same address. API keys and authentication headers may be saved there. Credential commands run only on this computer.",
     mirrored: "With WSL mirrored networking, IPv4 loopback may reach services on this Windows computer. IPv6 ::1 does not support this.",
     migration: "Earlier versions may have synced keys. Remove old configuration copies on the target and rotate keys if needed.",
@@ -65,6 +65,7 @@ export const en: LocaleDictionary = {
       mixed: "Separate loopback and other addresses into different providers.",
       credentials: "These credentials can’t be isolated. Use a separate API key or headers.",
       protocol: "Local gateways currently support OpenAI Responses and Chat Completions.",
+      "custom-compaction": "The gateway cannot forward a separate compaction endpoint. Use the model’s default compaction endpoint.",
       "source-disabled": "Disabled in local model settings.",
     },
     error: {

@@ -21,7 +21,7 @@ const zhRaw = {
     configured: "已配置",
     changed: "未保存",
     offline: "下次连接时生效。若目标环境已重装，需要重新确认。",
-    allowance: "模型输入和输出会经过本机和执行端。本机注入凭据，执行端可消耗供应商额度。只向可信设备授权。",
+    allowance: "使用本机网关时，密钥留在本机。两端都会处理输入和输出，执行端可使用你的额度。请只授权可信设备。",
     targetWarning: "执行端将直接访问相同地址。API 密钥和认证请求头可能写入执行端。凭据命令只在本机运行。",
     mirrored: "WSL 镜像网络下，IPv4 回环可能访问这台 Windows 电脑的服务。IPv6 的 ::1 不支持这种访问。",
     migration: "旧版连接可能已同步密钥。请清理执行端的历史配置副本，必要时轮换密钥。",
@@ -65,6 +65,7 @@ const zhRaw = {
       mixed: "请将回环地址与其他地址拆分到不同的供应商。",
       credentials: "无法隔离此认证方式。请改用独立的 API 密钥或请求头。",
       protocol: "本机网关目前支持 OpenAI Responses 和 Chat Completions。",
+      "custom-compaction": "独立的压缩地址无法通过本机网关转发。请改用模型默认的压缩地址。",
       "source-disabled": "已在本机模型配置中停用。",
     },
     error: {

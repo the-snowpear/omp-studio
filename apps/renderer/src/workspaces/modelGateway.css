@@ -67,6 +67,7 @@
   margin-top: var(--sp-6);
   background: var(--warning-soft);
   border-radius: var(--r-6);
+  scroll-margin-block: var(--sp-14);
   animation: var(--motion-fade);
 }
 .gateway-notes:empty { display: none; }
@@ -103,7 +104,7 @@
 .mc-gateway-summary .btn { margin-left: auto; }
 @media (max-width: 530px) {
   .gateway-provider { grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); }
-  .gateway-network { display: grid; }
+  .gateway-network { display: grid; justify-content: stretch; }
   .gateway-network > div { justify-content: space-between; }
   .model-gateway .ssh-dialog-foot { flex-wrap: wrap; padding-inline: var(--sp-12); }
 }
