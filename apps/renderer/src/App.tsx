@@ -4,6 +4,7 @@ import { revealWorkbenchAfterPaint } from "./bootSplash";
 import { ConversationWorkspace } from "./conversationWorkspace/Workspace";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 import { initializeConversationClient, resyncConversationClient } from "./conversationWorkspace/client";
+import { recentHistoryPage } from "./conversationWorkspace/projectReads";
 import { isDraftInteractiveReady } from "./conversationWorkspace/model";
 import { ShellReadinessContext, useConversationView } from "./conversationWorkspace/Context";
 import { DockStore } from "./dock/store";
@@ -48,8 +49,6 @@ export { AppMenu } from "./workbench/menus";
 
 export { Unavailable } from "./workbench/Titlebar";
 
-export { shouldOpenLiveProvisional } from "./workbench/sessionActions";
-
 export { RealFileTree } from "./sidebar/WorkspaceTree";
 
 export { AppSidebar } from "./sidebar/AppSidebar";
@@ -77,7 +76,7 @@ function LegacyWorkbench({ client }: { client: StudioClient }) {
 }
 
 function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
-  const { scope } = useSessionLifetime();
+  const { scope, isCurrent } = useSessionLifetime();
   const mdi = useConversationView();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -116,8 +115,8 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
     const cached = mdi?.store.catalog(executionTarget.id);
     const workspaceId = mdi?.document.ref.workspaceId ?? cached?.activeWorkspaceId;
     const workspaces = cached && workspaceId ? { ...cached, activeWorkspaceId: workspaceId as WorkspaceId, workspaces: cached.workspaces.map(workspace => ({ ...workspace, active: workspace.workspaceId === workspaceId })) } : cached;
-    const history = mdi && workspaceId ? mdi.store.history(executionTarget.id).getProject(workspaceId as WorkspaceId)?.model : undefined;
-    return { loading: true, model: { ...(workspaces ? { workspaces } : {}), ...(history ? { history } : {}) }, events: [], route: "workbench" as const };
+    const history = mdi && !mdi.store.demo && workspaceId ? recentHistoryPage(client, workspaceId as WorkspaceId, resolvedLanguage).peek() : undefined;
+    return { loading: true, model: { ...(workspaces && { workspaces }), ...(history && { history }) }, events: [], route: "workbench" as const };
   });
   const dispatch = useCallback((action: Action) => setState(current => reduce(current, action)), [setState]);
   useEffect(() => {
@@ -182,7 +181,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   const changeWorkspaces = useCallback((workspaces: WorkspaceListReadModel) => dispatch({ type: "model", model: { workspaces } }), [dispatch]);
   const selectHistory = useCallback((entry: SessionHistoryEntry) => { if (navigate("workbench")) setSelectedHistoryId(entry.historyId); }, [setSelectedHistoryId, navigate]);
   const newThread = useCallback(() => setSelectedHistoryId(null), [setSelectedHistoryId]);
-  const modelLoader = useMemo(() => createShellModelLoader(client, { coalesce: true }), [client]);
+  const modelLoader = useMemo(() => createShellModelLoader(client, { coalesce: true, isCurrent }), [client, isCurrent]);
 
   const notifyContextRef = useRef<{
     zh: boolean;

@@ -18,7 +18,8 @@ export type UserThumbMap = { readonly [itemId: string]: readonly UserMessageThum
 
 export type UserThumbStore = {
   load(sessionId: string, itemIds: readonly string[]): Promise<UserThumbMap>;
-  save(sessionId: string, itemId: string, thumbs: readonly UserMessageThumb[]): Promise<readonly UserMessageThumb[]>;
+  save(sessionId: string, itemId: string, thumbs: readonly UserMessageThumb[], clientSubmissionId?: string): Promise<readonly UserMessageThumb[]>;
+  recent?(sessionId: string, itemId: string, clientSubmissionId: string): readonly UserMessageThumb[] | undefined;
   dropSession(sessionId: string): Promise<void>;
   copySession(sourceSessionId: string, destinationSessionId: string, keptItemIds: readonly string[]): Promise<void>;
 };
@@ -191,12 +192,29 @@ function withThumbnailStorage(storage: Omit<UserThumbStore, "save"> & {
   save(sessionId: string, itemId: string, images: readonly UserMessageThumb[]): Promise<void>;
 }): UserThumbStore {
   const writes = new Map<string, Map<string, Promise<readonly UserMessageThumb[]>>>();
+  // A replacement view can paint before IndexedDB answers. Only a recent
+  // exact receipt may bridge that frame. Never retain a transcript or a draft.
+  type Preview = { submission: string; images: readonly UserMessageThumb[] };
+  let recent = new Map<string, Preview>();
+  function remember(key: string, submission: string, images: readonly UserMessageThumb[]) {
+    recent.delete(key);
+    if (!images.length) return;
+    recent.set(key, { submission, images });
+    recent = new Map(capByImageBytes([...recent].slice(-32), row => thumbsImageBytes(row.images)));
+  }
   return {
-    async save(sessionId, itemId, thumbs) {
+    recent(sessionId, itemId, submission) {
+      const row = recent.get(recordId(sessionId, itemId));
+      return row?.submission === submission ? row.images : undefined;
+    },
+    async save(sessionId, itemId, thumbs, submission) {
       const pending = writes.get(sessionId) ?? new Map<string, Promise<readonly UserMessageThumb[]>>();
       const existing = pending.get(itemId);
       if (existing) return existing;
+      const key = recordId(sessionId, itemId);
+      if (submission) remember(key, submission, thumbs);
       const writing = thumbnailsForStorage(thumbs).then(async images => {
+        if (submission) remember(key, submission, images);
         if (images.length) await storage.save(sessionId, itemId, images);
         return images;
       });
@@ -216,6 +234,7 @@ function withThumbnailStorage(storage: Omit<UserThumbStore, "save"> & {
     async dropSession(sessionId) {
       const pending = writes.get(sessionId);
       if (pending) await Promise.allSettled(pending.values());
+      for (const key of recent.keys()) if (key.startsWith(recordId(sessionId, ""))) recent.delete(key);
       return storage.dropSession(sessionId);
     },
     async copySession(source, destination, keptItemIds) {

@@ -81,7 +81,7 @@ export const PlanAnnotatedBody = memo(function PlanAnnotatedBody({
             {count ? <span className="plan-note-count" aria-hidden="true">{count}</span> : null}
           </button>
         </div>
-        {text.trim() ? <div className="plan-section-body"><MarkdownText text={text} sourceOffset={section.bodyFrom} /></div> : null}
+        {text.trim() ? <div className="plan-section-body"><MarkdownText preset="plan-review" text={text} sourceOffset={section.bodyFrom} /></div> : null}
         {saved.map(note => noteContent(note, title))}
       </section>;
     })}

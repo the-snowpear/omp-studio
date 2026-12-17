@@ -2,7 +2,7 @@ import { modelConfigHasUnsavedChanges } from "../models/modelConfigState";
 import { PLATFORM } from "../platform";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { StudioClientImpl } from "@omp-studio/client";
 import type { StudioClient, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import type { RemoteApi, RemoteTargetKind, WslInventory, RemoteInventory, RemoteConnectionProfile, RemoteCredentials } from "../../../desktop/src/remote/shared";
@@ -42,7 +42,24 @@ export async function registerRemoteWorkspaceDirectory(target: Pick<ExecutionTar
   target.reportCatalog(targetId, model);
   await target.select(targetId, model.activeWorkspaceId);
 }
-interface TargetRegistry {
+export interface ConnectedTarget {
+  readonly targetId: string | null;
+  readonly client: StudioClient;
+  readonly generation: number;
+}
+export interface ExecutionInventorySnapshot {
+  readonly inventory: {
+    readonly profiles: readonly Readonly<RemoteConnectionProfile>[];
+    readonly statuses: readonly Readonly<RemoteInventory["statuses"][number]>[];
+    readonly activeId?: string | null;
+  };
+  readonly targetCatalogs: ReadonlyMap<string | null, WorkspaceListReadModel>;
+  readonly connected: readonly ConnectedTarget[];
+}
+export interface TargetRegistry {
+  subscribeInventory(listener: () => void): () => void;
+  getInventorySnapshot(): ExecutionInventorySnapshot;
+  listConnectedTargets(): readonly ConnectedTarget[];
   existingClient(id: string | null): StudioClient | undefined;
   client(id: string | null): StudioClient;
   readyClient(id: string | null): Promise<StudioClient>;
@@ -331,12 +348,12 @@ export function ExecutionTargets({ client, children }: { client: StudioClient; c
       if (next !== id) { setId(next); setGeneration(value => value + 1); }
     } finally { selecting.current = false; }
   }, [api, clientFor, id, synchronize]);
-  const inventory: RemoteInventory = { ...rawInventory, statuses: rawInventory.statuses.map(status => {
+  const inventory = useMemo<RemoteInventory>(() => ({ ...rawInventory, statuses: rawInventory.statuses.map(status => {
     const state = transports.current.get(status.id);
     return status.state === "connected" && clients.current.has(status.id) && state && !state.synchronized
       ? { ...status, state: state.error ? "failed" as const : "synchronizing" as const, message: state.error ? (zh ? `状态同步失败：${state.error}` : `Status sync failed: ${state.error}`) : (zh ? `${noun(status.id)} 已连通，正在同步页面；写操作仍暂停` : `${noun(status.id)} connected, syncing pages; write operations remain paused`) }
       : status;
-  }) };
+  }) }), [rawInventory, zh]);
   const profile = inventory.profiles.find(value => value.id === id);
   const syncRevision = id === null ? 0 : transports.current.get(id)?.syncRevision ?? 0;
   const syncError = id === null ? "" : transports.current.get(id)?.error ?? "";
@@ -354,7 +371,32 @@ export function ExecutionTargets({ client, children }: { client: StudioClient; c
   const preparing = rawInventory.statuses.find(status => ["connecting", "awaiting-approval", "synchronizing"].includes(status.state) && connectionLock.current?.id === status.id);
   const preparingProfile = preparing && rawInventory.profiles.find(profile => profile.id === preparing.id);
   const activeClient = id === null ? client : clientFor(id);
+  // Retained registry consumers see only committed catalogs and synchronized
+  // targets. Listing them never creates a client or changes the active target.
+  const snapshot = useMemo<ExecutionInventorySnapshot>(() => {
+    const connected: ConnectedTarget[] = [{ targetId: null, client, generation: 0 }];
+    for (const status of inventory.statuses) {
+      const remote = clients.current.get(status.id);
+      if (remote && status.state === "connected" && transports.current.get(status.id)?.synchronized) {
+        connected.push({ targetId: status.id, client: remote, generation: status.generation ?? 0 });
+      }
+    }
+    return { inventory, targetCatalogs, connected };
+  }, [client, inventory, targetCatalogs]);
+  const committed = useRef(snapshot);
+  const listeners = useRef(new Set<() => void>());
+  useLayoutEffect(() => {
+    if (committed.current === snapshot) return;
+    committed.current = snapshot;
+    for (const listener of listeners.current) listener();
+  }, [snapshot]);
   const registry: TargetRegistry = {
+    subscribeInventory: listener => {
+      listeners.current.add(listener);
+      return () => { listeners.current.delete(listener); };
+    },
+    getInventorySnapshot: () => committed.current,
+    listConnectedTargets: () => committed.current.connected,
     existingClient: target => target === null ? client : clients.current.get(target),
     client: target => target === null ? client : clientFor(target),
     readyClient: async target => { if (target === null) return client; await synchronize(target); return clientFor(target); },

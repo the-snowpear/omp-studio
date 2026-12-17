@@ -526,3 +526,103 @@ test("the archived background card retains its terminal output and bounded file 
   assert.equal(block.output, "Built the queue");
   assert.deepEqual(block.data, { ...final.data.result.details, changedFilesCount: 3 });
 });
+
+test("archive pages keep a 400 KiB body inline and recover larger fields across same-branch appends", async () => {
+  const inline = "x".repeat(400 * 1024);
+  const body = "中文🧶\n\\\"".repeat(90_000);
+  const { reader, sessionFile } = await fixture([userLine("small", inline, null), userLine("big", body, "small")]);
+  const page = await reader.readPage({ sessionId: HEADER.id });
+  assert.ok(page.olderCursor);
+  const earlier = await reader.readPage({ sessionId: HEADER.id, cursor: page.olderCursor });
+  assert.equal(textOf(earlier.items[0]!), inline);
+  const message = page.items[0];
+  assert.ok(message?.kind === "message");
+  const deferred = message.content[0]?.omissions?.text;
+  assert.ok(deferred?.state === "deferred");
+  assert.equal(deferred.ref.totalBytes, Buffer.byteLength(body));
+  const sessionId = page.sessionId;
+  await appendFile(sessionFile, userLine("later", "still related", "big"));
+  const input = { sessionId, ref: deferred.ref.ref, version: deferred.ref.version };
+  let offset = 0;
+  let result = "";
+  do {
+    const chunk = await reader.readBlock({ ...input, offset });
+    assert.equal(chunk.offset, offset);
+    assert.ok(Buffer.byteLength(JSON.stringify(chunk)) <= 384 * 1024);
+    result += chunk.text;
+    if (!chunk.nextOffset) break;
+    assert.ok(chunk.nextOffset > offset);
+    offset = chunk.nextOffset;
+  } while (offset < deferred.ref.totalBytes);
+  assert.equal(result, body);
+
+  for (const request of [{ ...input, offset: 1 }, { ...input, offset: Buffer.byteLength(body) + 1 }, { ...input, maxEncodedBytes: 4096 }]) {
+    await assert.rejects(reader.readBlock(request), { code: "INVALID_ARGUMENT" });
+  }
+  await appendFile(sessionFile, JSON.stringify({ type: "custom", customType: "studio-active-leaf", id: "rewind", parentId: "later", activeLeafId: "small" }) + "\n");
+  await assert.rejects(reader.readBlock(input), { code: "CURSOR_STALE" });
+});
+
+test("archive relocation cannot reveal a redacted object or omitted image, even with a known position", async () => {
+  const record = JSON.parse(toolResultLine("r", "c", "m", "a".repeat(900_000)));
+  record.message.details = { token: "no-secret", summary: "safe" };
+  const { reader } = await fixture([assistantToolLine("m", "c", "", "args"), JSON.stringify(record) + "\n",
+    JSON.stringify({ type: "message", id: "photo", parentId: "r", message: { role: "user", content: [{ type: "image", data: "no-bytes" }] } }) + "\n"]);
+  const page = await reader.readPage({ sessionId: HEADER.id });
+  const sessionId = page.sessionId;
+  const denied = { itemId: "m", toolCallId: "c", part: "data" as const };
+  await assert.rejects(reader.readBlock({ sessionId, relocate: denied }), { code: "UNAVAILABLE" });
+  await assert.rejects(reader.readBlock({ sessionId, relocate: { itemId: "photo", part: "text", blockIndex: 0 } }), { code: "UNAVAILABLE" });
+  const output = await reader.readBlock({ sessionId, relocate: { ...denied, part: "output" } });
+  assert.equal(output.totalBytes, 900_000);
+  const previous = await reader.readPage({ sessionId, cursor: page.olderCursor! });
+  assert.doesNotMatch(JSON.stringify(previous), /no-secret|no-bytes/);
+  const message = previous.items[0];
+  assert.ok(message?.kind === "message");
+  const omissions = message.content[1]?.omissions;
+  assert.deepEqual(message.content[1]?.sanitizations?.data, { hasRedactions: true });
+  assert.equal(omissions?.data, undefined);
+  assert.equal(omissions?.output?.state, "deferred");
+});
+
+test("archive tokens bind child ownership and restart from zero after a rewrite", async () => {
+  const { reader, sessionFile, workspace } = await fixture([userLine("same", "parent", null)]);
+  const children = sessionFile.slice(0, -".jsonl".length);
+  await mkdir(children);
+  const file = join(children, "worker.jsonl");
+  const write = (value: string) => writeFile(file, JSON.stringify({ ...HEADER, id: "child", cwd: workspace }) + "\n" + userLine("same", value, null));
+  await write("child body");
+  const parent = (await reader.readPage({ sessionId: HEADER.id })).sessionId;
+  const scope = { sessionId: parent, agentId: "worker" as import("@omp-studio/studio-protocol").AgentId,
+    childSessionId: "child" as typeof parent };
+  const relocate = { itemId: "same", blockIndex: 0, part: "text" as const };
+  const slice = await reader.readBlock({ ...scope, relocate });
+  assert.equal(slice.text, "child body");
+  await assert.rejects(reader.readBlock({ sessionId: parent, ref: slice.ref, version: slice.version }), { code: "CURSOR_STALE" });
+  await assert.rejects(reader.readBlock({ ...scope, childSessionId: parent, relocate }), { code: "INVALID_ARGUMENT" });
+  await write("revised");
+  await assert.rejects(reader.readBlock({ ...scope, ref: slice.ref, version: slice.version }), { code: "CURSOR_STALE" });
+  const replacement = await reader.readBlock({ ...scope, relocate: { ...relocate, previousVersion: slice.version }, offset: 3 });
+  assert.equal(replacement.offset, 0);
+  assert.equal(replacement.text, "revised");
+  assert.equal(replacement.restartedFromZero, true);
+});
+
+test("archive content continuation preserves the row id even when tool identity alone exceeds one frame", async () => {
+  const content = Array.from({ length: 4000 }, (_, i) => ({ type: "toolCall", id: "c" + i + "t".repeat(155), name: "Read", arguments: { path: "src" } }));
+  const entry = { type: "message", id: "multi", parentId: null, message: { role: "assistant", content } };
+  const { reader } = await fixture([JSON.stringify(entry) + "\n"]);
+  let page = await reader.readPage({ sessionId: HEADER.id });
+  const ids: string[] = [];
+  do {
+    assert.equal(page.olderCursor, undefined);
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+    const item = page.items[0];
+    assert.ok(item?.kind === "message" && item.itemId === "multi");
+    ids.push(...item.content.map(block => block.type === "toolCall" ? block.toolCallId : ""));
+    if (!item.contentCursor) break;
+    assert.equal(item.contentCursor.blockIndex, ids.length);
+    page = await reader.readPage({ sessionId: HEADER.id, contentCursor: item.contentCursor });
+  } while (ids.length <= content.length);
+  assert.deepEqual(ids, content.map(block => block.id));
+});

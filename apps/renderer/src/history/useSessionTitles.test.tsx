@@ -1,9 +1,13 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   StudioClient,
   ClientBootstrap,
+  ClientEvent,
+  SessionId,
+  WorkspaceId,
 } from "@omp-studio/client-contract";
+import { contractFixtures } from "@omp-studio/testkit";
 import type { SessionTitleRow } from "@omp-studio/studio-protocol";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
@@ -14,7 +18,51 @@ import { previewSessionTitle } from "../preview/sessionTitlePreview";
 import { acquireProjectReads, bindProjectReads } from "../conversationWorkspace/projectReads";
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   localStorage.clear();
+});
+
+it("refreshes just the visible changed titles, without polling or dropping badges on a failed inspection", async () => {
+  vi.useFakeTimers();
+  const listeners = new Set<(event: ClientEvent) => void>();
+  const command = vi.fn(async (_name: string, { targetSessionIds }: { targetSessionIds: string[] }) => {
+    return { requestId: targetSessionIds.join(",") };
+  });
+  const receipts = (ids: string[]) => ({ status: "completed", result: { result: {
+    rows: ids.map(sessionId => ({ sessionId, state: "available", title: sessionId })),
+  } } });
+  const client = {
+    command, getState: () => ({ commands: { "a,b": receipts(["a", "b"]), a: receipts(["a"]), c: receipts(["c"]) } }),
+    subscribe: (_: unknown, listener: (event: ClientEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+  } as unknown as StudioClient;
+  function Titles({ ids }: { ids: string[] }) {
+    const { rows } = useSessionTitles(client, { sessionId: "live", available: true, capabilities },
+      ids.map(id => ({ id, title: id })), true, "project" as WorkspaceId);
+    return <output>{[...rows.keys()].join(",")}</output>;
+  }
+  const view = render(<Titles ids={["a", "b"]} />);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(command).toHaveBeenCalledOnce();
+  expect(screen.getByText("a,b")).toBeTruthy();
+  const changed = async (workspaceId: string, ...sessionIds: string[]) => act(async () => {
+    const { authorityEpoch, stateVersion, cursor, occurredAt } = contractFixtures.events[0]!;
+    for (const listener of listeners) listener({
+      kind: "history.changed", authorityEpoch, stateVersion, cursor, occurredAt,
+      change: { globalRevision: 1, reason: "title", workspaceId: workspaceId as WorkspaceId, sessionIds: sessionIds as SessionId[] },
+    });
+  });
+  await changed("another", "a");
+  await changed("project", "off-screen");
+  expect(command).toHaveBeenCalledOnce();
+  command.mockRejectedValueOnce(new Error("offline"));
+  await changed("project", "a", "off-screen");
+  expect(command).toHaveBeenLastCalledWith("session.titles.inspect", { sessionId: "live", targetSessionIds: ["a"] });
+  expect(screen.getByText("a,b")).toBeTruthy();
+  await act(async () => view.rerender(<Titles ids={["a", "c"]} />));
+  expect(command).toHaveBeenLastCalledWith("session.titles.inspect", { sessionId: "live", targetSessionIds: ["c"] });
+  expect(screen.getByText("a,c")).toBeTruthy();
+  view.unmount();
+  expect(listeners.size).toBe(0);
 });
 const capabilities = {
   capabilities: [{ id: "session.titles.inspect", grade: "native" }],

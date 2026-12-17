@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn } from "../platform/shell-process.js";
 import type { ClientBootstrap, ClientCommandAccepted, ClientCommandRequest, ClientEvent, ClientQueryRequest, ClientQueryResponse, ClientTransport, CommandName, QueryName, SubscriptionScope, Unsubscribe, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { eventMatchesScope } from "@omp-studio/client";
 import { remoteLaunchCommand, type RemotePlatform, type RemoteShell, type SshConnection } from "./platform.js";
@@ -183,16 +184,16 @@ export class SshRemoteTransport implements ClientTransport {
       const envelope = value as { contextId?: string; event?: ClientEvent };
       if (envelope.contextId === contextId && envelope.event) for (const listener of listeners) listener(envelope.event);
     });
-    await this.peer.request("subscribe", { contextId, input: { scope: "all" } });
+    await this.peer.request("subscribe", { contextId, input: { scope: "all", historyEvents: true } });
     return {
       bootstrap: () => this.peer.request("bootstrap", { contextId }),
-      query: input => this.peer.request("query", { contextId, input }),
+      query: (input, signal) => this.peer.request("query", { contextId, input }, undefined, signal),
       command: input => this.peer.request("command", { contextId, input }),
       subscribe: (scope, listener) => { const filtered = (event: ClientEvent) => { if (eventMatchesScope(event, scope)) listener(event); }; listeners.add(filtered); return () => { listeners.delete(filtered); }; },
       close: async () => { off(); listeners.clear(); if (!this.#closed) await this.peer.request("context.close", { contextId }); },
     };
   }
-  query<T extends QueryName>(request: ClientQueryRequest<T>): Promise<ClientQueryResponse<T>> { return this.peer.request("query", request); }
+  query<T extends QueryName>(request: ClientQueryRequest<T>, signal?: AbortSignal): Promise<ClientQueryResponse<T>> { return this.peer.request("query", request, undefined, signal); }
   command<T extends CommandName>(request: ClientCommandRequest<T>): Promise<ClientCommandAccepted<T>> { return this.peer.request("command", request); }
   registerWorkspace(path: string, name?: string): Promise<WorkspaceListReadModel> { return this.peer.request("workspace.register", { path, name }); }
   subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): Unsubscribe {
@@ -204,7 +205,7 @@ export class SshRemoteTransport implements ClientTransport {
   async close(): Promise<void> { this.peer.close(connectionCancelled(this.noun)); await this.#termination; }
 
   #ensureSubscription(): Promise<unknown> {
-    this.#subscription ??= this.peer.request("subscribe", { scope: "all" });
+    this.#subscription ??= this.peer.request("subscribe", { scope: "all", historyEvents: true });
     return this.#subscription;
   }
 }

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
-import { createNodePtySpawner, type PtyProcess, type PtySpawner, type TerminalSessionListeners } from "../terminal-pty.js";
+import type { PtyProcess, PtySpawnOptions, TerminalSessionListeners } from "../terminal-pty.js";
 import { TerminalOutputBatcher } from "../terminal-batch.js";
 import { TERMINAL_MAX_SESSIONS, type TerminalSessionInfo, type TerminalSize, type TerminalCommand } from "../terminal-shared.js";
 import { commandArguments } from "../terminal-command.js";
@@ -57,7 +57,7 @@ export class RemoteTerminalManager {
   });
   #closed = false;
 
-  constructor(readonly connections: RemoteConnectionManager, readonly pty: PtySpawner = createNodePtySpawner(true)) {}
+  constructor(readonly connections: RemoteConnectionManager, readonly pty: { spawn(options: PtySpawnOptions): PtyProcess | Promise<PtyProcess> }) {}
 
   async create(
     windowId: number,
@@ -82,8 +82,17 @@ export class RemoteTerminalManager {
       const launch = remoteSpawn(profile, remoteTerminalCommand(remote.environment.platform, path, size.command), this.connections.authentication(targetId), { tty: true });
       const name = `${targetNoun(profile)} · ${profile.name}`;
       let process: PtyProcess;
-      try { process = this.pty.spawn({ file: launch.file, args: launch.args, name, cwd: homedir(), cols: size.cols, rows: size.rows, ...(launch.env ? { env: launch.env } : {}) }); }
+      try { process = await this.pty.spawn({ file: launch.file, args: launch.args, name, cwd: homedir(), cols: size.cols, rows: size.rows, ...(launch.env ? { env: launch.env } : {}) }); }
       catch (error) { launch.dispose(); throw error; }
+      try {
+        if (this.#closed || epoch !== (this.#windowEpochs.get(windowId) ?? 0) || this.connections.get(targetId) !== remote)
+          throw new Error(desktopText("打开终端时连接已改变", "Connection changed while opening the terminal"));
+        this.connections.assertWritable(targetId);
+      } catch (error) {
+        launch.dispose();
+        process.kill();
+        throw error;
+      }
       const id = randomBytes(16).toString("base64url");
       const session: RemoteSession = { windowId, targetId, process, listeners, ended: false, cancelAuthentication: () => launch.dispose() };
       this.#sessions.set(id, session);

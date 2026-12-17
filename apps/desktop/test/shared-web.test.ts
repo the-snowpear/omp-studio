@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { WebSocket } from "ws";
-import type { ClientTransport } from "@omp-studio/client-contract";
+import type { ClientEvent, ClientTransport, PublicAuthorityIdentity, RuntimeInstallState, SessionId, WorkspaceId } from "@omp-studio/client-contract";
+import { StudioClientImpl } from "@omp-studio/client";
+import { StudioHostClientFacade, createDefaultHostDiagnosticsFactory } from "@omp-studio/host-client-api";
+import type { CatalogChangeEvent, HostBackend } from "@omp-studio/studio-host";
 import { startWebServer, lanAddresses } from "../src/web/server.js";
 import { request as httpsRequest } from "node:https";
 import { HostControl } from "../src/web/control.js";
@@ -281,4 +284,183 @@ test("LAN workbench authenticates with its exported CA and issues a Secure pairi
   assert.equal(paired.status, 200);
   assert.match(paired.headers["set-cookie"]![0]!, /; Secure/);
   assert.ok(server.fingerprint);
+});
+
+test("mixed-version Web session: concurrent new and legacy tabs sharing session.view avoid cursor gap and legacy rerenders", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "studio-web-mixed-"));
+  await writeFile(join(directory, "web.html"), "<!doctype html><title>Workbench</title>");
+
+  let emitCatalogChange: ((change: CatalogChangeEvent) => void) | undefined;
+  let emitResidents: ((model: import("@omp-studio/client-contract").ResidentsReadModel) => void) | undefined;
+
+  const sharedView = new StudioHostClientFacade({
+    authority: {
+      authorityId: "web-auth" as PublicAuthorityIdentity["authorityId"],
+      authorityEpoch: 4 as PublicAuthorityIdentity["authorityEpoch"],
+    },
+    platform: "win32",
+    arch: "x64",
+    backend: {} as HostBackend,
+    capabilityManifest: () => undefined,
+    commandManifest: () => undefined,
+    residents: {
+      list: () => ({ residents: [], generatedAt: "2026-08-23T00:00:00.000Z" }),
+      onChanged: (listener) => { emitResidents = listener; return () => { emitResidents = undefined; }; },
+    },
+    catalog: {
+      list: async () => [],
+      directoryIndex: async () => ({ workspaceRevision: 1, detailsRevision: 1, entries: [], extraEntries: [], totalSessions: 0 }),
+      onChanged: (listener) => { emitCatalogChange = listener; return () => { emitCatalogChange = undefined; }; },
+    },
+    diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async (): Promise<RuntimeInstallState> => ({ status: "installed", signature: "unknown" }),
+  });
+
+  const terminals = new SharedTerminals(async () => directory, {
+    spawn: () => { throw new Error("No terminal needed"); },
+  });
+  const server = await startWebServer({
+    host: sharedView,
+    openView: async () => sharedView,
+    control: new HostControl(),
+    terminals,
+    stateDirectory: directory,
+    rendererDirectory: directory,
+  });
+  t.after(async () => {
+    await server.close();
+    await sharedView.close();
+    terminals.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  server.adapter.rotatePairingCode();
+  const paired = await fetch(`${server.origin}/api/v1/pair`, {
+    method: "POST",
+    headers: { Origin: server.origin, "content-type": "application/json" },
+    body: JSON.stringify({ code: server.adapter.pairingCode, name: "Shared Browser" }),
+  });
+  assert.equal(paired.status, 200);
+  const cookie = paired.headers.get("set-cookie")!.split(";")[0]!;
+
+  const wsBase = server.origin.replace("http:", "ws:");
+  // Legacy tab: connects without ?historyEvents=1 and never sends historyEvents: true.
+  const oldTab = new WebSocket(`${wsBase}/api/v1/events`, {
+    headers: { Cookie: cookie, Origin: server.origin },
+  });
+  // Modern tab: connects with ?historyEvents=1 and sends { scope, historyEvents: true }.
+  const newTab = new WebSocket(`${wsBase}/api/v1/events?historyEvents=1`, {
+    headers: { Cookie: cookie, Origin: server.origin },
+  });
+  const oldFrames: Array<Record<string, unknown>> = [];
+  const newFrames: Array<Record<string, unknown>> = [];
+  oldTab.on("message", (raw) => oldFrames.push(JSON.parse(String(raw)) as Record<string, unknown>));
+  newTab.on("message", (raw) => newFrames.push(JSON.parse(String(raw)) as Record<string, unknown>));
+  t.after(() => { oldTab.close(); newTab.close(); });
+
+  await Promise.all([once(oldTab, "open"), once(newTab, "open")]);
+  newTab.send(JSON.stringify({ scope: { scope: "all" }, historyEvents: true }));
+
+  const waitUntil = async (predicate: () => boolean) => {
+    const deadline = Date.now() + 3_000;
+    while (!predicate()) {
+      if (Date.now() > deadline) throw new Error("Timed out waiting for WebSocket frames");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+
+  await waitUntil(() => oldFrames.some((f) => f.kind === "mobile.ready") && newFrames.some((f) => f.kind === "events.ready"));
+  assert.equal(oldFrames.some((f) => f.kind === "events.ready"), false, "legacy tab must never receive unknown events.ready frame");
+
+  // Feed received events into two independent StudioClientImpl reducers to verify 0 cursor gap!
+  const makeClient = async (frames: Array<Record<string, unknown>>) => {
+    let listener: ((event: ClientEvent) => void) | undefined;
+    const client = new StudioClientImpl({
+      bootstrap: async () => await sharedView.bootstrap(),
+      query: async (req) => await sharedView.query(req),
+      command: async (req) => await sharedView.command(req),
+      subscribe: (_scope, cb) => { listener = cb; return () => { listener = undefined; }; },
+      close: async () => {},
+    });
+    await client.bootstrap();
+    return {
+      client,
+      drain(fromIndex: number) {
+        for (let i = fromIndex; i < frames.length; i += 1) {
+          const frame = frames[i]!;
+          if (frame.kind === "mobile.ready" || frame.kind === "events.ready") continue;
+          listener?.(frame as unknown as ClientEvent);
+        }
+        return frames.length;
+      },
+    };
+  };
+
+  const oldClient = await makeClient(oldFrames);
+  const newClient = await makeClient(newFrames);
+  t.after(async () => { await oldClient.client.close(); await newClient.client.close(); });
+  let oldIdx = oldFrames.length;
+  let newIdx = newFrames.length;
+
+  const oldEntitiesBefore = oldClient.client.getState().entities;
+  let newShellWakeups = 0;
+  newClient.client.onState(() => { newShellWakeups += 1; });
+
+  // 1) Catalog change while BOTH tabs are open:
+  //    New tab gets `history.changed`, old tab gets same-cursor `state.changed`.
+  emitCatalogChange?.({
+    globalRevision: 1,
+    workspaceId: "ws-1",
+    workspaceRevision: 2,
+    detailsRevision: 1,
+    sessionIds: ["sess-1"],
+    reason: "title",
+  });
+  await waitUntil(() => oldFrames.length > oldIdx && newFrames.length > newIdx);
+  const oldChangeFrame = oldFrames[oldIdx]!;
+  const newChangeFrame = newFrames[newIdx]!;
+  assert.equal(newChangeFrame.kind, "history.changed");
+  assert.equal(oldChangeFrame.kind, "state.changed");
+  assert.equal(oldChangeFrame.cursor, newChangeFrame.cursor);
+
+  oldIdx = oldClient.drain(oldIdx);
+  newIdx = newClient.drain(newIdx);
+  assert.equal(oldClient.client.getState().entities, oldEntitiesBefore, "legacy tab entities must not change");
+  assert.equal(oldClient.client.getState().connection.resyncRequired, false);
+  assert.equal(newClient.client.getState().connection.resyncRequired, false);
+  assert.equal(newShellWakeups, 0, "new tab shell state listeners must not wake on history.changed");
+
+  // 2) Subsequent residents.changed advances both tabs with 0 cursor gap.
+  emitResidents?.({
+    residents: [{
+      sessionId: "sess-1" as SessionId,
+      workspaceId: "ws-1" as WorkspaceId,
+      phase: "running",
+      pendingMessages: 0,
+      lastActivityAt: "2026-08-23T00:05:00.000Z",
+    }],
+    generatedAt: "2026-08-23T00:05:00.000Z",
+  });
+  await waitUntil(() => oldFrames.length > oldIdx && newFrames.length > newIdx);
+  oldIdx = oldClient.drain(oldIdx);
+  newIdx = newClient.drain(newIdx);
+  assert.equal(oldClient.client.getState().connection.resyncRequired, false);
+  assert.equal(newClient.client.getState().connection.resyncRequired, false);
+
+  // 3) Close new tab -> subsequent catalog change emits NOTHING to old tab!
+  const closedNew = once(newTab, "close");
+  newTab.close();
+  await closedNew;
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const countBeforeSecondChange = oldFrames.length;
+  emitCatalogChange?.({
+    globalRevision: 2,
+    workspaceId: "ws-1",
+    workspaceRevision: 3,
+    detailsRevision: 1,
+    sessionIds: ["sess-1"],
+    reason: "updated",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(oldFrames.length, countBeforeSecondChange, "old tab receives zero frames once no new tab is subscribed");
 });

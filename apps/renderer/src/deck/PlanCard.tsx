@@ -186,6 +186,7 @@ function PlanReviewDialog({
   overallNote,
   overallExpanded = false,
   viewOnly,
+  historical,
   originRef,
   fallbackOriginRef,
   disabled,
@@ -204,6 +205,7 @@ function PlanReviewDialog({
   overallNote: string;
   overallExpanded?: boolean;
   viewOnly?: boolean;
+  historical?: boolean;
   originRef: RefObject<HTMLElement | null>;
   fallbackOriginRef?: RefObject<HTMLElement | null>;
   disabled?: boolean;
@@ -306,7 +308,8 @@ function PlanReviewDialog({
             {viewOnly === true ? `${zh ? "计划详情" : "Plan"} · ${title}` : `Plan Review · ${title}`}
           </span>
           {viewOnly === true ? (
-            <span className="chip green xs">{zh ? "已批准" : "Approved"}</span>
+            historical ? <span className="chip gray xs">{zh ? "历史版本" : "Historical version"}</span>
+              : <span className="chip green xs">{zh ? "已批准" : "Approved"}</span>
           ) : null}
           <PlanHeadActions
             expanded
@@ -321,7 +324,7 @@ function PlanReviewDialog({
         {viewOnly === true ? <div className="plan-review-dialog-body">
           {body.trim().length > 0 ? (
               <div className="plan-view-doc">
-                <MarkdownText text={body} />
+                <MarkdownText preset="plan-review" text={body} />
               </div>
             ) : (
               <p className="dk-sub">{zh ? "当前会话里没有找到计划正文。" : "No plan content found in the current session."}</p>
@@ -547,7 +550,7 @@ export function PlanCard({
         <div className="plan-preview-content">
           <p className="dk-sub">{title}</p>
           <div className="plan-md-preview">
-            <MarkdownText text={expanded ? savedMarkdown : displayedBody} />
+            <MarkdownText preset="plan-review" text={expanded ? savedMarkdown : displayedBody} />
           </div>
         </div>
       </div>
@@ -590,11 +593,13 @@ export function PlanCard({
 export function PlanViewDialog({
   title,
   body,
+  historical = false,
   originRef,
   onClose,
 }: {
   title: string;
   body: string;
+  historical?: boolean;
   originRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
@@ -604,6 +609,7 @@ export function PlanViewDialog({
       body={body}
       overallNote=""
       viewOnly
+      historical={historical}
       originRef={originRef}
       onClose={onClose}
       onAction={async () => true}

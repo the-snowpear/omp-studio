@@ -1,13 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { MarkdownText } from "./markdown";
 import { CommandBlockProvider, CommandExecutionContext } from "./CommandBlock";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { TerminalSessionsProvider, useTerminalStore, type TerminalSessions } from "../terminalSessions";
+import { flushHighlightWorker, installHighlightWorker } from "../test/highlightWorker";
 import { computeHighlight } from "../highlight/compute";
 
 const dock = vi.hoisted(() => ({ dispatch: vi.fn() }));
 vi.mock("../dock/DockContext", () => ({ useDockEngine: () => ({ store: dock }) }));
+beforeAll(installHighlightWorker);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); history.replaceState(null, "", "/"); });
 
 it("executes the complete script only on click and preserves newlines and quotes", async () => {
@@ -58,14 +60,15 @@ it("starts a new terminal in the conversation workspace before revealing it", as
   await act(async () => {});
 });
 
-it("highlights PowerShell aliases in both worker and Markdown paths", () => {
+it("highlights PowerShell aliases in both worker and Markdown paths", async () => {
   for (const language of ["powershell", "pwsh", "ps1"]) {
     const code = 'Get-Location\nWrite-Output "hello"';
-    const tokens = computeHighlight(language, code);
+    const tokens = await computeHighlight(language, code);
     expect(tokens.some(token => token.type === "span")).toBe(true);
     const view = render(<MarkdownText text={'```' + language + '\n' + code + '\n```'} />);
     expect(view.container.querySelector("pre")?.textContent).toBe(code + "\n");
-    expect(view.container.querySelector(".hljs-built_in")).not.toBeNull();
+    await flushHighlightWorker();
+    expect(view.container.querySelector("[class*=syn-]")).not.toBeNull();
     view.unmount();
   }
 });

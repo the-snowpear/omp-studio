@@ -1,3 +1,7 @@
+import { fitTranscriptFrame } from "../src/studio/generated/contracts/transcript-budget";
+import type { ConversationMessageItem, ConversationContentBlock } from "../src/studio/generated/contracts/conversation";
+import type { SessionId } from "../src/studio/generated/contracts/ids";
+import { DeferredProjectionStore } from "../src/studio/services/deferred-projection-store";
 import { describe, expect, spyOn, test } from "bun:test";
 import * as os from "node:os";
 import * as modelMentionSyntax from "@oh-my-pi/pi-coding-agent/session/model-mention-syntax";
@@ -8,6 +12,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/studio/conversation-protocol";
 import * as conversationSanitizer from "@oh-my-pi/pi-coding-agent/studio/services/conversation-sanitizer";
 import {
+	durableProjection,
 	projectConversationBranch,
 	StudioSessionTranscriptError,
 	StudioSessionTranscriptService,
@@ -478,14 +483,18 @@ describe("StudioSessionTranscriptService", () => {
 	test("huge tool results are truncated and stay within the page byte budget", () => {
 		using tempDir = TempDir.createSync("@omp-studio-transcript-huge-");
 		const manager = SessionManager.create(tempDir.path(), tempDir.path());
-		const huge = "x".repeat(CONVERSATION_LIMITS.JSON_VALUE_MAX_BYTES + 4096);
+		const huge = "x".repeat(CONVERSATION_LIMITS.PAGE_MAX_BYTES + 4096);
 		manager.appendMessage(toolResult("call-huge", "Bash", huge, false));
 		const page = serviceFor(manager).read();
 		const block =
 			page.items[0] && page.items[0].kind === "message"
 				? page.items[0].content.find(item => item.type === "toolResult")
 				: undefined;
-		expect(block).toMatchObject({ type: "toolResult", truncated: true });
+		expect(block).toMatchObject({
+			type: "toolResult",
+			truncated: true,
+			omissions: { output: { state: "deferred" } },
+		});
 		expect(new TextEncoder().encode(JSON.stringify(page)).byteLength).toBeLessThanOrEqual(
 			CONVERSATION_LIMITS.PAGE_MAX_BYTES,
 		);
@@ -884,4 +893,261 @@ test("a persisted step caption belongs to its assistant, and a cold-compaction m
 	expect(items).toHaveLength(2);
 	expect(items[0]).toMatchObject({ itemId: "step", stepSummary: "Read the file" });
 	expect(items[1]).toMatchObject({ itemId: "compact", method: "spotlight", cold: true });
+});
+
+test("deferred text falls back after memory eviction, follows appends, and cannot cross a rewind", async () => {
+	const manager = SessionManager.inMemory();
+	const projections = new DeferredProjectionStore(1024 * 1024);
+	const scope = {
+		sessionId: manager.getSessionId() as import("../src/studio/generated/contracts/ids").SessionId,
+		runtimeEpoch: 3,
+	};
+	const service = new StudioSessionTranscriptService(() => ({ ...scope, projections, sessionManager: manager }));
+	const text = "x".repeat(900_000);
+	const add = (value: string) => {
+		const id = manager.appendMessage(userMessage(value));
+		const item = service.read({ limit: 1 }).items[0];
+		const omitted = item?.kind === "message" && item.content[0]?.omissions?.text;
+		if (item?.kind !== "message" || !omitted || omitted.state !== "deferred")
+			throw new Error("Expected a recoverable field");
+		projections.retain(scope, { ...item, content: [{ type: "text", text: value }] }, item, id);
+		return omitted.ref;
+	};
+	try {
+		const parent = manager.appendMessage(userMessage("before"));
+		const ref = add(text);
+		projections.capture(scope)!(() => true);
+		expect(projections.diagnostics.persisted).toBe(1);
+		add("y" + text);
+		expect(projections.diagnostics).toMatchObject({ pending: 1, persisted: 0 });
+		const input = { sessionId: scope.sessionId, ref: ref.ref, version: ref.version, offset: 840_000 };
+		expect(service.readBlock(input).text).toBe(text.slice(input.offset));
+		manager.branch(parent);
+		expect(() => service.readBlock(input)).toThrow(/changed/);
+	} finally {
+		projections.clear();
+		await manager.close();
+	}
+});
+
+test("tool argument redaction has no recovery path, and a large public RichText body is serialized once", async () => {
+	const manager = SessionManager.inMemory();
+	try {
+		const text = "hello".repeat(80_000);
+		manager.appendMessage({ ...userMessage(text), richText: [{ type: "md", data: text }] });
+		const itemId = manager.appendMessage(
+			assistantMessage([
+				{ type: "toolCall", id: "private", name: "read", arguments: { password: "do-not-publish", path: "notes" } },
+			]),
+		);
+		const service = serviceFor(manager);
+		const page = service.read();
+		expect(JSON.stringify(page)).not.toContain("do-not-publish");
+		expect(JSON.stringify(page).split(text)).toHaveLength(2);
+		expect(page.items[1]).toMatchObject({ content: [{ sanitizations: { arguments: { hasRedactions: true } } }] });
+		const row = page.items[1];
+		if (row?.kind === "message") {
+			expect(row.content[0]?.omissions).toBeUndefined();
+			expect(row.content[0]?.truncated).toBeUndefined();
+		}
+		const sessionId = manager.getSessionId() as import("../src/studio/generated/contracts/ids").SessionId;
+		expect(() =>
+			service.readBlock({ sessionId, relocate: { itemId, part: "arguments", toolCallId: "private" } }),
+		).toThrow(/unavailable/);
+	} finally {
+		await manager.close();
+	}
+});
+
+type ResultBlock = Extract<ConversationContentBlock, { type: "toolResult" }>;
+
+function pendingFixture(memory: number) {
+	const manager = SessionManager.inMemory();
+	const projections = new DeferredProjectionStore(memory);
+	const scope = { sessionId: manager.getSessionId() as SessionId, runtimeEpoch: 5 };
+	const call = { type: "toolCall" as const, id: "shared", name: "bash", arguments: {} };
+	const addCall = () => manager.appendMessage(assistantMessage([call]));
+	addCall();
+	manager.appendMessage(toolResult(call.id, "bash", "earlier result"));
+	const itemId = addCall();
+	const location = { itemId, toolCallId: call.id, part: "output" as const };
+	const service = new StudioSessionTranscriptService(() => ({ ...scope, projections, sessionManager: manager }));
+	const block = (output?: string): ResultBlock => ({
+		type: "toolResult",
+		toolName: "bash",
+		toolCallId: call.id,
+		isError: false,
+		toolProjection: "native-v1",
+		output,
+	});
+	function retain(result: ResultBlock) {
+		const item: ConversationMessageItem = {
+			kind: "message",
+			role: "assistant",
+			createdAt: new Date().toISOString(),
+			itemId,
+			parentId: null,
+			content: [result],
+		};
+		const shown = fitTranscriptFrame(
+			[item],
+			items => items[0] as ConversationMessageItem,
+			projections.authority(scope),
+		)!;
+		projections.retain(scope, item, shown, itemId);
+		const omission = shown.content[0]?.omissions?.output;
+		return omission?.state === "deferred" ? omission.ref : undefined;
+	}
+	return {
+		manager,
+		scope,
+		projections,
+		service,
+		location,
+		block,
+		retain,
+		confirm: () => projections.capture(scope)?.(durableProjection(scope, projections, manager.getBranch())),
+		async close() {
+			projections.clear();
+			await manager.close();
+		},
+	};
+}
+
+for (const memory of [1024, 2_000_000]) {
+	test("a reused call cannot confirm another owner's pending field, including late callbacks: " + memory, async () => {
+		const q = pendingFixture(memory);
+		try {
+			const body = "B".repeat(820_000);
+			q.retain(q.block("A".repeat(820_000)));
+			const changed = q.projections.capture(q.scope)!;
+			q.retain(q.block(body));
+			const previous = q.projections.capture(q.scope)!;
+			const { ref, version } = q.retain(q.block(body))!;
+			const check = () => {
+				for (const target of [{ ref, version }, { relocate: q.location }]) {
+					expect(q.service.readBlock({ sessionId: q.scope.sessionId, ...target, offset: 819_990 }).text).toBe(
+						"BBBBBBBBBB",
+					);
+				}
+			};
+			check();
+			q.confirm();
+			expect(q.projections.diagnostics).toMatchObject({ pending: 1, spilled: memory < body.length ? 1 : 0 });
+			check();
+			q.manager.appendMessage(toolResult("shared", "bash", body));
+			const durable = durableProjection(q.scope, q.projections, q.manager.getBranch());
+			changed(durable);
+			previous(durable);
+			expect(q.projections.diagnostics.pending).toBe(1);
+			check();
+			q.confirm();
+			expect(q.projections.diagnostics).toMatchObject({ pending: 0, spilled: 0 });
+			check();
+			q.retain(q.block(body));
+			const old = q.projections.capture(q.scope)!;
+			q.projections.clear(q.scope);
+			q.retain(q.block(body));
+			old(durable);
+			expect(q.projections.diagnostics.pending).toBe(1);
+		} finally {
+			await q.close();
+		}
+	});
+}
+
+for (const replacement of ["NEW", "", undefined]) {
+	test(
+		"a settled job revokes the 820004 byte pending receipt even for inline or inaccessible output: " +
+			String(replacement),
+		async () => {
+			const q = pendingFixture(1024);
+			try {
+				const receipt = "OLD-" + "x".repeat(820_000);
+				const data = { async: { jobId: "bg", state: "running" } };
+				q.manager.appendMessage({ ...toolResult("shared", "bash", receipt), details: data });
+				const { ref, version } = q.retain({ ...q.block(receipt), data })!;
+				const old = q.projections.capture(q.scope)!;
+				const sessionId = q.scope.sessionId;
+				expect(q.service.readBlock({ sessionId, ref, version }).text.startsWith("OLD-")).toBe(true);
+				const complete = { async: { jobId: "bg", state: "completed" } };
+				q.retain({
+					...q.block(replacement),
+					data: complete,
+					...(replacement === undefined && { toolProjection: "mcp-summary" as const }),
+				});
+				old(() => true);
+				q.confirm();
+				expect(q.projections.diagnostics.pending).toBe(1);
+				expect(() => q.service.readBlock({ sessionId, ref, version })).toThrow();
+				const relocated = () =>
+					q.service.readBlock({ sessionId, relocate: { ...q.location, previousVersion: version }, offset: 101 });
+				if (replacement === undefined) expect(relocated).toThrow(/unavailable/);
+				else {
+					expect(relocated().text).toBe(replacement);
+					q.manager.appendCustomEntry("job_result", {
+						toolCallId: "shared",
+						messageId: q.location.itemId,
+						result: { ...toolResult("shared", "bash", replacement), details: complete },
+					});
+					q.confirm();
+					expect(q.projections.diagnostics.pending).toBe(0);
+					expect(relocated().text).toBe(replacement);
+				}
+			} finally {
+				await q.close();
+			}
+		},
+	);
+}
+
+test("same public arguments and ref require execution evidence and unmodified paths", async () => {
+	const manager = SessionManager.inMemory();
+	const call = {
+		type: "toolCall" as const,
+		name: "bash",
+		id: "same",
+		executionId: "exec",
+		arguments: { command: "" },
+	};
+	const itemId = manager.appendMessage(assistantMessage([call]));
+	manager.appendCustomEntry("tool_execution_start", {
+		toolCallId: "same",
+		executionId: "exec",
+		argumentsVerbatim: true,
+	});
+	const projections = new DeferredProjectionStore();
+	const sessionId = manager.getSessionId() as SessionId;
+	const branch = manager.getBranch();
+	const source = branch.find(item => item.id === itemId)!;
+	const service = new StudioSessionTranscriptService(() => ({
+		runtimeEpoch: 1,
+		sessionId,
+		projections,
+		sessionManager: { getSessionId: () => sessionId, getLeafId: () => manager.getLeafId(), getBranch: () => branch },
+	}));
+	const read = (prefix: string, proof: boolean) => {
+		const args = { command: prefix + "/" + "x".repeat(821_000) };
+		if (source.type === "message") source.message = assistantMessage([{ ...call, arguments: args }]);
+		const start = branch.find(entry => entry.type === "custom");
+		if (start?.type === "custom")
+			start.data = { toolCallId: "same", executionId: "exec", ...(proof && { argumentsVerbatim: true }) };
+		const item = service.read().items[0] as ConversationMessageItem;
+		const projected = item.content[0];
+		const omission = projected?.omissions?.arguments;
+		expect(projected).not.toHaveProperty("argumentsVerbatim");
+		if (omission?.state !== "deferred") throw new Error("expected a deferred argument");
+		const { ref, version } = omission.ref;
+		const slice = service.readBlock({ sessionId, ref, version });
+		return { ref, version, proof: slice.argumentsVerbatim };
+	};
+	try {
+		const literal = read("~", true);
+		expect(literal.proof).toBe(true);
+		expect(read(os.homedir(), true)).toEqual({ ...literal, proof: undefined });
+		expect(read("~", false)).toEqual({ ...literal, proof: undefined });
+	} finally {
+		projections.clear();
+		await manager.close();
+	}
 });

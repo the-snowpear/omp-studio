@@ -18,9 +18,9 @@ export function localDate(ts: number): string {
 // As with file-digests, a self-contained Worker runs in the desktop and bundled
 // Web/SSH Hosts. SQLite scans and groups the rows before returning aggregates.
 const workerSource = `
-import { parentPort, workerData } from "node:worker_threads";
+import { parentPort } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
-const { dbPath, cutoff, todayStart, tomorrowStart } = workerData;
+function aggregate({ dbPath, cutoff, todayStart, tomorrowStart }) {
 function localDate(raw) {
   const ts = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(ts)) return null;
@@ -37,7 +37,7 @@ function localHour(raw) {
 const db = new DatabaseSync(dbPath, { readOnly: true });
 try {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get()) {
-    parentPort.postMessage(undefined);
+    return undefined;
   } else {
     db.function("local_date", localDate);
     db.function("local_hour", localHour);
@@ -54,35 +54,46 @@ try {
       "FROM messages WHERE timestamp >= ? AND CAST(timestamp AS REAL) >= ? AND purpose IS NOT NULL AND purpose != 'discarded-turn' " +
       "GROUP BY purpose, api, provider, model"
     ).all(cutoff, cutoff) : [];
-    parentPort.postMessage({ byHour, sideChannels });
+    return { byHour, sideChannels };
   }
 } finally {
   db.close();
 }
+}
+parentPort.on("message", job => {
+  try { parentPort.postMessage(aggregate(job)); }
+  catch { parentPort.postMessage(undefined); }
+});
 `;
 const workerEntry = new URL(`data:text/javascript,${encodeURIComponent(workerSource)}`);
 
+// One connection per read, one lightweight thread per Host. Never retain
+// database handles across profile switches, failed reads or WAL checkpoints.
+let worker: Worker | undefined;
+let tail = Promise.resolve();
 export function readUsageDbRows(dbPath: string, nowMs: number): Promise<UsageDbRows | undefined> {
   const today = new Date(nowMs);
   today.setHours(0, 0, 0, 0);
   const tomorrow = new Date(today);
   tomorrow.setDate(tomorrow.getDate() + 1);
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(workerEntry, {
-      workerData: {
-        dbPath,
-        cutoff: nowMs - YEAR_LOOKBACK_DAYS * 86_400_000,
-        todayStart: today.getTime(),
-        tomorrowStart: tomorrow.getTime(),
-      },
-      name: "studio-usage",
-    });
-    let result: UsageDbRows | undefined;
-    worker.once("message", (rows: UsageDbRows | undefined) => { result = rows; });
-    worker.once("error", reject);
-    worker.once("exit", code => {
-      if (code === 0) resolve(result);
-      else reject(new Error(`Usage worker exited (${code})`));
-    });
-  });
+  const result = tail.then(() => new Promise<UsageDbRows | undefined>((resolve, reject) => {
+    const current = worker ??= new Worker(workerEntry, { name: "studio-usage" });
+    const finish = (rows: UsageDbRows | undefined) => {
+      current.off("error", failed);
+      current.unref();
+      resolve(rows);
+    };
+    const failed = (error: Error) => {
+      worker = undefined;
+      current.off("message", finish);
+      reject(error);
+    };
+    current.ref();
+    current.once("message", finish);
+    current.once("error", failed);
+    current.postMessage({ dbPath, cutoff: nowMs - YEAR_LOOKBACK_DAYS * 86_400_000,
+      todayStart: today.getTime(), tomorrowStart: tomorrow.getTime() });
+  }));
+  tail = result.then(() => {}, () => {});
+  return result;
 }

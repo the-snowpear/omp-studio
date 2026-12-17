@@ -42,6 +42,7 @@ import type {
   ClientCommandAccepted,
   ClientError,
   ClientEvent,
+  ClientEventBase,
   ClientInteraction,
   ClientSelection,
   CommandName,
@@ -685,7 +686,10 @@ function cursorRelation(last: EventCursor, current: EventCursor): CursorRelation
 }
 
 /** Advance cursor and state version (monotonic, never regresses) for a stream-valid event. */
-function advanceConnection(connection: ClientConnectionState, event: ClientEvent): ClientConnectionState {
+function advanceConnection(
+  connection: ClientConnectionState,
+  event: Pick<ClientEventBase, "cursor" | "stateVersion">,
+): ClientConnectionState {
   const current = connection.stateVersion;
   return {
     ...connection,
@@ -733,7 +737,9 @@ function markPendingOutcomeUnknown(
  * Some of them intentionally stop or replace a Runtime while still in flight,
  * so a Runtime identity change cannot make their outcome ambiguous. */
 function preserveHostOwnedCommand(command: CommandState): boolean {
-  return command.commandName.startsWith("canvas.project.")
+  return command.commandName === "conversation.submit"
+    || command.commandName === "conversation.outbox.control"
+    || command.commandName.startsWith("canvas.project.")
     || command.commandName === "timeTravel.restore"
     || command.commandName === "timeTravel.settings.set"
     || command.commandName === "timeTravel.cleanup"
@@ -956,11 +962,15 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
       };
     case "computer.changed":
     case "conversation.changed":
-      // Conversation payloads are consumed by the bounded, target-scoped
-      // renderer store. The global client reducer advances transport identity
-      // only; retaining full transcripts here duplicated memory and woke every
-      // shell listener for each token.
+      // Conversation and computer payloads are consumed by bounded,
+      // target-scoped renderer stores. The global client reducer advances
+      // transport identity only without waking shell listeners.
       return { ...state, connection: advanceConnection(state.connection, event) };
+    case "history.changed":
+      // Authority-level catalog notifications carry no Runtime stateVersion;
+      // advance only the cursor so read-only (stateVersion === null) sessions
+      // stay at null and streamProgressOnly suppresses shell wakeups.
+      return { ...state, connection: { ...state.connection, cursor: event.cursor } };
     case "tan.changed": {
       const connection = advanceConnection(state.connection, event);
       if (state.connection.resyncRequired || state.entities.snapshot?.sessionId !== event.sessionId) {
@@ -987,6 +997,19 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
     }
     default: {
       const _exhaustive: never = event;
+      void _exhaustive;
+      // Forward compatibility: consume the monotonic cursor of an unrecognized
+      // future event kind so the next known event does not trigger a cursor gap.
+      const unknownEvent = event as unknown as Partial<ClientEventBase>;
+      if (typeof unknownEvent.cursor === "string") {
+        return {
+          ...state,
+          connection: advanceConnection(state.connection, {
+            cursor: unknownEvent.cursor as EventCursor,
+            stateVersion: (typeof unknownEvent.stateVersion === "number" ? unknownEvent.stateVersion : 0) as StateVersion,
+          }),
+        };
+      }
       return state;
     }
   }

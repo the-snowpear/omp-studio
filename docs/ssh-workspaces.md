@@ -71,3 +71,5 @@
 - macOS 实机、macOS 客户端出站 SSH、跳板/MFA/休眠重启、真实模型文件修改尚未验收。
 
 开发实现和实际测试记录见 [SSH 实施状态](../doc/ssh-workspace-progress.md)，原始讨论见 [SSH 工作区计划](../doc/ssh-workspace-plan.md)。
+
+[本机模型网关](../doc/remote-model-gateway.md) 仍处于设计阶段。现有网络转发不等于远端已获准访问工作主机的回环模型服务。

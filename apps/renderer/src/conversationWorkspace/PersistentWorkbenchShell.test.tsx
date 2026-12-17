@@ -6,6 +6,8 @@ import { closeConversationTestClients, host, mount, selector } from "../test/con
 import { ConversationWorkspaceStore } from "./store";
 import { useConversationView } from "./Context";
 import { useTerminalStore, type TerminalSessions } from "../terminalSessions";
+import { collectRendererResources } from "../rendererResources";
+import * as usagePolling from "../usage/usagePolling";
 
 let terminalOwner: { store: TerminalSessions; documentId: string } | undefined;
 
@@ -206,6 +208,29 @@ it.each([true, false])("keeps the preview shell persistent and fixture reads iso
   await waitFor(() => expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).not.toBe("—"));
   if (!marks) expect(document.querySelectorAll(".demo-mark, .preview-mark")).toHaveLength(0);
   expect(h.calls).toEqual([]);
+});
+
+it("releases each directory clock when parking a workspace and the final clock on unmount", async () => {
+  const h = host();
+  seedHistory(h);
+  // The independent usage card polls at the same interval in preview.
+  vi.spyOn(usagePolling, "startUsagePolling").mockImplementation(() => () => {});
+  const timers = vi.spyOn(globalThis, "setInterval");
+  const cleared = vi.spyOn(globalThis, "clearInterval");
+  const activeClocks = () => timers.mock.results.filter((result, index) => timers.mock.calls[index]?.[1] === 30_000
+    && result.type === "return" && !cleared.mock.calls.some(([handle]) => handle === result.value));
+  await mount(h.client);
+  expect(activeClocks()).toHaveLength(1);
+  for (const preview of [true, false, true, false]) {
+    fireEvent.click(document.querySelector(".preview-switch")!);
+    await waitFor(() => expect(document.documentElement.dataset.preview).toBe(preview ? "on" : "off"));
+    await waitFor(() => expect(document.querySelector("#projectList")?.textContent).toContain(preview ? "omp-web" : "Persistent history"));
+    expect(collectRendererResources()["stores.directoryProjects"]).toBe(preview ? 7 : 1);
+    expect(activeClocks()).toHaveLength(1);
+  }
+  cleanup();
+  expect(collectRendererResources()["stores.directoryProjects"]).toBeUndefined();
+  expect(activeClocks()).toHaveLength(0);
 });
 
 it("allows explicitly staging Full Access (yolo) on a cold draft before first prompt", async () => {

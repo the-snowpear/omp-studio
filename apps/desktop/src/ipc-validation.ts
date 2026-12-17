@@ -94,16 +94,21 @@ function parseSubscriptionId(value: unknown, what: string): string {
 export function parseSubscriptionRegistration(value: unknown): {
   readonly subscriptionId: string;
   readonly scope: SubscriptionScope;
+  readonly historyEvents?: true;
 } {
   if (!isPlainObject(value)) {
     throw new ValidationError("subscription: expected a plain object");
   }
-  if (Object.keys(value).some((key) => key !== "scope" && key !== "subscriptionId")) {
+  if (Object.keys(value).some((key) => key !== "scope" && key !== "subscriptionId" && key !== "historyEvents")) {
     throw new ValidationError("subscription: unexpected field");
+  }
+  if (value.historyEvents !== undefined && typeof value.historyEvents !== "boolean") {
+    throw new ValidationError("subscription: historyEvents must be a boolean");
   }
   return {
     subscriptionId: parseSubscriptionId(value.subscriptionId, "subscription"),
     scope: parseSubscriptionScope(value.scope),
+    ...(value.historyEvents === true ? { historyEvents: true as const } : {}),
   };
 }
 
@@ -170,18 +175,28 @@ export interface DesktopIpcBridge {
  */
 export function createDesktopIpcBridge(bridge: DesktopIpcBridge): OmpStudioDesktopApi {
   const api: OmpStudioDesktopApi = {
+    onConnectionChange(listener, contextId) {
+      const receive = (first: unknown, ...rest: readonly unknown[]) => {
+        const value = (rest.length ? rest[0] : first) as { contextId?: string; connected: boolean };
+        if (value.contextId === contextId) listener(value.connected);
+      };
+      bridge.on(DESKTOP_IPC_CHANNELS.connection, receive);
+      return () => bridge.removeListener(DESKTOP_IPC_CHANNELS.connection, receive);
+    },
     openContext: scope => bridge.invoke(DESKTOP_IPC_CHANNELS.openContext, scope) as Promise<string>,
     bootstrap(contextId?: string): Promise<ClientBootstrap> {
       return bridge.invoke(DESKTOP_IPC_CHANNELS.bootstrap, ...contextId ? [contextId] : []) as Promise<ClientBootstrap>;
     },
 
     query<TName extends QueryName>(
-      request: ClientQueryRequest<TName>, contextId?: string,
+      request: ClientQueryRequest<TName>, contextId?: string, readId?: string,
     ): Promise<ClientQueryResponse<TName>> {
-      return bridge.invoke(DESKTOP_IPC_CHANNELS.query, request, ...contextId ? [contextId] : []) as Promise<
+      return bridge.invoke(DESKTOP_IPC_CHANNELS.query, request, ...readId ? [contextId, readId] : contextId ? [contextId] : []) as Promise<
         ClientQueryResponse<TName>
       >;
     },
+
+    cancelQuery: readId => bridge.invoke(DESKTOP_IPC_CHANNELS.cancelQuery, readId) as Promise<void>,
 
     command<TName extends CommandName>(
       request: ClientCommandRequest<TName>, contextId?: string,
@@ -217,7 +232,7 @@ export function createDesktopIpcBridge(bridge: DesktopIpcBridge): OmpStudioDeskt
       // registration (invalid scope) means Main never forwards, so the local
       // listener stays inert; the paired cancellation below is idempotent.
       void bridge
-        .invoke(DESKTOP_IPC_CHANNELS.subscribe, { scope, subscriptionId }, ...contextId ? [contextId] : [])
+        .invoke(DESKTOP_IPC_CHANNELS.subscribe, { scope, subscriptionId, historyEvents: true }, ...contextId ? [contextId] : [])
         .catch(() => undefined);
       let cancelled = false;
       return () => {

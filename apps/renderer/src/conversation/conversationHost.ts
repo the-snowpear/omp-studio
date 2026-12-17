@@ -38,7 +38,7 @@ export function asClientError(cause: unknown): ClientError {
 }
 
 export function isStaleCursorError(error: { code?: string; message?: string }): boolean {
-  if (error.code === "RESYNC_REQUIRED" || error.code === "STALE_EPOCH" || error.code === "INVALID_ARGUMENT") return true;
+  if (error.code === "CURSOR_STALE" || error.code === "RESYNC_REQUIRED" || error.code === "STALE_EPOCH" || error.code === "INVALID_ARGUMENT") return true;
   return /stale|cursor/i.test(error.message ?? "");
 }
 

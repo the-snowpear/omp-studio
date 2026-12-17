@@ -8,7 +8,24 @@ export function createRendererPerformanceReporter(chrome: Reporter | undefined, 
   (performance as Performance & { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory): () => void {
   if (chrome?.reportPerformanceSample === undefined) return () => {};
   const registry = createCounterRegistry();
-  const unregister = [registry.register("conversation", collectRendererResources),
+  const frames = { long: 0, maxMs: 0, interactions: 0, maxInputMs: 0 };
+  const observer = typeof PerformanceObserver === "undefined" ? undefined : new PerformanceObserver(list => {
+    for (const entry of list.getEntries()) {
+      if (entry.entryType === "event") {
+        frames.interactions++;
+        frames.maxInputMs = Math.max(frames.maxInputMs, entry.duration);
+      } else {
+        frames.long++;
+        frames.maxMs = Math.max(frames.maxMs, entry.duration);
+      }
+    }
+  });
+  if (observer) {
+    const supported = PerformanceObserver.supportedEntryTypes;
+    if (supported.includes("long-animation-frame")) observer.observe({ type: "long-animation-frame" });
+    if (supported.includes("event")) observer.observe({ type: "event", durationThreshold: 16 } as PerformanceObserverInit);
+  }
+  const unregister = [registry.register("frames", () => frames), registry.register("conversation", collectRendererResources),
     registry.register("highlight", () => highlightPool.getDiagnostics()), registry.register("mermaid", () => mermaidQueue.getDiagnostics())];
   const sampler = createDiagnosticsSampler({
     gate: createMemorySampleGate({ now: Date.now }),
@@ -20,5 +37,5 @@ export function createRendererPerformanceReporter(chrome: Reporter | undefined, 
     setInterval: (callback, ms) => setInterval(callback, ms), clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
   });
   void sampler.tick().finally(() => sampler.start());
-  return () => { sampler.dispose(); for (const off of unregister) off(); };
+  return () => { observer?.disconnect(); sampler.dispose(); for (const off of unregister) off(); };
 }

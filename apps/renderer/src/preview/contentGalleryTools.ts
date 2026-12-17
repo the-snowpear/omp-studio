@@ -1,6 +1,6 @@
 import type { ConversationContentBlock, JsonValue } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
-import { getNativeToolGallery } from "./nativeToolGallery";
+import { getNativeToolGallery, nativeToolBlocks, type NativeToolSample } from "./nativeToolGallery";
 import { demoPath } from "./demoPaths";
 import { previewActionsWatch } from "../hubPreview";
 
@@ -8,20 +8,7 @@ type Card = { readonly [key: string]: JsonValue };
 
 function buildExtraCards(zh: boolean): readonly Card[] {
   return [
-    { kind: "find", name: "Find", query: zh ? "会话切换后保留阅读位置" : "Preserve reading position across session switches", elapsedMs: 126, hits: [
-      { rel: "conversation/useConversationScroll.ts", contentScore: 0.96, ranges: [{ start: 42, end: 45, snippet: "const anchor = captureReadingAnchor(scroller);\nrestoreReadingAnchor(scroller, anchor);" }] },
-      { rel: "conversation/ConversationPane.tsx", contentScore: 0.81, ranges: [{ start: 110, end: 111, snippet: "retainConversationWhileRemounting(current, previous, sessionId)" }] },
-    ] },
-    { kind: "process", name: "read", path: "proc://renderer-check", daemon: { name: "renderer-check", state: "exited", exitCode: 0, persist: false }, status: "completed", result: { stdout: "72 suites passed", exitCode: 0 } },
-    { kind: "agent_message", name: "write", path: "agent://scout", status: "delivered", result: { agent: "scout", message: zh ? "请补充浅色与深色下的正文检查记录。" : "Please add prose verification notes in light and dark themes.", accepted: true } },
-    { kind: "documentation", name: "read", path: "omp://tools/read", args: { path: "omp://tools/read" }, output: zh ? "# Read\n读取文件、进程、Agent 消息和内置文档。\n\n支持 offset / limit 与 Markdown 结果。" : "# Read\nRead files, processes, Agent messages, and built-in docs.\n\nSupports offset / limit and Markdown output." },
-    { kind: "wait", name: "Wait", op: "wait", jobs: [
-      { id: "gallery-types", label: zh ? "类型检查" : "Type check", type: "process", status: "completed", completionPercent: 100, exitCode: 0, durationMs: 980 },
-      { id: "gallery-render", label: zh ? "界面检查" : "UI inspection", type: "agent", status: "running", stage: zh ? "检查窄阅读列" : "Checking narrow column", completionPercent: 68, durationMs: 4200 },
-      { id: "gallery-failed", label: zh ? "旧版本复查" : "Legacy recheck", type: "process", status: "failed", exitCode: 2, durationMs: 1240 },
-    ] },
     { kind: "web", name: "Web", query: "Mermaid theme configuration", answer: zh ? "主题可用 default、dark、forest 和 neutral，配置变化后重新渲染图表。" : "Supported themes include default, dark, forest, and neutral; diagrams re-render when config changes.", cites: [{ title: zh ? "Mermaid 文档" : "Mermaid Docs", url: "https://mermaid.js.org/config/theming.html" }] },
-    { kind: "report_issue", name: "Report Issue", args: { title: zh ? "窄窗口内长路径换行" : "Long path wrapping in narrow windows", category: "renderer" }, output: { recorded: true, issue: "gallery-001", attachments: ["narrow-layout.png"] } },
     { kind: "extension_tool", name: "Extension Tool", args: { action: "inspect", scope: ["conversation", "tools"], options: { verbose: true } }, output: { summary: zh ? "扩展工具使用通用 Args / Output 卡" : "Extension tools use the shared Args / Output card", count: 2, ready: true, warning: null } },
   ];
 }
@@ -30,11 +17,10 @@ export function getContentGalleryTools(zh = isZh()): readonly Card[] {
   return [...getNativeToolGallery(zh).filter(card => !["ask", "askuser", "think"].includes(String(card.kind))), ...buildExtraCards(zh)];
 }
 
-export const CONTENT_GALLERY_TOOLS = getContentGalleryTools();
-
 export function galleryToolBlocks(cards: readonly Card[], chapter: string): ConversationContentBlock[] {
   return cards.flatMap((card, index): ConversationContentBlock[] => {
     const toolName = String(card.name), toolCallId = `content-gallery-${chapter}-${index}`;
+    if ("details" in card) return nativeToolBlocks(card as NativeToolSample, toolCallId);
     return [
       { type: "toolCall", toolCallId, toolName, arguments: card },
       { type: "toolResult", toolCallId, toolName, data: card, ...(typeof card.output === "string" ? { output: card.output } : {}), isError: card.status === "error" },
@@ -87,7 +73,10 @@ export function getContentGalleryVariants(zh = isZh()): readonly Card[] {
       output: "\u001b_Ga=T,f=100;iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0xkAAAAASUVORK5CYII=\u001b\\\n\u001b_Ga=T,f=32,s=2,v=2;csu0/3LLtP9yy7T/csu0/w==\u001b\\\n\u001bPq\"1;1;24;12#1;2;45;80;70!24~-!24~\u001b\\\n\u001b_Ga=T,f=24,s=2,v=2;" + btoa(String.fromCharCode(114, 203, 180, 114, 203, 180, 114, 203, 180, 114, 203, 180)) + "\u001b\\" },
     { name: "Recall", query: zh ? "尚未记录的关键词" : "Unrecorded keyword", count: 0, excerpts: [] },
     { name: "Resolve", action: "discard", reason: zh ? "丢弃旧主题强制转换，保留原返回类型。" : "Discard legacy theme cast and preserve the original return type." },
-    { name: "mcp__github_get_release", args: { repo: "agegr/pi-web", tag: "v0.8.1" }, output: { name: "v0.8.1", assets: [{ name: "notes.md", size: 2400 }], published: true } },
+    { kind: "mcp", name: "mcp__github_get_release", args: { repo: "agegr/pi-web", tag: "v0.8.1" }, isError: false,
+      details: { serverName: "github", mcpToolName: "get_release", structuredContent: {
+        name: "v0.8.1", assets: [{ name: "notes.md", size: 2400 }], published: true,
+      } }, images: [], output: "v0.8.1" },
     { name: "read", path: "xd://read", xdev: { tool: "read", args: { path: "components/MermaidBlock.tsx" }, inner: { preview: ["const theme = getCodeTheme();"], lines: 1 }, result: "const theme = getCodeTheme();" } },
     { name: "read", path: "xd://powershell", xdev: { tool: "powershell", args: { cmd: "Get-Location" }, inner: { cwd: demoPath("omp-web"), output: demoPath("omp-web"), exit: 0 } } },
   ];

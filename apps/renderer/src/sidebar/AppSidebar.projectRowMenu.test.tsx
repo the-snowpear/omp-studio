@@ -1,105 +1,35 @@
-/** @vitest-environment jsdom */
-
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ComponentProps } from "react";
-import type { WorkspaceId } from "@omp-studio/client-contract";
-import { AppSidebar } from "../App";
-import { DockProvider } from "../dock/DockContext";
-import { WORKBENCH_PANELS } from "../panels/registry";
-import { I18nProvider } from "../i18n";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { zh } from "../i18n/locales/zh";
 import { PLATFORM } from "../platform";
-import { PreviewModeProvider } from "../preview/PreviewContext";
 import { getPreviewAppUpdate } from "../preview/fixtures";
-import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
+import { A as workspaceId, B as otherWorkspaceId } from "./directory/__tests__/fixture";
+import { mountSidebar, type SidebarProps } from "./directory/__tests__/sidebarFixture";
 
-vi.mock("../TerminalPane", () => ({ TerminalPane: () => null }));
-
-afterEach(() => {
-  cleanup();
-  window.localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY);
-});
-
-const workspaceId = "workspace-a" as WorkspaceId;
-const otherWorkspaceId = "workspace-b" as WorkspaceId;
-
-function baseState(workspaces = [{
-  workspaceId,
-  name: "omp-studio",
-  lastOpenedAt: "2026-08-25T00:00:00.000Z",
-  active: true,
-}]) {
-  return {
-    loading: false,
-    route: "workbench",
-    events: [],
-    model: {
-      workspaces: { workspaces, activeWorkspaceId: workspaceId },
-    },
-    // 真实分支渲染路径（snapshotFrom / 线程列表 IIFE）需要的最小 clientState。
-    clientState: { connection: {}, interaction: {}, entities: { snapshot: { sessionId: "session-other" } } },
-  } as unknown as ComponentProps<typeof AppSidebar>["state"];
+function baseState(workspaces = [{ workspaceId, name: "omp-studio", active: true, lastOpenedAt: "2026-08-25T00:00:00.000Z" }]) {
+  return { workspaces, activeWorkspaceId: workspaceId };
 }
 
 function baseChrome(extra: Record<string, unknown> = {}) {
   return {
-    collapsed: false,
-    skillsOpen: false,
-    explorerOpen: false,
-    expandedProjects: new Set([`local:${workspaceId}`, `local:${otherWorkspaceId}`]),
-    provisionalThreads: [],
-    activeProvisionalSessionId: undefined,
-    theme: "light",
-    sidebarWidth: 272,
-    splitRatio: 0.46,
-    selectedHistoryId: null,
-    selectedProject: null,
-    skillsEnabledCount: 0,
-    previewProjectId: "p1",
-    previewThreadId: "t0",
-    projectThreadLimits: {},
-    hiddenPreviewThreads: new Set<string>(),
-    projectShellUnavailable: undefined,
-    projectShellFunctionsUnavailable: undefined,
-    projectShellAction: null,
-    onOpenProjectInEditor: vi.fn(),
-    onOpenProjectDirectory: vi.fn(),
-    onRemoveProject: vi.fn(),
-    onSelectProject: vi.fn(),
-    onOpenTerminalPanel: vi.fn(),
-    onOpenProjectTerminal: vi.fn(),
-    ...extra,
-  } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
+    collapsed: false, skillsOpen: false, explorerOpen: false, theme: "light", sidebarWidth: 272, splitRatio: 0.46,
+    selectedProject: null, skillsEnabledCount: 0, projectShellAction: null,
+    onOpenProjectInEditor: vi.fn(), onOpenProjectDirectory: vi.fn(), onRemoveProject: vi.fn(),
+    onSelectProject: vi.fn(), onOpenTerminalPanel: vi.fn(), onOpenProjectTerminal: vi.fn(), ...extra,
+  } as unknown as SidebarProps["chrome"];
 }
 
-const client = {
-  query: vi.fn(),
-  command: vi.fn(),
-  subscribe: vi.fn(() => () => undefined),
-  bootstrap: vi.fn(),
-  close: vi.fn(),
-} as unknown as ComponentProps<typeof AppSidebar>["client"];
-
-type SidebarProps = ComponentProps<typeof AppSidebar>;
-function renderSidebar({ preview, onOpenAppUpdateDialog = () => undefined, ...props }: { preview: boolean } &
-  Pick<SidebarProps, "chrome" | "state" | "updateBadge" | "railCollapsed"> & Partial<Pick<SidebarProps, "onOpenAppUpdateDialog">>) {
-  window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
-  const sidebar = (language: "zh" | "en") => (
-    <I18nProvider forcedLanguage={language}>
-      <PreviewModeProvider switchEnabled><DockProvider definitions={WORKBENCH_PANELS}>
-        <AppSidebar {...props} client={client} onRoute={() => undefined} onOpenAppUpdateDialog={onOpenAppUpdateDialog} />
-      </DockProvider></PreviewModeProvider>
-    </I18nProvider>
-  );
-  const view = render(sidebar("zh"));
-  return (language: "zh" | "en") => view.rerender(sidebar(language));
+async function renderSidebar({ preview, chrome, state, ...props }: {
+  preview: boolean; chrome: SidebarProps["chrome"]; state: ReturnType<typeof baseState>;
+} & Partial<Pick<SidebarProps, "onOpenAppUpdateDialog" | "updateBadge" | "railCollapsed">>) {
+  const view = await mountSidebar({ preview, marks: !window.location.search.includes("marks=off"), chrome, workspaces: state, props });
+  return view.setLanguage;
 }
 
-/** 按项目名找到项目行容器（项目头按钮的 .project 外层），用于限定 ⋯ 查询作用域——
+/** 按项目名找到项目行容器（项目头按钮所在行），用于限定 ⋯ 查询作用域——
     项目头与会话行各有同名「更多操作」⋯ 按钮。 */
 function projectRow(name: string): HTMLElement {
-  const row = screen.getByRole("button", { name }).closest(".project");
+  const row = screen.getByRole("button", { name }).closest(".project-head-row");
   expect(row).not.toBeNull();
   return row as HTMLElement;
 }
@@ -110,7 +40,7 @@ const explorerLabel = zh.shell.openInExplorer.replace("{fileManager}", fileManag
 const PROJECT_MENU_ITEMS = ["在外部编辑器中打开项目", "在终端中打开", explorerLabel];
 
 describe("AppSidebar environment menu", () => {
-  it.each(["real", "preview", "preview-unmarked"] as const)("keeps the collapsed footer and open menu in sync (%s)", (mode) => {
+  it.each(["real", "preview", "preview-unmarked"] as const)("keeps the collapsed footer and open menu in sync (%s)", async (mode) => {
     const preview = mode !== "real";
     const url = window.location.href;
     try {
@@ -118,7 +48,7 @@ describe("AppSidebar environment menu", () => {
       const version = getPreviewAppUpdate(true).version;
       const openUpdate = vi.fn();
       const chrome = baseChrome({ ompMenuOpen: true, onToggleOmpMenu: vi.fn() });
-      const setLanguage = renderSidebar({
+      const setLanguage = await renderSidebar({
         preview, chrome, state: baseState(), railCollapsed: true, onOpenAppUpdateDialog: openUpdate,
         updateBadge: preview ? { version } : { state: "downloading", progressPct: 45 },
       });
@@ -147,16 +77,16 @@ describe("AppSidebar environment menu", () => {
 });
 
 describe("AppSidebar project row more menu", () => {
-  it("opens the move action for the chosen project through its project menu", () => {
+  it("opens the move action for the chosen project through its project menu", async () => {
     const onMoveProject = vi.fn();
-    renderSidebar({ preview: false, chrome: baseChrome({ onMoveProject }), state: baseState() });
+    await renderSidebar({ preview: false, chrome: baseChrome({ onMoveProject }), state: baseState() });
     fireEvent.click(within(projectRow("omp-studio")).getByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "移动项目文件夹…" }));
     expect(onMoveProject).toHaveBeenCalledWith(workspaceId);
   });
-  it("opens the top-bar style project menu on the ⋯ button and routes the pick to that row's workspace", () => {
+  it("opens the top-bar style project menu on the ⋯ button and routes the pick to that row's workspace", async () => {
     const chrome = baseChrome();
-    renderSidebar({ preview: false, chrome, state: baseState() });
+    await renderSidebar({ preview: false, chrome, state: baseState() });
 
     const more = within(projectRow("omp-studio")).getByRole("button", { name: "更多操作" });
     expect(more.hasAttribute("disabled")).toBe(false);
@@ -180,13 +110,13 @@ describe("AppSidebar project row more menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("targets the clicked row's project, not the active one", () => {
+  it("targets the clicked row's project, not the active one", async () => {
     const chrome = baseChrome();
     const state = baseState([
       { workspaceId, name: "omp-studio", lastOpenedAt: "2026-08-25T00:00:00.000Z", active: true },
       { workspaceId: otherWorkspaceId, name: "other-project", lastOpenedAt: "2026-08-24T00:00:00.000Z", active: false },
     ]);
-    renderSidebar({ preview: false, chrome, state });
+    await renderSidebar({ preview: false, chrome, state });
 
     fireEvent.click(within(projectRow("other-project")).getByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "在外部编辑器中打开项目" }));
@@ -201,9 +131,9 @@ describe("AppSidebar project row more menu", () => {
     expect(chrome.onOpenProjectDirectory).toHaveBeenCalledWith({ id: workspaceId, name: "omp-studio" });
   });
 
-  it("disables editor / directory when the desktop shell functions are missing, keeps terminal usable", () => {
+  it("disables editor / directory when the desktop shell functions are missing, keeps terminal usable", async () => {
     const chrome = baseChrome({ projectShellFunctionsUnavailable: "仅桌面端可用" });
-    renderSidebar({ preview: false, chrome, state: baseState() });
+    await renderSidebar({ preview: false, chrome, state: baseState() });
 
     fireEvent.click(within(projectRow("omp-studio")).getByRole("button", { name: "更多操作" }));
     const menu = screen.getByRole("menu");
@@ -225,13 +155,13 @@ describe("AppSidebar project row more menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("keeps preview demo rows honest: all three project actions disabled", () => {
+  it("keeps preview demo rows honest: all three project actions disabled", async () => {
     const chrome = baseChrome();
-    renderSidebar({ preview: true, chrome, state: baseState() });
+    await renderSidebar({ preview: true, chrome, state: baseState() });
 
     // 演示项目头按钮的可访问名会带上 git 脏文件数（如 "omp-web3"），用 p-name 文本节点定位；
     // ⋯ 再限定到项目头行内（展开的演示会话行也有同名 ⋯）。
-    const headRow = screen.getByText("omp-web").closest(".project")?.querySelector(".project-head-row");
+    const headRow = screen.getByText("omp-web").closest(".project-head-row");
     expect(headRow).not.toBeNull();
     fireEvent.click(within(headRow as HTMLElement).getByRole("button", { name: "更多操作" }));
     const menu = screen.getByRole("menu");
@@ -247,9 +177,9 @@ describe("AppSidebar project row more menu", () => {
     expect(chrome.onRemoveProject).not.toHaveBeenCalled();
   });
 
-  it("opens the same menu at the cursor on project head right-click", () => {
+  it("opens the same menu at the cursor on project head right-click", async () => {
     const chrome = baseChrome();
-    renderSidebar({ preview: false, chrome, state: baseState() });
+    await renderSidebar({ preview: false, chrome, state: baseState() });
 
     const head = screen.getByRole("button", { name: "omp-studio" }).closest(".project-head-row");
     expect(head).not.toBeNull();

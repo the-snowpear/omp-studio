@@ -35,6 +35,17 @@ function packagedCspPlugin() {
 export default defineConfig({
   plugins: [react(), packagedCspPlugin(), graphicVendorPlugin(), fileViewerVendorPlugin(), vendorPrimitivesPlugin()],
   base: "./",
+  worker: {
+    format: "es",
+    rollupOptions: {
+      output: {
+        onlyExplicitManualChunks: true,
+        manualChunks(id) {
+          if (/node_modules\/(?:@shikijs\/(?!langs\/)|shiki\/|oniguruma-to-es\/|regex(?:-recursion)?\/)/.test(id.replaceAll("\\", "/"))) return "shiki-core";
+        },
+      },
+    },
+  },
   resolve: {
     alias: [
       { find: "@oh-my-pi/pi-tui/html-form/data", replacement: fileURLToPath(new URL("../../omp-patch/vendor/oh-my-pi/packages/coding-agent/src/tools/html-form/data.ts", import.meta.url)) },
@@ -79,7 +90,6 @@ export default defineConfig({
             "cytoscape",
             "khroma",
             "dompurify",
-            "katex",
             "dayjs",
             "@braintree",
             "non-layered-tidy-tree-layout",
@@ -93,6 +103,7 @@ export default defineConfig({
             "robust-predicates",
           ];
           const pkg = id.split(/node_modules[/\\]/)[1] ?? "";
+          if (pkg === "katex") return "katex";
           if (mermaidPackages.some((name) => pkg.startsWith(name))) return "mermaid";
           if (id.includes("@omp-studio")) return "studio-client";
           if (/node_modules[/\\](?:react-dom|react|scheduler)[/\\]/.test(id)) return "react";

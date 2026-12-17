@@ -1,6 +1,8 @@
-import type { StudioClient, ClientBootstrap, DiagnosticReadModel, EnvironmentReadModel, HomeReadModel, SessionHistoryReadModel, WorkspaceListReadModel, WorkspaceId } from "@omp-studio/client-contract";
+import type { StudioClient, ClientBootstrap, DiagnosticReadModel, EnvironmentReadModel, SessionHistoryReadModel, WorkspaceListReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { OperatorCommandManifest } from "@omp-studio/studio-protocol";
 import { queryWithTimeout } from "./updateCheck";
+import { recentHistoryPage } from "./conversationWorkspace/projectReads";
+import type { Locale } from "./i18n/types";
 
 export interface ShellModel {
   environment?: EnvironmentReadModel;
@@ -8,7 +10,6 @@ export interface ShellModel {
   commandManifest?: OperatorCommandManifest;
   diagnostics?: DiagnosticReadModel;
   history?: SessionHistoryReadModel;
-  home?: HomeReadModel;
   workspaces?: WorkspaceListReadModel;
 }
 
@@ -17,12 +18,12 @@ export interface ShellModelScope {
   workspace: string;
   runtime: string;
   environment: string;
-  locale?: string | undefined;
+  locale?: Locale | undefined;
   workspaceId?: WorkspaceId | undefined;
   connecting?: boolean;
 }
 
-export function createShellModelLoader(client: StudioClient, options?: { readonly coalesce?: boolean }) {
+export function createShellModelLoader(client: StudioClient, options?: { readonly coalesce?: boolean; readonly isCurrent?: () => boolean }) {
   const pending = new Map<string, Promise<ShellModel>>();
   const committed = new Map<string, string>();
   const selected = new Map<string, string>();
@@ -64,10 +65,11 @@ export function createShellModelLoader(client: StudioClient, options?: { readonl
         // once, then say so instead of swallowing the failure in allSettled.
         const attempt = (retry: boolean): Promise<void> =>
           once(key, name, load).then(value => {
-            if (selected.get(name) !== key) return;
+            if (selected.get(name) !== key || options?.isCurrent?.() === false) return;
             deliver(name, key, value);
           }).catch(error => {
-            if (selected.get(name) !== key) return;
+            // A closed document no longer has a client to retry against.
+            if (selected.get(name) !== key || options?.isCurrent?.() === false) return;
             if (retry) return attempt(false);
             console.warn(`[omp-studio] shell model ${name} failed`, error);
           });
@@ -81,9 +83,10 @@ export function createShellModelLoader(client: StudioClient, options?: { readonl
         add("capabilities", `${scope.runtime}${localeSuffix}`, async () => ({ capabilities: await client.query("capabilities.get", {}) }));
         add("commands", `${scope.runtime}${localeSuffix}`, async () => ({ commandManifest: await client.query("commands.getManifest", {}) }));
       }
-      add("history", scope.workspace, async () => ({ history: await client.query("history.list", { limit: 20, status: "active", ...(scope.workspaceId === undefined ? {} : { workspaceId: scope.workspaceId }) }) }));
+      add("history", `${scope.workspace}${localeSuffix}`, async () => ({
+        history: await recentHistoryPage(client, scope.workspaceId, scope.locale ?? "en").refresh(),
+      }));
       if (!scope.connecting) add("environment", `${scope.environment}${localeSuffix}`, async () => ({ environment: await queryWithTimeout(() => client.query("environment.get", {})) }));
-      if (route === "home") add("home", `${scope.workspace}${localeSuffix}`, async () => ({ home: await client.query("home.get", {}) }));
       if (route === "diagnostics") add("diagnostics", `${scope.environment}${localeSuffix}`, async () => ({ diagnostics: await client.query("diagnostics.get", {}) }));
       await Promise.allSettled(requests);
       if (flushPromise) await flushPromise;
@@ -99,7 +102,6 @@ export function createShellModelLoader(client: StudioClient, options?: { readonl
           console.warn(`[omp-studio] shell model ${name} failed`, error);
         }
       };
-      if (route === "home") await run("home", `${scope.workspace}${localeSuffix}`, async () => ({ home: await client.query("home.get", {}) }));
       if (route === "diagnostics") await run("diagnostics", `${scope.environment}${localeSuffix}`, async () => ({ diagnostics: await client.query("diagnostics.get", {}) }));
     },
   };

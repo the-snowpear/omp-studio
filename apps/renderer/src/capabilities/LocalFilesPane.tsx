@@ -14,7 +14,7 @@ import "./resources.css";
 
 const MAX_TEXT_BYTES = 512 * 1024;
 type LocalDocument = LocalResourceResultMap["resource.local.open"];
-type PendingNavigation = { kind: "open"; uri: string } | { kind: "refresh" };
+type PendingNavigation = { kind: "open"; uri: string; onResult?: ((opened: boolean) => void) | undefined } | { kind: "refresh" };
 
 function fileSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KiB`;
@@ -27,7 +27,8 @@ export function resourceLanguage(uri: string): "python" | "markdown" | "cpp" | "
 }
 
 /** The capability workspace and the conversation's /local window share one editor. */
-export function LocalFilesPane({ client, sessionId, available, initialName, requestId, windowed = false }: {
+export function LocalFilesPane({ client, sessionId, available, initialName, requestId, onOpenResult, windowed = false }: {
+  onOpenResult?: ((opened: boolean) => void) | undefined;
   client: StudioClient; sessionId?: string | undefined; available: boolean; initialName?: string | undefined; requestId?: number | undefined; windowed?: boolean;
 }) {
   const target = useExecutionTarget();
@@ -53,7 +54,7 @@ export function LocalFilesPane({ client, sessionId, available, initialName, requ
   const lock = useRef(false);
   const previewFiles = useRef(createPreviewLocalFiles(zh));
   const previewEdits = useRef(new Map<string, (typeof previewFiles.current)[number]>());
-  const request = useMemo(() => ({ name: initialName, requestId }), [initialName, requestId]);
+  const request = useMemo(() => ({ name: initialName, requestId, onOpenResult }), [initialName, requestId, onOpenResult]);
   const initial = useRef(request);
   const handledInitial = useRef(request);
   initial.current = request;
@@ -95,14 +96,14 @@ export function LocalFilesPane({ client, sessionId, available, initialName, requ
     setBusy(preview || (available && sessionId) ? "checking" : null);
     void (async () => {
       try {
-        if (!preview && (!available || !sessionId)) return;
+        if (!preview && (!available || !sessionId)) { initial.current.onOpenResult?.(false); return; }
         const manifest = preview ? undefined : await client.query("capabilities.get", {});
         if (generation !== epoch.current) return;
         const supports = (id: string) => preview || manifest?.capabilities.some(cap => cap.id === id && cap.grade !== "unavailable") === true;
         const canList = supports("resource.local.list");
         setDirectorySupported(supports("resource.local.ensureDir"));
         setSupported(canList);
-        if (!canList) return;
+        if (!canList) { initial.current.onOpenResult?.(false); return; }
         setBusy("listing");
         const result = await listFiles();
         if (generation !== epoch.current) return;
@@ -114,10 +115,16 @@ export function LocalFilesPane({ client, sessionId, available, initialName, requ
         if (uri) {
           setBusy("opening");
           const value = await readDocument(uri);
-          if (generation === epoch.current) acceptDocument(value);
+          if (generation === epoch.current) {
+            acceptDocument(value);
+            handledInitial.current.onOpenResult?.(true);
+          }
         }
       } catch (cause) {
-        if (generation === epoch.current) setError(hostErrorMessage(cause, zh ? "无法读取本地会话文件" : "Could not load session-local files"));
+        if (generation === epoch.current) {
+          if (initial.current === handledInitial.current) handledInitial.current.onOpenResult?.(false);
+          setError(hostErrorMessage(cause, zh ? "无法读取本地会话文件" : "Could not load session-local files"));
+        }
       } finally {
         if (generation === epoch.current) { lock.current = false; setBusy(null); }
       }
@@ -150,7 +157,10 @@ export function LocalFilesPane({ client, sessionId, available, initialName, requ
     try {
       if (action.kind === "open") {
         const result = await readDocument(action.uri);
-        if (generation === epoch.current) acceptDocument(result);
+        if (generation === epoch.current) {
+          acceptDocument(result);
+          action.onResult?.(true);
+        }
       } else {
         const result = await listFiles();
         if (generation !== epoch.current) return;
@@ -163,7 +173,10 @@ export function LocalFilesPane({ client, sessionId, available, initialName, requ
         } else acceptDocument(undefined);
       }
     } catch (cause) {
-      if (generation === epoch.current) setError(hostErrorMessage(cause, zh ? "读取失败，请重试；当前内容已保留" : "Could not read the file. Your current content is preserved."));
+      if (generation === epoch.current) {
+        if (action.kind === "open" && initial.current === handledInitial.current) action.onResult?.(false);
+        setError(hostErrorMessage(cause, zh ? "读取失败，请重试；当前内容已保留" : "Could not read the file. Your current content is preserved."));
+      }
     } finally {
       if (generation === epoch.current) { lock.current = false; setBusy(null); }
     }
@@ -180,7 +193,7 @@ export function LocalFilesPane({ client, sessionId, available, initialName, requ
     if (request === handledInitial.current || busy || pending || !supported) return;
     handledInitial.current = request;
     setNarrowView(request.name ? "editor" : "files");
-    requestNavigation(request.name ? { kind: "open", uri: localFileUri(request.name) } : { kind: "refresh" });
+    requestNavigation(request.name ? { kind: "open", uri: localFileUri(request.name), onResult: request.onOpenResult } : { kind: "refresh" });
   }, [request, busy, pending, supported]);
 
   async function save() {

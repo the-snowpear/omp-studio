@@ -1,4 +1,5 @@
 import type { ClientTransport } from "@omp-studio/client-contract";
+import { cancellableQuery } from "@omp-studio/transport-desktop";
 import { eventMatchesScope } from "@omp-studio/client";
 import { pickLocale } from "../i18n";
 import type { RemoteApi } from "../../../desktop/src/remote/shared";
@@ -56,7 +57,7 @@ export function createRemoteTransport(api: RemoteApi, id: string, state: RemoteT
   return {
     openContext: async scope => createRemoteTransport(api, id, state, scope),
     bootstrap: () => invoke(target => api.bootstrap(id, target)),
-    query: request => invoke(target => api.query(id, request, target)),
+    query: (request, signal) => invoke(target => cancellableQuery(signal, readId => api.query(id, request, target, ...readId ? [readId] : []), api.cancelQuery)),
     command: request => invoke(target => api.command(id, request, target), true),
     subscribe: (subscription, listener) => api.onEvent(value => {
       if (!closed && (!scope || (contextId !== undefined && revision === state.revision)) && value.id === id && value.contextId === contextId && state.available && value.generation === state.generation && eventMatchesScope(value.event, subscription)) listener(value.event);

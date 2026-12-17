@@ -4,6 +4,7 @@ import { contractFixtures } from "@omp-studio/testkit";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
 import { ConversationWorkspaceStore } from "./conversationWorkspace/store";
 import { insertPlainText } from "./composer/editorDom";
+import { __resetComposerDraftBooksForTests } from "./composer/draftStore";
 import { createPreviewModelConfig } from "./preview/modelConfigFixtures";
 import { createPreviewAgentDefinitions } from "./preview/subagentsPreview";
 
@@ -14,6 +15,7 @@ afterEach(async () => {
   cleanup();
   window.dispatchEvent(new Event("pagehide"));
   await closeConversationTestClients();
+  __resetComposerDraftBooksForTests();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   __resetAppSettingsForTests(null);
@@ -304,8 +306,11 @@ describe("model selection in a cold conversation", () => {
     fireEvent.keyDown(editor, { key: "Enter" });
     await act(async () => {});
     expect(h.calls.filter(call => call.name === "session.create" || call.name === "core.prompt")).toHaveLength(0);
-    release();
+    expect(editor.textContent).toBe("");
+    expect(document.activeElement).toBe(editor);
+    expect(document.querySelector(".cw-main-conversation .ev-user .ev-body")?.textContent).toContain("first prompt typed");
     await waitFor(() => expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1));
+    release();
     const prompt = h.calls.find(call => call.name === "conversation.submit")!;
     expect(prompt.input.prompt.text).toBe("first prompt typed before the context is ready");
     expect(prompt.input.draftId).toBeTruthy();

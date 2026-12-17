@@ -111,7 +111,7 @@ export function createMessageMotionHost(options: { zh: boolean; empty?: boolean;
   }
 
   const transport: ClientTransport = {
-    bootstrap: async () => ({ ...base, conversationSubmit: true, cursor: String(cursor) as never, runtime: { ...base.runtime, runtimeId: snapshot().runtimeId, runtimeEpoch: baseSnapshot!.runtimeEpoch }, snapshot: snapshot(), stateVersion: snapshot().stateVersion,
+    bootstrap: async () => ({ ...base, conversationSubmit: true, conversationReconcile: true, cursor: String(cursor) as never, runtime: { ...base.runtime, runtimeId: snapshot().runtimeId, runtimeEpoch: baseSnapshot!.runtimeEpoch }, snapshot: snapshot(), stateVersion: snapshot().stateVersion,
       selected: { ...base.selected, workspaceId: MOTION_WORKSPACE_ID as never, sessionId: sessionId as never, threadId: `thread:${sessionId}` as never } } as ClientBootstrap),
     subscribe: (_scope, listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     query: async request => {
@@ -137,9 +137,9 @@ export function createMessageMotionHost(options: { zh: boolean; empty?: boolean;
         const turnId = `motion-turn-${++serial}`;
         // The Host acknowledges after a beat, so the local Sending row is on screen first.
         at(180, () => {
-          const item = append({ kind: "message", itemId: `${turnId}-user`, parentId: null, createdAt: new Date().toISOString(), role: "user", content: [text(prompt.text)], ...(prompt.richText && { richText: prompt.richText }) });
+          const item = append({ kind: "message", itemId: `${turnId}-user`, parentId: null, createdAt: new Date().toISOString(), role: "user", ...(submission && { clientSubmissionId: submission.id }), content: [text(prompt.text)], ...(prompt.richText && { richText: prompt.richText }) });
           conversation({ kind: "conversation.message.completed", sessionId, turnId, messageId: item.itemId, item });
-          const result = submission ? { id: submission.id, workspaceId: submission.workspaceId, sessionId, phase: "submitted" } : snapshot();
+          const result = submission ? { id: submission.id, workspaceId: submission.workspaceId, sessionId, itemId: item.itemId, phase: "submitted" } : snapshot();
           emit({ kind: "command.receipt", receipt: { status: "completed", commandName: request.commandName, requestId: request.requestId, observedAt: new Date().toISOString(), result } });
         });
         reply(turnId, 180, replyKind);

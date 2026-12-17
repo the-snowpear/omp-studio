@@ -4,7 +4,8 @@
  * or installation leaves the port read-only. Bridge tokens stay under the Host
  * profile, and stopping retires the controller, process and connection together.
  */
-import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { windowsJobs } from "./platform/windows-process.js";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
@@ -75,8 +76,8 @@ export function createSingleDesktopRuntimeSessionPort({
   startup = {},
 }: SingleRuntimeWorkerOptions): SingleRuntimeWorkerPort {
   // POSIX Runtimes lead their own process group so stopping one also stops
-  // the tool processes it started; Windows keeps the kill-based fallback.
-  const containment = options.containment ?? (process.platform === "win32" ? KILL_BASED_CONTAINMENT : new PosixProcessGroupContainment());
+  // the tool processes it started. Windows uses a nested kill-on-close Job.
+  const containment = options.containment ?? (process.platform === "win32" ? windowsJobs ?? KILL_BASED_CONTAINMENT : new PosixProcessGroupContainment());
   const log = options.log;
   /** Workspace captured by `start`, reused for automatic recovery. */
   let workspace: { workspaceId: string; cwd: string } | undefined;
@@ -501,8 +502,7 @@ export function createSingleDesktopRuntimeSessionPort({
           ...(options.managedBrowser ? { OMP_STUDIO_MANAGED_BROWSER: "1" } : {}),
           ...(socketDirectory === undefined ? {} : { OMP_STUDIO_SOCKET_DIR: socketDirectory }),
           ...(memoryBroker === undefined ? {} : { OMP_STUDIO_MEMORY_CREDENTIAL_BROKER: memoryBroker.url }),
-          // The Runtime's parent watchdog is enabled on macOS only for now.
-          ...(process.platform === "darwin" ? { OMP_STUDIO_PARENT_PID: String(process.pid) } : {}),
+          OMP_STUDIO_PARENT_PID: String(process.pid),
         },
         executable: installed.entrypointPath,
         cwd: selected.cwd,
@@ -550,15 +550,13 @@ export function createSingleDesktopRuntimeSessionPort({
           stdio: ["ignore", "ignore", "pipe"],
           ...(process.platform === "win32" ? {} : POSIX_PROCESS_GROUP_SPAWN_OPTIONS),
         },
-        spawnProcess: ((command: string, args: readonly string[], spawnOptions: SpawnOptions) => {
-          const child = (options.spawnProcess ?? spawn)(command, args, spawnOptions);
-          // Start draining before containment/handshake: an early exit can race both.
-          output = attachRuntimeOutput(child, log);
-          return child;
-        }) as typeof spawn,
+        ...(options.spawnProcess ? { spawnProcess: options.spawnProcess } : {}),
+        onLaunch: ({ kind, queueMs, createMs }) => log?.write("info", "runtime.create",
+          `generation=${launchGeneration} kind=${kind} queueMs=${queueMs.toFixed(2)} createMs=${createMs.toFixed(2)}`),
+        onChild: child => { output = attachRuntimeOutput(child, log); },
       });
       processPort = port;
-      await port.start(binding);
+      await port.start(binding, signal);
       signal.throwIfAborted();
       stage("handshake");
 

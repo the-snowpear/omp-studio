@@ -10,6 +10,7 @@ import { CompactionCancelledError } from "@oh-my-pi/pi-agent-core/compaction";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
+import { sessionLocalProtocolOptions } from "../src/internal-urls/context";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
@@ -310,6 +311,54 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		expect(service.state().goal?.status).toBe("active");
 		await service.dropGoal();
 		expect(service.state().goal).toBeUndefined();
+	});
+
+	test("dismissing is reversible for the exact plan, while refining retires the submitted version", async () => {
+		const { planFilePath, body } = await armPlanReview();
+		const reviewId = service.reviewDetails().reviewId;
+		await service.respondPlanReview("dismiss");
+		expect(service.state().plan).toEqual({ status: "active", reviewHidden: true, planFilePath, title: "demo" });
+		expect(service.reviewDetails().available).toBe(false);
+		await expect(service.respondPlanReview("keep")).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+		const local = sessionLocalProtocolOptions(session.sessionManager);
+		await Bun.write(resolveLocalUrlToPath("local://other-plan.md", local), "# Another newer plan");
+		await service.openPlanReview();
+		expect(service.state().plan).toEqual({ status: "review", planFilePath, title: "demo", body });
+		expect(service.reviewDetails().reviewId).not.toBe(reviewId);
+		session.prompt = mock(async () => true);
+		await service.respondPlanReview("refine", "Revise step two");
+		expect(service.state().plan?.status).toBe("active");
+		expect(service.state().plan?.reviewHidden).toBeUndefined();
+		expect(service.reviewDetails().available).toBe(false);
+		expect(session.prompt).toHaveBeenCalledTimes(1);
+	});
+
+	test("refine without annotations retires the proposal and leaves the next prompt to the composer", async () => {
+		await armPlanReview();
+		session.prompt = mock(async () => true);
+		await service.executeReview({
+			kind: "mode.plan.review.resolve",
+			sessionId: session.sessionId,
+			reviewId: service.reviewDetails().reviewId!,
+			decision: "refine",
+		});
+		expect(service.state().plan?.status).toBe("active");
+		expect(service.state().plan?.reviewHidden).toBeUndefined();
+		expect(service.reviewDetails().available).toBe(false);
+		expect(session.prompt).not.toHaveBeenCalled();
+	});
+
+	test("a dismissed plan cannot be reopened as another file, or survive leaving plan mode", async () => {
+		const { planFilePath } = await armPlanReview();
+		await service.respondPlanReview("dismiss");
+		const local = sessionLocalProtocolOptions(session.sessionManager);
+		await fs.unlink(resolveLocalUrlToPath(planFilePath, local));
+		await Bun.write(resolveLocalUrlToPath("local://other-plan.md", local), "# A different plan");
+		await expect(service.openPlanReview()).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+		expect(service.reviewDetails().available).toBe(false);
+		await service.exitPlan(true);
+		await service.enterPlan();
+		expect(service.state().plan?.reviewHidden).toBeUndefined();
 	});
 
 	test("openPlanReview fails closed when Plan mode is not active", async () => {

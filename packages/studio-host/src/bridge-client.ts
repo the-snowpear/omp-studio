@@ -32,6 +32,7 @@ import {
   type StudioSnapshotResponse,
   type OperatorCommandManifest,
   type SessionTranscriptRead,
+  type SessionTranscriptReadBlockInput, type SessionTranscriptReadBlockResult, type TranscriptContentCursor,
   type PredictionQuery,
   type PredictionResult,
 } from "@omp-studio/studio-protocol";
@@ -547,8 +548,34 @@ export class StudioBridgeClient {
     return receipt.result as PredictionResult;
   }
 
+  async readBlock(input: SessionTranscriptReadBlockInput, signal?: AbortSignal): Promise<SessionTranscriptReadBlockResult> {
+    signal?.throwIfAborted();
+    const runtimeEpoch = this.#runtimeEpoch;
+    if (!runtimeEpoch || !this.#hello?.capabilityManifest.capabilities.some(
+      entry => entry.id === "session.transcript.readBlock" && entry.grade !== "unavailable",
+    )) throw new StudioHostError("CAPABILITY_UNAVAILABLE", hostText("当前 Runtime 无法回读内容。", "This Runtime cannot read deferred content."));
+    const requestId = (this.options.createRequestId ?? randomUUID)() as RequestId;
+    const cancel = () => {
+      const pending = this.#pendingRequests.get(requestId);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      this.#pendingRequests.delete(requestId);
+      pending.reject(signal!.reason);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const receipt = await this.invoke({ type: "studio.request", requestId, runtimeEpoch,
+        operation: { ...input, kind: "session.transcript.readBlock" } });
+      if (receipt.status !== "completed") {
+        throw new StudioHostError(receipt.error?.code ?? "OUTCOME_UNKNOWN",
+          receipt.error?.message ?? hostText("读取内容失败。", "Content could not be read."), receipt.error?.details);
+      }
+      return receipt.result as SessionTranscriptReadBlockResult;
+    } finally { signal?.removeEventListener("abort", cancel); }
+  }
+
   async readTranscript(
-    input: { readonly cursor?: OpaqueCursor; readonly limit?: number } = {},
+    input: { readonly cursor?: OpaqueCursor; readonly contentCursor?: TranscriptContentCursor; readonly limit?: number } = {},
   ): Promise<ConversationTranscriptPage> {
     if (this.#state !== "ready") {
       throw new StudioHostError("OUTCOME_UNKNOWN", "Studio Bridge is not ready for transcript read");
@@ -559,6 +586,7 @@ export class StudioBridgeClient {
     }
     const requestId = (this.options.createRequestId ?? randomUUID)();
     const operation: SessionTranscriptRead = { kind: "session.transcript.read" };
+    if (input.contentCursor) operation.contentCursor = input.contentCursor;
     if (input.cursor !== undefined) operation.cursor = input.cursor;
     if (input.limit !== undefined) operation.limit = input.limit;
     const receipt = await this.invoke({
@@ -635,6 +663,7 @@ export class StudioBridgeClient {
   async readAgentConversation(input: {
     readonly agentId: string;
     readonly cursor?: OpaqueCursor;
+    readonly contentCursor?: TranscriptContentCursor;
     readonly limit?: number;
   }): Promise<ConversationTranscriptPage> {
     if (this.#state !== "ready") {
@@ -645,9 +674,10 @@ export class StudioBridgeClient {
       throw new StudioHostError("OUTCOME_UNKNOWN", "Studio Bridge negotiation is incomplete");
     }
     const requestId = (this.options.createRequestId ?? randomUUID)();
-    const operation: { kind: "agent.conversation.read"; agentId: AgentId; cursor?: OpaqueCursor; limit?: number } = {
+    const operation: { kind: "agent.conversation.read"; agentId: AgentId; cursor?: OpaqueCursor; contentCursor?: TranscriptContentCursor; limit?: number } = {
       kind: "agent.conversation.read",
       agentId: input.agentId as AgentId,
+      ...(input.contentCursor && { contentCursor: input.contentCursor }),
     };
     if (input.cursor !== undefined) operation.cursor = input.cursor;
     if (input.limit !== undefined) operation.limit = input.limit;

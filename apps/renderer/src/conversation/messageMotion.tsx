@@ -534,13 +534,25 @@ function userRowMounted(row: HTMLElement, fresh: boolean, draft: ComposerDoc | u
 
 type RowProps = HTMLAttributes<HTMLDivElement> & { readonly itemId: string; readonly children: ReactNode };
 
+// Binding a draft to a Host session can mount the same submission in a new
+// transcript. The first visible row owns its entrance, including across tabs.
+const recentSubmissions = new Set<string>();
+function claimSubmission(id: string) {
+  if (recentSubmissions.has(id)) return false;
+  recentSubmissions.add(id);
+  if (recentSubmissions.size > 128) recentSubmissions.delete(recentSubmissions.values().next().value!);
+  return true;
+}
+
 /** The outer element of a user message row, with its arrival. */
 export function UserArrival({ itemId, draft, children, ...props }: RowProps & { draft?: ComposerDoc | undefined }) {
   const fresh = useArrival(itemId);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const row = ref.current;
-    if (row !== null) userRowMounted(row, fresh, draft);
+    if (!row) return;
+    const submission = row.dataset.submission;
+    userRowMounted(row, fresh && (!submission || claimSubmission(submission)), draft);
     // Mount only: the flight owns the attribute from here.
   }, []);
   return <div ref={ref} data-item-id={itemId} {...props}>{children}</div>;

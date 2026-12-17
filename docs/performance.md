@@ -1,5 +1,7 @@
 # 流式性能维护
 
+当前链路见[对话架构与维护指南](architecture/conversations/README.md)。跨版本对照时，分别使用[桌面响应记录](architecture/conversations/studio-responsiveness-results.md)、[渲染基线](architecture/conversations/conversation-content-baseline.md)和[目录基准](architecture/conversations/sidebar-directory-perf-results.md)中相同的样本与测量区间。
+
 窗口拖动的独立基准与测试范围见[窗口交互性能记录](reviews/windowing-2026-12-12.md)。
 
 2026-11-19 的 Windows 实机审查覆盖了 Bridge 分片、工具输出、报告分页、3D 显存、首次教程和工作台空闲占用。测量口径与复测结果见[运行性能审查](reviews/runtime-performance-2026-11-19.md)。
@@ -16,13 +18,13 @@ Runtime 启动和重连专项见 [启动报告](reviews/runtime-startup-performa
 
 启动/整壳订阅、按需加载和资源体积的后续优化见 [2026-10-29 报告](performance-2026-10-29.md)；第二轮综合审查（打包形态、GPU 软合成、6× 低配、动画 A/B）见 [performance-review-2026-10-29-round2.md](performance-review-2026-10-29-round2.md)。`scripts/startup-perf.mjs` 单独测完整 App 合成夹具，不代替真实 Runtime 启动数据；性能脚本支持用 `PERF_URL` 连接已启动的生产验证页面。
 
-OMP Studio 的流式管线继续使用 Runtime Bridge、Host conversation 事件、Renderer 有界 Store 和现有 Markdown 扫描器。优化不改变持久 transcript，也不删除执行服务的安全检查或 Renderer transport 的克隆隔离；固定可信 Main 输出不重复做逐字段解析。
+Runtime 生成公开投影，Host 按会话合流并回放。Renderer 使用有界 Store、增量内容引擎和 Shiki Worker。流式显示窗口与持久记录分开计费。
 
 ## 数据路径与所有权
 
-Runtime 维持原有 16ms 合流。Host 在校验 Runtime 原始事件序列之后、分配 conversation `streamSeq` 之前，对后台目标做 250ms 缓冲。Facade 在其后分配全局 cursor，因此不在 IPC 出口删除已编号事件。
+Runtime 将相邻文本增量合流，对工具输出区分追加与滚动快照。Host 在校验 Runtime 原始事件序列之后、分配 conversation `streamSeq` 之前，对后台目标做 250ms 缓冲。Facade 在其后分配全局 cursor，因此不在 IPC 出口删除已编号事件。
 
-Host 仅拼接相邻、目标及块身份一致的 ASCII 文本或工具 append。replace、结构变化和截断标记变化保留边界。非 ASCII 增量保留原事件边界：UTF-8 头截断和不完整代理对在某些上限位置不满足合并结合律。缓冲会延后这类中间更新，但不承诺减少它们的 IPC 事件数。Runtime→Host 原始管道流量不在本次降低范围内。
+Host 仅拼接相邻、目标及块身份一致的 ASCII 文本或工具 append。replace、结构变化和截断标记变化保留边界。非 ASCII 增量保留原事件边界：UTF-8 头截断和不完整代理对在某些上限位置不满足合并结合律。缓冲会延后这类中间更新，但不承诺减少它们的 IPC 事件数。工具输出的缺口、参数预览和 WorkTape 清除各自合并，不改变其他字段的文本基线。
 
 审批、错误、收据发布和断连先排空 pending，再交付控制状态。`conversation.open` 在返回 replay/watermark 前同步排空目标。epoch 改变丢弃旧 pending，旧异步结果不会写入新目标。
 
@@ -30,7 +32,7 @@ Host 仅拼接相邻、目标及块身份一致的 ASCII 文本或工具 append�
 
 | 资源 | 所有者与预算 | 释放时机 |
 |---|---|---|
-| Host 工具 replay | 每工具最多 256KiB 头部文本；最多 1,024 片，超过后压为约 8Ki UTF-16 单元的页 | tool complete、turn 更换、LRU 淘汰、dispose；turn 终态物化后释放片段 |
+| Host 工具 replay | [ReplayTextBuffer](../packages/studio-host/src/replay-text-buffer.ts) 按 UTF-8 计费，每个工具保留 256 KiB 尾窗，正式回复保留开头。单会话回放上限 2 MiB | 完成、超限淘汰、分支重置或销毁时释放。旧轮后台任务允许跨轮结算 |
 | Host 后台缓冲 | 每 controller 最多 500 个原事件、1MiB（含原始 envelope JSON 的保守计数） | 250ms、控制屏障、打开/切前台、满额立即排空；旧 epoch/dispose 清空 |
 | Renderer Store | 原有 2,000 items / 24MiB 窗口、live 限制与 120 挂载行上限 | 目标切换或 pane 关闭；Engine/Store getters 在 dispose 后只返回空快照 |
 | Mermaid | 自动渲染最多 20,000 UTF-16 单元、600 行、启发式分数 1,500；串行，等待最多 8；缓存 32 项 / 4MiB | 卸载取消等待；不可中断的实际渲染完成前不释放串行槽；结果禁止回写已取消订阅 |
@@ -42,16 +44,16 @@ Host 仅拼接相邻、目标及块身份一致的 ASCII 文本或工具 append�
 
 ## 高亮与回滚
 
-未闭合围栏继续立即使用 CodeFrame 显示等宽正文。已闭合代码先显示同一个外框，再仅替换 `<code>` 内着色节点。复制内容、外框身份和滚动位置保持一致。正常路径用 lowlight 3.3.0 / common 语言集；不猜无语言块、不替换配色、不改 Markdown 切点。Worker 输出通过 React 安全构建，不注入 HTML。
+代码框先显示等宽文本，符合语言和预算条件时再用 [Shiki Worker](../apps/renderer/src/highlight/highlight.worker.ts) 返回的着色节点更新。高亮失败或超出预算时保留原文和复制入口。流式工具参数预览只展示等宽文本。
 
-生产构建默认使用 Worker；开发模式默认保留原 rehype-highlight 路径。这个差异来自同机实测及项目负责人的选择：生产高亮压力场景收益明显，React 开发模式的额外更新反而增加总开销。下面都是内部环境变量，不进入设置页或 Studio Bridge。
+开发与生产默认启用高亮 Worker。以下开关用于内部诊断，见 [Renderer 构建开关](../apps/renderer/src/performanceOptions.ts)。
 
 | 开关 | 默认 | 设为 `0` 的效果 |
 |---|---|---|
 | `OMP_INCREMENTAL_REPLAY` | Desktop 开 | 恢复累计字符串 replay |
 | `OMP_BACKGROUND_COALESCING` | Desktop 开 | Host 恢复立即交付 |
 | `VITE_OMP_BOUNDED_MERMAID` | 开 | 使用原 Mermaid 组件 |
-| `VITE_OMP_HIGHLIGHT_WORKER` | production 开，dev 关；`1` 可显式启用 | 使用原主线程高亮路径 |
+| `VITE_OMP_HIGHLIGHT_WORKER` | 开 | 代码块显示纯文本，跳过 Worker 着色 |
 | `VITE_OMP_BACKGROUND_PUBLISHING` | 开 | Store 恢复原 RAF 调度 |
 | `VITE_OMP_PRESERVE_PERFORMANCE_TIMELINE` | 未设 | `1` 禁用开发态每 10 秒 marks/measures 清理；生产始终不启动清理器 |
 
@@ -63,7 +65,7 @@ Host 仅拼接相邻、目标及块身份一致的 ASCII 文本或工具 append�
 
 `ManagedBrowserStore` 的页面更新只在持久化字段变化时排队写盘，加载状态、文档 ID、前进后退和 DevTools 状态仍即时通知界面。纯读取不创建空会话；未打开网页的会话释放也不创建记录。现有标签、控制权、权限与设置的保存格式不变。
 
-Main/Host 处于同一 Electron Main 进程，只采样一次。Renderer 使用可用的 Chromium heap API；不可用时字段缺省。Runtime 从进程内部读取内存与已有标量计数，镜像纯数值 helper 由测试与 studio-protocol 钉齐，不读取 transcript、不调用 Bridge query、不触发 `ensureWorkerLive`。
+Electron Main 与独立 Host 分别通过 `performance.loop` 记录事件循环延迟，角色为 `main` 和 `host`。Host 的内存采样沿用 `main-host` 标签。Renderer 使用可用的 Chromium heap API；不可用时字段缺省。Runtime 从进程内部读取内存与已有标量计数，镜像纯数值 helper 由测试与 studio-protocol 钉齐，不读取 transcript、不调用 Bridge query、不触发 `ensureWorkerLive`。
 
 常规采样 60 秒一次、不重叠；首次、显著变化、资源计数改变或 5 分钟心跳才写日志。heap 变化门槛 5%，RSS/external/ArrayBuffer 10%，绝对变化不足 1MiB 时忽略比值噪声。固定的 chrome IPC 对 Renderer 样本校验可信 sender、白名单字段、有限非负数、大小和 60 秒限频。Runtime 使用专门的 `[studio.performance]` 数值 stderr 行进入既有 Host 日志链，不从日志推导业务状态。
 

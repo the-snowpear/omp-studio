@@ -16,7 +16,9 @@ npm workspaces drive this repository; Bun is needed only for Runtime work.
 | `omp-patch/patches/` | Seam patches on upstream-owned files |
 | `omp-patch/vendor/oh-my-pi/` | Pinned submodule; do not commit overlay dirt |
 | `packaging/` | electron-builder / NSIS installer; macOS entitlements in `packaging/mac/` |
-| `doc/feature-index.md` | Feature → file map |
+| [Feature index](../doc/feature-index.md) | Feature → file map |
+| [Conversation architecture](architecture/conversations/README.md) | Host lifecycle, message delivery, rendering, directory updates, tool projections and regression tests |
+| [Design proposals](../doc/README.md#proposals) | Planned work on Studio Connect and the SSH / WSL model gateway |
 
 `backup/` is a local snapshot directory. It is gitignored. Do not send it
 in a pull request.

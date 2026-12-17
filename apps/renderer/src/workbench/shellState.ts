@@ -130,5 +130,5 @@ export function snapshotFrom(state: ViewState): OperatorStateSnapshot | undefine
   if (state.clientState !== undefined) {
     return state.clientState.entities.snapshot ?? undefined;
   }
-  return state.bootstrap && "snapshot" in state.bootstrap ? state.bootstrap.snapshot : state.model.home?.snapshot;
+  return state.bootstrap && "snapshot" in state.bootstrap ? state.bootstrap.snapshot : undefined;
 }

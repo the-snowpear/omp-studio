@@ -19,9 +19,12 @@ import type {
   SessionId,
 } from "@omp-studio/client-contract";
 import { ConversationPane } from "./conversation/ConversationPane";
+import { conversationIsFollowing } from "./conversation/conversationReflow";
 import { ConversationStore } from "./conversation/conversationStore";
 import type { ConversationSnapshot } from "./conversation/conversationEngine";
 import { renderWorkHarness } from "./render-work-harness";
+import { completionFixture } from "./test/contentCorpus";
+import { collectRendererResources } from "./rendererResources";
 import { ChipComposer } from "./composer/ChipComposer";
 
 import "./styles/tokens.css";
@@ -71,6 +74,7 @@ export type SwitchPerfResult = {
   readonly settlingMaxOpacity: number;
   readonly firstVisibleDistanceFromTail: number | null;
   readonly visiblePositionJumps: number;
+  readonly readerDriftPx: number;
   readonly maxVisibleShiftPx: number;
   readonly positions: readonly { phase: string; index: string; top: number; scrollTop: number; scrollHeight: number }[];
 };
@@ -302,6 +306,73 @@ class PerfHarness {
     };
   }
 
+  /** Measure dispatch through the first painted completed frame, including Store's RAF.
+   * Place the reader in the middle of this message before the tail changes. */
+  async complete(sample: number) {
+    this.store?.dispose();
+    this.seq = 0;
+    this.sessionId = SESSION;
+    const store = new ConversationStore({ target: { sessionId: SESSION }, identity: { sessionId: SESSION }, generation: 1 });
+    store.hydrate({ items: historyItems({ turns: 3, toolsPerTurn: 0, outputLines: 0 }), headCursor: "head" as OpaqueCursor, hasMoreBefore: false });
+    const messageId = `complete-${sample}`;
+    const event = { sessionId: SESSION, turnId: TURN, messageId };
+    const createdAt = "2026-08-30T00:02:00.000Z";
+    const source = completionFixture(sample);
+    this.store = store;
+    this.announce();
+    this.push(store, { ...event, kind: "conversation.message.started", role: "assistant", createdAt });
+    const append = (delta: string) => this.push(store, { ...event, kind: "conversation.message.delta", blockId: "text", blockType: "text", delta });
+    const split = source.lastIndexOf("### Reading point");
+    append(source.slice(0, split));
+    const readRoot = () => document.querySelector<HTMLElement>(".convo-md.is-streaming");
+    const headings = () => Array.from(document.querySelectorAll<HTMLElement>(".convo-md h3")).filter(node => node.textContent?.startsWith(`Reading point ${sample}.`));
+    const deadline = performance.now() + 4000;
+    do { await frame(); await afterPaint(); } while ((!readRoot() || document.querySelector(".convo-body")?.getAttribute("data-phase") !== "idle") && performance.now() < deadline);
+    const scroller = document.querySelector<HTMLElement>(".convo-scroll");
+    const stable = headings();
+    const anchor = stable[8];
+    if (!scroller || !anchor || !readRoot()) throw new Error("Completion probe did not mount the streaming prefix");
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, bubbles: true }));
+    scroller.scrollTop += anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 120;
+    await frame();
+    await afterPaint();
+    const top = anchor.getBoundingClientRect().top;
+    const box = scroller.getBoundingClientRect();
+    if (top < box.top || top > box.bottom || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 200) {
+      throw new Error("Reading anchor is not visible away from the tail");
+    }
+    let drift = 0;
+    const measure = () => {
+      const current = headings()[8];
+      if (!current || current.textContent !== anchor.textContent) throw new Error("Missing reading anchor");
+      drift = Math.max(drift, Math.abs(current.getBoundingClientRect().top - top));
+    };
+    append(source.slice(split));
+    for (let i = 0; i < 4; i++) { await frame(); await afterPaint(); measure(); }
+    if (!readRoot()?.textContent?.includes("End of stream")) throw new Error("Last delta was not rendered");
+    const longFrames: number[] = [];
+    const observer = new PerformanceObserver(list => longFrames.push(...list.getEntries().map(e => e.duration)));
+    if (PerformanceObserver.supportedEntryTypes.includes("long-animation-frame")) observer.observe({ type: "long-animation-frame" });
+    await frame();
+    const started = performance.now();
+    this.push(store, {
+      kind: "conversation.message.completed", ...event,
+      item: { kind: "message", itemId: messageId, parentId: null, createdAt, role: "assistant", content: [{ type: "text", text: source }] },
+    });
+    do { await frame(); await afterPaint(); measure(); } while (readRoot() && performance.now() - started < 3000);
+    const elapsed = performance.now() - started;
+    if (readRoot() || !store.getSnapshot().state.items.some(item => item.itemId === messageId)) throw new Error("Completion event did not settle");
+    for (let i = 0; i < 6; i++) { await frame(); await afterPaint(); measure(); }
+    observer.disconnect();
+    const settled = headings();
+    return {
+      elapsed, drift, tracked: stable.length,
+      remounts: stable.filter((node, index) => node !== settled[index]).length,
+      longestFrame: Math.max(0, ...longFrames),
+      resources: collectRendererResources(),
+    };
+  }
+
   /**
    * 「模型连续产出多个工具」的交替回放：完成当前工具并启动下一个，逐帧记录每张卡的
    * 元素身份与几何。元素身份翻转 = React 重挂载（展开状态丢失、视觉跳变）；高度曲线
@@ -451,6 +522,41 @@ function cardTransitionContract(): { readonly streaming: string; readonly idle: 
   return { streaming, idle };
 }
 
+/** A document stays mounted while settings cover the workbench. Measure the
+ * reader after the wheel gesture and through both hidden and visible RO cycles. */
+async function readerResumeDrift(scroller: HTMLElement) {
+  scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, bubbles: true }));
+  scroller.scrollTop -= scroller.clientHeight;
+  const rect = scroller.getBoundingClientRect();
+  const rows = () => Array.from(scroller.querySelectorAll<HTMLElement>(".convo-virtual-row"));
+  const anchor = rows().find(row => {
+    const box = row.getBoundingClientRect();
+    return box.top < rect.bottom && box.bottom > rect.top + 1;
+  });
+  if (!anchor || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 200) {
+    throw new Error("Cannot enter detached reading after switching sessions");
+  }
+  const key = anchor.dataset.rowKey;
+  const top = anchor.getBoundingClientRect().top;
+  let drift = 0;
+  const sample = async () => {
+    for (let i = 0; i < 6; i++) {
+      await frame();
+      await afterPaint();
+      const current = rows().find(row => row.dataset.rowKey === key);
+      if (!current) throw new Error("Visible reader lost its row after switching pages");
+      drift = Math.max(drift, Math.abs(current.getBoundingClientRect().top - top));
+    }
+  };
+  await sample();
+  const display = scroller.style.display;
+  scroller.style.display = "none";
+  for (let i = 0; i < 4; i++) { await frame(); await afterPaint(); }
+  scroller.style.display = display;
+  await sample();
+  return drift;
+}
+
 /** 真 Chromium 下验证新会话只有在虚拟列表测高并贴底后才变为可见。 */
 async function sessionSwitchContract(): Promise<SwitchPerfResult> {
   const prefix = await harness.switchSession({ turns: 24, toolsPerTurn: 2, outputLines: 400 });
@@ -508,6 +614,7 @@ async function sessionSwitchContract(): Promise<SwitchPerfResult> {
     settlingMaxOpacity,
     firstVisibleDistanceFromTail,
     visiblePositionJumps,
+    readerDriftPx: await readerResumeDrift(scroller),
     maxVisibleShiftPx,
     positions,
   };
@@ -621,6 +728,42 @@ async function expandJitterContract(): Promise<ExpandPerfResult> {
   };
 }
 
+/** Measure the user's actual reading anchor: the visible header they click,
+ * detached from the tail. Expanding below that header must not shift it. */
+async function detachedExpansion() {
+  const scroller = document.querySelector<HTMLElement>(".convo-scroll");
+  if (!scroller) throw new Error("No transcript for the detached expansion probe");
+  scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -1200, bubbles: true }));
+  scroller.scrollTop -= 2 * scroller.clientHeight;
+  for (let i = 0; i < 8; i++) { await frame(); await afterPaint(); }
+  const view = scroller.getBoundingClientRect();
+  const distance = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+  const header = Array.from(scroller.querySelectorAll<HTMLElement>('.tl-item[data-kind="bash"] > .tl-row[aria-expanded="false"]'))
+    .filter(onScreen).find(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.top > view.top + 30 && rect.bottom < view.bottom - 100;
+    });
+  if (!header || conversationIsFollowing(scroller) || distance() < 200) throw new Error("No visible detached tool header");
+  const card = header.parentElement!.querySelector<HTMLElement>(".tl-card")!;
+  const top = header.getBoundingClientRect().top;
+  const initialHeight = card.getBoundingClientRect().height;
+  header.click();
+  let drift = 0, samples = 0;
+  const deadline = performance.now() + 650;
+  do {
+    await frame();
+    await afterPaint();
+    if (!header.isConnected || !onScreen(header) || conversationIsFollowing(scroller)) {
+      throw new Error("Detached tool lost its header or resumed tail following");
+    }
+    samples++;
+    drift = Math.max(drift, Math.abs(header.getBoundingClientRect().top - top));
+  } while (performance.now() < deadline);
+  const grew = card.getBoundingClientRect().height - initialHeight;
+  if (grew <= 20 || distance() < 200 || samples < 2) throw new Error("Detached tool did not expand while reading");
+  return { drift, grew, samples, distance: distance() };
+}
+
 function HarnessView() {
   const scrollerRef = useRef<HTMLElement | null>(null);
   const store = useSyncExternalStore(harness.subscribe, harness.getStore.bind(harness));
@@ -667,7 +810,9 @@ declare global {
       cardTransition(): { readonly streaming: string; readonly idle: string };
       sessionSwitch(): Promise<SwitchPerfResult>;
       expandJitter(): Promise<ExpandPerfResult>;
+      detachedExpansion: typeof detachedExpansion;
       toolRelay(): Promise<ToolRelayResult>;
+      complete: PerfHarness["complete"];
     };
   }
 }
@@ -679,5 +824,7 @@ window.ompPerf = {
   cardTransition: cardTransitionContract,
   sessionSwitch: sessionSwitchContract,
   expandJitter: expandJitterContract,
+  detachedExpansion,
   toolRelay: () => harness.toolRelay(),
+  complete: (sample) => harness.complete(sample),
 };

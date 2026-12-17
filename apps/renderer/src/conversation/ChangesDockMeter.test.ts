@@ -26,3 +26,11 @@ describe("folded Changes card summary", () => {
     expect(binary.label).toBe("1 个文件");
   });
 });
+
+it("distinguishes omitted changes from empty results and reports AST replacements without fictitious line deltas", () => {
+  const meter = buildChangesDockMeter({ ...base, files: [{ path: "ast.ts", add: 0, del: 0, linesUnknown: true, replacements: 7 }] });
+  expect(meter.detail).toContain("替换 7 处");
+  expect(meter.counts.map(count => count.id)).toEqual(["files"]);
+  const unknown = buildChangesDockMeter({ ...base, files: [], incomplete: true });
+  expect(unknown.emptyLabel).toBe("变更记录不完整");
+});

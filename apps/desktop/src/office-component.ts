@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile } from "./platform/shell-process.js";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";

@@ -69,7 +69,11 @@ describe("session transcript contract mirror", () => {
 		expect(SESSION_TRANSCRIPT_READ_CONCURRENCY).toBe("read-concurrent");
 		expect(CONVERSATION_BRANCH_SUMMARY_MAPPING).toBe("ignore");
 		expect(CONVERSATION_MESSAGE_DELTA_INCREMENTS_STATE_VERSION).toBe(false);
-		expect(STUDIO_CONVERSATION_DISPATCH_ALLOW_LIST).toEqual(["session.transcript.read"]);
+		expect(STUDIO_CONVERSATION_DISPATCH_ALLOW_LIST).toEqual([
+			"session.transcript.read",
+			"session.transcript.readBlock",
+		]);
+		expect(STUDIO_IMPLEMENTED_CAPABILITIES.includes("session.transcript.readBlock")).toBe(true);
 		expect(STUDIO_IMPLEMENTED_CAPABILITIES.includes("session.history")).toBe(true);
 		expect((STUDIO_IMPLEMENTED_CAPABILITIES as readonly string[]).includes("session.transcript.read")).toBe(true);
 		expect(CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_MAX).toBe(100);

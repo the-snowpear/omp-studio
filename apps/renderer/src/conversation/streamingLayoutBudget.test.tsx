@@ -104,6 +104,7 @@ describe("对话跟底的写入机制", () => {
     const doc = document.createElement("div");
     doc.className = "convo-doc";
     el.append(doc);
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: 400 });
     Object.defineProperty(el, "scrollHeight", { configurable: true, value: 900 });
     let writes = 0;
     Object.defineProperty(el, "scrollTop", { configurable: true, get: () => 0, set: () => { writes += 1; } });
@@ -131,6 +132,7 @@ describe("对话跟底的写入机制", () => {
     const doc = document.createElement("div");
     doc.className = "convo-doc";
     el.append(doc);
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: 400 });
     Object.defineProperty(el, "scrollHeight", { configurable: true, value: 900 });
     let writes = 0;
     Object.defineProperty(el, "scrollTop", { configurable: true, get: () => 0, set: () => { writes += 1; } });

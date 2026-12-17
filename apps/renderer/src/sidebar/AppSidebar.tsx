@@ -1,24 +1,16 @@
-import { SidebarFold } from "./SidebarFold";
 import { beginPointerDrag } from "../dock/pointerDrag";
-import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
-import { dragConversation } from "../conversationWorkspace/drag";
-import { prefetchConversationPage } from "../conversationWorkspace/projectReads";
-import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
-import { useConversationView, useConversationDom } from "../conversationWorkspace/Context";
+import { useConversationDom } from "../conversationWorkspace/Context";
 import { PanelInstances } from "../dock/PanelRegistration";
 import { DockToolbar, useOptionalDock } from "../dock/DockContext";
 import { SidebarDockCards } from "./SidebarDockCards";
 import { type PanelId } from "../dock/types";
-import { useSessionTitles } from "../history/useSessionTitles";
-import { SessionTitleMark } from "../history/SessionTitleMark";
-import { previewSessionTitle } from "../preview/sessionTitlePreview";
 import { setDiagnosticsIntent } from "../pageIntents";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { panelSize, SIDEBAR_LIMITS } from "../layout/workbenchLayout";
-import type { FormEvent as ReactFormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
-import type { ClientBootstrap, SessionHistoryEntry, SessionId, StudioClient, WorkspaceId, WorkspaceFileNode } from "@omp-studio/client-contract";
+import type { FormEvent as ReactFormEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
+import type { ClientBootstrap, StudioClient, WorkspaceId, WorkspaceFileNode } from "@omp-studio/client-contract";
 import { AppIcon, Icon } from "../icons";
 import { MenuItem } from "../menus";
 import { useI18n } from "../i18n";
@@ -29,89 +21,23 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import { EMPTY_EXPLORER_FILE_ACTIVITY } from "../conversation/explorerFileActivity";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { SidebarFooter } from "../SidebarFooter";
-import { MOTION_MS, motionMs, transitionDelayMs, transitionMs } from "../motion";
+import { MOTION_MS, transitionDelayMs, transitionMs } from "../motion";
 import { useRegionPresence } from "../pageTransition";
 import { NavUpdateMark, useNavUpdateLabel } from "../NavRail";
 import type { UpdateBadgeInfo } from "../settings/appUpdate";
 import { avatarInitial, useOperatorProfile } from "../settings/operatorProfile";
-import { getPreviewChatProject, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
+import { findPreviewProject } from "../preview/fixtures";
 import { getPreviewUpdate } from "../preview/updatePreview";
 import { PreviewFileTree } from "../preview/surfaces";
-import { usableCapabilityManifest } from "../deck/interactionGate";
-import { ThreadSpin } from "./ThreadSpin";
-import { isArchiving } from "./sessionArchiveCoordinator";
-import { ArchivingThreadRow, ThreadTrailingSlot } from "./ThreadTrailingSlot";
-import { SessionPathRow } from "./SessionPathRow";
-import { forkKey, forkTreeMemory, layoutForks, type ForkListRules, type ForkRow } from "./forkTree";
-import { ForkFoldButton, ForkMenuItems, forkArrival, forkBranch, renderForkForest } from "./ForkTreeRow";
-import { relativeThreadTime, resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
-import { sessionComposerDraftBook, type NewChatDraftSummary } from "../composer/draftStore";
-import { useSidebarActivity } from "./useSidebarActivity";
-import { residentForSession, residentRowsOf, threadRunningFromLive } from "./threadRunning";
-import { sidebarProjectOrder } from "./projectOrder";
-import { isPlaceholderSessionTitle, projectHasSession, provisionalThreadForHistoryEntry, sidebarThreadTitle } from "./provisionalThread";
-import { threadErrorFromLive } from "./threadError";
-import { waitKindFromLive } from "./threadWait";
 import { useGitRepository } from "../git/useGitRepository";
 import { buildGitStatusLookup } from "../git/treeStatus";
-import { type Route, type ShellChrome, type ViewState } from "../workbench/types";
+import { type Route, type ShellChrome } from "../workbench/types";
 import { RealFileTree, type WorkspaceCreationKind } from "./WorkspaceTree";
-import { snapshotFrom } from "../workbench/shellState";
-import { AppMenu, ThreadActionMenuItems, ThreadRowMenu } from "../workbench/menus";
-import { CopySessionMenuItem } from "../composer/SessionReferences";
-import { useOutbox } from "../composer/outbox";
-import { useExecutionTarget } from "../workspaces/ExecutionTargets";
-import { RemoteTargetIcon } from "../workspaces/RemoteHostLabel";
-import { buildRemoteHostBadge, type RemoteHostBadgeInfo } from "../workspaces/remoteHostBadge";
-import { previewProjectHostBadge } from "../preview/remoteProjects";
-import { unifiedProjectKey, type UnifiedProjectItem } from "../workspaces/unifiedProjects";
-import { previewSessionId } from "../preview/fixtures";
-import { PROJECT_THREADS_INITIAL, PROJECT_THREADS_QUERY_MAX } from "../workbench/sessionSelection";
-import { usePreviewHistory } from "../preview/usePreviewHistory";
-import { TargetProjectHistory, type SidebarHistoryTargets } from "./TargetProjectHistory";
-import { fileManagerName } from "../platformCopy";
-import type { SelectedProject } from "../workbench/sessionSelection";
-
-const noSelectionSubscription = () => () => {};
-
-function ProjectHead({ name, badge, open, current, connecting, onClick, children }: {
-  name: string;
-  badge?: RemoteHostBadgeInfo | undefined;
-  open: boolean;
-  current: boolean;
-  connecting?: boolean;
-  onClick: () => void;
-  children?: ReactNode;
-}) {
-  return (
-    <button
-      className="project-head"
-      type="button"
-      aria-expanded={open}
-      aria-current={current ? "page" : undefined}
-      aria-description={badge?.tooltip}
-      data-tip={badge ? `${name} · ${badge.tooltip}` : undefined}
-      data-remote-tone={badge?.tone}
-      onClick={onClick}
-    >
-      <span className="tw" aria-hidden="true">
-        <span className="tw-folder">
-          {badge ? <RemoteTargetIcon icon={badge.icon} size="sm" /> : <Icon name={open ? "folder-open" : "folder"} extra="sm" />}
-        </span>
-        <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
-      </span>
-      <span className="p-label">
-        <span className="p-name ellipsis">{name}</span>
-        {badge ? <span className="p-host ellipsis">{badge.name}</span> : null}
-      </span>
-      <span className="project-flags">
-        {connecting || badge?.tone === "pulsing" ? <span className="spinner" aria-hidden="true" /> : null}
-        {badge?.tone === "degraded" ? <Icon name="alert" extra="sm" /> : null}
-        {children}
-      </span>
-    </button>
-  );
-}
+import { useShellProps } from "../conversationWorkspace/shellBridge";
+import { AppMenu } from "../workbench/menus";
+import { ConversationDirectory } from "./directory/ConversationDirectory";
+import type { DirectoryActions } from "./directory/view";
+import type { SidebarDirectory } from "../conversationWorkspace/useDirectory";
 
 /** 左栏底部用户区（rail 收起时的回退位置）用的 Runtime 状态文案与语气。 */
 function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: (k: string) => string): { text: string; tone: "ok" | "warn" | "err" } {
@@ -122,12 +48,20 @@ function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: 
   return { text: formatRuntimeStatusLabel(status, t), tone: "err" };
 }
 
-export function AppSidebar({ state, chrome, client, historyTargets, onRoute, updateBadge = null, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: {
+export function AppSidebar({ route, runtime, runtimeSessionId, managedSkillsAvailable, hostError, chrome, client,
+  directory, directoryActions, skillRequest, onRoute, updateBadge = null, onOpenAppUpdateDialog, ompMenuAnchorRef,
+  railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: {
   renderFilesPanels?: boolean;
-  state: ViewState;
+  route: Route;
+  runtime?: ClientBootstrap["runtime"] | undefined;
+  runtimeSessionId?: string | undefined;
+  managedSkillsAvailable?: boolean;
+  hostError?: string | undefined;
   chrome: ShellChrome;
   client: StudioClient;
-  historyTargets?: SidebarHistoryTargets;
+  directory?: SidebarDirectory | undefined;
+  directoryActions: DirectoryActions;
+  skillRequest?: { name: string } | undefined;
   onRoute: (route: Route) => void;
   updateBadge?: UpdateBadgeInfo | null;
   onOpenAppUpdateDialog: () => void;
@@ -140,75 +74,13 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
   footerBoxRef?: RefObject<HTMLElement | null>;
 }) {
   const { document, window } = useConversationDom();
-  const mdi = useConversationView();
   const { t, resolvedLanguage } = useI18n();
-  const executionTarget = useExecutionTarget();
   const zh = resolvedLanguage === "zh";
   const { preview, marks } = usePreviewMode();
-  const { items: deliveries } = useOutbox(client, executionTarget.id, preview);
-  const attention = (sessionId?: string, draftId?: string) => deliveries.find(({ entry }) =>
-    (sessionId ? entry.sessionId === sessionId : draftId && entry.draftId === draftId)
-    && (["worktree", "approval", "failed", "unknown", "paused"].includes(entry.phase)
-      || entry.launch?.state.phase === "warning" || entry.launch?.state.phase === "failed"))?.entry.phase;
-  const draftBook = sessionComposerDraftBook(executionTarget.id, preview);
-  const draftPresence = useSyncExternalStore(draftBook.subscribePresence, draftBook.getPresenceSnapshot);
-  const newChats = useSyncExternalStore(draftBook.subscribeNewChats, draftBook.getNewChatsSnapshot);
-  const activeDocument = useSyncExternalStore(mdi?.store.subscribe ?? noSelectionSubscription, () => {
-    const current = mdi?.store.getSnapshot();
-    return current?.documents.find(record => record.id === current.activeDocumentId);
-  });
-  const selectedHistoryId = activeDocument ? activeDocument.ref.historyId ?? null : chrome.selectedHistoryId;
-  const selectedSessionId = activeDocument ? activeDocument.ref.sessionId ?? activeDocument.ref.draftId : chrome.activeProvisionalSessionId;
-  const selectedPreviewThreadId = activeDocument ? (activeDocument.ref.previewThreadId ?? (activeDocument.ref.draftId === "initial" ? chrome.previewThreadId : undefined)) : chrome.previewThreadId;
-  const selectedDraftId = activeDocument ? (activeDocument.ref.draftId && activeDocument.ref.draftId !== "initial" ? activeDocument.ref.draftId : undefined) : chrome.activeDraftId;
-  useLayoutEffect(() => {
-    if (!activeDocument) return;
-    const frame = requestAnimationFrame(() => sessionSwitchPerformance.mark("switch.highlightPaint"));
-    return () => cancelAnimationFrame(frame);
-  }, [activeDocument?.id]);
-  const prefetchCancel = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => () => prefetchCancel.current?.(), [client, activeDocument?.id, preview]);
-  const prefetchThread = (event: ReactPointerEvent<HTMLElement>, workspaceId: WorkspaceId, sessionId: SessionId | undefined) => {
-    prefetchCancel.current?.();
-    if (preview || event.button !== 0 || !sessionId) return;
-    const controller = new AbortController();
-    const ownerWindow = event.currentTarget.ownerDocument.defaultView!;
-    const origin = { x: event.clientX, y: event.clientY };
-    const cancel = () => {
-      controller.abort();
-      ownerWindow.removeEventListener("pointercancel", cancel);
-      ownerWindow.removeEventListener("pointerup", cancel);
-      ownerWindow.removeEventListener("blur", cancel);
-      ownerWindow.removeEventListener("pointermove", move);
-      if (prefetchCancel.current === cancel) prefetchCancel.current = undefined;
-    };
-    const move = (next: PointerEvent) => { if (Math.hypot(next.clientX - origin.x, next.clientY - origin.y) >= 6) cancel(); };
-    prefetchCancel.current = cancel;
-    ownerWindow.addEventListener("pointercancel", cancel, { once: true });
-    ownerWindow.addEventListener("pointerup", cancel, { once: true });
-    ownerWindow.addEventListener("blur", cancel, { once: true });
-    ownerWindow.addEventListener("pointermove", move);
-    prefetchConversationPage(client, workspaceId, sessionId, controller.signal);
-  };
   const updateLabel = useNavUpdateLabel(updateBadge);
   const dock = useOptionalDock();
   const hasDockCards = !chrome.pureChat && (!dock || dock.layout.left.panels.length > 0);
   const leftCardsExpanded = dock ? dock.layout.left.panels.some(id => !dock.layout.cards[id]!.collapsed) : chrome.explorerOpen;
-  const projectListRef = useRef<HTMLDivElement>(null);
-  const projectListScroll = useRef(0);
-  // Leave just enough trailing space to keep the first visible row in place
-  // when the Explorer gives up its height. Never scroll against the reader.
-  useLayoutEffect(() => {
-    const list = projectListRef.current;
-    if (!list) return;
-    const top = projectListScroll.current;
-    list.style.setProperty("--sb-scroll-floor", `${top}px`);
-    list.scrollTop = top;
-  }, [hasDockCards, chrome.pureChat]);
-  useLayoutEffect(() => {
-    // A deliberate fold/load-more is a new directory layout, not a mode resize.
-    projectListRef.current?.style.removeProperty("--sb-scroll-floor");
-  }, [chrome.expandedProjects, chrome.projectThreadLimits]);
   const sidebarRef = useRef<HTMLElement>(null);
   const skillsDrawerRef = useRef<HTMLElement>(null);
   const fallbackFooterRef = useRef<HTMLElement>(null);
@@ -253,224 +125,9 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
   const ompBtnRef = ompMenuAnchorRef ?? fallbackOmpBtnRef;
   const ompMenuRef = useRef<HTMLDivElement>(null);
   const [ompMenuPos, setOmpMenuPos] = useState<{ left: number; bottom?: number; top?: number }>({ left: 0, bottom: 0 });
-  const runtime = state.clientState?.connection.runtime ?? state.bootstrap?.runtime;
-  // 项目树按显示名排序，与 projects.list 的「最近打开」顺序解耦：
-  // 切项目会刷新 lastOpenedAt，直接用 Host 顺序会让行位置在点击后跳变。
-  const currentTargetBadge = useMemo(() => {
-    if (preview || executionTarget.id === null) return undefined;
-    const profile = executionTarget.inventory.profiles.find((item) => item.id === executionTarget.id);
-    const status = executionTarget.inventory.statuses.find((item) => item.id === executionTarget.id);
-    return buildRemoteHostBadge(
-      profile ?? { id: executionTarget.id, kind: executionTarget.kind === "wsl" ? "wsl" : "ssh", name: executionTarget.name, host: executionTarget.name },
-      status,
-      zh,
-      { ...(executionTarget.syncError ? { syncError: executionTarget.syncError } : {}) },
-    );
-  }, [preview, executionTarget.id, executionTarget.kind, executionTarget.name, executionTarget.inventory, executionTarget.syncError, zh]);
-  const sidebarProjects = useMemo<readonly UnifiedProjectItem[]>(() => {
-    const items: UnifiedProjectItem[] = sidebarProjectOrder(state.model.workspaces).map(workspace => ({
-      key: unifiedProjectKey(executionTarget.id, workspace.workspaceId),
-      targetId: executionTarget.id,
-      targetKind: executionTarget.kind,
-      workspaceId: workspace.workspaceId,
-      name: workspace.name,
-      root: workspace.root ?? "",
-      active: chrome.selectedProject?.id === workspace.workspaceId,
-      live: true,
-      ...(currentTargetBadge ? { badge: currentTargetBadge } : {}),
-    }));
-    if (chrome.chatAvailable) items.unshift({
-      key: CHAT_WORKSPACE_ID, workspaceId: CHAT_WORKSPACE_ID, name: t("pureChat.group"), root: "",
-      targetId: null, targetKind: "local", active: !!chrome.pureChat, live: true,
-    });
-    return items;
-  }, [chrome.chatAvailable, chrome.pureChat, chrome.selectedProject?.id, state.model.workspaces, executionTarget.id, executionTarget.kind, currentTargetBadge, t]);
-  const currentExpanded = useMemo(() => new Set(sidebarProjects.filter(workspace =>
-    chrome.expandedProjects.has(workspace.key),
-  ).map(workspace => workspace.workspaceId)), [chrome.expandedProjects, sidebarProjects]);
-  const liveSnapshot = snapshotFrom(state);
-  const liveSnapshotTitle = liveSnapshot?.sessionTitle !== undefined
-    && (liveSnapshot.sessionTitleSource === "user" || !isPlaceholderSessionTitle(liveSnapshot.sessionTitle))
-    ? liveSnapshot.sessionTitle
-    : undefined;
-  const titleTargets = useMemo(() => {
-    const targets: { id: string; title?: string | undefined }[] = [];
-    const seen = new Set<string>();
-    const pushTarget = (id: string | undefined, title: string | undefined) => {
-      if (!id || seen.has(id)) return;
-      seen.add(id);
-      targets.push({ id, title: id === liveSnapshot?.sessionId && liveSnapshotTitle ? liveSnapshotTitle : title });
-    };
-    for (const thread of chrome.provisionalThreads) {
-      if (thread.documentId === thread.sessionId) continue;
-      if (currentExpanded.has(thread.workspaceId)) {
-        pushTarget(thread.sessionId, thread.title);
-      }
-    }
-    for (const workspace of sidebarProjects) {
-      if (!currentExpanded.has(workspace.workspaceId)) continue;
-      const limit = chrome.projectThreadLimits[workspace.key] ?? PROJECT_THREADS_INITIAL;
-      const entries = (chrome.projectHistories?.[workspace.workspaceId]?.model?.entries ?? []).slice(0, limit);
-      for (const entry of entries) pushTarget(entry.sessionId, entry.title);
-    }
-    if (targets.length === 0 && chrome.selectedProject?.id) {
-      for (const entry of chrome.projectHistories?.[chrome.selectedProject.id]?.model?.entries ?? []) {
-        pushTarget(entry.sessionId, entry.title);
-      }
-    }
-    return targets;
-  }, [chrome.projectHistories, chrome.projectThreadLimits, chrome.provisionalThreads, chrome.selectedProject?.id, currentExpanded, executionTarget.id, liveSnapshot?.sessionId, liveSnapshotTitle, sidebarProjects]);
-  const titleMetadata = useSessionTitles(client,{sessionId:liveSnapshot?.sessionId,available:runtime?.status === "connected",capabilities:usableCapabilityManifest(state.model.capabilities,state.clientState?.connection.capabilityManifest,state.bootstrap?.capabilityManifest)},titleTargets,state.route === "workbench");
-  // 会话行 ⋯ 菜单：同一时刻至多一个弹层；Escape / 点外部关闭。
-  const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
-  /** 非 null = 当前弹层由行右键打开，贴该光标点；null = 由 ⋯ 按钮打开。 */
-  const [rowMenuPoint, setRowMenuPoint] = useState<{ x: number; y: number } | null>(null);
-  useEffect(() => {
-    if (openRowMenuId === null) return;
-    const close = () => setOpenRowMenuId(null);
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [openRowMenuId]);
-  const runRowAction = (action?: () => void) => {
-    setOpenRowMenuId(null);
-    action?.();
-  };
-  const projectMenu = (project: SelectedProject, open: boolean, previewProject: boolean) => {
-    const projectMenuId = `project:${project.id}`;
-    const previewReason = marks ? t("common.unavailableInPreview") : t("common.unavailable");
-    const busyReason = chrome.projectShellAction !== null ? t("common.opening") : undefined;
-    const shellReason = previewProject ? previewReason : (busyReason ?? chrome.projectShellFunctionsUnavailable);
-    return <ThreadRowMenu
-      id={projectMenuId}
-      openId={openRowMenuId}
-      onToggle={setOpenRowMenuId}
-      contextPoint={openRowMenuId === projectMenuId ? rowMenuPoint : null}
-      menu={<>
-        <div className="menu-label">{project.name}</div>
-        {!previewProject && chrome.selectedProject?.id !== project.id ? <MenuItem icon="folder-open" onClick={() => runRowAction(() => chrome.onSelectProject(project))}>{t("shell.openRemoteProject")}</MenuItem> : null}
-        <MenuItem icon="plus" onClick={() => runRowAction(() => chrome.onStartChatInProject(project))}>{t("shell.newChatInProject")}</MenuItem>
-        <div className="menu-sep" />
-        <MenuItem icon="external" disabled={shellReason !== undefined} title={shellReason} onClick={() => runRowAction(() => chrome.onOpenProjectInEditor(project))}>{t("shell.openInEditor")}</MenuItem>
-        <MenuItem icon="terminal" disabled={previewProject} title={previewProject ? previewReason : undefined} onClick={() => runRowAction(() => chrome.onOpenProjectTerminal(project))}>{t("shell.openInTerminal")}</MenuItem>
-        <MenuItem icon="folder-open" disabled={shellReason !== undefined} title={shellReason} onClick={() => runRowAction(() => chrome.onOpenProjectDirectory(project))}>{t("shell.openInExplorer", { fileManager: fileManagerName(t) })}</MenuItem>
-        <div className="menu-sep" />
-        <MenuItem icon={open ? "chevron-u" : "chevron-d"} onClick={() => runRowAction(() => chrome.onToggleProject(project))}>{open ? t("common.collapse") : t("common.expand")}</MenuItem>
-        {chrome.onMoveProject ? <MenuItem icon="folder" disabled={previewProject || busyReason !== undefined} title={previewProject ? previewReason : busyReason} onClick={() => runRowAction(() => chrome.onMoveProject?.(project.id as WorkspaceId))}>{zh ? "移动项目文件夹…" : "Move Project Folder..."}</MenuItem> : null}
-        <MenuItem icon="trash" danger disabled={previewProject || busyReason !== undefined} title={previewProject ? previewReason : busyReason} onClick={() => runRowAction(() => chrome.onRemoveProject(project.id as WorkspaceId))}>{t("shell.removeProject")}</MenuItem>
-      </>}
-    />;
-  };
-  /** 行右键：光标处打开同一弹层，并抑制原生上下文菜单。 */
-  const openRowMenuAtCursor = (event: ReactMouseEvent, id: string) => {
-    event.preventDefault();
-    setRowMenuPoint({ x: event.clientX, y: event.clientY });
-    setOpenRowMenuId(id);
-  };
-  /** 行级会话动作可用性：与顶栏同一语义——写表面只看真实 Runtime 快照。
-      行菜单的目标是所在行会话：非当前会话由 runThreadRowAction 先打开（resume）再执行。 */
-  const sessionLive = liveSnapshot !== undefined;
-  const sessionBusy = liveSnapshot?.isStreaming === true || liveSnapshot?.isCompacting === true;
-  const forkBusy = liveSnapshot?.isCompacting === true;
-  const rowActionReason = !sessionLive ? t("common.unavailable") : t("common.loading");
-  const pendingInteraction = state.clientState?.interaction.pending ?? null;
-  const residentModel = state.clientState?.entities.residents;
-  const residentRows = residentRowsOf(residentModel);
-  const hasResidentModel = residentModel !== undefined && residentModel !== null;
-  const threadWaitForSession = (sessionId: SessionId | undefined, persistedWaitingForApproval?: boolean) =>
-    ["worktree", "launch", "approval", "paused"].includes(attention(sessionId) ?? "") ? "approval" as const : waitKindFromLive({
-    ...(sessionId === undefined ? {} : { sessionId }),
-    ...(hasResidentModel ? { residents: residentRows } : {}),
-    pending: pendingInteraction,
-    ...(liveSnapshot?.sessionId === undefined ? {} : { snapshotSessionId: liveSnapshot.sessionId }),
-    ...(liveSnapshot?.plan?.status === undefined ? {} : { planStatus: liveSnapshot.plan.status }),
-    ...(liveSnapshot?.waitingForApproval === undefined ? {} : { snapshotWaitingForApproval: liveSnapshot.waitingForApproval }),
-    ...(persistedWaitingForApproval === undefined ? {} : { persistedWaitingForApproval }),
-  });
-  const threadRunningForSession = (sessionId: SessionId | undefined) => threadRunningFromLive({
-    ...(sessionId === undefined ? {} : { sessionId }),
-    ...(hasResidentModel ? { residents: residentRows } : {
-      ...(liveSnapshot?.sessionId === undefined ? {} : { snapshotSessionId: liveSnapshot.sessionId }),
-      ...(liveSnapshot?.isStreaming === undefined ? {} : { streaming: liveSnapshot.isStreaming }),
-      ...(liveSnapshot?.isCompacting === undefined ? {} : { compacting: liveSnapshot.isCompacting }),
-    }),
-  });
-  const threadErrorForSession = (sessionId: SessionId | undefined, persistedLastTurnError?: boolean) => ["failed", "unknown"].includes(attention(sessionId) ?? "") || threadErrorFromLive({
-    ...(sessionId === undefined ? {} : { sessionId }),
-    ...(hasResidentModel ? { residents: residentRows } : {}),
-    ...(liveSnapshot?.sessionId === undefined ? {} : { snapshotSessionId: liveSnapshot.sessionId }),
-    ...(liveSnapshot?.isStreaming === undefined ? {} : { snapshotStreaming: liveSnapshot.isStreaming }),
-    ...(liveSnapshot?.isCompacting === undefined ? {} : { snapshotCompacting: liveSnapshot.isCompacting }),
-    ...(liveSnapshot?.retry === undefined ? {} : { snapshotRetryActive: true }),
-    ...(liveSnapshot?.lastTurnError === undefined ? {} : { snapshotLastTurnError: liveSnapshot.lastTurnError }),
-    ...(liveSnapshot?.lastTurnOutcome === undefined ? {} : { snapshotLastTurnOutcome: liveSnapshot.lastTurnOutcome }),
-    ...(persistedLastTurnError === undefined ? {} : { persistedLastTurnError }),
-  });
-  const pathMenu = { openId: openRowMenuId, toggle: setOpenRowMenuId, point: rowMenuPoint, open: openRowMenuAtCursor };
-  const previewHistory = usePreviewHistory(preview, zh);
-  const previewBranches = useMemo(() => new Map(previewHistory.map(row => [row.threadId, row.branches])), [previewHistory]);
-  const forkMemory = forkTreeMemory(preview);
-  const forkTree = useSyncExternalStore(forkMemory.subscribe, forkMemory.snapshot);
-  const pendingSources = [
-    ...newChats.map(draft => ({ workspaceId: draft.workspaceId, sessionId: draft.forkedFromSessionId })),
-    ...chrome.provisionalThreads.map(thread => ({
-      workspaceId: thread.workspaceId,
-      sessionId: forkTree.sources.get(forkKey(executionTarget.id, thread.workspaceId, thread.sessionId)),
-    })),
-  ];
-  const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, currentExpanded, preview, pendingSources);
-  const isRecentlyCompleted = (id?: SessionId) => id !== undefined && activity.ended.has(id);
-  const selectedWorkspace = activeDocument?.ref.workspaceId ?? (preview ? chrome.previewProjectId : chrome.selectedProject?.id);
-  const activeIn = (workspaceId: string) => (!activeDocument || activeDocument.ref.targetId === executionTarget.id)
-    && (selectedWorkspace === undefined || selectedWorkspace === workspaceId);
-  const activePath: string[] = [];
-  const layoutRows = <T extends { rank: number },>(workspaceId: string, rows: readonly T[], rules: Omit<ForkListRules<T>, "rankOf">, limit: number) => {
-    const layout = layoutForks(rows, { ...rules, rankOf: row => row.rank }, forkTree, limit, executionTarget.id, workspaceId);
-    if (activeIn(workspaceId) && layout.activePath) activePath.push(...layout.activePath);
-    return layout;
-  };
-  // Track every selection, including blank views, and reveal newly loaded ancestors
-  // once. Closing the same path manually does not change this identity.
-  const revealed = useRef<{ selection: string; ancestors: Set<string> } | undefined>(undefined);
-  useLayoutEffect(() => {
-    const selection = JSON.stringify([preview, executionTarget.id, selectedWorkspace, selectedHistoryId, selectedSessionId, selectedPreviewThreadId, selectedDraftId]);
-    if (revealed.current?.selection !== selection) revealed.current = { selection, ancestors: new Set() };
-    const { ancestors } = revealed.current;
-    const added = activePath.filter(key => !ancestors.has(key));
-    if (!added.length) return;
-    for (const key of added) ancestors.add(key);
-    forkMemory.unfold(added);
-  });
-  useEffect(() => {
-    const key = forkTree.arrived;
-    if (key === undefined) return;
-    projectListRef.current?.querySelector("[data-fork-arrive]")?.scrollIntoView?.({ block: "nearest" });
-    const timer = window.setTimeout(() => forkMemory.settle(key), motionMs("flash"));
-    return () => window.clearTimeout(timer);
-  }, [forkMemory, forkTree.arrived]);
-  const forkedFrom = <T,>(row: ForkRow<T>, titleOf: (item: T) => string) =>
-    row.source ? t("sidebar.forkedFrom", { title: titleOf(row.source.item) }) : undefined;
-  const draftTitle = (draft: NewChatDraftSummary) => draft.titlePreview ?? t("conversation.newChat");
-  const draftActive = (draft: NewChatDraftSummary) => chrome.activeDraftId === draft.key || mdi?.document.ref.draftId === draft.key
-    || (draft.boundSessionId !== undefined && chrome.activeProvisionalSessionId === draft.boundSessionId);
-  const provisionalTitle = (thread: ShellChrome["provisionalThreads"][number]) =>
-    thread.sessionId === liveSnapshot?.sessionId && liveSnapshotTitle ? liveSnapshotTitle : thread.title;
-  const historyTitle = (entry: SessionHistoryEntry) => {
-    // Live snapshot covers the selected session; the resident roster carries
-    // the freshest title for background ones (their snapshot is not delivered
-    // until re-selection).
-    const liveTitle = entry.sessionId !== undefined && entry.sessionId === liveSnapshot?.sessionId
-      ? liveSnapshotTitle
-      : residentForSession(residentRows, entry.sessionId)?.title;
-    return sidebarThreadTitle(entry, provisionalThreadForHistoryEntry(chrome.provisionalThreads, entry), t("conversation.untitledSession"), liveTitle);
-  };
-  const historyActive = (entry: SessionHistoryEntry) => selectedHistoryId === entry.historyId || (!!entry.sessionId && selectedSessionId === entry.sessionId);
+  // Different documents publish different closures. Keep one event surface
+  // for the persistent directory even while their chrome is handed off.
+  const actions = useShellProps(directoryActions);
   const ompConnected = runtime?.status === "connected";
   const ompVersion = (preview ? getPreviewUpdate().state.components?.runtime.currentVersion : runtime?.runtimeVersion) ?? "—";
   const ompMeta = preview ? (marks ? `${t("runtime.ready")} · ${t("common.demo")}` : t("runtime.ready")) : (runtime ? formatRuntimeClassification(runtime.classification, (k) => t(k)) : t("common.unavailable"));
@@ -532,6 +189,9 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     const sidebar = sidebarRef.current;
     if (!sidebar) return;
     pinDrawer();
+    // A closed portal needs no live geometry. Revealing its hidden tabs inside
+    // the sidebar observer would resize them during the same notification.
+    if (!chrome.skillsOpen) return;
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(pinDrawer);
     observer?.observe(sidebar);
     /* 底栏的高度是动画出来的：盯住它，抽屉下边界才能逐帧跟着收放。 */
@@ -541,7 +201,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
       observer?.disconnect();
       window.removeEventListener("resize", pinDrawer);
     };
-  }, [pinDrawer, chrome.skillsOpen, chrome.collapsed, chrome.sidebarWidth, railCollapsed, state.route, footerRef]);
+  }, [pinDrawer, chrome.skillsOpen, chrome.collapsed, chrome.sidebarWidth, railCollapsed, route, footerRef]);
   const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (dock?.preferences.locked) return;
     if (chrome.collapsed) return;
@@ -628,540 +288,6 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
   };
   const projectShare = chrome.splitRatio * 100;
   const fileShare = 100 - projectShare;
-  /** An empty fork is a draft bound to its new session, so it nests like any other fork. */
-  const renderDraftRow = <T,>(draft: NewChatDraftSummary, node: ForkRow<T>, titleOf: (item: T) => string) => {
-    const id = `draft:${draft.key}`;
-    const title = draftTitle(draft);
-    const active = draftActive(draft);
-    const sessionId = draft.boundSessionId as SessionId | undefined;
-    const wait = attention(sessionId, draft.key) ? "approval" : threadWaitForSession(sessionId);
-    const running = threadRunningForSession(sessionId);
-    const completed = !wait && !running && isRecentlyCompleted(sessionId);
-    const trailing = resolveThreadTrailingState({ wait, running, completed, unsentNewChat: true });
-    return <div className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}`} data-trailing-hover={trailingHoverMode(trailing)} key={id}
-      {...forkArrival(node, forkTree.arrived)} onContextMenu={event => openRowMenuAtCursor(event, id)}>
-      <ForkFoldButton row={node} memory={forkMemory} />
-      <button type="button" className={`thread${active ? " active" : ""}`} aria-current={active ? "page" : undefined}
-        aria-label={title} aria-description={forkedFrom(node, titleOf)} data-window-drag={mdi ? "" : undefined}
-        onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: {
-          targetId: executionTarget.id, workspaceId: draft.workspaceId, draftId: draft.key,
-          ...(draft.boundSessionId ? { sessionId: draft.boundSessionId } : {}),
-          ...(draft.noContextFiles ? { noContextFiles: true } : {}),
-          ...(preview ? { previewProjectId: draft.workspaceId, previewThreadId: "t0" } : {}),
-        }, title }, zh); }}
-        onClick={() => chrome.onSelectDraft(draft)}>
-        <ThreadSpin running={running} />
-        <span className="t-title"><span className="t-scroll">{title}</span></span>
-        <ThreadTrailingSlot state={trailing} />
-      </button>
-      <span className="t-actions">
-        <ThreadRowMenu id={id} openId={openRowMenuId} onToggle={setOpenRowMenuId}
-          contextPoint={openRowMenuId === id ? rowMenuPoint : null}
-          menu={<>
-            <ForkMenuItems row={node} titleOf={titleOf} memory={forkMemory} run={runRowAction} />
-            <MenuItem icon="trash" danger onClick={() => runRowAction(() => chrome.onDiscardDraft(draft))}>{t("sidebar.discardDraft")}</MenuItem>
-          </>} />
-      </span>
-    </div>;
-  };
-  const renderDirectoryRows = (chat: boolean) => {
-    const realGroups = !chat && chrome.unifiedProjects
-      ? chrome.unifiedProjects
-      : sidebarProjects.filter(group => (group.workspaceId === CHAT_WORKSPACE_ID) === chat);
-    const previewGroups = !preview ? [] : chat ? [getPreviewChatProject(zh)] : getPreviewProjects(zh);
-    return preview ? previewGroups.map((project) => {
-
-      const open = chrome.expandedProjects.has(project.id);
-      return (
-        <div className="project" key={project.id}>
-          {!chat && <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, `project:${project.id}`)}>
-            <ProjectHead
-              name={project.name}
-              badge={project.remote ? previewProjectHostBadge(project.remote, zh) : undefined}
-              open={open}
-              current={chrome.previewProjectId === project.id}
-              onClick={() => chrome.onToggleProject({ id: project.id, name: project.name })}
-            >
-              {project.running ? <span className="dot green pulse" aria-hidden="true" /> : null}
-              {project.dirty > 0 ? <span className="muted tiny">{project.dirty}</span> : null}
-            </ProjectHead>
-            {/* 悬停浮现的操作区：项目菜单与新建会话。 */}
-            <span className="p-actions">
-              {projectMenu({ id: project.id, name: project.name }, open, true)}
-              <button type="button" className="icon-btn" data-tip={t("shell.newChatInProject")} aria-label={t("shell.newChatInProject")} onClick={() => chrome.onStartChatInProject({ id: project.id, name: project.name })}><Icon name="plus" extra="sm" /></button>
-            </span>
-          </div>}
-          <SidebarFold open={open}>{() => {
-            const limit = chrome.projectThreadLimits[project.id] ?? PROJECT_THREADS_INITIAL;
-            const threads = project.threads.filter((thread) => !chrome.hiddenPreviewThreads.has(thread.id));
-            const rows = [
-              ...newChats.filter(draft => draft.workspaceId === project.id).map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
-              ...threads.map(thread => ({ kind: "history" as const, thread, rank: thread.status === "running" ? 0 : thread.recentlyEnded ? 1 : 3, updatedAt: 0 })),
-            ].sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
-            const titleOf = (row: (typeof rows)[number]) => row.kind === "new-draft" ? draftTitle(row.draft) : row.thread.title;
-            const threadActive = (thread: (typeof threads)[number]) => !selectedDraftId && selectedPreviewThreadId === thread.id;
-            const forks = layoutRows(project.id, rows, {
-              sessionIdOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.thread.id,
-              listedSourceOf: row => row.kind === "history" ? row.thread.forkOf : row.draft.forkedFromSessionId,
-              pathsOf: row => row.kind === "history" ? previewBranches.get(row.thread.id) : undefined,
-              originOf: row => row.kind === "history" ? row.thread.originLeafId : undefined,
-              isActive: row => row.kind === "new-draft" ? draftActive(row.draft) : threadActive(row.thread),
-            }, limit);
-            const remaining = rows.length - forks.shown - forks.hidden;
-            return (<>
-              {renderForkForest(forks.rows, node => {
-                const row = node.item;
-                if (row.kind === "new-draft") return renderDraftRow(row.draft, node, titleOf);
-                const thread = row.thread;
-                if (chrome.archivingIds?.has(thread.id)) return node.branch ? null : (
-                  <ArchivingThreadRow key={thread.id} title={thread.title} leaving={chrome.archiveLeavingIds.has(thread.id)} />
-                );
-                const branch = node.branch;
-                if (branch) return <SessionPathRow key={node.key} row={node} memory={forkMemory} branch={branch}
-                  active={threadActive(thread)} running={false} menu={pathMenu}
-                  onAction={action => chrome.onSelectPreviewThread(thread.id, branch.summary, action)} />;
-                const wait = thread.id === "t3" ? chrome.previewDeckWait : thread.wait;
-                const running = thread.status === "running";
-                const errored = !running && !wait && thread.lastTurnError === true;
-                const completed = thread.recentlyEnded && !running && !wait && !errored;
-                const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(thread.id), timeLabel: thread.time });
-                return (
-                <div
-                  className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
-                  data-trailing-hover={trailingHoverMode(trailing)}
-                  key={thread.id}
-                  {...forkArrival(node, forkTree.arrived)}
-                  onContextMenu={(event) => openRowMenuAtCursor(event, thread.id)}
-                >
-                  <ForkFoldButton row={node} memory={forkMemory} />
-                  <button
-                    type="button"
-                    className={`thread${threadActive(thread) ? " active" : ""}`}
-                    aria-current={threadActive(thread) ? "page" : undefined}
-                    aria-description={forkedFrom(node, titleOf)}
-                    data-window-drag={mdi ? "" : undefined}
-                    onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: project.id, previewProjectId: project.id, previewThreadId: thread.id }, title: thread.title, identity: thread.msgs > 0 ? { sessionId: previewSessionId(thread.id), source: { targetId: null, workspaceId: project.id as WorkspaceId, workspaceName: project.name, previewThreadId: thread.id, title: thread.title }, messages: [] } : undefined }, zh); }}
-                    onClick={() => chrome.onSelectPreviewThread(thread.id)}
-                  >
-                    <ThreadSpin running={running} errored={errored} branch={forkBranch(node)} />
-                    <span className="t-title"><SessionTitleMark row={previewSessionTitle(thread.id,thread.title)} title={thread.title}/><span className="t-scroll">{thread.title}</span></span>
-                    <ThreadTrailingSlot state={trailing} />
-                  </button>
-                  {/* 预览行只开放本地归档与当前行的内存树分叉；其余写操作不伪造 Host 目标。 */}
-                  <span className="t-actions">
-                    <ThreadRowMenu
-                      id={thread.id}
-                      openId={openRowMenuId}
-                      onToggle={setOpenRowMenuId}
-                      contextPoint={openRowMenuId === thread.id ? rowMenuPoint : null}
-                      menu={
-                        <>
-                          {chat ? <>
-                            <MenuItem icon="pencil" onClick={() => runRowAction(() => chrome.onRenamePreviewChat?.(thread.id, thread.title))}>{t("conversation.renameThread")}</MenuItem>
-                            <MenuItem icon="fork" onClick={() => runRowAction(() => chrome.onContinueInProject?.(thread.id, thread.title))}>{t("pureChat.continue")}</MenuItem>
-                          </> : <ThreadActionMenuItems
-                            live={false}
-                            forkLive={chrome.previewThreadId === thread.id && thread.msgs > 0}
-                            busy={false}
-                            compacting={false}
-                            compactPending={false}
-                            reason={marks ? t("common.unavailableInPreview") : t("common.unavailable")}
-                            onRename={() => {}}
-                            onFork={() => runRowAction(chrome.onForkThread)}
-                            onHandoff={() => {}}
-                            onCompact={() => {}}
-                            onExport={() => {}}
-                            onHistory={() => runRowAction(() => onRoute("history"))}
-                          />}
-                          <CopySessionMenuItem identity={thread.msgs > 0 ? {
-                            sessionId: previewSessionId(thread.id),
-                            source: { targetId: null, workspaceId: project.id as WorkspaceId, workspaceName: project.name, previewThreadId: thread.id, title: thread.title },
-                          } : undefined} onClose={() => runRowAction()} />
-                          <div className="menu-sep" />
-                          <ForkMenuItems row={node} titleOf={titleOf} memory={forkMemory} run={runRowAction} />
-                          <MenuItem icon="archive" onClick={() => runRowAction(() => chrome.onArchivePreviewThread(thread.id))}>{t("history.archiveSession")}</MenuItem>
-                          {thread.msgs > 0 ? <button type="button" role="menuitem" className="menu-item danger" onClick={() => runRowAction(() => chrome.onDeletePreviewThread(thread.id))}>
-                            <Icon name="trash" extra="sm" /><span>{t("history.deleteSession")}</span>
-                          </button> : null}
-                        </>
-                      }
-                    />
-                    <button type="button" className="icon-btn" data-tip={t("history.archiveSession")} aria-label={t("history.archiveSession")} onClick={() => chrome.onArchivePreviewThread(thread.id)}><Icon name="archive" extra="sm" /></button>
-                  </span>
-                </div>
-                );
-              })}
-              {remaining > 0 ? (
-                <button type="button" className="load-more" onClick={() => chrome.onLoadMoreThreads(project.id)}>
-                  <Icon name="chevron-d" extra="sm" />
-                  <span>{t("common.expand")}</span>
-                  <span className="lm-count">{`+${remaining}`}</span>
-                </button>
-              ) : null}
-              {!rows.length ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
-            </>);
-          }}</SidebarFold>
-        </div>
-      );
-    }) : realGroups.length ? (
-      realGroups.map((item) => {
-        const sameTarget = item.targetId === executionTarget.id;
-        const workspaceId = item.workspaceId;
-        const status = executionTarget.inventory.statuses.find(entry => entry.id === item.targetId);
-        const connected = item.targetId === null || status?.state === "connected";
-        const currentWorkspace = sameTarget ? sidebarProjects.find(row => row.workspaceId === workspaceId) : undefined;
-        const open = chrome.expandedProjects.has(item.key);
-        const limit = chrome.projectThreadLimits[item.key] ?? PROJECT_THREADS_INITIAL;
-        const connectingThis = chrome.connectingProjectKey === item.key;
-        if (!sameTarget || !connected || (!currentWorkspace && historyTargets)) {
-          const projectMenuId = `target-project:${item.key}`;
-          const toggle = () => historyTargets?.toggle(item);
-          return (
-            <div className="project" key={item.key}>
-              <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, projectMenuId)}>
-                <ProjectHead
-                  name={item.name}
-                  badge={item.badge}
-                  open={open}
-                  current={item.active}
-                  connecting={connectingThis}
-                  onClick={toggle}
-                />
-                <span className="p-actions">
-                  <ThreadRowMenu
-                    id={projectMenuId}
-                    openId={openRowMenuId}
-                    onToggle={setOpenRowMenuId}
-                    contextPoint={openRowMenuId === projectMenuId ? rowMenuPoint : null}
-                    menu={
-                      <>
-                        <MenuItem icon="folder-open" onClick={() => runRowAction(() => chrome.onOpenUnifiedProject?.(item))}>
-                          {connected ? t("shell.openRemoteProject") : t("shell.connectAndOpenProject")}
-                        </MenuItem>
-                        <MenuItem icon="plus" onClick={() => runRowAction(() => chrome.onOpenUnifiedProject?.(item, { newChat: true }))}>
-                          {t("shell.newChatInProject")}
-                        </MenuItem>
-                        <MenuItem icon={open ? "chevron-u" : "chevron-d"} onClick={() => runRowAction(toggle)}>{open ? t("common.collapse") : t("common.expand")}</MenuItem>
-                        {item.targetId !== null && chrome.onForgetRemoteProject ? (
-                          <>
-                            <div className="menu-sep" />
-                            <MenuItem icon="trash" danger onClick={() => runRowAction(() => chrome.onForgetRemoteProject?.(item))}>
-                              {t("shell.removeRemoteBookmark")}
-                            </MenuItem>
-                          </>
-                        ) : null}
-                      </>
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    data-tip={t("shell.newChatInProject")}
-                    aria-label={t("shell.newChatInProject")}
-                    disabled={connectingThis}
-                    onClick={() => chrome.onOpenUnifiedProject?.(item, { newChat: true })}
-                  >
-                    <Icon name="plus" extra="sm" />
-                  </button>
-                </span>
-              </div>
-              <SidebarFold open={open}>{() => historyTargets ? <TargetProjectHistory item={item} status={status} limit={limit} targets={historyTargets} menu={pathMenu} /> : null}</SidebarFold>
-            </div>
-          );
-        }
-        const workspace = currentWorkspace ?? { workspaceId, name: item.name, root: item.root, active: item.active };
-        const workspaceResidents = residentRows?.filter((resident) => resident.workspaceId === workspace.workspaceId) ?? [];
-        const runningCount = workspaceResidents.filter((resident) => resident.phase === "running" || resident.phase === "compacting").length;
-        const waitingCount = workspaceResidents.filter((resident) => resident.phase === "waiting").length;
-        return (
-          <div className="project" key={item.key}>
-            {!chat && <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, `project:${workspace.workspaceId}`)}>
-              <ProjectHead
-                name={workspace.name}
-                badge={item.badge}
-                open={open}
-                current={chrome.selectedProject?.id === workspace.workspaceId}
-                onClick={() => chrome.onToggleProject({ id: workspace.workspaceId, name: workspace.name })}
-              >
-                {runningCount > 0 ? <span className="chip green xs" aria-label={zh ? `运行 ${runningCount}` : `${runningCount} running`}>{runningCount}</span> : null}
-                {waitingCount > 0 ? <span className="chip amber xs" aria-label={zh ? `等待 ${waitingCount}` : `${waitingCount} waiting`}>{waitingCount}</span> : null}
-              </ProjectHead>
-              {/* 悬停浮现的操作区：项目菜单与新建会话。 */}
-              <span className="p-actions">
-                {projectMenu({ id: workspace.workspaceId, name: workspace.name }, open, false)}
-                <button type="button" className="icon-btn" data-tip={t("shell.newChatInProject")} aria-label={t("shell.newChatInProject")} onClick={() => chrome.onStartChatInProject({ id: workspace.workspaceId, name: workspace.name })}><Icon name="plus" extra="sm" /></button>
-              </span>
-            </div>}
-            <SidebarFold open={open}>{() => {
-              const cached = chrome.projectHistories?.[workspace.workspaceId];
-              const historyState = item.targetId === null || cached?.generation === (status?.generation ?? 0) ? cached : undefined;
-              const page = historyState?.model?.entries ?? [];
-              const entries = [...page, ...activity.extra.filter(row => row.workspaceId === workspace.workspaceId && row.entry.sessionId && !projectHasSession(page, row.entry.sessionId)).map(row => row.entry)];
-              const total = historyState?.model?.total ?? 0;
-              const entryRunning = (entry: (typeof entries)[number]) => threadRunningForSession(entry.sessionId);
-              const projectProvisionalThreads = chrome.provisionalThreads.filter(
-                (thread) => thread.workspaceId === workspace.workspaceId,
-              );
-              const transientThreads = projectProvisionalThreads.filter(
-                (thread) => !projectHasSession(entries, thread.sessionId) && !newChats.some(draft => draft.boundSessionId === thread.sessionId),
-              );
-              const projectDrafts = newChats.filter(draft => draft.workspaceId === workspace.workspaceId && (!draft.boundSessionId || !projectHasSession(entries, draft.boundSessionId as SessionId)));
-              const rows = [
-                ...projectDrafts.map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
-                ...transientThreads.map(thread => ({ kind: "provisional" as const, thread, rank: thread.running ? 0 : isRecentlyCompleted(thread.sessionId) ? 1 : 2, updatedAt: 0 })),
-                ...entries.map(entry => ({ kind: "history" as const, entry, rank: entryRunning(entry) ? 0 : isRecentlyCompleted(entry.sessionId) ? 1 : 3, updatedAt: 0 })),
-              ].sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
-              const titleOf = (row: (typeof rows)[number]) => row.kind === "new-draft" ? draftTitle(row.draft)
-                : row.kind === "provisional" ? provisionalTitle(row.thread) : historyTitle(row.entry);
-              const forks = layoutRows(workspace.workspaceId, rows, {
-                sessionIdOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.kind === "provisional" ? row.thread.sessionId : row.entry.sessionId,
-                pathsOf: row => row.kind === "history" ? row.entry.branches : undefined,
-                originOf: row => row.kind === "history" ? row.entry.originLeafId : undefined,
-                listedSourceOf: row => row.kind === "history" ? row.entry.parentSessionId ?? row.entry.forkedFromSessionId : row.kind === "new-draft" ? row.draft.forkedFromSessionId : undefined,
-                isActive: row => row.kind === "new-draft" ? draftActive(row.draft)
-                  : row.kind === "provisional" ? selectedSessionId === row.thread.sessionId : historyActive(row.entry),
-              }, limit);
-              const remaining = Math.max(0, total + transientThreads.length + projectDrafts.length - forks.shown - forks.hidden);
-              return (<>
-                {renderForkForest(forks.rows, node => {
-                  const row = node.item;
-                  if (row.kind === "new-draft") return renderDraftRow(row.draft, node, titleOf);
-                  if (row.kind === "provisional") {
-                    const thread = row.thread;
-                    const transientTitle = provisionalTitle(thread);
-                    if (chrome.archivingIds?.has(thread.sessionId)) return (
-                      <ArchivingThreadRow key={`provisional:${thread.sessionId}`} title={transientTitle} leaving={chrome.archiveLeavingIds.has(thread.sessionId)} />
-                    );
-                    const errored = !thread.running && threadErrorForSession(thread.sessionId);
-                    const wait = threadWaitForSession(thread.sessionId);
-                    const completed = !wait && !thread.running && !errored && isRecentlyCompleted(thread.sessionId);
-                    const trailing = resolveThreadTrailingState({ wait, running: thread.running, completed, unsentNewChat: !thread.submitted });
-                    return (
-                    <div
-                      className={`thread-row${thread.running ? " running" : ""}${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
-                      data-trailing-hover={trailingHoverMode(trailing)}
-                      key={`provisional:${thread.sessionId}`}
-                      {...forkArrival(node, forkTree.arrived)}
-                      onContextMenu={(event: ReactMouseEvent) => openRowMenuAtCursor(event, `provisional:${String(thread.sessionId)}`)}
-                    >
-                      <ForkFoldButton row={node} memory={forkMemory} />
-                      <button
-                        type="button"
-                        className={`thread${selectedSessionId === thread.sessionId ? " active" : ""}`}
-                        {...(selectedSessionId === thread.sessionId ? { "aria-current": "page" as const } : {})}
-                        aria-label={transientTitle}
-                        aria-description={forkedFrom(node, titleOf)}
-                        data-window-drag={mdi ? "" : undefined}
-                        onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: mdi.store.getSnapshot().documents.find(doc => doc.id === thread.documentId)?.ref ?? { targetId: mdi.document.ref.targetId, workspaceId: thread.workspaceId, ...(thread.submitted ? { sessionId: thread.sessionId } : { draftId: thread.draftId ?? thread.sessionId }) }, title: transientTitle }, zh); }}
-                        onClick={() => chrome.onSelectProvisionalThread(thread)}
-                      >
-                        <ThreadSpin running={thread.running} errored={errored} branch={forkBranch(node)} />
-                        <span className="t-title"><SessionTitleMark row={titleMetadata.rows.get(String(thread.sessionId))} title={transientTitle}/><span className="t-scroll">{transientTitle}</span></span>
-                        <ThreadTrailingSlot state={trailing} />
-                      </button>
-                      {thread.submitted ? (
-                        <span className="t-actions">
-                          {/* 临时行尚未进历史目录；仅当它就是当前活动会话时动作与顶栏同源
-                              （作用于当前 live 会话），否则诚实禁用。 */}
-                          <ThreadRowMenu
-                            id={`provisional:${String(thread.sessionId)}`}
-                            openId={openRowMenuId}
-                            onToggle={setOpenRowMenuId}
-                            contextPoint={openRowMenuId === `provisional:${String(thread.sessionId)}` ? rowMenuPoint : null}
-                            menu={
-                              <>
-                                {chat ? <>
-                                  <MenuItem icon="pencil" onClick={() => runRowAction(() => chrome.onRenameThread({
-                                    sessionId: thread.sessionId, workspaceId: thread.workspaceId, title: transientTitle,
-                                  }))}>{t("conversation.renameThread")}</MenuItem>
-                                  <MenuItem icon="fork" onClick={() => runRowAction(() => chrome.onContinueInProject?.(thread.sessionId, transientTitle))}>{t("pureChat.continue")}</MenuItem>
-                                </> : <ThreadActionMenuItems
-                                  live={sessionLive && chrome.activeProvisionalSessionId === thread.sessionId}
-                                  busy={sessionBusy}
-                                  forkBusy={forkBusy}
-                                  compacting={liveSnapshot?.isCompacting === true}
-                                  compactPending={chrome.compactPending}
-                                  reason={t("common.unavailable")}
-                                  onRename={() => runRowAction(chrome.onRenameThread)}
-                                  onFork={() => runRowAction(chrome.onForkThread)}
-                                  onHandoff={() => runRowAction(chrome.onHandoffThread)}
-                                  onCompact={() => runRowAction(chrome.onCompactThread)}
-                                  onExport={() => runRowAction(chrome.onExportThread)}
-                                  onHistory={() => runRowAction(() => onRoute("history"))}
-                                />}
-                                <CopySessionMenuItem identity={{
-                                  sessionId: thread.sessionId,
-                                  source: { targetId: executionTarget.id, workspaceId: thread.workspaceId, workspaceName: workspace.name, title: transientTitle },
-                                }} onClose={() => runRowAction()} />
-                                <div className="menu-sep" />
-                                <ForkMenuItems row={node} titleOf={titleOf} memory={forkMemory} run={runRowAction} />
-                                <MenuItem icon="archive" onClick={() => runRowAction(() => chrome.onArchiveProvisionalThread(thread))}>{t("history.archiveSession")}</MenuItem>
-                                <button type="button" role="menuitem" className="menu-item danger" onClick={() => runRowAction(() => chrome.onDeleteProvisionalThread(thread))}>
-                                  <Icon name="trash" extra="sm" /><span>{t("history.deleteSession")}</span>
-                                </button>
-                              </>
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            data-tip={t("history.archiveSession")}
-                            aria-label={t("history.archiveSession")}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              chrome.onArchiveProvisionalThread(thread);
-                            }}
-                          ><Icon name="archive" extra="sm" /></button>
-                        </span>
-                      ) : (
-                        <span className="t-actions">
-                          <ThreadRowMenu
-                            id={`provisional:${String(thread.sessionId)}`}
-                            openId={openRowMenuId}
-                            onToggle={setOpenRowMenuId}
-                            contextPoint={openRowMenuId === `provisional:${String(thread.sessionId)}` ? rowMenuPoint : null}
-                            menu={
-                              <MenuItem icon="trash" danger onClick={() => runRowAction(() => chrome.onDeleteProvisionalThread(thread))}>{t("sidebar.discardDraft")}</MenuItem>
-                            }
-                          />
-                        </span>
-                      )}
-                    </div>
-                    );
-                  }
-                  const entry = row.entry;
-                  const resolvedEntryTitle = historyTitle(entry);
-                  if (chrome.archivingIds && isArchiving(chrome.archivingIds, entry)) return node.branch ? null : (
-                    <ArchivingThreadRow key={entry.historyId} title={resolvedEntryTitle} leaving={isArchiving(chrome.archiveLeavingIds, entry)} />
-                  );
-                  const active = activeIn(workspace.workspaceId) && historyActive(entry);
-                  const wait = threadWaitForSession(entry.sessionId, entry.waitingForApproval);
-                  const running = entryRunning(entry);
-                  const branch = node.branch;
-                  if (branch) return <SessionPathRow key={node.key} row={node} memory={forkMemory} branch={branch}
-                    active={active} running={running} menu={pathMenu}
-                    onAction={action => chrome.onSelectThread(entry, workspace.workspaceId, branch.summary, action)} />;
-                  const errored = !wait && !running && threadErrorForSession(entry.sessionId, entry.lastTurnError);
-                  const completed = !wait && !running && !errored && isRecentlyCompleted(entry.sessionId);
-                  const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(entry.sessionId ?? ""), timeLabel: relativeThreadTime(entry.lastActiveAt, zh) });
-                  return (
-                  <div
-                    className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
-                    data-trailing-hover={trailingHoverMode(trailing)}
-                    key={entry.historyId}
-                    {...forkArrival(node, forkTree.arrived)}
-                    onContextMenu={(event) => openRowMenuAtCursor(event, entry.historyId)}
-                  >
-                    <ForkFoldButton row={node} memory={forkMemory} />
-                    <button
-                      type="button"
-                      className={`thread${active ? " active" : ""}`}
-                      aria-current={active ? "page" : undefined}
-                      aria-description={forkedFrom(node, titleOf)}
-                      data-window-drag={mdi ? "" : undefined}
-                      onPointerDown={event => { prefetchThread(event, workspace.workspaceId, entry.sessionId); if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: workspace.workspaceId, sessionId: entry.sessionId, threadId: entry.threadId, historyId: entry.historyId }, title: resolvedEntryTitle }, zh); }}
-                      onClick={() => chrome.onSelectThread(entry, workspace.workspaceId as WorkspaceId)}
-                    >
-                      <ThreadSpin running={running} errored={errored} branch={forkBranch(node)} />
-                      <span className="t-title">
-                        {entry.pinned === true ? <span className="t-pin" role="img" aria-label={t("history.pinned")}><Icon name="pin" extra="sm" /></span> : null}
-                        <SessionTitleMark row={titleMetadata.rows.get(entry.sessionId ?? "")} title={resolvedEntryTitle}/><span className="t-scroll">{resolvedEntryTitle}</span>
-                      </span>
-                      <ThreadTrailingSlot state={trailing} />
-                    </button>
-                    {/* 悬停操作区：最右「归档」（session.archive），其左 ⋯ 菜单（顶栏同款；
-                        会话动作作用于所在行，非当前会话先打开 resume 再执行）。 */}
-                    <span className="t-actions">
-                      <ThreadRowMenu
-                        id={entry.historyId}
-                        openId={openRowMenuId}
-                        onToggle={setOpenRowMenuId}
-                        contextPoint={openRowMenuId === entry.historyId ? rowMenuPoint : null}
-                        menu={
-                          <>
-                            {chat ? <>
-                            <MenuItem icon="pencil" onClick={() => runRowAction(() => chrome.onThreadRowAction(entry, workspace.workspaceId, "rename"))}>{t("conversation.renameThread")}</MenuItem>
-                            <MenuItem icon="fork" disabled={!entry.sessionId} onClick={() => runRowAction(() => chrome.onContinueInProject?.(entry.sessionId!, resolvedEntryTitle))}>{t("pureChat.continue")}</MenuItem>
-                          </> : <ThreadActionMenuItems
-                              live={sessionLive}
-                              busy={running}
-                              compacting={hasResidentModel
-                                ? residentForSession(residentRows, entry.sessionId)?.phase === "compacting"
-                                : liveSnapshot?.sessionId === entry.sessionId && liveSnapshot?.isCompacting === true}
-                              compactPending={chrome.compactPending}
-                              reason={rowActionReason}
-                              pinned={entry.pinned}
-                              onPin={() => runRowAction(() => chrome.onThreadRowAction(entry, workspace.workspaceId as WorkspaceId, "pin"))}
-                              onRename={() => runRowAction(() => chrome.onThreadRowAction(entry, workspace.workspaceId as WorkspaceId, "rename"))}
-                              onFork={() => runRowAction(() => chrome.onThreadRowAction(entry, workspace.workspaceId as WorkspaceId, "fork"))}
-                              onHandoff={() => runRowAction(() => chrome.onThreadRowAction(entry, workspace.workspaceId as WorkspaceId, "handoff"))}
-                              onCompact={() => runRowAction(() => chrome.onThreadRowAction(entry, workspace.workspaceId as WorkspaceId, "compact"))}
-                              onExport={() => runRowAction(() => chrome.onThreadRowAction(entry, workspace.workspaceId as WorkspaceId, "export"))}
-                              onHistory={() => runRowAction(() => onRoute("history"))}
-                            />}
-                            <CopySessionMenuItem identity={entry.sessionId ? {
-                              sessionId: entry.sessionId,
-                              source: {
-                                targetId: executionTarget.id, workspaceId: workspace.workspaceId as WorkspaceId, workspaceName: workspace.name,
-                                title: entry.title ?? resolvedEntryTitle, historyId: entry.historyId, threadId: entry.threadId,
-                                archived: entry.status === "archived",
-                              },
-                            } : undefined} onClose={() => runRowAction()} />
-                            <div className="menu-sep" />
-                            <ForkMenuItems row={node} titleOf={titleOf} memory={forkMemory} run={runRowAction} />
-                            <MenuItem icon="archive" onClick={() => runRowAction(() => chrome.onArchiveThread(entry, workspace.workspaceId))}>{t("history.archiveSession")}</MenuItem>
-                            <button type="button" role="menuitem" className="menu-item danger" onClick={() => runRowAction(() => chrome.onDeleteThread(entry, workspace.workspaceId))}>
-                              <Icon name="trash" extra="sm" /><span>{t("history.deleteSession")}</span>
-                            </button>
-                          </>
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        data-tip={t("history.archiveSession")}
-                        aria-label={t("history.archiveSession")}
-                        onClick={() => chrome.onArchiveThread(entry, workspace.workspaceId)}
-                      ><Icon name="archive" extra="sm" /></button>
-                    </span>
-                  </div>
-                  );
-                })}
-                {remaining > 0 && limit < PROJECT_THREADS_QUERY_MAX && historyState?.status !== "error" ? (
-                  <button type="button" className="load-more" disabled={historyState?.status === "loading"} onClick={() => chrome.onLoadMoreThreads(workspace.workspaceId)}>
-                    <Icon name="chevron-d" extra="sm" />
-                    <span>{t("common.expand")}</span>
-                    <span className="lm-count">{`+${remaining}`}</span>
-                  </button>
-                ) : null}
-                {(historyState === undefined || historyState.status === "loading") && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("common.loading")}</p></div> : null}
-                {historyState?.status === "error" ? <div className="sb-history-feedback" role="alert">
-                  {item.targetId === null ? historyState.error ?? t("history.catalogUnavailable") : t("history.catalogUnavailable")}
-                  <button type="button" className="btn small outline" onClick={() => chrome.onLoadProjectHistory(workspace.workspaceId)}>{t("common.retry")}</button>
-                </div> : null}
-                {historyState !== undefined && historyState.status === "ready" && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
-              </>);
-            }}</SidebarFold>
-          </div>
-        );
-      })
-    ) : chrome.projectsLoading ? (
-      <div className="project">
-        <div className="empty" style={{ padding: "16px 8px" }}>
-          <p className="muted small">{t("common.loading")}</p>
-        </div>
-      </div>
-    ) : (
-      <div className="project">
-        <div className="empty" style={{ padding: "16px 8px" }}>
-          <p className="muted small">{t("home.noRecentProjects")}</p>
-          <button className="btn small outline" type="button" onClick={chrome.onPickProject}>
-            <Icon name="folder-open" extra="sm" />{t("home.openLocalFolder")}
-          </button>
-        </div>
-      </div>
-    );
-  };
   return (
     <aside ref={sidebarRef} className={`sidebar${chrome.collapsed ? " collapsed" : ""}${leftCardsExpanded ? "" : " explorer-collapsed"}`} id="sidebar" inert={chrome.collapsed} aria-label={zh ? "工作台侧栏" : "Workbench sidebar"}>
       <div className="sidebar-resizer" id="sbResizer" role="separator" aria-orientation="vertical" aria-label={t("shell.adjustPanelWidth")} aria-valuemin={200} aria-valuemax={400} aria-valuenow={chrome.sidebarWidth} tabIndex={0} onPointerDown={onResizePointerDown} onKeyDown={onResizeKeyDown} onDoubleClick={() => chrome.onResizeSidebar(272)} />
@@ -1199,45 +325,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
         </button>
       </div>
       <div className="sb-section" id="sbProjects" style={{ ["--sb-proj-basis" as string]: hasDockCards && leftCardsExpanded ? `${projectShare.toFixed(3)}%` : "100%" }}>
-        <div className="sb-scroll" id="projectList" ref={projectListRef} onScroll={event => {
-          const { scrollTop: top, style } = event.currentTarget;
-          if (top < parseFloat(style.getPropertyValue("--sb-scroll-floor"))) style.setProperty("--sb-scroll-floor", `${top}px`);
-          projectListScroll.current = top;
-          if (openRowMenuId !== null) setOpenRowMenuId(null);
-          if (mdi?.active) mdi.store.sidebarScrollTop = event.currentTarget.scrollTop;
-        }}>
-          <div className="sb-directory">
-            {chrome.chatAvailable && <section id="chatSection" aria-labelledby="chatSectionTitle">
-              <div className="sb-section-head">
-                <h2 id="chatSectionTitle"><button className="sb-chat-toggle" type="button"
-                  aria-expanded={chrome.expandedProjects.has(CHAT_WORKSPACE_ID)} aria-controls="chatSectionRows"
-                  onClick={() => chrome.onToggleProject({ id: CHAT_WORKSPACE_ID, name: t("pureChat.group") })}>
-                  <span>{t("pureChat.group")}</span><Icon name="chevron-r" extra="sm sb-chat-chev" />
-                </button></h2>
-                <div className="sb-head-actions"><button type="button" className="icon-btn" aria-label={t("pureChat.start")}
-                  data-tip={t("pureChat.start")} onClick={() => chrome.onNewPureChat?.()}><Icon name="plus" extra="sm" /></button></div>
-              </div>
-              <div id="chatSectionRows" hidden={!chrome.expandedProjects.has(CHAT_WORKSPACE_ID)}>{renderDirectoryRows(true)}</div>
-            </section>}
-            <section aria-labelledby="sbProjectsTitle">
-              <div className="sb-section-head">
-                <h2 id="sbProjectsTitle">{t("shell.projectAndChat")}</h2>
-                <div className="sb-head-actions">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    data-tip={t("nav.createProject")}
-                    aria-label={t("nav.createProject")}
-                    onClick={chrome.onCreateProject}
-                  >
-                    <Icon name="plus" extra="sm" />
-                  </button>
-                </div>
-              </div>
-              {renderDirectoryRows(false)}
-            </section>
-          </div>
-        </div>
+        {directory && <ConversationDirectory key={preview ? "preview" : "real"} directory={directory} actions={actions} />}
       </div>
       <div
         className="sb-divider"
@@ -1264,14 +352,13 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
       {dock && <SidebarDockCards shown={hasDockCards} expanded={leftCardsExpanded} share={fileShare} visible={!chrome.collapsed} hosts={dock.hosts} />}
       {renderFilesPanels ? <SidebarFilesPanels chrome={chrome} client={client} active={!chrome.pureChat} /> : null}
       <SkillsDrawer
-        open={chrome.skillsOpen && !chrome.collapsed && state.route === "workbench"}
+        open={chrome.skillsOpen && !chrome.collapsed && route === "workbench"}
         drawerRef={skillsDrawerRef}
+        skillRequest={skillRequest}
         client={client}
-        runtimeSessionId={liveSnapshot?.sessionId ?? null}
-        useConfiguredSkills={!chrome.pureChat && (!chrome.draftSkillSessionId || chrome.draftSkillSessionId !== liveSnapshot?.sessionId)}
-        managedSkillsAvailable={runtime?.status === "connected" && usableCapabilityManifest(
-          state.model.capabilities, state.clientState?.connection.capabilityManifest, state.bootstrap?.capabilityManifest,
-        )?.capabilities.some(row => row.id === "skills.managed.delete" && row.grade !== "unavailable") === true}
+        runtimeSessionId={runtimeSessionId ?? null}
+        useConfiguredSkills={!chrome.pureChat && (!chrome.draftSkillSessionId || chrome.draftSkillSessionId !== runtimeSessionId)}
+        managedSkillsAvailable={!!managedSkillsAvailable}
         onClose={chrome.onToggleSkills}
         onEnabledCountChange={chrome.onSkillsEnabledCount}
         onOpenHub={(intent) => chrome.onOpenCapabilities(intent?.tab, intent?.name)}
@@ -1345,7 +432,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
               {!ompConnected ? (
                 <div className="omp-menu-err">
                   <Icon name="alert" extra="sm" />
-                  <span>{state.hostError?.message ?? (zh ? "Runtime 未连接。" : "Runtime disconnected.")}</span>
+                  <span>{hostError ?? (zh ? "Runtime 未连接。" : "Runtime disconnected.")}</span>
                 </div>
               ) : null}
               <div className="menu-sep" />

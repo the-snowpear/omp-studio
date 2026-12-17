@@ -4,13 +4,14 @@ import { test } from "node:test";
 import type { HostRuntimeHelloView } from "@omp-studio/host-client-api";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/studio-protocol";
 import type { DesktopChatWorkspace } from "../src/runtime-session-types.js";
-import { InMemorySessionLeaseStore } from "@omp-studio/studio-host";
+import { ConversationEventFanout, InMemorySessionLeaseStore } from "@omp-studio/studio-host";
 import type {
   CommandLedgerEntry,
   OperatorStateSnapshot,
   RuntimeEpoch,
   SessionId,
   StateVersion,
+  StudioEventEnvelope,
   StudioOperation,
   StudioReceipt,
 } from "@omp-studio/studio-protocol";
@@ -55,6 +56,7 @@ type FakePublication = {
 };
 
 function createHarness(options: {
+  onCatalogMutated?: DesktopRuntimeSessionPortOptions["onCatalogMutated"];
   maxResidentSessions?: number;
   idleWorkerTtlMs?: number;
   requiresModelFor?: string;
@@ -70,12 +72,11 @@ function createHarness(options: {
   const launches: Array<{ sessionId: string; cwd?: string; allowRelocation?: boolean }> = [];
   const leases = new InMemorySessionLeaseStore();
   const snapshots = new Map<string, OperatorStateSnapshot>();
-  type Forward = import("@omp-studio/studio-host").StudioConversationForward;
-  const events = new Map<string, (event: Forward) => void>();
+  const events = new Map<string, ConversationEventFanout>();
   const listeners = new Map<string, Set<(publication: FakePublication) => void>>();
-  const makePublication = (sessionId: string, terminalOutcomes: readonly CommandLedgerEntry[] = []) => ({
+  const makePublication = (sessionId: string, terminalOutcomes: readonly CommandLedgerEntry[] = [], publishedAt = new Date().toISOString()) => ({
     commitSeq: ++commitSeq,
-    publishedAt: new Date().toISOString(),
+    publishedAt,
     snapshot: snapshots.get(sessionId)!,
     terminalOutcomes,
   });
@@ -89,6 +90,8 @@ function createHarness(options: {
       ...(sessionKind === "chat" ? { sessionKind, ...(prompt === undefined ? {} : { chatSystemPrompt: prompt }) } : {}),
       ...(continuation?.confirmed ? { resumedFromSessionId: resumeSessionId! } : {}),
     });
+    const conversation = new ConversationEventFanout();
+    events.set(sessionId, conversation);
     const sessionListeners = new Set<(value: FakePublication) => void>();
     listeners.set(sessionId, sessionListeners);
     let alive = true;
@@ -101,10 +104,7 @@ function createHarness(options: {
     const session = {
       controller: {
         publication: currentPublication,
-        onConversationEvent(listener: (event: Forward) => void) {
-          events.set(sessionId, listener);
-          return () => events.delete(sessionId);
-        },
+        onConversationEvent: conversation.onEvent.bind(conversation),
         invoke: async (request: { requestId: string; operation: StudioOperation }): Promise<StudioReceipt> => {
           if (request.operation.kind === "permissions.mode.set") {
             const { persist } = request.operation;
@@ -140,6 +140,7 @@ function createHarness(options: {
         if (!alive) return;
         alive = false;
         stopped.push(sessionId);
+        conversation.dispose();
         listeners.delete(sessionId);
       },
     } satisfies DesktopRuntimeSessionPort;
@@ -147,6 +148,7 @@ function createHarness(options: {
   const port = createDesktopRuntimeSessionPort({
     ownerId: "resident-test",
     ...(options.chatWorkspace ? { chatWorkspace: options.chatWorkspace } : {}),
+    ...(options.onCatalogMutated && { onCatalogMutated: options.onCatalogMutated }),
     sessionLeaseStore: leases,
     ...(options.maxResidentSessions === undefined ? {} : { maxResidentSessions: options.maxResidentSessions }),
     ...(options.idleWorkerTtlMs === undefined ? {} : { idleWorkerTtlMs: options.idleWorkerTtlMs }),
@@ -156,16 +158,18 @@ function createHarness(options: {
     sessionId: string,
     next: { [K in keyof OperatorStateSnapshot]?: OperatorStateSnapshot[K] | undefined },
     terminalOutcomes: readonly CommandLedgerEntry[] = [],
+    publishedAt?: string,
   ) => {
     snapshots.set(sessionId, { ...snapshots.get(sessionId)!, ...next } as OperatorStateSnapshot);
-    const current = makePublication(sessionId, terminalOutcomes);
+    const current = makePublication(sessionId, terminalOutcomes, publishedAt);
     for (const listener of listeners.get(sessionId) ?? []) listener(current);
   };
-  const finish = (sessionId: string, version: number, aborted = false) => events.get(sessionId)!({
-    envelope: { runtimeEpoch: snapshots.get(sessionId)!.runtimeEpoch, stateVersion: version, eventSeq: version,
-      event: { kind: aborted ? "conversation.turn.aborted" : "conversation.turn.completed", sessionId, turnId: "turn-" + version } },
-  } as unknown as Forward);
-  return { port, snapshots, publish, finish, stopped, starts, launches, leases, permissions };
+  const finish = (sessionId: string, version: number, aborted = false) => events.get(sessionId)!.forward({
+    type: "studio.event", occurredAt: new Date().toISOString(),
+    runtimeEpoch: snapshots.get(sessionId)!.runtimeEpoch, stateVersion: version, eventSeq: version,
+    event: { kind: aborted ? "conversation.turn.aborted" : "conversation.turn.completed", sessionId, turnId: "turn-" + version },
+  } as StudioEventEnvelope);
+  return { port, snapshots, publish, finish, events, stopped, starts, launches, leases, permissions };
 }
 
 const context = {
@@ -272,6 +276,74 @@ test("resident projection prioritizes GUI interaction and plan review as waiting
   assert.equal(model.residents[0]?.phase, "waiting");
   assert.equal(model.residents[0]?.waitKind, "plan");
   await port.stop();
+});
+
+test("one resident stream confirms a submission, updates its directory and announces only its own terminal event", async () => {
+  const mutations: Array<string | undefined> = [];
+  const { port, publish, events, snapshots, finish } = createHarness({ onCatalogMutated: hint => mutations.push(hint.reason) });
+  await port.start(context);
+  const delivered: unknown[] = [];
+  const off = port.attachSubmissionSink!(row => delivered.push(row));
+  const sessionId = "fresh-1";
+  const runtimeEpoch = snapshots.get(sessionId)!.runtimeEpoch;
+  const row = () => port.listResidents!().residents[0]!;
+  try {
+    publish(sessionId, { isStreaming: true, sessionTitle: "First draft" });
+    events.get(sessionId)!.forward({
+      type: "studio.event", occurredAt: new Date().toISOString(), runtimeEpoch, stateVersion: 1, eventSeq: 1,
+      event: { kind: "conversation.message.completed", sessionId, messageId: "m", turnId: "turn-1",
+        item: { kind: "message", role: "user", itemId: "m", parentId: null, createdAt: new Date().toISOString(),
+          clientSubmissionId: "sent", content: [{ type: "text", text: "First draft" }] } },
+    } as StudioEventEnvelope);
+    assert.deepEqual(delivered, [{ workspaceId: WORKSPACE_A.workspaceId, sessionId, clientSubmissionId: "sent", itemId: "m" }]);
+    assert.equal(row().attention?.terminal, undefined);
+    events.get(sessionId)!.forward({
+      type: "studio.event", occurredAt: new Date().toISOString(), runtimeEpoch, stateVersion: 2, eventSeq: 2,
+      event: { kind: "conversation.turn.completed", sessionId: "child", turnId: "child-turn" },
+    } as StudioEventEnvelope);
+    publish(sessionId, { stateVersion: 2 as StateVersion, isStreaming: false, lastTurnOutcome: "completed" });
+    assert.equal(row().attention?.terminal, undefined);
+    assert.deepEqual(mutations, ["title", "updated"]);
+    publish(sessionId, { isStreaming: true });
+    finish(sessionId, 3);
+    publish(sessionId, { stateVersion: 3 as StateVersion, isStreaming: false });
+    assert.equal(row().attention?.terminal?.kind, "completed");
+    assert.equal(row().lastTurnOutcome, "completed");
+    assert.deepEqual(mutations, ["title", "updated", "updated"]);
+    assert.equal(delivered.length, 1);
+  } finally { off(); await port.stop(); }
+});
+
+test("argument previews, tool output and timestamp-only publications never broadcast a resident change", async () => {
+  const { port, publish, events } = createHarness();
+  await port.start(context);
+  const conversation = events.get("fresh-1")!;
+  const changes: DesktopResidentsChange[] = [];
+  const detach = port.attachResidentsSink!(change => changes.push(change));
+  try {
+    publish("fresh-1", { isStreaming: true });
+    const before = changes.length;
+    for (let i = 1; i <= 258; i++) {
+      const occurredAt = new Date(Date.UTC(2026, 11, 16) + i * 150).toISOString();
+      const update = i === 258 ? { workTapeCleared: ["eval"] }
+        : i === 257 ? { output: "progress", waitingPhase: "tools" }
+        : { argsPreview: i === 256 ? null : { key: "command", text: "echo " + i } };
+      conversation.forward({
+        type: "studio.event", runtimeEpoch: 1, stateVersion: 1, eventSeq: i, occurredAt,
+        event: { kind: "conversation.tool.updated", sessionId: "fresh-1", messageId: "m", turnId: "t", toolCallId: "call",
+          updateMode: "append", ...update },
+      } as StudioEventEnvelope);
+      publish("fresh-1", { isStreaming: true }, [], occurredAt);
+    }
+    assert.equal(conversation.snapshot("fresh-1" as SessionId).watermark, 258);
+    assert.equal(changes.length, before);
+    publish("fresh-1", { isStreaming: false, lastTurnOutcome: "completed" });
+    assert.equal(changes.length, before + 1);
+    assert.equal(changes.at(-1)?.residents[0]?.lastTurnOutcome, "completed");
+  } finally {
+    detach();
+    await port.stop();
+  }
 });
 
 test("resident changes expose terminal outcomes without copying background publications", async () => {
@@ -469,4 +541,39 @@ test("Chat launch and recovery keep the active project and stay outside approval
     assert.equal(launches.at(-1)?.cwd, WORKSPACE_A.cwd);
     assert.ok(port.sessionFor!(id, CHAT_WORKSPACE_ID));
   } finally { off(); await port.stop(); }
+});
+
+test("resident publications suppress timestamp-only noise and forward lastTurnOutcome", async () => {
+  const harness = createHarness();
+  const { port } = harness;
+  const changes: DesktopResidentsChange[] = [];
+  const detach = port.attachResidentsSink!(change => changes.push(change));
+  try {
+    await port.start(context);
+    changes.length = 0;
+
+    harness.publish("fresh-1", { isStreaming: true }, [], "2026-12-16T00:00:01.000Z");
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0]?.residents[0]?.phase, "running");
+
+    // Repeated streaming ticks that only advance publishedAt/lastActivityAt must not emit.
+    harness.publish("fresh-1", { isStreaming: true }, [], "2026-12-16T00:00:02.000Z");
+    harness.publish("fresh-1", { isStreaming: true }, [], "2026-12-16T00:00:03.000Z");
+    assert.equal(changes.length, 1);
+
+    // Semantic changes (phase + lastTurnOutcome / lastTurnError) must emit and preserve outcome.
+    harness.publish("fresh-1", { isStreaming: false, lastTurnOutcome: "completed", lastTurnError: false }, [], "2026-12-16T00:00:04.000Z");
+    assert.equal(changes.length, 2);
+    assert.equal(changes[1]?.residents[0]?.phase, "idle");
+    assert.equal(changes[1]?.residents[0]?.lastTurnOutcome, "completed");
+    assert.equal(changes[1]?.residents[0]?.lastTurnError, false);
+
+    harness.publish("fresh-1", { lastTurnOutcome: "interrupted", lastTurnError: true }, [], "2026-12-16T00:00:05.000Z");
+    assert.equal(changes.length, 3);
+    assert.equal(changes[2]?.residents[0]?.lastTurnOutcome, "interrupted");
+    assert.equal(changes[2]?.residents[0]?.lastTurnError, true);
+  } finally {
+    detach();
+    await port.stop();
+  }
 });

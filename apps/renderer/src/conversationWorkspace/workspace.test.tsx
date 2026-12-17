@@ -47,11 +47,16 @@ describe("conversation workspace", () => {
       expect(store.openFromDirectory(ref)).toBeNull();
       expect(store.requestPath(ref, { sessionId: ref.sessionId, leafId: "leaf", action: "switch", prompt: "" })).toBeNull();
       expect(store.documentFor(view)).toBe(draft);
+      // A copied project can have identical session, thread and history IDs.
+      const copy = { ...ref, workspaceId: "copied", threadId: entry.threadId, historyId: entry.historyId };
+      expect(store.isArchiving(copy)).toBe(false);
+      const copyView = store.open(copy, "float");
       store.updateDocument(draft.id, { ref });
       const other = store.openFromDirectory({ ...ref, targetId: "ssh" });
       fixture.release();
       await vi.waitFor(() => expect(store.getSnapshot().documents.some(doc => doc.id === draft.id)).toBe(false));
       expect(store.documentFor(other)?.ref.targetId).toBe("ssh");
+      expect(store.documentFor(copyView)?.ref).toEqual(copy);
     } finally {
       fixture.release();
       await client.close();

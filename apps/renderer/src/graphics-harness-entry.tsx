@@ -98,9 +98,9 @@ function Harness() {
         ) : null}
         {shown ? (
           name === "numeric-table" ? (
-            <MarkdownText text={table} />
+            <MarkdownText preset="demo-preview" text={table} />
           ) : name === "streaming-svg" ? (
-            <MarkdownText streaming text={"\x60\x60\x60svg\n" + partial} />
+            <MarkdownText preset="demo-preview" streaming text={"\x60\x60\x60svg\n" + partial} />
           ) : (
             <GraphicPreview
               key={name}

@@ -9,7 +9,8 @@
  * shell profile only costs the timeout; well-known tool directories and a
  * UTF-8 `LANG` are filled in either way.
  */
-import { spawn } from "node:child_process";
+import { spawn } from "./shell-process.js";
+import { terminateProcessTree } from "./process-tree.js";
 import { existsSync } from "node:fs";
 import { homedir as osHomedir, userInfo } from "node:os";
 import { basename, posix } from "node:path";
@@ -139,9 +140,7 @@ const defaultShellRunner: ShellRunner = (shell, args, env, timeoutMs) =>
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (timedOut && child.pid !== undefined) {
-        try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
-      }
+      if (timedOut) terminateProcessTree(child);
       child.stdout.destroy();
       child.unref();
       resolve({ stdout, timedOut });

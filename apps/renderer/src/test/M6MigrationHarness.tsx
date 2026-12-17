@@ -130,7 +130,7 @@ export function M6MigrationHarness() {
         <ToolBody tool={tool("m6-policy", "eval", 'Tool "eval" is blocked by tool policy.\nReason: Use a direct shell invocation.\n(Suggested tool: `bash`)')} />
         <ToolBody tool={tool("m6-refusal", "bash", "Denied by user")} />
         <ToolBody tool={tool("m6-gitlab", "gitlab", "# Merge requests\n\n- !41 Fix rendering\n\n[Inspect diff](mr://gitlab.example.com/group/project/41/diff/all)", "search_mrs")} />
-        <MarkdownText text="[Git](git://status) · [Session](session://) · [GitLab MR](mr://gitlab.example.com/group/project/41)" />
+        <MarkdownText preset="main-conversation" text="[Git](git://status) · [Session](session://) · [GitLab MR](mr://gitlab.example.com/group/project/41)" />
         {uri ? <ResourceReader key={uri} client={client} sessionId={sessionId} available initialUri={uri} /> : null}
       </section>
     </SpillViewer.Provider>

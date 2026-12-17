@@ -153,6 +153,7 @@ node scripts/check.mjs --list          # 看有哪些组和包
 - workspace 包之间的值依赖无环
 - 包只能依赖 `ALLOWED_INTERNAL_DEPS` 里声明的方向（例如 `client` 不能反向依赖 `studio-host`）
 - 只有 `apps/desktop` 可以依赖、导入 `electron`
+- Electron Main 不直接创建业务子进程。桌面独占 Host 由启动线程创建，系统工具使用 `platform/shell-process.ts`，本机 PTY 属于 Host，远程 PTY 由专用 `utilityProcess` 托管。
 - 只有 `apps/renderer` 可以依赖 `react` / `react-dom` / `@testing-library/*`
 - `apps/renderer` 源码不能直接 import Node 内置模块或 `electron`，必须走 preload
 - Renderer 源码不能相对导入 vendor TypeScript。图表和 SVG 通过 Vite 别名加载，类型检查使用独立声明。

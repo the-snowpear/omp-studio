@@ -50,6 +50,7 @@ export type SecretsOperation =
 	| { kind: "secrets.activate"; sessionId: string; id: string }
 	| {
 			kind: "richText.submit";
+			clientSubmissionId?: string;
 			literal?: true;
 			sessionId: string;
 			mode: "prompt" | "steer" | "followUp";
@@ -178,6 +179,7 @@ export function validateSecretsOperation(input: unknown): void {
 	if (operation.kind === "richText.submit") {
 		if (
 			(operation.literal !== undefined && (operation.literal !== true || operation.mode !== "prompt")) ||
+			(operation.mode === "followUp" && operation.clientSubmissionId !== undefined) ||
 			!["prompt", "steer", "followUp"].includes(String(operation.mode)) ||
 			typeof operation.text !== "string" ||
 			!Array.isArray(operation.richText)

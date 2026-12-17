@@ -1,9 +1,10 @@
+import { IpcReads } from "./ipc-reads.js";
 import { randomUUID } from "node:crypto";
 /**
  * Main-process Desktop IPC bridge (FRONTEND_INTEGRATION.md §9).
  *
  * Registers handlers for exactly the fixed `DESKTOP_IPC_CHANNELS` set —
- * bootstrap / query / command / subscribe / unsubscribe / close — with no
+ * bootstrap / query / cancelQuery / command / subscribe / unsubscribe / close — with no
  * generic `ipcMain.handle(channel, payload)` surface. Inbound envelopes are
  * parsed down to their known fields; input checks belong to the facade.
  *
@@ -174,8 +175,16 @@ function canonicalScopeKey(scope: SubscriptionScope): string {
 export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle {
   const ipc = options.ipcMain ?? ipcMain;
   const facade = options.facade;
+  const reads = new IpcReads();
   const windows = new Map<number, WindowSubscriptions>();
-  const contexts = new Map<string, { owner: number; transport: ClientTransport }>();
+  const contexts = new Map<string, { owner: number; transport: ClientTransport; off: Unsubscribe | undefined }>();
+  const notify = (window: WindowSubscriptions, connected: boolean, contextId?: string) => {
+    if (!window.closed && !window.sender.isDestroyed() && options.isTrustedSender(window.sender))
+      window.sender.send?.(DESKTOP_IPC_CHANNELS.connection, { connected, contextId });
+  };
+  const offConnection = facade?.onConnectionChange?.(connected => {
+    for (const window of windows.values()) notify(window, connected);
+  });
   const targetFor = (sender: DesktopSender, id?: string): ClientTransport => {
     if (id === undefined) return requireFacade();
     const entry = contexts.get(id);
@@ -252,6 +261,7 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
     // Closed is set first: a Host event that arrives during teardown must not
     // reach a window whose renderer is already gone.
     window.closed = true;
+    reads.dispose(window.sender);
     for (const scope of [...window.byScope.values()]) disposeScope(scope);
     window.byScope.clear();
     window.byId.clear();
@@ -260,6 +270,7 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
     for (const [id, entry] of contexts) {
       if (entry.owner !== window.sender.id) continue;
       contexts.delete(id);
+      entry.off?.();
       // The Host also releases its views on disconnect. A disappearing window
       // cannot await context.close, and shutdown can close the shared peer first.
       void entry.transport.close().catch(error => {
@@ -284,23 +295,38 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
     }
   }
 
-  function openScope(target: ClientTransport, window: WindowSubscriptions, scope: SubscriptionScope): ScopeSubscription {
+  function openScope(
+    target: ClientTransport,
+    window: WindowSubscriptions,
+    scope: SubscriptionScope,
+    acceptHistoryChanged: boolean,
+  ): ScopeSubscription {
     const entry: ScopeSubscription = { ids: new Set(), hostUnsubscribe: undefined, disposed: false };
-    entry.hostUnsubscribe = target.subscribe(scope, (event: ClientEvent) => {
-      forward(window, entry, event);
-    });
+    entry.hostUnsubscribe = target.subscribe(
+      scope,
+      (event: ClientEvent) => {
+        forward(window, entry, event);
+      },
+      ...(acceptHistoryChanged ? [{ acceptHistoryChanged: true }] : []),
+    );
     return entry;
   }
 
-  function register(sender: DesktopSender, target: ClientTransport, request: { subscriptionId: string; scope: SubscriptionScope }, contextId?: string): void {
+  function register(
+    sender: DesktopSender,
+    target: ClientTransport,
+    request: { subscriptionId: string; scope: SubscriptionScope; historyEvents?: true },
+    contextId?: string,
+  ): void {
     const window = trackWindow(sender);
     // Same id twice: the first registration stands. Re-registering would
     // double-deliver to that listener and orphan the earlier Host subscription.
     if (window.byId.has(request.subscriptionId)) return;
-    const key = `${contextId ?? "default"}:${canonicalScopeKey(request.scope)}`;
+    const acceptHistoryChanged = request.historyEvents === true;
+    const key = `${contextId ?? "default"}:${acceptHistoryChanged ? "h1" : "h0"}:${canonicalScopeKey(request.scope)}`;
     let scope = window.byScope.get(key);
     if (scope === undefined) {
-      scope = openScope(target, window, request.scope);
+      scope = openScope(target, window, request.scope, acceptHistoryChanged);
       window.byScope.set(key, scope);
     }
     scope.ids.add(request.subscriptionId);
@@ -354,7 +380,8 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
     const transport = await factory.openContext(scope);
     if (owner.closed || event.sender.isDestroyed()) { await transport.close(); throw new Error("Window closed"); }
     const id = randomUUID();
-    contexts.set(id, { owner: event.sender.id, transport });
+    const off = transport.onConnectionChange?.(connected => notify(owner, connected, id));
+    contexts.set(id, { owner: event.sender.id, transport, off });
     return id;
   });
 
@@ -371,10 +398,16 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
     }
   });
 
-  ipc.handle(DESKTOP_IPC_CHANNELS.query, async (event: IpcMainInvokeEvent, payload: unknown, contextId?: string) => {
+  ipc.handle(DESKTOP_IPC_CHANNELS.cancelQuery, (event: IpcMainInvokeEvent, id: unknown) => {
+    assertTrustedSender(event.sender);
+    reads.cancel(event.sender, id);
+  });
+
+  ipc.handle(DESKTOP_IPC_CHANNELS.query, async (event: IpcMainInvokeEvent, payload: unknown, contextId?: string, id?: unknown) => {
     assertTrustedSender(event.sender);
     try {
-      return await targetFor(event.sender, contextId).query(parseClientQueryRequest(payload));
+      if (id !== undefined) trackWindow(event.sender);
+      return await reads.run(event.sender, id, signal => targetFor(event.sender, contextId).query(parseClientQueryRequest(payload), signal));
     } catch (error) {
       throwIpcError(error);
     }
@@ -406,7 +439,16 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
 
   ipc.handle(DESKTOP_IPC_CHANNELS.close, async (event: IpcMainInvokeEvent, contextId?: string) => {
     assertTrustedSender(event.sender);
-    if (contextId !== undefined) { const target = targetFor(event.sender, contextId); contexts.delete(contextId); const subscriptions = windows.get(event.sender.id); if (subscriptions) for (const [id, key] of [...subscriptions.byId]) if (key.startsWith(`${contextId}:`)) cancelSubscription(subscriptions, id); await target.close(); return; }
+    if (contextId !== undefined) {
+      const target = targetFor(event.sender, contextId);
+      contexts.get(contextId)?.off?.();
+      contexts.delete(contextId);
+      const subscriptions = windows.get(event.sender.id);
+      if (subscriptions) for (const [id, key] of [...subscriptions.byId])
+        if (key.startsWith(`${contextId}:`)) cancelSubscription(subscriptions, id);
+      await target.close();
+      return;
+    }
     // Renderer close only drops this window's subscriptions. Host lifetime is
     // owned by Main (`composition.ts`: reload must not touch Host; quit does).
     const window = windows.get((event.sender as unknown as DesktopSender).id);
@@ -417,10 +459,12 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
     dispose(): void {
       for (const window of [...windows.values()]) disposeWindow(window);
       windows.clear();
+      offConnection?.();
       cancelled.clear();
       ipc.removeHandler(DESKTOP_IPC_CHANNELS.openContext);
       ipc.removeHandler(DESKTOP_IPC_CHANNELS.bootstrap);
       ipc.removeHandler(DESKTOP_IPC_CHANNELS.query);
+      ipc.removeHandler(DESKTOP_IPC_CHANNELS.cancelQuery);
       ipc.removeHandler(DESKTOP_IPC_CHANNELS.command);
       ipc.removeHandler(DESKTOP_IPC_CHANNELS.subscribe);
       ipc.removeHandler(DESKTOP_IPC_CHANNELS.unsubscribe);

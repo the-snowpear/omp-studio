@@ -533,3 +533,72 @@ test("in-process and Web facade reject private media grants before dispatch", as
     assert.deepEqual(calls, []);
   } finally { await facade.close(); }
 });
+
+test("residents.changed suppresses lastActivityAt-only churn and detects semantic outcome/error/kind changes", async () => {
+  let publishResidents: ((residents: ResidentsReadModel) => void) | undefined;
+  const baseRow = {
+    sessionId: "session-1" as SessionId,
+    workspaceId: "workspace-a" as WorkspaceId,
+    phase: "idle" as const,
+    pendingMessages: 0,
+    lastActivityAt: "2026-12-16T00:00:00.000Z",
+  };
+  const facade = new StudioHostClientFacade({
+    authority: { authorityId: "authority-1" as PublicAuthorityIdentity["authorityId"], authorityEpoch: 1 as PublicAuthorityIdentity["authorityEpoch"] },
+    platform: "win32",
+    arch: "x64",
+    backend: {} as HostBackend,
+    capabilityManifest: () => undefined,
+    commandManifest: () => undefined,
+    runtime: {
+      hello: () => ({ runtimeId: "runtime-1", runtimeEpoch: 1, classification: "managed" }),
+      snapshot: () => snapshot,
+    },
+    residents: {
+      list: () => ({ residents: [baseRow], generatedAt: "2026-12-16T00:00:00.000Z" }),
+      onChanged(listener) {
+        publishResidents = listener;
+        return () => { publishResidents = undefined; };
+      },
+    },
+    catalog: { list: () => [] },
+    diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async (): Promise<RuntimeInstallState> => ({ status: "installed", signature: "unknown" }),
+  });
+  const residentEvents: ResidentsReadModel[] = [];
+  const unsubscribe = facade.subscribe({ scope: "all" }, (event) => {
+    if (event.kind === "residents.changed") residentEvents.push(event.residents);
+  });
+  try {
+    await facade.bootstrap();
+    publishResidents?.({
+      residents: [{ ...baseRow, lastActivityAt: "2026-12-16T00:00:05.000Z" }],
+      generatedAt: "2026-12-16T00:00:05.000Z",
+    });
+    assert.equal(residentEvents.length, 0, "timestamp-only update must not emit residents.changed");
+
+    publishResidents?.({
+      residents: [{ ...baseRow, lastTurnOutcome: "completed", lastActivityAt: "2026-12-16T00:00:06.000Z" }],
+      generatedAt: "2026-12-16T00:00:06.000Z",
+    });
+    assert.equal(residentEvents.length, 1);
+    assert.equal(residentEvents[0]?.residents[0]?.lastTurnOutcome, "completed");
+
+    publishResidents?.({
+      residents: [{ ...baseRow, lastTurnOutcome: "completed", lastTurnError: true, lastActivityAt: "2026-12-16T00:00:07.000Z" }],
+      generatedAt: "2026-12-16T00:00:07.000Z",
+    });
+    assert.equal(residentEvents.length, 2);
+    assert.equal(residentEvents[1]?.residents[0]?.lastTurnError, true);
+
+    publishResidents?.({
+      residents: [{ ...baseRow, lastTurnOutcome: "completed", lastTurnError: true, sessionKind: "chat", lastActivityAt: "2026-12-16T00:00:08.000Z" }],
+      generatedAt: "2026-12-16T00:00:08.000Z",
+    });
+    assert.equal(residentEvents.length, 3);
+    assert.equal(residentEvents[2]?.residents[0]?.sessionKind, "chat");
+  } finally {
+    unsubscribe();
+    await facade.close();
+  }
+});

@@ -51,15 +51,16 @@ function Viewer({ targetId }: { targetId: string | null }) {
   return null;
 }
 
-function Harness({ row, targetId = null, preview = false, zh = true, runtimeStatus = "connected", snapshot }: {
+function Harness({ row, targetId = null, preview = false, zh = true, runtimeStatus = "connected", snapshot, directory }: {
   row: unknown; targetId?: string | null; preview?: boolean; zh?: boolean; runtimeStatus?: string;
   snapshot?: ActivityCoordinatorInput["snapshot"];
+  directory?: ActivityCoordinatorInput["directory"];
 }) {
   const residentRows = row ? [row as ActivityCoordinatorInput["residentRows"][number]] : [];
   useActivityCoordinator({
     isTargetOwner: true, ownerId: "doc", preview, zh, targetId, runtimeStatus, snapshot,
     residentModel: row === undefined ? undefined : { residents: residentRows, generatedAt: "t" }, residentRows,
-    workspaces: undefined, selectedWorkspaceId: "ws", projectHistories: {}, notifyLongTasks: false, notifyLongTaskMinutes: 5,
+    workspaces: undefined, selectedWorkspaceId: "ws", directory, notifyLongTasks: false, notifyLongTaskMinutes: 5,
   });
   return null;
 }
@@ -392,6 +393,30 @@ describe("ActivityCenter & unified notification hub", () => {
     expect(attention().unreadSessions).toBe(0);
     view.rerender(<Harness key="new-owner" row={pending("plan2", "plan")} />);
     expect(attention().reminderSeq).toBe(4);
+  });
+
+  it("uses only the owning directory for a remote reminder and waits for its visible transcript to read it", () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const notify = vi.fn();
+    vi.stubGlobal("ompStudioChrome", { notify, syncAttention: vi.fn() });
+    const getEntry = vi.fn().mockReturnValue({ title: "Remote build" });
+    const getProject = vi.fn().mockReturnValue({ getEntry });
+    const directory = { getProject };
+    const row = { sessionId: "s", workspaceId: "ws-ssh", title: "Untitled session",
+      phase: "waiting", attention: { wait: { kind: "plan", id: "review" } } };
+    const ui = (viewed: string | null, zh: boolean) => <>
+      <Harness row={row} directory={directory} targetId="ssh" zh={zh} />
+      <Viewer targetId={viewed} />
+    </>;
+    const view = render(ui(null, true));
+    expect(getProject).toHaveBeenCalledWith("ssh", "ws-ssh");
+    expect(getEntry).toHaveBeenCalledWith("s");
+    expect(attention().sessions[0]).toMatchObject({ targetId: "ssh", phase: "waiting", title: "Remote build" });
+    view.rerender(ui(null, false));
+    expect(attention().unreadWaiting).toBe(1);
+    view.rerender(ui("ssh", true));
+    expect(attention().unreadWaiting).toBe(0);
+    expect(notify).toHaveBeenCalledTimes(1);
   });
 
   it("counts PTY once, honors mute independently and leaves failed jobs in the inbox", () => {

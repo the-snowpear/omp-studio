@@ -6,21 +6,20 @@
 
 ## 1. 桌面端与共享 Host 组装顺序
 
-Electron 主进程按严格的单向组装链初始化，禁止跨层循环引用：
+桌面窗口和 Host 分开启动。主进程负责应用生命周期、窗口、IPC 和系统通知，独立的 Host 进程持有业务服务与 Runtime 连接。
 
 ```text
-apps/desktop/src/host-factory.ts        # 平台原语（AuthorityLock / PrivateEndpoint / PlatformPort / 路径）
-  → apps/desktop/src/host-composition.ts # 组装 Host 自有服务（Git / 文件 / 归档 / 模型 / 评测 / 会话目录）
-  → apps/desktop/src/composition.ts      # 组装窗口、IPC 路由、独立壳桥与延迟传输（deferred-transport）
-  → apps/desktop/src/main.ts             # 应用生命周期、单实例、托盘与首窗启动
+Electron Main   main.ts → composition.ts → web/client.ts
+                                      ↓ 本机认证通道
+Host 进程       web/daemon.ts → host-factory.ts → host-composition.ts → Facade
 ```
 
-- **并行启动与延迟传输**：主窗口与 Host 并行初始化（`deferred-transport.ts`），后台 Runtime 初始化与维护任务由 `runtime-startup.ts` 串行持有，不阻塞首屏渲染。
+- **启动与重连**　[桌面客户端](../../apps/desktop/src/web/client.ts) 优先连接可复用的同版本实例，需要新进程时通过启动线程创建。普通断管先判断进程与权威身份，避免产生第二个写入者。[响应验收记录](conversations/studio-responsiveness-results.md) 说明独占、共享和崩溃恢复的验证范围。
 - **Authority Lock 与私有 Endpoint**：
   - 锁文件采用原子独占创建（`wx`）；进程存活探测使用进程生命周期独占的 Named Pipe（Windows）或 Unix Socket（POSIX，Linux 固定 `/tmp` + uid 隔离）。
   - 崩溃残留的锁可被新实例安全接管；存活实例严格失败关闭（Fail-Closed）。
   - Windows 私有 endpoint 经 `whoami` SID + `icacls` 设当前用户独占 ACL；POSIX 强制 `chmod 0700/0600` 与 `lstat` 校验。
-- **共享 Host 模式**：默认由桌面进程托管 Host（隐藏托盘保活、彻底退出时停止）；当先用 `omp-studio-web start` 启动或已配对浏览器/开启局域网监听时，Host 作为独立后台进程运行，桌面退出后仍继续服务。
+- **独占与共享**　桌面默认独占 Host，隐藏至托盘时保留，彻底退出时停止。生成配对码、启用局域网或通过 CLI 启动共享服务时，沿用同一可共享的 Host。切到共享模式后，桌面退出仍可继续服务。详见 [Web 工作台](../web-ui.md)。
 
 ---
 
@@ -34,7 +33,7 @@ apps/desktop/src/host-factory.ts        # 平台原语（AuthorityLock / Private
 | `facade/runtime.ts` | 转发至 Runtime Bridge 的会话控制、模式、设置、MCP、子代理等 |
 | `facade/runtime-events.ts` | 订阅管理与事件扇出（IPC 层按每帧最多 64 个 `subscriptionIds` 分片） |
 | `facade/runtime-diagnostics.ts` | Runtime 诊断、探针与运行状态聚合 |
-| `facade/history.ts` | 会话目录、归档读取、分叉树与会话删除 |
+| `facade/history.ts` | [目录索引、修订与推送](conversations/README.md#directory)、归档读取、分叉树与会话删除 |
 | `facade/models.ts` | `models.yml`、供应商发现、账户与用量统计 |
 | `facade/workspace.ts` | 工作区注册/移动、文件树、系统文件、Git / GitHub / GitLab |
 | `facade/evaluations.ts` | 评测工作区、基准测试、Ratchet 与批量评审 |
@@ -69,7 +68,8 @@ stateDiagram-v2
 
 ### 3.3 流式投影与非破坏性分叉
 
-- **无损合流**：`conversation-live-projector.ts` 对高频文本（16ms / 64 字）与工具输出（16ms / 4 KiB）合流并维持同步背压。
+- **投递与优先级**　[会话投递](conversations/README.md#submission) 通过提交标识关联用户消息。中止和审批走控制通道，历史分页和正文回读走批量通道。
+- **流式合流**　工具增量基于已经发送的内容追加，滚动快照按间隔替换并在结束前刷新。后台作业按所属调用结算。[投影与回读](conversations/README.md#content) 说明三种读取来源以及各自的预算。
 - **分叉与 Secret 交接**：`session.fork` 不中断原流式会话；已授权的临时 Secret 通过认证私有帧 `studio.forkGrants` 一次性内存交接（上限 32 份 / 256 KiB / 60s，绝不落盘）。
 
 ---
@@ -83,6 +83,8 @@ stateDiagram-v2
 - **Web 控制权围栏**：多设备连接同一共享 Host 时，写操作受 Host 控制版本号围栏保护；另一端接管时，当前端保留草稿并降级为只读查看，后台任务与 PTY Shell 继续运行。
 
 ---
+
+[模型网关与 Connect](../../doc/README.md#proposals) 仍处于方案阶段。当前可用的接入方式见 [SSH](../ssh-workspaces.md) 和 [WSL](../wsl-workspaces.md)。
 
 ## 5. Runtime Overlay 与 Seam 补丁边界
 

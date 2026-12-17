@@ -120,10 +120,18 @@ export type RuntimeViewOperation =
 			sessionId: string;
 			sourceSessionId?: string;
 			agentId?: string;
+			itemId?: string;
 			toolCallId: string;
 			preferences?: ShellVizPreferences;
 	  }
-	| { kind: "shell.view.release"; sessionId: string; sourceSessionId?: string; agentId?: string; toolCallId: string }
+	| {
+			kind: "shell.view.release";
+			sessionId: string;
+			sourceSessionId?: string;
+			agentId?: string;
+			itemId?: string;
+			toolCallId: string;
+	  }
 	| { kind: "live.webrtc.connect"; sessionId: string; audioId: string; sdpOffer: string; voice?: string }
 	| { kind: "live.webrtc.status"; sessionId: string; audioId?: string }
 	| { kind: "live.webrtc.mute"; sessionId: string; audioId: string; muted: boolean }
@@ -155,7 +163,13 @@ export interface RuntimeViewResultMap
 	"session.rewind.preview": SessionRewindPreview;
 	"session.tree.graph": SessionBranchGraph;
 	"session.tree.compare": SessionBranchComparison;
-	"shell.view.read": { available: boolean; presentation?: ShellVizPresentation; reason?: string };
+	"shell.view.read": {
+		available: boolean;
+		itemId?: string;
+		unavailable?: "ambiguous" | "missing" | "disabled" | "unsupported";
+		presentation?: ShellVizPresentation;
+		reason?: string;
+	};
 	"shell.view.release": { released: true };
 	"live.webrtc.connect": { audioId: string; sdpAnswer: string; state: LiveAudioState };
 	"live.webrtc.status": LiveAudioState;
@@ -223,6 +237,17 @@ export function checkRewindOptions(operation: Record<string, unknown>): void {
 }
 
 export function validateRuntimeViewOperation(operation: Record<string, unknown>): void {
+	if (operation.kind === "shell.view.read" || operation.kind === "shell.view.release") {
+		if (
+			typeof operation.sessionId !== "string" ||
+			!operation.sessionId ||
+			typeof operation.toolCallId !== "string" ||
+			!operation.toolCallId ||
+			(operation.itemId !== undefined && (typeof operation.itemId !== "string" || !operation.itemId))
+		)
+			throw Error("Invalid shell invocation");
+		return;
+	}
 	if (operation.kind === "runtime.views.workbenchRead") {
 		const read = operation.read as Record<string, unknown> | undefined;
 		if (

@@ -183,7 +183,7 @@ export class HighlightPool {
     this.#idle = setTimeout(() => { this.#idle = undefined; for (const slot of [...this.#workers]) this.#removeWorker(slot); }, 30_000);
   }
   getDiagnostics(): Readonly<Record<string, number>> {
-    return { workers: this.#workers.length, started: this.#started, running: this.#workers.filter((slot) => slot.job !== undefined).length,
+    return { workers: this.#workers.length, submitted: this.#nextId, started: this.#started, running: this.#workers.filter((slot) => slot.job !== undefined).length,
       queued: this.#queue.length, queueBytes: this.#queueBytes, cacheEntries: this.#cache.size, cacheBytes: this.#cache.bytes,
       timeouts: this.#timeouts, crashes: this.#crashes, slotListeners: this.#slotListeners.size };
   }

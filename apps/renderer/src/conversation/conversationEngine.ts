@@ -1,6 +1,6 @@
 import type { ClientEvent, ConversationItem, ConversationRuntimeEvent, ConversationTranscriptReadPage } from "@omp-studio/client-contract";
 import { CONVERSATION_LIMITS, utf8ByteLength } from "@omp-studio/client-contract";
-import type { ConversationTarget } from "@omp-studio/studio-protocol";
+import type { ConversationTarget, TranscriptContentCursor } from "@omp-studio/studio-protocol";
 import type { PreviewConversationTree } from "../preview/conversationScenarios";
 import { getPreviewConversationTree, getPreviewConvoLive, PREVIEW_CONVO_IDENTITY, previewConversationItems } from "../preview/conversationFixtures";
 import { asClientError, identityKey, isStaleCursorError, type ConversationClient, type ConversationIdentity } from "./conversationHost";
@@ -35,6 +35,7 @@ export type ConversationEngine = {
   getSnapshot(): ConversationSnapshot; subscribe(listener: () => void): () => void;
   getMetadataSnapshot(): ConversationSnapshot; subscribeMetadata(listener: () => void): () => void;
   start(): void; dispose(): void; loadOlder(): Promise<void>; reload(): Promise<void>;
+  loadContent(cursor: TranscriptContentCursor, signal: AbortSignal): Promise<void>;
   restoreFromUser(itemId: string): boolean; trackPending(pending: PendingUser): void; failPending(requestId: string, error: string): void; dropPending(requestId: string): void;
   settleOpenTurns(stoppedTurnId?: string): boolean;
   getDiagnostics(): ConversationEngineDiagnostics;
@@ -188,7 +189,7 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
         const work = store.preparePage(page, current);
         if (work) await work;
         if (!current()) return;
-        conversationSessionId = identity.sessionId; store.hydrate(page); void loadThumbs(token, identity.sessionId);
+        liveTarget = undefined; conversationSessionId = identity.sessionId; store.hydrate(page); void loadThumbs(token, identity.sessionId);
       } catch (fallbackCause) {
         if (current()) {
           store.setError(asClientError(fallbackCause ?? cause));
@@ -263,6 +264,18 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     },
     getDiagnostics: () => ({ disposed: disposed ? 1 : 0, rows: snapshot.rows.length, listeners: listeners.size, metadataListeners: metadataListeners.size, openBufferEvents: buffer.length, openBufferBytes: bufferBytes }),
     loadOlder,
+    async loadContent(cursor, signal) {
+      if (input.preview || !input.client || !identity || disposed) return;
+      const token = run;
+      try {
+        const page = await createConversationSource(input.client).readContent(liveTarget, identity.sessionId, undefined, cursor, signal);
+        if (!disposed && !signal.aborted && token === run) store.mergeContent(cursor, page);
+      } catch (cause) {
+        if (disposed || signal.aborted || token !== run) return;
+        if (!isStaleCursorError(asClientError(cause))) throw cause;
+        await hydrate(true);
+      }
+    },
     reload: () => hydrate(true),
     restoreFromUser: (itemId) => input.preview && store.restoreFromUser(itemId),
     trackPending: (pending) => store.trackPending(pending),

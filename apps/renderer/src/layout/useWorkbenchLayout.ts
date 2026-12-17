@@ -121,9 +121,22 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
       cache.geometry = geometry;
       apply(geometry);
     };
-    const schedule = () => {
-      if (!frame) frame = window.requestAnimationFrame(() => measure());
+    // A changed draft or attachment often resizes only the composer.
+    // The observer already measured it. Reuse the last workbench bounds
+    // unless a resize, slot change or drag also invalidated them.
+    let pendingHeight: number | undefined;
+    const schedule = (composerHeight?: number) => {
+      if (!frame || pendingHeight !== undefined) pendingHeight = composerHeight;
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        if (pendingHeight !== undefined && cache.geometry) {
+          cache.geometry = { ...cache.geometry, composerHeight: pendingHeight };
+          apply(cache.geometry);
+        } else measure();
+      });
     };
+    const resized = () => schedule();
     const Observer = root.ownerDocument.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
     const observer = Observer && new Observer(entries => {
       for (const entry of entries) {
@@ -133,7 +146,7 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
         const previous = observedSizes.get(entry.target);
         if (previous?.width === width && previous.height === height) continue;
         observedSizes.set(entry.target, { width, height });
-        schedule();
+        schedule(entry.target.classList.contains("composer-region") && previous?.width === width ? height : undefined);
       }
     });
     measurements.set(root, () => { window.cancelAnimationFrame(frame); measure(true); });
@@ -162,13 +175,13 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
     }
     structure.observe(root.querySelector(".main-col") ?? root, { childList: true });
     observeRegions();
-    if (!observer) window.addEventListener("resize", schedule);
+    if (!observer) window.addEventListener("resize", resized);
     return () => {
       if (frame) window.cancelAnimationFrame(frame);
       observer?.disconnect();
       structure.disconnect();
       measurements.delete(root);
-      if (!observer) window.removeEventListener("resize", schedule);
+      if (!observer) window.removeEventListener("resize", resized);
     };
   }, [root, active, prefs.collapsed, prefs.sidebarWidth, prefs.sideOpen, prefs.panelWidth, prefs.bottomVisible, prefs.bottomOpen, prefs.bottomHeight, prefs.railMode, prefs.railWidth, priority]);
   const previousVisibility = useRef(visibility);

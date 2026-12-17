@@ -76,6 +76,8 @@ Public documentation for OMP Studio.
 | [performance-audit-2026-10-29.md](performance-audit-2026-10-29.md) | 启动/运行/GPU/低配独立审查、量化基线与 P0/P1/P2 路线 |
 | [performance-review-2026-10-29-round2.md](performance-review-2026-10-29-round2.md) | 第二轮综合审查：同 HEAD 复测、打包形态/GPU 软合成/6× 低配/动画 A/B、优化方案与门禁 |
 | [architecture.md](architecture.md) | Packages, Bridge, data rules |
+| [对话架构与维护指南](architecture/conversations/README.md) | 独立 Host、首发恢复、内容与工具投影、会话目录、计划评审，附设计和实测记录 |
+| [待实施方案](../doc/README.md#proposals) | Studio Connect 与 SSH / WSL 本机模型网关的设计原文，尚未交付 |
 | [release-review.md](release-review.md) | 历史 Action 发布失败复盘、七道防坑准则与发布前审查清单 |
 | [releasing.md](releasing.md) | Version, changelog, tag, Windows installer, macOS build |
 | [updates.md](updates.md) | In-app updates on Windows and macOS: storage, trust, recovery |

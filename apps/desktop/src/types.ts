@@ -33,6 +33,7 @@ export type DesktopRuntimeStatus = "ready" | "read-only";
  * it is invoked only on app quit, never on renderer reload.
  */
 export interface DesktopHostComposition {
+  readonly authority?: import("@omp-studio/client-contract").PublicAuthorityIdentity;
   openView?(): Promise<ClientTransport>;
   /** Facade session serving the renderer's client identity. */
   readonly facade: ClientTransport & { readonly hasPendingCommands: boolean };
@@ -62,6 +63,8 @@ export interface DesktopHostComposition {
    * True while any resident session is streaming/compacting. Main-only
    * gate for the tray quit confirmation; never surfaced to the renderer.
    */
+  /** Called synchronously when an authenticated writer loses control. */
+  pausePendingSubmissions?(): void;
   isBusy(): boolean;
   /** Informational live-snapshot total; pending schedules never make isBusy true. */
   scheduledPromptsCount?(): number;

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentId, Generation, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import { I18nProvider } from "../i18n";
 import { BatchChain } from "./BatchChain";
 import type { ToolView } from "./conversationViewModel";
 
@@ -15,12 +16,18 @@ describe("BatchChain subagent start", () => {
       status: "running",
     };
 
-    const { container } = render(
-      <BatchChain items={[{ kind: "tool", tool }]} batchKey="task-chain" liveTail />,
-    );
-
-    expect(container.querySelector(".subagent-strip .sa-card")?.textContent).toContain("renderer");
-    expect(container.querySelector(".subagent-strip .hub-act")?.textContent).toBe("Starting");
+    const view = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <BatchChain items={[{ kind: "tool", tool }]} batchKey="task-chain" liveTail />
+    </I18nProvider>;
+    const { container, rerender } = render(view("zh"));
+    const card = container.querySelector(".subagent-strip .sa-card")!;
+    expect(card.textContent).toContain("renderer");
+    expect(card.querySelector(".hub-act")?.textContent).toBe("正在启动");
+    rerender(view("en"));
+    expect(card.querySelector(".hub-act")?.textContent).toBe("Starting");
+    rerender(view("zh"));
+    expect(container.querySelector(".subagent-strip .sa-card")).toBe(card);
+    expect(card.querySelector(".hub-act")?.textContent).toBe("正在启动");
     expect(container.querySelector(".sa-task")?.textContent).toBe("Inspect renderer");
 
     // 运行中的尾卡走两帧自动展开：把挂起的动画帧跑完，不让它在测试环境拆除后
@@ -54,6 +61,7 @@ describe("BatchChain subagent start", () => {
 
   it("refreshes the brief from the live roster and still opens the same agent", () => {
     const tool: ToolView = {
+      itemId: "assistant-2",
       toolCallId: "task-brief",
       toolName: "task",
       arguments: { agents: [{ id: "renderer", name: "renderer", status: "done", task: "Old task", lastTool: "Read · App.tsx" }] },
@@ -72,6 +80,6 @@ describe("BatchChain subagent start", () => {
     expect(container.querySelector(".sa-task")?.textContent).toBe("Refine the subagent cards");
     expect(container.querySelector(".sa-brief")?.textContent).toBe("Refine the subagent cards");
     fireEvent.click(screen.getByRole("button", { name: /renderer.*打开对话/ }));
-    expect(onInspectSubagent).toHaveBeenCalledWith(expect.objectContaining({ agentId: "renderer", task: "Refine the subagent cards" }));
+    expect(onInspectSubagent).toHaveBeenCalledWith(expect.objectContaining({ agentId: "renderer", task: "Refine the subagent cards", itemId: "assistant-2", toolCallId: "task-brief" }));
   });
 });

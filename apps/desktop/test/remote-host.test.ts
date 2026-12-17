@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { test } from "node:test";
-import type { ClientTransport, SessionId, WorkspaceId } from "@omp-studio/client-contract";
+import type { ClientEvent, ClientTransport, PublicAuthorityIdentity, RuntimeInstallState, SessionId, WorkspaceId } from "@omp-studio/client-contract";
+import { StudioHostClientFacade, createDefaultHostDiagnosticsFactory } from "@omp-studio/host-client-api";
+import type { CatalogChangeEvent, HostBackend } from "@omp-studio/studio-host";
 import type { RemoteHost } from "../src/remote/host.js";
 import { remoteLaunchCommand, remoteStateRoot, sshArguments } from "../src/remote/platform.js";
 import { RemotePeer } from "../src/remote/wire.js";
@@ -305,4 +307,116 @@ test("headless Host serves real workspace files and session references without a
     else process.env.OMP_AGENT_DIR = previousAgentDir;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("mixed-version SSH: after a new SSH client disconnects, a legacy SSH client connecting to the same surviving Host gets no history.changed and zero cursor gap", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omp-remote-mixed-ssh-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  let emitCatalogChange: ((change: CatalogChangeEvent) => void) | undefined;
+  let emitResidents: ((model: import("@omp-studio/client-contract").ResidentsReadModel) => void) | undefined;
+
+  const facade = new StudioHostClientFacade({
+    authority: {
+      authorityId: "remote-auth" as PublicAuthorityIdentity["authorityId"],
+      authorityEpoch: 7 as PublicAuthorityIdentity["authorityEpoch"],
+    },
+    platform: "linux",
+    arch: "x64",
+    backend: {} as HostBackend,
+    capabilityManifest: () => undefined,
+    commandManifest: () => undefined,
+    residents: {
+      list: () => ({ residents: [], generatedAt: "2026-08-23T00:00:00.000Z" }),
+      onChanged: (listener) => { emitResidents = listener; return () => { emitResidents = undefined; }; },
+    },
+    catalog: {
+      list: async () => [],
+      directoryIndex: async () => ({ workspaceRevision: 1, detailsRevision: 1, entries: [], extraEntries: [], totalSessions: 0 }),
+      onChanged: (listener) => { emitCatalogChange = listener; return () => { emitCatalogChange = undefined; }; },
+    },
+    diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async (): Promise<RuntimeInstallState> => ({ status: "installed", signature: "unknown" }),
+  });
+
+  const remoteHost = {
+    composition: {
+      facade,
+      transport: facade,
+      isBusy: () => false,
+    },
+    workspacePath: () => root,
+    registerWorkspace: async () => ({ workspaces: [] }),
+    close: async () => { await facade.close(); },
+  } as unknown as RemoteHost;
+
+  const endpoint = await serveRemoteHost(remoteHost, root);
+  t.after(async () => { await endpoint.close(); });
+
+  const waitUntil = async (predicate: () => boolean) => {
+    const deadline = Date.now() + 3_000;
+    while (!predicate()) {
+      if (Date.now() > deadline) throw new Error("Timed out waiting for remote event");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+
+  // 1) New SSH client attaches via SshRemoteTransport (opts into historyEvents: true).
+  const newPeer = await connectRemoteEndpoint(root);
+  const newTransport = new SshRemoteTransport(newPeer);
+  const newEvents: ClientEvent[] = [];
+  newTransport.subscribe({ scope: "all" }, (event) => newEvents.push(event));
+  const newBoot = await newTransport.bootstrap();
+  assert.equal(newBoot.historyDirectory, true);
+
+  emitCatalogChange?.({
+    globalRevision: 1,
+    workspaceId: "ws-remote",
+    workspaceRevision: 2,
+    detailsRevision: 1,
+    sessionIds: ["s-1"],
+    reason: "created",
+  });
+  await waitUntil(() => newEvents.length === 1);
+  assert.equal(newEvents[0]!.kind, "history.changed");
+
+  // New SSH client disconnects; remote Host stays alive!
+  await newTransport.close();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  // 2) Legacy SSH client connects to the SAME surviving remote Host and sends legacy subscribe (no historyEvents).
+  const oldPeer = await connectRemoteEndpoint(root);
+  t.after(() => oldPeer.close());
+  const oldEvents: ClientEvent[] = [];
+  oldPeer.onEvent((event) => oldEvents.push(event as ClientEvent));
+  await oldPeer.request("subscribe", { scope: "all" });
+  const oldBoot = await oldPeer.request<{ cursor?: string }>("bootstrap");
+  const baseCursor = Number(oldBoot.cursor ?? "1");
+
+  // Catalog mutates: old SSH client did NOT opt in -> zero history.changed events emitted!
+  emitCatalogChange?.({
+    globalRevision: 2,
+    workspaceId: "ws-remote",
+    workspaceRevision: 3,
+    detailsRevision: 1,
+    sessionIds: ["s-2"],
+    reason: "updated",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(oldEvents.length, 0, "legacy SSH client must not receive history.changed after new client disconnected");
+
+  // Next residents.changed arrives with strictly contiguous cursor (zero cursor gap)!
+  emitResidents?.({
+    residents: [{
+      sessionId: "s-2" as SessionId,
+      workspaceId: "ws-remote" as WorkspaceId,
+      phase: "running",
+      pendingMessages: 0,
+      lastActivityAt: "2026-08-23T01:00:00.000Z",
+    }],
+    generatedAt: "2026-08-23T01:00:00.000Z",
+  });
+  await waitUntil(() => oldEvents.length === 1);
+  assert.equal(oldEvents[0]!.kind, "residents.changed");
+  assert.equal(Number(oldEvents[0]!.cursor), baseCursor + 1, "legacy SSH client cursor must advance without gap");
 });

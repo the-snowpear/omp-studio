@@ -8,7 +8,7 @@ import type { PredictionOperation } from "./prediction.js";
 import type { UpgradeOperation } from "./runtime-upgrade";
 import type { AgentOperation, JobOperation } from "./agents-jobs";
 import type { EvaluationOperation } from "./evaluation";
-import type { RichTextPart, SessionTranscriptRead } from "./conversation";
+import type { RichTextPart, SessionTranscriptRead, SessionTranscriptReadBlockInput } from "./conversation";
 import type { CommandId, InteractionId, WorkspaceId } from "./ids";
 import type { SessionKind } from "./session-kind";
 import type { RemoteInteractionResponse } from "./interactions";
@@ -25,9 +25,9 @@ export interface LoopLimit {
 }
 
 export type CoreOperation =
-  | { kind: "turn.submit"; sessionId: string; text: string; literal?: true; images?: unknown[]; richText?: readonly import("./conversation").RichTextPart[]; mode?: "plan" | "goal" | "vibe"; model?: string; thinking?: string; manual?: boolean }
-  | { kind: "core.prompt"; text: string; images?: unknown[] }
-  | { kind: "core.steer"; text: string; images?: unknown[] }
+  | { kind: "turn.submit"; clientSubmissionId?: string; sessionId: string; text: string; literal?: true; images?: unknown[]; richText?: readonly import("./conversation").RichTextPart[]; mode?: "plan" | "goal" | "vibe"; model?: string; thinking?: string; manual?: boolean }
+  | { kind: "core.prompt"; clientSubmissionId?: string; text: string; images?: unknown[] }
+  | { kind: "core.steer"; clientSubmissionId?: string; text: string; images?: unknown[] }
   | { kind: "core.followUp"; text: string; images?: unknown[] }
   | { kind: "core.abort" }
   | { kind: "runtime.snapshot"; timeTravelCapture?: boolean }
@@ -141,7 +141,8 @@ export type SessionOperation =
   | { kind: "session.prewalk.arm"; target?: string }
   | { kind: "session.prewalk.disarm" }
   | { kind: "session.prewalk.restart" }
-  | SessionTranscriptRead;
+  | SessionTranscriptRead
+  | ({ kind: "session.transcript.readBlock" } & SessionTranscriptReadBlockInput);
 
 export type ModeOperation =
   | { kind: "mode.plan.enter"; initialPrompt?: string }

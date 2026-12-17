@@ -1,3 +1,4 @@
+import { capabilityVersion } from "./bridge-capabilities";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as net from "node:net";
@@ -38,7 +39,7 @@ const UPSTREAM_COMMIT = "a5f826f1852f60006122faf97da8a784dee50396";
  * refuses to sign an artifact whose probed identity disagrees with the series,
  * so a stale value here fails the build (see `scripts/build-omp-host.mjs`).
  */
-const PATCHSET_VERSION = "studio.23";
+const PATCHSET_VERSION = "studio.28";
 
 /** Reads and interrupts must not wait for `core.prompt` to finish. Prompt holds
  *  `#dispatchQueue` for the whole turn, including 503 auto-retry backoff. */
@@ -50,6 +51,7 @@ const CONCURRENT_DISPATCH_OPERATION_KINDS = new Set<string>([
 	"session.owner.update",
 	"runtime.snapshot",
 	"session.transcript.read",
+	"session.transcript.readBlock",
 	"agent.conversation.read",
 	"interaction.respond",
 	"tui.transfer",
@@ -505,7 +507,7 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 						hash: stableImplementedManifestHash("capabilities"),
 						capabilities: STUDIO_IMPLEMENTED_CAPABILITIES.map(id => {
 							const limited = STUDIO_LIMITED_CAPABILITIES[id];
-							const version = id === "turn.submit" || id.startsWith("dictation.") ? 2 : 1;
+							const version = capabilityVersion(id);
 							return {
 								id,
 								grade: (limited === undefined ? "stable" : "limited") as "stable" | "limited",

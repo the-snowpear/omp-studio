@@ -69,7 +69,7 @@ export async function runWebHost(argv: string[]) {
     return;
   }
   if (mode === "serve") {
-    if (values["options-file"])
+    if (launchOptions)
       globalThis.console = new Console(createWriteStream(join(desktopPaths().logsRoot, "shared-host.log"), { flags: "a", mode: 0o600 }));
     const bundleVersion = createHash("sha256")
       .update(await readFile(fileURLToPath(import.meta.url)))
@@ -100,6 +100,7 @@ export async function runWebHost(argv: string[]) {
     let result: unknown;
     switch (mode) {
       case "start":
+        await client.call("web.enable");
         if (values.ip) await client.call("web.listen", { ip: values.ip });
         result = await client.call("status");
         break;

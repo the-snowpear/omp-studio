@@ -123,3 +123,49 @@ describe("ConversationProjectorHub", () => {
 		hub.dispose();
 	});
 });
+
+test("main and child projectors resolve simultaneous jobs by message, call and job", () => {
+	const registry = new AgentRegistry();
+	const main = projectorFor("main-session");
+	const child = projectorFor("child-session");
+	registry.register({ id: "one", displayName: "One", kind: "sub", session: fakeSession("child-session") });
+	const hub = new ConversationProjectorHub({ main, registry, runtimeEpoch: () => 3, createChild: () => child });
+	const toolCallId = "same";
+	try {
+		for (const projector of [main, child]) {
+			projector.project({ type: "agent_start" });
+			for (const messageId of ["a", "b"]) {
+				const key = { toolCallId, toolName: "bash", messageId, executionId: messageId };
+				projector.project({ type: "tool_execution_start", ...key, args: {} });
+				const details = { async: { state: "running", jobId: "same-job" } };
+				projector.project({
+					type: "tool_execution_end",
+					...key,
+					result: { content: [{ type: "text", text: "started" }], details },
+					isError: false,
+				});
+				projector.project({
+					type: "tool_execution_update",
+					...key,
+					args: {},
+					partialResult: {
+						content: [{ type: "text", text: projector.sessionId + "-" + messageId }],
+						details,
+					},
+				});
+			}
+			projector.flush();
+		}
+		for (const sessionId of ["main-session", "child-session"]) {
+			expect(hub.toolResult(sessionId, toolCallId)).toBeUndefined();
+			expect(hub.toolResult(sessionId, toolCallId, "b", "wrong-job")).toBeUndefined();
+			for (const messageId of ["b", "a"]) {
+				expect(hub.toolResult(sessionId, toolCallId, messageId, "same-job")?.output).toBe(
+					sessionId + "-" + messageId,
+				);
+			}
+		}
+	} finally {
+		hub.dispose();
+	}
+});

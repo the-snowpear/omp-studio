@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent as ReactChangeEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
-import type { ClientBootstrap, HomeReadModel, SessionHistoryReadModel, StudioClient, TokenUsageReadModel } from "@omp-studio/client-contract";
+import type { ClientBootstrap, SessionHistoryReadModel, StudioClient, TokenUsageReadModel } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "./icons";
 import { usePreviewMode } from "./preview/PreviewContext";
@@ -367,9 +367,7 @@ function TokenUsageCard({ client, onOpenStats }: { client?: StudioClient; onOpen
         }
       }
     };
-    // Polling stops while the window is hidden (P0-2): each `usage.get` reaches
-    // the Host's Runtime entrypoint lookup, and a minimised window has nobody to
-    // show the numbers to. Becoming visible refreshes immediately.
+    // Hidden windows skip snapshot reads and refresh once when visible.
     const stopPolling = startUsagePolling({ load });
     return () => {
       cancelled = true;
@@ -853,7 +851,6 @@ function TokenUsageCard({ client, onOpenStats }: { client?: StudioClient; onOpen
 export function HomePage({
   runtime,
   snapshot,
-  home,
   history,
   unifiedProjects,
   connectingProjectKey,
@@ -866,7 +863,6 @@ export function HomePage({
 }: {
   runtime?: ClientBootstrap["runtime"];
   snapshot?: OperatorStateSnapshot;
-  home?: HomeReadModel;
   history?: SessionHistoryReadModel;
   unifiedProjects?: readonly UnifiedProjectItem[];
   connectingProjectKey?: string | null;

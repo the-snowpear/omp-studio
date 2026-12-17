@@ -1,23 +1,67 @@
+import { BlockExpansionActions } from "../content/blocks/TruncatedBlockBar";
+import { useBlockHydrationController } from "../content/blocks/blockHydrationController";
+import type { OmittedField } from "../content/blockReader";
 import "../client/runtime195.css";
 import { BranchNavPill, type ConversationTreeActionsProps } from "./BranchNavPill";
 import { AnnotationButton } from "../annotations/Annotations";
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessageError } from "@omp-studio/client-contract";
-import type { ConversationAtomReferences, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import { toolOwnerKey, type ConversationAtomReferences, type StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useAppSettings, type ToolActivityDetail } from "../settings/appSettings";
 import { useI18n } from "../i18n";
 import { BatchChain, type ChainItem } from "./BatchChain";
 import { TruncationMark } from "./ToolBody";
+import { ContentContinuation, MessagePreset, TruncatedBlockBar } from "../content";
+import { omittedFields as fieldsForBlock } from "./conversationViewModel";
 import { MarkdownText } from "./markdown";
 import { TurnDiffCard } from "./TurnDiffCard";
 import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
 import type { SubagentHubTarget, ThinkView, TurnFileChange } from "./toolMeta";
+import { SubmissionAction, SubmissionProgress } from "../composer/SubmissionProgress";
 import { UserMessageBody, type CopyRichMessage } from "./UserMessageBody";
 import { AssistantArrival, UserArrival } from "./messageMotion";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
+
+type UserRow = Extract<TimelineRow, { type: "user" }>;
+
+export function userBlockText(row: UserRow, restored: ReadonlyMap<number, string>): string {
+  if (!restored.size) return row.text;
+  if (!row.blocks) return restored.size === 1 ? restored.values().next().value ?? row.text : row.text;
+  return row.blocks.flatMap((block, index) =>
+    block.type === "text" ? [restored.get(index) ?? block.text] : [],
+  ).join("\n");
+}
+
+function UserField({ field, changed }: {
+  field: OmittedField; changed: (index: number, text?: string) => void;
+}) {
+  const controller = useBlockHydrationController(field);
+  const index = field.location.blockIndex ?? 0;
+  useLayoutEffect(() => {
+    changed(index, controller.text);
+    return () => changed(index);
+  }, [index, controller.text, changed]);
+  return <BlockExpansionActions controller={controller} />;
+}
+
+function UserBlocks({ row, body }: { row: UserRow; body: (text: string, full?: boolean) => ReactNode }) {
+  const [restored, setRestored] = useState<ReadonlyMap<number, string>>(() => new Map());
+  const changed = useCallback((index: number, text?: string) => setRestored(previous => {
+    if (previous.get(index) === text) return previous;
+    const next = new Map(previous);
+    if (text === undefined) next.delete(index);
+    else next.set(index, text);
+    return next;
+  }), []);
+  return <>
+    {body(userBlockText(row, restored), restored.size > 0)}
+    {row.omittedFields?.map(field => <UserField key={JSON.stringify([field.location, field.omission?.ref?.version])}
+      field={field} changed={changed} />)}
+  </>;
+}
 
 function formatTime(iso: string): string {
   if (!iso) return "";
@@ -33,6 +77,7 @@ function MessageBody({
   sessionId,
   streaming,
   truncated,
+  omittedFields,
   magicKeywords,
   copyText,
   restore,
@@ -46,6 +91,7 @@ function MessageBody({
   sessionId?: string;
   streaming?: boolean;
   truncated?: boolean;
+  omittedFields?: AssistantSegment["omittedFields"];
   magicKeywords?: boolean;
   copyText?: string;
   restore?: {
@@ -59,17 +105,22 @@ function MessageBody({
     onBranch: () => void;
   };
 }) {
-  const body = (
-    <MarkdownText
+  const preset = useContext(MessagePreset);
+  const preview = (
+    <MarkdownText preset={preset}
       text={text}
       historical={historical}
       {...(atomReferences === undefined ? {} : { atomReferences })}
       {...(sessionId === undefined ? {} : { sessionId })}
       {...(streaming === true ? { streaming: true } : {})}
-      {...(truncated === true ? { truncated: true, mark: <TruncationMark /> } : {})}
+      {...(!omittedFields?.length && truncated === true ? { truncated: true, mark: <TruncationMark /> } : {})}
       {...(magicKeywords === true ? { magicKeywords: true } : {})}
     />
   );
+  const body = omittedFields?.length ? <TruncatedBlockBar fields={omittedFields}
+    renderFull={full => <MarkdownText preset={preset} historical text={full} {...(sessionId && { sessionId })} {...(atomReferences && { atomReferences })} />}>
+    {preview}
+  </TruncatedBlockBar> : preview;
   if (restore !== undefined || branch !== undefined) {
     return (
       <div className="ev-copy-host">
@@ -82,7 +133,8 @@ function MessageBody({
       </div>
     );
   }
-  if (copyText === undefined || copyText.length === 0) return <>{body}{treeActions ? <div className="ev-msg-actions">{treeActions}</div> : null}</>;
+  // Completing a reply only adds actions. Keep the body in the same React slot.
+  if (copyText === undefined || copyText.length === 0) return <div className="ev-body-slot">{body}{treeActions ? <div className="ev-msg-actions">{treeActions}</div> : null}</div>;
   return (
     <div className="ev-copy-host">
       {body}
@@ -119,8 +171,9 @@ function AdvisorMessage({ row, open: controlledOpen, onToggle }: {
           <span>{formatTime(row.createdAt)}</span>
           <MessageCopyButton text={`${noteLabel(note)}\n${note.text}`} />
         </div>
-        <div className="ev-advisor-text">{note.text}{note.truncated && <TruncationMark />}</div>
+        <div className="ev-advisor-text">{note.omissions || note.truncated ? <TruncatedBlockBar fields={fieldsForBlock(row.itemId, note, index)}>{note.text}</TruncatedBlockBar> : note.text}</div>
       </aside>)}
+    {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
   </div>;
 
   const source = row.notes[0]?.advisor;
@@ -154,9 +207,10 @@ function AdvisorMessage({ row, open: controlledOpen, onToggle }: {
           <span className="ev-advisor-note-label">{[note.advisor, note.severity && t(`conversation.advisorSeverity.${note.severity}`)].filter(Boolean).join(" · ")}</span>
           <MessageCopyButton text={`${noteLabel(note)}\n${note.text}`} />
         </div>
-        <div className="ev-advisor-text">{note.text}{note.truncated && <TruncationMark />}</div>
+        <div className="ev-advisor-text">{note.omissions || note.truncated ? <TruncatedBlockBar fields={fieldsForBlock(row.itemId, note, index)}>{note.text}</TruncatedBlockBar> : note.text}</div>
       </li>)}</ol> : null}
     </div>
+    {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
   </aside>;
 }
 
@@ -353,8 +407,8 @@ function AssistantTreeActions({ row, ...actions }: ConversationTreeActionsProps 
 }
 
 export type RowPlanBind = {
-  /** Inline plan cards keyed by the `write xd://propose` `toolCallId` in this row. */
-  readonly byToolCallId?: Readonly<Record<string, PlanCreatedLink>>;
+  /** Every merged segment keeps its original message and call identity. */
+  readonly byOwner?: Readonly<Record<string, PlanCreatedLink>>;
   /** Row-tail fallback used only when `attachEvenWithoutPropose` has no `xd://propose` call. */
   readonly fallback?: PlanCreatedLink;
 };
@@ -380,6 +434,7 @@ function renderAssistantSegments(
     allowCopy?: boolean;
     replyActions?: ReadonlyMap<AssistantSegment, ReactNode> | undefined;
     inlinePlans?: Readonly<Record<string, PlanCreatedLink>>;
+    ownerOf?: (segment: AssistantSegment) => string | undefined;
     demo?: boolean;
     sessionId?: string;
   },
@@ -395,7 +450,6 @@ function renderAssistantSegments(
   // key 会让正文和整条工具链在落盘那一刻卸载重挂载。
   let bodyCount = 0;
   let chainCount = 0;
-  let planCount = 0;
   // 每个 batch 段是一次模型响应（一轮）的工具调用；链内按轮次奇偶交替左侧竖线颜色。
   let roundCount = 0;
   while (index < segments.length) {
@@ -405,6 +459,7 @@ function renderAssistantSegments(
         <MessageBody
           key={`body-${bodyCount}`}
           text={segment.text}
+          omittedFields={segment.omittedFields}
           treeActions={options.replyActions?.get(segment)}
           historical={options.isHistory(segment) && segment.streaming !== true}
           {...(segment.atomReferences === undefined ? {} : { atomReferences: segment.atomReferences })}
@@ -458,10 +513,11 @@ function renderAssistantSegments(
       if (process.type === "thinking") {
         const text = process.text.trim();
         if (text.length > 0 && items.some((item) => item.kind === "tool")) flushChain(false);
-        if (showThinking && text.length > 0) {
+        if (showThinking && (text.length > 0 || process.omittedFields?.length)) {
+          if (pendingThink?.omittedFields || process.omittedFields) flushThink();
           pendingThink =
             pendingThink === undefined
-              ? { key: process.key, text, ...(process.truncated === true ? { truncated: true } : {}) }
+              ? { key: process.key, text, ...(process.omittedFields && { omittedFields: process.omittedFields }), ...(process.truncated === true ? { truncated: true } : {}) }
               : {
                   key: pendingThink.key,
                   text: `${pendingThink.text}\n\n${text}`,
@@ -472,19 +528,21 @@ function renderAssistantSegments(
         const round = roundCount;
         roundCount += 1;
         for (const tool of process.tools) {
-          const inlinePlan = options.inlinePlans?.[tool.toolCallId];
-          if (inlinePlan !== undefined) {
+          const itemId = tool.itemId ?? options.ownerOf?.(process);
+          const owner = options.inlinePlans && itemId !== undefined ? toolOwnerKey(itemId, tool.toolCallId) : undefined;
+          const inlinePlan = owner && options.inlinePlans?.[owner];
+          if (inlinePlan) {
             flushChain(false);
             nodes.push(
               <PlanCreatedCard
-                key={`plan-${planCount}`}
+                key={owner}
+                {...inlinePlan}
                 toolCallId={tool.toolCallId}
+                itemId={itemId}
                 title={inlinePlan.title ?? "Plan"}
-                onOpen={inlinePlan.onOpen}
                 {...(inlinePlan.demo === true || options.demo === true ? { demo: true } : {})}
               />,
             );
-            planCount += 1;
             continue;
           }
           if (toolActivity !== "hidden") {
@@ -549,16 +607,18 @@ function AssistantRunViewInner({
     if (reply) replyActions.set(reply, <AssistantTreeActions row={row} {...treeActions} />);
   }
   let inlinePlans: Record<string, PlanCreatedLink> | undefined;
+  const planOwners = new Map<AssistantSegment, string>();
   let streamingSegments: Set<AssistantSegment> | undefined;
   for (const entry of entries) {
     if (entry.row.status === "streaming") {
       streamingSegments ??= new Set();
       for (const segment of entry.row.segments) streamingSegments.add(segment);
     }
-    if (entry.planBind?.byToolCallId !== undefined) {
-      inlinePlans = inlinePlans === undefined
-        ? { ...entry.planBind.byToolCallId }
-        : { ...inlinePlans, ...entry.planBind.byToolCallId };
+    if (entry.planBind?.byOwner) {
+      Object.assign(inlinePlans ??= {}, entry.planBind.byOwner);
+      for (const segment of entry.row.segments) {
+        if (segment.type === "batch") planOwners.set(segment, entry.row.itemId);
+      }
     }
   }
   const displayOptions = {
@@ -570,7 +630,7 @@ function AssistantRunViewInner({
     showStreaming: appSettings.streaming,
     ...(onInspectSubagent === undefined ? {} : { onInspectSubagent }),
     ...(liveAgents === undefined ? {} : { liveAgents }),
-    ...(inlinePlans === undefined ? {} : { inlinePlans }),
+    ...(inlinePlans && { inlinePlans, ownerOf: (segment: AssistantSegment) => planOwners.get(segment) }),
     ...(demo === true ? { demo: true } : {}),
     ...(sessionId === undefined ? {} : { sessionId }),
   } as const;
@@ -590,16 +650,17 @@ function AssistantRunViewInner({
     return fallbackPlan === undefined ? null : (
       <PlanCreatedCard
         key={`plan-${entry.row.itemId}`}
+        {...fallbackPlan}
         title={fallbackPlan.title ?? "Plan"}
-        onOpen={fallbackPlan.onOpen}
         {...(fallbackPlan.demo === true || demo === true ? { demo: true } : {})}
       />
     );
   });
   const errors = entries.map((entry) => entry.row.error === undefined ? null : <ProviderErrorDetail key={`error-${entry.row.itemId}`} error={entry.row.error} />);
+  const continuations = entries.map(({ row }) => row.contentCursor && <ContentContinuation key={row.itemId} cursor={row.contentCursor} />);
   const orphanBranchActions = entries.filter(entry => entry.row.branchNav && !entry.row.segments.some(segment => segment.type === "text")).map(entry => <div className="ev-msg-actions" key={`branches-${entry.row.itemId}`}><AssistantTreeActions row={entry.row} {...treeActions} /></div>);
   if (gallery) {
-    return <div data-item-id={first.row.itemId}>{renderAssistantSegments(segments, { expandAll: true, standalone: true, ...displayOptions })}{orphanBranchActions}{errors}{plans}{changes}{retryTurn === undefined ? null : (
+    return <div data-item-id={first.row.itemId}>{renderAssistantSegments(segments, { expandAll: true, standalone: true, ...displayOptions })}{continuations}{orphanBranchActions}{errors}{plans}{changes}{retryTurn === undefined ? null : (
       <div className="ev-msg-actions ev-retry-actions">
         <button
           type="button"
@@ -636,7 +697,7 @@ function AssistantRunViewInner({
         ...displayOptions,
         ...(!process && last.row.status !== "streaming" ? { allowCopy: true } : {}),
       })}
-      {orphanBranchActions}
+      {continuations}{orphanBranchActions}
       {errors}
       {plans}
       {changes}
@@ -785,7 +846,8 @@ export const ConversationItemView = memo(function ConversationItemView({
   if (row.type === "advisor") return <AdvisorMessage row={row} {...(advisorOpen === undefined ? {} : { open: advisorOpen })} {...(onToggleAdvisor === undefined ? {} : { onToggle: onToggleAdvisor })} />;
   if (row.type === "extension") return <div className="ev ev-extension" data-item-id={row.itemId}>
     <div className="ev-head"><span className="who">{row.asyncNotify ? resolvedLanguage === "zh" ? "后台输出通知" : "Background output" : resolvedLanguage === "zh" ? "扩展通知" : "Extension notice"}</span>{row.excludeFromContext && <span className="chip gray xs ev-context-excluded" data-tip={resolvedLanguage === "zh" ? "这条消息只显示在界面里，模型看不到" : "Shown here only. The model does not see this message."}><Icon name="eye-off" extra="xs" />{resolvedLanguage === "zh" ? "仅界面可见" : "UI only"}</span>}<span>{formatTime(row.createdAt)}</span></div>
-    <MessageBody text={row.text} historical={row.historical === true} copyText={row.text} {...(row.atomReferences === undefined ? {} : { atomReferences: row.atomReferences })} {...(sessionId === undefined ? {} : { sessionId })} />
+    <MessageBody text={row.text} omittedFields={row.omittedFields} historical={row.historical === true} copyText={row.text} {...(row.atomReferences === undefined ? {} : { atomReferences: row.atomReferences })} {...(sessionId === undefined ? {} : { sessionId })} />
+    {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
   </div>;
   if (row.type === "user") {
     const committed = isCommittedUserRow(row);
@@ -809,38 +871,42 @@ export const ConversationItemView = memo(function ConversationItemView({
             onBranch: () => onBranchUserMessage(row.itemId, row.text),
           }
         : undefined;
+    const body = (text: string, full = false) => <UserMessageBody
+        text={text}
+        {...(row.pending === "pending" && row.requestId && {
+          status: <SubmissionProgress id={row.requestId} />, cancelAction: <SubmissionAction id={row.requestId} />,
+        })}
+        historical={full || row.historical === true}
+        magicKeywords
+        {...(full || row.doc === undefined ? {} : { doc: row.doc })}
+        {...(full || row.richText === undefined ? {} : { richText: row.richText })}
+        {...(sessionId === undefined ? {} : { sessionId })}
+        {...(row.thumbs === undefined ? {} : { thumbs: row.thumbs })}
+        restoringThumbs={row.restoringThumbs === true}
+        {...(text.length > 0 ? { copyText: text } : {})}
+        {...(restore === undefined && branch === undefined && text.length === 0
+          ? {}
+          : {
+              actions: (copyRich: CopyRichMessage) => (
+                <MessageUserActions
+                  nav={row.branchNav ? <BranchNavPill nav={row.branchNav} {...treeActions} /> : null}
+                  text={text}
+                  copyRich={copyRich}
+                  {...(restore === undefined ? {} : { restore })}
+                  {...(branch === undefined ? {} : { branch })}
+                />
+              ),
+            })}
+      />;
     return (
-      <UserArrival className="ev ev-user" itemId={row.itemId} draft={row.doc}>
+      <UserArrival className="ev ev-user" itemId={row.itemId} draft={row.doc} data-submission={row.requestId}>
         <div className="ev-head">
           <span className="who"><span className="role-badge u">S</span>{resolvedLanguage === "zh" ? "你" : "You"}</span>
           <span>{formatTime(row.createdAt)}</span>
-          {row.pending === "pending" ? <span className="chip gray xs">{resolvedLanguage === "zh" ? "发送中" : "Sending"}</span> : null}
           {row.pending === "failed" ? <span className="chip red xs">{resolvedLanguage === "zh" ? "发送失败" : "Failed"}</span> : null}
         </div>
-        <UserMessageBody
-          text={row.text}
-          historical={row.historical === true}
-          magicKeywords
-          {...(row.doc === undefined ? {} : { doc: row.doc })}
-          {...(row.richText === undefined ? {} : { richText: row.richText })}
-          {...(sessionId === undefined ? {} : { sessionId })}
-          {...(row.thumbs === undefined ? {} : { thumbs: row.thumbs })}
-          restoringThumbs={row.restoringThumbs === true}
-          {...(row.text.length > 0 ? { copyText: row.text } : {})}
-          {...(restore === undefined && branch === undefined && row.text.length === 0
-            ? {}
-            : {
-                actions: (copyRich: CopyRichMessage) => (
-                  <MessageUserActions
-                    nav={row.branchNav ? <BranchNavPill nav={row.branchNav} {...treeActions} /> : null}
-                    text={row.text}
-                    copyRich={copyRich}
-                    {...(restore === undefined ? {} : { restore })}
-                    {...(branch === undefined ? {} : { branch })}
-                  />
-                ),
-              })}
-        />
+        {row.omittedFields?.length ? <UserBlocks row={row} body={body} /> : body(row.text)}
+        {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
         {row.pending === "failed" && row.requestId && onRestore ? (
           <div className="err-actions">
             {row.error ? <span className="muted small">{row.error}</span> : null}
@@ -864,8 +930,8 @@ export const ConversationItemView = memo(function ConversationItemView({
     const fallbackPlan = planBind?.fallback ?? planLink;
     const createdPlan = fallbackPlan === undefined ? null : (
       <PlanCreatedCard
+        {...fallbackPlan}
         title={fallbackPlan.title ?? "Plan"}
-        onOpen={fallbackPlan.onOpen}
         {...(fallbackPlan.demo === true || demo === true ? { demo: true } : {})}
       />
     );
@@ -886,7 +952,7 @@ export const ConversationItemView = memo(function ConversationItemView({
       showStreaming: appSettings.streaming,
       ...(onInspectSubagent === undefined ? {} : { onInspectSubagent }),
       ...(liveAgents === undefined ? {} : { liveAgents }),
-      ...(planBind?.byToolCallId === undefined ? {} : { inlinePlans: planBind.byToolCallId }),
+      ...(planBind?.byOwner && { inlinePlans: planBind.byOwner, ownerOf: () => row.itemId }),
       ...(demo === true ? { demo: true } : {}),
       ...(sessionId === undefined ? {} : { sessionId }),
     } as const;
@@ -894,6 +960,7 @@ export const ConversationItemView = memo(function ConversationItemView({
       return (
         <div data-item-id={row.itemId}>
           {renderAssistantSegments(row.segments, { expandAll: true, standalone: true, ...displayOptions })}
+          {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
           {row.stepSummary ? <p className="muted small">{row.stepSummary}</p> : null}
           {row.error ? <ProviderErrorDetail error={row.error} /> : null}
           {createdPlan}
@@ -924,6 +991,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           ...displayOptions,
           ...(!process && row.status !== "streaming" ? { allowCopy: true } : {}),
         })}
+        {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
         {row.stepSummary ? <p className="muted small">{row.stepSummary}</p> : null}
         {row.error ? <ProviderErrorDetail error={row.error} /> : null}
         {createdPlan}

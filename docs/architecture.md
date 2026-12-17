@@ -10,6 +10,7 @@ OMP Studio 是构建在 **受控 OMP Runtime**（`oh-my-pi`）之上的跨平台
 
 - **[Host 组装、Studio Bridge 与多目标架构](architecture/runtime-bridge-and-host.md)** — 启动组装链、Authority Lock、Bridge 握手/Epoch/账本、`outcome_unknown` 恢复、SSH/WSL/Web 共享 Host 与 Overlay/Seam 边界。
 - **[Renderer、统一窗口与对话流架构](architecture/renderer-and-workbench.md)** — `WorkbenchWindows` 与 `Dock` 投影、对话虚拟化与切换稳态、Composer 草稿与秘密隔离、预览模式、动效与低配降级、跨进程国际化。
+- **[对话架构与维护指南](architecture/conversations/README.md)** — 从首次发送到历史回读，定位桌面 Host、内容、目录和工具链的责任边界，附设计基线、变更记录和可运行的回归用例。
 - **[开发者扩展指南](extending.md)** — 新增 query/command、Dock 面板与统一设置项的端到端路径。
 
 ---
@@ -24,11 +25,11 @@ flowchart LR
   end
 
   subgraph Desktop["Electron 主进程 (apps/desktop)"]
-    IPC["ipc.ts + preload<br/>(固定 8 通道 + 独立壳桥)"]
+    IPC["ipc.ts + preload<br/>(类型化通道与独立壳桥)"]
     Shell["本机壳能力<br/>窗口 / 托盘 / 通知 / 托管浏览器 / 终端 / 更新"]
   end
 
-  subgraph Host["共享 Host (@omp-studio/host-client-api + studio-host)"]
+  subgraph Host["独立 Host 进程（桌面独占或多端共享）"]
     Facade["Product Facade<br/>(runtime / history / models / workspace / evaluations)"]
     LocalSvc["Host 自有服务<br/>Session Catalog / Archive / models.yml<br/>Skills / Git / Workspace Registry / System Files"]
     BridgeClient["Studio Bridge Client<br/>Ledger / Receipt / Epoch / Projector"]
@@ -40,8 +41,8 @@ flowchart LR
   end
 
   R -->|"window.ompStudio"| IPC
-  IPC -->|"本机私有管道 / UDS"| Facade
-  W -->|"配对 HTTPS / WebSocket<br/>(transport-web)"| Facade
+  IPC -->|"认证通道 · Named Pipe / UDS"| Facade
+  W -->|"配对 HTTP(S) / WebSocket<br/>(transport-web)"| Facade
   Facade --> LocalSvc
   Facade --> BridgeClient
   BridgeClient -->|"Studio Bridge 帧协议"| LocalRT
@@ -106,6 +107,9 @@ flowchart TD
 | **输入参数校验** | Runtime 操作：overlay `*-protocol.ts` / `bridge-protocol.ts`<br/>Host 自有服务：该服务内部 | Facade 仅拦伪造私有字段（`rejectPrivateOperationFields`） | 在 `contracts/`、Facade、Desktop、Renderer 重复写校验器，或写 `validate*Result`/`validate*Event` 输出校验器 |
 | **窗口与工具几何布局** | `apps/renderer/src/dock/windows.ts`（`WorkbenchWindows`） | `dock/` 作为只读投影渲染侧栏/底栏/浮窗/胶囊 | 在 Dock 或单个面板组件里另存一套窗口几何/分屏状态 |
 | **活跃对话正文与流式态** | `apps/renderer/src/conversation/conversationStore.ts`（有界 2,000 items / 24 MiB） | `@omp-studio/client/src/reducer.ts`（仅推进 cursor，不存正文） | 在 `reducer.ts` 或 React state 里囤积完整对话正文 |
+| **首发与投递** | Host `conversation-coordinator.ts` 与 `delivery-journal.ts` | Composer 的 Outbox 和目录过渡行 | 未核对提交身份就重发 |
+| **会话目录** | JSONL 历史与 Host `SessionCatalogIndex` | 可重建的 SQLite 缓存、按目标和项目划分的目录投影 | 从正文进度推断列表次序或完成提醒 |
+| **工具与计划** | [共享投影核](../packages/studio-protocol/src/contracts/transcript-projection.ts) 与对应调用、评审的公开字段 | 工具适配器、标题卡、用户触发的分片读取 | 用裸工具 ID 跨消息关联，或在挂载时拉取计划正文 |
 | **历史/归档对话正文** | Host `session-archive-reader.ts`（`session.transcript.readPage`） | Renderer 按页读取 | 为了读历史而强行拉起 Runtime 进程 |
 | **运行设置（Runtime Settings）** | overlay `settings-registry-service.ts` + Renderer `settings/registry/` | 预览模式 `settingsRegistryPreview.ts` | 按 Runtime 版本号新建 `runtime*.ts` 设置文件 |
 | **预览模式开关** | `apps/renderer/src/preview/mode.ts`（`PREVIEW_MODE_SWITCH_ENABLED`） | 仅 `apps/renderer/src/preview/` 可读取 | 在 Host/contract 引入预览标记，或真实数据为空时偷偷回退 mock |
@@ -120,7 +124,7 @@ flowchart TD
 
 | 通道 / 入口 | 暴露面 | 负责范围 | 典型例子 |
 |---|---|---|---|
-| **Host 语义通道** | `window.ompStudio`（`DESKTOP_IPC_CHANNELS` 固定 8 通道）与 `transport-web` | 所有领域 `query` / `command` / `subscribe`，桌面与 Web 共享同一套契约 | 对话、审批、模型、Git、文件读写、Agent Hub、设置、Time Travel、评测 |
+| **Host 语义通道** | `window.ompStudio`（[桌面通道定义](../packages/transport-desktop/src/channels.ts)）与 `transport-web` | 所有领域 `query` / `command` / `subscribe`，桌面与 Web 共享同一套契约 | 对话、审批、模型、Git、文件读写、Agent Hub、设置、Time Travel、评测 |
 | **独立 Preload 壳对象** | `ompStudioChrome` / `ompStudioTerminal` / `ompStudioRemote` / `ompStudioWebAccess` / `ompStudioMobileAccess` / `ompStudioPerf` | 仅桌面壳或独立传输流能力，不进 `DESKTOP_IPC_CHANNELS` | 窗口控制、托盘/通知、原生对话框、PTY 终端与 tmux、SSH/WSL 目标管理、Web/手机配对、只读 GPU/低配档位、应用更新 |
 | **私有旁路通道** | 独立认证帧或本地专用通道（不进 Bridge 事件账本） | 高频流、瞬时采样或一次性敏感交接 | 语音听写音频流、本地输入预测、`studio.forkGrants` Secret 一次性内存交接 |
 
@@ -163,6 +167,10 @@ flowchart TD
 
 ---
 
+## 待实施方案
+
+[Studio Connect 与本机模型网关](../doc/README.md#proposals) 分别规划多端协作与工作主机模型服务的授权访问。两份方案中的新增能力尚未实施。现有远程使用方式见 [Web](web-ui.md)、[SSH](ssh-workspaces.md) 和 [WSL](wsl-workspaces.md)。
+
 ## 历史参考
 
-[`doc/BACKEND_FOUNDATION.md`](../doc/BACKEND_FOUNDATION.md) 与 [`doc/FRONTEND_INTEGRATION.md`](../doc/FRONTEND_INTEGRATION.md) 记录了早期落地前的基线设计，仅作历史考古参考；现行实现以本文、两篇专题与 TypeScript 契约为准。
+[`doc/BACKEND_FOUNDATION.md`](../doc/BACKEND_FOUNDATION.md) 与 [`doc/FRONTEND_INTEGRATION.md`](../doc/FRONTEND_INTEGRATION.md) 记录了早期落地前的基线设计，仅作历史考古参考；现行实现以本文、相关专题与 TypeScript 契约为准。

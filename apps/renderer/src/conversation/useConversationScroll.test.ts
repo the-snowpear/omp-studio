@@ -4,6 +4,38 @@ import { describe, expect, it, vi } from "vitest";
 import { bindTailGestures, captureAnchor, restoreAnchor, useConversationScroll } from "./useConversationScroll";
 
 describe("conversation scroll primitives", () => {
+  it("stays detached when a hidden workbench reports an empty viewport", () => {
+    const scroller = document.createElement("div");
+    scroller.innerHTML = '<div class="convo-doc"></div>';
+    const height = vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(600);
+    const total = vi.spyOn(scroller, "scrollHeight", "get").mockReturnValue(4500);
+    let resize!: () => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(read: () => void) { resize = read; }
+      observe() {}
+      disconnect() {}
+    });
+    const hook = renderHook(() => useConversationScroll({ scrollerRef: { current: scroller }, identityKey: "reader", itemCount: 12, loadingOlder: false }));
+    try {
+      act(() => hook.result.current.detachFromLatest());
+      scroller.scrollTop = 2800;
+      height.mockReturnValue(0);
+      total.mockReturnValue(0);
+      act(() => {
+        resize();
+        hook.result.current.onScroll({ currentTarget: scroller } as unknown as UIEvent<HTMLElement>);
+      });
+      height.mockReturnValue(600);
+      total.mockReturnValue(4500);
+      act(() => resize());
+      expect(hook.result.current.follow).toBe(false);
+      expect(scroller.scrollTop).toBe(2800);
+    } finally {
+      hook.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps a warm initial viewport at the tail while estimates settle, but respects upward gestures", () => {
     const scroller = document.createElement("div");
     Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2000 });
@@ -73,6 +105,29 @@ describe("conversation scroll primitives", () => {
     metrics.scrollHeight = 210;
     hook.rerender({ contentKey: "second" });
     expect(hook.result.current.hasNewContent).toBe(false);
+  });
+
+  it("returns to the top of a welcome page after a taller transcript or a user scroll", () => {
+    const scroller = document.createElement("div");
+    const scrollerRef = { current: scroller };
+    let height = 400;
+    Object.defineProperty(scroller, "scrollHeight", { get: () => height });
+    Object.defineProperty(scroller, "clientHeight", { value: 400 });
+    const hook = renderHook(({ pin, identityKey }: { pin: "top" | "bottom"; identityKey: string }) =>
+      useConversationScroll({ scrollerRef, identityKey, pin, itemCount: pin === "top" ? 0 : 1, loadingOlder: false }),
+    { initialProps: { pin: "bottom" as "top" | "bottom", identityKey: "first" } });
+    hook.rerender({ pin: "top", identityKey: "cancelled" });
+    expect(scroller.scrollTop).toBe(0);
+    height = 1200;
+    scroller.scrollTop = 200;
+    act(() => hook.result.current.onScroll({ currentTarget: scroller } as unknown as UIEvent<HTMLElement>));
+    hook.rerender({ pin: "top", identityKey: "another" });
+    expect(scroller.scrollTop).toBe(0);
+    hook.rerender({ pin: "bottom", identityKey: "history" });
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    hook.rerender({ pin: "top", identityKey: "draft" });
+    expect(scroller.scrollTop).toBe(0);
+    hook.unmount();
   });
 
   it("restores a prepended-page anchor by identity", () => {

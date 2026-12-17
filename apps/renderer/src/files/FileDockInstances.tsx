@@ -118,10 +118,14 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
   const open = useCallback(async (intent: FileOpenIntent) => {
     const current = latest.current, workspace = intent.source === "system" ? "" : intent.workspaceId ?? current.workspaceId ?? (preview ? "preview" : undefined);
     const target = intent.targetId === undefined ? current.targetId : intent.targetId;
-    if (workspace === undefined) return;
+    if (workspace === undefined) { intent.onUnavailable?.(); return; }
     let file: FileDocumentIdentity;
     try { file = preview ? previewFile(intent.path, workspace) : await inspectFileBackend(await current.resolveClient(target), { workspaceId: workspace as WorkspaceId, path: intent.path, ...(intent.source ? { source: intent.source } : {}) }); }
-    catch (cause) { setOpenError({ cause }); return; }
+    catch (cause) {
+      if (intent.onUnavailable) intent.onUnavailable();
+      else setOpenError({ cause });
+      return;
+    }
     setOpenError(undefined);
     if (intent.source) file = { ...file, source: intent.source };
     const scope = readFileScope(preview);
@@ -164,6 +168,14 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     const panel: FilePanelId = `file-view:${crypto.randomUUID()}`;
     const descriptor: FilePanelDescriptor = { ...(intent.source ? { source: intent.source } : {}), targetId: target, workspaceId: workspace, path: file.path, fileId: file.id, title: file.name, scope, ...(intent.line ? { line: intent.line } : {}), ...(intent.column ? { column: intent.column } : {}), ...(intent.fragment ? { fragment: intent.fragment, mode: "preview" } : {}) };
     const session = getFileDocument(target, file, () => latest.current.resolveClient(target), preview);
+    if (intent.onUnavailable && !session.getSnapshot().loaded) {
+      await session.load();
+      if (session.getSnapshot().error) {
+        if (!isSessionReferenced(session, preview)) releaseFileDocument(session);
+        intent.onUnavailable();
+        return;
+      }
+    }
     catalog.documents.set(catalogBufferKey(descriptor), session);
     const rect = intent.rect ?? current.view?.store.nextWindowRect({ width: 900, height: 680 });
     store.dispatch({ type: "file-open", panel, descriptor, ...(rect ? { rect } : {}), ...(intent.region ? { region: intent.region } : {}) });

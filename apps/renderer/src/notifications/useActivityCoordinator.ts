@@ -11,11 +11,13 @@ import type {
   ResidentAttention,
   ResidentSessionRow,
   ResidentsReadModel,
+  SessionId,
+  WorkspaceId,
   WorkspaceListReadModel,
 } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
-import type { ProjectHistoryCache } from "../sidebar/useProjectHistories";
-import { isPlaceholderSessionTitle } from "../sidebar/provisionalThread";
+import { isPlaceholderSessionTitle } from "../sidebar/sessionTitle";
+import type { ConversationDirectoryHub } from "../sidebar/directory/directoryHub";
 import {
   notifyLongRunningTask,
   notifyWaiting,
@@ -95,7 +97,7 @@ export interface ActivityCoordinatorInput {
   readonly residentRows: readonly ResidentSessionRow[];
   readonly workspaces: WorkspaceListReadModel | undefined;
   readonly selectedWorkspaceId: string | undefined;
-  readonly projectHistories: ProjectHistoryCache;
+  readonly directory?: Pick<ConversationDirectoryHub, "getProject"> | undefined;
   readonly notifyLongTasks: boolean;
   readonly notifyLongTaskMinutes: number;
 }
@@ -113,7 +115,7 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
     residentRows,
     workspaces,
     selectedWorkspaceId,
-    projectHistories,
+    directory,
     notifyLongTasks,
     notifyLongTaskMinutes,
   } = input;
@@ -133,7 +135,7 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
     (sessionId: string | undefined, workspaceId: string | undefined, fallback?: string): string | undefined => {
       if (fallback && !isPlaceholderSessionTitle(fallback)) return fallback;
       if (sessionId && workspaceId) {
-        const hit = projectHistories[workspaceId]?.model?.entries.find((e) => String(e.sessionId) === sessionId);
+        const hit = directory?.getProject(targetId, workspaceId as WorkspaceId)?.getEntry(sessionId as SessionId);
         if (hit?.title && !isPlaceholderSessionTitle(hit.title)) return hit.title;
       }
       if (sessionId && snapshot?.sessionId === sessionId && snapshot.sessionTitle && !isPlaceholderSessionTitle(snapshot.sessionTitle)) {
@@ -141,7 +143,7 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
       }
       return fallback;
     },
-    [projectHistories, snapshot?.sessionId, snapshot?.sessionTitle],
+    [directory, targetId, snapshot?.sessionId, snapshot?.sessionTitle],
   );
 
   const disconnected = runtimeStatus === "disconnected" || runtimeStatus === "unavailable";
@@ -161,6 +163,8 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
   }, [residentModel, residentRows, snapshot, ws, disconnected]);
 
   useEffect(() => {
+    // Focus belongs to the mounted transcript (useViewedConversation).
+    // The target owner can stay mounted while a different window is active.
     if (!isTargetOwner || preview) return;
     const scope = `target:${targetId ?? "local"}`;
     return () => {
@@ -217,7 +221,8 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
       let ending = terminal && terminal.id !== prior.terminalId ? terminal : undefined;
       if (!row.attention && prior.phase === "running" && row.phase === "idle" && !row.pendingMessages
         && !live?.retry && !live?.awaitingAsyncWork && !live?.isCompacting && !live?.isStreaming && !live?.pendingInteraction) {
-        const kind = row.lastTurnError || live?.lastTurnError ? "error" : live?.lastTurnOutcome === "completed" ? "completed" : undefined;
+        const outcome = row.lastTurnOutcome ?? live?.lastTurnOutcome;
+        const kind = row.lastTurnError || live?.lastTurnError ? "error" : outcome === "completed" ? "completed" : undefined;
         if (kind) ending = { kind, id: `legacy:${row.lastActivityAt}` };
       }
       if (!ending) continue;

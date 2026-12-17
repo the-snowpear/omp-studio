@@ -1,3 +1,4 @@
+import { IpcReads } from "../ipc-reads.js";
 import { randomUUID } from "node:crypto";
 import type { ClientContextScope, ClientEvent, ClientQueryRequest, ClientTransport, CommandName } from "@omp-studio/client-contract";
 import { parseClientCommandRequest, parseClientQueryRequest } from "@omp-studio/transport-desktop";
@@ -45,13 +46,16 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
     return entry.transport;
   };
   const connecting = new Map<string, { controller: AbortController; clearCredentials(): void }>();
-  const handle = (channel: string, action: (...args: unknown[]) => unknown): void => {
+  const reads = new IpcReads();
+  const forSender = (channel: string, action: (sender: Sender, ...args: unknown[]) => unknown): void => {
     ipc.handle(channel, (event, ...args) => {
       if (disposed || event.sender.isDestroyed() || !options.isTrusted(event.sender)) throw new Error("Untrusted remote workspace client");
       senders.add(event.sender);
-      return action(...args);
+      return action(event.sender, ...args);
     });
   };
+  const handle = (channel: string, action: (...args: unknown[]) => unknown) =>
+    forSender(channel, (_sender, ...args) => action(...args));
   const idOf = (id: unknown): string => { if (typeof id !== "string" || !id.trim()) throw new Error("Connection identity is required"); return id; };
   type RemoteAction<T> = (remote: LiveRemote, assertCurrent: () => void) => Promise<T>;
   const read = async <T>(id: unknown, action: RemoteAction<T>): Promise<T> => {
@@ -88,6 +92,7 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
   const cancelPending = async (): Promise<void> => {
     for (const attempt of connecting.values()) { attempt.controller.abort(); attempt.clearCredentials(); }
     connecting.clear();
+    for (const sender of senders) reads.dispose(sender);
     senders.clear();
     for (const entry of contexts.values()) { entry.off(); await entry.transport.close().catch(() => {}); }
     contexts.clear();
@@ -150,11 +155,12 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
     contexts.delete(String(contextId)); entry.off(); await entry.transport.close();
   });
   handle(REMOTE_CHANNELS.bootstrap, (id, contextId) => read(id, () => target(idOf(id), contextId).bootstrap()));
-  handle(REMOTE_CHANNELS.query, (id, request, contextId) => {
+  forSender(REMOTE_CHANNELS.cancelQuery, (sender, id) => reads.cancel(sender, id));
+  forSender(REMOTE_CHANNELS.query, (sender, id, request, contextId, readId) => {
     const name = idOf(id);
     const query = parseClientQueryRequest(request);
     if (query.queryName === "projects.list") return queryWorkspaces(name, query as ClientQueryRequest<"projects.list">, contextId);
-    return read(name, () => target(name, contextId).query(query));
+    return reads.run(sender, readId, signal => read(name, () => target(name, contextId).query(query, signal)));
   });
   handle(REMOTE_CHANNELS.command, async (id: unknown, request: unknown, contextId: unknown) => {
     const name = idOf(id);

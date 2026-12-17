@@ -206,6 +206,7 @@ function itemMeta(item: DrawerItem): string {
 
 export function SkillsDrawer({
   open,
+  skillRequest,
   drawerRef,
   client,
   onClose,
@@ -221,6 +222,7 @@ export function SkillsDrawer({
 }: {
   open: boolean;
   drawerRef?: RefObject<HTMLElement | null>;
+  skillRequest?: { name: string } | undefined;
   client: StudioClient;
   onClose: () => void;
   onEnabledCountChange?: (count: number) => void;
@@ -260,6 +262,15 @@ export function SkillsDrawer({
   const slotsRef = useRef(slots);
   const epochAppliedRef = useRef(0);
   slotsRef.current = slots;
+
+  // A deep link only selects the requested skill. Opening a drawer never
+  // adds a capability to the draft or runs the skill.
+  useLayoutEffect(() => {
+    if (!skillRequest) return;
+    setCat("skill");
+    setQuery(skillRequest.name);
+    setCollapsed(new Set());
+  }, [skillRequest]);
 
   const refreshEpoch = useRef(0);
   const retryTimersRef = useRef(new Set<number>());

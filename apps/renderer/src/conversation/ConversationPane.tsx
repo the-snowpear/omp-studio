@@ -228,7 +228,12 @@ export function ConversationPane({
   const restoreAnchor = !!readingAnchor(readingMemory?.reading, state.identity?.sessionId);
   // 派生自 props 的状态：在 render 内 dispatch（React 官方许可的模式），让新阶段与
   // 新快照落进同一次提交——否则总有一帧画着「上一阶段该画的东西」，那一帧就是硬切。
-  if (switchKey !== switchState.key) {
+  const sendingHere = hasBody && state.pendingUsers.length > 0;
+  if (sendingHere && (switchKey !== switchState.key || switchState.phase !== "idle")) {
+    // The editor and its first user row are the same document. Do not hold
+    // either behind the previous welcome surface or a history transition.
+    dispatchSwitch({ type: "cached", key: switchKey, restoreAnchor: false });
+  } else if (switchKey !== switchState.key) {
     // 欢迎面 → 欢迎面（新建会话回执把 identity 从 null 换成新会话）：屏上的面没变，
     // 走 identity 过场会把同一块欢迎页淡出再淡入，看起来就是闪一下重载。
     if (showWelcome && (painted.current === null || painted.current.welcome)) {
@@ -387,8 +392,8 @@ export function ConversationPane({
           {welcome ?? <EmptyConversation state={state} demo={demo} zh={zh} />}
           {planLink === undefined || planLink.attachEvenWithoutPropose !== true ? null : (
             <PlanCreatedCard
+              {...planLink}
               title={planLink.title ?? "Plan"}
-              onOpen={planLink.onOpen}
               {...(planLink.demo === true || demo === true ? { demo: true } : {})}
             />
           )}

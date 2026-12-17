@@ -25,6 +25,27 @@ describe("createConversationEngine", () => {
     await engine.reload(); expect(query).toHaveBeenCalledTimes(2); engine.dispose();
   });
 
+  it.each([true, false])("reloads a rewritten row instead of retrying an expired structural cursor (live=%s)", async live => {
+    const contentCursor = { itemId: "user", blockIndex: 1, version: "before" };
+    const partial = { ...page, items: [{ ...page.items[0], contentCursor }] };
+    const query = vi.fn().mockResolvedValueOnce(live ? { ...opened, page: partial } : partial)
+      .mockRejectedValueOnce({ code: "CURSOR_STALE", message: "updated" })
+      .mockResolvedValueOnce(live ? opened : page);
+    const engine = createConversationEngine({ preview: false, client: client(query), identity: { sessionId, runtimeEpoch: epoch },
+      canRead: true, runtimeConnected: live, previewItems: [] });
+    try {
+      engine.start();
+      await vi.waitFor(() => expect(engine.getSnapshot().rows[0]?.contentCursor).toEqual(contentCursor));
+      const signal = new AbortController().signal;
+      await engine.loadContent(contentCursor, signal);
+      expect(query.mock.calls[1]).toEqual([live ? "session.transcript.read" : "session.transcript.readPage",
+        live ? { contentCursor } : { sessionId, contentCursor }, signal]);
+      expect(engine.getSnapshot().rows[0]?.contentCursor).toBeUndefined();
+      expect(engine.getSnapshot().rows).toHaveLength(1);
+      expect(query).toHaveBeenCalledTimes(3);
+    } finally { engine.dispose(); }
+  });
+
   it.each(["page", "error"])("ignores a pre-rewind open %s after the branch reload completes", async kind => {
     let resolveOld!: (page: ConversationOpenResult) => void;
     let rejectOld!: (error: unknown) => void;
@@ -196,7 +217,7 @@ describe("createConversationEngine", () => {
   it.each(["live", "open"])("keeps image previews when %s replaces the pending bubble and the engine reopens", async mode => {
     const image = { type: "image", mimeType: "image/png", data: "aW1hZ2U=" } as const;
     const doc = { nodes: [{ type: "chip", chip: { id: "paste", kind: "image", label: "图1", image } }] } as const;
-    const item = { ...page.items[0], richText: [{ type: "image", n: 1, ref: 7 }, " Runtime text"] } as const;
+    const item = { ...page.items[0], clientSubmissionId: "send", richText: [{ type: "image", n: 1, ref: 7 }, " Runtime text"] } as const;
     const thumbStore = createMemoryThumbStore();
     let receive!: (event: never) => void;
     let visible = mode === "open";
@@ -206,7 +227,7 @@ describe("createConversationEngine", () => {
     };
     const input = { preview: false, client: source, identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [], thumbStore };
     let engine = createConversationEngine(input);
-    engine.trackPending({ requestId: "send", text: "[图1]", draft: "[图1]", status: "pending", knownItemIds: [], doc });
+    engine.trackPending({ requestId: "send", text: "[图1]", draft: "[图1]", status: "pending", sessionId, doc });
     const bubble = () => <ConversationItemView row={engine.getSnapshot().rows[0]!} sessionId={sessionId} />;
     const view = render(bubble());
     const preview = () => view.container.querySelector(".ev-thumbs img")?.getAttribute("src");
@@ -225,9 +246,14 @@ describe("createConversationEngine", () => {
       expect(view.container.textContent).toContain("Runtime text");
       expect(preview()).toBe(`data:image/png;base64,${image.data}`);
       engine.dispose();
+      // A remount can paint the saved row before its IndexedDB read finishes.
+      // Hold that read forever to verify the first render, not a later repair.
+      thumbStore.load = () => new Promise(() => {});
       engine = createConversationEngine(input);
       engine.start();
-      await vi.waitFor(() => expect(engine.getSnapshot().rows[0]).toMatchObject({ thumbs: [{ image }] }));
+      await vi.waitFor(() => expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"));
+      expect(engine.getSnapshot().rows[0]).toMatchObject({ thumbs: [{ image }] });
+      expect(engine.getSnapshot().state.restoringThumbs?.has(item.itemId)).toBe(false);
       view.rerender(bubble());
       expect(preview()).toBe(`data:image/png;base64,${image.data}`);
     } finally { view.unmount(); engine.dispose(); }
@@ -278,12 +304,17 @@ describe("createConversationEngine", () => {
   it("does not miss an in-flight preview on reopen or resurrect it after deletion", async () => {
     const store = createMemoryThumbStore();
     const thumb = { label: "图1", image: { type: "image", mimeType: "image/png", data: "cGlj" } } as const;
-    const first = store.save(sessionId, "first", [thumb]);
+    const first = store.save(sessionId, "first", [thumb], "submission-1");
+    expect(store.recent?.(sessionId, "first", "submission-1")).toEqual([thumb]);
+    expect(store.recent?.(sessionId, "first", "other-window")).toBeUndefined();
+    expect(store.recent?.("another-session", "first", "submission-1")).toBeUndefined();
     expect(await store.load(sessionId, ["first"])).toEqual({ first: [thumb] });
     await first;
-    const next = store.save(sessionId, "next", [thumb]);
+    const next = store.save(sessionId, "next", [thumb], "submission-2");
     await store.dropSession(sessionId);
     await next;
+    expect(store.recent?.(sessionId, "first", "submission-1")).toBeUndefined();
+    expect(store.recent?.(sessionId, "next", "submission-2")).toBeUndefined();
     expect(await store.load(sessionId, ["first", "next"])).toEqual({});
   });
 

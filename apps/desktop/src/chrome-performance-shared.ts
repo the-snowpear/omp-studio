@@ -1,6 +1,7 @@
 import type { MemorySample } from "@omp-studio/studio-protocol";
 export const CHROME_PERFORMANCE_CHANNEL = "omp-studio:chrome:report-performance-sample";
 export const RENDERER_COUNTERS = [
+  "frames.long", "frames.maxMs", "frames.interactions", "frames.maxInputMs",
   "conversation.engines.active", "conversation.engines.rows", "conversation.engines.listeners", "conversation.engines.openBufferEvents", "conversation.engines.openBufferBytes",
   "conversation.stores.active", "conversation.stores.rows", "conversation.stores.rowCache", "conversation.stores.listeners", "conversation.stores.published",
   "highlight.workers", "highlight.started", "highlight.running", "highlight.queued", "highlight.queueBytes", "highlight.cacheEntries", "highlight.cacheBytes", "highlight.timeouts", "highlight.crashes", "highlight.slotListeners",

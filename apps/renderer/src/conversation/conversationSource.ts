@@ -7,7 +7,7 @@ import type {
   StudioClient,
   Unsubscribe,
 } from "@omp-studio/client-contract";
-import type { AgentId, ConversationOpenResult, ConversationTarget } from "@omp-studio/studio-protocol";
+import type { AgentId, ConversationOpenResult, ConversationTarget, SessionTranscriptReadBlockInput, TranscriptContentCursor } from "@omp-studio/studio-protocol";
 
 export type ConversationSourceClient = Pick<StudioClient, "query" | "subscribe">;
 export type ConversationSourcePage = ConversationTranscriptPage | ConversationTranscriptReadPage;
@@ -23,6 +23,15 @@ export function createConversationSource(client: ConversationSourceClient) {
     },
     open(target: ConversationTarget, limit: number): Promise<ConversationOpenResult> {
       return client.query("conversation.open", { target, limit });
+    },
+    readBlock(input: SessionTranscriptReadBlockInput, signal: AbortSignal) {
+      return client.query("session.transcript.readBlock", input, signal);
+    },
+    readContent(target: ConversationTarget | undefined, sessionId: SessionId, agentId: string | undefined,
+      contentCursor: TranscriptContentCursor, signal: AbortSignal): Promise<ConversationSourcePage> {
+      if (target?.kind === "session") return client.query("session.transcript.read", { contentCursor }, signal);
+      if (target?.kind === "agent") return client.query("agent.conversation.read", { agentId: target.agentId, contentCursor }, signal);
+      return client.query("session.transcript.readPage", { sessionId, ...(agentId && { agentId: agentId as AgentId }), contentCursor }, signal);
     },
     readLiveOlder(target: ConversationTarget, cursor: OpaqueCursor, limit: number): Promise<ConversationTranscriptPage> {
       return target.kind === "session"

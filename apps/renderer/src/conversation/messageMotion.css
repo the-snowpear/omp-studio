@@ -71,6 +71,12 @@
   animation: omp-bloom-in var(--dur-slow) var(--ease-spring) backwards;
 }
 .ev-user[data-motion="arrive"] > .ev-head { animation: var(--motion-fade); }
+/* The author has already seen these words in the editor. Settle them at
+   full opacity so the first frame also exposes the cancellation affordance. */
+.ev-user[data-motion="arrive"][data-submission] > .ev-copy-host {
+  --breathe-from: 0.98;
+  animation: omp-breathe var(--dur) var(--ease-spring) backwards;
+}
 
 /* ---------- A reply arriving --------------------------------------------------
    The avatar settles in on a spring, the name and time follow it, then the

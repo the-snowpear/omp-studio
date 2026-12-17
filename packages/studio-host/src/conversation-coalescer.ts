@@ -1,15 +1,26 @@
-import { CONVERSATION_LIMITS, type ConversationRuntimeEvent, type ConversationToolProgress, type StudioEventEnvelope } from "@omp-studio/studio-protocol";
+import { CONVERSATION_LIMITS, mergeWorkTape, type ConversationRuntimeEvent, type StudioEventEnvelope } from "@omp-studio/studio-protocol";
 
 type Envelope = StudioEventEnvelope<ConversationRuntimeEvent>;
+export type ToolUpdate = Extract<ConversationRuntimeEvent, { kind: "conversation.tool.updated" }>;
+
+/** A tool update describes a patch, never an implicit clear of silent domains. */
+export function toolUpdateMetadata(previous: ToolUpdate | undefined, next: ToolUpdate): ToolUpdate {
+  const { output: _text, ...event } = next;
+  const patch: ToolUpdate = { ...event, ...mergeWorkTape(previous, next) };
+  for (const key of ["presentation", "progress", "replies", "images", "askPreview", "argsPreview", "toolProjection", "metadataTruncated"] as const) {
+    if (next[key] === undefined && previous?.[key] !== undefined) Object.assign(patch, { [key]: previous[key] });
+  }
+  if (next.updateMode === "append" && previous?.outputGap && !next.outputGap) patch.outputGap = previous.outputGap;
+  return patch;
+}
+
 type Group = {
   last: Envelope;
   chunks: string[];
   bytes: number;
   truncated: boolean;
   hasOutput: boolean;
-  presentation?: "reply";
-  progress?: ConversationToolProgress;
-  replies?: readonly string[];
+  metadata?: ToolUpdate;
   items: number;
   retainedBytes: number;
   ascii: boolean;
@@ -49,10 +60,12 @@ const payload = (event: ConversationRuntimeEvent): string => event.kind === "con
 function adjacent(a: ConversationRuntimeEvent, b: ConversationRuntimeEvent): boolean {
   if (a.sessionId !== b.sessionId || !("turnId" in a) || !("turnId" in b) || a.turnId !== b.turnId) return false;
   if (a.kind === "conversation.message.delta" && b.kind === a.kind) {
-    return a.messageId === b.messageId && a.blockId === b.blockId && a.blockType === b.blockType;
+    return b.updateMode !== "replace" && a.messageId === b.messageId && a.blockId === b.blockId && a.blockType === b.blockType;
   }
   return a.kind === "conversation.tool.updated" && b.kind === a.kind && a.toolCallId === b.toolCallId
+    && a.messageId === b.messageId && a.jobId === b.jobId
     && a.updateMode === "append" && b.updateMode === "append"
+    && (!a.toolProjection || !b.toolProjection || a.toolProjection === b.toolProjection)
     // Replay's last-event truncated flag must not change through grouping.
     && a.truncated === b.truncated;
 }
@@ -137,16 +150,15 @@ export class ConversationCoalescer {
     const last = this.#tail;
     // Limit either kind to the smaller delta budget. A group cannot create an
     // oversized wire event; a replace always remains an independent baseline.
-    if (last !== undefined && last.ascii && ascii && adjacent(last.last.event, event) && last.bytes + textBytes <= CONVERSATION_LIMITS.DELTA_MAX_BYTES) {
+    if (last !== undefined && last.ascii && ascii && adjacent(last.last.event, event) && last.bytes + textBytes <= CONVERSATION_LIMITS.DELTA_MAX_BYTES
+      && last.retainedBytes + bytes <= CONVERSATION_LIMITS.PAGE_MAX_BYTES) {
       last.last = envelope;
       last.chunks.push(text);
       last.bytes += textBytes;
       last.truncated ||= event.kind === "conversation.tool.updated" && event.truncated === true;
-      last.hasOutput ||= "output" in event;
       if (event.kind === "conversation.tool.updated") {
-        if (event.presentation !== undefined) last.presentation = event.presentation;
-        if (event.progress !== undefined) last.progress = event.progress;
-        if (event.replies !== undefined) last.replies = event.replies;
+        last.hasOutput ||= event.output !== undefined;
+        last.metadata = toolUpdateMetadata(last.metadata, event);
       }
       last.items++; last.retainedBytes += bytes;
     } else {
@@ -155,10 +167,8 @@ export class ConversationCoalescer {
         chunks: [text],
         bytes: textBytes,
         truncated: event.kind === "conversation.tool.updated" && event.truncated === true,
-        hasOutput: "output" in event,
-        ...(event.kind === "conversation.tool.updated" && event.presentation !== undefined ? { presentation: event.presentation } : {}),
-        ...(event.kind === "conversation.tool.updated" && event.progress !== undefined ? { progress: event.progress } : {}),
-        ...(event.kind === "conversation.tool.updated" && event.replies !== undefined ? { replies: event.replies } : {}),
+        hasOutput: event.kind === "conversation.tool.updated" && event.output !== undefined,
+        ...(event.kind === "conversation.tool.updated" && { metadata: toolUpdateMetadata(undefined, event) }),
         items: 1,
         retainedBytes: bytes,
         ascii,
@@ -208,12 +218,9 @@ export class ConversationCoalescer {
         ? { ...original, delta: group.chunks.join("") }
         : original.kind === "conversation.tool.updated"
           ? {
-              ...original,
+              ...group.metadata!,
               ...(group.hasOutput ? { output: group.chunks.join("") } : {}),
               ...(group.truncated ? { truncated: true } : {}),
-              ...(group.presentation !== undefined ? { presentation: group.presentation } : {}),
-              ...(group.progress !== undefined ? { progress: group.progress } : {}),
-              ...(group.replies !== undefined ? { replies: group.replies } : {}),
             }
           : original;
       this.#outbox.push({ ...group.last, event });

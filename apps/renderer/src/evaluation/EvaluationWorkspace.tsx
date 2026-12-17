@@ -423,7 +423,7 @@ export function EvaluationPage({
     setPlan(undefined);
   };
   const review = () =>
-    void action(async () => {
+    void action(async current => {
       if (!draft) return;
       if ("models" in draft && !draft.models.length)
         throw new Error(t("请选择至少一个模型。", "Select at least one model."));
@@ -447,11 +447,10 @@ export function EvaluationPage({
         setRevising(false);
         return;
       }
-      setPlan(
-        preview
-          ? previewEvaluationPlan(draft)
-          : await invoke("evaluations.prepare", { workspaceId: workspaceId!, spec: draft }),
-      );
+      const next = preview
+        ? previewEvaluationPlan(draft)
+        : await invoke("evaluations.prepare", { workspaceId: workspaceId!, spec: draft });
+      if (current === epoch.current) setPlan(next);
     });
   const start = () =>
     void action(async () => {
@@ -695,7 +694,7 @@ export function EvaluationPage({
             </button>
             <button
               className="btn primary"
-              disabled={busy || (!preview && !context?.available)}
+              disabled={busy || (!preview && !workspaceId)}
               onClick={create}
             >
               <Icon name="plus" />
@@ -703,7 +702,7 @@ export function EvaluationPage({
             </button>
           </div>
         </header>
-        {archiveActivity ? <section className="eval-archive-activity" aria-label={t("归档调用分析", "Archive call analysis")}><header className="eval-board-title"><span className="eval-tile tone-accent" aria-hidden="true"><Icon name="chart" /></span><span><strong>{t("归档调用分析", "Archive call analysis")}</strong><small>{t("当前工作区已归档会话中的工具调用、错误与转录搜索。", "Tool calls, errors and transcript search across archived sessions in this workspace.")}</small></span></header><ArchiveActivityPane client={client} sessionId={sessionId} scope="workspace" active available={context?.available === true} /></section> : null}
+        {archiveActivity ? <section className="eval-archive-activity" aria-label={t("归档调用分析", "Archive call analysis")}><header className="eval-board-title"><span className="eval-tile tone-accent" aria-hidden="true"><Icon name="chart" /></span><span><strong>{t("归档调用分析", "Archive call analysis")}</strong><small>{t("当前工作区已归档会话中的工具调用、错误与转录搜索。", "Tool calls, errors and transcript search across archived sessions in this workspace.")}</small></span></header><ArchiveActivityPane client={client} sessionId={sessionId} scope="workspace" active available={preview || Boolean(sessionId)} /></section> : null}
         {error ? (
           <div className="eval-message error" role="alert">
             <Icon name="alert-c" />
@@ -739,7 +738,7 @@ export function EvaluationPage({
               {context?.reason ??
                 (!workspaceId
                   ? t("选择工作区后即可配置评测。", "Choose a workspace to configure evaluations.")
-                  : t("正在连接评测运行环境…", "Connecting the evaluation runtime…"))}
+                  : t("模型来自本地配置，尚未验证。生成计划时会检查运行环境，确认后才开始评测。", "Models from local settings are unverified. Review checks the runtime. Evaluation starts only after confirmation."))}
             </span>
             <button className="btn small" onClick={onOpenDiagnostics}>
               {t("诊断中心", "Diagnostics")}
@@ -807,7 +806,7 @@ export function EvaluationPage({
               </span>
               <button
                 className="btn primary"
-                disabled={busy || (!preview && !context?.available)}
+                disabled={busy || (!preview && !workspaceId)}
                 onClick={review}
               >
                 <Icon name={revising ? "save" : "check"} />
@@ -1302,7 +1301,7 @@ export function EvaluationPage({
             </p>
             <button
               className="btn primary"
-              disabled={busy || (!preview && !context?.available)}
+              disabled={busy || (!preview && !workspaceId)}
               onClick={create}
             >
               <Icon name="plus" />

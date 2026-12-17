@@ -17,6 +17,7 @@ import type { SessionRewindFileChange, SessionRewindPreview } from "../generated
 import { runtimeText } from "../locale";
 import { persistActiveLeaf, StudioTreeService } from "./tree-service";
 import type { SessionRewindTargetOptions } from "../generated/contracts/session-tree";
+import { submissionFields } from "./turn-submissions";
 import { USER_INTERRUPT_LABEL } from "../../session/messages";
 
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -270,6 +271,7 @@ export class StudioRewindService {
 					? {
 							type: "custom",
 							customType: "studio-rewound-turn",
+							...submissionFields(before),
 							data: before.id,
 							id: crypto.randomUUID(),
 							parentId: landing,

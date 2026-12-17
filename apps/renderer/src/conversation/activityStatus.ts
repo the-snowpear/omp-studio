@@ -69,8 +69,8 @@ export function shortenDetail(value: string, maxChars = DETAIL_MAX_CHARS): strin
   return `${collapsed.slice(0, maxChars - 1)}…`;
 }
 
-function toolDetail(tool: LiveTool): string {
-  const target = toolTarget(tool);
+function toolDetail(tool: LiveTool, zh: boolean): string {
+  const target = toolTarget(tool, zh);
   if (target === "") return "";
   return shortenDetail(isPathKind(toolKind(tool)) ? fileBase(target) : target);
 }
@@ -425,7 +425,7 @@ export function deriveActivityStatus(input: {
       const kind = toolKind(tool);
       const pair = KIND_VERB[kind];
       const label = pair ? (zh ? pair[0] : pair[1]) : (zh ? `正在执行 ${toolLabel(tool)}` : `Running ${toolLabel(tool)}`);
-      const detail = toolDetail(tool);
+      const detail = toolDetail(tool, zh);
       const fileMeta = detail === "" ? undefined : toolHeaderFileMeta(tool);
       return {
         phase: "tool",

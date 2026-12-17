@@ -50,8 +50,10 @@ export class StudioClientImpl implements StudioClient {
   private closed = false;
   private transportUnsubscribe: Unsubscribe | null = null;
   private bootstrapPromise: Promise<ClientBootstrap> | null = null;
+  private baseline: ClientBootstrap | undefined;
   private bootstrapping = false;
   private transportGeneration = 0;
+  private linkInterrupted = false;
   private readonly bufferedEvents: ClientEvent[] = [];
   private readonly listeners: RendererSubscription[] = [];
   private readonly stateListeners: Array<(state: ClientState) => void> = [];
@@ -62,8 +64,11 @@ export class StudioClientImpl implements StudioClient {
     this.ids = ids;
     this.state = createInitialClientState();
     this.offConnection = transport.onConnectionChange?.(connected => {
+      // Recoverable transports own their logical subscription. Removing it
+      // also cancels the WebSocket retry that will signal connected=true.
+      this.linkInterrupted = !connected;
       if (connected) void this.bootstrap().catch(() => {});
-      else this.transportLost("Connection interrupted");
+      else this.invalidateBaseline("Connection interrupted");
     });
   }
 
@@ -71,6 +76,9 @@ export class StudioClientImpl implements StudioClient {
   getState(): ClientState {
     return this.state;
   }
+
+  /** The last verified baseline belongs only to this transport generation. */
+  currentBootstrap(): ClientBootstrap | undefined { return this.baseline; }
 
   async openContext(scope: ClientContextScope): Promise<StudioClientImpl> {
     this.assertOpen();
@@ -97,6 +105,7 @@ export class StudioClientImpl implements StudioClient {
             message: `Client contract mismatch: expected ${CLIENT_CONTRACT_VERSION}, received ${String(bootstrap.contractVersion)}`,
           } satisfies ClientError;
         }
+        this.baseline = bootstrap;
         this.applyAction({ type: "bootstrap.set", bootstrap, occurredAt: this.ids.now() });
         const pending = this.bufferedEvents.splice(0);
         for (const event of pending) {
@@ -131,9 +140,13 @@ export class StudioClientImpl implements StudioClient {
     return this.bootstrap();
   }
 
-  async query<TName extends QueryName>(name: TName, input: QueryInput<TName>): Promise<QueryResult<TName>> {
+  async query<TName extends QueryName>(name: TName, input: QueryInput<TName>, signal?: AbortSignal): Promise<QueryResult<TName>> {
     this.assertOpen();
-    const response = await this.transport.query({ queryName: name, input });
+    signal?.throwIfAborted();
+    const generation = this.transportGeneration;
+    const response = await this.transport.query({ queryName: name, input }, ...signal ? [signal] : []);
+    signal?.throwIfAborted();
+    if (generation !== this.transportGeneration) throw { code: "TRANSPORT_ERROR", message: "The previous connection expired." };
     if (!response.ok) {
       throw response.error;
     }
@@ -222,10 +235,24 @@ export class StudioClientImpl implements StudioClient {
     };
   }
 
+  /** Subscribe to transport-level event-stream readiness notifications (e.g. WebSocket ready). */
+  onEventsReady(listener: () => void): Unsubscribe {
+    if (this.closed) return () => {};
+    return this.transport.onEventsReady?.(listener) ?? (() => {});
+  }
+
   /** A lost transport is not evidence that an accepted operation failed. */
   transportLost(reason: string): void {
     if (this.closed) return;
+    this.transportUnsubscribe?.();
+    this.transportUnsubscribe = null;
+    this.linkInterrupted = false;
+    this.invalidateBaseline(reason);
+  }
+
+  private invalidateBaseline(reason: string): void {
     this.transportGeneration++;
+    this.baseline = undefined;
     this.bootstrapPromise = null;
     this.bootstrapping = false;
     this.bufferedEvents.length = 0;
@@ -237,6 +264,7 @@ export class StudioClientImpl implements StudioClient {
       return;
     }
     this.closed = true;
+    this.baseline = undefined;
     this.offConnection?.();
     this.applyAction({ type: "close" });
     this.transportUnsubscribe?.();
@@ -253,18 +281,19 @@ export class StudioClientImpl implements StudioClient {
   }
 
   private ensureSubscribed(): void {
-    if (this.transportUnsubscribe === null) {
-      this.transportUnsubscribe = this.transport.subscribe({ scope: "all" }, (event) => {
-        if (this.bootstrapping) {
-          this.bufferedEvents.push(event);
-          return;
-        }
-        if (this.state.connection.phase === "initial") {
-          return;
-        }
-        this.applyAction({ type: "event", event });
-      });
-    }
+    if (this.transportUnsubscribe !== null) return;
+    // A logical subscription survives a recoverable disconnect. Only its
+    // explicit unsubscribe makes all subsequent callbacks stale.
+    let active = true;
+    const unsubscribe = this.transport.subscribe({ scope: "all" }, (event) => {
+      if (!active || this.linkInterrupted || this.closed) return;
+      if (this.bootstrapping) {
+        this.bufferedEvents.push(event);
+        return;
+      }
+      if (this.state.connection.phase !== "initial") this.applyAction({ type: "event", event });
+    }, { acceptHistoryChanged: true });
+    this.transportUnsubscribe = () => { active = false; unsubscribe(); };
   }
 
   private applyAction(action: ClientAction): void {
@@ -272,12 +301,14 @@ export class StudioClientImpl implements StudioClient {
     const next = reduceClientState(this.state, action);
     if (next !== this.state) {
       this.state = next;
-      // Streaming conversation updates and computer frames only advance the
-      // transport cursor (unless stateVersion or resyncRequired also changed).
+      // Directory changes, conversation updates and computer frames usually
+      // advance only the cursor. Gaps and authority changes still reach the shell.
       // Notify the scoped event consumers, not every global shell subscriber.
       const streamProgressOnly =
         action.type === "event"
-        && (action.event.kind === "computer.changed" || action.event.kind === "conversation.changed")
+        && (action.event.kind === "computer.changed"
+          || action.event.kind === "conversation.changed"
+          || action.event.kind === "history.changed")
         && next.entities === previous.entities
         && next.commands === previous.commands
         && next.connection.stateVersion === previous.connection.stateVersion

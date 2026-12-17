@@ -614,7 +614,7 @@ function Transcript({ client, sessionId, runtimeEpoch, connected, keyboard }: {
           })}
         </div>
         : row.type === "assistant" ? <article key={timelineRowKey(row)} className="m-ai">
-          {row.segments.map(segment => segment.type === "text" ? <MarkdownText key={segment.key} text={segment.text} streaming={segment.streaming ?? false} />
+          {row.segments.map(segment => segment.type === "text" ? <MarkdownText preset="main-conversation" key={segment.key} text={segment.text} streaming={segment.streaming ?? false} />
             : segment.type === "batch" ? <ToolBatch key={segment.key} tools={segment.tools} /> : null)}
         </article> : null)}
     </div>

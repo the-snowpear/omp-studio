@@ -24,7 +24,7 @@ export type ConversationPanelId = `conversation:${string}`;
 export const conversationPanelId = (viewId: string): ConversationPanelId => `conversation:${viewId}`;
 export const isConversationPanelId = (id: string): id is ConversationPanelId => id.startsWith("conversation:");
 export type DiagramPanelId = `diagram-view:${string}`;
-export type DiagramPanelDescriptor = { code: string };
+export type DiagramPanelDescriptor = { code: string; kind?: "mermaid" | "svg" | "chart"; title?: string };
 export const isDiagramPanelId = (id: string): id is DiagramPanelId => id.startsWith("diagram-view:");
 /** One `/tan` side task, popped out of the conversation; follows the live tan entity. */
 export type TanPanelId = `tan-view:${string}`;

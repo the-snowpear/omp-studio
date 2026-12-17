@@ -1,9 +1,33 @@
 import { execFile } from "node:child_process";
+import { Worker } from "node:worker_threads";
+import { windowsProcessBinary } from "./windows-process.js";
 
 type WorkingSets = ReadonlyMap<number, number>;
 const pending = new Map<string, Promise<WorkingSets>>();
 
-function probeWorkingSets(pids: readonly number[]): Promise<WorkingSets> {
+const memoryWorker = new URL("data:text/javascript," + encodeURIComponent(`
+import { parentPort, workerData } from "node:worker_threads";
+import { createRequire } from "node:module";
+const { binary, pids } = workerData;
+const api = createRequire(binary)(binary);
+const rows = [];
+for (const pid of pids) {
+  const kib = api.privateWorkingSet(pid);
+  if (kib !== undefined) rows.push([pid, kib]);
+}
+parentPort.postMessage(rows);
+`));
+
+function nativeSample(pids: readonly number[]): Promise<WorkingSets> {
+  return new Promise(resolve => {
+    const worker = new Worker(memoryWorker, { name: "studio-memory", execArgv: [],
+      workerData: { binary: windowsProcessBinary, pids } });
+    worker.once("message", rows => resolve(new Map(rows)));
+    worker.once("error", () => resolve(new Map()));
+  });
+}
+
+export function legacyWorkingSets(pids: readonly number[]): Promise<WorkingSets> {
   const requested = new Set(pids);
   const filter = pids.map(pid => `IDProcess = ${pid}`).join(" OR ");
   // WorkingSetPrivate is resident, unshared physical memory in bytes, not commit.
@@ -39,7 +63,7 @@ try {
 }
 
 /** Best-effort private resident working sets in KiB; unavailable PIDs are absent. */
-export function windowsPrivateWorkingSets(pids: readonly number[]): Promise<ReadonlyMap<number, number>> {
+export function windowsPrivateWorkingSets(pids: readonly number[], sample = windowsProcessBinary ? nativeSample : legacyWorkingSets): Promise<WorkingSets> {
   // Only OS PID numbers may enter the PowerShell/WQL expression.
   const requested = [...new Set(pids.filter(pid => Number.isInteger(pid) && pid > 0 && pid <= 0xffff_ffff))]
     .sort((a, b) => a - b);
@@ -47,7 +71,7 @@ export function windowsPrivateWorkingSets(pids: readonly number[]): Promise<Read
   const key = requested.join(",");
   let result = pending.get(key);
   if (!result) {
-    result = probeWorkingSets(requested).finally(() => { pending.delete(key); });
+    result = sample(requested).finally(() => { pending.delete(key); });
     pending.set(key, result);
   }
   return result;

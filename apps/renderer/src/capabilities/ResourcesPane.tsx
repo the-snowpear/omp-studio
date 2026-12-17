@@ -61,13 +61,16 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
   const protocol = PROTOCOLS.find(item => uri.trim().startsWith(`${item.scheme}://`));
   const hasTarget = !!protocol && (protocol.scheme === "proc" || protocol.scheme === "omp" || protocol.scheme === "mr" || protocol.scheme === "git" || protocol.scheme === "session" || uri.trim().length > protocol.scheme.length + 3);
   const targetUri = initialUri ?? uri;
-  const resourceScheme = targetUri.split(":", 1)[0];
+  const resourceScheme = targetUri.split(":", 1)[0]?.toLowerCase();
   const mergeRequest = resourceScheme === "mr";
-  const internalDocument = mergeRequest || resourceScheme === "git" || resourceScheme === "session";
+  const internalDocument = mergeRequest || resourceScheme === "git" || resourceScheme === "session"
+    || resourceScheme === "omp" || /^local:\/\/.+\.(?:md|markdown)$/iu.test(targetUri);
+  const definition = PROTOCOLS.find(item => item.scheme === resourceScheme);
+  const output = resourceScheme === "artifact" || /^local:\/\/.+\.log$/iu.test(targetUri);
   const internalLabel = resourceScheme === "git" ? (zh ? "Git 资源" : "Git resource")
     : resourceScheme === "session" ? (zh ? "会话记录" : "Session transcript")
       : mergeRequest ? (zh ? "GitLab 合并请求" : "GitLab merge request")
-        : (zh ? "资源输出" : "Resource output");
+        : output || !definition ? (zh ? "资源输出" : "Resource output") : definition.title[zh ? 0 : 1];
 
   useEffect(() => {
     const generation = ++epoch.current;
@@ -101,7 +104,7 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
       }
       if (generation !== epoch.current) return;
       if (!cursor) logStyles.current.clear();
-      const log = initialUri && !internalDocument && !result.image ? displayLog(result.text, logStyles.current.get(result.offset)) : undefined;
+      const log = initialUri && (output || resourceScheme === "proc") && !result.image ? displayLog(result.text, logStyles.current.get(result.offset)) : undefined;
       if (log && result.nextOffset !== undefined) logStyles.current.set(result.nextOffset, log.endStyle);
       setLoaded({ page: result, log }); setPreviousOffsets(cursor?.previous ?? []);
       setRecent(current => [result.uri, ...current.filter(item => item !== result.uri)].slice(0, 12));
@@ -121,8 +124,8 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
   if (initialUri) {
     const loading = checking || busy;
     empty = !error && <WorkspaceEmpty icon={mergeRequest || resourceScheme === "git" ? "branch" : resourceScheme === "session" ? "message" : "console"} title={loading
-      ? (mergeRequest ? (zh ? "正在读取合并请求" : "Loading merge request") : resourceScheme === "session" ? (zh ? "正在读取会话" : "Loading session") : resourceScheme === "git" ? (zh ? "正在读取 Git 信息" : "Loading Git details") : (zh ? "正在读取日志" : "Loading log"))
-      : (mergeRequest ? (zh ? "合并请求暂不可用" : "Merge request unavailable") : resourceScheme === "session" ? (zh ? "会话暂不可用" : "Session unavailable") : resourceScheme === "git" ? (zh ? "Git 资源暂不可用" : "Git resource unavailable") : (zh ? "日志暂不可用" : "Log unavailable"))}>
+      ? (mergeRequest ? (zh ? "正在读取合并请求" : "Loading merge request") : resourceScheme === "session" ? (zh ? "正在读取会话" : "Loading session") : resourceScheme === "git" ? (zh ? "正在读取 Git 信息" : "Loading Git details") : output ? (zh ? "正在读取日志" : "Loading log") : (zh ? "正在读取资源" : "Loading resource"))
+      : (mergeRequest ? (zh ? "合并请求暂不可用" : "Merge request unavailable") : resourceScheme === "session" ? (zh ? "会话暂不可用" : "Session unavailable") : resourceScheme === "git" ? (zh ? "Git 资源暂不可用" : "Git resource unavailable") : output ? (zh ? "日志暂不可用" : "Log unavailable") : (zh ? "资源暂不可用" : "Resource unavailable"))}>
       {loading ? initialUri : unavailable}
     </WorkspaceEmpty>;
   } else {
@@ -134,7 +137,7 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
   // A one-page internal document needs no pager; its range moves into the footer.
   const paged = !!page && (previousOffsets.length > 0 || page.nextOffset !== undefined);
   const pageLabel = page ? `${zh ? `第 ${previousOffsets.length + 1} 页` : `Page ${previousOffsets.length + 1}`} · ${page.total ? page.offset + 1 : 0}-${page.nextOffset ?? page.total} / ${page.total}${page.truncated && page.nextOffset === undefined ? (zh ? " · 内容已截断" : " · Truncated") : ""}` : "";
-  const schemeIcon: IconName = mergeRequest ? "pull-request" : resourceScheme === "git" ? "branch" : resourceScheme === "session" ? "message" : "console";
+  const schemeIcon: IconName = mergeRequest ? "pull-request" : output ? "console" : definition?.icon ?? "file";
 
   const content = <>
     {error && <div className="resources-notice is-error" role="alert"><Icon name="alert-c" /><div>
@@ -148,7 +151,7 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
       </header>}
       {page.image && <figure className="resources-image"><img alt={page.uri} src={`data:${page.image.mimeType};base64,${page.image.data}`} /></figure>}
       {(page.text || !page.image) && (initialUri
-        ? internalDocument ? <article className="resources-internal-doc" key={`${page.uri}:${page.offset}`}><MarkdownText text={page.text} /></article> : <ResourceTextView key={page.offset} uri={page.uri} text={page.text} log={loaded?.log} label={zh ? "资源正文" : "Resource content"} readOnly />
+        ? internalDocument ? <article className="resources-internal-doc" key={`${page.uri}:${page.offset}`}><MarkdownText preset="resource-viewer" text={page.text} /></article> : <ResourceTextView key={page.offset} uri={page.uri} text={page.text} log={loaded?.log} label={zh ? "资源正文" : "Resource content"} readOnly />
         : <CapabilityEditor value={page.text} label={zh ? "资源正文" : "Resource content"} language={resourceLanguage(page.uri)} readOnly className="resources-text-editor" />)}
       {!initialUri || paged ? <div className="resources-pagination" style={{ "--progress": page.total ? `${Math.round(((page.nextOffset ?? page.total) / page.total) * 100)}%` : "0%" } as CSSProperties}>
         <span>{pageLabel}</span>
@@ -170,7 +173,7 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
   </>;
 
   if (initialUri) return <section className="resources-reader resources-window resources-log" aria-label={internalLabel} aria-busy={checking || busy}>
-    <header className="resources-log-header" data-scheme={internalDocument ? resourceScheme : "log"}>
+    <header className="resources-log-header" data-scheme={output ? "log" : resourceScheme}>
       <span className="resources-log-icon" aria-hidden="true"><Icon name={schemeIcon} /></span>
       <div><span className="resources-log-label">{internalLabel}</span><h3>{initialUri}</h3></div>
       {preview && marks && <span className="resources-demo">{zh ? "演示" : "Demo"}</span>}

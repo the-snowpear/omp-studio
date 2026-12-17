@@ -24,14 +24,14 @@ export async function readPairedDevices(path: string): Promise<RememberedWebSess
 export async function resolveDesktopHostMode({ stateDirectory, env }: {
   stateDirectory: string;
   env: NodeJS.ProcessEnv;
-}): Promise<"in-process" | "standalone"> {
+}): Promise<"exclusive" | "standalone"> {
   const override = env.OMP_STUDIO_HOST_MODE;
-  if (override === "in-process" || override === "standalone") return override;
+  if (override === "standalone") return override;
   const web = join(stateDirectory, "web");
   const [listener, local, lan] = await Promise.all([
     readListenerConfig(join(web, "listener.json")),
     readPairedDevices(join(web, "local-devices.json")),
     readPairedDevices(join(web, "lan-devices.json")),
   ]);
-  return listener.ip || local.length || lan.length ? "standalone" : "in-process";
+  return listener.ip || local.length || lan.length ? "standalone" : "exclusive";
 }

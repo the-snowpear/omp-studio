@@ -92,7 +92,132 @@ export interface ConversationAtomReference {
 
 export type ConversationAtomReferences = Readonly<Record<string, ConversationAtomReference>>;
 
-export type ConversationContentBlock =
+export const CONTENT_PARTS = ["text", "thinking", "arguments", "output", "data"] as const;
+
+export type ContentPart = (typeof CONTENT_PARTS)[number];
+
+export type UnavailableReason = "binary_image" | "source_missing" | "evicted" | "unsupported";
+
+/** A first-party projection assertion, independent of the variable-sized payload. */
+export type ToolProjection = "native-v1" | "mcp-v1" | "mcp-summary";
+
+export interface FieldSanitizationNote {
+	readonly hasRedactions?: true;
+	readonly mediaStripped?: true;
+	readonly unsupportedStripped?: true;
+}
+
+export interface ToolOutputGap {
+	readonly mode: "tail" | "head-tail";
+	readonly elidedHeadBytes?: number;
+	readonly elidedMiddleBytes?: number;
+}
+
+export interface ToolChangeSummary {
+	readonly state: "confirmed" | "preview" | "empty" | "incomplete";
+	readonly files: readonly {
+		readonly path: string;
+		readonly op: "create" | "update" | "delete" | "move";
+		readonly add?: number;
+		readonly del?: number;
+		readonly replacements?: number;
+		readonly partial?: true;
+	}[];
+	readonly omittedFiles?: number;
+}
+
+export interface ToolMediaSummary {
+	readonly inlineCount: number;
+	readonly omittedCount: number;
+	readonly totalCount: number;
+	readonly frameRefTotal: number;
+	readonly frameRefsOmitted?: number;
+}
+
+export interface DeferredContentRef {
+	readonly toolProjection?: ToolProjection;
+	readonly ref: string;
+	readonly version: string;
+	readonly totalBytes: number;
+	readonly part: ContentPart;
+	readonly source: "runtime" | "archive";
+}
+
+export type ContentOmission =
+	| {
+			readonly state: "deferred";
+			readonly ref: DeferredContentRef;
+	  }
+	| {
+			readonly state: "unavailable";
+			readonly reason: UnavailableReason;
+			readonly ref?: never;
+	  }
+	| {
+			readonly state: "redacted";
+			readonly ref?: never;
+	  };
+
+export type ContentOmissions = Partial<Record<ContentPart, ContentOmission>>;
+
+/** Structural continuation of one public item, independent of the history cursor. */
+export interface TranscriptContentCursor {
+	readonly itemId: string;
+	readonly blockIndex: number;
+	readonly version: string;
+}
+
+export interface ContentLocation {
+	readonly itemId: string;
+	readonly blockIndex?: number;
+	readonly toolCallId?: string;
+	readonly part: ContentPart;
+}
+
+export const READ_BLOCK_MIN_ENCODED_BYTES = 16 * 1024;
+
+export const READ_BLOCK_DEFAULT_ENCODED_BYTES = 384 * 1024;
+
+export const READ_BLOCK_MAX_ENCODED_BYTES = 512 * 1024;
+
+export interface SessionTranscriptReadBlockBase {
+	readonly sessionId: SessionId;
+	readonly agentId?: AgentId;
+	readonly childSessionId?: SessionId;
+	/** UTF-8 byte offset in the public projection, never in its JSON envelope. */
+	readonly offset?: number;
+	readonly maxEncodedBytes?: number;
+}
+
+export interface SessionTranscriptReadBlockByRef extends SessionTranscriptReadBlockBase {
+	readonly ref: string;
+	readonly version: string;
+	readonly relocate?: never;
+}
+
+export interface SessionTranscriptReadBlockByRelocate extends SessionTranscriptReadBlockBase {
+	readonly relocate: ContentLocation & {
+		readonly previousVersion?: string;
+	};
+	readonly ref?: never;
+	readonly version?: never;
+}
+
+export type SessionTranscriptReadBlockInput = SessionTranscriptReadBlockByRef | SessionTranscriptReadBlockByRelocate;
+
+export interface SessionTranscriptReadBlockResult extends DeferredContentRef {
+	readonly argumentsVerbatim?: true;
+	readonly text: string;
+	readonly offset: number;
+	readonly nextOffset?: number;
+	readonly truncated: boolean;
+	readonly restartedFromZero?: true;
+}
+
+export type ConversationContentBlock = {
+	omissions?: ContentOmissions;
+	sanitizations?: Partial<Record<ContentPart, FieldSanitizationNote>>;
+} & (
 	| {
 			type: "text";
 			text: string;
@@ -109,6 +234,9 @@ export type ConversationContentBlock =
 	  }
 	| {
 			type: "toolCall";
+			parentToolCallId?: string;
+			argumentsVerbatim?: true;
+			toolProjection?: ToolProjection;
 			presentation?: "reply";
 			toolCallId: string;
 			toolName: string;
@@ -117,13 +245,19 @@ export type ConversationContentBlock =
 	  }
 	| {
 			type: "toolResult";
+			messageId?: string;
+			toolProjection?: ToolProjection;
+			changesSummary?: ToolChangeSummary;
+			mediaSummary?: ToolMediaSummary;
+			outputGap?: ToolOutputGap;
 			toolCallId: string;
 			toolName?: string;
 			output?: string;
 			data?: JsonValue;
 			isError: boolean;
 			truncated?: boolean;
-	  };
+	  }
+);
 
 /** One-based index; each sibling resolves to its latest active content leaf. */
 export interface ConversationBranchNav {
@@ -185,6 +319,14 @@ export interface RefusalDumpSummary {
 	readonly dumpPath?: string;
 }
 
+/** A public, display-only tail of an argument still being generated. */
+export interface StreamingToolArgsPreview {
+	readonly key: string;
+	readonly text: string;
+	readonly targetPath?: string;
+	readonly truncated?: boolean;
+}
+
 export interface StreamingAskPreview {
 	readonly title?: string;
 	readonly partial: boolean;
@@ -197,12 +339,15 @@ export interface StreamingAskPreview {
 }
 
 export type ConversationMessageItem = {
+	/** Durable, source-session scoped identity of the submitted user row (turn.submit v3). */
+	clientSubmissionId?: string;
 	kind: "message";
 	itemId: string;
 	parentId: string | null;
 	createdAt: string;
 	role: ConversationRole;
 	content: readonly ConversationContentBlock[];
+	contentCursor?: TranscriptContentCursor;
 	richText?: readonly RichTextPart[];
 	atomReferences?: ConversationAtomReferences;
 	excludeFromContext?: boolean;
@@ -358,9 +503,34 @@ export interface ConversationOpenResult {
 
 export type SessionTranscriptRead = {
 	kind: ContractType_SESSION_TRANSCRIPT_READ_KIND;
+	contentCursor?: TranscriptContentCursor;
 	cursor?: OpaqueCursor;
 	limit?: number;
 };
+
+/**
+ * Frozen size and safety limits. Projectors and tests must import these
+ * rather than scattering magic numbers. The live text window and JSON caps
+ * bound partial updates. Completed messages and pages use transcript-budget.
+ */
+export const CONVERSATION_LIMITS = {
+	TRANSCRIPT_LIMIT_MIN: 1,
+	TRANSCRIPT_LIMIT_MAX: 100,
+	TRANSCRIPT_LIMIT_DEFAULT: 50,
+	TEXT_BLOCK_MAX_BYTES: 256 * 1024,
+	JSON_VALUE_MAX_BYTES: 256 * 1024,
+	JSON_VALUE_MAX_DEPTH: 12,
+	/** Must remain below `DEFAULT_MAX_CONTROL_FRAME_BYTES` (1 MiB). */
+	PAGE_MAX_BYTES: 768 * 1024,
+	CURSOR_MAX_CHARS: 1024,
+	ITEM_ID_MAX_CHARS: 256,
+	TOOL_NAME_MAX_CHARS: 256,
+	NOTICE_MESSAGE_MAX_CHARS: 16 * 1024,
+	DELTA_MAX_BYTES: 32 * 1024,
+	COMPACTION_SUMMARY_MAX_BYTES: 256 * 1024,
+	LIVE_REPLAY_MAX_EVENTS: 512,
+	LIVE_REPLAY_MAX_BYTES: 2 * 1024 * 1024,
+} as const;
 
 export const CONVERSATION_PUBLIC_ITEM_KINDS = ["message", "compaction", "resetBoundary"] as const;
 
@@ -432,6 +602,9 @@ export type ConversationRuntimeEvent =
 	  }
 	| {
 			kind: "conversation.tool.started";
+			argumentsVerbatim?: true;
+			toolProjection?: ToolProjection;
+			truncated?: boolean;
 			parentToolCallId?: string;
 			presentation?: "reply";
 			sessionId: SessionId;
@@ -444,7 +617,15 @@ export type ConversationRuntimeEvent =
 	  }
 	| (WorkTapeDetails & {
 			kind: "conversation.tool.updated";
+			messageId?: string;
+			jobId?: string;
+			outputGap?: ToolOutputGap;
+			metadataTruncated?: true;
+			toolProjection?: ToolProjection;
+			workTapeCleared?: readonly ("eval" | "program" | "changes")[];
 			askPreview?: StreamingAskPreview;
+			/** A missing field preserves the preview. null ends it explicitly. */
+			argsPreview?: StreamingToolArgsPreview | null;
 			images?: readonly ConversationToolImage[];
 			presentation?: "reply";
 			replies?: readonly string[];
@@ -459,6 +640,8 @@ export type ConversationRuntimeEvent =
 	  })
 	| {
 			kind: "conversation.tool.completed";
+			messageId?: string;
+			jobId?: string;
 			sessionId: SessionId;
 			turnId: string;
 			toolCallId: string;

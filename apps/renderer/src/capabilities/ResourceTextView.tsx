@@ -22,7 +22,8 @@ export function ResourceTextView({ uri, text, label, readOnly, onChange, onSave,
   const zh = useI18n().resolvedLanguage === "zh";
   const { preview } = usePreviewMode();
   const { prefs, setFont, toggleWrap } = useEditorDisplayPrefs(preview);
-  const path = uri.startsWith("artifact://") ? `${uri.slice("artifact://".length)}.log` : uri.slice("local://".length);
+  const path = uri.startsWith("artifact://") ? `${uri.slice("artifact://".length)}.log`
+    : uri.startsWith("conflict://") ? "conflict.diff" : uri.replace(/^[\w-]+:\/\//u, "");
   const markdown = !!onChange && fileKind(path) === "markdown";
   const badge = fileBadge(path, zh);
   const [mode, setMode] = useState<FileViewMode>("source");

@@ -8,6 +8,7 @@
 
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { unifiedProjectKey } from "../workspaces/unifiedProjects";
+import { FAMILY_PAGE_SIZE, INITIAL_FAMILY_LIMIT } from "./directory/sorting";
 
 const EXPANDED_PROJECTS_KEY = "omp.sidebar.expandedProjects";
 const EXPLORER_EXPANSION_KEY = "omp.sidebar.explorerExpansion";
@@ -147,6 +148,11 @@ export class SidebarProjectList {
   toggle(key: string) {
     if (this.state.expanded.has(key)) this.collapse(key);
     else this.expand(key);
+  }
+
+  /** This is a count of projected families, independent of Host page sizes. */
+  showMore(key: string) {
+    this.setLimit(key, (this.state.limits[key] ?? INITIAL_FAMILY_LIMIT) + FAMILY_PAGE_SIZE);
   }
 
   setLimit(key: string, limit: number) {

@@ -19,7 +19,7 @@ import type { AgentOperation, JobOperation } from "./agents-jobs";
 
 import type { EvaluationOperation } from "./evaluation";
 
-import type { RichTextPart, SessionTranscriptRead } from "./conversation";
+import type { RichTextPart, SessionTranscriptRead, SessionTranscriptReadBlockInput } from "./conversation";
 
 import type { CommandId, InteractionId, WorkspaceId } from "./ids";
 
@@ -40,6 +40,7 @@ export interface LoopLimit {
 export type CoreOperation =
 	| {
 			kind: "turn.submit";
+			clientSubmissionId?: string;
 			sessionId: string;
 			text: string;
 			literal?: true;
@@ -52,11 +53,13 @@ export type CoreOperation =
 	  }
 	| {
 			kind: "core.prompt";
+			clientSubmissionId?: string;
 			text: string;
 			images?: unknown[];
 	  }
 	| {
 			kind: "core.steer";
+			clientSubmissionId?: string;
 			text: string;
 			images?: unknown[];
 	  }
@@ -253,7 +256,10 @@ export type SessionOperation =
 	| {
 			kind: "session.prewalk.restart";
 	  }
-	| SessionTranscriptRead;
+	| SessionTranscriptRead
+	| ({
+			kind: "session.transcript.readBlock";
+	  } & SessionTranscriptReadBlockInput);
 
 export type ModeOperation =
 	| {

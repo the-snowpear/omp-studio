@@ -26,10 +26,25 @@ flowchart LR
   VM --> VList["ConversationVirtualList.tsx<br/>(@tanstack/react-virtual)"]
 ```
 
-- **内存有界**：`conversationStore.ts` 限制最多 2,000 条记录 / 24 MiB（单条 live block 256 KiB、tool output 64 KiB），超长输出通过 `SpillLink` 走分页资源查看器。
-- **流式 Markdown 隔离**：正文拆分为不可变 `frozen` 前缀（复用有界 HAST 缓存：256 项 / 8 MiB）与 `pending` 尾部；未闭合代码围栏直接走安全 `<pre><code>`，生产环境由 lowlight Worker 异步高亮，Mermaid 流式期降级、收尾后串行渲染。
+- **内存有界**　`conversationStore.ts` 默认保留 2,000 条记录或 24 MiB。普通工具实时文本保留末尾 64 KiB，正式回复保留开头，实时正文块上限 256 KiB。超长内容能否展开取决于[字段的公开范围与可读引用](conversations/README.md#content)。
+- **内容与着色**　[内容引擎](../../apps/renderer/src/content/) 复用稳定片段，流式尾部按需更新。代码框先呈现正文，符合条件的代码交给 Shiki Worker。未执行的工具参数预览跳过高亮。
 - **虚拟化与跟底**：`@tanstack/react-virtual` 动态测高（缓存上限 8,192 行，首次未测先挂尾 20 行）；唯一 `ResizeObserver` 负责自动跟底，用户手势上滚即脱离。
 - **会话切换稳态（`conversationSwitchPhase.ts`）**：切换会话采用 `leaving`（保留旧 DOM 防白屏）→ `settling`（隐身测量两帧稳定行高）→ 淡入，消除闪烁与跳动。
+
+### 2.1 左侧对话目录
+
+`ConversationWorkspaceStore` 持有当前工作台的目录。切换文档复用同一个 `PersistentWorkbenchShell` 和 `AppSidebar`。侧栏直接订阅目录，正文流的进度更新不参与排序。切换预览或卸载工作台时释放订阅、共享时钟和资源计数。预览目录 `PreviewDirectorySource` 只读取演示数据，语言切换时重新订阅对应的会话树。
+
+- **Host 和连接**　JSONL 是历史来源。Host 共享 `SessionCatalogIndex`，SQLite Worker 保存可重建缓存。声明 `historyDirectory` 的连接通过 `history.directoryIndex` 续读不可变快照，展开历史路径时单独读取 `history.directoryDetails`。订阅就绪与 `history.changed` 驱动对账，读完一整份快照再发布。旧 Host 由同一控制器降级读取 `history.list`。历史页、首页与命令面板仍可单独读取完整历史记录。
+- **数据归属**　`ConversationDirectoryHub` 按执行目标组织 `TargetDirectoryController`。每个目标和工作区有自己的 `ProjectDirectoryStore`，分别订阅项目、目录记录和行。切换连接时核对权威身份与世代，工作区修订互不影响。离线后保留本次运行已加载的只读目录，点击缓存行先重连所属主机。
+- **行与动作**　`RowIdentityRegistry` 用稳定的 `rowKey` 串联草稿、提交、绑定、等待目录和持久记录。归档或删除留下标记，迟到的回复无法恢复旧行。单例菜单捕获含目标、工作区、会话与能力的 `DirectoryActionTarget`，执行前核对所属连接。按需打开的命令上下文由调用者释放。
+- **视图**　`treeProjection` 在项目内按家族排序，首屏和剩余数按顶层家族计。完成徽章只影响行尾。`ConversationDirectory` 用 `@tanstack/react-virtual` 展示扁平行，保留焦点、菜单、拖拽与离场行。列表变动时按首个可见行及其像素偏移补偿，主动滚动和定位优先。
+
+详见[目录设计](conversations/sidebar-directory-architecture.md)、[基准与验收结果](conversations/sidebar-directory-perf-results.md)和[目录与系统提醒的分工](conversations/README.md#directory)。
+
+### 2.2 工具与计划
+
+同一会话内的工具行、文件变更和计划卡均按所属消息与调用定位。时间线保留标题卡，点击后按当前评审状态恢复交互区，或优先打开 Markdown 文件。详见[工具投影与计划评审](conversations/README.md#tools)和[视觉规格](../../doc/streaming-visual-spec.md#12-轮次变更卡与计划入口)。
 
 ---
 
@@ -37,7 +52,7 @@ flowchart LR
 
 - **草稿与附件分离存储**：`composer/draftPersistence.ts` 将结构化草稿记录与二进制附件分离存入 IndexedDB（`omp-studio-drafts`），300ms 节流落盘并带 `pagehide` 急救槽，支持应用重启恢复。
 - **秘密隔离**：草稿落盘前自动剥离临时秘密（`draftSanitize.ts`）；粘贴命中秘密时按需加载上游纯检测器，并用绑定会话的锁芯片承载，绝不把明文秘密写入通用草稿或预览。
-- **目标会话防串话**：流式期间本地排队发送由 `composer/dispatch.ts` 严格绑定目标 `sessionId`，切换会话不会误发到错误对话。
+- **目标与送达**　[Outbox](../../apps/renderer/src/composer/outbox.ts) 将待发消息绑定到草稿或会话。首次投递通过提交 ID 衔接乐观气泡、回执、目录行和持久记录。切换目标或重连后按[投递身份](conversations/README.md#submission)核对。
 - **图片身份守恒**：图片批注与显示标签（`图N` / `ImgN`）在编辑与语言切换时保持原身份，序列化标记仍为 `[图N]` 且读取兼容两种格式。
 
 ---

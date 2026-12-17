@@ -1,7 +1,8 @@
+import { windowsJobs } from "../platform/windows-process.js";
 import { randomUUID } from "node:crypto";
 import { join, resolve, isAbsolute } from "node:path";
 import { privateEndpoint, type PlatformPort } from "@omp-studio/platform";
-import { WorkspaceRegistry, createProcessProbe } from "@omp-studio/studio-host";
+import { SessionCatalogIndex, WorkspaceRegistry, createProcessProbe, workspacePathKey } from "@omp-studio/studio-host";
 import { createOmpWorkspaceService } from "@omp-studio/host-client-api/workspaces";
 import type { WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { createDesktopHostComposition } from "../host-composition.js";
@@ -53,8 +54,15 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
   const registry = new WorkspaceRegistry(join(stateDirectory, "workspaces.json"));
   await registry.load();
   const log = createHostFileLog({ directory: join(stateDirectory, "logs") });
+  const catalogIndex = new SessionCatalogIndex({
+    cacheDirectory: join(stateDirectory, "cache"),
+    hasExclusiveAuthorityLock: true,
+    resolveWorkspaceId: (cwdKey) =>
+      registry.list().find((entry) => entry.managed !== "canvas" && workspacePathKey(entry.canonicalPath) === cwdKey)?.workspaceId,
+    onDiagnostic: (info) => log.write(info.level, info.event, info.detail),
+  });
   const memoryCredentials = new TransientMemoryCredentials();
-  const runtimes = createDesktopRuntimeSessionPort({ log, memoryCredentials, workspaces: registry });
+  const runtimes = createDesktopRuntimeSessionPort({ log, memoryCredentials, workspaces: registry, onCatalogMutated: hint => catalogIndex.notifyMutated(hint) });
   const runner = new HostProcessRunner();
   const queue = new GitWriteQueue();
   const pickDirectory = async (): Promise<undefined> => { throw new Error("Choose a remote directory with workspace.register"); };
@@ -87,7 +95,7 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
     revealPath: unavailable,
     openExternal: unavailable,
   };
-  const dispose = (): void => { offWorkspace?.(); runner.cancelAll(); git.dispose(); };
+  const dispose = (): void => { offWorkspace?.(); runner.cancelAll(); git.dispose(); void catalogIndex.dispose(); };
   try {
     const installer = await loadInstallerTrustedKeys(options.trustedKeysDirectory, { environment: false }) ?? { trustedKeys: {} };
     composition = await createDesktopHostComposition({
@@ -99,7 +107,7 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
       privateEndpoint: { createCurrentUserOnly: async () => ({ endpoint: await port.createPrivateEndpoint(stateDirectory), release: async () => {} }) },
       installer,
       managedInstall: { installDirectory: resolve(options.runtimeDirectory), trustedKeysDirectory: resolve(options.trustedKeysDirectory), environmentTrustedKeys: false, locateArtifact: async () => undefined },
-      resolver: { probe: createProcessProbe() },
+      resolver: { probe: createProcessProbe(windowsJobs ? { containment: windowsJobs } : {}) },
       runtimeSession: runtimes,
       deferredRuntime: true,
       facade: {
@@ -109,7 +117,7 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
         systemFiles: createSystemFileService({ registry }),
         git, github,
         gitlab: new DesktopGitLabService(registry, git, runner),
-        catalog: createWorkspaceSessionCatalog(() => cwd, workspaceId => registry.get(workspaceId)?.canonicalPath, () => registry.list()),
+        catalog: createWorkspaceSessionCatalog(() => cwd, workspaceId => registry.get(workspaceId)?.canonicalPath, () => registry.list(), catalogIndex),
         getWorkspaceCwd: () => cwd,
         getActiveWorkspace: () => {
           const stored = registry.activeWorkspaceId ? registry.get(registry.activeWorkspaceId) : undefined;

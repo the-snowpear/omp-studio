@@ -145,13 +145,15 @@ it("creates a Chat on first send with no code projects and lists only its secret
   fireEvent.click(screen.getByText("Save settings"));
   typeMessage("What is a sonnet?");
   fireEvent.keyDown(currentEditor(), { key: "Enter", code: "Enter" });
-  await waitFor(() => expect(h.calls.find(call => call.name === "session.create")?.input).toMatchObject({
-    sessionKind: "chat", chatSystemPrompt: { mode: "custom", text: "Answer in verse." },
+  await waitFor(() => expect(h.calls.find(call => call.name === "conversation.submit")?.input).toMatchObject({
+    workspaceId: CHAT_WORKSPACE_ID,
+    create: { sessionKind: "chat", chatSystemPrompt: { mode: "custom", text: "Answer in verse." } },
+    prompt: { text: "What is a sonnet?" },
   }));
-  await waitFor(() => expect(h.calls.find(call => call.name === "core.prompt")?.input).toMatchObject({ text: "What is a sonnet?" }));
-  expect(h.calls.some(call => call.name === "permissions.mode.set" || call.name === "workspace.open")).toBe(false);
   await screen.findByText("Fixture response");
-  const sessionId = h.calls.find(call => call.name === "core.prompt")!.activeSessionId;
+  expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1);
+  expect(h.calls.some(call => ["session.create", "core.prompt", "permissions.mode.set", "workspace.open"].includes(call.name))).toBe(false);
+  const sessionId = "chosen-session-1";
   typeMessage("@s:example");
   const namedSecret = await screen.findByRole("option", { name: /@s:example-key/ });
   expect(h.secretMetaReads).toContainEqual({ sessionId, optIn: true });

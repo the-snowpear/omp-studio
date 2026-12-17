@@ -171,6 +171,73 @@ describe("safe persistence projection", () => {
   });
 });
 
+describe("protected outbox drafts", () => {
+  const input = { id: "submit-1", workspaceId: "project" as never, draftId: "draft", preferences: { model: "test/model", manual: true },
+    prompt: { text: "send" } };
+  it("retains an inactive target's pending bodies and photos across both budgets until explicit release", async () => {
+    const { persistence, book } = memoryBook({ maxImageBytes: 2, targetId: "remote" });
+    const prompt = pictureDraft("AAABBB", "send");
+    book.protectSubmission(input, prompt);
+    book.setActiveOwner("next");
+    await book.confirmSubmission(input.id);
+    const ref = (await persistence.listRecords())[0]!.blobIds[0]!;
+    book.dispose();
+    const local = createComposerDraftBook({ persistence, maxImageBytes: 2 });
+    for (let index = 0; index < 208; ++index) local.set("other-" + index, snapshotFromText("value-" + index));
+    await local.flush();
+    expect((await persistence.listRecords()).length).toBe(200);
+    expect((await persistence.readBlob(ref))?.data).toBe("AAABBB");
+    expect(local.pendingSubmissions()).toEqual([]);
+    const restored = createComposerDraftBook({ targetId: "remote", persistence, maxImageBytes: 2 });
+    await restored.hydrateMetadata();
+    const row = restored.pendingSubmissions()[0]!;
+    expect(row.submission).toMatchObject({ draftId: "draft", workspaceId: "project", preferences: input.preferences });
+    expect((await restored.ensureBlobsLoaded(row.key))?.images).toEqual(prompt.images);
+    restored.deleteDraft(row.key);
+    await restored.flush();
+    expect(await persistence.readBlob(ref)).toBeUndefined();
+  });
+
+  it("verifies every photo before transfer, keeps its original on failure and never silently restores partial content", async () => {
+    const { persistence, book } = memoryBook();
+    const original = persistence.putBlob;
+    vi.spyOn(persistence, "putBlob").mockImplementation(async row => {
+      if (row.data === "missing") throw new Error("quota");
+      await original(row);
+    });
+    const prompt = snapshotFromDoc({ nodes: [
+      ...pictureDraft("first", "send", "first").doc.nodes, ...pictureDraft("missing", "", "second").doc.nodes,
+    ] });
+    book.protectSubmission(input, prompt);
+    book.setActiveOwner("newer");
+    await expect(book.confirmSubmission(input.id)).rejects.toThrow();
+    await book.flush();
+    await expect(book.confirmSubmission(input.id)).rejects.toThrow();
+    expect(book.get(input.id)?.images.map(image => image.data)).toEqual(["first", "missing"]);
+    const restored = createComposerDraftBook({ persistence });
+    await restored.hydrateMetadata();
+    await expect(restored.ensureBlobsLoaded(input.id)).rejects.toThrow();
+    expect(restored.get(input.id)?.images).toHaveLength(2);
+    vi.restoreAllMocks();
+    book.protectSubmission(input, prompt);
+    await book.confirmSubmission(input.id);
+    expect((await restored.ensureBlobsLoaded(input.id))?.images).toEqual(prompt.images);
+  });
+
+  it("retains a warning when the only content was temporary, never the process-local secret", async () => {
+    const { persistence, book } = memoryBook();
+    const atom = { type: "secret" as const, ephemeral: true, id: "temporary-user-secret", ref: "transient-ref" };
+    const value = snapshotFromRichText([atom]);
+    book.protectSubmission({ ...input, prompt: { text: "temporary-user-secret", richText: [atom] } }, value);
+    await book.confirmSubmission(input.id);
+    expect(book.get(input.id)).toEqual(value);
+    const records = await persistence.listRecords();
+    expect(JSON.stringify(records)).not.toMatch(/temporary-user-secret|transient-ref/u);
+    expect(records[0]?.submission?.needsSecret).toBe(true);
+    expect(records[0]?.doc.nodes).toHaveLength(0);
+  });
+});
+
 describe("attachment storage and recovery", () => {
   it("persists every draft's prose after a pending image write fails and drops only the missing image on recovery", async () => {
     const { book, persistence } = memoryBook(), pending = Promise.withResolvers<void>();

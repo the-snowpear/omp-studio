@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile } from "./shell-process.js";
 import { lstat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";

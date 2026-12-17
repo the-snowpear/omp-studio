@@ -101,7 +101,7 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
     if (scope) contexts.set(scope, listeners);
     return {
       openContext: async next => transport(next),
-      bootstrap: async () => ({ ...coldBootstrap, conversationSubmit: true, capabilityManifest: manifest, cursor: String(cursor) as never,
+      bootstrap: async () => ({ ...coldBootstrap, conversationSubmit: true, conversationReconcile: true, capabilityManifest: manifest, cursor: String(cursor) as never,
         ...(!scope || scope.sessionId ? { snapshot: snapshot(scope?.sessionId) } : {}),
         selected: { workspaceId: scope?.workspaceId ?? workspaceId, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}) }, residents }),
       query: async request => {
@@ -132,7 +132,7 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
         if (request.commandName === "conversation.submit" && promptReply === "streaming") {
           const { id, sessionId, prompt } = request.input as import("@omp-studio/client-contract").ConversationSubmission;
           const createdAt = new Date().toISOString();
-          const entry = { id, sessionId, workspaceId, phase: "submitted" };
+          const entry = { id, sessionId, workspaceId, phase: "submitted", itemId: "sent" };
           const emit = (recipients: Set<(event: ClientEvent) => void>, event: object) => {
             // Each Host projection sequences its events independently.
             const value = { ...event, authorityEpoch: base.authority.authorityEpoch, cursor: String(recipients === listeners ? ++cursor : cursor + 1), occurredAt: createdAt } as ClientEvent;
@@ -141,7 +141,7 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
           for (const [view, readers] of contexts) if (view.sessionId === sessionId) {
             emit(readers, { kind: "conversation.changed", sessionId, eventSeq: 1, streamSeq: 1, update: {
               kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "sent",
-              item: { kind: "message", role: "user", itemId: "sent", parentId: null, createdAt, content: [{ type: "text", text: prompt.text }] },
+              item: { kind: "message", role: "user", itemId: "sent", clientSubmissionId: id, parentId: null, createdAt, content: [{ type: "text", text: prompt.text }] },
             } });
           }
           emit(listeners, { kind: "conversation.outbox.changed", entry });
@@ -429,12 +429,16 @@ describe("Composer draft persistence through desktop restart", () => {
     const h = freshDraftHost();
     seedDraftWindow(h.workspaceId, "initial", "New conversation", true);
     const editor = await mountDraft(h);
+    const existing = [...document.querySelectorAll("#sidebar .thread-row")];
     await chooseDraftModel();
     const book = sessionComposerDraftBook(null, false);
     await book.flush();
     expect(book.getNewChatsSnapshot()).toEqual([]);
     expect(await getDefaultDraftPersistence().listRecords()).toEqual([]);
-    expect(document.querySelectorAll("#sidebar .thread-row")).toHaveLength(0);
+    // The root Host has its own running resident. Staging a preset must
+    // neither create a blank draft nor replace that background row.
+    expect(document.querySelectorAll("#sidebar .thread-row[data-lifecycle=Draft]")).toHaveLength(0);
+    expect([...document.querySelectorAll("#sidebar .thread-row")]).toEqual(existing);
     typeDraft(editor, "Persist chosen model");
     const draft = book.getNewChatsSnapshot()[0]!;
     expect(draft).toMatchObject({ workspaceId: h.workspaceId, noContextFiles: true, preset: { model: { selector } } });
@@ -554,10 +558,9 @@ describe("Composer draft persistence through desktop restart", () => {
     if (action === "stale") h.failNextCommand("worktrees.session.create");
     await act(async () => checkout.resolve());
     if (action === "stale") {
-      const button = await screen.findByRole("button", { name: /Local drafts 1/ });
-      if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
-      fireEvent.click(await screen.findByRole("button", { name: "Move to composer" }));
+      // A proven pre-dispatch failure returns to an empty editor immediately.
       await waitFor(() => expect(activeEditor().textContent).toBe(text));
+      expect(document.querySelector('[data-item-id^="pending:"]')).toBeNull();
       await waitFor(() => expect(document.querySelector(".ctx-git-switch")?.textContent).toContain("New worktree"));
       expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1);
       return;
@@ -574,6 +577,73 @@ describe("Composer draft persistence through desktop restart", () => {
     await waitFor(() => expect(document.querySelector(".worktree-launch-card")).toBeNull());
     expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1);
     expect(h.calls.filter(call => ["core.prompt", "worktrees.session.create", "workspace.open"].includes(call.name))).toEqual([]);
+  });
+
+  it.each([false, true])("returns a failed first send, retaining the submission id only for an unchanged retry (edited=%s)", async edited => {
+    setupDomEnv();
+    const h = freshDraftHost();
+    seedDraftWindow(h.workspaceId, "initial", "New conversation");
+    const editor = await mountDraft(h);
+    h.failNextCommand("conversation.submit");
+    typeDraft(editor, "Send exactly once");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await screen.findAllByText(/Could not apply preference/);
+    await waitFor(() => expect(editor.textContent).toBe("Send exactly once"));
+    expect(document.querySelector(".submission-progress")).toBeNull();
+    if (edited) typeDraft(editor, "Intentionally edited");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    const sends = () => h.calls.filter(call => call.name === "conversation.submit");
+    await waitFor(() => expect(sends()).toHaveLength(2));
+    const [before, after] = sends().map(call => call.input);
+    expect(after.id === before.id).toBe(!edited);
+    expect(after.retry).toBe(edited ? undefined : true);
+    if (edited) {
+      expect(h.calls.some(row => row.name === "conversation.outbox.control" && row.input.id === before.id && row.input.action === "remove")).toBe(true);
+      expect(after.prompt.text).toBe("Intentionally edited");
+    } else expect(after.draftId).toBe(before.draftId);
+  });
+
+  it("shows the original photo and a cancellable first bubble across live language changes, then returns that exact draft", async () => {
+    setupDomEnv();
+    const ready = Promise.withResolvers<void>();
+    const decision = Promise.withResolvers<void>();
+    const h = freshDraftHost(ready.promise);
+    h.delayCancellation(decision.promise);
+    seedDraftWindow(h.workspaceId, "initial", "New conversation");
+    const editor = await mountDraft(h);
+    typeDraft(editor, "Markdown **sample**\n\n```js\n123\n```");
+    const caret = document.createRange(); caret.selectNodeContents(editor); caret.collapse(false);
+    document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(caret);
+    const file = new File([Uint8Array.of(1, 2, 3)], "draft.png", { type: "image/png" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => Uint8Array.of(1, 2, 3).buffer });
+    fireEvent.paste(editor, { clipboardData: { files: [file], getData: () => "" } });
+    const chip = await waitFor(() => {
+      const element = editor.querySelector<HTMLElement>(".cm-chip-image[data-chip]");
+      expect(element).not.toBeNull();
+      return JSON.parse(element!.dataset.chip!);
+    });
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1));
+    expect(editor.textContent).toBe("");
+    expect(document.activeElement).toBe(editor);
+    const bubble = document.querySelector('.ev-user[data-item-id^="pending:"]');
+    expect(bubble?.querySelector(".ev-copy-host .ev-body")?.textContent).toContain("sample");
+    expect(bubble?.querySelector(".ev-thumbs img")?.getAttribute("src")).toBe("data:image/png;base64,AQID");
+    for (const language of ["zh", "en", "zh"] as const) {
+      act(() => updateAppSettings({ language }));
+      expect(await screen.findByRole("button", { name: language === "zh" ? "取消发送" : "Cancel send" })).toBeTruthy();
+      expect(bubble?.isConnected).toBe(true);
+    }
+    fireEvent.click(await screen.findByRole("button", { name: "取消发送" }));
+    expect(bubble?.querySelector('[role="status"]')?.textContent).toContain("正在取消");
+    expect(editor.textContent).toBe("");
+    await act(async () => decision.resolve());
+    await waitFor(() => expect(editor.textContent).toContain("sample"));
+    expect(JSON.parse(editor.querySelector<HTMLElement>(".cm-chip-image")!.dataset.chip!).id).toBe(chip.id);
+    expect(document.querySelector(".submission-progress")).toBeNull();
+    await act(async () => ready.resolve());
+    expect(h.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1);
+    expect(document.activeElement).toBe(editor);
   });
 
   it("keeps a newer editor draft when an earlier prepared prompt fails", async () => {

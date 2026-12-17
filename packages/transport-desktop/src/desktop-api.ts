@@ -30,11 +30,13 @@ import type {
 
 /** Desktop shell surface consumed by the renderer-side transport adapter. */
 export interface OmpStudioDesktopApi {
+  onConnectionChange?(listener: (connected: boolean) => void, contextId?: string): Unsubscribe;
   openContext?(scope: ClientContextScope): Promise<string>;
   bootstrap(contextId?: string): Promise<ClientBootstrap>;
   query<TName extends QueryName>(
-    request: ClientQueryRequest<TName>, contextId?: string,
+    request: ClientQueryRequest<TName>, contextId?: string, readId?: string,
   ): Promise<ClientQueryResponse<TName>>;
+  cancelQuery?(readId: string): Promise<void>;
   command<TName extends CommandName>(
     request: ClientCommandRequest<TName>, contextId?: string,
   ): Promise<ClientCommandAccepted<TName>>;

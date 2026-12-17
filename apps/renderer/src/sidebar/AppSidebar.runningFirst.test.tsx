@@ -1,169 +1,51 @@
-/** @vitest-environment jsdom */
+import { fireEvent, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { A, entry, id, page, resident } from "./directory/__tests__/fixture";
+import { mountSidebar } from "./directory/__tests__/sidebarFixture";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ComponentProps } from "react";
-import type { SessionId, WorkspaceId } from "@omp-studio/client-contract";
-import { AppSidebar } from "../App";
-import { DockProvider } from "../dock/DockContext";
-import { WORKBENCH_PANELS } from "../panels/registry";
-import { I18nProvider } from "../i18n";
-import { PreviewModeProvider } from "../preview/PreviewContext";
-import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
-import { __resetForkTreeForTests } from "./forkTree";
-
-vi.mock("../TerminalPane", () => ({ TerminalPane: () => null }));
-
-afterEach(() => {
-  cleanup();
-  window.localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY);
-  __resetForkTreeForTests();
-});
-
-const entryOf = (sessionId: string, title: string, pinned = false) => ({
-  historyId: `history-${sessionId}`,
-  threadId: `thread-${sessionId}`,
-  environmentId: "environment-a",
-  sessionId: sessionId as SessionId,
-  title,
-  startedAt: "2026-11-25T04:00:00.000Z",
-  lastActiveAt: "2026-11-25T05:00:00.000Z",
-  messageCount: 3,
-  status: "active" as const,
-  ...(pinned ? { pinned: true } : {}),
-});
-
-function renderHistory(entries: ReturnType<typeof entryOf>[], phases: Record<string, "idle" | "running">, offPage?: ReturnType<typeof entryOf>) {
-  window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
-  const workspaceId = "workspace-a" as WorkspaceId;
-  const state = {
-    loading: false,
-    route: "workbench",
-    events: [],
-    model: {
-      workspaces: {
-        workspaces: [{ workspaceId, name: "omp-studio", lastOpenedAt: "2026-11-25T00:00:00.000Z", active: true }],
-        activeWorkspaceId: workspaceId,
-      },
-    },
-    clientState: {
-      connection: {
-        phase: "initial",
-        authorityId: null,
-        authorityEpoch: null,
-        runtime: null,
-        runtimeEpoch: null,
-        stateVersion: null,
-        cursor: null,
-        resyncRequired: false,
-        resyncReason: null,
-        surface: null,
-        capabilityManifest: null,
-        commandManifestHash: null,
-        selected: null,
-        contractVersion: null,
-      },
-      entities: {
-        snapshot: null,
-        telemetry: null,
-        btw: null,
-        residents: {
-          residents: Object.entries(phases).map(([sessionId, phase]) => ({
-            sessionId: sessionId as SessionId,
-            workspaceId,
-            phase,
-            pendingMessages: 0,
-            lastActivityAt: "2026-11-25T05:00:00.000Z",
-          })),
-        },
-      },
-      interaction: { pending: null },
-      commands: {},
-      ui: {},
-    },
-  } as unknown as ComponentProps<typeof AppSidebar>["state"];
-  const chrome = {
-    collapsed: false,
-    skillsOpen: false,
-    explorerOpen: false,
-    expandedProjects: new Set([`local:${workspaceId}`]),
-    projectHistories: {
-      [String(workspaceId)]: {
-        status: "ready",
-        requestedLimit: 6,
-        model: { entries, total: entries.length + (offPage ? 1 : 0) },
-      },
-    },
-    provisionalThreads: [],
-    activeProvisionalSessionId: undefined,
-    theme: "light",
-    sidebarWidth: 272,
-    splitRatio: 0.46,
-    selectedHistoryId: null,
-    selectedProject: null,
-    skillsEnabledCount: 0,
-    previewProjectId: "p0",
-    previewThreadId: "t0",
-    projectThreadLimits: {},
-    hiddenPreviewThreads: new Set<string>(),
-    onSelectProvisionalThread: () => undefined,
-    onArchiveProvisionalThread: () => undefined,
-  } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
-  const client = {
-    query: vi.fn(async () => ({ entries: offPage ? [offPage] : [], total: offPage ? 1 : 0 })),
-    command: vi.fn(),
-    subscribe: vi.fn(() => () => undefined),
-    bootstrap: vi.fn(),
-    close: vi.fn(),
-  } as unknown as ComponentProps<typeof AppSidebar>["client"];
-  const rendered = render(
-    <I18nProvider forcedLanguage="zh">
-      <PreviewModeProvider switchEnabled><DockProvider definitions={WORKBENCH_PANELS}>
-        <AppSidebar
-          state={state}
-          chrome={chrome}
-          client={client}
-          onRoute={() => undefined}
-          onOpenAppUpdateDialog={() => undefined}
-        />
-      </DockProvider></PreviewModeProvider>
-    </I18nProvider>,
-  );
-  const readTitles = () => [...rendered.container.querySelectorAll(".thread-row")].map(row => row.querySelector(".t-scroll")?.textContent ?? "");
-  return { titles: readTitles(), readTitles, query: client.query };
-}
-
-describe("AppSidebar running-session ordering", () => {
+describe("AppSidebar deterministic session ordering", () => {
   it("keeps both running rows ahead of idle forks moved out of a running family", async () => {
-    const source = entryOf("source", "Source");
-    const children = Array.from({ length: 5 }, (_, i) => ({ ...entryOf(`child-${i}`, `Child ${i}`), forkedFromSessionId: source.sessionId }));
-    const api = renderHistory([source, ...children], { source: "running", older: "running" }, entryOf("older", "Older"));
-    await waitFor(() => expect(api.readTitles()).toContain("Older"));
+    const children = Array.from({ length: 5 }, (_, i) => entry(`Child ${i}`, 50 - i, { parentSessionId: id("Source") }));
+    const view = await mountSidebar({
+      entries: [entry("Source", 100), ...children, entry("Older", 10)],
+      residents: [resident("Source", "running"), resident("Older", "running")],
+    });
     for (const child of children) {
-      fireEvent.contextMenu(screen.getByText(child.title));
+      fireEvent.contextMenu(screen.getByText(child.title!));
       fireEvent.click(screen.getByRole("menuitem", { name: /移出/ }));
     }
-    expect(api.readTitles().slice(0, 2)).toEqual(["Source", "Older"]);
+    expect(view.titles().slice(0, 2)).toEqual(["Source", "Older"]);
+    expect(screen.getByText("+1")).toBeTruthy();
   });
 
-  it("pins the running session above pinned and idle entries", () => {
-    // Host 顺序：置顶 a、普通 b、普通 c（按最后活跃时间）。
-    const entries = [entryOf("session-a", "会话 A", true), entryOf("session-b", "会话 B"), entryOf("session-c", "会话 C")];
-    const { titles } = renderHistory(entries, { "session-a": "idle", "session-b": "idle", "session-c": "running" });
-    expect(titles).toEqual(["会话 C", "会话 A", "会话 B"]);
+  it("orders pinned, waiting, running, then idle, independent of index and resident arrival order", async () => {
+    const entries = [entry("Idle", 900), entry("Running", 800), entry("Pinned", 1, { pinned: true }),
+      entry("Waiting", 500), entry("Review", 500)];
+    const residents = [resident("Running", "running"), resident("Waiting", "waiting"), resident("Review", "waiting", { waitKind: "plan" })];
+    const view = await mountSidebar({ entries, residents });
+    const expected = ["Pinned", "Review", "Waiting", "Running", "Idle"];
+    expect(view.titles()).toEqual(expected);
+    view.replace([...entries].reverse());
+    view.residents([...residents].reverse());
+    expect(view.titles()).toEqual(expected);
   });
 
-  it("keeps the host order while nothing is running", () => {
-    const entries = [entryOf("session-a", "会话 A", true), entryOf("session-b", "会话 B"), entryOf("session-c", "会话 C")];
-    const { titles } = renderHistory(entries, { "session-a": "idle", "session-b": "idle", "session-c": "idle" });
-    expect(titles).toEqual(["会话 A", "会话 B", "会话 C"]);
+  it("keeps a user's pin above idle rows in descending activity order", async () => {
+    const view = await mountSidebar({ entries: [entry("C", 2), entry("A", 1, { pinned: true }), entry("B", 3)] });
+    expect(view.titles()).toEqual(["A", "B", "C"]);
   });
-});
 
-
-it("resolves a running session beyond the first catalog page before trimming visible rows", async () => {
-  const entries = Array.from({ length: 6 }, (_, i) => entryOf(`idle-${i}`, `Idle ${i}`));
-  const api = renderHistory(entries, { older: "running" }, entryOf("older", "Older session"));
-  await waitFor(() => expect(api.readTitles()).toEqual(["Older session", "Idle 0", "Idle 1", "Idle 2", "Idle 3", "Idle 4"]));
-  expect(api.query).toHaveBeenCalledWith("history.list", { workspaceId: "workspace-a", sessionId: "older", status: "active", limit: 1 });
+  it("ranks a running session on a continuation page before trimming to six families", async () => {
+    const entries = Array.from({ length: 6 }, (_, i) => entry(`Idle ${i}`, 100 - i));
+    const view = await mountSidebar({
+      residents: [resident("Older session", "running")],
+      configure(server) {
+        server.index.mockReturnValueOnce(page(A, 1, entries, { snapshotId: "index", nextCursor: "next" }))
+          .mockReturnValueOnce(page(A, 1, [entry("Older session", 10)]));
+      },
+    });
+    expect(view.titles()).toEqual(["Older session", "Idle 0", "Idle 1", "Idle 2", "Idle 3", "Idle 4"]);
+    expect(view.server.index).toHaveBeenLastCalledWith(expect.objectContaining({ workspaceId: A, snapshotId: "index", cursor: "next" }));
+    expect(view.server.reads["history.list"]).not.toHaveBeenCalled();
+  });
 });

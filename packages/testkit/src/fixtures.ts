@@ -392,6 +392,7 @@ const QUERY_INPUTS = {
   "agent.transcript.read": { agentId: AGENT_ID, limit: 50 },
   "agent.conversation.read": { agentId: AGENT_ID, limit: 50 },
   "session.transcript.readPage": { sessionId: SESSION_ID, limit: 50 },
+  "session.transcript.readBlock": { sessionId: SESSION_ID, relocate: { itemId: "m-1", blockIndex: 0, part: "text" } },
   "session.transcript.prefetch": { sessionId: SESSION_ID },
   "session.agents.list": { sessionId: SESSION_ID },
   "session.telemetry.read": { sessionId: SESSION_ID },
@@ -436,6 +437,8 @@ const QUERY_INPUTS = {
   "secrets.listMeta": { sessionId: SESSION_ID },
   "secrets.remove": { sessionId: SESSION_ID, id: "fixture-secret" },
   "secrets.activate": { sessionId: SESSION_ID, id: "fixture-secret" },
+  "history.directoryIndex": { workspaceId: WORKSPACE_ID, status: "active" },
+  "history.directoryDetails": { workspaceId: WORKSPACE_ID, sessionIds: [SESSION_ID] },
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
@@ -719,6 +722,10 @@ const QUERY_RESPONSES = {
     result: { sessionId: SESSION_ID, source: "live", semantics: "current-live", telemetry: { sessionId: SESSION_ID, capturedAt: "2026-08-16T00:00:00.000Z", tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 }, context: null } },
   },
   "session.transcript.prefetch": { ok: true, queryName: "session.transcript.prefetch", result: { status: "skipped" } },
+  "session.transcript.readBlock": {
+    ok: true, queryName: "session.transcript.readBlock",
+    result: { source: "archive", ref: "archive.fixture", version: "1", text: "hello", part: "text", offset: 0, truncated: false, totalBytes: 5 },
+  },
   "session.transcript.readPage": {
     ok: true,
     queryName: "session.transcript.readPage",
@@ -874,6 +881,41 @@ const QUERY_RESPONSES = {
   "secrets.listMeta": { ok: false, queryName: "secrets.listMeta", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
   "secrets.remove": { ok: false, queryName: "secrets.remove", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
   "secrets.activate": { ok: false, queryName: "secrets.activate", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
+  "history.directoryIndex": {
+    ok: true,
+    queryName: "history.directoryIndex",
+    result: {
+      workspaceId: WORKSPACE_ID,
+      authorityId: AUTHORITY_ID,
+      authorityEpoch: AUTHORITY_EPOCH,
+      workspaceRevision: 1,
+      detailsRevision: 1,
+      entries: [
+        {
+          historyId: HISTORY_ID,
+          threadId: THREAD_ID,
+          sessionId: SESSION_ID,
+          title: "Fixture conversation",
+          status: "active",
+          pinned: false,
+          startedAt: T0,
+          lastActiveAt: T_ACCEPTED,
+          localBranchCount: 0,
+        },
+      ],
+      extraEntries: [],
+      totalSessions: 1,
+    },
+  },
+  "history.directoryDetails": {
+    ok: true,
+    queryName: "history.directoryDetails",
+    result: {
+      workspaceId: WORKSPACE_ID,
+      detailsRevision: 1,
+      rows: [{ sessionId: SESSION_ID, branches: [] }],
+    },
+  },
 } satisfies { readonly [K in QueryName]: ClientQueryResponse<K> };
 
 const COMMAND_RUNTIME_INSTALL: ClientCommandRequest<"runtime.install"> = {

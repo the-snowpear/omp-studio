@@ -257,3 +257,43 @@ describe("agent.conversation.read dispatcher", () => {
 		expect(projector.stateVersion).toBe(beforeVersion);
 	});
 });
+
+test("readBlock can page a completion during a turn without retaining a command receipt", async () => {
+	const manager = SessionManager.inMemory();
+	const body = "测💬\n\\".repeat(105_000);
+	const itemId = manager.appendMessage({ role: "user", content: body, timestamp: Date.now() });
+	const { projector, frames, dispatcher, request, transcript, session } = transcriptFixture(manager);
+	session.isStreaming = true;
+	const sessionId = manager.getSessionId() as import("../src/studio/generated/contracts/ids").SessionId;
+	const before = projector.response("before").terminalReceipts.length;
+	try {
+		const page = transcript.read();
+		const item = page.items[0];
+		const omitted = item?.kind === "message" && item.content[0]?.omissions?.text;
+		if (!omitted || omitted.state !== "deferred") throw new Error("Missing content handle");
+		const { ref, version } = omitted.ref;
+		const read = async (input: import("../src/studio/conversation-protocol").SessionTranscriptReadBlockInput) => {
+			await dispatcher.dispatch(request("query", { kind: "session.transcript.readBlock", ...input }));
+			return frames.at(-1)!.body as StudioReceipt;
+		};
+		expect((await read({ sessionId, ref, version, maxEncodedBytes: 4096 })).error?.code).toBe("INVALID_ARGUMENT");
+		const first = await read({ sessionId, ref, version, maxEncodedBytes: 16384 });
+		expect(first.status).toBe("completed");
+		expect(Buffer.byteLength(JSON.stringify(first.result))).toBeLessThanOrEqual(16384);
+		manager.appendMessage({ role: "user", content: "next", timestamp: Date.now() });
+		const offset = (first.result as { nextOffset: number }).nextOffset;
+		const second = await read({ sessionId, ref, version, offset });
+		expect(second.result).toMatchObject({ offset, version, source: "runtime" });
+		const changed = await read({
+			sessionId,
+			relocate: { itemId, part: "text", blockIndex: 0, previousVersion: "old" },
+			offset,
+		});
+		expect(changed.result).toMatchObject({ offset: 0, restartedFromZero: true });
+		expect(projector.response("after").terminalReceipts.length).toBe(before);
+		expect(projector.snapshot().activeCommandIds).toEqual([]);
+	} finally {
+		dispatcher.dispose();
+		await manager.close();
+	}
+});

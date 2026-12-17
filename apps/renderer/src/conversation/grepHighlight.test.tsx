@@ -1,9 +1,11 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { preloadSyncHighlight } from "../highlight/toolCodeHighlight";
+import { flushHighlightWorker, installHighlightWorker } from "../test/highlightWorker";
 import { getNativeToolGallery } from "../preview/nativeToolGallery";
 import type { ToolView } from "./conversationViewModel";
 import { findGrepMatches, type GrepMatchRequest } from "./grepMatches";
+import { publicCardText } from "./tools/cardText";
+import { normalizeToolEnvelope } from "./tools/envelope";
 import { ToolBody } from "./ToolBody";
 
 class MatchWorker {
@@ -22,7 +24,7 @@ const grep = (args: NonNullable<ToolView["arguments"]>, data: NonNullable<ToolVi
 const markedText = (container: HTMLElement) => [...container.querySelectorAll("mark.grep-match")].map((mark) => mark.textContent).join("");
 
 describe("Grep result highlighting", () => {
-  beforeAll(preloadSyncHighlight);
+  beforeAll(installHighlightWorker);
   beforeEach(() => vi.stubGlobal("Worker", MatchWorker));
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -31,8 +33,9 @@ describe("Grep result highlighting", () => {
     const view = render(<ToolBody tool={grep({ pattern: "const result = 7" }, { matches: [{ file: "a.ts", line: 2, text }] })} />);
     await waitFor(() => expect(markedText(view.container)).toBe("const result = 7"));
     expect(view.container.querySelector(".m-text")?.textContent).toBe(text);
-    expect(view.container.querySelector(".hljs-keyword mark")?.textContent).toBe("const");
-    expect(view.container.querySelector(".hljs-number mark")?.textContent).toBe("7");
+    await flushHighlightWorker();
+    expect(view.container.querySelector(".syn-keyword mark")?.textContent).toBe("const");
+    expect(view.container.querySelector(".syn-number mark")?.textContent).toBe("7");
   });
 
   it("highlights native display content with regex and case options, excluding headers and gutters", async () => {
@@ -40,7 +43,9 @@ describe("Grep result highlighting", () => {
     const data = { fileMatches: [{ path: "Result.ts", count: 2 }], displayContent: display };
     const view = render(<ToolBody tool={grep({ pattern: "\\bresult\\b", case: false }, data)} />);
     await waitFor(() => expect(markedText(view.container)).toBe("Resultresult"));
-    expect(view.container.querySelector(".codeblock")?.textContent).toBe(display);
+    expect(view.container.querySelector(".tc-matches")?.textContent).toContain("Result.ts");
+    expect(view.container.querySelectorAll(".tt-hit .m-line")).toHaveLength(3);
+    expect(publicCardText(normalizeToolEnvelope(grep({}, data)))).toBe(display);
     view.rerender(<ToolBody tool={grep({ pattern: "^const", case: true }, data)} />);
     expect(markedText(view.container)).toBe("");
     await waitFor(() => expect(markedText(view.container)).toBe("constconst"));
@@ -50,7 +55,7 @@ describe("Grep result highlighting", () => {
 
   it.each([true, false])("highlights the existing preview gallery (zh=%s)", async (zh) => {
     const card = getNativeToolGallery(zh).find((card) => card.kind === "grep")!;
-    const view = render(<ToolBody tool={grep(card, undefined)} />);
+    const view = render(<ToolBody tool={grep(card.args, card.details)} />);
     await waitFor(() => expect(markedText(view.container)).toBe("UPSTREAMUPSTREAM"));
   });
 
@@ -58,7 +63,8 @@ describe("Grep result highlighting", () => {
     const display = "## a.ts\n*4│first(\n 5│  value)\n  │...\n*9│first(";
     const view = render(<ToolBody tool={grep({ pattern: "first\\(\\n  value\\)" }, { displayContent: display })} />);
     await waitFor(() => expect(markedText(view.container)).toBe("first(  value)"));
-    expect(view.container.querySelector(".codeblock")?.textContent).toBe(display);
+    expect(view.container.querySelector(".tc-matches")?.textContent).toContain("a.ts");
+    expect(publicCardText(normalizeToolEnvelope(grep({}, { displayContent: display })))).toBe(display);
   });
 
   it("keeps raw output readable for unsupported expressions and handles zero-width matches", async () => {

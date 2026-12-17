@@ -276,6 +276,112 @@ export interface SessionHistoryReadModel {
   readonly total: number;
 }
 
+export type HistoryCatalogChangeReason =
+  | "created"
+  | "updated"
+  | "title"
+  | "archived"
+  | "unarchived"
+  | "deleted"
+  | "pinned"
+  | "moved"
+  | "branches"
+  | "external";
+
+export interface HistoryCatalogChange {
+  /** Global fallback revision when `workspaceId` is omitted (e.g. global pin rebuild). */
+  readonly globalRevision: number;
+  /** Affected workspace; omitted for cross-workspace global changes. */
+  readonly workspaceId?: WorkspaceId;
+  /** Monotonic per-workspace revision for lightweight directory index changes. */
+  readonly workspaceRevision?: number;
+  /** Monotonic per-workspace revision for branch/path detail changes. */
+  readonly detailsRevision?: number;
+  /** Hint of affected sessions (up to 32; omitted when more changed). */
+  readonly sessionIds?: readonly SessionId[];
+  readonly reason: HistoryCatalogChangeReason;
+}
+
+/** Encoded JSON byte budget for one `history.directoryIndex` chunk (256 KiB). */
+export const DIRECTORY_INDEX_MAX_ENCODED_BYTES = 256 * 1024;
+export const DIRECTORY_INDEX_DEFAULT_LIMIT = 800;
+
+export interface SessionDirectoryIndexInput {
+  readonly workspaceId: WorkspaceId;
+  readonly status?: "active" | "archived";
+  /** Snapshot token issued by chunk 1 when continuing a multi-chunk read. */
+  readonly snapshotId?: string;
+  readonly cursor?: string;
+  /** Soft item cap per chunk (default 800; bounded dynamically by 256 KiB UTF-8 JSON). */
+  readonly limit?: number;
+  /** Specific sessions to ensure are returned in `extraEntries` on chunk 1 (max 64). */
+  readonly includeSessionIds?: readonly SessionId[];
+}
+
+/** Fixed-width lightweight directory entry; omits variable-length `branches[]` and `summary`. */
+export interface SessionDirectoryIndexEntry {
+  readonly historyId: HistoryEntryId;
+  readonly threadId: ThreadId;
+  readonly sessionId: SessionId;
+  readonly sessionKind?: SessionKind;
+  readonly title?: string;
+  readonly status: SessionHistoryStatus;
+  readonly pinned: boolean;
+  readonly startedAt: string;
+  readonly lastActiveAt: string;
+  readonly waitingForApproval?: boolean;
+  readonly lastTurnError?: boolean;
+  readonly parentSessionId?: SessionId;
+  readonly rootSessionId?: SessionId;
+  readonly forkedFromSessionId?: SessionId;
+  readonly forkPointId?: string;
+  readonly originLeafId?: string;
+  /** Count of expandable local in-session history branches (0 when linear). */
+  readonly localBranchCount: number;
+}
+
+export interface SessionDirectoryIndexResult {
+  readonly workspaceId: WorkspaceId;
+  readonly authorityId: AuthorityId;
+  readonly authorityEpoch: AuthorityEpoch;
+  /** Present only when `nextCursor` is set (bounded immutable snapshot, max 16 / TTL 30s). */
+  readonly snapshotId?: string;
+  /** Per-workspace monotonic revision (Project A writes never bump Project B). */
+  readonly workspaceRevision: number;
+  /** Per-workspace branch-details revision (detects path changes even at constant branch count). */
+  readonly detailsRevision: number;
+  readonly entries: readonly SessionDirectoryIndexEntry[];
+  /** Extra entries matching `includeSessionIds` (plus required ancestors) outside `entries`. */
+  readonly extraEntries: readonly SessionDirectoryIndexEntry[];
+  /** Total physical sessions in this workspace matching `status`. */
+  readonly totalSessions: number;
+  readonly nextCursor?: string;
+}
+
+/** Encoded JSON byte budget for one `history.directoryDetails` response (256 KiB). */
+export const DIRECTORY_DETAILS_MAX_ENCODED_BYTES = 256 * 1024;
+
+export interface SessionDirectoryDetailsInput {
+  readonly workspaceId: WorkspaceId;
+  /** Sessions whose local branch paths should be loaded (max 16). */
+  readonly sessionIds: readonly SessionId[];
+  readonly branchCursor?: string;
+  readonly maxEncodedBytes?: number;
+}
+
+export interface SessionDirectoryDetailRow {
+  readonly sessionId: SessionId;
+  readonly branches: readonly SessionHistoryBranchSummary[];
+  readonly nextBranchCursor?: string;
+  readonly truncatedBranches?: boolean;
+}
+
+export interface SessionDirectoryDetailsResult {
+  readonly workspaceId: WorkspaceId;
+  readonly detailsRevision: number;
+  readonly rows: readonly SessionDirectoryDetailRow[];
+}
+
 /** Why a resident session is waiting for the operator, when it is waiting. */
 export type ResidentWaitKind = "approval" | "ask" | "plan";
 
@@ -300,6 +406,8 @@ export interface ResidentSessionRow {
   readonly attention?: ResidentAttention;
   /** Present when the resident Worker knows whether the last turn stopped due to an API error. */
   readonly lastTurnError?: boolean;
+  /** How the last turn on the active branch ended; absent before any turn or on older Runtimes. */
+  readonly lastTurnOutcome?: "completed" | "interrupted";
   /** Latest in-memory session title observed from the resident Worker. */
   readonly title?: string;
   readonly titleSource?: SessionTitleSource;
@@ -311,6 +419,29 @@ export interface ResidentsReadModel {
   readonly residents: ReadonlyArray<ResidentSessionRow>;
   readonly activeSessionId?: SessionId;
   readonly generatedAt: string;
+}
+
+/** Fields used by directory rows. Attention cycles and activity timestamps
+ * have separate owners and do not participate in directory sorting here. */
+export function sameResidentState(a: ResidentSessionRow, b: ResidentSessionRow): boolean {
+  return a === b || (a.sessionId === b.sessionId && a.workspaceId === b.workspaceId &&
+    a.sessionKind === b.sessionKind && a.phase === b.phase && a.pendingMessages === b.pendingMessages &&
+    a.waitKind === b.waitKind && a.lastTurnError === b.lastTurnError && a.lastTurnOutcome === b.lastTurnOutcome &&
+    a.title === b.title && a.titleSource === b.titleSource);
+}
+
+/** Broker and facade publish the same transitions. A timestamp alone is not
+ * an event, but two consecutive waits of the same kind can be distinct. */
+export function residentsEqual(left: ResidentsReadModel | undefined, right: ResidentsReadModel): boolean {
+  if (!left || left.activeSessionId !== right.activeSessionId || left.residents.length !== right.residents.length) return false;
+  return left.residents.every((row, index) => {
+    const next = right.residents[index]!;
+    if (!sameResidentState(row, next)) return false;
+    const a = row.attention, b = next.attention;
+    return a === b || (!!a && !!b && a.terminal?.id === b.terminal?.id && a.terminal?.kind === b.terminal?.kind &&
+      a.wait?.id === b.wait?.id && a.wait?.kind === b.wait?.kind && a.wait?.itemKey === b.wait?.itemKey &&
+      a.ptyWaiting === b.ptyWaiting);
+  });
 }
 
 /** Recent thread row for the home page: opaque id plus a safe title. */
@@ -413,6 +544,7 @@ export interface TokenUsageHourPoint {
  * files, folders, or other filesystem facts.
  */
 export interface TokenUsageReadModel {
+  readonly lastSyncedAt?: string;
   readonly offTranscript?: ReadonlyArray<{ kind: "title" | "jobCaption" | "judge" | "cacheWarming"; requests: number; tokens: number }>;
   readonly decisionModels?: ReadonlyArray<{ purpose: string; provider: string; model: string; requests: number; tokens: number }>;
   readonly generatedAt: string;

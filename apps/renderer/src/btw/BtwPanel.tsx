@@ -145,8 +145,8 @@ export function BtwPanel({ session, demo, onDemoNext, onClose, visible = true }:
 
 function BtwAnswer({ text, injection, session, streaming }: { text: string; injection?: BtwInjection | undefined; session: BtwSessionApi; streaming?: boolean }) {
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
-  if (!injection) return <MarkdownText text={text} {...(streaming ? { streaming: true } : {})} />;
-  return <><MarkdownText text={injection.before} /><div className={`btw-injection ${injection.state}`}><MarkdownText text={injection.text} /><button type="button" className="btn small outline" disabled={!session.inject || injection.state !== "ready"} onClick={() => void session.inject?.(injection.id)}>{injection.state === "sent" ? zh ? "已注入主会话" : "Injected into main session" : injection.state === "sending" ? zh ? "正在发送…" : "Sending…" : zh ? "注入主会话 · Alt+I" : "Inject into main · Alt+I"}</button></div><MarkdownText text={injection.after} /></>;
+  if (!injection) return <MarkdownText preset="subagent" text={text} {...(streaming ? { streaming: true } : {})} />;
+  return <><MarkdownText preset="subagent" text={injection.before} /><div className={`btw-injection ${injection.state}`}><MarkdownText preset="subagent" text={injection.text} /><button type="button" className="btn small outline" disabled={!session.inject || injection.state !== "ready"} onClick={() => void session.inject?.(injection.id)}>{injection.state === "sent" ? zh ? "已注入主会话" : "Injected into main session" : injection.state === "sending" ? zh ? "正在发送…" : "Sending…" : zh ? "注入主会话 · Alt+I" : "Inject into main · Alt+I"}</button></div><MarkdownText preset="subagent" text={injection.after} /></>;
 }
 
 function BtwQuestion({ question, images, createdAt }: { question: string; images?: readonly PromptImageInput[] | undefined; createdAt?: number | undefined }) {

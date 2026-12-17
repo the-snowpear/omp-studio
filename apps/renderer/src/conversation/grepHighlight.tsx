@@ -28,7 +28,7 @@ export function useGrepMatches(texts: string[], search: GrepSearch | undefined, 
 }
 
 /** Decorate text leaves so matches can cross syntax tokens without losing their colors. */
-export function renderGrepMatches(text: string, ranges: readonly GrepMatchRange[] = [], tokens?: readonly HighlightToken[]): ReactNode {
+export function renderGrepMatches(text: string, ranges: readonly GrepMatchRange[] = [], tokens?: readonly HighlightToken[], className = "grep-match"): ReactNode {
   if (!ranges.length) return tokens?.length ? renderHighlightTokens(tokens) : text;
   let offset = 0, rangeIndex = 0;
   const renderText = (value: string): ReactNode => {
@@ -41,7 +41,7 @@ export function renderGrepMatches(text: string, ranges: readonly GrepMatchRange[
       if (stop <= cursor) { rangeIndex++; continue; }
       const from = Math.max(cursor, start), to = Math.min(end, stop);
       if (from > cursor) parts.push(value.slice(cursor - offset, from - offset));
-      parts.push(<mark className="grep-match" key={from}>{value.slice(from - offset, to - offset)}</mark>);
+      parts.push(<mark className={className} key={from}>{value.slice(from - offset, to - offset)}</mark>);
       cursor = to;
       if (stop <= end) rangeIndex++;
       else break;

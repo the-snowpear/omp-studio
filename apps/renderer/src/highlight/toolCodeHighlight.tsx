@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { RenderCache, renderBytes } from "../conversation/renderCache";
+import { normalizeHighlightLanguage } from "./languages";
+export { normalizeHighlightLanguage } from "./languages";
 import { fileBase, stripFileSelector } from "../conversation/toolMeta";
 import { performanceOptions } from "../performanceOptions";
 import type { HighlightResult } from "./pool";
@@ -10,96 +11,17 @@ import { useHighlightVisibility } from "./visibility";
 
 export { renderHighlightTokens, splitTokensByLine };
 
-const KNOWN_GRAMMARS: Readonly<Record<string, true>> = {
-  bash: true, c: true, cpp: true, csharp: true, css: true, diff: true, go: true,
-  graphql: true, ini: true, java: true, javascript: true, json: true, kotlin: true,
-  less: true, lua: true, makefile: true, markdown: true, objectivec: true,
-  perl: true, php: true, python: true, r: true, ruby: true, rust: true, scss: true,
-  shell: true, sql: true, swift: true, typescript: true, vbnet: true, wasm: true,
-  xml: true, yaml: true, powershell: true,
-};
-
-const LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
-  ts: "typescript",
-  tsx: "typescript",
-  mts: "typescript",
-  cts: "typescript",
-  js: "javascript",
-  jsx: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  node: "javascript",
-  bun: "javascript",
-  py: "python",
-  pyi: "python",
-  pyw: "python",
-  sh: "bash",
-  zsh: "bash",
-  fish: "bash",
-  pwsh: "powershell",
-  ps1: "powershell",
-  psm1: "powershell",
-  psd1: "powershell",
-  yml: "yaml",
-  md: "markdown",
-  mdx: "markdown",
-  rs: "rust",
-  cs: "csharp",
-  "c#": "csharp",
-  "c++": "cpp",
-  cxx: "cpp",
-  hpp: "cpp",
-  cc: "cpp",
-  hh: "cpp",
-  hxx: "cpp",
-  ino: "cpp",
-  h: "c",
-  htm: "xml",
-  html: "xml",
-  svg: "xml",
-  vue: "xml",
-  svelte: "xml",
-  plist: "xml",
-  csproj: "xml",
-  props: "xml",
-  targets: "xml",
-  xhtml: "xml",
-  jsonc: "json",
-  json5: "json",
-  jsonl: "json",
-  toml: "ini",
-  cfg: "ini",
-  conf: "ini",
-  properties: "ini",
-  env: "ini",
-  kt: "kotlin",
-  kts: "kotlin",
-  rb: "ruby",
-  erb: "ruby",
-  gemspec: "ruby",
-  gql: "graphql",
-  wat: "wasm",
-  wast: "wasm",
-  patch: "diff",
-  sass: "scss",
-  m: "objectivec",
-  mm: "objectivec",
-  pl: "perl",
-  pm: "perl",
-  gradle: "java",
-};
-
 const EXACT_FILENAME_LANGUAGE: Readonly<Record<string, string>> = {
-  dockerfile: "bash",
-  containerfile: "bash",
-  ".bashrc": "bash",
-  ".bash_profile": "bash",
-  ".zshrc": "bash",
-  ".profile": "bash",
-  makefile: "makefile",
-  gnumakefile: "makefile",
-  justfile: "makefile",
-  "cmakelists.txt": "makefile",
+  dockerfile: "docker",
+  containerfile: "docker",
+  ".bashrc": "shellscript",
+  ".bash_profile": "shellscript",
+  ".zshrc": "shellscript",
+  ".profile": "shellscript",
+  makefile: "make",
+  gnumakefile: "make",
+  justfile: "make",
+  "cmakelists.txt": "cmake",
   "package.json": "json",
   "tsconfig.json": "json",
   "jsconfig.json": "json",
@@ -115,14 +37,6 @@ const EXACT_FILENAME_LANGUAGE: Readonly<Record<string, string>> = {
   ".dockerignore": "ini",
   ".editorconfig": "ini",
 };
-
-export function normalizeHighlightLanguage(language: string | undefined): string | undefined {
-  if (!language) return undefined;
-  const lower = language.trim().toLowerCase();
-  if (!lower || !/^[\w+#.-]{1,80}$/.test(lower)) return undefined;
-  const mapped = LANGUAGE_ALIASES[lower] ?? lower;
-  return KNOWN_GRAMMARS[mapped] === true ? mapped : undefined;
-}
 
 export function languageFromFilePath(rawPath: string | undefined): string | undefined {
   if (!rawPath) return undefined;
@@ -141,73 +55,6 @@ export function languageFromFilePath(rawPath: string | undefined): string | unde
   return normalizeHighlightLanguage(name.slice(dot + 1));
 }
 
-type ComputeModule = typeof import("./compute");
-let syncComputeModule: ComputeModule | undefined;
-let syncComputePromise: Promise<ComputeModule | undefined> | undefined;
-const syncReadyListeners = new Set<() => void>();
-
-function loadSyncCompute(): ComputeModule | undefined {
-  if (syncComputeModule !== undefined) return syncComputeModule;
-  if (!syncComputePromise) {
-    syncComputePromise = import("./compute")
-      .then((mod) => {
-        syncComputeModule = mod;
-        for (const notify of [...syncReadyListeners]) notify();
-        syncReadyListeners.clear();
-        return mod;
-      })
-      .catch(() => undefined);
-  }
-  return undefined;
-}
-
-// Pre-warm lazy fallback only when Worker mode is off (dev/jsdom), keeping `./compute` out of prod main chunk.
-if (!performanceOptions.highlightWorker || typeof Worker === "undefined") {
-  void loadSyncCompute();
-}
-
-export async function preloadSyncHighlight(): Promise<void> {
-  loadSyncCompute();
-  await syncComputePromise;
-}
-
-function useSyncComputeReady(needed: boolean): boolean {
-  const [ready, setReady] = useState(() => syncComputeModule !== undefined);
-  useEffect(() => {
-    if (!needed || syncComputeModule !== undefined) {
-      if (syncComputeModule !== undefined && !ready) setReady(true);
-      return;
-    }
-    const onReady = () => setReady(true);
-    syncReadyListeners.add(onReady);
-    void loadSyncCompute();
-    return () => {
-      syncReadyListeners.delete(onReady);
-    };
-  }, [needed, ready]);
-  return ready || syncComputeModule !== undefined;
-}
-
-const syncCache = new RenderCache<readonly HighlightToken[]>(128, 8 * 1024 * 1024);
-const syncRejected = new Set<string>();
-
-function highlightSyncCached(lang: string, code: string, batch = false): readonly HighlightToken[] | undefined {
-  if (!code || code.length > HIGHLIGHT_MAX_UNITS || syncRejected.has(lang)) return undefined;
-  const mod = loadSyncCompute();
-  if (!mod) return undefined;
-  const key = `${batch ? "batch:" : ""}${lang}\u0000${code}`;
-  const cached = syncCache.get(key);
-  if (cached !== undefined) return cached;
-  try {
-    const tokens = batch ? mod.computeHighlightBatch(lang, code) : mod.computeHighlight(lang, code);
-    syncCache.put(key, tokens, renderBytes(code) * 4);
-    return tokens;
-  } catch (error) {
-    if (error instanceof Error && error.message === "unknown-language") syncRejected.add(lang);
-    return undefined;
-  }
-}
-
 export function useCodeHighlight(
   language: string | undefined,
   code: string,
@@ -215,19 +62,13 @@ export function useCodeHighlight(
 ): readonly HighlightToken[] | undefined {
   const lang = normalizeHighlightLanguage(language);
   const disabled = options?.disabled === true || !lang || !code || code.length > HIGHLIGHT_MAX_UNITS;
-  const workerMode = performanceOptions.highlightWorker && typeof Worker !== "undefined";
-  const syncReady = useSyncComputeReady(!disabled && !workerMode);
+  const workerMode = performanceOptions.highlightWorker;
   const [workerResult, setWorkerResult] = useState<{ key: string; value: HighlightResult }>();
   const requestKey = lang && !disabled ? `${lang}\u0000${code}` : "";
   const currentWorker = workerResult?.key === requestKey ? workerResult.value : undefined;
   const { active, visibleRef } = useHighlightVisibility(
     workerMode && !disabled ? options?.rootRef : undefined,
     workerMode && !disabled && currentWorker === undefined,
-  );
-
-  const syncTokens = useMemo(
-    () => (!disabled && !workerMode && syncReady && lang ? highlightSyncCached(lang, code, false) : undefined),
-    [disabled, workerMode, syncReady, lang, code],
   );
 
   useEffect(() => {
@@ -255,7 +96,7 @@ export function useCodeHighlight(
   }, [disabled, workerMode, lang, code, active, currentWorker, requestKey, visibleRef]);
 
   if (disabled) return undefined;
-  if (!workerMode) return syncTokens;
+  if (!workerMode) return undefined;
   return currentWorker?.ok ? currentWorker.tokens : undefined;
 }
 
@@ -281,8 +122,7 @@ export function useHighlightedBatch(
   options?: { readonly disabled?: boolean; readonly rootRef?: RefObject<HTMLElement | null> },
 ): ReadonlyArray<readonly HighlightToken[] | undefined> {
   const disabled = options?.disabled === true || entries.length === 0;
-  const workerMode = performanceOptions.highlightWorker && typeof Worker !== "undefined";
-  const syncReady = useSyncComputeReady(!disabled && !workerMode);
+  const workerMode = performanceOptions.highlightWorker;
   const { active, visibleRef } = useHighlightVisibility(
     workerMode && !disabled ? options?.rootRef : undefined,
     workerMode && !disabled,
@@ -381,11 +221,10 @@ export function useHighlightedBatch(
 
   return useMemo(() => {
     const out: Array<readonly HighlightToken[] | undefined> = Array.from({ length: entries.length }, () => undefined);
-    if (disabled || groups.length === 0 || (!workerMode && !syncReady)) return out;
+    if (disabled || groups.length === 0 || !workerMode) return out;
     for (const group of groups) {
-      const tokens = workerMode
-        ? (workerMap[group.key]?.ok === true ? (workerMap[group.key] as Extract<HighlightResult, { ok: true }>).tokens : undefined)
-        : highlightSyncCached(group.lang, group.code, true);
+      const result = workerMap[group.key];
+      const tokens = result?.ok ? result.tokens : undefined;
       if (!tokens) continue;
       const segments = splitTokensBySeparator(tokens, "\u0000");
       for (let index = 0; index < group.entryIndices.length; index += 1) {
@@ -394,5 +233,5 @@ export function useHighlightedBatch(
       }
     }
     return out;
-  }, [disabled, entries.length, groups, workerMode, syncReady, workerMap]);
+  }, [disabled, entries.length, groups, workerMode, workerMap]);
 }

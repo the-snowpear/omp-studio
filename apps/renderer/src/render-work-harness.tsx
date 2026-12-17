@@ -7,6 +7,7 @@ import { mermaidQueue } from "./conversation/LazyMermaid";
 import { performanceOptions } from "./performanceOptions";
 import { createConversationEngine } from "./conversation/conversationEngine";
 import { createSubagentConversationEngine } from "./conversation/subagentConversationEngine";
+import { expandedBlocksCache, INLINE_BLOCK_BYTES } from "./content/expandedBlocksCache";
 import { collectRendererResources } from "./rendererResources";
 import { ConversationPane } from "./conversation/ConversationPane";
 import { ConversationStore } from "./conversation/conversationStore";
@@ -49,7 +50,7 @@ export const renderWorkHarness = {
       // in Performance.ScriptDuration. Time the synchronous part separately.
       await new Promise<void>((resolve) => setTimeout(() => {
         const start = performance.now();
-        flushSync(() => root!.render(<MarkdownText key={index} text={`\`\`\`ts\n${code}\n\`\`\``} />));
+        flushSync(() => root!.render(<MarkdownText preset="main-conversation" key={index} text={`\`\`\`ts\n${code}\n\`\`\``} />));
         syncRenderMs += performance.now() - start; resolve();
       }, 0));
       const outer = element.querySelector<HTMLElement>(".md-code")!;
@@ -59,7 +60,7 @@ export const renderWorkHarness = {
       if (performanceOptions.highlightWorker) {
         while (element.querySelector('[data-highlight-state="pending"]') !== null && performance.now() < deadline) await frame();
       }
-      if (element.querySelector(".hljs-keyword") !== null) colored++;
+      if (element.querySelector(".syn-keyword") !== null) colored++;
       if (element.querySelector(".md-code") !== outer) remounts++;
       if (element.querySelector("pre code")?.textContent !== code + "\n") textMismatches++;
       maxHeightShift = Math.max(maxHeightShift, Math.abs(height - outer.getBoundingClientRect().height));
@@ -71,51 +72,76 @@ export const renderWorkHarness = {
   },
   async fences() {
     const element = mount();
-    flushSync(() => root!.render(<MarkdownText text={'```ts\nconst a ='} streaming />));
+    flushSync(() => root!.render(<MarkdownText preset="main-conversation" text={'```ts\nconst a ='} streaming />));
     const result = { framed: element.querySelector(".md-code") !== null, text: element.querySelector("pre code")?.textContent };
     flushSync(() => root!.render(null));
     return result;
   },
   async mermaid() {
     const element = mount();
-    flushSync(() => root!.render(<MarkdownText text={'```mermaid\ngraph TD; A-->B\n```'} />));
+    flushSync(() => root!.render(<MarkdownText preset="main-conversation" text={'```mermaid\ngraph TD; A-->B\n```'} />));
     const deadline = performance.now() + 15000;
-    while (element.querySelector("svg") === null && performance.now() < deadline) await frame();
-    const rendered = element.querySelector("svg") !== null;
+    while (element.querySelector(".mermaid-figure img.graphic-svg") === null && performance.now() < deadline) await frame();
+    const rendered = element.querySelector(".mermaid-figure img.graphic-svg") !== null;
     flushSync(() => root!.render(null));
     return { rendered, counters: this.counters() };
   },
   async mermaidPressure() {
     const element = mount();
-    flushSync(() => root!.render(<>{Array.from({ length: 12 }, (_, i) => <MarkdownText key={i} text={`\`\`\`mermaid\ngraph TD; A${i}-->B${i}\n\`\`\``} />)}</>));
-    await frame(); await frame();
+    flushSync(() => root!.render(<div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>{Array.from({ length: 12 }, (_, i) => <MarkdownText preset="main-conversation" key={i} text={`\`\`\`mermaid\ngraph TD; A${i}-->B${i}\n\`\`\``} />)}</div>));
+    // The offscreen preview scheduler waits for scrolling to settle. Two RAFs
+    // can observe an empty queue long before any of the twelve jobs starts.
+    const queuedBy = performance.now() + 3000;
+    while (!this.counters().mermaid.queued && performance.now() < queuedBy) await frame();
     const during = this.counters().mermaid;
     flushSync(() => root!.render(null));
     const deadline = performance.now() + 15000;
     while (this.counters().mermaid.running !== 0 && performance.now() < deadline) await frame();
-    flushSync(() => root!.render(<MarkdownText text={'```mermaid\n' + 'x'.repeat(20001) + '\n```'} />));
-    const oversizedSource = element.querySelector("pre code")?.textContent?.length === 20001;
-    const noOversizedSvg = element.querySelector("svg") === null;
+    flushSync(() => root!.render(<MarkdownText preset="main-conversation" text={'```mermaid\n' + 'x'.repeat(20001) + '\n```'} />));
+    const oversizedSource = element.querySelector("pre code")?.textContent?.trimEnd().length === 20001;
+    const noOversizedSvg = element.querySelector(".mermaid-figure img.graphic-svg") === null;
     flushSync(() => root!.render(null));
     return { during, after: this.counters().mermaid, oversizedSource, noOversizedSvg };
   },
   async lifecycles() {
     mount();
-    const before = collectRendererResources();
+    // Cache hit totals are cumulative. Compare live owners and subscriptions on
+    // teardown, and measure the shared cache limits separately after every pair.
+    const retained = () => Object.fromEntries(Object.entries(collectRendererResources())
+      .filter(([key]) => !key.startsWith("content.") || key === "content.active"));
+    const before = retained();
+    const peaks: Record<string, number> = {};
+    // Cross the shared 16 MiB limit while keeping a single conversation visible.
+    const owner = {};
+    const sessions = Array.from({ length: 10 }, (_, index) => expandedBlocksCache.scope(owner, String(index)));
+    const release = expandedBlocksCache.retain(sessions[0]!);
+    const keys: string[] = [];
     for (let i = 0; i < 50; i++) {
+      const scope = sessions[i % sessions.length]!;
+      for (let field = 0; field < 2; field++) {
+        const key = scope + ":" + i + ":" + field;
+        keys.push(key);
+        expandedBlocksCache.put(scope, key, key.padEnd(INLINE_BLOCK_BYTES, "."));
+      }
       const main = createConversationEngine({ preview: true, client: null, identity: null, canRead: true, runtimeConnected: false,
-        previewItems: [{ kind: "message", itemId: `a${i}`, parentId: null, role: "assistant", createdAt: "now", content: [{ type: "text", text: "Synthetic lifecycle fixture" }] }] });
+        previewItems: [{ kind: "message", itemId: `a${i}`, parentId: null, role: "assistant", createdAt: "now", content: [{ type: "text", text: `Synthetic lifecycle fixture **${i}**` }] }] });
       const child = createSubagentConversationEngine({ preview: true, client: null, target: { agentId: "child", toolCallId: "tool" }, runtimeConnected: false,
-        previewItems: [{ kind: "message", itemId: `child${i}`, parentId: null, role: "assistant", createdAt: "now", content: [{ type: "text", text: "Synthetic child fixture" }] }] });
+        previewItems: [{ kind: "message", itemId: `child${i}`, parentId: null, role: "assistant", createdAt: "now", content: [{ type: "text", text: `Synthetic child fixture **${i}**` }] }] });
       main.start(); child.start();
       flushSync(() => root!.render(<ConversationPane liveEngine={main} onLoadOlder={() => {}} />));
       await frame();
       flushSync(() => root!.render(<ConversationPane snapshot={child.getSnapshot()} onLoadOlder={() => {}} />));
       await frame();
       flushSync(() => root!.render(null)); main.dispose(); child.dispose();
+      for (const [key, value] of Object.entries(collectRendererResources())) {
+        if (key.startsWith("content.")) peaks[key.slice(8)] = Math.max(peaks[key.slice(8)] ?? 0, value);
+      }
       if (main.getSnapshot().rows.length !== 0 || child.getSnapshot().rows.length !== 0) throw new Error("disposed engine retained rows");
     }
-    return { before, after: collectRendererResources() };
+    const activeRetained = expandedBlocksCache.get(keys[0]!) !== undefined && expandedBlocksCache.get(keys[2]!) === undefined;
+    release();
+    for (const key of keys) expandedBlocksCache.remove(key);
+    return { before, after: retained(), peaks, activeRetained };
   },
   background(action: "start" | "feed" | "read" | "stop") {
     if (action === "start") {

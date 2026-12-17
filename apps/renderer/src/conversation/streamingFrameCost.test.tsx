@@ -1,4 +1,4 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { Profiler, useSyncExternalStore } from "react";
 import type { ConversationMessageItem, ConversationRuntimeEvent, SessionId } from "@omp-studio/client-contract";
@@ -89,4 +89,36 @@ describe("streaming frame cost", () => {
     expect(short).toBeGreaterThan(0);
     expect(long).toBeLessThan(short * 2.5);
   });
+});
+
+it("keeps a manually expanded sibling mounted and its reading position stable during a different call's updates", () => {
+  const clock = scheduler();
+  const sessionId = "s" as SessionId;
+  const store = new ConversationStore({ target: { sessionId }, identity: { sessionId }, generation: 1, scheduler: clock.frame });
+  store.hydrate({ items: [], headCursor: "head" as never, hasMoreBefore: false });
+  const base = { sessionId, turnId: "t", messageId: "m" };
+  store.applyEvent({ kind: "conversation.message.started", ...base, role: "assistant", createdAt: "now" }, 1);
+  for (const [index, toolCallId] of ["first", "second"].entries()) {
+    store.applyEvent({ kind: "conversation.tool.started", ...base, toolCallId, toolName: "bash",
+      arguments: { command: toolCallId }, startedAt: "now" } as ConversationRuntimeEvent, 2 + index);
+  }
+  store.applyEvent({ kind: "conversation.tool.updated", ...base, toolCallId: "first", updateMode: "replace", output: BASH_OUTPUT } as ConversationRuntimeEvent, 4);
+  clock.flush();
+  const view = render(<Harness store={store} onCommit={() => {}} />);
+  const header = view.container.querySelector<HTMLElement>('[data-tool-call-id="first"] .tl-row')!;
+  fireEvent.click(header);
+  fireEvent.click(header);
+  const viewport = view.container.querySelector<HTMLElement>('[data-tool-call-id="first"] .tc-viewport')!;
+  viewport.scrollTop = 200;
+  fireEvent.wheel(viewport, { deltaY: -70 });
+  for (let index = 0; index < 10; index++) {
+    store.applyEvent({ kind: "conversation.tool.updated", ...base, toolCallId: "second",
+      updateMode: "append", output: "tick" } as ConversationRuntimeEvent, 5 + index);
+    act(() => clock.flush());
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(view.container.querySelector('[data-tool-call-id="first"] .tc-viewport')).toBe(viewport);
+    expect(viewport.scrollTop).toBe(200);
+  }
+  view.unmount();
+  store.dispose();
 });

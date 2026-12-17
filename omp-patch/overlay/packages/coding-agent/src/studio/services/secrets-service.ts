@@ -1,3 +1,4 @@
+import type { UserMessageSubmission } from "@oh-my-pi/pi-ai";
 import { randomUUID } from "node:crypto";
 import { flattenRichText, type RichTextPart } from "@oh-my-pi/pi-wire";
 import { detectPastedSecrets, isUnsafeSecretName } from "../../secrets/detect";
@@ -48,7 +49,7 @@ export class StudioSecretsService {
 		return this.#atom(id)!;
 	}
 
-	async execute(operation: SecretsOperation): Promise<unknown> {
+	async execute(operation: SecretsOperation, submission?: UserMessageSubmission): Promise<unknown> {
 		const sensitive = takeSensitiveInput(operation);
 		const checkOwner = captureStudioSessionInput(this.session);
 		if (operation.sessionId !== this.session.sessionId)
@@ -186,8 +187,11 @@ export class StudioSecretsService {
 							undefined,
 							operation.richText,
 							operation.literal,
+							submission,
 						);
-					await control[operation.mode](operation.text, operation.images, undefined, operation.richText);
+					if (operation.mode === "steer")
+						await control.steer(operation.text, operation.images, undefined, operation.richText, submission);
+					else await control.followUp(operation.text, operation.images, undefined, operation.richText);
 					return { started: false };
 				}
 			}

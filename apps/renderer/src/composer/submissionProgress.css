@@ -1,0 +1,52 @@
+/* Share the permanent copy-action line. Status changes must never widen
+   the bubble or move its text when the authoritative row takes over. */
+.ev-user .ev-copy-host:has(> .user-message-status) { position: relative; }
+.ev-user .ev-copy-host:has(> .user-message-status):not(:has(> .ev-msg-actions)) { padding-block-end: calc(var(--sp-6) + 22px); }
+.ev-user .user-message-status {
+  position: absolute;
+  inset-inline-end: 28px;
+  bottom: 0;
+  width: max-content;
+  max-width: min(60vw, 320px);
+  min-height: 22px;
+  visibility: visible;
+  user-select: none;
+  white-space: nowrap;
+}
+.ev-user .ev-copy-host:not(:has(> .ev-msg-actions)) > .user-message-status { inset-inline-end: 0; }
+.ev-user .user-message-status > [role="status"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.submission-progress::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-inline-end: var(--sp-6);
+  vertical-align: 0.15em;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.submission-progress:is([data-phase="unknown"], [data-phase="paused"])::before { background: var(--amber); }
+.submission-action {
+  flex: none;
+  padding: 0 var(--sp-6);
+  border: 0;
+  border-radius: var(--r-6);
+  font: inherit;
+  line-height: 22px;
+  color: var(--text);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.submission-action:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
+.submission-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.submission-action:disabled { opacity: 0.55; cursor: default; }
+.prompt-recovery-text .delivery-issue {
+  color: var(--amber);
+  font-size: var(--fs-12);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

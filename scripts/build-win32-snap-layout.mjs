@@ -25,6 +25,7 @@ import { assertPeArchitecture, resolveTargetArch } from "./windows-architecture.
 export const WIN32_SNAP_LAYOUT_SRC_DIR = join(repositoryRoot, "apps", "desktop", "native", "win32-snap-layout");
 export const WIN32_SNAP_LAYOUT_DIST_DIR = join(repositoryRoot, "apps", "desktop", "dist", "native");
 export const WIN32_SNAP_LAYOUT_BINARY = join(WIN32_SNAP_LAYOUT_DIST_DIR, "win32-snap-layout.node");
+export const WIN32_PROCESS_BINARY = join(WIN32_SNAP_LAYOUT_DIST_DIR, "win32-process.node");
 const META_PATH = join(WIN32_SNAP_LAYOUT_DIST_DIR, "win32-snap-layout.meta.json");
 
 function parseArg(prefix) {
@@ -33,15 +34,16 @@ function parseArg(prefix) {
 }
 
 function isUpToDate(arch) {
-  if (!existsSync(WIN32_SNAP_LAYOUT_BINARY) || !existsSync(META_PATH)) return false;
+  if (!existsSync(WIN32_PROCESS_BINARY) || !existsSync(WIN32_SNAP_LAYOUT_BINARY) || !existsSync(META_PATH)) return false;
   try {
     const meta = JSON.parse(readFileSync(META_PATH, "utf8"));
     if (meta.arch !== arch) return false;
     const outMtime = statSync(WIN32_SNAP_LAYOUT_BINARY).mtimeMs;
-    for (const file of ["snap_layout.cc", "binding.gyp"]) {
+    for (const file of ["snap_layout.cc", "process_handles.cc", "private_memory.cc", "binding.gyp"]) {
       if (statSync(join(WIN32_SNAP_LAYOUT_SRC_DIR, file)).mtimeMs > outMtime) return false;
     }
     assertPeArchitecture(WIN32_SNAP_LAYOUT_BINARY, arch);
+    assertPeArchitecture(WIN32_PROCESS_BINARY, arch);
     return true;
   } catch {
     return false;
@@ -81,6 +83,9 @@ export function buildWin32SnapLayout({ arch = resolveTargetArch(), force = false
   assertPeArchitecture(built, arch);
 
   mkdirSync(WIN32_SNAP_LAYOUT_DIST_DIR, { recursive: true });
+  const processes = join(WIN32_SNAP_LAYOUT_SRC_DIR, "build", "Release", "win32_process.node");
+  assertPeArchitecture(processes, arch);
+  copyFileSync(processes, WIN32_PROCESS_BINARY);
   copyFileSync(built, WIN32_SNAP_LAYOUT_BINARY);
   writeFileSync(META_PATH, JSON.stringify({ arch, napiVersion: 8 }, null, 2), "utf8");
   return { skipped: false, arch, binary: WIN32_SNAP_LAYOUT_BINARY };

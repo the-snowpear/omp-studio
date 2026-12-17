@@ -21,6 +21,7 @@ import {
   type EvaluationExportResult,
 } from "@omp-studio/studio-protocol";
 import type { ArtifactLibrary } from "./artifact-library.js";
+import { hostText } from "./locale.js";
 import { EvaluationRowIndex } from "./evaluation-row-index.js";
 
 export interface EvaluationWorker {
@@ -40,6 +41,7 @@ export interface EvaluationWorker {
   release(): Promise<void>;
 }
 export interface EvaluationWorkerFactory {
+  candidates?(workspaceId: string): Promise<EvaluationContext["models"]>;
   reveal?(path: string): Promise<void>;
   open(workspaceId: string, attachSessionId?: string): Promise<EvaluationWorker>;
 }
@@ -297,33 +299,22 @@ export class EvaluationCoordinator {
       await worker.release();
     }
   }
+  /** Browsing only reads local candidates. Runtime availability is checked at review. */
   async context(workspaceId: string): Promise<EvaluationContext> {
-    try {
-      const worker = await this.#planningWorker(workspaceId),
-        context = await worker.context().catch(async error => {
-          await this.#discardPrepared(workspaceId, worker);
-          throw error;
-        });
-      if (!context.available) {
-        await this.#discardPrepared(workspaceId, worker);
-      }
-      return context;
-    } catch (error) {
-      return {
-        available: false,
-        models: [],
-        reason: error instanceof Error ? error.message : String(error),
-      };
-    }
+    return { available: false, models: await this.workers.candidates?.(workspaceId) ?? [] };
   }
   async prepare(input: { workspaceId: string; spec: EvaluationSpec }): Promise<EvaluationPlan> {
     const worker = await this.#planningWorker(input.workspaceId);
-    const plan = (await worker.invoke({
-      kind: "evaluation.runtime.plan",
-      spec: input.spec,
-    })) as EvaluationPlan;
-    if (worker.preserveInputs) plan.spec = await worker.preserveInputs(plan.spec);
-    return plan;
+    try {
+      const verified = await worker.context();
+      if (!verified.available) throw new Error(verified.reason ?? hostText("评测运行环境不可用", "Evaluation runtime unavailable"));
+      const plan = (await worker.invoke({ kind: "evaluation.runtime.plan", spec: input.spec })) as EvaluationPlan;
+      if (worker.preserveInputs) plan.spec = await worker.preserveInputs(plan.spec);
+      return plan;
+    } catch (error) {
+      await this.#discardPrepared(input.workspaceId, worker);
+      throw error;
+    }
   }
   start(input: EvaluationStartInput): Promise<EvaluationRecord> {
     const pending = this.#start(input);

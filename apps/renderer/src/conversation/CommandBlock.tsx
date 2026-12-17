@@ -37,41 +37,37 @@ export function CommandBlockProvider({ workspaceId, sessionId, conversationId, t
   return <CommandExecutionContext.Provider value={value}>{children}</CommandExecutionContext.Provider>;
 }
 
-export function CommandBlock({ language, text, children, streaming }: {
-  language: string; text: string; children: ReactNode; streaming: boolean;
+export function CommandBlock({ language, text, streaming }: {
+  language: string; text: string; streaming: boolean;
 }) {
   const execution = useContext(CommandExecutionContext), { preview, marks } = usePreviewMode();
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
-  const [copied, setCopied] = useState(false), [starting, setStarting] = useState(false), [notice, setNotice] = useState("");
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), launching = useRef(false);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  useEffect(() => { setNotice(""); setCopied(false); }, [text, language]);
+  const [starting, setStarting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const launching = useRef(false);
+  useEffect(() => { setNotice(null); }, [text, language]);
   const reason = streaming ? zh ? "等待命令块输出完成" : "Waiting for the command block"
     : !text.trim() ? zh ? "命令为空" : "Empty command"
     : preview ? undefined : execution?.unavailable ?? (!execution ? zh ? "请在对话中执行命令" : "Run commands from a conversation" : undefined);
   const terminalAllowed = execution?.terminalAllowed !== false;
   const runLabel = starting ? zh ? "正在启动…" : "Starting…" : zh ? "在终端执行" : "Run in terminal";
-  const copyLabel = copied ? zh ? "已复制" : "Copied" : zh ? "复制命令" : "Copy command";
   async function run() {
     if (launching.current || reason) return;
-    if (preview) { if (marks) setNotice(zh ? "演示：命令将在底部终端执行" : "Demo: commands run in the terminal below"); return; }
-    launching.current = true; setStarting(true); setNotice("");
+    if (preview) { if (marks) setNotice(""); return; }
+    launching.current = true; setStarting(true); setNotice(null);
     try { await execution!.run({ shell: commandShell(language)!, text }); }
     catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
     finally { launching.current = false; setStarting(false); }
   }
-  return <div className="md-code md-command" data-shell={language}>
-    <span className="sr-only md-code-lang">{language}</span>
-    <div className="md-command-actions">
-      {terminalAllowed && preview && marks ? <span className="md-command-demo">{zh ? "演示" : "Demo"}</span> : null}
-      {terminalAllowed ? <button type="button" className="md-command-run" aria-label={runLabel} data-tip={reason ?? runLabel} disabled={starting || !!reason} onClick={() => void run()}>
-        {starting ? <span className="spinner" /> : <Icon name="play" />}
-      </button> : null}
-      <button type="button" className="md-code-copy" aria-label={copyLabel} data-tip={copyLabel} disabled={streaming} onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => { setCopied(true); clearTimeout(timer.current); timer.current = setTimeout(() => setCopied(false), 1500); }).catch(error => setNotice(String(error)));
-      }}><Icon name={copied ? "check" : "copy"} /></button>
-    </div>
-    <pre className="codeblock md-code-pre">{children}</pre>
-    {notice ? <div className="md-command-notice" role="status">{notice}</div> : null}
-  </div>;
+  if (!terminalAllowed) return null;
+  return <>
+    {preview && marks && <span className="md-command-demo">{zh ? "演示" : "Demo"}</span>}
+    <button type="button" className="md-command-run icon-btn" aria-label={runLabel} data-tip={reason ?? runLabel}
+      disabled={starting || !!reason} onClick={() => void run()}>
+      {starting ? <span className="spinner" /> : <Icon name="play" />}
+    </button>
+    {notice !== null && <span className="md-command-notice" role="status">
+      {notice || (zh ? "演示：命令将在底部终端执行" : "Demo: commands run in the terminal below")}
+    </span>}
+  </>;
 }

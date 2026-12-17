@@ -22,7 +22,8 @@ export function shouldRecordShellEvent(event: ClientEvent): boolean {
     const kind = event.update.kind;
     return kind !== "conversation.message.delta" && kind !== "conversation.tool.updated";
   }
-  return event.kind !== "btw.changed" && event.kind !== "telemetry.changed" && event.kind !== "state.changed";
+  return event.kind !== "btw.changed" && event.kind !== "telemetry.changed"
+    && event.kind !== "state.changed" && event.kind !== "history.changed";
 }
 
 export function toShellEventLogEntry(event: ClientEvent): ShellEventLogEntry {

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { GraphicPreview } from "../graphics/GraphicPreview";
 import { useI18n } from "../i18n";
 import { MarkdownText } from "../conversation/markdown";
+import type { ConversationSourceClient } from "../conversation/conversationSource";
+import { TranscriptContentProvider, TruncatedBlockBar, UserContentView } from "../content";
 import { CONTENT_GALLERY_GRAPHICS, contentGalleryGlb } from "./contentGalleryGraphics";
 import { usePreviewMode } from "./PreviewContext";
 import { PREVIEW_MERMAID_LARGE, PREVIEW_MERMAID_WIDE } from "./mermaidPreview";
@@ -41,6 +43,89 @@ function getStreamingSamples(zh: boolean) {
   ] as const;
 }
 
+function getDocumentSamples(zh: boolean) {
+  const headings = zh
+    ? ["构建报告", "交付检查", "结果核对", "输出与注释", "兼容性", "补充说明"]
+    : ["Build report", "Delivery checks", "Review results", "Output and notes", "Compatibility", "Further reading"];
+  const notes = zh
+    ? ["保留构建日志，方便下次比较。", "用快捷键查找输出中的文件名。", "确认提交和分支一致。", "清理缓存后首次构建会变慢。", "删除本地记录前，请先导出副本。"]
+    : ["Keep a log for the next comparison.", "Search the output by file name.", "Check the commit and branch together.", "The first build after clearing the cache takes longer.", "Export a copy before deleting local records."];
+  const messages = ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"].map((kind, i) => "> [!" + kind + "]\n> " + notes[i]);
+  return [
+    headings.map((heading, i) => "#".repeat(i + 1) + " " + heading).join("\n\n"),
+    zh ? "使用 **中文标点（含括号）**、~~旧设置~~与 <mark>当前配置</mark>。按 <kbd>Ctrl</kbd> + <kbd>F</kbd> 查找关键字。[^output]"
+      : "Compare **build settings**, ~~old defaults~~ and the <mark>active configuration</mark>. Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to search.[^output]",
+    zh ? "- [x] 确认构建产物\n- [ ] 核对日志\n  - 查看同一轮的重试记录" : "- [x] Check artifacts\n- [ ] Inspect logs\n  - Include retries from the same run",
+    zh ? "> 每项任务只计入一次。[^output]" : "> Each task is counted once.[^output]",
+    zh ? "[^output]: 可在 [构建日志](local://3.log) 中查看每一步。" : "[^output]: See the [build log](local://3.log) for each step.",
+    ...messages,
+  ].join("\n\n");
+}
+
+function getTableSample(zh: boolean) {
+  const rows = zh ? ["阶段", "任务数", "耗时 (s)", "编译", "验证", "导出"] : ["Stage", "Tasks", "Time (s)", "Compile", "Verify", "Export"];
+  const table = [rows.slice(0, 3).join(" | "), ":--- | :---: | ---:", ...rows.slice(3).map((name, i) => name + [" | 18 | 24.0", " | 26 | 36.5", " | 12 | 10.0"][i])];
+  return [
+    table.join("\n"),
+    zh ? "平均耗时用 $t_i$ 和任务数 $n$ 计算。" : "Use task durations $t_i$ and the number of tasks $n$ to find the mean.",
+    "$$\n\\bar{t} = \\frac{1}{n} \\sum_{i=1}^n t_i\n$$",
+  ].join("\n\n");
+}
+
+function getDetailsSample(zh: boolean) {
+  return "<details><summary>" + (zh ? "统计范围" : "What is included") + "</summary>\n\n" +
+      (zh ? "包含本地任务，不计入等候时间。" : "Local tasks are included. Queue time is excluded.") + "\n\n</details>";
+}
+
+const galleryDiff = [
+  "~~~diff file=build/report.ts", "@@ -1,3 +1,3 @@", "-const mode = 'draft';", "+const mode = 'release';",
+  ...Array.from({ length: 42 }, (_, i) => " export const stage" + (i + 1) + " = trackBuildStep(" + (i + 1) + ", mode);"), "~~~",
+].join("\n");
+
+function getResourceSamples(zh: boolean) {
+  return [
+    zh ? "## 资源与附件" : "## Resources and attachments",
+    "local://notes.md · local://3.log · artifact://7 · omp://docs · attachment://1 · conflict://1/ours · git://status · proc://build/streams/0",
+    "session://t15 · agent://reviewer · skill://design · pr://team/project/7 · issue://42 · mr://gitlab.example.com/team/project/12",
+    zh ? "[扩展操作](studio-demo:details/1) · [未启用的扩展](studio-inactive:details/1)" : "[Extension action](studio-demo:details/1) · [Inactive extension](studio-inactive:details/1)",
+    zh ? "![构建时间分布](https://example.org/build.png)" : "![Build times](https://example.org/build.png)",
+  ].join("\n\n");
+}
+
+function UserSample({ zh }: { zh: boolean }) {
+  const [pending, setPending] = useState(true);
+  return <div className="ev ev-user" data-item-id="content-gallery-user">
+    <UserContentView richText={[
+      zh ? "请对照 **运行记录** 和 " : "Please compare the **run log** with ", { type: "image", n: 1, ref: 1 },
+      zh ? "，检查以下数据。" : " and check the values below.",
+      "\n\n~~~ts file=report.ts\nconst stages = ['compile', 'verify', 'export'];\n~~~",
+    ]} status={pending ? (zh ? "等待发送" : "Waiting to send") : (zh ? "已取消" : "Cancelled")}
+      cancelAction={<button type="button" className="btn small ghost" onClick={() => setPending(!pending)}>
+        {pending ? (zh ? "取消" : "Cancel") : (zh ? "重试" : "Retry")}
+      </button>} />
+  </div>;
+}
+
+const galleryLog = Array.from({ length: 72 }, (_, index) => "[build " + (index + 1) + "] report.ts  OK").join("\n");
+const galleryRef = { part: "output", source: "archive", totalBytes: galleryLog.length, ref: "t15-log", version: "1" } as const;
+// This fixture owns a separate read source. It never issues requests on the mounted session's client.
+const galleryClient: ConversationSourceClient = {
+  query: (async () => ({ ...galleryRef, text: galleryLog, offset: 0, truncated: false })) as ConversationSourceClient["query"],
+  subscribe: () => () => {},
+};
+function OmissionSamples({ zh }: { zh: boolean }) {
+  return <TranscriptContentProvider client={galleryClient} sessionId="t15-log" live={false} visible loadContent={async () => {}}>
+    <MarkdownText preset="demo-preview" text={zh ? "## 工具输出与全文回读" : "## Tool output and full text"} />
+    <TruncatedBlockBar fields={[{ location: { itemId: "build", part: "output" }, omission: { state: "deferred", ref: galleryRef } }]}>
+      <pre className="md-expanded-field">{galleryLog.split("\n", 2).join("\n") + "\n…"}</pre>
+    </TruncatedBlockBar>
+    <TruncatedBlockBar fields={[
+      { location: { itemId: "build", part: "arguments" }, omission: { state: "redacted" } },
+      { location: { itemId: "build", part: "data" }, omission: { state: "unavailable", reason: "source_missing" } },
+    ]} />
+  </TranscriptContentProvider>;
+}
+
 /** Additional parser examples use the same product components, without a live Host turn. */
 export function ContentGallerySamples() {
   const { marks } = usePreviewMode();
@@ -53,14 +138,26 @@ export function ContentGallerySamples() {
     return () => URL.revokeObjectURL(url);
   }, []);
   return <>
+    <div className="ev ev-assistant" data-item-id="content-gallery-prose">
+      {marks && <span className="chip gray xs">{zh ? "演示" : "Demo"}</span>}
+      <MarkdownText preset="demo-preview" text={getDocumentSamples(zh)} />
+      <MarkdownText preset="demo-preview" text={getTableSample(zh)} />
+      <MarkdownText preset="demo-preview" text={getDetailsSample(zh)} />
+    </div>
+    <UserSample zh={zh} />
+    <div className="ev ev-assistant" data-item-id="content-gallery-resources">
+      <MarkdownText preset="demo-preview" text={getResourceSamples(zh)} />
+      <MarkdownText preset="demo-preview" text={galleryDiff} />
+      <OmissionSamples zh={zh} />
+    </div>
     <div className="ev ev-assistant" data-item-id="content-gallery-mermaid">
-      <MarkdownText text={zh ? "## 大型 Mermaid 图表\n\n打开图表浮窗，以原尺寸阅读，再用滚轮缩放、拖动平移。" : "## Large Mermaid diagrams\n\nOpen the diagram window to read at actual size, then scroll to zoom and drag to pan."} />
+      <MarkdownText preset="demo-preview" text={zh ? "## 大型 Mermaid 图表\n\n打开图表浮窗，以原尺寸阅读，再用滚轮缩放、拖动平移。" : "## Large Mermaid diagrams\n\nOpen the diagram window to read at actual size, then scroll to zoom and drag to pan."} />
       {marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
-      <MarkdownText text={"```mermaid\n" + PREVIEW_MERMAID_LARGE + "\n```"} />
-      <MarkdownText text={"```mermaid\n" + PREVIEW_MERMAID_WIDE + "\n```"} />
+      <MarkdownText preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_LARGE + "\n```"} />
+      <MarkdownText preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_WIDE + "\n```"} />
     </div>
     <div className="ev ev-assistant" data-item-id="content-gallery-glb">
-      <MarkdownText
+      <MarkdownText preset="demo-preview"
         text={
           zh
             ? "## 二进制图形 · GLB\n\n与 glTF 样例相同的三角形，使用完整二进制数据进入图形解析器。"
@@ -71,7 +168,7 @@ export function ContentGallerySamples() {
       {glbUrl ? <GraphicPreview name="triangle.glb" src={glbUrl} /> : null}
     </div>
     <div className="ev ev-assistant" data-item-id="content-gallery-streaming">
-      <MarkdownText
+      <MarkdownText preset="demo-preview"
         text={
           zh
             ? "## 流式格式图鉴\n\n下方保留未完成输出，用于检查正文切块、未闭合围栏及流式图形。"
@@ -79,9 +176,9 @@ export function ContentGallerySamples() {
         }
       />
       {marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
-      {streamingSamples.map(([title, source]) => <div key={title}>
-        <MarkdownText text={`### ${title}`} />
-        <MarkdownText text={source} streaming />
+      {streamingSamples.map(([title, source], index) => <div key={index}>
+        <MarkdownText preset="demo-preview" text={`### ${title}`} />
+        <MarkdownText preset="demo-preview" text={source} streaming />
       </div>)}
     </div>
   </>;

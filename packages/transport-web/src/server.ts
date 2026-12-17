@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import type {
   ClientBootstrap, ClientCommandRequest, ClientQueryRequest, ClientQueryResponse,
-  ClientCommandAccepted, ClientEvent, SubscriptionScope, QueryName, CommandName, WorkspaceId,
+  ClientCommandAccepted, ClientEvent, CommandRequestId, SubscribeOptions, SubscriptionScope, QueryName, CommandName, ThreadId, WorkspaceId,
 } from "@omp-studio/client-contract";
 
 export interface WebAdapterHost {
@@ -10,7 +10,7 @@ export interface WebAdapterHost {
   bootstrap(): Promise<ClientBootstrap>;
   query<T extends QueryName>(request: ClientQueryRequest<T>): Promise<ClientQueryResponse<T>>;
   command<T extends CommandName>(request: ClientCommandRequest<T>): Promise<ClientCommandAccepted<T>>;
-  subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): () => void;
+  subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void, options?: SubscribeOptions): () => void;
 }
 
 export interface WebAdapterOptions {
@@ -286,18 +286,102 @@ export class LoopbackWebAdapter {
     auth.session.connections.add(connection);
     return { host: auth.host, unsubscribe: () => { auth.session.connections.delete(connection); } };
   }
-  trackEvents(req: IncomingMessage, close: () => void): { host: WebAdapterHost; unsubscribe: () => void } | undefined {
+  trackEvents(req: IncomingMessage, close: () => void): { host: WebAdapterHost; historyEvents: boolean; unsubscribe: () => void } | undefined {
     const auth = this.authenticateWebSocket(req);
     if (!auth) return;
-    const contextId = new URL(req.url ?? "/", "http://localhost").searchParams.get("contextId") ?? "";
+    const params = new URL(req.url ?? "/", "http://localhost").searchParams;
+    const contextId = params.get("contextId") ?? "";
+    const historyEvents = params.get("historyEvents") === "1";
     const connection = { contextId, close };
     auth.session.connections.add(connection);
-    return { host: auth.host, unsubscribe: () => {
+    return { host: auth.host, historyEvents, unsubscribe: () => {
       auth.session.connections.delete(connection);
       if (!contextId && ![...auth.session.connections].some(row => !row.contextId)) auth.session.view?.pauseOutbox?.();
       if (contextId && ![...auth.session.connections].some(row => row.contextId === contextId)) void this.closeContext(auth.session, contextId);
     } };
   }
+}
+
+export interface WebEventSocketConnection {
+  readonly host: WebAdapterHost;
+  readonly historyEvents: boolean;
+}
+
+/** Parse an inbound WS subscribe control frame; returns undefined when malformed. */
+export function readWebSubscribeFrame(raw: string): {
+  readonly scope?: SubscriptionScope;
+  readonly historyEvents?: boolean;
+} | undefined {
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return undefined; }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  let scope: SubscriptionScope | undefined;
+  if (record.scope !== undefined && record.scope !== null && typeof record.scope === "object" && !Array.isArray(record.scope)) {
+    const candidate = record.scope as Record<string, unknown>;
+    if (candidate.scope === "all" || candidate.scope === "runtime") {
+      scope = { scope: candidate.scope };
+    } else if (candidate.scope === "thread" && typeof candidate.threadId === "string" && candidate.threadId.length > 0) {
+      scope = { scope: "thread", threadId: candidate.threadId as ThreadId };
+    } else if (candidate.scope === "command" && typeof candidate.requestId === "string" && candidate.requestId.length > 0) {
+      scope = { scope: "command", requestId: candidate.requestId as CommandRequestId };
+    }
+  }
+  const historyEvents = typeof record.historyEvents === "boolean" ? record.historyEvents : undefined;
+  if (scope === undefined && historyEvents === undefined) return undefined;
+  return {
+    ...(scope === undefined ? {} : { scope }),
+    ...(historyEvents === undefined ? {} : { historyEvents }),
+  };
+}
+
+/**
+ * Per-WebSocket-connection event subscription controller.
+ * Keeps `acceptHistoryChanged` isolated per WebSocket so concurrent old and new
+ * tabs sharing the same `session.view` never corrupt each other's event stream.
+ */
+export function attachWebEventConnection(
+  connection: WebEventSocketConnection,
+  send: (frame: unknown) => void,
+): {
+  onMessage(raw: string): void;
+  dispose(): void;
+} {
+  let scope: SubscriptionScope = { scope: "all" };
+  let acceptHistoryChanged = connection.historyEvents;
+  let sentEventsReady = false;
+  let disposed = false;
+  let off = connection.host.subscribe(scope, send, { acceptHistoryChanged });
+  send({ kind: "mobile.ready" });
+  if (acceptHistoryChanged) {
+    sentEventsReady = true;
+    send({ kind: "events.ready" });
+  }
+  return {
+    onMessage(raw: string): void {
+      if (disposed) return;
+      const frame = readWebSubscribeFrame(raw);
+      if (!frame) return;
+      const nextScope = frame.scope ?? scope;
+      const nextHistory = frame.historyEvents ?? acceptHistoryChanged;
+      const scopeChanged = JSON.stringify(nextScope) !== JSON.stringify(scope);
+      if (scopeChanged || nextHistory !== acceptHistoryChanged) {
+        scope = nextScope;
+        acceptHistoryChanged = nextHistory;
+        off();
+        off = connection.host.subscribe(scope, send, { acceptHistoryChanged });
+      }
+      if (frame.historyEvents === true && !sentEventsReady) {
+        sentEventsReady = true;
+        send({ kind: "events.ready" });
+      }
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      off();
+    },
+  };
 }
 
 /** Create a real loopback HTTP server; caller may attach an upgrade handler. */

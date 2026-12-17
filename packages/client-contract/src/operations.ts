@@ -39,6 +39,9 @@ import type {
   JobId,
   CapabilityManifest,
   ConversationTranscriptPage,
+  TranscriptContentCursor,
+  SessionTranscriptReadBlockInput,
+  SessionTranscriptReadBlockResult,
   ConversationOpenResult,
   ConversationTarget,
   OpaqueCursor,
@@ -107,6 +110,10 @@ import type {
   RuntimeConnection,
   RuntimeInstallState,
   ResidentsReadModel,
+  SessionDirectoryDetailsInput,
+  SessionDirectoryDetailsResult,
+  SessionDirectoryIndexInput,
+  SessionDirectoryIndexResult,
   SessionHistoryMatch,
   SessionHistoryReadModel,
   SessionHistoryStatus,
@@ -159,6 +166,8 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
     readonly status?: SessionHistoryStatus;
     readonly workspaceId?: WorkspaceId;
   };
+  "history.directoryIndex": SessionDirectoryIndexInput;
+  "history.directoryDetails": SessionDirectoryDetailsInput;
   "residents.list": EmptyInput;
   "session.state": EmptyInput;
   "home.get": EmptyInput;
@@ -188,11 +197,14 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
   "stats.dashboard": { readonly probeOnly?: boolean };
   /** Latest page plus bounded live recovery state for a main or child conversation. */
   "conversation.open": { readonly target: ConversationTarget; readonly limit?: number };
-  "session.transcript.read": { readonly cursor?: OpaqueCursor; readonly limit?: number };
+  "session.transcript.read": { readonly contentCursor?: TranscriptContentCursor; readonly cursor?: OpaqueCursor; readonly limit?: number };
   "agent.transcript.read": { readonly agentId: AgentId; readonly cursor?: OpaqueCursor; readonly limit?: number };
-  "agent.conversation.read": { readonly agentId: AgentId; readonly cursor?: OpaqueCursor; readonly limit?: number };
+  "agent.conversation.read": { readonly agentId: AgentId; readonly contentCursor?: TranscriptContentCursor; readonly cursor?: OpaqueCursor; readonly limit?: number };
+  /** One public field, resolved by the current Runtime or archive authority. */
+  "session.transcript.readBlock": SessionTranscriptReadBlockInput;
   /** Runtime-independent persisted transcript page for an explicit session. */
   "session.transcript.readPage": {
+    readonly contentCursor?: TranscriptContentCursor;
     readonly sessionId: SessionId;
     /** When set, read that persisted child next to the parent session file. */
     readonly agentId?: AgentId;
@@ -264,6 +276,8 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
   "diagnostics.get": DiagnosticReadModel;
   "history.locate": readonly SessionHistoryMatch[];
   "history.list": SessionHistoryReadModel;
+  "history.directoryIndex": SessionDirectoryIndexResult;
+  "history.directoryDetails": SessionDirectoryDetailsResult;
   "residents.list": ResidentsReadModel;
   /** Reused from the protocol as a public shape. */
   "session.state": OperatorStateSnapshot;
@@ -303,6 +317,7 @@ export interface QueryResultMap extends Pick<WorkbenchResultMap, WorkbenchQueryK
   "agent.conversation.read": ConversationTranscriptPage;
   /** Persisted transcript page. Available independently of Runtime residency. */
   "session.transcript.readPage": ConversationTranscriptReadPage;
+  "session.transcript.readBlock": SessionTranscriptReadBlockResult;
   "session.transcript.prefetch": { readonly status: "ready"; readonly page: ConversationTranscriptReadPage } | { readonly status: "skipped" };
   /** Persisted child-agent roster for an explicit parent session. */
   "session.agents.list": { readonly sessionId: SessionId; readonly agents: readonly StudioAgentSnapshot[] };
@@ -511,9 +526,9 @@ type WorkbenchInputMap = {
     Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd">;
 };
 export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, UpgradeInputMap, WorkbenchInputMap, ModelServicesCommandInputMap {
-  "turn.submit": SubmittedPrompt & TurnPreferences & { readonly sessionId: string; readonly literal?: true };
-  "core.prompt": SubmittedPrompt;
-  "core.steer": SubmittedPrompt;
+  "turn.submit": SubmittedPrompt & TurnPreferences & { readonly clientSubmissionId?: string; readonly sessionId: string; readonly literal?: true };
+  "core.prompt": SubmittedPrompt & { readonly clientSubmissionId?: string };
+  "core.steer": SubmittedPrompt & { readonly clientSubmissionId?: string };
   "core.followUp": SubmittedPrompt;
   "core.abort": EmptyInput;
   "queue.enqueue": { readonly text: string };
@@ -676,6 +691,10 @@ export interface OutboxWorktreeLaunch {
 }
 
 export interface ConversationSubmission {
+  /** After denying an approval, steer the active session through the same delivery journal. */
+  readonly steer?: true;
+  /** Only an explicitly requested, unchanged retry may reuse a failed ID. */
+  readonly retry?: true;
   /** Deliver a quoted slash command as authored, without template or command expansion. */
   readonly literal?: true;
   readonly worktree?: DraftWorktreeIntent;
@@ -689,6 +708,13 @@ export interface ConversationSubmission {
   readonly preferences: TurnPreferences;
 }
 export interface OutboxEntry {
+  readonly revision?: number;
+  readonly attempt?: number;
+  /** Host-fixed first admission timestamp persisted in DeliveryJournal. */
+  readonly submittedAt?: string;
+  readonly itemId?: string;
+  /** The original project stays stable when a worktree is selected. */
+  readonly sourceWorkspaceId?: WorkspaceId;
   readonly launch?: OutboxWorktreeLaunch;
   readonly id: string;
   readonly draftId?: string;
@@ -697,7 +723,12 @@ export interface OutboxEntry {
   readonly phase: "queued" | "preparing" | "worktree" | "launch" | "cancelled" | "approval" | "paused" | "dispatching" | "submitted" | "failed" | "unknown" | "removed";
   readonly error?: string;
 }
-export type OutboxControl = { readonly id: string; readonly action: "remove" | "resume" | WorktreeLaunchAction | "createWorktree" | "steer" };
+export interface OutboxControl {
+  readonly id: string;
+  readonly action: "cancel" | "reconcile" | "remove" | "resume" | WorktreeLaunchAction | "createWorktree" | "steer";
+  /** Identifies a submit still in transit when its cancellation reaches the Host first. */
+  readonly target?: Pick<ConversationSubmission, "workspaceId" | "sessionId" | "draftId">;
+}
 interface CoreCommandInputMap {
   "conversation.submit": ConversationSubmission;
   "conversation.outbox.control": OutboxControl;
@@ -1092,6 +1123,15 @@ export interface SessionRewindOutcome extends SessionRewindResult {
   readonly snapshot: OperatorStateSnapshot;
 }
 
+/** A user-row receipt is independent of model completion. Absent on legacy Runtimes. */
+export interface SubmissionReceipt {
+  readonly clientSubmissionId: string;
+  readonly itemId?: string;
+  readonly delivery: "written" | "not-written" | "pending";
+  readonly duplicate?: boolean;
+  readonly error?: string;
+}
+
 export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResultMap & {
   [K in Exclude<
     keyof RuntimeCommandInputMap,
@@ -1112,7 +1152,10 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
     | "runtime.settings.set"
     | "mode.plan.review.saveAndQuit"
     | "core.continue"
+    | "turn.submit" | "core.prompt" | "core.steer"
   >]: OperatorStateSnapshot;
+} & {
+  [K in "turn.submit" | "core.prompt" | "core.steer"]: OperatorStateSnapshot & { readonly submission?: SubmissionReceipt };
 } & {
   [K in EvaluationOperation["kind"]]: EvaluationCommandOutcome;
 } & {

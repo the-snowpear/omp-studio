@@ -60,6 +60,6 @@ it("sends a clipboard image with /btw from the main composer while the main turn
   fireEvent.paste(editor, { clipboardData: { files: [file], getData: () => "" } });
   await waitFor(() => expect(editor.querySelector(".cm-chip")).not.toBeNull());
   await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
-  await waitFor(() => expect(probe.ask).toHaveBeenCalledWith(expect.stringContaining("explain this image"), true, [expect.objectContaining({ type: "image", mimeType: "image/png", data })]));
+  await waitFor(() => expect(probe.ask).toHaveBeenCalledWith(expect.stringContaining("explain this image"), true, [expect.objectContaining({ type: "image", mimeType: "image/png", data })], undefined));
   expect(command.mock.calls.some(([request]) => request.commandName === "core.prompt")).toBe(false);
 });

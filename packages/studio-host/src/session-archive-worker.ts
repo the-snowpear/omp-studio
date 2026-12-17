@@ -20,7 +20,8 @@ function reader(cwd: string) {
   while (readers.size > 8) { const [key, value] = readers.entries().next().value!; value.clearCache(); readers.delete(key); }
   return current;
 }
-function priority(method: ArchiveWorkerMethod) { return method === "readPage" ? 0 : method === "prefetch" ? 2 : 1; }
+function isContentRead(method: ArchiveWorkerMethod) { return method === "readPage" || method === "readBlock"; }
+function priority(method: ArchiveWorkerMethod) { return isContentRead(method) ? 0 : method === "prefetch" ? 2 : 1; }
 async function drain() {
   if (running) return;
   running = true;
@@ -32,7 +33,7 @@ async function drain() {
       try {
         request.controller.signal.throwIfAborted();
         const target = reader(request.cwd);
-        const args = request.method === "readPage" ? [...request.args, request.controller.signal] : request.args;
+        const args = isContentRead(request.method) ? [...request.args, request.controller.signal] : request.args;
         value = await (target[request.method] as (...args: unknown[]) => Promise<unknown>).apply(target, args);
       } catch (cause) {
         const failure = cause as Error & { code?: string };

@@ -8,9 +8,15 @@ import { activeLanguage } from "../i18n";
 import type { ConversationRef } from "./model";
 import type { ConversationWorkspaceStore } from "./store";
 
-type StatefulClient = StudioClient & { getState?(): ClientState; onState?(listener: (state: ClientState) => void): Unsubscribe; transportLost?(reason: string): void; resync?(): Promise<ClientBootstrap> };
+type StatefulClient = StudioClient & { currentBootstrap?(): ClientBootstrap | undefined; getState?(): ClientState; onState?(listener: (state: ClientState) => void): Unsubscribe; transportLost?(reason: string): void; resync?(): Promise<ClientBootstrap> };
 const initializations = new WeakMap<StudioClient, Promise<ClientBootstrap>>();
 export function initializeConversationClient(client: StudioClient) {
+  const target = client as StatefulClient;
+  // Stateful transports refresh this baseline themselves on reconnect.
+  if (target.currentBootstrap) {
+    const current = target.currentBootstrap();
+    return current ? Promise.resolve(current) : target.bootstrap();
+  }
   let pending = initializations.get(client);
   if (!pending) {
     pending = client.bootstrap();
@@ -107,7 +113,7 @@ export async function openReadyConversation(store: ConversationWorkspaceStore, t
 }
 
 function firstTranscriptPage(input: QueryInput<"session.transcript.readPage">): boolean {
-  return !input.cursor && !input.agentId && (input.limit ?? CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) === CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT;
+  return !input.cursor && !input.contentCursor && !input.agentId && (input.limit ?? CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) === CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT;
 }
 
 export function createConversationClient(open: () => Promise<{ client: StudioClient; owned: boolean; project?: ProjectReads; releaseProject?: () => void }>, waitForBody = false, cachedProject?: ProjectReads, allowRootProject = false, archive?: { target: StudioClient; workspaceId: import("@omp-studio/client-contract").WorkspaceId; sessionId?: import("@omp-studio/client-contract").SessionId }): StatefulClient {
@@ -159,7 +165,27 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
       if (requestId) commandSessions.delete(requestId);
       for (const subscription of subscriptions) if (eventMatchesScope(event, subscription.scope)) subscription.listener(event);
     });
-    offState = value.onState?.(state => { for (const listener of stateListeners) listener(state); });
+    let previous = value.getState?.().connection;
+    offState = value.onState?.(state => {
+      const current = state.connection;
+      if (current.resyncRequired && !previous?.resyncRequired) {
+        invalidateCapabilities();
+        initializations.delete(client);
+        initializations.delete(result.client);
+        commandSessions.clear();
+      } else if (current.phase === "bootstrapped" && !current.resyncRequired && previous &&
+          (previous.resyncRequired || (previous.authorityEpoch !== null && previous.authorityEpoch !== current.authorityEpoch))) {
+        const next = value?.currentBootstrap?.();
+        if (next) {
+          initializations.set(client, Promise.resolve(next));
+          selectedSession = next.selected.sessionId;
+          selectedThread = next.selected.threadId;
+          adoptBootstrapManifest(next.capabilityManifest);
+        } else initializations.delete(client);
+      }
+      previous = current;
+      for (const listener of stateListeners) listener(state);
+    });
     return value;
   }).catch(error => { opening = undefined; throw error; });
   const client: StatefulClient = {
@@ -174,7 +200,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
       if (!projectChanged && !waitForBody && project) requestAnimationFrame(() => { if (!closed) project?.warm(selectedSession); });
       return result;
     }),
-    query: (name, input) => measureSessionOperation(`query.${name}`, async () => {
+    query: (name, input, ...options) => measureSessionOperation(`query.${name}`, async () => {
       if (closed) throw new Error("Conversation client is closed");
       if (name === "session.transcript.readPage" && archive?.sessionId && (input as { sessionId?: string }).sessionId === archive.sessionId) {
         archiveReads ??= acquireProjectReads(archive.target, archive.workspaceId);
@@ -187,7 +213,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
         const read = async () => {
           const reader = await reads.client();
           if (closed) throw new Error("Conversation client is closed");
-          const page = await reader.query("session.transcript.readPage", pageInput);
+          const page = await reader.query("session.transcript.readPage", pageInput, ...options);
           if (closed) throw new Error("Conversation client is closed");
           return page;
         };
@@ -223,18 +249,18 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
         const useProjectCache = name !== "projects.list"
           && (name !== "history.list" || (input as { workspaceId?: string }).workspaceId !== undefined);
         if (project && useProjectCache && isProjectRead(name)) return project.read(name, input);
-        const foreground = project && (name === "session.transcript.readPage" || name === "conversation.open") ? project.owner : undefined;
+        const foreground = project && (name === "session.transcript.readPage" || name === "session.transcript.readBlock" || name === "conversation.open") ? project.owner : undefined;
         if (foreground) foreground.foreground++;
         try {
           if (project && name === "session.transcript.readPage") {
             const pageInput = input as QueryInput<"session.transcript.readPage">;
             if (firstTranscriptPage(pageInput)) return await project.readFirstPage(pageInput.sessionId, async () => {
-              const page = await target.query("session.transcript.readPage", pageInput);
+              const page = await target.query("session.transcript.readPage", pageInput, ...options);
               if (closed) throw new Error("Conversation client is closed");
               return page;
             }) as never;
           }
-          return await target.query(name, input);
+          return await target.query(name, input, ...options);
         }
         finally { if (foreground) foreground.foreground--; }
       });

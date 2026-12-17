@@ -92,11 +92,3 @@ export function archiveConfirmIsStreaming(
     && pending.entry.sessionId === live?.sessionId
     && live.isStreaming === true;
 }
-
-/** A live provisional row is already openable before the archive catalog sees it. */
-export function shouldOpenLiveProvisional(
-  provisionalSessionId: string,
-  liveSessionId: string | undefined,
-): boolean {
-  return liveSessionId !== undefined && provisionalSessionId === liveSessionId;
-}

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientEvent, ConversationTranscriptReadPage, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
-import { acquireProjectReads, bindProjectReads, DisplayCache, getConnectionCached, invalidateProjectHistoryReads, prefetchConversationPage, readConnectionCached, secondaryRead, WARM_SESSION_BUDGET } from "./projectReads";
+import { onAuthorityReset, acquireProjectReads, bindProjectReads, DisplayCache, getConnectionCached, invalidateProjectHistoryReads, prefetchConversationPage, readConnectionCached, secondaryRead, WARM_SESSION_BUDGET } from "./projectReads";
 
 afterEach(() => vi.useRealTimers());
 
@@ -29,6 +29,25 @@ it("shares display DTOs across temporary clients while isolating workspace, sess
     expect(getConnectionCached(first, "session.agents.list", scope)).toBeUndefined();
     expect(getConnectionCached(first, "session.titles.inspect", scope)).toBeUndefined();
   } finally { a.release(); b.release(); other.release(); await vi.runAllTimersAsync(); }
+});
+
+it("releases content identities once per restored authority, including a same-epoch reconnect", async () => {
+  vi.useFakeTimers();
+  let publish!: (state: unknown) => void;
+  const connection = { phase: "bootstrapped", resyncRequired: false, authorityEpoch: 2 };
+  const root = { subscribe: () => () => {}, getState: () => ({ connection }),
+    onState: (listener: typeof publish) => { publish = listener; return () => {}; } } as unknown as StudioClient;
+  const first = acquireProjectReads(root, "one" as WorkspaceId), child = {} as StudioClient;
+  bindProjectReads(child, first.reads);
+  const listener = vi.fn();
+  const off = onAuthorityReset(child, listener);
+  publish({ connection: { ...connection, resyncRequired: true } });
+  publish({ connection });
+  publish({ connection: { ...connection, authorityEpoch: 3 } });
+  first.reads.observe({ kind: "runtime.changed", authorityEpoch: 3 } as ClientEvent);
+  expect(listener.mock.calls.map(([row]) => [row.reason, row.authorityEpoch])).toEqual([["reconnected", 2], ["epoch", 3]]);
+  off(); first.release();
+  await vi.runAllTimersAsync();
 });
 
 it("pointer prefetch skips cached or foreground work, cancels queued work and discards late results", async () => {
@@ -208,6 +227,37 @@ it("idle warming reads up to WARM_SESSION_BUDGET recent pages and is cancelled o
   expect(query.mock.calls.filter(call => call[0] === "session.transcript.prefetch").map(call => call[1].sessionId)).toEqual(["one", "two", "three", "four", "five"]);
   query.mockClear(); handle.reads.warm("current" as SessionId); handle.release();
   await vi.advanceTimersByTimeAsync(2001); expect(query).not.toHaveBeenCalled();
+  await vi.runAllTimersAsync();
+});
+
+it("keeps secondary history warm until a matching indexed change and preserves unrelated in-flight reads", async () => {
+  vi.useFakeTimers();
+  const delayed = Promise.withResolvers<{ entries: []; total: number }>();
+  const query = vi.fn(async (_name: string, input: { workspaceId: string }) =>
+    input.workspaceId === "other" ? delayed.promise : { entries: [], total: 0 });
+  const target = {
+    currentBootstrap: () => ({ historyDirectory: true }),
+    subscribe: () => () => {},
+    openContext: async () => ({ query, subscribe: () => () => {}, close: async () => {} }),
+  } as unknown as StudioClient;
+  const workspaceId = "project" as WorkspaceId, other = "other" as WorkspaceId;
+  const a = acquireProjectReads(target, workspaceId), b = acquireProjectReads(target, other);
+  const read = () => a.reads.read("history.list", { workspaceId });
+  const { authorityEpoch, stateVersion, cursor, occurredAt } = contractFixtures.events[0]!;
+  const base = { authorityEpoch, stateVersion, cursor, occurredAt };
+  await read();
+  a.reads.observe({ ...base, kind: "snapshot", snapshot: { ...contractFixtures.bootstrap.snapshot!, sessionTitle: "Updated" } });
+  await read();
+  expect(query).toHaveBeenCalledOnce();
+  const pending = b.reads.read("history.list", { workspaceId: other });
+  a.reads.observe({ ...base, kind: "history.changed", change: { workspaceId, globalRevision: 2, reason: "title" } });
+  delayed.resolve({ entries: [], total: 0 });
+  await pending;
+  await b.reads.read("history.list", { workspaceId: other });
+  expect(query).toHaveBeenCalledTimes(2);
+  await read();
+  expect(query).toHaveBeenCalledTimes(3);
+  a.release(); b.release();
   await vi.runAllTimersAsync();
 });
 

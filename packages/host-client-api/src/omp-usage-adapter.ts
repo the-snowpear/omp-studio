@@ -1,19 +1,16 @@
 /**
  * Homepage token-usage adapter.
  *
- * Reads cached aggregates from ~/.omp/stats.db and refreshes it via the
- * official `omp stats --summary` CLI in the background (throttled). Paths,
- * session files and folders never leave this module. Opening the native
- * dashboard spawns a hidden
- * `omp stats` (not used as the `usage.get` sync mechanism). On Windows the
- * child is not detached — Node's `detached: true` would create a console.
+ * Snapshot reads only touch the local database. Turn completion and idle
+ * maintenance share one throttled sync. The dashboard is explicitly requested.
  */
 
-import { execFile, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { managedLaunches } from "@omp-studio/studio-host";
 import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import { promisify } from "node:util";
 
 import type { ConfigWriteResult, StatsDashboardReadModel, TokenUsageReadModel } from "@omp-studio/client-contract";
 
@@ -22,8 +19,6 @@ import { getStatsDbPath } from "./omp-discovery/paths.js";
 import { sanitizeDisplayText } from "./read-models.js";
 import type { HostUsageService } from "./services.js";
 import { localDate, readUsageDbRows } from "./usage-db.js";
-
-const execFileAsync = promisify(execFile);
 
 const OTHER_MODEL_ID = "其他";
 const TOP_MODEL_COUNT = 5;
@@ -64,7 +59,7 @@ export interface OmpUsageAdapterOptions {
   readonly statsDbPath?: string;
   readonly locateOmp?: () => Promise<string | undefined>;
   readonly exec?: (exe: string, args: string[]) => Promise<{ stdout: string; stderr: string; code: number }>;
-  readonly spawnDashboard?: (exe: string, options?: { readonly open?: boolean }) => void;
+  readonly spawnDashboard?: (exe: string, options?: { readonly open?: boolean }) => void | Promise<void>;
   readonly openUrl?: (url: string) => Promise<void>;
   readonly probeDashboard?: () => Promise<boolean>;
   readonly now?: () => number;
@@ -138,7 +133,12 @@ export async function defaultLocateOmp(): Promise<string | undefined> {
   const whereBin =
     process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "where.exe") : "which";
   try {
-    const { stdout } = await execFileAsync(whereBin, [exeName], { timeout: 8_000, windowsHide: true });
+    const locate = await managedLaunches.reserve("statistics");
+    const stdout = await new Promise<string>((resolve, reject) => {
+      const child = locate(whereBin, [exeName], { timeout: 8_000, windowsHide: true },
+        (error, text) => error ? reject(error) : resolve(text));
+      child.stdin?.end();
+    });
     const first = stdout
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -159,14 +159,16 @@ export async function defaultLocateOmp(): Promise<string | undefined> {
  * must. The switch is an env var rather than a flag because an older Runtime
  * rejects unknown flags outright and would never start the server.
  */
-function defaultSpawnDashboard(exe: string, options?: { readonly open?: boolean }): void {
-  const child = spawn(exe, ["stats"], {
+async function defaultSpawnDashboard(exe: string, options?: { readonly open?: boolean }): Promise<void> {
+  const create = await managedLaunches.reserve("statistics");
+  const child = create(exe, ["stats"], {
     stdio: "ignore",
     windowsHide: true,
     ...(options?.open === true ? {} : { env: { ...process.env, OMP_STATS_NO_OPEN: "1" } }),
     // On Windows, `detached: true` allocates a new console window.
     ...(process.platform === "win32" ? {} : { detached: true }),
   });
+  await once(child, "spawn");
   child.unref();
 }
 
@@ -293,15 +295,22 @@ async function readUsageDb(dbPath: string, nowMs: number): Promise<TokenUsageRea
   };
 }
 
-export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): HostUsageService {
+export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): HostUsageService & { sync(): Promise<void> } {
   const home = options.home ?? homedir();
   const statsDbPath = options.statsDbPath ?? getStatsDbPath(home);
   const locateOmp = options.locateOmp ?? defaultLocateOmp;
+  const lifetime = new AbortController();
+  let synchronizing: ChildProcess | undefined;
   const exec =
     options.exec ??
     (async (exe: string, args: string[]) => {
-      const result = await execFileAsync(exe, args, { timeout: SYNC_TIMEOUT_MS, windowsHide: true });
-      return { stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? ""), code: 0 };
+      const create = await managedLaunches.reserve("statistics", lifetime.signal);
+      const child = create(exe, args, { windowsHide: true, timeout: SYNC_TIMEOUT_MS, stdio: "ignore" });
+      synchronizing = child;
+      try {
+        const [code] = await once(child, "close");
+        return { stdout: "", stderr: "", code: code ?? 1 };
+      } finally { synchronizing = undefined; }
     });
   const spawnDashboard = options.spawnDashboard ?? defaultSpawnDashboard;
   const openUrl = options.openUrl;
@@ -336,7 +345,7 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
         if (exe === undefined) {
           return { reason: hostText("未找到 OMP Runtime，无法启动本机统计面板。", "OMP Runtime not found; cannot launch the local stats dashboard.") };
         }
-        spawnDashboard(exe);
+        await spawnDashboard(exe);
         const deadline = now() + startTimeoutMs;
         // The clock is the primary budget, but a stalled or non-advancing clock
         // must never spin this loop forever: bound the attempts as well.
@@ -357,40 +366,32 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
     return result;
   }
 
-  let lastSyncAt: number | undefined;
+  let nextSyncAt = 0;
+  let lastSyncedAt: string | undefined;
+  let failures = 0;
   let inflight: Promise<void> | undefined;
-  let locating: Promise<string | undefined> | undefined;
-  let ompMissing = false;
+  let syncError: "missing" | "failed" | undefined;
   let cached: { readonly key: string; readonly model: TokenUsageReadModel } | undefined;
   let reading: { readonly key: string; readonly result: Promise<TokenUsageReadModel | undefined> } | undefined;
 
-  async function syncOnce(): Promise<void> {
-    if (inflight !== undefined) return inflight;
-    if (lastSyncAt !== undefined && now() - lastSyncAt < throttleMs) return;
-    // Cover the locator as well as exec with the same flight. Empty models
-    // may await only the locator to explain a missing installation.
+  async function sync(): Promise<void> {
+    if (inflight) return inflight;
+    if (lifetime.signal.aborted || now() < nextSyncAt) return;
     inflight = (async () => {
-      let exe: string | undefined;
       try {
-        const probe = Promise.resolve(locateOmp());
-        locating = probe.then(
-          (value) => { ompMissing = value === undefined; return value; },
-          () => { ompMissing = true; return undefined; },
-        );
-        exe = await probe;
-      } catch {
-        exe = undefined;
-      }
-      ompMissing = exe === undefined;
-      if (exe !== undefined) {
-        try {
-          await exec(exe, ["stats", "--summary"]);
-        } catch {
-          /* keep going; an existing stats.db may still be readable */
+        const exe = await locateOmp();
+        if (!exe) syncError = "missing";
+        else if ((await exec(exe, ["stats", "--summary"])).code !== 0) syncError = "failed";
+        else {
+          syncError = undefined;
+          lastSyncedAt = isoNow(now());
         }
+      } catch {
+        syncError = "failed";
       }
     })().finally(() => {
-      lastSyncAt = now();
+      failures = syncError ? Math.min(5, failures + 1) : 0;
+      nextSyncAt = now() + throttleMs * 2 ** failures;
       inflight = undefined;
     });
     return inflight;
@@ -414,36 +415,25 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
   }
 
   return {
+    sync,
+    async dispose() {
+      lifetime.abort();
+      synchronizing?.kill("SIGKILL");
+      await inflight;
+    },
     async get(): Promise<TokenUsageReadModel> {
-      let nowMs = now();
-      let key = await usageDbKey(statsDbPath, nowMs);
-      if (cached === undefined && key === undefined) {
-        // A cold profile needs the first sync to create stats.db.
-        await syncOnce();
-        nowMs = now();
-        key = await usageDbKey(statsDbPath, nowMs);
-      } else {
-        void syncOnce().catch(() => {});
-      }
-      const model = await readCachedUsage(key, nowMs);
-      if (model !== undefined && model.days.length > 0) return model;
-      // Preserve the installation hint for an empty/unreadable database, but
-      // never wait for the stats child when a database already exists.
-      await locating;
-      const syncError = ompMissing
+      const nowMs = now();
+      const key = await usageDbKey(statsDbPath, nowMs);
+      const model = await readCachedUsage(key, nowMs) ?? cached?.model;
+      if (model?.days.length) return lastSyncedAt ? { ...model, lastSyncedAt } : model;
+      const unavailableReason = syncError === "missing"
         ? hostText("未找到 omp。安装 OMP 或将其加入 PATH 后即可同步用量。", "omp was not found. Install OMP or add it to PATH to sync usage.")
-        : undefined;
-      if (model !== undefined) {
-        return syncError === undefined ? model : { ...model, unavailableReason: syncError };
-      }
-      const generatedAt = isoNow(nowMs);
-      if (syncError !== undefined) {
-        return emptyModel(generatedAt, syncError);
-      }
-      if (key !== undefined) {
-        return emptyModel(generatedAt, hostText("无法读取用量库。", "Unable to read the usage database."));
-      }
-      return emptyModel(generatedAt, hostText("尚未同步到用量数据。可点击「打开 OMP Stats」生成统计库。", "No usage data synced yet. Click Open OMP Stats to build the stats database."));
+        : syncError === "failed"
+          ? hostText("用量同步失败，将稍后重试。", "Usage sync failed. Studio will retry later.")
+          : key !== undefined && !model
+            ? hostText("无法读取用量库。", "Unable to read the usage database.")
+            : hostText("尚未同步到用量数据。可点击「打开 OMP Stats」生成统计库。", "No usage data synced yet. Click Open OMP Stats to build the stats database.");
+      return { ...(model ?? emptyModel(isoNow(nowMs))), unavailableReason, ...(lastSyncedAt && { lastSyncedAt }) };
     },
 
     async dashboard(input): Promise<StatsDashboardReadModel> {
@@ -467,7 +457,7 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
         }
         // An explicit request to see the panel in a browser keeps `omp stats`
         // opening one; only the embedded start suppresses it.
-        spawnDashboard(exe, { open: true });
+        await spawnDashboard(exe, { open: true });
       } catch (error) {
         const message = error instanceof Error ? error.message : hostText("打开 OMP Stats 失败", "Failed to open OMP Stats");
         throw { code: "UNAVAILABLE", message };

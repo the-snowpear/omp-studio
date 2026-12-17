@@ -10,7 +10,7 @@ import type { JsonValue } from "@omp-studio/client-contract";
 import type { TimelineRow } from "../conversation/conversationViewModel";
 import { isZh } from "../i18n";
 import { previewPaths } from "./fixtures";
-import { getNativeToolGallery } from "./nativeToolGallery";
+import { getNativeToolGallery, nativeToolBlocks, previewEditArguments } from "./nativeToolGallery";
 import { getPreviewThreadItems, PreviewConversationTree } from "./conversationScenarios";
 const previewTrees = new Map<string, PreviewConversationTree>();
 export function getPreviewConversationTree(threadId: string | undefined, zh: boolean): PreviewConversationTree {
@@ -62,7 +62,7 @@ function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[]
       toolCallId: id,
       toolName: name,
       output: outputString(card),
-      ...(resultData !== undefined ? { data: resultData } : {}),
+      data: resultData ?? card,
       isError: status === "error",
     });
   }
@@ -70,7 +70,7 @@ function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[]
 }
 
 function galleryBlocks(zh = isZh()): ConversationContentBlock[] {
-  return blocksFromCards(getNativeToolGallery(zh), "preview-gallery");
+  return getNativeToolGallery(zh).flatMap((card, index) => nativeToolBlocks(card, `preview-gallery-${index}`));
 }
 
 const RESET: ConversationItem = {
@@ -360,7 +360,7 @@ export function getPreviewConvoItems(zh = isZh()): readonly ConversationItem[] {
             "| 检查项 | 状态 | 说明 |\n| --- | --- | --- |\n| 依赖版本 | 已核对 | 对齐上游 v0.8.1 |\n| 同步文档 | 已完成 | 补充变更与回退步骤 |\n| 类型检查 | 待复查 | Mermaid 主题参数需要确认 |",
             "> 接下来先处理类型错误，再检查全屏缩放；文档完成不代表验收完成。",
             "### 复查命令",
-            "```bash\n# 类型与对话渲染回归\nnpm run check -- --only renderer --suite CommandBlock --suite markdownWorker --suite markdownBlocks\n```",
+            "```bash\n# 类型与对话渲染回归\nnpm run check -- --only renderer --suite CommandBlock --suite highlight/ --suite blockScanner --suite blockParser\n```",
             "PowerShell 可以先核对工作目录和可用解释器：",
             "```pwsh\nGet-Location\nGet-Command git, pwsh | Select-Object Name, Source\n```",
             "- [x] 更新同步记录与 README\n- [x] 核对本地路径\n- [ ] 复查类型错误\n- [ ] 确认缩放交互",
@@ -370,7 +370,7 @@ export function getPreviewConvoItems(zh = isZh()): readonly ConversationItem[] {
             "| Check | Status | Notes |\n| --- | --- | --- |\n| Dependency version | Verified | Aligned with upstream v0.8.1 |\n| Sync documentation | Complete | Added changes and rollback steps |\n| Type check | Needs review | Confirm Mermaid theme parameter |",
             "> Next step: fix the type errors before checking fullscreen zoom; completed docs alone do not finish verification.",
             "### Verification Commands",
-            "```bash\n# Type and conversation rendering regression suite\nnpm run check -- --only renderer --suite CommandBlock --suite markdownWorker --suite markdownBlocks\n```",
+            "```bash\n# Type and conversation rendering regression suite\nnpm run check -- --only renderer --suite CommandBlock --suite highlight/ --suite blockScanner --suite blockParser\n```",
             "Verify the working directory and available shells in PowerShell first:",
             "```pwsh\nGet-Location\nGet-Command git, pwsh | Select-Object Name, Source\n```",
             "- [x] Update sync notes and README\n- [x] Verify local paths\n- [ ] Recheck type errors\n- [ ] Confirm zoom interaction",
@@ -511,7 +511,11 @@ export function previewConversationItems(threadId = "t1", zh = isZh()): readonly
   return previewChatItems(threadId, zh) ?? getPreviewThreadItems(zh)[threadId] ?? getPreviewConvoItems(zh);
 }
 
+// Keep demo clocks stable across locale changes, relative to this session.
+const liveSince = Date.now();
+
 export function getPreviewConvoLive(zh = isZh()): readonly ConversationRuntimeEvent[] {
+  const edit = { sessionId: session, turnId: "preview-live-turn", messageId: "preview-live-assistant", toolCallId: "preview-edit-live" };
   return [
     {
       kind: "conversation.message.started",
@@ -585,7 +589,7 @@ export function getPreviewConvoLive(zh = isZh()): readonly ConversationRuntimeEv
       toolCallId: "preview-bash-live",
       toolName: "Bash",
       arguments: { command: "npm run typecheck", cwd: "D:/Project/omp-web" },
-      startedAt: at(21),
+      startedAt: new Date(liveSince - 1000).toISOString(),
     },
     {
       kind: "conversation.tool.updated",
@@ -595,6 +599,8 @@ export function getPreviewConvoLive(zh = isZh()): readonly ConversationRuntimeEv
       updateMode: "replace",
       output: "\u001b[33m> tsc --noEmit\u001b[0m\n\nsrc/index.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.\n",
     },
+    { ...edit, kind: "conversation.tool.started", toolName: "edit", arguments: {}, startedAt: new Date(liveSince).toISOString() },
+    { ...edit, kind: "conversation.tool.updated", updateMode: "append", argsPreview: previewEditArguments },
   ];
 }
 

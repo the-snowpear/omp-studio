@@ -1,20 +1,28 @@
 import { hostText } from "../locale.js";
-import type {
-  ClientCommandAccepted,
-  ClientCommandRequest,
-  ConversationTranscriptReadPage,
-  ClientQueryRequest,
-  ClientQueryResponse,
-  CommandName,
-  HomeReadModel,
-  QueryInput,
-  QueryName,
-  SessionHistoryEntry,
-  SessionHistoryReadModel,
-  SessionId,
-  TokenUsageReadModel,
-  OpaqueCursor,
+import {
+  DIRECTORY_DETAILS_MAX_ENCODED_BYTES,
+  DIRECTORY_INDEX_DEFAULT_LIMIT,
+  type ClientCommandAccepted,
+  type ClientCommandRequest,
+  type ConversationTranscriptReadPage,
+  type ClientQueryRequest,
+  type ClientQueryResponse,
+  type CommandName,
+  type HomeReadModel,
+  type QueryInput,
+  type QueryName,
+  type SessionDirectoryDetailRow,
+  type SessionDirectoryDetailsResult,
+  type SessionDirectoryIndexEntry,
+  type SessionDirectoryIndexResult,
+  type SessionHistoryEntry,
+  type SessionHistoryReadModel,
+  type SessionId,
+  type TokenUsageReadModel,
+  type OpaqueCursor,
+  type WorkspaceId,
 } from "@omp-studio/client-contract";
+import type { CatalogDirectoryEntry } from "@omp-studio/studio-host";
 import type {
   AgentTranscriptPage,
   ConversationTranscriptPage,
@@ -36,11 +44,15 @@ const HOME_RECENT_THREADS = 5;
 
 const HOME_RECENT_WORKSPACES = 8;
 
+const DIRECTORY_MAX_INCLUDE_SESSION_IDS = 64;
+
+const DIRECTORY_MAX_DETAILS_SESSION_IDS = 16;
+
 const QUERY_NAMES: ReadonlySet<QueryName> = new Set([
-  "history.locate", "history.list", "residents.list",
+  "history.locate", "history.list", "history.directoryIndex", "history.directoryDetails", "residents.list",
   "session.state", "home.get", "usage.get",
   "stats.dashboard", "session.transcript.read", "agent.transcript.read",
-  "agent.conversation.read", "session.transcript.readPage", "session.transcript.prefetch",
+  "agent.conversation.read", "session.transcript.readPage", "session.transcript.readBlock", "session.transcript.prefetch",
   "session.agents.list", "session.telemetry.read", "session.compaction.read",
 ]);
 
@@ -66,7 +78,7 @@ export class HistoryFacade {
     return COMMAND_NAMES.has(name);
   }
 
-  async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
+  async query(request: ClientQueryRequest, signal?: AbortSignal): Promise<ClientQueryResponse | undefined> {
     switch (request.queryName) {
       case "history.locate": {
         const { sessionId, workspaceId } = request.input as ClientQueryRequest<"history.locate">["input"];
@@ -85,6 +97,14 @@ export class HistoryFacade {
       }
       case "history.list": {
         const result = await this.#queryHistory(request.input as ClientQueryRequest<"history.list">["input"]);
+        return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
+      }
+      case "history.directoryIndex": {
+        const result = await this.#queryDirectoryIndex(request.input as ClientQueryRequest<"history.directoryIndex">["input"]);
+        return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
+      }
+      case "history.directoryDetails": {
+        const result = await this.#queryDirectoryDetails(request.input as ClientQueryRequest<"history.directoryDetails">["input"]);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "residents.list": {
@@ -120,7 +140,7 @@ export class HistoryFacade {
         return { ok: true, queryName: request.queryName, result: await usage.dashboard(request.input as QueryInput<"stats.dashboard">) } as ClientQueryResponse;
       }
       case "session.transcript.read": {
-        const result = await this.#queryTranscript(request.input as { readonly cursor?: OpaqueCursor; readonly limit?: number });
+        const result = await this.#queryTranscript(request.input as QueryInput<"session.transcript.read">);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "agent.transcript.read": {
@@ -128,12 +148,16 @@ export class HistoryFacade {
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "agent.conversation.read": {
-        const result = await this.#queryAgentConversation(request.input as { readonly agentId: string; readonly cursor?: OpaqueCursor; readonly limit?: number });
+        const result = await this.#queryAgentConversation(request.input as QueryInput<"agent.conversation.read">);
+        return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
+      }
+      case "session.transcript.readBlock": {
+        const result = await this.#readBlock(request.input as QueryInput<"session.transcript.readBlock">, signal);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "session.transcript.readPage": {
         const archiveRequest = request as ClientQueryRequest<"session.transcript.readPage">;
-        const result = await this.#queryArchiveTranscript(archiveRequest.input);
+        const result = await this.#queryArchiveTranscript(archiveRequest.input, signal);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "session.transcript.prefetch": {
@@ -172,7 +196,9 @@ export class HistoryFacade {
         const run = this.#context.options.commands?.deleteArchived;
         const { input } = request as ClientCommandRequest<"session.deleteArchived">;
         if (run === undefined) throw clientError("CAPABILITY_UNAVAILABLE", "Archived session deletion is not available on this Host");
-        return this.#context.commandLocalTask(request, async () => run(input));
+        return this.#context.commandLocalTask(request, async () => run(input), {
+          onCompleted: () => { this.#context.options.catalog.notifyMutated?.({ reason: "deleted" }); },
+        });
       }
       case "usage.openDashboard": {
         return this.#commandUsage(request as ClientCommandRequest<"usage.openDashboard">);
@@ -228,6 +254,143 @@ export class HistoryFacade {
         left.sessionId.localeCompare(right.sessionId),
     );
     return { entries: sorted.slice(offset, offset + limit).map(entry => this.#mapHistoryEntry(entry)), total: sorted.length };
+  }
+
+  async #queryDirectoryIndex(
+    input: ClientQueryRequest<"history.directoryIndex">["input"],
+  ): Promise<SessionDirectoryIndexResult> {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryIndex requires an object input");
+    }
+    const { workspaceId, status, snapshotId, cursor, limit, includeSessionIds } = input;
+    if (typeof workspaceId !== "string" || workspaceId.length === 0) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryIndex workspaceId is required");
+    }
+    if (status !== undefined && status !== "active" && status !== "archived") {
+      throw clientError("INVALID_ARGUMENT", "history.directoryIndex status must be active or archived");
+    }
+    if (snapshotId !== undefined && (typeof snapshotId !== "string" || snapshotId.length === 0 || snapshotId.length > 128)) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryIndex snapshotId must be a non-empty string");
+    }
+    if (cursor !== undefined && (typeof cursor !== "string" || cursor.length === 0 || cursor.length > 32)) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryIndex cursor must be a non-empty string");
+    }
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryIndex limit must be a positive integer");
+    }
+    if (includeSessionIds !== undefined) {
+      if (
+        !Array.isArray(includeSessionIds) ||
+        includeSessionIds.length > DIRECTORY_MAX_INCLUDE_SESSION_IDS ||
+        includeSessionIds.some((id) => typeof id !== "string" || id.length === 0)
+      ) {
+        throw clientError("INVALID_ARGUMENT", "history.directoryIndex includeSessionIds must contain up to 64 non-empty session ids");
+      }
+    }
+    const catalog = this.#context.options.catalog;
+    if (catalog.directoryIndex === undefined) {
+      throw clientError("CAPABILITY_UNAVAILABLE", "history.directoryIndex is not available on this Host");
+    }
+    const excludeSessionIds = this.#context.options.evaluations?.sessionIds();
+    const raw = await catalog.directoryIndex({
+      workspaceId: workspaceId as WorkspaceId,
+      ...(status === undefined ? {} : { status }),
+      ...(snapshotId === undefined ? {} : { snapshotId }),
+      ...(cursor === undefined ? {} : { cursor }),
+      limit: limit ?? DIRECTORY_INDEX_DEFAULT_LIMIT,
+      ...(includeSessionIds === undefined ? {} : { includeSessionIds }),
+      ...(excludeSessionIds === undefined ? {} : { excludeSessionIds }),
+    });
+    return {
+      workspaceId: workspaceId as WorkspaceId,
+      authorityId: this.#context.options.authority.authorityId,
+      authorityEpoch: this.#context.options.authority.authorityEpoch,
+      ...(raw.snapshotId === undefined ? {} : { snapshotId: raw.snapshotId }),
+      workspaceRevision: raw.workspaceRevision,
+      detailsRevision: raw.detailsRevision,
+      entries: raw.entries.map((entry) => this.#mapDirectoryEntry(entry)),
+      extraEntries: raw.extraEntries.map((entry) => this.#mapDirectoryEntry(entry)),
+      totalSessions: raw.totalSessions,
+      ...(raw.nextCursor === undefined ? {} : { nextCursor: raw.nextCursor }),
+    };
+  }
+
+  #mapDirectoryEntry(entry: CatalogDirectoryEntry): SessionDirectoryIndexEntry {
+    const title = sanitizeDisplayText(entry.title, 120);
+    const sessionId = entry.sessionId as SessionId;
+    return {
+      historyId: historyIdFor(entry.sessionId),
+      threadId: threadIdFor(entry.sessionId),
+      sessionId,
+      ...(entry.sessionKind === undefined ? {} : { sessionKind: entry.sessionKind }),
+      ...(title === undefined ? {} : { title }),
+      status: entry.status,
+      pinned: entry.pinned,
+      startedAt: entry.startedAt,
+      lastActiveAt: entry.lastActiveAt,
+      ...(entry.waitingForApproval ? { waitingForApproval: true } : {}),
+      ...(entry.lastTurnError ? { lastTurnError: true } : {}),
+      ...(entry.parentSessionId ? { parentSessionId: entry.parentSessionId as SessionId } : {}),
+      ...(entry.rootSessionId ? { rootSessionId: entry.rootSessionId as SessionId } : {}),
+      ...(entry.forkedFromSessionId ? { forkedFromSessionId: entry.forkedFromSessionId as SessionId } : {}),
+      ...(entry.forkPointId ? { forkPointId: entry.forkPointId } : {}),
+      ...(entry.originLeafId ? { originLeafId: entry.originLeafId } : {}),
+      localBranchCount: entry.localBranchCount,
+    };
+  }
+
+  async #queryDirectoryDetails(
+    input: ClientQueryRequest<"history.directoryDetails">["input"],
+  ): Promise<SessionDirectoryDetailsResult> {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryDetails requires an object input");
+    }
+    const { workspaceId, sessionIds, branchCursor, maxEncodedBytes } = input;
+    if (typeof workspaceId !== "string" || workspaceId.length === 0) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryDetails workspaceId is required");
+    }
+    if (
+      !Array.isArray(sessionIds) ||
+      sessionIds.length > DIRECTORY_MAX_DETAILS_SESSION_IDS ||
+      sessionIds.some((id) => typeof id !== "string" || id.length === 0)
+    ) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryDetails sessionIds must contain up to 16 non-empty session ids");
+    }
+    if (branchCursor !== undefined && (typeof branchCursor !== "string" || branchCursor.length === 0 || branchCursor.length > 32)) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryDetails branchCursor must be a non-empty string");
+    }
+    if (maxEncodedBytes !== undefined && (!Number.isSafeInteger(maxEncodedBytes) || maxEncodedBytes < 1_024)) {
+      throw clientError("INVALID_ARGUMENT", "history.directoryDetails maxEncodedBytes must be an integer >= 1024");
+    }
+    const catalog = this.#context.options.catalog;
+    if (catalog.directoryDetails === undefined) {
+      throw clientError("CAPABILITY_UNAVAILABLE", "history.directoryDetails is not available on this Host");
+    }
+    const hidden = this.#context.options.evaluations?.sessionIds();
+    const visibleIds = hidden && hidden.size > 0
+      ? sessionIds.filter((id) => !hidden.has(id))
+      : sessionIds;
+    const raw = await catalog.directoryDetails({
+      workspaceId: workspaceId as WorkspaceId,
+      sessionIds: visibleIds,
+      ...(branchCursor === undefined ? {} : { branchCursor }),
+      maxEncodedBytes: Math.min(maxEncodedBytes ?? DIRECTORY_DETAILS_MAX_ENCODED_BYTES, DIRECTORY_DETAILS_MAX_ENCODED_BYTES),
+    });
+    const rows: SessionDirectoryDetailRow[] = raw.rows.map((row) => ({
+      sessionId: row.sessionId as SessionId,
+      branches: row.branches.map((branch) => ({
+        ...branch,
+        sessionId: (branch.sessionId ?? row.sessionId) as SessionId,
+        firstPrompt: sanitizeDisplayText(branch.firstPrompt, 240) ?? "",
+      })),
+      ...(row.nextBranchCursor === undefined ? {} : { nextBranchCursor: row.nextBranchCursor }),
+      ...(row.truncatedBranches === undefined ? {} : { truncatedBranches: row.truncatedBranches }),
+    }));
+    return {
+      workspaceId: workspaceId as WorkspaceId,
+      detailsRevision: raw.detailsRevision,
+      rows,
+    };
   }
 
   #mapHistoryEntry(entry: HostCatalogEntry): SessionHistoryEntry {
@@ -325,10 +488,49 @@ export class HistoryFacade {
     return service.get();
   }
 
-  async #queryTranscript(input: {
-    readonly cursor?: OpaqueCursor;
-    readonly limit?: number;
-  }): Promise<ConversationTranscriptPage> {
+  async #readBlock(input: QueryInput<"session.transcript.readBlock">, signal?: AbortSignal) {
+    const { runtime, options, readLifetime } = this.#context;
+    const lifetime = signal ? AbortSignal.any([signal, readLifetime.signal]) : readLifetime.signal;
+    lifetime.throwIfAborted();
+    const snapshot = runtime.currentSnapshotRef();
+    const controller = runtime.runtimeSession();
+    const reader = options.runtime?.readBlock ?? controller?.readBlock?.bind(controller);
+    const online = reader && snapshot && snapshot.sessionId === input?.sessionId &&
+      (await runtime.queryCapabilities()).capabilities.some(entry => entry.id === "session.transcript.readBlock" && entry.grade !== "unavailable");
+    // A handle is meaningful to exactly one authority. The client retains the
+    // public locator and can resume at the old offset after a source change.
+    const switched = () => clientError("CURSOR_STALE", hostText("内容来源已更改。", "The content source changed."));
+    if (online) {
+      if (typeof input.ref === "string" && input.ref.startsWith("archive.")) throw switched();
+      try {
+        return await reader(input, lifetime);
+      } catch (cause) {
+        lifetime.throwIfAborted();
+        const error = cause as { code?: string; details?: { reason?: string } };
+        if (error.details?.reason === "block_unavailable") throw unavailableError(hostText("原内容已不可用。", "The original content is unavailable."));
+        if (!["CAPABILITY_UNAVAILABLE", "CONNECTION_FAILED", "OUTCOME_UNKNOWN", "RUNTIME_EPOCH_STALE"].includes(error.code ?? "")) {
+          throw toClientError(cause);
+        }
+      }
+    }
+    if (typeof input?.ref === "string" && input.ref.startsWith("runtime.")) throw switched();
+    if (!options.archive?.readBlock) throw unavailableError(hostText("当前连接无法回读内容。", "Content retrieval is unavailable for this connection."));
+    try {
+      return await options.archive.readBlock(input, lifetime);
+    } catch (cause) {
+      lifetime.throwIfAborted();
+      const code = (cause as { code?: string })?.code;
+      if (code === "WORKSPACE_MISMATCH" || code === "CURSOR_INVALID") {
+        throw clientError("INVALID_ARGUMENT", hostText("无法访问该会话内容。", "The requested session is outside the current scope."));
+      }
+      if (code === "SESSION_NOT_FOUND" || code === "AGENT_NOT_FOUND" || code === "UNAVAILABLE") {
+        throw unavailableError(hostText("原内容已不可用。", "The original content is unavailable."));
+      }
+      throw toClientError(cause);
+    }
+  }
+
+  async #queryTranscript(input: QueryInput<"session.transcript.read">): Promise<ConversationTranscriptPage> {
     if (!this.#context.runtime.hasSnapshot()) {
       throw unavailableError("session.transcript.read requires a connected Runtime");
     }
@@ -351,18 +553,14 @@ export class HistoryFacade {
     return page;
   }
 
-  async #queryArchiveTranscript(input: {
-    readonly sessionId: SessionId;
-    readonly agentId?: string;
-    readonly cursor?: OpaqueCursor;
-    readonly limit?: number;
-  }): Promise<ConversationTranscriptReadPage> {
+  async #queryArchiveTranscript(input: QueryInput<"session.transcript.readPage">, signal?: AbortSignal): Promise<ConversationTranscriptReadPage> {
     const archive = this.#context.options.archive;
     if (archive === undefined) {
       throw unavailableError("session.transcript.readPage is not available");
     }
     try {
-      return await archive.readPage(input, this.#context.readLifetime.signal);
+      const lifetime = this.#context.readLifetime.signal;
+      return await archive.readPage(input, signal ? AbortSignal.any([signal, lifetime]) : lifetime);
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       if (code === "SESSION_NOT_FOUND" || code === "AGENT_NOT_FOUND") {
@@ -414,11 +612,7 @@ export class HistoryFacade {
     }
   }
 
-  async #queryAgentConversation(input: {
-    readonly agentId: string;
-    readonly cursor?: OpaqueCursor;
-    readonly limit?: number;
-  }): Promise<ConversationTranscriptPage> {
+  async #queryAgentConversation(input: QueryInput<"agent.conversation.read">): Promise<ConversationTranscriptPage> {
     if (!this.#context.runtime.hasSnapshot()) {
       throw unavailableError("agent.conversation.read requires a connected Runtime");
     }
@@ -575,7 +769,10 @@ export class HistoryFacade {
       throw clientError("INVALID_ARGUMENT", `${request.commandName} threadId must not be empty`);
     }
     const threadId = request.input.threadId;
-    return this.#context.commandLocalTask(request, () => run({ threadId }));
+    const reason = request.commandName === "session.archive" ? "archived" : "unarchived";
+    return this.#context.commandLocalTask(request, () => run({ threadId }), {
+      onCompleted: () => { this.#context.options.catalog.notifyMutated?.({ reason }); },
+    });
   }
 
   /**
@@ -597,7 +794,13 @@ export class HistoryFacade {
     }
     if (request.input.deleteManagedArtifacts !== undefined && typeof request.input.deleteManagedArtifacts !== "boolean") throw clientError("INVALID_ARGUMENT", "Invalid managed artifact deletion choice");
     const threadId = request.input.threadId;
-    return this.#context.commandLocalTask(request, () => service.delete!({ threadId, ...(request.input.deleteManagedArtifacts === undefined ? {} : { deleteManagedArtifacts: request.input.deleteManagedArtifacts }) }));
+    return this.#context.commandLocalTask(
+      request,
+      () => service.delete!({ threadId, ...(request.input.deleteManagedArtifacts === undefined ? {} : { deleteManagedArtifacts: request.input.deleteManagedArtifacts }) }),
+      {
+        onCompleted: () => { this.#context.options.catalog.notifyMutated?.({ reason: "deleted" }); },
+      },
+    );
   }
 
   async #commandUsage(request: ClientCommandRequest<"usage.openDashboard">): Promise<ClientCommandAccepted> {

@@ -466,3 +466,211 @@ test("tool update replay and sibling listeners isolate nested object mutations",
     fanout.dispose();
   }
 });
+
+type Updated = Extract<ConversationRuntimeEvent, { kind: "conversation.tool.updated" }>;
+const activeCall = { sessionId: SESSION_ID, turnId: "A", messageId: "A-msg", toolCallId: "reused" };
+const owner = { ...activeCall, jobId: "job-A" };
+
+function replayFixture(incrementalToolReplay = true, backgroundCoalescing = false) {
+  const host = new ConversationEventFanout({ incrementalToolReplay, backgroundCoalescing });
+  host.setVisibleSessions(new Set());
+  let seq = 0;
+  const live: ConversationRuntimeEvent[] = [];
+  host.onEvent(value => live.push(value.envelope.event));
+  const send = (event: ConversationRuntimeEvent) => host.forward(envelope(++seq, event));
+  const update = (patch: Partial<Updated>) => send({ ...owner, kind: "conversation.tool.updated", updateMode: "append", ...patch });
+  const finish = (state: string, output?: string) => send({
+    ...owner, kind: "conversation.tool.completed", completedAt: CREATED_AT,
+    result: { type: "toolResult", toolCallId: owner.toolCallId, isError: state === "failed",
+      data: { async: { jobId: owner.jobId, state } }, ...(output !== undefined && { output }) },
+  });
+  const read = () => {
+    const snapshot = host.snapshot(SESSION_ID);
+    assert.equal(snapshot.status, "complete");
+    return snapshot.events.map(forward => forward.envelope.event);
+  };
+  const progress = () => read().find(item => item.kind === "conversation.tool.updated")!;
+  return { host, live, send, update, finish, read, progress };
+}
+
+for (const incremental of [false, true]) for (const coalesce of [false, true]) {
+  test(`generation replay isolates owners and releases stale previews (${incremental}, ${coalesce})`, () => {
+    const { host, send, update, read, finish } = replayFixture(incremental, coalesce);
+    const start = { ...activeCall, kind: "conversation.tool.started" as const, toolName: "bash", startedAt: CREATED_AT };
+    const a = { key: "command", text: "still writing" };
+    const b = { key: "command", text: "another command" };
+    send(start);
+    send({ ...start, messageId: "second" });
+    update({ argsPreview: a });
+    update({ messageId: "second", argsPreview: b });
+    update({ workTapeCleared: ["program"] });
+    const fetch = (id = activeCall.messageId) => read().filter(e => e.kind === "conversation.tool.updated").find(e => e.messageId === id);
+    assert.deepEqual(fetch()?.argsPreview, a);
+    assert.equal(fetch()?.output, undefined);
+    assert.equal(host.getDiagnostics().toolChunks, 0);
+    assert.deepEqual(fetch("second")?.argsPreview, b);
+    update({ argsPreview: null });
+    update({ output: "first" });
+    assert.equal(fetch()?.argsPreview, null);
+    assert.equal(fetch()?.output, "first");
+    send({ ...start, messageId: "second", arguments: { command: "confirmed" } });
+    assert.equal(fetch("second")?.argsPreview, undefined);
+    update({ argsPreview: a });
+    finish("completed");
+    assert.equal(fetch(), undefined);
+    assert.equal(read().find(e => e.kind === "conversation.tool.completed")?.result.output, "first");
+    assert.ok(!JSON.stringify(read()).includes(a.text));
+    host.dispose();
+  });
+
+  test(`foreground barriers drop argument previews and retain other metadata (${incremental}, ${coalesce})`, () => {
+    for (const kind of ["conversation.turn.aborted", "conversation.turn.completed"] as const) {
+      const { host, send, update, progress } = replayFixture(incremental, coalesce);
+      send({ ...activeCall, kind: "conversation.tool.started", toolName: "edit", startedAt: CREATED_AT });
+      const argsPreview = { key: "input", text: "\0".repeat(32 * 1024), truncated: true };
+      update({ argsPreview, changesOmitted: 2 });
+      assert.deepEqual(progress()?.argsPreview, argsPreview);
+      const bytes = host.getDiagnostics().replayBytes!;
+      assert.ok(bytes >= Buffer.byteLength(JSON.stringify(argsPreview)));
+      send({ kind, sessionId: SESSION_ID, turnId: "A" });
+      assert.equal(progress()?.argsPreview, undefined);
+      assert.equal(progress()?.changesOmitted, 2);
+      assert.ok(host.getDiagnostics().replayBytes! < bytes - 32 * 1024);
+      host.dispose();
+    }
+  });
+
+  test(`foreground survives an older job at three snapshot boundaries (incremental=${incremental}, coalesce=${coalesce})`, () => {
+    const { host, send, finish, read, update } = replayFixture(incremental, coalesce);
+    send({ ...activeCall, kind: "conversation.message.started", role: "assistant", createdAt: CREATED_AT });
+    send({ ...activeCall, kind: "conversation.tool.started", toolName: "bash", startedAt: CREATED_AT });
+    finish("running", "started");
+    update({ changesOmitted: 1 });
+    send({ sessionId: SESSION_ID, kind: "conversation.turn.completed", turnId: "A" });
+    const b = { sessionId: SESSION_ID, turnId: "B", messageId: "B-msg" };
+    send({ ...b, kind: "conversation.message.started", role: "assistant", createdAt: CREATED_AT });
+    const add = (delta: string) => send({ ...b, kind: "conversation.message.delta", blockId: "text", blockType: "text", delta });
+    function check(expected: string) {
+      assert.equal(host.currentTurnId(SESSION_ID), "B");
+      const events = read();
+      assert.equal(events.filter(event => event.kind === "conversation.message.delta").map(event => event.delta).join(""), expected);
+      assert.ok(events.some(event => event.kind === "conversation.message.started" && event.messageId === b.messageId));
+      return events;
+    }
+    add("alpha");
+    update({ updateMode: "replace", output: "progress" });
+    const first = check("alpha");
+    assert.equal(first.find(event => event.kind === "conversation.tool.updated")?.output, "progress");
+    send({ ...b, kind: "conversation.tool.started", toolName: "bash", startedAt: CREATED_AT, toolCallId: "reused" });
+    update({ ...b, jobId: "job-B", output: "B output" });
+    add(" beta");
+    update({ output: " A", truncated: true });
+    const second = check("alpha beta");
+    assert.deepEqual(second.filter(event => event.kind === "conversation.tool.updated").map(event => event.output), ["B output", "progress A"]);
+    finish("completed");
+    const last = check("alpha beta");
+    const result = last.find(event => event.kind === "conversation.tool.completed")?.result;
+    assert.equal(result?.output, "progress A");
+    assert.equal(result?.truncated, true);
+    assert.equal(last.find(event => event.kind === "conversation.tool.updated")?.output, "B output");
+    host.dispose();
+  });
+
+  test(`reply keeps its head and a missing old append prefix is reported (${incremental}, ${coalesce})`, () => {
+    const { send, update, progress, host } = replayFixture(incremental, coalesce);
+    send({ ...activeCall, kind: "conversation.tool.started", toolName: "write", presentation: "reply", startedAt: CREATED_AT });
+    const reply = "HEAD" + "x".repeat(96 * 1024 - 4);
+    for (let start = 0; start < reply.length; start += 8192) update({ output: reply.slice(start, start + 8192) });
+    assert.equal(progress().output, reply);
+    update({ output: "tail".repeat(65_536) });
+    assert.ok(progress().output?.startsWith(reply));
+    assert.equal(progress().outputGap, undefined);
+    send({ sessionId: SESSION_ID, turnId: "B", messageId: "m2", kind: "conversation.message.started", role: "assistant", createdAt: CREATED_AT });
+    update({ output: "unknown prefix" });
+    assert.equal(host.snapshot(SESSION_ID).status, "resyncRequired");
+    assert.equal(host.currentTurnId(SESSION_ID), "B");
+    host.dispose();
+  });
+}
+
+for (const incremental of [false, true]) {
+  test("an escape-heavy preview never evicts the execution baseline or overflows a replay frame (" + incremental + ")", () => {
+    const { host, send, update, progress } = replayFixture(incremental);
+    send({ ...activeCall, kind: "conversation.tool.started", toolName: "write", startedAt: CREATED_AT });
+    const argsPreview = { key: "content", text: "\0".repeat(32 * 1024), truncated: true };
+    update({ argsPreview });
+    const chunk = "\0".repeat(25_000);
+    for (let i = 0; i < 5; i++) update({ output: chunk });
+    const snapshot = host.snapshot(SESSION_ID);
+    assert.equal(snapshot.status, "complete");
+    for (const frame of snapshot.events) {
+      assert.ok(Buffer.byteLength(JSON.stringify(frame)) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+    }
+    const last = progress();
+    assert.equal(last.argsPreview, null);
+    assert.equal(last.metadataTruncated, true);
+    assert.equal(last.truncated, undefined);
+    assert.equal(last.output, chunk.repeat(5));
+    assert.equal(last.outputGap, undefined);
+    update({ output: " tail" });
+    assert.equal(progress().output, chunk.repeat(5) + " tail");
+    host.dispose();
+  });
+
+  test(`metadata-only frames, tape clears and tail gaps survive replay without double counting (${incremental})`, () => {
+    const { update, finish, progress, read, live } = replayFixture(incremental);
+    finish("running", "started");
+    update({ changesOmitted: 1, waitingPhase: "agent", evalHelpers: [{ cell: 1, op: "read" }] });
+    assert.equal(progress().output, undefined);
+    update({ updateMode: "replace", output: "progress", outputGap: { mode: "head-tail", elidedMiddleBytes: 12 } });
+    update({ updateMode: "replace", workTapeCleared: ["eval"] });
+    assert.equal(progress().output, "progress");
+    assert.equal(progress().waitingPhase, undefined);
+    assert.deepEqual(progress().workTapeCleared, ["eval"]);
+    update({ output: "x".repeat(256 * 1024), waitingPhase: "done" });
+    assert.equal(progress().output?.length, 256 * 1024);
+    assert.equal(progress().workTapeCleared, undefined);
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(progress().outputGap, { mode: "head-tail", elidedHeadBytes: 8, elidedMiddleBytes: 12 });
+      assert.equal(progress().truncated, true);
+    }
+    update({ output: "中" });
+    assert.equal(progress().outputGap?.elidedHeadBytes, 11);
+    update({ output: "reset", updateMode: "replace" });
+    assert.equal(progress().outputGap, undefined);
+    assert.equal(progress().truncated, undefined);
+    finish("completed", "");
+    finish("running", "stale");
+    update({ output: "late" });
+    assert.equal(read().find(e => e.kind === "conversation.tool.completed")?.result.output, "");
+    assert.equal(live.find(e => e.kind === "conversation.tool.updated" && e.output === "progress")?.kind, "conversation.tool.updated");
+  });
+
+  test(`replay metadata is rebudgeted after merging large payloads (${incremental})`, () => {
+    const { update, progress, host } = replayFixture(incremental);
+    update({ replies: ["r".repeat(685_800)] });
+    update({ images: [{ type: "image", mimeType: "image/png", data: "x".repeat(196_500) }] });
+    assert.equal(progress().metadataTruncated, true);
+    assert.ok(Buffer.byteLength(JSON.stringify(host.snapshot(SESSION_ID).events[0])) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+    update({ output: "\u0001".repeat(256 * 1024) });
+    assert.equal(progress().truncated, true);
+    assert.ok(Buffer.byteLength(JSON.stringify(host.snapshot(SESSION_ID).events[0])) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+  });
+}
+
+for (const status of ["completed", "failed", "cancelled"]) {
+  for (const receiptFirst of [true, false]) {
+    test(`terminal ${status} is monotonic (receipt first ${receiptFirst})`, () => {
+      const { finish, read, update, live } = replayFixture();
+      if (receiptFirst) finish("running", "started");
+      update({ output: "real progress", truncated: true });
+      finish(status);
+      if (!receiptFirst) finish("running", "started");
+      const settled = read().find(e => e.kind === "conversation.tool.completed");
+      assert.equal(settled?.result.output, "real progress");
+      assert.equal(settled?.result.truncated, true);
+      assert.equal(live.find(e => e.kind === "conversation.tool.completed" && e.result.output === "real progress")?.kind,
+        "conversation.tool.completed");
+    });
+  }
+}

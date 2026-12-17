@@ -1,7 +1,7 @@
 import { StudioDomainError } from "../domain-error";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent, UserMessageSubmission } from "@oh-my-pi/pi-ai";
 import { rasterizeSvg } from "@oh-my-pi/pi-natives";
 import type { AgentSession } from "../../session/agent-session";
 import type { CustomMessage } from "../../session/messages";
@@ -31,6 +31,7 @@ export interface SessionControlSession {
 		options?: {
 			images?: ImageContent[];
 			richText?: readonly RichTextPart[];
+			submission?: UserMessageSubmission;
 			expandPromptTemplates?: boolean;
 			prependMessages?: CustomMessage[];
 			/** Deliver as a hidden `developer` message instead of a visible user turn. */
@@ -44,7 +45,11 @@ export interface SessionControlSession {
 	steer(
 		text: string,
 		images?: ImageContent[],
-		options?: { prependMessages?: CustomMessage[]; richText?: readonly RichTextPart[] },
+		options?: {
+			prependMessages?: CustomMessage[];
+			richText?: readonly RichTextPart[];
+			onPromptQueued?: import("../../session/agent-session-types").PromptOptions["onPromptQueued"];
+		},
 	): Promise<void>;
 	followUp(
 		text: string,
@@ -354,11 +359,12 @@ export class SessionControlService {
 		preludes?: readonly CustomMessage[],
 		richText?: readonly RichTextPart[],
 		literal = false,
+		submission?: UserMessageSubmission,
 	): Promise<{ started: boolean }> {
 		const checkOwner = captureStudioSessionInput(this.#session);
 		this.#assertNotCompacting("send a prompt");
 		if (this.#session.isStreaming) {
-			if (literal) {
+			if (literal || submission) {
 				throw new SessionControlError(
 					"COMMAND_BLOCKED",
 					runtimeText("请等待当前回合结束。", "Wait for the current turn to finish."),
@@ -374,12 +380,13 @@ export class SessionControlService {
 			const started = await this.#session.prompt(text, {
 				images: preparedImages,
 				...(literal && { expandPromptTemplates: false }),
+				...(submission && { submission, throwOnDrop: true }),
 				...(richText ? { richText } : {}),
 				...(preludes !== undefined && preludes.length > 0 ? { prependMessages: [...preludes] } : {}),
 			});
 			return { started };
 		} catch (error) {
-			if (!literal && error instanceof AgentBusyError) {
+			if (!literal && !submission && error instanceof AgentBusyError) {
 				checkOwner();
 				await this.followUp(text, images, preludes, richText);
 				return { started: false };
@@ -394,6 +401,7 @@ export class SessionControlService {
 		images?: readonly unknown[],
 		preludes?: readonly SessionControlPrelude[],
 		richText?: readonly RichTextPart[],
+		submission?: UserMessageSubmission,
 	): Promise<{ queued: true; pendingMessages: number }> {
 		const checkOwner = captureStudioSessionInput(this.#session);
 		this.#assertNotCompacting("steer the session");
@@ -403,6 +411,12 @@ export class SessionControlService {
 			const preparedImages = await this.#prepareImages(images);
 			checkOwner();
 			await this.#session.steer(text, preparedImages, {
+				...(submission && {
+					onPromptQueued: messages => {
+						const user = messages.at(-1);
+						if (user?.role === "user") Object.assign(user, submission);
+					},
+				}),
 				...(richText ? { richText } : {}),
 				...(preludes?.length
 					? {

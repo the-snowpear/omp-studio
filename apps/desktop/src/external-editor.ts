@@ -7,7 +7,7 @@
  * to build the command.
  */
 
-import { spawn } from "node:child_process";
+import { spawn } from "./platform/shell-process.js";
 import { existsSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { basename, dirname, join, posix } from "node:path";

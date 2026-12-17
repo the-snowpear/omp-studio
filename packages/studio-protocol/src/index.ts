@@ -21,6 +21,8 @@ export * from "./contracts/btw.js";
 export * from "./contracts/commands.js";
 export * from "./contracts/evaluation.js";
 export * from "./contracts/conversation.js";
+export * from "./contracts/transcript-budget.js";
+export * from "./contracts/transcript-projection.js";
 export * from "./contracts/secrets.js";
 export * from "./conversation-text.js";
 export * from "./contracts/ids.js";

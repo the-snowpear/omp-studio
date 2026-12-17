@@ -1,3 +1,5 @@
+import { registerRendererResource } from "../rendererResources";
+import { graphicLeasePool, graphicParsePool } from "./graphic-pool";
 import type { GraphicResult } from "./graphic-types";
 
 type Entry = { name: string; source: string; result: GraphicResult; bytes: number; readers: number };
@@ -31,7 +33,16 @@ class GraphicResultCache {
       if (result.kind === "scene") for (const image of result.images) image.close();
       return existing;
     }
-    const entry = { name, source, result, bytes: retainedBytes(result), readers: 0 };
+    const entry = { name, source, result, bytes: retainedBytes(result) + 2 * (source.length + name.length), readers: 0 };
+    this.trim(entry.bytes, 1);
+    if (this.bytes + entry.bytes > this.maximumBytes || this.entries.size >= 12) {
+      // An active viewport may own an oversized scene, but the shared cache must not pin it.
+      let released = false;
+      return { result, release() {
+        if (!released && result.kind === "scene") for (const image of result.images) image.close();
+        released = true;
+      } };
+    }
     let sources = this.sources.get(name);
     if (!sources) this.sources.set(name, sources = new Map());
     sources.set(source, entry);
@@ -53,10 +64,11 @@ class GraphicResultCache {
       },
     };
   }
-  private trim() {
-    let bytes = [...this.entries].reduce((total, entry) => total + entry.bytes, 0);
+  get bytes() { return [...this.entries].reduce((total, entry) => total + entry.bytes, 0); }
+  private trim(extraBytes = 0, extraCount = 0) {
+    let bytes = this.bytes + extraBytes;
     for (const entry of this.entries) {
-      if (bytes <= this.maximumBytes && this.entries.size <= 12) break;
+      if (bytes <= this.maximumBytes && this.entries.size + extraCount <= 12) break;
       if (entry.readers) continue;
       this.entries.delete(entry);
       const sources = this.sources.get(entry.name)!;
@@ -69,3 +81,8 @@ class GraphicResultCache {
 }
 
 export const graphicResultCache = new GraphicResultCache();
+const unregister = registerRendererResource("content", () => ({
+  graphicEntries: graphicResultCache.entries.size, graphicBytes: graphicResultCache.bytes,
+  gpuViews: graphicLeasePool.active, graphicParsers: graphicParsePool.active,
+}));
+import.meta.hot?.dispose(unregister);

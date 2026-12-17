@@ -25,7 +25,7 @@ test("incremental byte counts match exact UTF-8 / JSON across surrogate boundari
 
 test("head truncation and replacement match the original whole-string algorithm", () => {
   for (const limit of [1, 2, 3, 4, 15, 101]) {
-    const buffer = new ReplayTextBuffer(limit);
+    const buffer = new ReplayTextBuffer(limit, "head");
     let expected = "";
     let seed = 31;
     const chunks = ['a', '中', '\ud83d', '\ude80', '🚀', '\u0000', '\ud800', '', 'xx'];
@@ -39,6 +39,32 @@ test("head truncation and replacement match the original whole-string algorithm"
       assert.equal(buffer.materialize(), expected);
       assert.equal(buffer.byteLength, Buffer.byteLength(expected));
       assert.equal(buffer.jsonBytes, Buffer.byteLength(JSON.stringify(expected)) - 2);
+    }
+  }
+});
+
+test("tool logs keep a scalar-aligned tail and charge only the new head loss", () => {
+  for (const maxBytes of [1, 3, 4, 7, 57, 4096]) {
+    const log = new ReplayTextBuffer(maxBytes);
+    const parts = ["x", "中文", "\ud83d", "\ude80", "\n", "🔥", 'a"\\', "z".repeat(1200)];
+    let text = "";
+    for (let i = 0; i < 1200; i++) {
+      const chunk = parts[i % parts.length]!;
+      const replace = i % 37 === 0;
+      text = (replace ? "" : text) + chunk;
+      const raw = Buffer.byteLength(text);
+      let start = 0, left = raw;
+      while (left > maxBytes) {
+        const char = String.fromCodePoint(text.codePointAt(start)!);
+        left -= Buffer.byteLength(char);
+        start += char.length;
+      }
+      text = text.slice(start);
+      assert.equal(replace ? log.replace(chunk) : log.append(chunk), raw > maxBytes);
+      assert.equal(log.droppedBytes, raw - left);
+      assert.equal(log.materialize(), text);
+      assert.equal(log.byteLength, left);
+      assert.equal(log.jsonBytes, Buffer.byteLength(JSON.stringify(text)) - 2);
     }
   }
 });

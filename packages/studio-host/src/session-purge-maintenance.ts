@@ -1,4 +1,5 @@
-import { execFile, type ChildProcess, type ExecFileException } from "node:child_process";
+import { managedLaunches } from "./managed-launch.js";
+import type { execFile, ChildProcess, ExecFileException } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { RuntimeInstallationManifest, SessionPurgeResult } from "@omp-studio/studio-protocol";
 
@@ -53,6 +54,7 @@ const SELECTOR = "__omp_worker_session_purge";
  */
 export function createNodeSessionPurgeMaintenance(options: SessionPurgeMaintenanceOptions): SessionPurgeMaintenancePort {
   const children = new Set<ChildProcess>();
+  const lifetime = new AbortController();
   let disposed = false;
   const unavailable = (reason: "cancelled" | "runtime-unavailable"): SessionPurgeResult => ({ status: "partial", reason });
   const run = async (input: SessionPurgeInput): Promise<SessionPurgeResult> => {
@@ -62,6 +64,9 @@ export function createNodeSessionPurgeMaintenance(options: SessionPurgeMaintenan
     catch { return unavailable("runtime-unavailable"); }
     if (disposed || input.signal?.aborted) return unavailable("cancelled");
     if (!executable) return unavailable("runtime-unavailable");
+    const signal = input.signal ? AbortSignal.any([lifetime.signal, input.signal]) : lifetime.signal;
+    const launch = options.execFile ?? await managedLaunches.reserve("maintenance", signal).catch(() => undefined);
+    if (!launch) return unavailable("cancelled");
     const requestId = randomUUID();
     let closed = Promise.resolve();
     const result = await new Promise<SessionPurgeResult>(resolve => {
@@ -82,7 +87,7 @@ export function createNodeSessionPurgeMaintenance(options: SessionPurgeMaintenan
         } catch { resolve({ status: "partial", reason: "unsupported-runtime" }); }
       };
       try {
-        child = (options.execFile ?? execFile)(executable, [...(options.args ?? []), SELECTOR], {
+        child = launch(executable, [...(options.args ?? []), SELECTOR], {
           cwd: options.workingDirectory,
           env: options.env ?? process.env,
           encoding: "utf8",
@@ -100,7 +105,7 @@ export function createNodeSessionPurgeMaintenance(options: SessionPurgeMaintenan
           schemaVersion: 1, requestId, sessionId: input.sessionId,
           sessionFile: input.sessionFile, agentDir: input.agentDir,
         }), "utf8");
-      } catch { resolve({ status: "partial", reason: "process-failed" }); }
+      } catch { resolve(signal.aborted ? unavailable("cancelled") : { status: "partial", reason: "process-failed" }); }
     });
     // AbortSignal errors can reach execFile's callback before the child closes.
     await closed;
@@ -112,6 +117,7 @@ export function createNodeSessionPurgeMaintenance(options: SessionPurgeMaintenan
     run,
     dispose() {
       disposed = true;
+      lifetime.abort();
       for (const child of children) child.kill("SIGKILL");
     },
   };

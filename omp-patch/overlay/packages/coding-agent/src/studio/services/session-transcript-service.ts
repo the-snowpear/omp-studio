@@ -1,4 +1,36 @@
-import { jobResultOf } from "../../session/transcript/tool-execution";
+import { runtimeMediaOptions } from "./conversation-media";
+import { homedir } from "node:os";
+import {
+	fitTranscriptFrame,
+	transcriptPageStart,
+	matchesContentCursor,
+	locatePublicField,
+	readBlockSlice,
+} from "../generated/contracts/transcript-budget";
+import {
+	runtimeAuthority,
+	staleBlock,
+	blockUnavailable,
+	type DeferredProjectionStore,
+	type DurableProjection,
+	type ProjectionScope,
+} from "./deferred-projection-store";
+import {
+	indexToolHistory,
+	mcpName,
+	nativeJobId,
+	normalizePendingAsyncJob,
+	toolOwnerKey,
+	type NativeToolOwner,
+	projectToolResultCore,
+	projectConversationJson,
+	projectArchiveBodyAtoms,
+	publicRichText as projectRichText,
+	projectUserMessageBlocks,
+	unavailableBinaryImageBlock,
+	isReplyWriteCall,
+	isExecutionMessageRole,
+} from "../generated/contracts/transcript-projection";
 import { isIdleCompactionMarkerInfo, IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../../session/compaction/labels";
 import { stepSummariesFromUsage } from "../../step-summary/step-summarizer";
 import { sessionExecutionText, turnLatencyFromMessage } from "../generated/contracts/conversation";
@@ -6,79 +38,16 @@ import { compactionMetadata } from "./conversation-metadata";
 import { StudioDomainError } from "../domain-error";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { SessionManager } from "../../session/session-manager";
-import { flattenRichText, type RichText, type RichTextPart, type RichTextAtom } from "@oh-my-pi/pi-wire";
-import { richTextFromProviderText, type ProviderWireResolver } from "../../atoms/format";
+import type { RichText } from "@oh-my-pi/pi-wire";
+import type { ProviderWireResolver } from "../../atoms/format";
 import { buildWireReferenceResolver } from "../../atoms/session-refs";
-import { scanWireReferences } from "../../atoms/wire-reference";
-import { isReplyWrite } from "../../session/transcript/reply-write";
 
-/** Public projection deliberately strips media bytes and any secret object extras. */
-export function publicRichText(rich: RichText): readonly RichTextPart[] {
-	return flattenRichText(rich).map(part => {
-		if (typeof part === "string") return sanitizePublicText(part, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES).text;
-		switch (part.type) {
-			case "secret":
-				return {
-					type: "secret",
-					id: part.id,
-					...(part.n === undefined ? {} : { n: part.n }),
-					...(part.ephemeral === undefined ? {} : { ephemeral: part.ephemeral }),
-					...(part.ref === undefined ? {} : { ref: part.ref }),
-				};
-			case "paste":
-				return {
-					type: "paste",
-					n: part.n,
-					ref: part.ref,
-					wrapped: part.wrapped,
-					content: publicRichText(part.content),
-				};
-			case "image":
-			case "video":
-				return { type: part.type, n: part.n, ref: part.ref, dims: part.dims, link: part.link };
-			case "model":
-				return { type: "model", selector: part.selector, name: part.name, agent: part.agent };
-			case "skill":
-				return { type: "skill", name: part.name, path: part.path };
-			case "mention":
-				return {
-					type: "mention",
-					url: part.url,
-					category: part.category,
-					label: part.label,
-					fallbackLabel: part.fallbackLabel,
-					agent: part.agent,
-				};
-			case "md":
-				return { type: "md", data: sanitizePublicText(part.data, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES).text };
-		}
-	});
+export function publicRichText(rich: RichText) {
+	return projectRichText(rich, homedir());
 }
 
-export function projectBodyAtoms(
-	text: string,
-	sessionId: string,
-	resolver: ProviderWireResolver,
-	authored?: RichText,
-): {
-	richText?: readonly RichTextPart[];
-	atomReferences?: Record<string, { token: string; sessionId: string; atom: RichTextAtom }>;
-} {
-	const atomReferences: Record<string, { token: string; sessionId: string; atom: RichTextAtom }> = {};
-	for (const reference of scanWireReferences(text)) {
-		if (reference.kind === "SEC") continue;
-		const atom = resolver.resolveAtom(reference.kind, reference.n);
-		if (atom)
-			atomReferences[reference.token] = {
-				token: reference.token,
-				sessionId,
-				atom: publicRichText(atom)[0] as RichTextAtom,
-			};
-	}
-	const richText = publicRichText(authored ?? richTextFromProviderText(text, undefined, resolver));
-	return richText.some(part => typeof part !== "string")
-		? { richText, ...(Object.keys(atomReferences).length ? { atomReferences } : {}) }
-		: {};
+export function projectBodyAtoms(text: string, sessionId: string, resolver: ProviderWireResolver, authored?: RichText) {
+	return projectArchiveBodyAtoms(text, sessionId, authored, resolver, homedir());
 }
 import { readModelMentions } from "../../session/model-mentions";
 import { expandModelMentionTags } from "../../session/model-mention-syntax";
@@ -93,8 +62,11 @@ import {
 	type ConversationItem,
 	type ConversationRole,
 	type ConversationTranscriptPage,
-	type JsonValue,
-	parseConversationTranscriptPage,
+	type DeferredContentRef,
+	type TranscriptContentCursor,
+	type SessionTranscriptReadBlockInput,
+	type SessionTranscriptReadBlockResult,
+	parseContentCursor,
 	parseSessionTranscriptReadLimit,
 } from "../conversation-protocol";
 import {
@@ -103,10 +75,8 @@ import {
 	publicToolCallId,
 	sanitizePublicText,
 	sanitizeToolArguments,
-	truncateUtf8,
-	utf8ByteLength,
+	shortenHomePath,
 } from "./conversation-sanitizer";
-import { projectToolMedia } from "./conversation-media";
 import { isHarnessInjectedUserMessage, publicConversationRole } from "./conversation-visibility";
 
 export type StudioSessionTranscriptSessionManager = {
@@ -118,8 +88,12 @@ export type StudioSessionTranscriptSessionManager = {
 
 export type StudioToolResultResolver = (
 	toolCallId: string,
+	itemId: string,
+	jobId: string,
 ) => Extract<ConversationContentBlock, { type: "toolResult" }> | undefined;
 export type StudioSessionTranscriptContext = {
+	projections?: DeferredProjectionStore;
+	reviewDocument?: () => { ref: DeferredContentRef; text: string } | undefined;
 	toolResult?: StudioToolResultResolver;
 	runtimeEpoch: number;
 	sessionId: string;
@@ -160,78 +134,34 @@ function mapContentBlock(block: unknown, fallbackToolCallId: string): Conversati
 	const record = asRecord(block);
 	if (record === undefined) return undefined;
 	if (record.type === "text" && typeof record.text === "string") {
-		const text = sanitizePublicText(record.text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-		return { type: "text", text: text.text, ...(text.truncated ? { truncated: true } : {}) };
+		return { type: "text", text: shortenHomePath(record.text) };
 	}
 	if (record.type === "thinking" && typeof record.thinking === "string") {
-		const text = sanitizePublicText(record.thinking, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-		return { type: "thinking", text: text.text, ...(text.truncated ? { truncated: true } : {}) };
+		return { type: "thinking", text: shortenHomePath(record.thinking) };
 	}
 	if (record.type === "toolCall" && typeof record.id === "string" && typeof record.name === "string") {
 		const publicId = publicToolCallId(record.id, fallbackToolCallId);
 		const toolName = sanitizePublicText(record.name, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS);
 		const mapped: ConversationContentBlock = {
 			type: "toolCall",
+			toolProjection: mcpName(record.name) ? "mcp-v1" : "native-v1",
 			toolCallId: publicId.id.length > 0 ? publicId.id : fallbackToolCallId,
 			toolName: toolName.text.length > 0 ? toolName.text : "tool",
 		};
 		let truncated = toolName.truncated || publicId.truncated;
 		if ("arguments" in record) {
-			const args = sanitizeToolArguments(record.arguments);
+			const args = sanitizeToolArguments(record.arguments, { complete: true });
 			if (args.arguments !== undefined) mapped.arguments = args.arguments;
+			if (args.omission) mapped.omissions = { arguments: args.omission };
+			if (args.sanitization) mapped.sanitizations = { arguments: args.sanitization };
 			truncated ||= args.truncated;
 		}
-		if (isReplyWrite(toolName.text, record.arguments) === true) mapped.presentation = "reply";
+		if (isReplyWriteCall(toolName.text, record.arguments)) mapped.presentation = "reply";
 		if (truncated) mapped.truncated = true;
 		return mapped;
 	}
-	if (record.type === "image") {
-		return {
-			type: "text",
-			text: "",
-			truncated: true,
-		};
-	}
+	if (record.type === "image") return unavailableBinaryImageBlock();
 	return undefined;
-}
-
-function mapToolResultMessage(
-	message: Record<string, unknown>,
-	fallbackName: string | undefined,
-	fallbackToolCallId: string,
-): Extract<ConversationContentBlock, { type: "toolResult" }> {
-	const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
-	const publicId = publicToolCallId(rawId, fallbackToolCallId);
-	const toolCallId = publicId.id.length > 0 ? publicId.id : fallbackToolCallId;
-	const nameSource = typeof message.toolName === "string" ? message.toolName : fallbackName;
-	const toolName =
-		nameSource === undefined ? undefined : sanitizePublicText(nameSource, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS);
-	const texts: string[] = [];
-
-	let truncated = toolName?.truncated === true || publicId.truncated;
-	if (Array.isArray(message.content)) {
-		for (const block of message.content) {
-			const record = asRecord(block);
-			if (record === undefined) continue;
-			if (record.type === "text" && typeof record.text === "string") texts.push(record.text);
-		}
-	} else if (typeof message.content === "string") {
-		texts.push(message.content);
-	}
-	const output = sanitizePublicText(texts.join("\n"), CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-	truncated ||= output.truncated;
-	const mapped: Extract<ConversationContentBlock, { type: "toolResult" }> = {
-		type: "toolResult",
-		toolCallId,
-		isError: message.isError === true,
-	};
-	if (toolName !== undefined && toolName.text.length > 0) mapped.toolName = toolName.text;
-	if (output.text.length > 0) mapped.output = output.text;
-	const media = projectToolMedia(message.content, message.details);
-	if (media.data !== undefined) mapped.data = media.data;
-	truncated ||= media.truncated;
-	if (truncated) mapped.truncated = true;
-	return mapped;
 }
 
 function mapMessageEntry(
@@ -242,21 +172,26 @@ function mapMessageEntry(
 	const createdAt =
 		typeof entry.timestamp === "string" && entry.timestamp.length > 0 ? entry.timestamp : new Date(0).toISOString();
 	const content: ConversationContentBlock[] = [];
-	if (message.role === "bashExecution" || message.role === "pythonExecution") {
-		const text = sanitizePublicText(sessionExecutionText(message), CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-		content.push({ type: "text", text: text.text, ...(text.truncated ? { truncated: true } : {}) });
+	if (isExecutionMessageRole(message.role)) {
+		content.push({ type: "text", text: shortenHomePath(sessionExecutionText(message)) });
+	} else if (role === "user") {
+		content.push(...projectUserMessageBlocks(message.content, { homeDir: homedir() }));
 	} else if (role === "advisor") {
 		content.push(...projectAdvisorContent(message.details, message.content));
 	} else if (typeof message.content === "string") {
-		const text = sanitizePublicText(message.content, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-		content.push({ type: "text", text: text.text, ...(text.truncated ? { truncated: true } : {}) });
+		content.push({ type: "text", text: shortenHomePath(message.content) });
 	} else if (Array.isArray(message.content)) {
 		for (const block of message.content) {
 			try {
 				const mapped = mapContentBlock(block, `tool:${entry.id}:${content.length}`);
 				if (mapped !== undefined) content.push(mapped);
 			} catch {
-				content.push({ type: "text", text: "", truncated: true });
+				content.push({
+					type: "text",
+					text: "",
+					truncated: true,
+					omissions: { text: { state: "unavailable", reason: "unsupported" } },
+				});
 			}
 		}
 	}
@@ -351,7 +286,7 @@ function indexConversationEntry(entry: SessionEntry): IndexedConversationItem | 
 	if (entry.type === "message" || entry.type === "custom_message") {
 		const message = entry.type === "message" ? (asRecord(entry.message) ?? {}) : { ...entry, role: "custom" };
 		if (isHarnessInjectedUserMessage(message)) return undefined;
-		const execution = message.role === "bashExecution" || message.role === "pythonExecution";
+		const execution = isExecutionMessageRole(message.role);
 		role = execution ? "extension" : publicConversationRole(message.role, message);
 		if (role === undefined) return undefined;
 		const content = message.content;
@@ -367,7 +302,7 @@ function indexConversationEntry(entry: SessionEntry): IndexedConversationItem | 
 				if (record.type === "toolCall" && typeof record.id === "string" && typeof record.name === "string") {
 					// Match mapMessageEntry's count of *mapped* blocks, not the raw array index.
 					const fallback = entry.type === "message" ? `tool:${entry.id}:${count}` : `extension:${entry.id}`;
-					toolCallIds.push(publicToolCallId(record.id, fallback).id);
+					toolCallIds.push(record.id || fallback);
 				} else if (
 					!(record.type === "text" && typeof record.text === "string") &&
 					!(record.type === "thinking" && typeof record.thinking === "string") &&
@@ -498,7 +433,10 @@ export function projectRuntimeBranchNavigation(
 }
 
 /** Index identities and result ownership without cleaning or expanding any message bodies. */
-function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConversationItem[] {
+function indexConversationBranch(
+	entries: readonly SessionEntry[],
+	history = indexToolHistory(entries),
+): IndexedConversationItem[] {
 	const items: IndexedConversationItem[] = [];
 	const toolOwners = new Map<string, IndexedConversationItem>();
 	const itemOwners = new Map<string, IndexedConversationItem>();
@@ -515,8 +453,10 @@ function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConve
 		const message = entry.type === "message" ? asRecord(entry.message) : undefined;
 		if (entry.type === "message" && message?.role === "toolResult") {
 			const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
-			let toolCallId = publicToolCallId(rawId, `tool:${entry.id}`).id;
-			let owner = toolOwners.get(toolCallId);
+			let toolCallId = rawId || `tool:${entry.id}`;
+			const matched = history.byResult.get(entry.id);
+			let owner = matched ? itemOwners.get(matched.itemId) : toolOwners.get(toolCallId);
+			if (!owner && ((matched && matched.itemId !== entry.id) || message.executionId || message.messageId)) continue;
 			if (owner === undefined && rawId.length === 0 && entry.parentId !== null) {
 				const parent = itemOwners.get(entry.parentId);
 				const call = parent?.toolCallIds.findLast(
@@ -552,37 +492,37 @@ function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConve
 
 function projectToolResult(
 	entry: ToolResultEntry,
+	itemId: string,
+	owner?: NativeToolOwner,
 	resolveToolResult?: StudioToolResultResolver,
-	settled?: ReadonlyMap<string, ReturnType<typeof jobResultOf>>,
 ): Extract<ConversationContentBlock, { type: "toolResult" }> {
-	const original = mapToolResultMessage(asRecord(entry.message) ?? {}, undefined, `tool:${entry.id}`);
-	const candidate = resolveToolResult?.(original.toolCallId);
-	const originalJob = asRecord(asRecord(original.data)?.async)?.jobId;
-	const candidateJob = asRecord(asRecord(candidate?.data)?.async)?.jobId;
-	// A provider may reuse a tool-call id in a later turn. Only the same
-	// native job may replace this persisted background result.
-	const live = typeof originalJob === "string" && originalJob === candidateJob ? candidate : undefined;
-	const final = typeof originalJob === "string" ? settled?.get(original.toolCallId + "\0" + originalJob) : undefined;
+	const message = asRecord(entry.message) ?? {};
+	const args = owner && projectConversationJson(owner.call.arguments, homedir()).value;
+	const original = projectToolResultCore(message, "tool:" + entry.id, {
+		...runtimeMediaOptions,
+		args,
+		toolName: typeof owner?.call.name === "string" ? owner.call.name : undefined,
+	});
+	const job = nativeJobId(message);
+	const live = job ? resolveToolResult?.(original.toolCallId, itemId, job) : undefined;
+	const candidate = live && asRecord(asRecord(live.data)?.async)?.jobId === job ? live : undefined;
 	const recorded =
-		final &&
-		mapToolResultMessage(
-			{
-				...final.result,
-				isError: final.result.isError || asRecord(asRecord(final.result.details)?.async)?.state === "failed",
-				toolCallId: final.toolCallId,
-				toolName: final.toolName,
-			},
-			final.toolName,
-			original.toolCallId,
-		);
-	const mapped = recorded ?? live ?? original;
-	if (!recorded && !live) {
-		const data = asRecord(mapped.data),
-			async = asRecord(data?.async);
-		if (data && async?.state === "running")
-			mapped.data = { ...data, async: { ...async, state: "unknown" } } as JsonValue;
-	}
-	return mapped;
+		owner?.final &&
+		projectToolResultCore(owner.final, original.toolCallId, {
+			...runtimeMediaOptions,
+			toolName: original.toolName,
+			args,
+		});
+	const result = recorded ?? candidate ?? original;
+	const fallback =
+		result.output === undefined &&
+		original.output !== undefined &&
+		!result.omissions?.output &&
+		result.toolProjection !== "mcp-summary" &&
+		(!result.toolProjection || result.toolProjection === original.toolProjection)
+			? { output: original.output }
+			: {};
+	return normalizePendingAsyncJob({ ...result, ...fallback, messageId: itemId }, !!recorded, !!candidate);
 }
 
 function projectConversationWindow(
@@ -593,12 +533,7 @@ function projectConversationWindow(
 	allEntries: readonly SessionEntry[] = entries,
 ): ConversationItem[] {
 	const items: ConversationItem[] = [];
-	const settled = new Map<string, ReturnType<typeof jobResultOf>>();
-	for (const entry of allEntries) {
-		const frame = jobResultOf(entry);
-		const jobId = asRecord(asRecord(frame?.result.details)?.async)?.jobId;
-		if (frame && typeof jobId === "string") settled.set(frame.toolCallId + "\0" + jobId, frame);
-	}
+	const history = indexToolHistory(allEntries);
 	const summaries = stepSummariesFromUsage(entries, allEntries, text => text);
 	const markers = new Map(
 		entries.flatMap(entry =>
@@ -618,7 +553,7 @@ function projectConversationWindow(
 	for (const indexed of window) {
 		const { entry } = indexed;
 		if (entry.type === "message" && asRecord(entry.message)?.role === "toolResult") {
-			const mapped = projectToolResult(entry, resolveToolResult, settled);
+			const mapped = projectToolResult(entry, entry.id, history.byResult.get(entry.id), resolveToolResult);
 			items.push({
 				kind: "message",
 				itemId: entry.id,
@@ -656,14 +591,33 @@ function projectConversationWindow(
 			const caption = summaries.get(entry.message.timestamp);
 			if (caption) item.stepSummary = sanitizePublicText(caption, 1024).text;
 		}
+		if (item.kind === "message" && indexed.toolCallIds.length) {
+			const calls = item.content.filter(block => block.type === "toolCall");
+			for (const [i, rawId] of indexed.toolCallIds.entries()) {
+				const owner = history.owners.get(toolOwnerKey(item.itemId, rawId));
+				const call = calls[i];
+				if (
+					call &&
+					owner?.argumentsVerbatim &&
+					call.arguments !== undefined &&
+					Bun.deepEquals(owner.call.arguments, call.arguments, true)
+				)
+					call.argumentsVerbatim = true;
+			}
+		}
 		if (item.kind === "message" && indexed.toolResults.length > 0) {
 			item = {
 				...item,
 				content: [
 					...item.content,
 					...indexed.toolResults.map(result => ({
-						...projectToolResult(result.entry, resolveToolResult, settled),
-						toolCallId: result.toolCallId,
+						...projectToolResult(
+							result.entry,
+							indexed.itemId,
+							history.byResult.get(result.entry.id),
+							resolveToolResult,
+						),
+						toolCallId: publicToolCallId(result.toolCallId, "tool:" + result.entry.id).id,
 					})),
 				],
 			};
@@ -673,24 +627,15 @@ function projectConversationWindow(
 				entry.type === "message" && entry.message.role === "user" ? entry.message.richText : undefined;
 			item = {
 				...item,
+				...(entry.type === "message" &&
+					entry.message.role === "user" &&
+					entry.message.submissionSessionId === sessionId &&
+					entry.message.clientSubmissionId && { clientSubmissionId: entry.message.clientSubmissionId }),
 				...projectBodyAtoms(
 					item.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n"),
 					sessionId,
 					resolver,
 					authored,
-				),
-				content: item.content.map(block =>
-					block.type === "text"
-						? {
-								...block,
-								...projectBodyAtoms(
-									block.text,
-									sessionId,
-									resolver,
-									item!.kind === "message" && item!.role === "user" ? authored : undefined,
-								),
-							}
-						: block,
 				),
 			};
 		}
@@ -706,75 +651,10 @@ export function projectConversationBranch(
 	return projectConversationWindow(indexConversationBranch(entries), entries, resolveToolResult);
 }
 
-const PAGE_PAYLOAD_BYTE_STEPS = [64 * 1024, 16 * 1024, 4 * 1024, 1024, 256] as const;
-
-function compactJson(value: JsonValue, maxBytes: number): JsonValue {
-	try {
-		if (utf8ByteLength(JSON.stringify(value)) <= maxBytes) return value;
-	} catch {
-		// Projected JSON should already be serializable; fail closed if it is not.
-	}
-	return { truncated: true };
-}
-
-/** Reduce large payloads while preserving item and tool association shells. */
-function shrinkItem(item: ConversationItem, maxPayloadBytes: number): ConversationItem {
-	if (item.kind === "message") {
-		let changed = false;
-		const content = item.content.map(block => {
-			if (block.type === "text" || block.type === "thinking") {
-				const text = truncateUtf8(block.text, Math.min(maxPayloadBytes, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES));
-				if (!text.truncated) return block;
-				changed = true;
-				return { ...block, text: text.text, truncated: true };
-			}
-			if (block.type === "toolCall") {
-				if (block.arguments === undefined) return block;
-				const args = compactJson(block.arguments, maxPayloadBytes);
-				if (args === block.arguments) return block;
-				changed = true;
-				return { ...block, arguments: args, truncated: true };
-			}
-			const output =
-				block.output === undefined
-					? undefined
-					: truncateUtf8(block.output, Math.min(maxPayloadBytes, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES));
-			const data = block.data === undefined ? undefined : compactJson(block.data, maxPayloadBytes);
-			if (output?.truncated !== true && data === block.data) return block;
-			changed = true;
-			return {
-				...block,
-				...(output === undefined ? {} : { output: output.text }),
-				...(data === undefined ? {} : { data }),
-				truncated: true,
-			};
-		});
-		if (!changed) return item;
-		return {
-			...item,
-			content,
-		};
-	}
-	if (item.kind === "compaction") {
-		const summary = truncateUtf8(item.summary, maxPayloadBytes);
-		const shortSummary =
-			item.shortSummary === undefined ? undefined : truncateUtf8(item.shortSummary, maxPayloadBytes);
-		const warning = item.warning === undefined ? undefined : truncateUtf8(item.warning, maxPayloadBytes);
-		if (!summary.truncated && shortSummary?.truncated !== true && warning?.truncated !== true) return item;
-		return {
-			...item,
-			summary: summary.text.length > 0 ? summary.text : " ",
-			...(shortSummary === undefined ? {} : { shortSummary: shortSummary.text }),
-			...(warning === undefined ? {} : { warning: warning.text }),
-		};
-	}
-	return item;
-}
-
-export type ConversationTranscriptSource = {
+export type ConversationTranscriptSource = ProjectionScope & {
+	projections?: DeferredProjectionStore;
+	reviewDocument?: StudioSessionTranscriptContext["reviewDocument"];
 	toolResult?: StudioToolResultResolver;
-	runtimeEpoch: number;
-	sessionId: string;
 	branchLeafId: string;
 	branch: readonly SessionEntry[];
 	entries?: readonly SessionEntry[];
@@ -853,33 +733,10 @@ function decodeConversationCursor(cursor: string, secret: Buffer): CursorFields 
 	};
 }
 
-function isTurnBoundaryItem(item: IndexedConversationItem): boolean {
-	return item.kind === "compaction" || item.kind === "resetBoundary" || item.role === "user";
-}
-
-function selectTranscriptPageStart(
-	items: readonly IndexedConversationItem[],
-	endExclusive: number,
-	limit: number,
-): number {
-	const rawStart = Math.max(0, endExclusive - limit);
-	if (rawStart === 0 || rawStart >= endExclusive || isTurnBoundaryItem(items[rawStart]!)) return rawStart;
-	const maxCount =
-		limit >= CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT ? CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_MAX : limit;
-	const minStart = Math.max(0, endExclusive - maxCount);
-	for (let index = rawStart - 1; index >= minStart; index--) {
-		if (isTurnBoundaryItem(items[index]!)) return index;
-	}
-	for (let index = rawStart + 1; index < endExclusive; index++) {
-		if (isTurnBoundaryItem(items[index]!)) return index;
-	}
-	return rawStart;
-}
-
 /** Select a structural window before projecting bodies, with the live session's signed cursor rules. */
 export function readConversationTranscriptPage(
 	source: ConversationTranscriptSource,
-	args: { cursor?: string; limit?: number } = {},
+	args: { cursor?: string; limit?: number; contentCursor?: TranscriptContentCursor } = {},
 	secret: Buffer,
 ): ConversationTranscriptPage {
 	if (source.sessionId.length === 0) {
@@ -920,72 +777,142 @@ export function readConversationTranscriptPage(
 			endExclusive = index;
 		}
 	}
-	const start = selectTranscriptPageStart(publicItems, endExclusive, limit);
-	let items = projectConversationWindow(
-		publicItems.slice(start, endExclusive),
+	const cursor = parseContentCursor(args.contentCursor, args.cursor);
+	const authority = source.projections?.authority(source) ?? runtimeAuthority(source, secret);
+	const start = cursor
+		? publicItems.findIndex(item => item.itemId === cursor.itemId)
+		: transcriptPageStart(publicItems, endExclusive, limit);
+	const selected = start < 0 ? [] : publicItems.slice(start, cursor ? start + 1 : endExclusive);
+	const items = projectConversationWindow(
+		selected,
 		source.branch,
 		source.toolResult,
 		source.sessionId,
 		source.entries ?? source.branch,
 	);
+	if (cursor && !items.length) {
+		const pending = source.projections?.pendingItem(source, cursor.itemId, id =>
+			source.branch.some(entry => entry.id === id),
+		);
+		if (pending) items.push(pending);
+	}
+	if (cursor && !matchesContentCursor(items[0], cursor, authority)) throw staleBlock("branch_changed");
 	const navigation = projectRuntimeBranchNavigation(source.entries ?? source.branch, source.branchLeafId || null);
-	items = items.map(item =>
+	const rows = items.map(item =>
 		item.kind === "message" && navigation.branches.has(item.itemId)
 			? { ...item, branchNav: navigation.branches.get(item.itemId)! }
 			: item,
 	);
-	let hasMoreBefore = start > 0;
-	const headCursor = encodeConversationCursor(
-		{
-			sessionId: source.sessionId,
-			runtimeEpoch: source.runtimeEpoch,
-			branchLeafId: source.branchLeafId,
-			boundary: publicItems.at(-1)?.itemId ?? "",
+	const base = { sessionId: source.sessionId, runtimeEpoch: source.runtimeEpoch, branchLeafId: source.branchLeafId };
+	const headCursor = encodeConversationCursor({ ...base, boundary: publicItems.at(-1)?.itemId ?? "" }, secret);
+	const page = fitTranscriptFrame(
+		rows,
+		(content, trimmed): ConversationTranscriptPage => {
+			const hasMoreBefore = !cursor && (trimmed || start > 0);
+			return {
+				...base,
+				branchLeafId: source.branchLeafId || null,
+				items: content,
+				headCursor,
+				hasMoreBefore,
+				...(navigation.rootBranchNav && { rootBranchNav: navigation.rootBranchNav }),
+				...(hasMoreBefore &&
+					content[0] && {
+						olderCursor: encodeConversationCursor({ ...base, boundary: content[0].itemId }, secret),
+					}),
+			};
 		},
-		secret,
+		authority,
+		cursor?.blockIndex,
 	);
-	const pageFields = (): ConversationTranscriptPage => {
-		const olderCursor =
-			hasMoreBefore && items[0] !== undefined
-				? encodeConversationCursor(
-						{
-							sessionId: source.sessionId,
-							runtimeEpoch: source.runtimeEpoch,
-							branchLeafId: source.branchLeafId,
-							boundary: items[0].itemId,
-						},
-						secret,
-					)
-				: undefined;
-		return {
-			runtimeEpoch: source.runtimeEpoch,
-			sessionId: source.sessionId,
-			branchLeafId: source.branchLeafId.length > 0 ? source.branchLeafId : null,
-			items,
-			headCursor,
-			hasMoreBefore,
-			...(navigation.rootBranchNav ? { rootBranchNav: navigation.rootBranchNav } : {}),
-			...(olderCursor === undefined ? {} : { olderCursor }),
-		};
-	};
-	let page = pageFields();
-	if (utf8ByteLength(JSON.stringify(page)) > CONVERSATION_LIMITS.PAGE_MAX_BYTES) {
-		for (const maxPayloadBytes of PAGE_PAYLOAD_BYTE_STEPS) {
-			items = items.map(item => shrinkItem(item, maxPayloadBytes));
-			page = pageFields();
-			if (utf8ByteLength(JSON.stringify(page)) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES) break;
+	if (!page) throw new StudioSessionTranscriptError("COMMAND_BLOCKED", "Transcript identity exceeds frame budget");
+	return page;
+}
+
+/** Only the public projection of an entry on this branch can be addressed. */
+/** Reconstruct from the persisted branch only. No live resolver or pending
+ * store is allowed to supply the evidence for its own eviction. */
+export function durableProjection(
+	scope: ProjectionScope,
+	store: DeferredProjectionStore,
+	branch: readonly SessionEntry[],
+	entries: readonly SessionEntry[] = branch,
+): DurableProjection {
+	const authority = store.authority(scope);
+	const index = new Map(indexConversationBranch(branch).map(item => [item.itemId, item]));
+	const projected = new Map<string, ConversationItem | undefined>();
+	return ({ itemId, location, ref, jobId, jobState }) => {
+		const indexed = index.get(itemId);
+		if (!indexed) return false;
+		if (!location) return true;
+		if (!projected.has(itemId)) {
+			projected.set(itemId, projectConversationWindow([indexed], branch, undefined, scope.sessionId, entries)[0]);
 		}
+		const item = projected.get(itemId);
+		if (item?.kind !== "message") return false;
+		if (location.toolCallId && location.part !== "arguments") {
+			const block = item.content.find(b => b.type === "toolResult" && b.toolCallId === location.toolCallId);
+			if (block?.type !== "toolResult") return false;
+			const job = asRecord(asRecord(block.data)?.async);
+			if (job?.jobId !== jobId || (job?.state !== jobState && !(job?.state === "unknown" && jobState === "running")))
+				return false;
+		}
+		const field = locatePublicField(item, location);
+		if (!ref || !field) return !ref && !field;
+		return (
+			authority.reference(field.location, field.text).version === ref.version &&
+			field.evidence.toolProjection === ref.toolProjection &&
+			(!ref.argumentsVerbatim || field.evidence.argumentsVerbatim === true)
+		);
+	};
+}
+
+function publicBlockSlice(ref: DeferredContentRef, text: string, input: SessionTranscriptReadBlockInput) {
+	const page = readBlockSlice(ref, Buffer.from(text), input);
+	if (!page) throw new StudioSessionTranscriptError("INVALID_ARGUMENT", "Invalid block offset");
+	return page;
+}
+
+export function readConversationTranscriptBlock(
+	source: ConversationTranscriptSource,
+	input: SessionTranscriptReadBlockInput,
+	secret: Buffer,
+): SessionTranscriptReadBlockResult {
+	if (
+		input.sessionId !== (source.parentSessionId ?? source.sessionId) ||
+		input.agentId !== source.agentId ||
+		(input.childSessionId !== undefined && input.childSessionId !== source.sessionId)
+	) {
+		throw new StudioSessionTranscriptError("INVALID_ARGUMENT", "Transcript scope does not match");
 	}
-	while (utf8ByteLength(JSON.stringify(page)) > CONVERSATION_LIMITS.PAGE_MAX_BYTES && items.length > 1) {
-		items = items.slice(1);
-		hasMoreBefore = true;
-		page = pageFields();
+	const authority = source.projections?.authority(source) ?? runtimeAuthority(source, secret);
+	const at = input.relocate ?? authority.resolve(input.ref, input.version);
+	if (!at) throw staleBlock("source_switched");
+	// A review is ephemeral: only its current signed handle may read it. No
+	// relocation by item ID can turn an old submission into an editable draft.
+	const document = input.ref && at.part === "text" ? source.reviewDocument?.() : undefined;
+	if (document && document.ref.ref === input.ref) return publicBlockSlice(document.ref, document.text, input);
+	const onBranch = (id: string) => source.branch.some(entry => entry.id === id);
+	const indexed = indexConversationBranch(source.branch).find(entry => entry.itemId === at.itemId);
+	const item = indexed
+		? projectConversationWindow(
+				[indexed],
+				source.branch,
+				source.toolResult,
+				source.sessionId,
+				source.entries ?? source.branch,
+			)[0]
+		: source.projections?.pendingItem(source, at.itemId, onBranch);
+	const field = item?.kind === "message" ? locatePublicField(item, at) : undefined;
+	const ref = field && { ...authority.reference(field.location, field.text), ...field.evidence };
+	const buffered = source.projections?.read(source, at, input, onBranch, ref?.version);
+	if (buffered) return buffered;
+	if (!field || !ref) {
+		if (input.ref && !indexed) throw staleBlock("branch_changed");
+		throw blockUnavailable();
 	}
-	if (utf8ByteLength(JSON.stringify(page)) > CONVERSATION_LIMITS.PAGE_MAX_BYTES && items.length === 1) {
-		items = [shrinkItem(items[0]!, PAGE_PAYLOAD_BYTE_STEPS.at(-1)!)];
-		page = pageFields();
-	}
-	return parseConversationTranscriptPage(page);
+	if (input.version !== undefined && input.version !== ref.version) throw staleBlock("ref_version_mismatch");
+	return publicBlockSlice(ref, field.text, input);
 }
 
 /** Signed opaque cursor for the active session branch. Independent of agent.transcript.read. */
@@ -1012,8 +939,14 @@ export class StudioSessionTranscriptService {
 		);
 	}
 
-	read(args: { cursor?: string; limit?: number } = {}): ConversationTranscriptPage {
+	read(
+		args: { cursor?: string; limit?: number; contentCursor?: TranscriptContentCursor } = {},
+	): ConversationTranscriptPage {
 		return readConversationTranscriptPage(this.#snapshot(true), args, this.#cursorSecret);
+	}
+
+	readBlock(input: SessionTranscriptReadBlockInput): SessionTranscriptReadBlockResult {
+		return readConversationTranscriptBlock(this.#snapshot(true), input, this.#cursorSecret);
 	}
 
 	#snapshot(requireSession: boolean): ConversationTranscriptSource {
@@ -1039,6 +972,8 @@ export class StudioSessionTranscriptService {
 				: "";
 		return {
 			runtimeEpoch: context.runtimeEpoch,
+			...(context.projections && { projections: context.projections }),
+			...(context.reviewDocument && { reviewDocument: context.reviewDocument }),
 			...(context.toolResult ? { toolResult: context.toolResult } : {}),
 			sessionId,
 			branchLeafId: leafId,

@@ -149,6 +149,7 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
   zhRef.current = zh;
   const hasLoadedRef = useRef(false);
   const lastRevisionRef = useRef(refreshRevision);
+  const statusLanguage = useRef(resolvedLanguage);
 
   useEffect(() => {
     hasLoadedRef.current = false;
@@ -183,6 +184,11 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
     };
     const manualRefresh = lastRevisionRef.current !== refreshRevision;
     lastRevisionRef.current = refreshRevision;
+    // Enum-only rows translate in place. Text supplied by the Runtime and
+    // in-flight reads need a fresh request in the new language.
+    const relabel = statusLanguage.current !== resolvedLanguage && !manualRefresh && hasLoadedRef.current && !refreshing && !error
+      && status && !status.servers.some(row => row.error || row.toolInfo?.some(tool => tool.description));
+    statusLanguage.current = resolvedLanguage;
     let showSpinner = !hasLoadedRef.current || manualRefresh;
     const poll = async () => {
       clearTimer();
@@ -213,14 +219,15 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
       if (document.hidden) clearTimer();
       else void poll();
     };
-    void poll();
+    if (relabel) timer = setTimeout(() => void poll(), 4000);
+    else void poll();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       active = false;
       clearTimer();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [invoke, preview, sessionId, available, visible, refreshRevision]);
+  }, [invoke, preview, sessionId, available, visible, refreshRevision, resolvedLanguage]);
 
   const onComplete = (result: McpAuthResult) => {
     if (preview) setStatus((current) => current ? applyPreviewMcpAction(current, result, zh) : current);

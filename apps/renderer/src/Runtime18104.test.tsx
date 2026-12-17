@@ -23,6 +23,7 @@ function preview(node: React.ReactNode) { return render(<PreviewModeProvider swi
 it("makes billed message prediction an explicit opt-in and keeps demo changes local", async () => {
   preview(<FeatureSettingsPane client={client} group="interaction" visible />);
   const toggle = screen.getByRole("switch", { name: "下一条消息建议" });
+  await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));

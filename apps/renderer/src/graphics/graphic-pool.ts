@@ -10,6 +10,8 @@ export class GraphicLeasePool {
     readonly maximum = 2,
     readonly queued = 16,
   ) {}
+  get active(): number { return this.#active.size; }
+  get waiting(): number { return this.#waiting.length; }
   request(start: () => void): () => void {
     if (this.#waiting.length >= this.queued)
       throw new Error(
@@ -39,3 +41,4 @@ export class GraphicLeasePool {
   }
 }
 export const graphicLeasePool = new GraphicLeasePool();
+export const graphicParsePool = new GraphicLeasePool();

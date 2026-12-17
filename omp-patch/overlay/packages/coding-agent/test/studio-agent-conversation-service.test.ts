@@ -60,10 +60,21 @@ describe("StudioAgentConversationService", () => {
 		const service = new StudioAgentConversationService({
 			registry,
 			runtimeEpoch: () => 3,
+			parentSessionId: () => "parent",
 			loadEntries: async () => entries,
 		});
 		const page = await service.read({ agentId: "agent-019fc9d2" });
 		expect(page.sessionId).toBe("child-sess");
+		const scope = {
+			sessionId: "parent",
+			agentId: "agent-019fc9d2",
+			childSessionId: "child-sess",
+			relocate: { itemId: "m1", blockIndex: 0, part: "text" },
+		} as import("../src/studio/generated/contracts/conversation").SessionTranscriptReadBlockByRelocate;
+		expect((await service.readBlock(scope)).text).toBe("extract notes");
+		await expect(service.readBlock({ ...scope, childSessionId: scope.sessionId })).rejects.toMatchObject({
+			code: "INVALID_ARGUMENT",
+		});
 		expect(page.items).toHaveLength(1);
 	});
 

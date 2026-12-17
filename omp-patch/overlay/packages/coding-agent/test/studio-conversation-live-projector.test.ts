@@ -1,6 +1,12 @@
+import { OutputSink } from "../src/tools/streaming-output";
+import { homedir } from "node:os";
+import { setStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
+import { StudioSessionTranscriptService } from "../src/studio/services/session-transcript-service";
+import type { SessionId } from "../src/studio/generated/contracts/ids";
+import { DeferredProjectionStore } from "../src/studio/services/deferred-projection-store";
 import { describe, expect, test } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, AssistantMessageEvent, UserMessage } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent, ToolCall, UserMessage } from "@oh-my-pi/pi-ai";
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
 import {
 	CONVERSATION_LIMITS,
@@ -352,7 +358,10 @@ test("MCP progress notifications reach the running tool card without waiting for
 			{ progress: 1, total: 4, message: "indexing" },
 			{ progress: 3, total: 4, message: "indexing" },
 		]);
-		expect(updates.at(-1)?.output).toBe("indexing 3/4");
+		// Progress is delivered synchronously even while a rewritten log is throttled.
+		projector.flush();
+		const latest = events.findLast(e => e.kind === "conversation.tool.updated");
+		expect(latest?.kind === "conversation.tool.updated" && latest.output).toBe("indexing 3/4");
 	} finally {
 		projector.dispose();
 	}
@@ -378,7 +387,10 @@ describe("conversation sanitizer", () => {
 			apiKey: "[redacted]",
 			path: "ok",
 		});
-		expect(sanitizeToolArguments({ providerPayload: { token: "abc" } }).truncated).toBe(true);
+		expect(sanitizeToolArguments({ providerPayload: { token: "abc" } })).toMatchObject({
+			truncated: false,
+			sanitization: { hasRedactions: true },
+		});
 		expect(sanitizeJsonValue({ tokens: 12_600, requests: 4, token: "sk-secret" }).value).toEqual({
 			tokens: 12_600,
 			requests: 4,
@@ -387,7 +399,7 @@ describe("conversation sanitizer", () => {
 		const cyclic: Record<string, unknown> = { keep: true };
 		cyclic.self = cyclic;
 		const cyclicResult = sanitizeJsonValue(cyclic);
-		expect(cyclicResult.truncated).toBe(true);
+		expect(cyclicResult.sanitization).toEqual({ unsupportedStripped: true });
 		expect(() => JSON.stringify(cyclicResult.value)).not.toThrow();
 		const huge = "a".repeat(CONVERSATION_LIMITS.JSON_VALUE_MAX_BYTES + 8);
 		const oversized = sanitizeJsonValue(huge);
@@ -451,7 +463,7 @@ describe("ConversationLiveProjector", () => {
 		);
 	});
 
-	test("caps a growing live block before publishing or retaining more than the item limit", () => {
+	test("caps a growing delta window and restores the full public text on completion", () => {
 		const { projector, events } = createProjector();
 		const huge = "x".repeat(CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES + 32);
 		const message = assistant([{ type: "text", text: huge }]);
@@ -467,8 +479,7 @@ describe("ConversationLiveProjector", () => {
 		expect(completed?.kind === "conversation.message.completed" && completed.item.content).toEqual([
 			{
 				type: "text",
-				text: "x".repeat(CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES),
-				truncated: true,
+				text: huge,
 			},
 		]);
 	});
@@ -548,10 +559,12 @@ describe("ConversationLiveProjector", () => {
 		// A rewritten (non prefix-extending) partial falls back to replace.
 		partial("xyz");
 		projector.flush();
-		expect(updates()).toEqual([
+		expect(wireAll(updates())).toEqual([
 			{
 				kind: "conversation.tool.updated",
 				sessionId: "session-1",
+				messageId: "msg-1",
+				toolProjection: "native-v1",
 				turnId: "turn-1",
 				toolCallId: "call-1",
 				updateMode: "replace",
@@ -560,6 +573,8 @@ describe("ConversationLiveProjector", () => {
 			{
 				kind: "conversation.tool.updated",
 				sessionId: "session-1",
+				messageId: "msg-1",
+				toolProjection: "native-v1",
 				turnId: "turn-1",
 				toolCallId: "call-1",
 				updateMode: "append",
@@ -568,6 +583,8 @@ describe("ConversationLiveProjector", () => {
 			{
 				kind: "conversation.tool.updated",
 				sessionId: "session-1",
+				messageId: "msg-1",
+				toolProjection: "native-v1",
 				turnId: "turn-1",
 				toolCallId: "call-1",
 				updateMode: "replace",
@@ -594,34 +611,29 @@ describe("ConversationLiveProjector", () => {
 		expect(updates[0]?.kind === "conversation.tool.updated" && updates[0].output).toBe(burst);
 	});
 
-	test("does not resend the retained 256 KiB prefix after truncated tool output stops changing", () => {
+	test("monotonic snapshots beyond 256 KiB send only bounded append deltas", () => {
 		const { projector, events } = createProjector();
-		projector.project({ type: "agent_start" });
+		const call = { toolCallId: "call-huge", toolName: "bash", args: {} };
 		projector.project({ type: "message_start", message: assistant([]) });
-		projector.project({ type: "tool_execution_start", toolCallId: "call-huge", toolName: "Bash", args: {} });
-		const capped = "x".repeat(CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES + 1);
-		const partial = (text: string): void =>
+		projector.project({ type: "tool_execution_start", ...call });
+		let text = "";
+		for (let i = 0; i < 32; i++) {
+			text += String(i).padStart(4, "0") + "x".repeat(16380);
 			projector.project({
 				type: "tool_execution_update",
-				toolCallId: "call-huge",
-				toolName: "Bash",
-				args: {},
+				...call,
 				partialResult: { content: [{ type: "text", text }] },
 			});
-		partial(capped);
-		partial(`${capped}more output that is beyond the retained prefix`);
+		}
 		projector.flush();
-		const updates = events.filter(event => event.kind === "conversation.tool.updated");
-		expect(updates).toHaveLength(1);
-		expect(updates[0]).toMatchObject({
-			kind: "conversation.tool.updated",
-			toolCallId: "call-huge",
-			updateMode: "replace",
-			truncated: true,
-		});
-		expect(updates[0]?.kind === "conversation.tool.updated" && updates[0].output?.length).toBe(
-			CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES,
+		const updates = events.filter(e => e.kind === "conversation.tool.updated");
+		expect(updates[0]?.updateMode).toBe("replace");
+		expect(updates.slice(1).every(e => e.updateMode === "append" && Buffer.byteLength(e.output!) <= 32768)).toBe(
+			true,
 		);
+		expect(updates.map(e => e.output).join("")).toBe(text);
+		expect(Buffer.byteLength(text)).toBe(512 * 1024);
+		projector.dispose();
 	});
 
 	test("marks tool errors, truncates huge stdout, and survives cyclic or binary arguments", () => {
@@ -673,11 +685,17 @@ describe("ConversationLiveProjector", () => {
 		const hugeUpdate = events.find(
 			event => event.kind === "conversation.tool.updated" && event.toolCallId === "call-huge",
 		);
-		expect(hugeUpdate?.kind === "conversation.tool.updated" && hugeUpdate.truncated).toBe(true);
+		expect(hugeUpdate?.kind === "conversation.tool.updated" && hugeUpdate.updateMode).toBe("replace");
+		expect(
+			events
+				.filter(e => e.kind === "conversation.tool.updated" && e.toolCallId === "call-huge")
+				.map(e => e.kind === "conversation.tool.updated" && e.output)
+				.join(""),
+		).toBe(huge);
 		const hugeDone = events.find(
 			event => event.kind === "conversation.tool.completed" && event.toolCallId === "call-huge",
 		);
-		expect(hugeDone?.kind === "conversation.tool.completed" && hugeDone.result.truncated).toBe(true);
+		expect(hugeDone?.kind === "conversation.tool.completed" && hugeDone.result.output).toBe(huge);
 		expect(wireAll(events).length).toBe(events.length);
 		expect(diagnostics.length).toBeGreaterThanOrEqual(0);
 	});
@@ -1291,6 +1309,300 @@ describe("ConversationLiveProjector", () => {
 	});
 });
 
+function previewStream(name: string, args: Record<string, unknown> = {}) {
+	let now = 0;
+	const timers = new Map<() => void, number>();
+	let id = 0;
+	const events: ConversationRuntimeEvent[] = [];
+	const sent: number[] = [];
+	const projector = new ConversationLiveProjector({
+		sessionId: "session-1",
+		runtimeEpoch: 1,
+		reserveMessageId: () => "msg-" + ++id,
+		clock: {
+			nowMs: () => now,
+			nowIso: () => new Date(now).toISOString(),
+			setTimer(callback, delay) {
+				timers.set(callback, now + delay);
+				return callback;
+			},
+			clearTimer(timer) {
+				timers.delete(timer as () => void);
+			},
+		},
+	});
+	projector.onEvent(event => {
+		events.push(event);
+		if (event.kind === "conversation.tool.updated" && event.argsPreview) sent.push(now);
+	});
+	const tick = (ms: number) => {
+		now += ms;
+		for (const [callback, due] of timers) {
+			if (due > now) continue;
+			timers.delete(callback);
+			callback();
+		}
+	};
+	const call: ToolCall = { type: "toolCall", name, arguments: args, id: "same" };
+	const message = assistant([call]);
+	const start = () => {
+		projector.project({ type: "message_start", message });
+		projector.project(update(message, { type: "toolcall_start", contentIndex: 0, partial: message }));
+	};
+	const delta = (text: string) =>
+		projector.project(
+			update(message, {
+				type: "toolcall_delta",
+				contentIndex: 0,
+				delta: text,
+				partial: message,
+			}),
+		);
+	const updates = () => events.filter(event => event.kind === "conversation.tool.updated");
+	const previews = () => updates().flatMap(event => (event.argsPreview ? [event.argsPreview] : []));
+	start();
+	return { call, message, events, sent, tick, projector, start, delta, updates, previews };
+}
+
+describe("streamed argument previews", () => {
+	for (const [name, key] of [
+		["write", "content"],
+		["edit", "input"],
+		["edit", "_input"],
+		["eval", "code"],
+		["bash", "command"],
+	] as const) {
+		test(name + "." + key + " is a throttled public preview, independent of execution and output", () => {
+			const s = previewStream(name);
+			const path = homedir() + "/src/app.ts";
+			const args = { file_path: path, [key]: homedir() + "/project" };
+			s.delta(JSON.stringify(args).slice(0, -2));
+			s.tick(50);
+			s.delta(" A");
+			s.tick(99);
+			s.delta(" B");
+			expect(s.sent).toEqual([0]);
+			s.tick(1);
+			expect(s.sent).toEqual([0, 150]);
+			expect(s.previews()).toEqual([
+				{ key, targetPath: "~/src/app.ts", text: "~/project" },
+				{ key, targetPath: "~/src/app.ts", text: "~/project A B" },
+			]);
+			const starts = () => s.events.filter(event => event.kind === "conversation.tool.started");
+			expect(starts()).toHaveLength(1);
+			expect(starts()[0]?.arguments).toEqual({});
+			expect(starts()[0]?.argumentsVerbatim).toBeUndefined();
+			s.delta(" NEVER SENT");
+			const final = { [key]: "final", path: "src/app.ts" };
+			s.projector.project(
+				update(s.message, {
+					type: "toolcall_end",
+					contentIndex: 0,
+					toolCall: { ...s.call, arguments: final },
+					partial: s.message,
+				}),
+			);
+			expect(starts().at(-1)?.arguments).toEqual(final);
+			expect(starts().at(-1)?.argumentsVerbatim).toBeUndefined();
+			expect(s.updates().at(-1)?.argsPreview).toBeNull();
+			expect(s.updates().every(event => event.output === undefined)).toBe(true);
+			const execution = { toolCallId: s.call.id, toolName: name, args: final };
+			s.projector.project({ type: "tool_execution_start", ...execution, argumentsVerbatim: true });
+			expect(starts().at(-1)?.argumentsVerbatim).toBe(true);
+			s.projector.project({
+				type: "tool_execution_update",
+				...execution,
+				partialResult: { content: [{ type: "text", text: "first" }] },
+			});
+			s.tick(500);
+			expect(s.updates().at(-1)).toMatchObject({ output: "first", updateMode: "replace" });
+			expect(s.sent).toEqual([0, 150]);
+			s.projector.dispose();
+		});
+	}
+
+	test("a large worker JSON stream keeps the latest UTF-8 tail across escapes and later fields", () => {
+		const s = previewStream("write");
+		s.delta('{"path":"lib.ts","content":"start');
+		for (let i = 0; i < 256; i++) {
+			s.tick(50);
+			s.delta("a".repeat(4096) + i + "\\n");
+		}
+		s.delta('🌿终点","apiKey":"NEVER PUBLISH"}');
+		s.tick(150);
+		expect(s.sent.every((time, i) => i === 0 || time - s.sent[i - 1]! >= 150)).toBe(true);
+		expect(s.sent.length).toBeGreaterThan(80);
+		for (const frame of s.previews()) expect(Buffer.byteLength(frame.text)).toBeLessThanOrEqual(32 * 1024);
+		const last = s.previews().at(-1)!;
+		expect(last.truncated).toBe(true);
+		expect(Buffer.byteLength(last.text)).toBe(32 * 1024);
+		expect(last.text.endsWith("255\n🌿终点")).toBe(true);
+		expect(JSON.stringify(s.events)).not.toContain("NEVER PUBLISH");
+		s.projector.dispose();
+	});
+
+	test("rolling the private window never turns a split escape or the next field into command text", () => {
+		const s = previewStream("bash");
+		s.delta('{"env":{"TOKEN":"HIDDEN"},"command":"' + "\\\\".repeat(150_000) + "\\");
+		s.tick(50);
+		s.delta('nEND","description":"PRIVATE"}');
+		s.tick(100);
+		expect(s.previews().at(-1)).toEqual({
+			key: "command",
+			truncated: true,
+			text: "\\".repeat(32 * 1024 - 4) + "\nEND",
+		});
+		expect(JSON.stringify(s.events)).not.toMatch(/HIDDEN|PRIVATE/);
+		s.projector.dispose();
+	});
+
+	test("a multi-byte boundary keeps the last complete scalar with no replacement characters", () => {
+		const s = previewStream("eval");
+		s.delta('{"code":"' + "🌱".repeat(10_000) + "!");
+		expect(s.previews()[0]).toEqual({ key: "code", truncated: true, text: "🌱".repeat(8191) + "!" });
+		s.projector.dispose();
+	});
+
+	test("provider prefixes, split escapes and custom edit input keep their own latest text", () => {
+		const s = previewStream("edit");
+		setStreamingPartialJson(s.call, '{"_input":"part\\u4e');
+		s.delta("ignored");
+		setStreamingPartialJson(s.call, '{"_input":"part\\u4e2d\\nline');
+		s.delta("ignored");
+		s.tick(150);
+		expect(s.previews().map(p => p.text)).toEqual(["part", "part中\nline"]);
+		s.projector.dispose();
+		const custom = previewStream("edit");
+		custom.call.customWireName = "apply_patch";
+		custom.delta("*** Begin Patch\n");
+		expect(custom.previews()[0]).toEqual({ key: "input", text: "*** Begin Patch\n" });
+		custom.projector.dispose();
+	});
+
+	test("a reused id inside a second message does not steal a pending preview or its execution", () => {
+		const s = previewStream("bash");
+		s.delta('{"command":"first');
+		s.delta(" tail");
+		s.start();
+		s.delta('{"command":"second');
+		s.delta(" tail");
+		s.projector.project({
+			type: "tool_execution_start",
+			toolName: "bash",
+			messageId: "msg-1",
+			toolCallId: "same",
+			args: { command: "one" },
+		});
+		s.tick(150);
+		expect(s.updates().map(e => [e.messageId, e.argsPreview?.text ?? e.argsPreview])).toEqual([
+			["msg-1", "first"],
+			["msg-2", "second"],
+			["msg-1", null],
+			["msg-2", "second tail"],
+		]);
+		s.projector.dispose();
+	});
+
+	test("no candidate paths, out:// replies, MCP, unknown tools or nested lookalikes become parameter previews", () => {
+		for (const name of ["mcp__ops__bash", "server.write", "other", "ask", "write", "bash"]) {
+			const s = previewStream(name);
+			s.delta('{"meta":{"command":"not top level"},"content":"private","code":"private","input":"private"');
+			s.tick(200);
+			expect(s.previews()).toEqual([]);
+			s.projector.dispose();
+		}
+		const s = previewStream("write");
+		s.delta('{"content":"formal","path":"ou');
+		s.tick(200);
+		expect(s.updates()).toEqual([]);
+		s.delta('t://answer"}');
+		s.tick(200);
+		expect(s.previews()).toEqual([]);
+		expect(s.updates().at(-1)).toMatchObject({ presentation: "reply", output: "formal" });
+		s.projector.dispose();
+	});
+
+	test("content before a late path preserves an ordinary write's tail and a reply's head", () => {
+		for (const path of ["lib.ts", "out://answer"]) {
+			const s = previewStream("write");
+			s.delta('{"content":"HEAD' + "a".repeat(2 * 1024 * 1024) + "TAIL");
+			expect(s.updates()).toHaveLength(0);
+			s.delta('","path":"' + path + '"}');
+			s.projector.flush();
+			if (path === "lib.ts") {
+				expect(s.previews()[0]?.text.endsWith("TAIL")).toBe(true);
+				expect(s.previews()[0]?.targetPath).toBe(path);
+			} else {
+				expect(s.previews()).toHaveLength(0);
+				expect(s.updates()[0]?.output?.startsWith("HEAD")).toBe(true);
+				expect(s.updates()[0]?.presentation).toBe("reply");
+			}
+			s.projector.dispose();
+		}
+	});
+
+	test("a known reply or namespaced tool cannot publish a command or file preview", () => {
+		const reply = previewStream("write", { path: "out://answer" });
+		reply.delta('{"path":"file.ts","content":"not a file"}');
+		expect(reply.previews()).toEqual([]);
+		reply.projector.dispose();
+		const other = previewStream("bash");
+		other.call.namespace = "mcp_server";
+		other.delta('{"command":"not a native command"}');
+		expect(other.previews()).toEqual([]);
+		other.projector.dispose();
+	});
+
+	for (const boundary of [
+		"aborted",
+		"error",
+		"message_end",
+		"turn_end",
+		"agent_pause",
+		"agent_end",
+		"reset",
+		"rebind",
+		"dispose",
+	] as const) {
+		test(boundary + " cancels the trailing timer and drops the private prefix", () => {
+			const s = previewStream("eval");
+			s.delta('{"code":"first');
+			s.delta(" must not escape");
+			switch (boundary) {
+				case "aborted":
+				case "error":
+					s.projector.project(update(s.message, { type: "error", reason: boundary, error: s.message }));
+					break;
+				case "message_end":
+					s.projector.project({ type: boundary, message: assistant([], { stopReason: "aborted" }) });
+					break;
+				case "turn_end":
+					s.projector.project({ type: boundary, message: s.message, toolResults: [] });
+					break;
+				case "agent_end":
+					s.projector.project({ type: boundary, messages: [] });
+					break;
+				case "agent_pause":
+					s.projector.project({ type: boundary, messages: [], yielded: false, awaiting: false });
+					break;
+				case "reset":
+					s.projector.resetBranch(null);
+					break;
+				case "rebind":
+					s.projector.rebind(undefined, { sessionId: "other", runtimeEpoch: 2 });
+					break;
+				case "dispose":
+					s.projector.dispose();
+					break;
+			}
+			s.tick(500);
+			expect(s.previews().map(p => p.text)).toEqual(["first"]);
+			if (!["reset", "rebind", "dispose"].includes(boundary)) expect(s.updates().at(-1)?.argsPreview).toBeNull();
+			s.projector.dispose();
+		});
+	}
+});
+
 test("streams Ask's authored HTML questions and their diagrams before tool execution", () => {
 	const { projector, events } = createProjector();
 	const call = {
@@ -1406,4 +1718,432 @@ test("a late step caption updates its original assistant row", async () => {
 		item: { itemId: "m1", stepSummary: "Checked the file" },
 	});
 	projector.dispose();
+});
+
+test("bounded live completions are readable from the subscriber before any session write", () => {
+	const { projector, events } = createProjector();
+	const service = new StudioSessionTranscriptService(() => ({
+		sessionId: projector.sessionId,
+		runtimeEpoch: projector.runtimeEpoch,
+		projections: projector.projections,
+		sessionManager: { getSessionId: () => projector.sessionId, getLeafId: () => null, getBranch: () => [] },
+	}));
+	const bodies = Array.from({ length: 6 }, (_, i) => String(i) + "😺".repeat(50 * 1024));
+	const message = assistant(bodies.map(text => ({ type: "text", text })));
+	const immediate: string[] = [];
+	const sessionId = projector.sessionId as SessionId;
+	projector.onEvent(event => {
+		if (event.kind !== "conversation.message.completed") return;
+		for (const block of event.item.content) {
+			const omission = block.omissions?.text;
+			if (omission?.state !== "deferred") continue;
+			const { ref, version } = omission.ref;
+			immediate.push(service.readBlock({ sessionId, ref, version }).text);
+		}
+	});
+	try {
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "message_start", message });
+		projector.project({ type: "message_end", message });
+		expect(immediate).toEqual(bodies);
+		expect(projector.projections.diagnostics.pending).toBe(6);
+		expect(
+			events.every(event => Buffer.byteLength(JSON.stringify(event)) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES),
+		).toBe(true);
+	} finally {
+		projector.dispose();
+	}
+	expect(projector.projections.diagnostics.bytes).toBe(0);
+});
+
+test("a tool completion is independently recoverable and spilled data survives until confirmation", () => {
+	const projections = new DeferredProjectionStore(1024);
+	const events: ConversationRuntimeEvent[] = [];
+	const sessionId = "pending" as SessionId;
+	const projector = new ConversationLiveProjector({
+		sessionId,
+		runtimeEpoch: 1,
+		reserveMessageId: () => "m",
+		projections,
+	});
+	projector.onEvent(event => events.push(event));
+	const service = new StudioSessionTranscriptService(() => ({
+		sessionId,
+		runtimeEpoch: 1,
+		projections,
+		sessionManager: { getSessionId: () => sessionId, getLeafId: () => null, getBranch: () => [] },
+	}));
+	const output = "中文\\\n".repeat(100_000);
+	const details = { summary: "Read", rows: "x".repeat(900_000) };
+	try {
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "message_start", message: assistant([]) });
+		projector.project({ type: "tool_execution_start", toolCallId: "read", toolName: "Read", args: {} });
+		projector.project({
+			type: "tool_execution_end",
+			toolCallId: "read",
+			toolName: "Read",
+			result: {
+				content: [{ type: "text", text: output }],
+				details,
+			},
+			isError: false,
+		});
+		const event = events.find(e => e.kind === "conversation.tool.completed");
+		if (event?.kind !== "conversation.tool.completed") throw new Error("Missing completion");
+		expect(Buffer.byteLength(JSON.stringify(event))).toBeLessThanOrEqual(CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+		expect(projections.diagnostics).toMatchObject({ spilled: 2, pending: 2, bytes: 0 });
+		for (const part of ["output", "data"] as const) {
+			const omitted = event.result.omissions?.[part];
+			if (omitted?.state !== "deferred") throw new Error("Missing projection");
+			const { ref, version } = omitted.ref;
+			let offset = 0,
+				body = "";
+			for (;;) {
+				const chunk = service.readBlock({ sessionId, ref, version, offset });
+				body += chunk.text;
+				if (!chunk.truncated) break;
+				expect(chunk.nextOffset).toBeGreaterThan(offset);
+				offset = chunk.nextOffset!;
+			}
+			expect(body).toBe(part === "output" ? output : JSON.stringify(details));
+		}
+		projections.capture({ sessionId, runtimeEpoch: 1 })!(() => true);
+		expect(projections.diagnostics.spilled).toBe(0);
+	} finally {
+		projector.dispose();
+	}
+});
+
+test("a corrected escaped delta stays in budget and only the first chunk replaces the old text", () => {
+	const { projector, events } = createProjector();
+	const value = "\u0001".repeat(240_000);
+	const message = assistant([{ type: "text", text: value }]);
+	try {
+		projector.project({ type: "message_start", message });
+		projector.project(update(message, { type: "text_end", contentIndex: 0, content: value, partial: message }));
+		const deltas = events.filter(e => e.kind === "conversation.message.delta");
+		expect(deltas[0]?.updateMode).toBe("replace");
+		expect(deltas.slice(1).every(e => e.updateMode === "append")).toBe(true);
+		expect(deltas.map(e => e.delta).join("")).toBe(value);
+		expect(deltas.every(e => Buffer.byteLength(JSON.stringify(e)) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES)).toBe(true);
+	} finally {
+		projector.dispose();
+	}
+});
+
+function measureOutputSink(flushEveryChunk = false) {
+	let now = 0;
+	let timer = 0;
+	const timers = new Map<number, { due: number; callback: () => void }>();
+	const projector = new ConversationLiveProjector({
+		sessionId: "session-1",
+		runtimeEpoch: 1,
+		reserveMessageId: () => "msg-1",
+		clock: {
+			nowMs: () => now,
+			nowIso: () => new Date(now).toISOString(),
+			setTimer(callback, delay) {
+				timers.set(++timer, { due: now + delay, callback });
+				return timer;
+			},
+			clearTimer(handle) {
+				timers.delete(handle as number);
+			},
+		},
+	});
+	let replace = 0,
+		append = 0,
+		encodedBytes = 0,
+		textBytes = 0,
+		rendered = "";
+	const replacements: number[] = [];
+	projector.onEvent(event => {
+		if (event.kind !== "conversation.tool.updated") return;
+		if (event.updateMode === "replace") {
+			replace++;
+			replacements.push(now);
+			rendered = event.output ?? "";
+		} else {
+			append++;
+			rendered += event.output ?? "";
+		}
+		encodedBytes += Buffer.byteLength(JSON.stringify(event));
+		textBytes += Buffer.byteLength(event.output ?? "");
+	});
+	const call = { toolCallId: "call-1", toolName: "bash", args: {} };
+	const sink = new OutputSink({ headBytes: 20 * 1024 });
+	projector.project({ type: "agent_start" });
+	projector.project({ type: "message_start", message: assistant([]) });
+	projector.project({ type: "tool_execution_start", ...call });
+	for (let i = 0; i < 256; i++) {
+		const tick = i * 50;
+		for (;;) {
+			const next = [...timers].filter(([, task]) => task.due <= tick).sort((a, b) => a[1].due - b[1].due)[0];
+			if (!next) break;
+			timers.delete(next[0]);
+			now = next[1].due;
+			next[1].callback();
+		}
+		now = tick;
+		sink.push((String(i).padStart(3, "0") + "x".repeat(252) + "\n").repeat(16));
+		const text = sink.preview();
+		projector.project({
+			type: "tool_execution_update",
+			...call,
+			partialResult: { content: [{ type: "text", text }] },
+		});
+		if (flushEveryChunk) {
+			projector.flush();
+			expect(rendered).toBe(text);
+		}
+	}
+	const regular = replace;
+	const times = replacements.slice();
+	projector.flush();
+	const barrier = replace - regular;
+	const last = rendered.trimEnd().split("\n").at(-1)?.slice(0, 3);
+	expect(rendered).toBe(sink.preview());
+	projector.dispose();
+	const metrics = {
+		regular,
+		append,
+		barrier,
+		encodedBytes,
+		textBytes,
+		last,
+		amplification: textBytes / (1024 * 1024),
+	};
+	console.log("Bash 50ms", JSON.stringify(metrics));
+	return { metrics, times };
+}
+
+test("50 ms OutputSink snapshots: <=52 ordinary replacements plus a final barrier", () => {
+	const { metrics, times } = measureOutputSink();
+	expect(metrics.regular).toBeLessThanOrEqual(52);
+	expect(times.slice(1).every((time, i) => time - times[i]! >= 250)).toBe(true);
+	expect(metrics.barrier).toBeLessThanOrEqual(1);
+	expect(metrics.encodedBytes).toBeLessThan(3 * 1024 * 1024);
+	expect(metrics.last).toBe("255");
+});
+
+test("explicit barriers deliver every Bash snapshot in order", () => {
+	const { metrics } = measureOutputSink(true);
+	expect(metrics.last).toBe("255");
+	expect(metrics.regular + metrics.append).toBe(256);
+	expect(metrics.barrier).toBe(0);
+});
+
+for (const state of ["completed", "cancelled", "failed"])
+	for (const early of [false, true]) {
+		test(`a ${state} frame is final, even with a later running receipt (early=${early})`, () => {
+			const { projector, events } = createProjector();
+			const id = { messageId: "first", toolCallId: "reuse", toolName: "bash", executionId: "exec-1" };
+			const result = (status: string, jobId = "one") => ({
+				content: [{ type: "text" as const, text: status }],
+				details: { async: { state: status, jobId } },
+			});
+			try {
+				projector.project({ type: "agent_start" });
+				projector.project({ ...id, type: "tool_execution_start", args: {} });
+				const receipt = () =>
+					projector.project({ ...id, type: "tool_execution_end", isError: false, result: result("running") });
+				if (!early) receipt();
+				projector.project({ ...id, type: "tool_execution_update", args: {}, partialResult: result(state) });
+				if (early) receipt();
+				projector.project({ ...id, type: "tool_execution_update", args: {}, partialResult: result("running") });
+				const second = { ...id, messageId: "second", executionId: "exec-2" };
+				projector.project({ ...second, type: "tool_execution_start", args: {} });
+				projector.project({
+					...second,
+					type: "tool_execution_end",
+					result: result("running", "two"),
+					isError: false,
+				});
+				const ends = events.filter(event => event.kind === "conversation.tool.completed");
+				expect(ends.map(event => event.result.output)).toEqual(
+					early ? [state, "running"] : ["running", state, "running"],
+				);
+				expect(projector.toolResult("session-1", "reuse", "first", "one")?.output).toBe(state);
+				expect(projector.toolResult("session-1", "reuse", "second", "two")?.output).toBe("running");
+			} finally {
+				projector.dispose();
+			}
+		});
+	}
+
+test("metadata-only clear does not change the append baseline and replacement becomes the new baseline", () => {
+	const { projector, events } = createProjector();
+	const id = { messageId: "message", toolCallId: "build", toolName: "bash", args: {} };
+	const send = (details: object, text?: string) =>
+		projector.project({
+			...id,
+			type: "tool_execution_update",
+			partialResult: {
+				content: text === undefined ? [] : [{ type: "text", text }],
+				details,
+			},
+		});
+	try {
+		projector.project({ type: "agent_start" });
+		projector.project({ ...id, type: "tool_execution_start" });
+		send({ changesOmitted: 1 });
+		projector.flush();
+		send({ workTapeCleared: ["changes"] });
+		projector.flush();
+		send({ evalHelpers: [{ op: "old", cell: 0 }] }, "progress");
+		projector.flush();
+		send({ workTapeCleared: ["eval", "program"] });
+		send({ waitingPhase: "new" });
+		projector.flush();
+		send({}, "rewritten");
+		projector.flush();
+		send({}, "rewritten+new");
+		projector.flush();
+		const updates = events.filter(e => e.kind === "conversation.tool.updated");
+		expect(updates[0]).toMatchObject({ changesOmitted: 1 });
+		expect(updates[1]?.workTapeCleared).toEqual(["changes"]);
+		expect(updates[3]).toMatchObject({ workTapeCleared: ["program"], waitingPhase: "new" });
+		expect(updates.filter(e => e.output !== undefined).map(e => [e.updateMode, e.output])).toEqual([
+			["replace", "progress"],
+			["replace", "rewritten"],
+			["append", "+new"],
+		]);
+	} finally {
+		projector.dispose();
+	}
+});
+
+test("formal out:// replies keep their first 96 KiB and a terminal empty string clears them", () => {
+	const { projector, events } = createProjector();
+	const id = { messageId: "message", toolCallId: "answer", toolName: "write", args: { path: "out://answer" } };
+	const text = "HEAD" + "x".repeat(96 * 1024 - 4);
+	try {
+		projector.project({ type: "agent_start" });
+		projector.project({ ...id, type: "tool_execution_start" });
+		projector.project({ ...id, type: "tool_execution_update", partialResult: { content: [{ type: "text", text }] } });
+		projector.project({
+			...id,
+			type: "tool_execution_end",
+			result: { content: [{ type: "text", text: "" }] },
+			isError: false,
+		});
+		const frames = events.filter(e => e.kind === "conversation.tool.updated");
+		expect(frames.every(e => e.presentation === "reply")).toBe(true);
+		expect(frames.map(e => e.output).join("")).toBe(text);
+		expect(events.findLast(e => e.kind === "conversation.tool.completed")?.result.output).toBe("");
+	} finally {
+		projector.dispose();
+	}
+});
+
+test("producer gap counts survive committed and rewritten previews without inferring gaps from unmarked prose", () => {
+	const { projector, events } = createProjector();
+	const id = { messageId: "owner", toolCallId: "cmd", toolName: "bash", args: {} };
+	const push = (text: string, truncation: object) => {
+		projector.project({
+			type: "tool_execution_update",
+			...id,
+			partialResult: { content: [{ type: "text", text }], details: { meta: { truncation } } },
+		});
+		projector.flush();
+		return events.findLast(e => e.kind === "conversation.tool.updated");
+	};
+	try {
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "tool_execution_start", ...id });
+		expect(push("head + tail", { direction: "middle", elidedBytes: 1234 })?.outputGap).toEqual({
+			mode: "head-tail",
+			elidedMiddleBytes: 1234,
+		});
+		expect(
+			push("x".repeat(70 * 1024), { direction: "tail", totalBytes: 71 * 1024, outputBytes: 70 * 1024 })?.outputGap,
+		).toEqual({ mode: "tail", elidedHeadBytes: 7 * 1024 });
+		expect(push("unknown", { direction: "tail" })?.outputGap).toBeUndefined();
+	} finally {
+		projector.dispose();
+	}
+});
+
+test("an old persistence callback cannot evict a later deferred terminal result", async () => {
+	const first = Promise.withResolvers<() => boolean>();
+	const second = Promise.withResolvers<() => boolean>();
+	let attempts = 0;
+	const sessionId = "deferred" as SessionId;
+	const projections = new DeferredProjectionStore(1024);
+	const events: ConversationRuntimeEvent[] = [];
+	const projector = new ConversationLiveProjector({
+		sessionId,
+		runtimeEpoch: 1,
+		projections,
+		reserveMessageId: () => "own",
+		settleProjection: () => (attempts++ === 0 ? first.promise : second.promise),
+	});
+	projector.onEvent(event => events.push(event));
+	const service = new StudioSessionTranscriptService(() => ({
+		sessionId,
+		runtimeEpoch: 1,
+		projections,
+		sessionManager: { getSessionId: () => sessionId, getLeafId: () => null, getBranch: () => [] },
+	}));
+	const id = { toolCallId: "id", toolName: "bash", messageId: "own" };
+	const finish = (state: string, text: string) =>
+		projector.project({
+			...id,
+			type: "tool_execution_end",
+			result: { content: [{ type: "text", text }], details: { async: { state, jobId: "j" } } },
+			isError: false,
+		});
+	const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+	try {
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "tool_execution_start", ...id, args: {} });
+		finish("running", "OLD-" + "o".repeat(820_000));
+		await tick();
+		finish("completed", "n".repeat(820_000));
+		await tick();
+		const omission = events.findLast(event => event.kind === "conversation.tool.completed")?.result.omissions?.output;
+		if (omission?.state !== "deferred") throw new Error("missing terminal reference");
+		const { ref, version } = omission.ref;
+		first.resolve(() => true);
+		await tick();
+		expect(projections.diagnostics).toMatchObject({ spilled: 1, pending: 1 });
+		expect(service.readBlock({ sessionId, ref, version, offset: 819_997 }).text).toBe("nnn");
+		expect(
+			service.readBlock({
+				sessionId,
+				relocate: { itemId: "own", toolCallId: "id", part: "output" },
+				offset: 819_997,
+			}).text,
+		).toBe("nnn");
+		second.resolve(() => true);
+		await tick();
+		expect(projections.diagnostics.spilled).toBe(0);
+	} finally {
+		projector.dispose();
+	}
+});
+
+test("a tool update with 883337 bytes of metadata spends wire bytes before splitting the text", () => {
+	const { projector, events } = createProjector();
+	const id = { messageId: "owner", toolCallId: "cmd", toolName: "bash", args: {} };
+	const text = "行🚀\u0001\n".repeat(64_000);
+	try {
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "tool_execution_start", ...id });
+		const details = { workTapeCleared: ["changes"], replies: [""] };
+		details.replies[0] = "x".repeat(883_337 - Buffer.byteLength(JSON.stringify(details)));
+		projector.project({
+			type: "tool_execution_update",
+			...id,
+			partialResult: { details, content: [{ type: "text", text }] },
+		});
+		projector.flush();
+		const updates = events.filter(event => event.kind === "conversation.tool.updated");
+		expect(updates[0]).toMatchObject({ workTapeCleared: ["changes"], metadataTruncated: true });
+		expect(updates.every(e => Buffer.byteLength(JSON.stringify(e)) <= 768 * 1024)).toBe(true);
+		expect(updates.map(e => e.output).join("")).toBe(text);
+	} finally {
+		projector.dispose();
+	}
 });

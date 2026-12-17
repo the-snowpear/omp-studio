@@ -53,3 +53,24 @@ it("stops hidden-window reads and refreshes the presentation when the window bec
   await act(async () => { fireEvent(document, new Event("visibilitychange")); });
   expect(query.mock.calls.filter(([kind]) => kind === "shell.view.read")).toHaveLength(2);
 });
+
+it("binds reads and releases to the owning message and refuses ambiguous legacy traces", async () => {
+  const query = vi.fn(async (kind: string, input: { itemId?: string; preferences?: ShellVizPreferences }) => {
+    if (kind === "extensions.links.list") return { schemes: [] };
+    if (kind === "shell.view.release") return { released: true };
+    return { available: true, ...(input.itemId === "first" && { itemId: input.itemId }),
+      presentation: previewShellPresentation(input.preferences!) };
+  });
+  const client = { query } as unknown as Pick<StudioClient, "query">;
+  const show = (itemId: string) => <RuntimeToolProvider client={client} sessionId="parent" sourceSessionId="child" agentId="agent" enabled>
+    <ShellView itemId={itemId} toolCallId="same" running={false} maxRows={100} />
+  </RuntimeToolProvider>;
+  const pane = render(show("first"));
+  fireEvent.click(screen.getByRole("button", { name: /执行过程|Execution trace/ }));
+  expect(await screen.findByRole("button", { name: /回放|Replay/ })).toBeTruthy();
+  pane.rerender(show("second"));
+  expect(query).toHaveBeenCalledWith("shell.view.release", { sessionId: "parent", sourceSessionId: "child", agentId: "agent", itemId: "first", toolCallId: "same" });
+  fireEvent.click(screen.getByRole("button", { name: /执行过程|Execution trace/ }));
+  expect(await screen.findByText(/无法唯一定位|could not be identified/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /回放|Replay/ })).toBeNull();
+});

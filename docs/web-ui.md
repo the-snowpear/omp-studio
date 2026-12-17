@@ -2,7 +2,7 @@
 
 ## 中文
 
-Web 工作台在 Windows、macOS 和 Linux 上运行，可以在本机浏览器或局域网里的电脑、平板、手机中使用。桌面程序和浏览器连接同一个 Host，共用该系统账户的项目、会话、模型配置与终端。默认由桌面进程托管 Host，隐藏到托盘后仍可访问，彻底退出桌面时一并停止。先用 `omp-studio-web start` 启动服务，或在配对浏览器、启用局域网监听后下次启动桌面，Host 即作为独立后台进程运行，退出桌面后仍可访问。
+Web 工作台在 Windows、macOS 和 Linux 上运行，可以在本机浏览器或局域网里的电脑、平板、手机中使用。桌面程序和浏览器连接同一个 Host，共用该系统账户的项目、会话、模型配置与终端。桌面默认启动独立 Host，只打开经过认证的本地管道。隐藏到托盘会保留该进程，彻底退出桌面会一并停止。生成配对码、启用局域网监听或运行 `omp-studio-web start` 会让同一个 Host 开启 Web 访问，正在执行的任务和终端继续运行，退出桌面后仍可访问。已配对或已启用监听的配置会随下次启动恢复共享模式。
 
 ### 启动
 
@@ -59,6 +59,10 @@ npm run web -- pair
 
 Host 日志沿用 Studio 的 `logs/host-YYYY-MM-DD.log`，服务启动日志为同目录下的 `shared-host.log`。只托管 `apps/renderer/dist` 的静态服务器无法启动 Host 或提供工作区数据，需要通过上述入口运行。
 
+### 后续规划
+
+[Studio Connect](../doc/omp-studio-connect-plan.md) 描述计划中的个人多端工作台与多人协作。当前版本的浏览器配对、控制权和读写限制以上文为准。
+
 ### 验证范围（2026-11-24）
 
 - Windows x64 完成独立 Host 启动、桌面冷启动与退出、退出后同一 Shell 保活、Web 配对与控制权转移、撤销设备及 Host 重启后的设备恢复。
@@ -69,7 +73,7 @@ Host 日志沿用 Studio 的 `logs/host-YYYY-MM-DD.log`，服务启动日志为�
 
 ## English
 
-The Web workbench runs on Windows, macOS and Linux. Desktop and browser clients connect to one Host and share the system account's projects, conversations, model configuration and terminals. By default, the desktop app hosts the service, keeps it available in the tray, and stops it on exit. Starting the service first with `omp-studio-web start`, or reopening the desktop app after pairing a browser or enabling a LAN listener, runs an independent Host that stays available after desktop exit.
+The Web workbench runs on Windows, macOS and Linux. Desktop and browser clients connect to one Host and share the system account's projects, conversations, model configuration and terminals. Desktop starts a separate Host with only an authenticated local channel. It stays alive in the tray and stops on desktop exit. Generating a pairing code, enabling LAN access or running `omp-studio-web start` turns on Web access in that same process. Tasks and terminals stay attached and the Host keeps running after desktop exit. Existing pairings and listeners restore shared mode at the next launch.
 
 Download and extract the matching `omp-studio-remote-<version>-<platform>` release environment. It includes private Node, a signed Runtime, the workbench and the terminal module. Run `omp-studio-web.cmd start` on Windows or `./omp-studio-web start` on macOS / Linux. The default local address is `http://127.0.0.1:8560`. Run `status` to inspect the active address and `pair` to generate a link valid for 60 seconds.
 
@@ -94,6 +98,10 @@ A successful mobile-only pairing takes its own control identity. A later desktop
 `stop` asks you to finish active tasks, approvals and terminals. Use `stop --force` when you intend to terminate them. For an upgrade, stop the Host, replace the extracted environment, and start it again. Project and conversation data remains in Studio's existing configuration directory. A desktop/Host version mismatch asks you to stop the old Host before reopening Studio.
 
 Diagnostics use `logs/host-YYYY-MM-DD.log` and `logs/shared-host.log` in the Studio state directory. Serving `apps/renderer/dist` alone does not start the Host or supply workspace data.
+
+### Planned work
+
+[Studio Connect](../doc/omp-studio-connect-plan.md) describes proposed multi-device and collaboration features. The pairing, control and access rules above describe the current Web workbench.
 
 ### Verification coverage, 2026-11-24
 

@@ -71,6 +71,9 @@ function scopedConversation(transport: ClientTransport, row: SessionHistoryEntry
         const call = request as ClientQueryRequest<"conversation.open">;
         const { target } = call.input;
         if (target.kind !== "session" || target.sessionId !== sessionId) denied();
+      } else if (request.queryName === "session.transcript.readBlock") {
+        const call = request as ClientQueryRequest<"session.transcript.readBlock">;
+        if (call.input.sessionId !== sessionId || call.input.agentId !== undefined || call.input.childSessionId !== undefined) denied();
       } else if (request.queryName === "session.transcript.readPage") {
         const call = request as ClientQueryRequest<"session.transcript.readPage">;
         if (call.input.sessionId !== sessionId || call.input.agentId !== undefined) denied();

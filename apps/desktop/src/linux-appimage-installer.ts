@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn } from "./platform/shell-process.js";
 import { constants } from "node:fs";
 import { access, chmod, copyFile, mkdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";

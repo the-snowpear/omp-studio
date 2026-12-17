@@ -6,7 +6,7 @@
  * 用 Playwright 起一个真 Chromium，加载 apps/renderer/perf-harness.html，按帧推进真实
  * runtime 事件，量的是 rAF 到 rAF 的间隔。
  *
- * 判定全部用**比值**而不是绝对毫秒：机器快慢会让绝对值飘，但"帧代价不随历史长度增长"
+ * 历史增长用比值，收尾帧与漂移使用绝对门禁：机器快慢会让绝对值飘，但"帧代价不随历史长度增长"
  * 和"展开动画不该把流式帧预算吃光"这两条不变量与机器无关。绝对上限只作为崩溃级兜底。
  *
  * 用法：
@@ -123,7 +123,7 @@ async function startServer() {
     root: rendererRoot,
     configFile: join(rendererRoot, "vite.config.ts"),
     logLevel: "warn",
-    server: { host: "127.0.0.1", port: Number(process.env.PERF_PORT ?? 5187), strictPort: false },
+    server: { hmr: false, host: "127.0.0.1", port: Number(process.env.PERF_PORT ?? 5187), strictPort: false },
   });
   await server.listen();
   const url = server.resolvedUrls?.local?.[0];
@@ -252,6 +252,23 @@ async function domScaling(page, cdp, seed, runOptions) {
   return { lean, fat };
 }
 
+async function completedMessages(page, cdp) {
+  const run = sample => page.evaluate(index => window.ompPerf.complete(index), sample);
+  await run(-1);
+  const before = await memorySample(cdp);
+  const samples = [];
+  for (let i = 0; i < Math.max(20, RUNS * 4); i++) samples.push(await run(i));
+  const after = await memorySample(cdp);
+  const times = samples.map(s => s.elapsed).sort((a, b) => a - b);
+  const p95 = times[Math.ceil(times.length * 0.95) - 1];
+  const worst = times.at(-1);
+  const maxDrift = Math.max(...samples.map(s => s.drift));
+  const remounts = samples.reduce((count, s) => count + s.remounts, 0);
+  const maxLoaf = Math.max(...samples.map(s => s.longestFrame));
+  console.log(`message.completed      p95 ${p95.toFixed(1)}ms  worst ${worst.toFixed(1)}ms  LoAF ${maxLoaf.toFixed(1)}ms  remounts ${remounts}  drift ${maxDrift.toFixed(1)}px`);
+  return { samples, before, after, p95, worst, maxLoaf, remounts, maxDrift };
+}
+
 async function metrics(cdp) {
   const { metrics: entries } = await cdp.send("Performance.getMetrics");
   return Object.fromEntries(entries.map((entry) => [entry.name, entry.value]));
@@ -279,7 +296,9 @@ let scenarios = [];
 let contract = null;
 let switchContract = null;
 let expandContract = null;
+let detachedContract = null;
 let relayContract = null;
+let completion = null;
 let heap = null;
 let dom = null;
 let error = null;
@@ -324,6 +343,9 @@ try {
       + `below-shift=${expandContract.maxShiftPx.toFixed(1)}px  doc-bottom-shift=${expandContract.maxDocBottomShiftPx.toFixed(1)}px  `
       + `samples=${expandContract.samples}  tail-distance=${expandContract.tailDistancePx.toFixed(1)}px`,
   );
+  detachedContract = await page.evaluate(() => window.ompPerf.detachedExpansion());
+  console.log(`detached tool expansion    drift=${detachedContract.drift.toFixed(2)}px  grew=${detachedContract.grew.toFixed(1)}px  `
+    + `samples=${detachedContract.samples}  tail-distance=${detachedContract.distance.toFixed(1)}px`);
   relayContract = await page.evaluate(() => window.ompPerf.toolRelay());
   console.log(
     `tool handoff               remounts=${relayContract.remounts}  `
@@ -336,6 +358,7 @@ try {
   // HeapProfiler 域也在这里才打开 —— 提前打开会给 V8 带上分配追踪开销，
   // 把上面的 script/layout 时间一起抬高，帧预算就白测了。
   await cdp.send("HeapProfiler.enable");
+  completion = await completedMessages(page, cdp);
   heap = await heapRetention(page, cdp, LONG_SEED, base);
   dom = await domScaling(page, cdp, LONG_SEED, base);
 } catch (issue) {
@@ -350,7 +373,12 @@ const short = byName["short-history"];
 const long = byName["long-history"];
 const busy = byName["long+expanding-card"];
 const checks = [];
-if (error === null && short !== undefined && long !== undefined && busy !== undefined && contract !== null && switchContract !== null && expandContract !== null && relayContract !== null && heap !== null && dom !== null) {
+if (error === null && short !== undefined && long !== undefined && busy !== undefined && contract !== null && switchContract !== null && expandContract !== null && detachedContract !== null && relayContract !== null && heap !== null && dom !== null && completion !== null) {
+  checks.push(check("message-completed-p95-ms", completion.p95, 32, "事件发出至首个完成态绘制"));
+  checks.push(check("message-completed-worst-ms", completion.worst, 100, "单次严重卡顿上限"));
+  checks.push(check("message-completed-loaf-ms", completion.maxLoaf, 100, "收尾长动画帧"));
+  checks.push(check("message-completed-remounts", completion.remounts, 0, "已封口标题 DOM 身份翻转次数"));
+  checks.push(check("reading-anchor-drift-px", completion.maxDrift, 2, "脱离跟底后追加富内容与收尾期间的最大阅读位移"));
   /* 布局时间是连续量，不像帧间隔那样被 vsync 台阶饱和，所以历史无关性拿它来判。 */
   checks.push(check(
     "layout-cost-independent-of-history",
@@ -407,6 +435,8 @@ if (error === null && short !== undefined && long !== undefined && busy !== unde
     0,
     `淡入后最大位移 ${switchContract.maxVisibleShiftPx.toFixed(1)}px`,
   ));
+  checks.push(check("reader-resume-drift-px", switchContract.readerDriftPx, 2,
+    "刚切入长会话即滚离尾部，隐藏再返回后阅读锚点的最大漂移"));
   /* 跟随尾部时展开一张中段工具卡：它下方的内容与文档底边一帧都不许动。绝对定位的虚拟行
      模型下这里量到 61px 的「先往下再归位」——行内长高当帧就推下去，容器高度却要等
      virtualizer 的 rAF + 异步提交，贴底补偿因此晚 2~3 帧。1.5px 是亚像素余量。 */
@@ -426,6 +456,10 @@ if (error === null && short !== undefined && long !== undefined && busy !== unde
     expandContract.maxDocBottomShiftPx,
     1.5,
     `展开动画期间文档底边相对视口底边的最大位移；收场距尾部 ${expandContract.tailDistancePx.toFixed(1)}px`,
+  ));
+  checks.push(check(
+    "detached-tool-expansion-anchor-drift-px", detachedContract.drift, 2,
+    `脱离跟底后展开工具卡，点击的行头逐帧最大位移（采样 ${detachedContract.samples} 帧）`,
   ));
   /* 模型连续产出多个工具的交替：链条从一张卡长到多张卡时，首张卡必须原地收起、
      新卡动画进场。React 重挂载会把首张卡的展开状态连同过渡一起吞掉（实测 258px
@@ -463,6 +497,7 @@ await writeFile(
     frames: FRAMES,
     budgets: { HISTORY_RATIO, FRAME_CEILING_MS, STALL_RATIO },
     scenarios,
+    completion,
   memory: heap === null || dom === null ? null : {
     heapBytes: { batch2: heap.first.heapBytes, batch3: heap.second.heapBytes },
     nodes: { lean: dom.lean.nodes, fat: dom.fat.nodes },
@@ -471,6 +506,7 @@ await writeFile(
     ...(contract === null ? {} : { toolCardTransition: contract }),
     ...(switchContract === null ? {} : { sessionSwitch: switchContract }),
     ...(expandContract === null ? {} : { expandJitter: expandContract }),
+    ...(detachedContract === null ? {} : { detachedExpansion: detachedContract }),
     ...(relayContract === null ? {} : { toolHandoff: relayContract }),
     checks,
     ...(error === null ? {} : { error }),

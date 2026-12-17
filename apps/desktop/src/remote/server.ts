@@ -69,6 +69,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
     let authenticated = false;
     let observer = false;
     let networkChannel = false;
+    let peerHistoryEvents = false;
     let unsubscribe: (() => void) | undefined;
     const contexts = new Map<string, { transport: ClientTransport; off?: () => void }>();
     const timer = setTimeout(() => peer.close(new Error("Remote authentication timed out")), 5_000);
@@ -82,7 +83,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
         host.replaceMemoryCredentials?.([]);
       }
     });
-    peer.handle(async (method, input) => {
+    peer.handle(async (method, input, signal) => {
       if (stopping) throw new Error("Remote Host is shutting down");
       if (!authenticated) {
         const supplied = input && typeof input === "object" && "token" in input ? input.token : undefined;
@@ -91,6 +92,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
           throw new Error("Remote authentication failed");
         }
         observer = Boolean(input && typeof input === "object" && "observe" in input && input.observe === true);
+        peerHistoryEvents = Boolean(input && typeof input === "object" && "historyEvents" in input && input.historyEvents === true);
         const attachment = input && typeof input === "object" && "attachment" in input ? input.attachment as RemoteAttachment | undefined : undefined;
         networkChannel = Boolean(input && typeof input === "object" && "networkChannel" in input && input.networkChannel);
         if (attachment && (typeof attachment.key !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(attachment.key) || !Number.isSafeInteger(attachment.sequence) || attachment.sequence < 1)) throw new RemoteConnectionError("protocol", "Invalid remote attachment identity");
@@ -161,16 +163,34 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
         case "bootstrap":
           await transport.query({ queryName: "projects.list", input: {} });
           return transport.bootstrap();
-        case "query": return transport.query(parseClientQueryRequest(payload));
+        case "query": return transport.query(parseClientQueryRequest(payload), signal);
         case "command":
           pendingWrites++;
           try { return await transport.command(parseClientCommandRequest(payload)); }
           finally { pendingWrites--; }
-        case "subscribe":
+        case "subscribe": {
+          const payloadHistoryEvents = Boolean(
+            payload && typeof payload === "object" && "historyEvents" in payload && payload.historyEvents === true,
+          );
+          const acceptHistoryChanged = payloadHistoryEvents || peerHistoryEvents;
+          const subOptions = acceptHistoryChanged ? { acceptHistoryChanged: true } : undefined;
           if (bound) {
-            bound.off?.(); bound.off = transport.subscribe(parseSubscriptionScope(payload), event => peer.publish({ contextId, event }));
-          } else { unsubscribe?.(); unsubscribe = transport.subscribe(parseSubscriptionScope(payload), event => peer.publish(event)); }
+            bound.off?.();
+            bound.off = transport.subscribe(
+              parseSubscriptionScope(payload),
+              event => peer.publish({ contextId, event }),
+              subOptions,
+            );
+          } else {
+            unsubscribe?.();
+            unsubscribe = transport.subscribe(
+              parseSubscriptionScope(payload),
+              event => peer.publish(event),
+              subOptions,
+            );
+          }
           return { subscribed: true };
+        }
         case "workspace.path":
           if (!input || typeof input !== "object" || !("workspaceId" in input) || typeof input.workspaceId !== "string") throw new Error("Workspace identity is required");
           return { path: host.workspacePath(input.workspaceId) };

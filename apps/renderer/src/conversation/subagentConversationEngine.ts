@@ -1,6 +1,6 @@
 import type { ClientEvent, ConversationItem, SessionId, StudioClient } from "@omp-studio/client-contract";
 import { CONVERSATION_LIMITS, utf8ByteLength } from "@omp-studio/client-contract";
-import type { AgentId, ConversationTarget } from "@omp-studio/studio-protocol";
+import type { AgentId, ConversationTarget, TranscriptContentCursor } from "@omp-studio/studio-protocol";
 import { previewSubagentConversationItems, previewSubagentConversationStream } from "../preview/subagentConversation";
 import { asClientError, identityKey, isStaleCursorError } from "./conversationHost";
 import { createConversationSource } from "./conversationSource";
@@ -15,7 +15,7 @@ export type SubagentConversationEngineInput = { readonly preview: boolean; reado
 export type SubagentConversationSnapshot = { readonly state: ConversationState; readonly rows: readonly TimelineRow[]; readonly demo: boolean; readonly loadingOlder: boolean; readonly identityKey: string };
 /** Numeric-only counters for the diagnostics sampler; never rows, text or ids. */
 export type SubagentConversationEngineDiagnostics = { readonly disposed: number; readonly rows: number; readonly listeners: number; readonly openBufferEvents: number; readonly openBufferBytes: number };
-export type SubagentConversationEngine = { getSnapshot(): SubagentConversationSnapshot; subscribe(listener: () => void): () => void; start(): void; setActive(active: boolean, connected: boolean): void; dispose(): void; loadOlder(): Promise<void>; reload(): Promise<void>; getDiagnostics(): SubagentConversationEngineDiagnostics };
+export type SubagentConversationEngine = { loadContent(cursor: TranscriptContentCursor, signal: AbortSignal): Promise<void>; getSnapshot(): SubagentConversationSnapshot; subscribe(listener: () => void): () => void; start(): void; setActive(active: boolean, connected: boolean): void; dispose(): void; loadOlder(): Promise<void>; reload(): Promise<void>; getDiagnostics(): SubagentConversationEngineDiagnostics };
 
 let generation = 10_000;
 /** Engines created and not yet disposed; only the open subagent pane should hold one. */
@@ -171,6 +171,19 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
       if (started) activeEngines--;
     },
     loadOlder,
+    async loadContent(cursor, signal) {
+      if (input.preview || !input.client || !input.target || !parentSessionId || disposed || !active) return;
+      const current = token;
+      try {
+        const page = await createConversationSource(input.client).readContent(connected ? liveTarget : undefined,
+          parentSessionId, input.target.agentId, cursor, signal);
+        if (!disposed && !signal.aborted && current === token) store.mergeContent(cursor, page);
+      } catch (cause) {
+        if (disposed || signal.aborted || current !== token) return;
+        if (!isStaleCursorError(asClientError(cause))) throw cause;
+        await hydrate(true);
+      }
+    },
     reload: () => hydrate(true),
     getDiagnostics: () => ({ disposed: disposed ? 1 : 0, rows: snapshot.rows.length, listeners: listeners.size, openBufferEvents: buffered.length, openBufferBytes: bufferedBytes }),
   };

@@ -78,5 +78,4 @@ export function validateNativePlanReviewOperation(value: unknown): void {
 			throw Error("Execution role requires an approval");
 	}
 	if (row.feedback !== undefined) text(row.feedback, 65536);
-	if (row.decision === "refine") text(row.feedback, 65536);
 }

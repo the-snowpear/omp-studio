@@ -24,6 +24,8 @@ export const DESKTOP_IPC_CHANNELS: Readonly<{
   readonly openContext: string;
   /** Renderer -> Main: one semantic query envelope. */
   readonly query: string;
+  /** Renderer -> Main: abandon one read, scoped to the sending document. */
+  readonly cancelQuery: string;
   /** Renderer -> Main: one semantic command envelope. */
   readonly command: string;
   /** Renderer -> Main: register one subscription: `{ scope, subscriptionId }`. */
@@ -32,16 +34,20 @@ export const DESKTOP_IPC_CHANNELS: Readonly<{
   readonly unsubscribe: string;
   /** Main -> Renderer: one subscription event: `{ subscriptionIds, event }`. */
   readonly event: string;
+  /** Main -> Renderer: link status of a logical root or context. */
+  readonly connection: string;
   /** Renderer -> Main: close the client session. */
   readonly close: string;
 }> = Object.freeze({
   bootstrap: "omp-studio:desktop:bootstrap",
   openContext: "omp-studio:desktop:open-context",
   query: "omp-studio:desktop:query",
+  cancelQuery: "omp-studio:desktop:cancel-query",
   command: "omp-studio:desktop:command",
   subscribe: "omp-studio:desktop:subscribe",
   unsubscribe: "omp-studio:desktop:unsubscribe",
   event: "omp-studio:desktop:event",
+  connection: "omp-studio:desktop:connection",
   close: "omp-studio:desktop:close",
 });
 

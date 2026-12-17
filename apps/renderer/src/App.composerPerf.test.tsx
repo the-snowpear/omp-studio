@@ -4,6 +4,7 @@ import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientEvent, ClientTransport } from "@omp-studio/client-contract";
 import { App } from "./App";
+import { __resetComposerDraftBooksForTests } from "./composer/draftStore";
 import { __resetAppSettingsForTests } from "./settings/appSettings";
 import { setModelConfigDirty } from "./models/modelConfigState";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
@@ -47,6 +48,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   setModelConfigDirty(false);
   localStorage.clear();
+  __resetComposerDraftBooksForTests();
   __resetAppSettingsForTests(null);
 });
 beforeEach(() => {
@@ -66,7 +68,7 @@ beforeEach(() => {
   });
 });
 
-async function mount() {
+async function mount(onSubmit?: (input: unknown) => void) {
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   __resetAppSettingsForTests(JSON.stringify({ language: "en", startupPage: "workbench", rememberLayout: false, restoreLastSession: false }));
@@ -74,13 +76,17 @@ async function mount() {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   HTMLElement.prototype.scrollIntoView = vi.fn();
   const initial = structuredClone(contractFixtures.bootstrap);
+  const workspaceId = initial.residents!.residents[0]!.workspaceId;
   const listeners = new Set<(event: ClientEvent) => void>();
   let cursor = 0;
   const snapshot = initial.snapshot!;
   const transport = {
-    bootstrap: async () => ({ ...initial, cursor: "0", residents: { ...initial.residents, activeSessionId: snapshot.sessionId, residents: [] } }),
+    bootstrap: async () => ({ ...initial, ...(onSubmit && { conversationSubmit: true, selected: { ...initial.selected, workspaceId } }), cursor: "0", residents: { ...initial.residents, activeSessionId: snapshot.sessionId, residents: [] } }),
     query: async (request: { queryName: string }) => structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]),
-    command: async (request: { commandName: string; requestId: string }) => ({ commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() }),
+    command: async (request: { commandName: string; requestId: string; input: unknown }) => {
+      if (request.commandName === "conversation.submit") onSubmit?.(request.input);
+      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
+    },
     subscribe: (_scope: unknown, listener: (event: ClientEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
     close: async () => {},
   } as unknown as ClientTransport;
@@ -175,11 +181,13 @@ it("keeps draft books across execution-target remounts", async () => {
 });
 
 it("keeps the sent text intact while the draft publish is still pending", async () => {
-  const editor = await mount();
+  const submit = vi.fn();
+  const editor = await mount(submit);
   await type(editor, "a");
   await type(editor, "hello");
   // Enter reads the live editor snapshot, never the debounced view.
   fireEvent.keyDown(editor, { key: "Enter" });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+  await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.objectContaining({ text: "hello" }) })));
+  expect(submit).toHaveBeenCalledTimes(1);
   expect(editor.textContent).toBe("");
 });
