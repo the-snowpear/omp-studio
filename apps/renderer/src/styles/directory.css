@@ -189,7 +189,7 @@
   position: absolute;
   right: var(--sp-8);
 }
-.directory-item .thread-row .t-title { --clear: 0px; --title-clear: var(--clear); --title-fade: calc(var(--clear) + 14px); }
+.directory-item .thread-row .t-title { --clear: 0px; --title-clear: var(--clear); --title-fade: calc(var(--clear) + 13px); }
 .directory-item .thread-row[data-trailing-hover="reveal"] .thread .t-title {
   --clear: calc(var(--rest-clear, 0px) * var(--text-font-scale));
 }
@@ -252,7 +252,7 @@
 .directory-item .fork-path:has(> .t-forks) .t-path .t-title { --clear: calc(var(--fork-clear, 26px) * var(--text-font-scale)); }
 .directory-item .fork-path:not([data-cached]):not(:has(> .t-forks:focus-visible)):is(:hover, :focus-within, [data-menu-open]) .t-title { --clear: var(--tap-min); }
 .directory-item .thread-row[data-read-motion]:is(:hover, :has(:focus-visible)) .t-scroll {
-  transform: translateX(min(0px, 100cqw - 100% - var(--clear) - 14px));
+  transform: translateX(min(0px, 100cqw - 100% - var(--clear) - 13px));
   transition: transform var(--dur-marquee) var(--ease-out) calc(var(--tip-delay) + var(--dur-slower));
 }
 .directory-item .thread .t-pin { margin: 0; flex: none; }

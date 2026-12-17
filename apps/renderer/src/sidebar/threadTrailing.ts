@@ -60,7 +60,7 @@ function estimateTextWidthPx(label: string): number {
 /** Width inside `.t-title` occupied by the folded fork count pill on the right edge. */
 export function forkBadgeClearPx(forks: number): number {
   if (forks <= 0) return 0;
-  return 32 + (String(forks).length - 1) * 7;
+  return 30 + (String(forks).length - 1) * 7;
 }
 
 /** Exact title-mask clearance (at text-font-scale = 1) for a reveal-mode trailing slot. */
@@ -68,12 +68,12 @@ export function trailingClearPx(state: ThreadTrailingState, zh: boolean, foldedF
   const fork = forkBadgeClearPx(foldedForks);
   if (state.kind === "time") {
     if (fork > 0) return fork;
-    return state.label ? estimateTextWidthPx(state.label) + 12 : 0;
+    return state.label ? estimateTextWidthPx(state.label) + 10 : 0;
   }
   if (state.kind === "running" || state.kind === "none") return fork;
   let badge = 0;
-  if (state.kind === "completed") badge = zh ? 60 : 84;
-  else if (state.kind === "new-draft") badge = zh ? 49 : 56;
-  else if (state.kind === "draft-icon") badge = 22;
+  if (state.kind === "completed") badge = zh ? 58 : 82;
+  else if (state.kind === "new-draft") badge = zh ? 47 : 54;
+  else if (state.kind === "draft-icon") badge = 20;
   return fork > 0 ? fork + badge + 4 : badge;
 }
