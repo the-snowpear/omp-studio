@@ -5,17 +5,12 @@
  * window focus state onto Windows taskbar overlay/progress/flash, macOS Dock
  * badge/bounce/progress, and Linux badge/flash.
  *
- * Design principle — quiet by default:
- * - While the user is focused on the app and normal streaming runs, keep the
- *   taskbar calm (no distracting indeterminate bar unless opted in via
- *   `taskbarProgress`).
- * - Waiting for confirmation (approval / ask / plan / PTY) and errors get
- *   immediate amber / red visual signals + a single unfocused attention cue
- *   (`flashFrame` / `dock.bounce`) that auto-clears on focus.
+ * Only unread conversations drive badges and flash cues. Activity progress
+ * remains independent of the inbox and of the active session list.
  */
 
 import type { DesktopAttentionSnapshot, DesktopShellPrefs } from "../chrome-notify-shared.js";
-import { DEFAULT_DESKTOP_SHELL_PREFS, EMPTY_ATTENTION_SNAPSHOT } from "../chrome-notify-shared.js";
+import { DEFAULT_DESKTOP_SHELL_PREFS, EMPTY_ATTENTION_SNAPSHOT, reminderTone } from "../chrome-notify-shared.js";
 import { renderTaskbarOverlayPng, type BadgeTone } from "./taskbar-icons.js";
 
 export type ProgressBarMode = "none" | "normal" | "indeterminate" | "error" | "paused";
@@ -45,17 +40,6 @@ export interface TaskbarElectronSurface {
 
 const isZh = (locale: string): boolean => locale.toLowerCase().startsWith("zh");
 
-function overlayDescription(tone: BadgeTone, count: number, locale: string): string {
-  const zh = isZh(locale);
-  if (tone === "waiting") {
-    return zh ? `${count} 项等待确认` : `${count} item(s) waiting for confirmation`;
-  }
-  if (tone === "error") {
-    return zh ? `${count} 项执行出错` : `${count} error(s)`;
-  }
-  return zh ? `${count} 个代理运行中` : `${count} ${count === 1 ? "agent" : "agents"} running`;
-}
-
 /** Pure state projection, directly unit-testable across all platforms. */
 export function computeTaskbarVisualState(input: {
   readonly attention: DesktopAttentionSnapshot;
@@ -63,43 +47,29 @@ export function computeTaskbarVisualState(input: {
   readonly focused: boolean;
   readonly locale: string;
 }): TaskbarVisualState {
-  const { attention, prefs, focused, locale } = input;
-  const waitingTotal = attention.waitingCount + attention.ptyWaitCount;
-  const runningTotal = attention.runningCount;
+  const { attention, prefs, locale } = input;
+  const tone = reminderTone(attention);
+  const badgeCount = prefs.taskbarBadges ? attention.unreadSessions : 0;
+  const badgeLabel = badgeCount > 99 ? "99+" : badgeCount ? String(badgeCount) : "";
+  const overlay: TaskbarOverlaySpec | null = badgeCount && tone !== "idle" ? {
+    tone,
+    count: badgeCount,
+    description: isZh(locale) ? `${badgeCount} 个对话有新提醒` : `${badgeCount} unread conversation${badgeCount === 1 ? "" : "s"}`,
+  } : null;
 
-  // 1. Badge / Overlay projection (controlled independently by `taskbarBadges`).
-  let overlay: TaskbarOverlaySpec | null = null;
-  let badgeCount = 0;
-  let badgeLabel = "";
-  if (prefs.taskbarBadges) {
-    if (waitingTotal > 0) {
-      overlay = { tone: "waiting", count: waitingTotal, description: overlayDescription("waiting", waitingTotal, locale) };
-      badgeCount = waitingTotal;
-      badgeLabel = waitingTotal > 99 ? "99+" : String(waitingTotal);
-    } else if (attention.errorCount > 0) {
-      overlay = { tone: "error", count: attention.errorCount, description: overlayDescription("error", attention.errorCount, locale) };
-      badgeCount = attention.errorCount;
-      badgeLabel = attention.errorCount > 99 ? "99+" : String(attention.errorCount);
-    } else if (runningTotal > 0 && !focused) {
-      overlay = { tone: "running", count: 0, description: overlayDescription("running", runningTotal, locale) };
-    }
-  }
-
-  // 2. Progress bar projection: attention tint when badges are enabled,
-  //    determinate progress (updates), or opted-in indeterminate running bar.
   let progressValue = -1;
   let progressMode: ProgressBarMode = "none";
   const hasDeterminate = attention.progressRatio !== undefined && attention.progressRatio >= 0 && attention.progressRatio < 1;
-  if (prefs.taskbarBadges && waitingTotal > 0) {
+  if (overlay?.tone === "waiting") {
     progressValue = 1;
     progressMode = "paused";
-  } else if (prefs.taskbarBadges && attention.errorCount > 0) {
+  } else if (overlay?.tone === "error") {
     progressValue = 1;
     progressMode = "error";
   } else if (hasDeterminate && (prefs.taskbarBadges || prefs.taskbarProgress)) {
     progressValue = attention.progressRatio!;
     progressMode = "normal";
-  } else if (prefs.taskbarProgress && runningTotal > 0) {
+  } else if (prefs.taskbarProgress && attention.runningCount > 0) {
     progressValue = 2;
     progressMode = "indeterminate";
   }
@@ -112,8 +82,6 @@ export interface TaskbarController {
   setPrefs(prefs: DesktopShellPrefs): void;
   setFocused(focused: boolean): void;
   setLocale(locale: string): void;
-  /** Manually trigger a single unfocused attention cue (e.g. direct Main notification). */
-  requestAttentionCue(): void;
   clear(): void;
 }
 
@@ -129,8 +97,6 @@ export function createTaskbarController(options: {
   let focused = true;
   let locale = options.locale;
   let lastVisualKey = "";
-  let previousWaiting = 0;
-  let previousErrors = 0;
   let flashing = false;
 
   const apply = (): void => {
@@ -176,14 +142,11 @@ export function createTaskbarController(options: {
 
   return {
     setAttention(next: DesktopAttentionSnapshot) {
-      const nextWaiting = next.waitingCount + next.ptyWaitCount;
-      const nextErrors = next.errorCount;
-      const escalated = nextWaiting > previousWaiting || nextErrors > previousErrors;
-      previousWaiting = nextWaiting;
-      previousErrors = nextErrors;
+      const fresh = next.reminderSeq !== attention.reminderSeq;
       attention = next;
       apply();
-      if (escalated) triggerCue();
+      if (!next.unreadSessions) stopFlash();
+      else if (fresh) triggerCue();
     },
     setPrefs(next: DesktopShellPrefs) {
       prefs = next;
@@ -199,14 +162,9 @@ export function createTaskbarController(options: {
       locale = nextLocale;
       apply();
     },
-    requestAttentionCue() {
-      triggerCue();
-    },
     clear() {
       stopFlash();
       attention = EMPTY_ATTENTION_SNAPSHOT;
-      previousWaiting = 0;
-      previousErrors = 0;
       lastVisualKey = "";
       if (platform === "win32") {
         surface.setOverlayIcon(null, "");

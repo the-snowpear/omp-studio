@@ -1290,10 +1290,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     ? mdi.store.mountedDocuments().find((doc) => doc.ref.targetId === executionTarget.id)?.id
     : undefined;
   useActivityCoordinator({
-    isFocusedWindow: !mdi || mdi.active,
     isTargetOwner: !mdi || targetOwnerDocId === mdi.document.id,
     ownerId: mdi?.document.id ?? "root",
-    route: state.route,
     preview: previewMode.preview,
     zh,
     targetId: executionTarget.id,
@@ -1303,7 +1301,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     residentRows,
     workspaces: state.model.workspaces,
     selectedWorkspaceId: selectedProject?.id ? String(selectedProject.id) : undefined,
-    focusedSessionId: (selected?.sessionId ?? snapshot?.sessionId) ? String(selected?.sessionId ?? snapshot?.sessionId) : undefined,
     projectHistories: projectHistories.cache,
     notifyLongTasks: appSettings.notifyLongTasks,
     notifyLongTaskMinutes: appSettings.notifyLongTaskMinutes,
@@ -3061,7 +3058,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           if (existingView.minimized) mdi.store.setWindow(existingView.id, { minimized: false });
           mdi.store.focus(existingView.id);
           openPanelOnDocument(existingDoc.id);
-          activityHub.markSessionRead(target.sessionId);
           triggerItemFocus();
           return;
         }
@@ -3088,7 +3084,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
         if (openedDoc && openedDoc.route !== route) mdi.store.updateDocument(openedDoc.id, { route });
         globalThis.window.dispatchEvent(new CustomEvent("omp:conversation-focus", { detail: viewId }));
         if (openedDoc) openPanelOnDocument(openedDoc.id);
-        activityHub.markSessionRead(target.sessionId);
         triggerItemFocus();
         return;
       }
@@ -3144,7 +3139,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       if (String(snapshot?.sessionId ?? "") !== target.sessionId || route !== state.route) {
         void openHistoryEntry(entry, wsId);
       }
-      activityHub.markSessionRead(target.sessionId);
     }
     if (panel) dock.store.dispatch({ type: "open", panel });
     triggerItemFocus();

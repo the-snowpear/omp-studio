@@ -282,6 +282,13 @@ export type ResidentWaitKind = "approval" | "ask" | "plan";
 /** Lifecycle phase of a Runtime session resident in the Host broker. */
 export type ResidentSessionPhase = "idle" | "running" | "compacting" | "waiting";
 
+/** Stable across publications of the same wait or terminal turn. */
+export interface ResidentAttention {
+  readonly terminal?: { readonly id: string; readonly kind: "completed" | "error" };
+  readonly wait?: { readonly id: string; readonly kind: ResidentWaitKind | "pty"; readonly itemKey?: string };
+  readonly ptyWaiting?: boolean;
+}
+
 /** Public broker row for one resident Runtime session. */
 export interface ResidentSessionRow {
   readonly sessionId: SessionId;
@@ -290,6 +297,7 @@ export interface ResidentSessionRow {
   readonly phase: ResidentSessionPhase;
   readonly pendingMessages: number;
   readonly waitKind?: ResidentWaitKind;
+  readonly attention?: ResidentAttention;
   /** Present when the resident Worker knows whether the last turn stopped due to an API error. */
   readonly lastTurnError?: boolean;
   /** Latest in-memory session title observed from the resident Worker. */

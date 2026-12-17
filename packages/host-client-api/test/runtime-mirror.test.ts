@@ -281,6 +281,14 @@ test("same-version Runtime recovery replays after a connection fence without low
     publishVersion(5);
     publishVersion(4);
     assert.equal(countSnapshots(), 4, "normal publications remain monotonic and deduped");
+    const row = { sessionId: snapshot.sessionId, workspaceId: "ws" as WorkspaceId,
+      phase: "waiting" as const, waitKind: "approval" as const, pendingMessages: 0, lastActivityAt: "same" };
+    const before = events.filter(event => event.kind === "residents.changed").length;
+    for (const id of ["approval1", "approval1", "approval2"]) {
+      wake({ generatedAt: "same", residents: [{ ...row, attention: { wait: { id, kind: "approval" } } }] });
+    }
+    assert.equal(events.filter(event => event.kind === "residents.changed").length - before, 2,
+      "a second approval is delivered even in the same millisecond");
   } finally { await facade.close(); }
 });
 

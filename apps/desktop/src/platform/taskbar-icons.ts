@@ -8,7 +8,7 @@
 
 import { deflateSync } from "node:zlib";
 
-export type BadgeTone = "running" | "waiting" | "error";
+export type BadgeTone = "completed" | "waiting" | "error";
 
 interface Rgba {
   readonly r: number;
@@ -18,7 +18,7 @@ interface Rgba {
 }
 
 const TONE_FILL: Record<BadgeTone, Rgba> = {
-  running: { r: 22, g: 163, b: 74, a: 255 },   // emerald-600
+  completed: { r: 22, g: 163, b: 74, a: 255 },   // emerald-600
   waiting: { r: 217, g: 119, b: 6, a: 255 },   // amber-600
   error: { r: 220, g: 38, b: 38, a: 255 },     // red-600
 };

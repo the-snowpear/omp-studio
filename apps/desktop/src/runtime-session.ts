@@ -5,6 +5,7 @@ import { RuntimeInstaller, writeJsonAtomic } from "@omp-studio/runtime-installer
 import { basename, join, resolve } from "node:path";
 import { redactText, type HostRuntimeDisconnect, type HostRuntimeUnavailable } from "@omp-studio/host-client-api";
 import { FileSessionLeaseStore, StudioHostError, relativeWorkspacePath, sameWorkspacePath, sweepStaleSockets, type SessionLease, type SessionLeaseStore } from "@omp-studio/studio-host";
+import { ResidentAttentionTracker } from "./resident-attention.js";
 import { observeForgeUpdates } from "./forge-updates.js";
 import { IsolatedForwarder } from "./interaction-host.js";
 import { CHAT_WORKSPACE_ID, type ApprovalMode, type CommandLedgerEntry, type OperatorStateSnapshot, type RequestId, type StudioForkGrantPackage, type WorkspaceId } from "@omp-studio/studio-protocol";
@@ -34,7 +35,8 @@ interface ResidentRuntime {
   lastActivityAt: string;
   lastCommitSeq: number;
   unsubscribePublication: (() => void) | undefined;
-  unsubscribeForge: (() => void) | undefined;
+  attention: ResidentAttentionTracker;
+  unsubscribeConversation: (() => void) | undefined;
   heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 }
 
@@ -275,6 +277,7 @@ export function createDesktopRuntimeSessionPort(
       workspaceId: resident.workspace.workspaceId as ResidentSessionRow["workspaceId"],
       ...(resident.sessionKind === "chat" ? { sessionKind: "chat" } : {}),
       phase,
+      attention: resident.attention.current,
       pendingMessages: snapshot?.pendingMessages ?? 0,
       ...(waitKind === undefined ? {} : { waitKind }),
       ...(lastTurnError === undefined ? {} : { lastTurnError }),
@@ -372,26 +375,25 @@ export function createDesktopRuntimeSessionPort(
 
   const trackResidentPublication = (resident: ResidentRuntime, session: DesktopRuntimeSession): void => {
     resident.unsubscribePublication?.();
-    resident.unsubscribeForge?.();
-    resident.unsubscribeForge = undefined;
-    if (resident.sessionKind === "agent") {
-      const onForgeEvent = observeForgeUpdates(() => forgeChanges.publish(resident.workspace.workspaceId as WorkspaceId));
-      resident.unsubscribeForge = session.controller.onConversationEvent?.(forward => onForgeEvent(forward.envelope.event));
-    }
+    resident.unsubscribeConversation?.();
+    const onForgeEvent = resident.sessionKind === "agent"
+      ? observeForgeUpdates(() => forgeChanges.publish(resident.workspace.workspaceId as WorkspaceId))
+      : undefined;
+    const tracker = resident.attention;
+    resident.unsubscribeConversation = session.controller.onConversationEvent?.(forward => {
+      if (forward.envelope.event.sessionId === resident.sessionId) tracker.observe(forward);
+      onForgeEvent?.(forward.envelope.event);
+    });
     resident.unsubscribePublication = undefined;
     resident.session = session;
     const current = session.controller.publication();
+    if (current) tracker.publish(current.snapshot);
     resident.lastCommitSeq = current?.commitSeq ?? resident.lastCommitSeq;
     resident.lastActivityAt = current?.publishedAt ?? new Date().toISOString();
-    const waiting = new Set<string>();
     resident.unsubscribePublication = session.onPublication((publication) => {
       if (publication.commitSeq <= resident.lastCommitSeq) return;
       resident.lastCommitSeq = publication.commitSeq;
-      const waits = publication.snapshot.ptyInputWaits ?? [];
-      const nextWaiting = new Set(waits.filter(wait => wait.waiting).map(wait => wait.toolCallId));
-      for (const wait of waits) if (wait.waiting && wait.notify && !waiting.has(wait.toolCallId)) options.onPtyInputWait?.(wait);
-      waiting.clear();
-      for (const id of nextWaiting) waiting.add(id);
+      tracker.publish(publication.snapshot);
       resident.lastActivityAt = publication.publishedAt;
       if (publication.snapshot.sessionId !== resident.sessionId) {
         void runExclusive(async () => {
@@ -567,7 +569,7 @@ export function createDesktopRuntimeSessionPort(
       throw error;
     }
     resident.unsubscribePublication?.();
-    resident.unsubscribeForge?.();
+    resident.unsubscribeConversation?.();
     resident.unsubscribePublication = undefined;
     if (resident.heartbeatTimer !== undefined) clearInterval(resident.heartbeatTimer);
     resident.heartbeatTimer = undefined;
@@ -709,7 +711,8 @@ export function createDesktopRuntimeSessionPort(
         lastActivityAt: new Date().toISOString(),
         lastCommitSeq: 0,
         unsubscribePublication: undefined,
-        unsubscribeForge: undefined,
+        attention: new ResidentAttentionTracker(),
+        unsubscribeConversation: undefined,
         heartbeatTimer: undefined,
       };
       if (evaluation) evaluationSessions.add(snapshot.sessionId);

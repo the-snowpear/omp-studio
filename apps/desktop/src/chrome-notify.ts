@@ -18,7 +18,6 @@ import {
   type DesktopShellAction,
   type DesktopShellPrefs,
 } from "./chrome-notify-shared.js";
-import { desktopText } from "./desktop-language-shared.js";
 import { DesktopNotificationService } from "./notification-service.js";
 
 export {
@@ -28,12 +27,16 @@ export {
   type NotificationLike,
 } from "./notification-service.js";
 
+// Windows can retain native focus while a minimized window is hidden.
+export function isDesktopFocused(): boolean {
+  const win = BrowserWindow.getFocusedWindow();
+  return !!win && win.isVisible() && !win.isMinimized();
+}
+
 export function createElectronNotificationService(options: {
   readonly isAppFocused?: () => boolean;
-  readonly getFocusedSessionId?: () => string | undefined;
   readonly onActivateWindow: () => void;
   readonly onShellAction?: (action: DesktopShellAction) => void;
-  readonly onAttentionCue?: () => void;
   readonly initialPrefs?: DesktopShellPrefs;
 }): DesktopNotificationService {
   return new DesktopNotificationService({
@@ -44,11 +47,9 @@ export function createElectronNotificationService(options: {
       ...(opts.silent === undefined ? {} : { silent: opts.silent }),
       ...(opts.urgency === undefined ? {} : { urgency: opts.urgency }),
     }),
-    isAppFocused: options.isAppFocused ?? (() => BrowserWindow.getFocusedWindow() !== null),
-    ...(options.getFocusedSessionId ? { getFocusedSessionId: options.getFocusedSessionId } : {}),
+    isAppFocused: options.isAppFocused ?? isDesktopFocused,
     onActivateWindow: options.onActivateWindow,
     ...(options.onShellAction ? { onShellAction: options.onShellAction } : {}),
-    ...(options.onAttentionCue ? { onAttentionCue: options.onAttentionCue } : {}),
     ...(options.initialPrefs ? { initialPrefs: options.initialPrefs } : {}),
   });
 }
@@ -112,20 +113,4 @@ export function registerChromeNotifyIpc(options: {
     ipcMain.removeHandler(CHROME_SHELL_PREFS_CHANNEL);
     ipcMain.removeHandler(CHROME_SHELL_PREFS_GET_CHANNEL);
   };
-}
-
-/** Native PTY input demand reaches Main through the authenticated shared Host. */
-export function notifyPtyInputWait(wait: {
-  readonly command: string;
-  readonly waiting: boolean;
-  readonly notify: boolean;
-  readonly sessionId?: string;
-  readonly toolCallId?: string;
-}): void {
-  if (activeNotificationService) {
-    activeNotificationService.notifyPtyInputWait(wait);
-    return;
-  }
-  if (!wait.waiting || !wait.notify || BrowserWindow.getFocusedWindow() || !Notification.isSupported()) return;
-  new Notification({ title: desktopText("终端等待输入", "Terminal is waiting for input"), body: wait.command }).show();
 }

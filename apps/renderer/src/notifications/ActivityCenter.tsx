@@ -301,7 +301,7 @@ export function ActivityCenter() {
   }, [preview, realSnapshot, previewBase, previewReadIds, previewCleared, previewDismissed, previewUpdate, t]);
 
   const dnd = preview ? previewDnd : settings.notifyDoNotDisturb;
-  const waitingTotal = snapshot.waitingCount + snapshot.ptyWaitCount;
+  const waitingTotal = snapshot.waitingCount;
   const entry = snapshot.updateProgress;
   const updateActive = entry?.phase === "downloading" || entry?.phase === "verifying" || entry?.phase === "applying";
   const runningTotal = snapshot.runningCount + Number(updateActive);
@@ -405,7 +405,7 @@ export function ActivityCenter() {
       setOpen(false);
       return;
     }
-    activityHub.markRead(item.id);
+    if (!item.target?.sessionId || activityHub.isViewed(item.target.targetId, item.target.sessionId)) activityHub.markRead(item.id);
     setOpen(false);
     if (item.target) activityHub.navigate(item.target);
   };
@@ -514,7 +514,7 @@ export function ActivityCenter() {
                 <button
                   type="button"
                   className="ac-text-btn"
-                  disabled={snapshot.unreadCount === 0}
+                  disabled={snapshot.unreadCount === 0 && (preview || !snapshot.unreadSessions)}
                   onClick={() => { if (preview) { markPreviewUpdateInboxRead(); setPreviewReadIds(new Set(previewBase.inbox.map(i => i.id))); } else activityHub.markAllRead(); }}
                 >
                   {zh ? "全部已读" : "Read all"}
@@ -522,7 +522,7 @@ export function ActivityCenter() {
                 <button
                   type="button"
                   className="ac-text-btn"
-                  disabled={snapshot.inbox.length === 0}
+                  disabled={snapshot.inbox.length === 0 && (preview || !snapshot.unreadSessions)}
                   onClick={() => { if (preview) { clearPreviewUpdateInbox(); setPreviewCleared(true); } else activityHub.clearInbox(); }}
                 >
                   {zh ? "清空" : "Clear"}

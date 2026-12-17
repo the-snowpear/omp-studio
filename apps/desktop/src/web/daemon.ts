@@ -23,7 +23,7 @@ import { createStartupProgress } from "../startup-progress.js";
 import { readListenerConfig } from "./host-mode.js";
 
 export type SharedHostDesktopHooks = Pick<ProductionHostOptions,
-  "pickDirectory" | "openUrl" | "revealDirectory" | "systemFiles" | "onPtyInputWait" | "memoryCredentials"
+  "pickDirectory" | "openUrl" | "revealDirectory" | "systemFiles" | "memoryCredentials"
 > & { startupProgress?: ReturnType<typeof createStartupProgress> };
 
 export async function startSharedHost(
@@ -46,7 +46,6 @@ export async function startSharedHost(
     return desktop.request("host.call", { action, input });
   };
   const desktopHooks: SharedHostDesktopHooks = options.desktopHooks ?? {
-    onPtyInputWait: wait => { if (desktop) void desktopCall("ptyInputWait", wait).catch(() => {}); },
     pickDirectory: () => desktopCall("pickDirectory"),
     openUrl: async url => { if (desktop) await desktopCall("openUrl", url); },
     revealDirectory: (path) => desktopCall("revealDirectory", path),

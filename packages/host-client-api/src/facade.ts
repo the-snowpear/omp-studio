@@ -198,6 +198,11 @@ function residentsEqual(left: ResidentsReadModel | undefined, right: ResidentsRe
       previous.phase === next.phase &&
       previous.pendingMessages === next.pendingMessages &&
       previous.waitKind === next.waitKind &&
+      previous.lastTurnError === next.lastTurnError &&
+      previous.attention?.terminal?.id === next.attention?.terminal?.id &&
+      previous.attention?.wait?.id === next.attention?.wait?.id &&
+      previous.attention?.ptyWaiting === next.attention?.ptyWaiting &&
+      Boolean(previous.attention) === Boolean(next.attention) &&
       previous.title === next.title && previous.titleSource === next.titleSource &&
       previous.lastActivityAt === next.lastActivityAt;
   });

@@ -9,7 +9,7 @@
  *   不再依赖模块级 `isZh()`。
  */
 
-import { isZh } from "../i18n";
+import type { ResidentAttention } from "@omp-studio/client-contract";
 import { getAppSettings, type AppSettings } from "./appSettings";
 import {
   activityHub,
@@ -17,12 +17,13 @@ import {
   type DesktopNotificationTarget,
 } from "../notifications/activityStore";
 
-export type DesktopNoticeKind = "task" | "error" | "ask" | "longTask" | "backgroundTask" | "update" | "system";
+export type DesktopNoticeKind = "task" | "error" | "diagnostic" | "pty" | "ask" | "longTask" | "backgroundTask" | "update" | "system";
 
-const PREF_BY_KIND: Readonly<Record<Exclude<DesktopNoticeKind, "system" | "update">, keyof AppSettings>> = {
+const PREF_BY_KIND: Readonly<Record<Exclude<DesktopNoticeKind, "system" | "update" | "diagnostic">, keyof AppSettings>> = {
   task: "notifyTaskDone",
   error: "notifyErrors",
   ask: "notifyConfirmations",
+  pty: "notifyPtyWait",
   longTask: "notifyLongTasks",
   backgroundTask: "notifyBackgroundTasks",
 };
@@ -31,6 +32,8 @@ const WIRE_KIND: Readonly<Record<DesktopNoticeKind, DesktopNotificationKind>> = 
   task: "taskDone",
   error: "error",
   ask: "confirm",
+  pty: "pty",
+  diagnostic: "error",
   longTask: "longTask",
   backgroundTask: "backgroundTask",
   update: "update",
@@ -73,10 +76,6 @@ function rememberWithinWindow(map: Map<string, number>, key: string, ttlMs: numb
   return true;
 }
 
-function askNoticeKey(interactionId: string, leaseGeneration: number, sessionId?: string): string {
-  return `ask:${sessionId ?? ""}:${interactionId}:${leaseGeneration}`;
-}
-
 export function desktopNotice(
   kind: DesktopNoticeKind,
   title: string,
@@ -84,18 +83,17 @@ export function desktopNotice(
   options: DesktopNoticeOptions = {},
 ): void {
   const settings = getAppSettings();
-  if (!options.force && kind !== "system" && kind !== "update" && settings[PREF_BY_KIND[kind]] !== true) return;
+  const enabled = kind === "system" || kind === "update" || kind === "diagnostic" || settings[PREF_BY_KIND[kind]] === true;
+  const inboxOnly = kind === "diagnostic" || kind === "backgroundTask" || kind === "longTask";
+  if (inboxOnly && !enabled) return;
 
   if (options.dedupeKey && !options.force && !rememberWithinWindow(activeDedupeKeys, options.dedupeKey, DEDUPE_TTL_MS)) return;
   if (options.cooldownKey && !options.force && !rememberWithinWindow(activeCooldownKeys, options.cooldownKey, COOLDOWN_TTL_MS)) return;
 
   const wireKind = WIRE_KIND[kind];
-  const focusedSessionId = activityHub.getSnapshot().focusedSessionId;
-  const activeSession = options.activeSession ?? (
-    options.target?.sessionId !== undefined
-    && focusedSessionId !== undefined
-    && options.target.sessionId === focusedSessionId
-  );
+  const activeSession = options.target?.sessionId
+    ? activityHub.isViewed(options.target.targetId, options.target.sessionId)
+    : options.activeSession ?? false;
 
   if (!options.skipInbox) {
     activityHub.pushNotification({
@@ -105,15 +103,16 @@ export function desktopNotice(
       ...(options.workspaceName === undefined ? {} : { workspaceName: options.workspaceName }),
       ...(options.sessionTitle === undefined ? {} : { sessionTitle: options.sessionTitle }),
       ...(options.target === undefined ? {} : { target: options.target }),
-      read: activeSession && typeof document !== "undefined" && document.hasFocus(),
+      read: activeSession,
     });
   }
 
+  if (inboxOnly || !enabled) return;
   if (!options.force && settings.notifyDoNotDisturb && kind !== "system") return;
 
   // Fallback focus check when running without Main's policy engine (e.g. older preload).
   const hasRichChrome = typeof globalThis.ompStudioChrome?.syncAttention === "function";
-  if (!hasRichChrome && !options.force && (kind === "task" || kind === "longTask" || kind === "backgroundTask")) {
+  if (!hasRichChrome && !options.force && kind === "task") {
     if (typeof document !== "undefined" && document.hasFocus()) return;
   }
 
@@ -143,6 +142,7 @@ export function notifyUpdateReady(input: { targetKey: string; version?: string |
 
 export interface NoticeSessionContext {
   readonly zh: boolean;
+  readonly eventId?: string | undefined;
   readonly targetId?: string | null | undefined;
   readonly workspaceId?: string | undefined;
   readonly workspaceName?: string | undefined;
@@ -166,61 +166,33 @@ function formatDurationShort(ms: number, zh: boolean): string {
   return zh ? `${hr} 小时 ${m} 分` : `${hr}h ${m}m`;
 }
 
-/** 等待确认：同一会话的同一 lease 只打扰一次，支持多会话并发互不覆盖。 */
-export function notifyAskConfirmation(
-  interactionId: string,
-  leaseGeneration: number,
-  promptTitle: string,
-  context: Partial<NoticeSessionContext> = {},
-): void {
-  const zh = context.zh ?? isZh();
-  const key = askNoticeKey(interactionId, leaseGeneration, context.sessionId);
-  const head = titleWithProject(zh ? "等待确认" : "Confirmation required", context.workspaceName);
-  const body = context.sessionTitle
-    ? (zh ? `「${context.sessionTitle}」：${promptTitle}` : `“${context.sessionTitle}”: ${promptTitle}`)
-    : promptTitle;
-  desktopNotice("ask", head, body, {
-    dedupeKey: key,
-    urgency: "critical",
-    ...(context.workspaceName ? { workspaceName: context.workspaceName } : {}),
-    ...(context.sessionTitle ? { sessionTitle: context.sessionTitle } : {}),
-    ...(context.activeSession === undefined ? {} : { activeSession: context.activeSession }),
-    target: {
-      ...(context.targetId === undefined ? {} : { targetId: context.targetId }),
-      ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-      ...(context.sessionId ? { sessionId: context.sessionId } : {}),
-      route: "workbench",
-      focusKind: "interaction",
-      itemKey: interactionId,
-    },
-  });
-}
-
-export function clearAskConfirmationNotice(interactionId: string, leaseGeneration: number, sessionId?: string): void {
-  activeDedupeKeys.delete(askNoticeKey(interactionId, leaseGeneration, sessionId));
-  if (sessionId !== undefined) activeDedupeKeys.delete(askNoticeKey(interactionId, leaseGeneration));
-}
-
-export function notifyPlanReview(context: NoticeSessionContext, planKey: string): void {
-  const { zh, workspaceName, sessionTitle, workspaceId, sessionId, targetId, activeSession } = context;
-  const head = titleWithProject(zh ? "待评审计划" : "Plan ready for review", workspaceName);
-  const body = sessionTitle
-    ? (zh ? `「${sessionTitle}」已生成计划，等待评审确认` : `“${sessionTitle}” has a plan waiting for your review`)
-    : (zh ? "会话已生成计划，等待评审确认" : "A plan is ready for your review");
-  desktopNotice("ask", head, body, {
-    dedupeKey: `plan:${sessionId ?? ""}:${planKey}`,
-    urgency: "critical",
-    ...(workspaceName ? { workspaceName } : {}),
-    ...(sessionTitle ? { sessionTitle } : {}),
-    ...(activeSession === undefined ? {} : { activeSession }),
-    target: {
-      ...(targetId === undefined ? {} : { targetId }),
-      ...(workspaceId ? { workspaceId } : {}),
-      ...(sessionId ? { sessionId } : {}),
-      route: "workbench",
-      focusKind: "plan",
-    },
-  });
+export function notifyWaiting(context: NoticeSessionContext, wait: NonNullable<ResidentAttention["wait"]>): void {
+  const { zh, workspaceName, sessionTitle, workspaceId, sessionId, targetId } = context;
+  const pty = wait.kind === "pty";
+  const plan = wait.kind === "plan";
+  const title = pty ? (zh ? "终端等待输入" : "Terminal input required")
+    : plan ? (zh ? "待评审计划" : "Plan ready for review")
+    : (zh ? "等待确认" : "Confirmation required");
+  const message = pty ? (zh ? "终端正在等待键盘输入" : "A terminal is waiting for input")
+    : plan ? (zh ? "计划已生成，等待评审" : "A plan is ready for your review")
+    : wait.kind === "approval" ? (zh ? "工具调用等待审批" : "Tool approval required")
+    : (zh ? "等待回答问题或填写表单" : "Waiting for an answer or form submission");
+  desktopNotice(pty ? "pty" : "ask", titleWithProject(title, workspaceName),
+    sessionTitle ? (zh ? `「${sessionTitle}」：${message}` : `“${sessionTitle}”: ${message}`) : message, {
+      dedupeKey: JSON.stringify([targetId, sessionId, wait.id]),
+      urgency: "critical",
+      workspaceName,
+      sessionTitle,
+      target: {
+        ...(targetId === undefined ? {} : { targetId }),
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(sessionId ? { sessionId } : {}),
+        route: "workbench",
+        focusKind: pty ? "pty" : plan ? "plan" : "interaction",
+        ...(pty ? { panel: "terminal" } : {}),
+        ...(wait.itemKey ? { itemKey: wait.itemKey } : {}),
+      },
+    });
 }
 
 export function notifyTaskCompleted(context: NoticeSessionContext, durationMs?: number): void {
@@ -233,7 +205,8 @@ export function notifyTaskCompleted(context: NoticeSessionContext, durationMs?: 
     ? (zh ? `「${sessionTitle}」已完成当前回合${dur}` : `“${sessionTitle}” finished its turn${dur}`)
     : (zh ? `会话任务已完成${dur}` : `Session task finished${dur}`);
   desktopNotice("task", head, body, {
-    cooldownKey: sessionId ? `done:${sessionId}` : undefined,
+    dedupeKey: context.eventId ? JSON.stringify([targetId, sessionId, context.eventId]) : undefined,
+    cooldownKey: !context.eventId && sessionId ? `done:${targetId}:${sessionId}` : undefined,
     ...(workspaceName ? { workspaceName } : {}),
     ...(sessionTitle ? { sessionTitle } : {}),
     ...(activeSession === undefined ? {} : { activeSession }),
@@ -255,7 +228,8 @@ export function notifyTurnError(context: NoticeSessionContext, reason?: string):
       : (zh ? `「${sessionTitle}」在当前回合异常终止` : `“${sessionTitle}” stopped with an error`)
     : reason || (zh ? "会话在当前回合异常终止" : "A session stopped with an error");
   desktopNotice("error", head, body, {
-    cooldownKey: sessionId ? `err:${sessionId}` : undefined,
+    dedupeKey: context.eventId ? JSON.stringify([targetId, sessionId, context.eventId]) : undefined,
+    cooldownKey: !context.eventId && sessionId ? `err:${targetId}:${sessionId}` : undefined,
     urgency: "critical",
     ...(workspaceName ? { workspaceName } : {}),
     ...(sessionTitle ? { sessionTitle } : {}),
@@ -310,7 +284,7 @@ export function notifyBackgroundTaskEvent(
         : (zh ? `任务 ${task.label} 执行失败${exitNote}` : `Job ${task.label} failed${exitNote}`))
     : (zh ? `任务 ${task.label} 已完成` : `Task ${task.label} completed`);
   desktopNotice("backgroundTask", head, body, {
-    dedupeKey: `bgtask:${sessionId ?? ""}:${task.key}:${task.failed ? "fail" : "done"}`,
+    dedupeKey: `bgtask:${targetId}:${sessionId ?? ""}:${task.key}:${task.failed ? "fail" : "done"}`,
     ...(task.failed ? { urgency: "critical" as const } : {}),
     ...(workspaceName ? { workspaceName } : {}),
     ...(sessionTitle ? { sessionTitle } : {}),

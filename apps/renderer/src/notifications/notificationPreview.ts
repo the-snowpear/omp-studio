@@ -115,7 +115,7 @@ export function createPreviewActivitySnapshot(zh: boolean): ActivityHubSnapshot 
       },
       {
         id: "preview-n-4",
-        kind: "error",
+        kind: "backgroundTask",
         title: zh ? "后台服务异常 · billing-service" : "Background service failed · billing-service",
         body: zh ? "服务 worker-queue 异常退出（退出码 1）" : "Service worker-queue exited with code 1",
         workspaceName: "billing-service",
@@ -124,6 +124,7 @@ export function createPreviewActivitySnapshot(zh: boolean): ActivityHubSnapshot 
       },
     ],
     unreadCount: 2,
+    unreadSessions: 2,
     runningCount: 1,
     waitingCount: 2,
     errorCount: 1,

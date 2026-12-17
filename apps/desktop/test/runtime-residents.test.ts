@@ -55,7 +55,6 @@ type FakePublication = {
 };
 
 function createHarness(options: {
-  onPtyInputWait?: DesktopRuntimeSessionPortOptions["onPtyInputWait"];
   maxResidentSessions?: number;
   idleWorkerTtlMs?: number;
   requiresModelFor?: string;
@@ -71,6 +70,8 @@ function createHarness(options: {
   const launches: Array<{ sessionId: string; cwd?: string; allowRelocation?: boolean }> = [];
   const leases = new InMemorySessionLeaseStore();
   const snapshots = new Map<string, OperatorStateSnapshot>();
+  type Forward = import("@omp-studio/studio-host").StudioConversationForward;
+  const events = new Map<string, (event: Forward) => void>();
   const listeners = new Map<string, Set<(publication: FakePublication) => void>>();
   const makePublication = (sessionId: string, terminalOutcomes: readonly CommandLedgerEntry[] = []) => ({
     commitSeq: ++commitSeq,
@@ -100,6 +101,10 @@ function createHarness(options: {
     const session = {
       controller: {
         publication: currentPublication,
+        onConversationEvent(listener: (event: Forward) => void) {
+          events.set(sessionId, listener);
+          return () => events.delete(sessionId);
+        },
         invoke: async (request: { requestId: string; operation: StudioOperation }): Promise<StudioReceipt> => {
           if (request.operation.kind === "permissions.mode.set") {
             const { persist } = request.operation;
@@ -146,18 +151,21 @@ function createHarness(options: {
     ...(options.maxResidentSessions === undefined ? {} : { maxResidentSessions: options.maxResidentSessions }),
     ...(options.idleWorkerTtlMs === undefined ? {} : { idleWorkerTtlMs: options.idleWorkerTtlMs }),
     workerPortFactory,
-    ...(options.onPtyInputWait ? { onPtyInputWait: options.onPtyInputWait } : {}),
   });
   const publish = (
     sessionId: string,
-    next: Partial<OperatorStateSnapshot>,
+    next: { [K in keyof OperatorStateSnapshot]?: OperatorStateSnapshot[K] | undefined },
     terminalOutcomes: readonly CommandLedgerEntry[] = [],
   ) => {
-    snapshots.set(sessionId, { ...snapshots.get(sessionId)!, ...next });
+    snapshots.set(sessionId, { ...snapshots.get(sessionId)!, ...next } as OperatorStateSnapshot);
     const current = makePublication(sessionId, terminalOutcomes);
     for (const listener of listeners.get(sessionId) ?? []) listener(current);
   };
-  return { port, snapshots, publish, stopped, starts, launches, leases, permissions };
+  const finish = (sessionId: string, version: number, aborted = false) => events.get(sessionId)!({
+    envelope: { runtimeEpoch: snapshots.get(sessionId)!.runtimeEpoch, stateVersion: version, eventSeq: version,
+      event: { kind: aborted ? "conversation.turn.aborted" : "conversation.turn.completed", sessionId, turnId: "turn-" + version } },
+  } as unknown as Forward);
+  return { port, snapshots, publish, finish, stopped, starts, launches, leases, permissions };
 }
 
 const context = {
@@ -359,21 +367,75 @@ test("background update blockers name their project and session across live lang
   } finally { setDesktopLanguage(previousLanguage); await port.stop(); }
 });
 
-test("native PTY demand notifies once per wait and respects the runtime notification setting", async () => {
-  const notifications: string[] = [];
-  const harness = createHarness({ onPtyInputWait: wait => notifications.push(wait.toolCallId) });
+test("resident endings require a matching terminal event, never tool, retry, pause or abort", async () => {
+  const { port, publish, finish } = createHarness();
+  const terminal = () => port.listResidents!().residents[0]?.attention?.terminal;
+  try {
+    await port.start(context);
+    const id = "fresh-1";
+    const done = { lastTurnOutcome: "completed" as const, lastTurnError: false };
+    publish(id, { isStreaming: true });
+    publish(id, { ...done, isStreaming: false });
+    assert.equal(terminal(), undefined);
+    const retry = { attempt: 1, maxAttempts: 3, nextRetryAt: 123, reason: "retry" as const };
+    for (const [i, extra] of [{ retry }, { awaitingAsyncWork: true }, { isCompacting: true }, {}].entries()) {
+      finish(id, i + 2, i === 3);
+      publish(id, { ...done, retry: undefined, awaitingAsyncWork: false, isCompacting: false, ...extra, stateVersion: (i + 2) as StateVersion });
+      assert.equal(terminal(), undefined);
+    }
+    finish(id, 7);
+    publish(id, { ...done, stateVersion: 6 as StateVersion });
+    assert.equal(terminal(), undefined);
+    publish(id, { ...done, stateVersion: 7 as StateVersion });
+    assert.equal(terminal()?.kind, "completed");
+    finish(id, 8);
+    publish(id, { stateVersion: 8 as StateVersion, lastTurnOutcome: "interrupted", lastTurnError: true });
+    assert.equal(terminal()?.kind, "error");
+  } finally { await port.stop(); }
+});
+
+test("a new review of the same plan or lease gets a distinct reminder", async () => {
+  const { port, publish } = createHarness();
+  const wait = () => port.listResidents!().residents[0]?.attention?.wait;
+  try {
+    await port.start(context);
+    const plan = { status: "review" as const, planReference: "design" };
+    publish("fresh-1", { plan });
+    const first = wait();
+    assert.equal(first?.kind, "plan");
+    publish("fresh-1", { plan, stateVersion: 2 as StateVersion });
+    assert.deepEqual(wait(), first);
+    publish("fresh-1", { plan: { status: "active" }, stateVersion: 3 as StateVersion });
+    publish("fresh-1", { plan, stateVersion: 4 as StateVersion });
+    assert.notEqual(wait()?.id, first?.id);
+    const interaction = (leaseGeneration: number) => ({
+      owner: "gui", request: { kind: "form", interactionId: "form" }, leaseGeneration,
+    } as OperatorStateSnapshot["pendingInteraction"]);
+    publish("fresh-1", { pendingInteraction: interaction(1) });
+    const form = wait();
+    assert.equal(form?.kind, "ask");
+    publish("fresh-1", { pendingInteraction: interaction(2) });
+    assert.notEqual(wait()?.id, form?.id);
+  } finally { await port.stop(); }
+});
+
+test("native PTY demand identifies a new cycle only for a fresh notifiable wait", async () => {
+  const harness = createHarness();
+  const current = () => harness.port.listResidents!().residents[0]?.attention?.wait;
   const wait = { sessionId: "fresh-1", toolCallId: "console-input", command: "python -i", waiting: true, notify: true };
   try {
     await harness.port.start(context);
     harness.publish("fresh-1", { ptyInputWaits: [wait] });
-    harness.publish("fresh-1", { ptyInputWaits: [wait], isStreaming: true });
-    assert.deepEqual(notifications, ["console-input"]);
+    const first = current();
+    assert.equal(first?.itemKey, "console-input");
+    harness.publish("fresh-1", { ptyInputWaits: [wait], isStreaming: true, stateVersion: 2 as StateVersion });
+    assert.deepEqual(current(), first);
     harness.publish("fresh-1", { ptyInputWaits: [] });
     harness.publish("fresh-1", { ptyInputWaits: [{ ...wait, notify: false }] });
-    assert.deepEqual(notifications, ["console-input"]);
+    assert.equal(current(), undefined);
     harness.publish("fresh-1", { ptyInputWaits: [] });
     harness.publish("fresh-1", { ptyInputWaits: [wait] });
-    assert.deepEqual(notifications, ["console-input", "console-input"]);
+    assert.notEqual(current()?.id, first?.id);
   } finally { await harness.port.stop(); }
 });
 

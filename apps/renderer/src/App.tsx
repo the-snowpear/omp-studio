@@ -81,6 +81,9 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   const mdi = useConversationView();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
+  const preview = usePreviewMode().preview;
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
   const tRef = useRef(t);
   tRef.current = t;
   const zhRef = useRef(zh);
@@ -210,7 +213,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   useEffect(() => {
     let cancelled = false;
     const offEvent = client.subscribe({ scope: "all" }, (event) => {
-      if (!mdi?.store.demo) notifyFromEvent(event, tRef.current, notifyContextRef.current);
+      if (!previewRef.current && !mdi?.store.demo) notifyFromEvent(event, tRef.current, notifyContextRef.current);
       if (!cancelled && shouldRecordShellEvent(event)) dispatch({ type: "event", event });
     });
     let lastShell: ClientState | undefined;
@@ -247,7 +250,6 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
     };
   }, [client]);
 
-  const preview = usePreviewMode().preview;
   const draftInteractiveReady = isDraftInteractiveReady(mdi?.document, preview, state.model.workspaces !== undefined);
   const startupReady = (!mdi || mdi.active) && (preview || !state.loading || draftInteractiveReady);
   useEffect(() => { if (startupReady) return revealWorkbenchAfterPaint(); }, [startupReady]);

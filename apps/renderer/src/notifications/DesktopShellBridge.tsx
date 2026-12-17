@@ -4,7 +4,7 @@
  * Mounted once in `App.tsx`:
  * - Syncs persisted desktop shell preferences to Main on startup.
  * - Subscribes to Main-initiated shell actions (notification clicks, tray quick
- *   jumps, tray DND toggle, Main-originated PTY/download notification records).
+ *   jumps, tray DND toggle, Main-originated download notification records).
  * - Projects active app/runtime update download progress into `activityHub` so
  *   both the OS taskbar progress bar and in-app Activity Center reflect it.
  */

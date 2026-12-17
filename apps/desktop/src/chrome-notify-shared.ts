@@ -57,21 +57,26 @@ export interface ChromeNotifyInput {
   readonly target?: DesktopNotificationTarget;
 }
 
-export type DesktopAttentionPhase = "running" | "compacting" | "waiting" | "error";
+export type DesktopAttentionPhase = "completed" | "running" | "compacting" | "waiting" | "error";
 export type DesktopAttentionWaitKind = "approval" | "ask" | "plan" | "pty";
 
 export interface DesktopAttentionSession {
   readonly sessionId: string;
   readonly workspaceId: string;
-  readonly targetId?: string | null;
+  readonly targetId?: string | null | undefined;
   readonly title: string;
-  readonly workspaceName?: string;
+  readonly workspaceName?: string | undefined;
   readonly phase: DesktopAttentionPhase;
-  readonly waitKind?: DesktopAttentionWaitKind;
-  readonly startedAt?: number;
+  readonly waitKind?: DesktopAttentionWaitKind | undefined;
+  readonly startedAt?: number | undefined;
 }
 
 export interface DesktopAttentionSnapshot {
+  readonly unreadSessions: number;
+  readonly unreadWaiting: number;
+  readonly unreadErrors: number;
+  readonly unreadCompleted: number;
+  readonly reminderSeq: number;
   readonly runningCount: number;
   readonly waitingCount: number;
   readonly errorCount: number;
@@ -84,6 +89,11 @@ export interface DesktopAttentionSnapshot {
 }
 
 export const EMPTY_ATTENTION_SNAPSHOT: DesktopAttentionSnapshot = Object.freeze({
+  unreadSessions: 0,
+  unreadWaiting: 0,
+  unreadErrors: 0,
+  unreadCompleted: 0,
+  reminderSeq: 0,
   runningCount: 0,
   waitingCount: 0,
   errorCount: 0,
@@ -92,6 +102,12 @@ export const EMPTY_ATTENTION_SNAPSHOT: DesktopAttentionSnapshot = Object.freeze(
   ptyWaitCount: 0,
   sessions: Object.freeze([]),
 });
+
+export function reminderTone(snapshot: DesktopAttentionSnapshot) {
+  if (!snapshot.unreadSessions) return "idle";
+  if (snapshot.unreadWaiting) return "waiting";
+  return snapshot.unreadErrors ? "error" : "completed";
+}
 
 export type CloseWindowBehavior = "tray" | "quit";
 export type NotifyPolicy = "smart" | "unfocused" | "always";
@@ -131,6 +147,7 @@ export interface DesktopNotificationRecordPayload {
 }
 
 export type DesktopShellAction =
+  | { readonly kind: "window-visibility"; readonly visible: boolean }
   | { readonly kind: "navigate"; readonly target: DesktopNotificationTarget }
   | { readonly kind: "new-chat" }
   | { readonly kind: "toggle-dnd"; readonly enabled: boolean }
@@ -165,7 +182,7 @@ const FOCUS_KINDS = new Set<DesktopNotificationFocusKind>([
   "app-update",
 ]);
 
-const ATTENTION_PHASES = new Set<DesktopAttentionPhase>(["running", "compacting", "waiting", "error"]);
+const ATTENTION_PHASES = new Set<DesktopAttentionPhase>(["completed", "running", "compacting", "waiting", "error"]);
 const WAIT_KINDS = new Set<DesktopAttentionWaitKind>(["approval", "ask", "plan", "pty"]);
 const CLOSE_BEHAVIORS = new Set<CloseWindowBehavior>(["tray", "quit"]);
 const NOTIFY_POLICIES = new Set<NotifyPolicy>(["smart", "unfocused", "always"]);
@@ -233,7 +250,7 @@ export function parseChromeNotifyInput(value: unknown): ChromeNotifyInput | unde
   }
 
   const kind = pickEnum(value.kind, NOTIFICATION_KINDS);
-  const dedupeKey = boundedString(value.dedupeKey, MAX_ID);
+  const dedupeKey = boundedString(value.dedupeKey, 1024);
   const silent = typeof value.silent === "boolean" ? value.silent : undefined;
   const urgency = value.urgency === "normal" || value.urgency === "critical" || value.urgency === "low"
     ? value.urgency
@@ -288,6 +305,11 @@ export function parseAttentionSnapshot(value: unknown): DesktopAttentionSnapshot
     : undefined;
   const focusedSessionId = boundedString(value.focusedSessionId, MAX_ID);
   return {
+    unreadSessions: nonNegativeInt(value.unreadSessions),
+    unreadWaiting: nonNegativeInt(value.unreadWaiting),
+    unreadErrors: nonNegativeInt(value.unreadErrors),
+    unreadCompleted: nonNegativeInt(value.unreadCompleted),
+    reminderSeq: nonNegativeInt(value.reminderSeq, Number.MAX_SAFE_INTEGER),
     runningCount: nonNegativeInt(value.runningCount),
     waitingCount: nonNegativeInt(value.waitingCount),
     errorCount: nonNegativeInt(value.errorCount),
@@ -327,6 +349,7 @@ export function parseDesktopShellPrefsPatch(value: unknown): Partial<DesktopShel
 export function isDesktopShellAction(value: unknown): value is DesktopShellAction {
   if (!isRecord(value)) return false;
   if (value.kind === "new-chat" || value.kind === "open-activity") return true;
+  if (value.kind === "window-visibility") return typeof value.visible === "boolean";
   if (value.kind === "toggle-dnd") return typeof value.enabled === "boolean";
   if (value.kind === "navigate") return parseNotificationTarget(value.target) !== undefined;
   if (value.kind === "notification-record") {

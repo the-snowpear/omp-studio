@@ -1,7 +1,7 @@
 /**
  * Pure, Electron-free desktop notification policy engine.
  *
- * All notification entrypoints (Renderer IPC, PTY wait, managed browser
+ * All notification entrypoints (Renderer IPC, managed browser
  * downloads, first hide-to-tray, repeat quit hint) route through this service
  * for unified DND, focus policy, bounded deduplication, storm cooldown,
  * click-to-focus deep linking, and Renderer inbox mirroring.
@@ -35,10 +35,8 @@ export interface DesktopNotificationServiceOptions {
   readonly isSupported: () => boolean;
   readonly createNotification: (options: NotificationCreateOptions) => NotificationLike;
   readonly isAppFocused: () => boolean;
-  readonly getFocusedSessionId?: () => string | undefined;
   readonly onActivateWindow: () => void;
   readonly onShellAction?: (action: DesktopShellAction) => void;
-  readonly onAttentionCue?: () => void;
   readonly initialPrefs?: DesktopShellPrefs;
   readonly now?: () => number;
 }
@@ -78,6 +76,7 @@ export class DesktopNotificationService {
     options: { readonly mirrorToInbox?: boolean } = {},
   ): boolean {
     const kind: DesktopNotificationKind = input.kind ?? "system";
+    if (kind === "backgroundTask" || kind === "longTask") return false;
     const now = this.#options.now?.() ?? Date.now();
 
     if (!input.force && input.dedupeKey !== undefined) {
@@ -108,8 +107,8 @@ export class DesktopNotificationService {
       if (kind === "download" && !this.#prefs.notifyDownloads) return false;
       if (!this.#passesFocusPolicy(kind, input.activeSession)) return false;
 
-      if (kind !== "system") {
-        const stormKey = `${kind}:${input.target?.sessionId ?? "global"}`;
+      if (kind !== "system" && !(input.dedupeKey && (kind === "taskDone" || URGENT_KINDS.has(kind)))) {
+        const stormKey = `${kind}:${input.target?.targetId ?? "local"}:${input.target?.sessionId ?? "global"}`;
         this.#pruneMap(this.#cooldown, now, STORM_COOLDOWN_MS);
         const lastStorm = this.#cooldown.get(stormKey);
         if (lastStorm !== undefined && now - lastStorm < STORM_COOLDOWN_MS) return false;
@@ -140,41 +139,7 @@ export class DesktopNotificationService {
     });
 
     notification.show();
-    if (URGENT_KINDS.has(kind)) {
-      this.#options.onAttentionCue?.();
-    }
     return true;
-  }
-
-  notifyPtyInputWait(wait: {
-    readonly command: string;
-    readonly waiting: boolean;
-    readonly notify: boolean;
-    readonly sessionId?: string;
-    readonly toolCallId?: string;
-  }): boolean {
-    if (!wait.waiting || !wait.notify) return false;
-    const focusedSessionId = this.#options.getFocusedSessionId?.();
-    const activeSession = Boolean(wait.sessionId && focusedSessionId && wait.sessionId === focusedSessionId);
-    const target: DesktopNotificationTarget = {
-      ...(wait.sessionId ? { sessionId: wait.sessionId } : {}),
-      route: "workbench",
-      panel: "terminal",
-      focusKind: "pty",
-      ...(wait.toolCallId ? { itemKey: wait.toolCallId } : {}),
-    };
-    return this.notify(
-      {
-        kind: "pty",
-        title: desktopText("终端等待输入", "Terminal is waiting for input"),
-        body: wait.command,
-        dedupeKey: `pty:${wait.sessionId ?? ""}:${wait.toolCallId ?? wait.command}`,
-        urgency: "critical",
-        activeSession,
-        target,
-      },
-      { mirrorToInbox: true },
-    );
   }
 
   notifyDownloadComplete(download: {

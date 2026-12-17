@@ -22,13 +22,14 @@ import {
   EMPTY_ATTENTION_SNAPSHOT,
   type DesktopAttentionSession,
   type DesktopAttentionSnapshot,
+  reminderTone,
   type DesktopShellPrefs,
 } from "./chrome-notify-shared.js";
 import type { DesktopTray } from "./types.js";
 
 export const TRAY_HINT_FILE_NAME = "tray-hint-shown";
 
-export type TrayStatusTone = "idle" | "running" | "waiting" | "error";
+export type TrayStatusTone = "idle" | "completed" | "waiting" | "error";
 
 export interface TrayStrings {
   readonly tooltip: string;
@@ -102,10 +103,7 @@ export function trayStrings(locale: string, platform: NodeJS.Platform = process.
 }
 
 export function trayStatusTone(attention: DesktopAttentionSnapshot): TrayStatusTone {
-  if (attention.waitingCount > 0) return "waiting";
-  if (attention.errorCount > 0) return "error";
-  if (attention.runningCount > 0) return "running";
-  return "idle";
+  return reminderTone(attention);
 }
 
 export function formatTrayTooltip(locale: string, attention: DesktopAttentionSnapshot): string {
@@ -113,6 +111,7 @@ export function formatTrayTooltip(locale: string, attention: DesktopAttentionSna
   const waiting = attention.waitingCount;
   const running = attention.runningCount;
   const parts: string[] = [];
+  if (attention.unreadSessions) parts.push(zh ? `${attention.unreadSessions} 个对话有新提醒` : `Unread conversations: ${attention.unreadSessions}`);
   if (waiting > 0) parts.push(zh ? `${waiting} 项待处理` : `${waiting} waiting`);
   if (attention.errorCount > 0) parts.push(zh ? `${attention.errorCount} 项出错` : `${attention.errorCount} error`);
   if (running > 0) parts.push(zh ? `${running} 项运行中` : `${running} running`);
@@ -126,6 +125,7 @@ function sessionPhaseTag(session: DesktopAttentionSession, zh: boolean): string 
     if (session.waitKind === "pty") return zh ? "[终端等待]" : "[Console]";
     return zh ? "[待回答]" : "[Ask]";
   }
+  if (session.phase === "completed") return zh ? "[已完成]" : "[Completed]";
   if (session.phase === "error") return zh ? "[出错]" : "[Error]";
   if (session.phase === "compacting") return zh ? "[压缩中]" : "[Compacting]";
   return zh ? "[运行中]" : "[Running]";
@@ -199,11 +199,11 @@ const MAX_TRAY_SESSIONS = 5;
 function sessionPriority(session: DesktopAttentionSession): number {
   if (session.phase === "waiting") return 0;
   if (session.phase === "error") return 1;
-  return 2;
+  return session.phase === "completed" ? 2 : 3;
 }
 
 function topTraySessions(sessions: readonly DesktopAttentionSession[]): DesktopAttentionSession[] {
-  return sessions.filter(session => session.waitKind !== "pty")
+  return [...sessions]
     .sort((a, b) => sessionPriority(a) - sessionPriority(b))
     .slice(0, MAX_TRAY_SESSIONS);
 }
@@ -233,6 +233,7 @@ export function buildDynamicTrayMenuTemplate(options: {
   const waiting = attention.waitingCount;
   const running = attention.runningCount;
   const summaryParts: string[] = [];
+  if (attention.unreadSessions) summaryParts.push(zh ? `未读对话 ${attention.unreadSessions}` : `Unread chats ${attention.unreadSessions}`);
   if (waiting > 0) summaryParts.push(zh ? `待处理 ${waiting}` : `Waiting ${waiting}`);
   if (attention.errorCount > 0) summaryParts.push(zh ? `出错 ${attention.errorCount}` : `Errors ${attention.errorCount}`);
   if (running > 0) summaryParts.push(zh ? `运行中 ${running}` : `Running ${running}`);
@@ -343,11 +344,9 @@ export function createAppTray(options: {
   const render = (force = false): void => {
     if (tray.isDestroyed()) return;
     const tooltip = formatTrayTooltip(activeLocale, activeAttention);
-    const tone = trayStatusTone(activeAttention);
-    const waitingTotal = activeAttention.waitingCount;
-    const macTitle = platform === "darwin"
-      ? waitingTotal > 0 ? String(waitingTotal) : activeAttention.errorCount > 0 ? "!" : ""
-      : "";
+    const tone = activePrefs.taskbarBadges ? trayStatusTone(activeAttention) : "idle";
+    const count = activePrefs.taskbarBadges ? activeAttention.unreadSessions : 0;
+    const macTitle = platform === "darwin" && count ? (count > 99 ? "99+" : String(count)) : "";
     const fingerprint = JSON.stringify({
       activeLocale,
       tooltip,
@@ -356,7 +355,7 @@ export function createAppTray(options: {
       dnd: activePrefs.notifyDoNotDisturb,
       showSessions: activePrefs.trayShowSessions,
       sessions: activePrefs.trayShowSessions
-        ? topTraySessions(activeAttention.sessions).map((s) => `${s.sessionId}:${s.phase}:${s.waitKind ?? ""}:${s.title}:${s.workspaceName ?? ""}`)
+        ? topTraySessions(activeAttention.sessions).map((s) => `${s.targetId}:${s.sessionId}:${s.phase}:${s.waitKind ?? ""}:${s.title}:${s.workspaceName ?? ""}`)
         : [],
       counts: [activeAttention.runningCount, activeAttention.waitingCount, activeAttention.errorCount],
     });

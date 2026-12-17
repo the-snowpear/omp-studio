@@ -7,8 +7,6 @@ import { type TranslationParams } from "../i18n";
 import { getAppSettings, readLastRoute } from "../settings/appSettings";
 import {
   desktopNotice,
-  notifyAskConfirmation,
-  clearAskConfirmationNotice,
   type NoticeSessionContext,
 } from "../settings/desktopNotice";
 import { type Action, type Route, type SecondaryRoute, type ViewState } from "./types";
@@ -28,36 +26,17 @@ export function initialRouteFromSettings(): Route {
   return "workbench";
 }
 
-/** App 级系统通知：由 ClientEvent 流触发，偏好开关与去重在 desktopNotice 内判断。 */
+/** 命令与同步失败保留在活动中心，回合终止和等待操作由会话协调器处理。 */
 export function notifyFromEvent(
   event: ClientEvent,
   t: (key: string, params?: TranslationParams) => string,
   context: Partial<NoticeSessionContext> = {},
 ): void {
-  if (event.kind === "interaction.required") {
-    const interactionSessionId = event.interaction.sessionId ?? context.sessionId;
-    const isSameSession = !event.interaction.sessionId || event.interaction.sessionId === context.sessionId;
-    notifyAskConfirmation(
-      event.interaction.interactionId,
-      event.interaction.leaseGeneration,
-      event.interaction.title,
-      {
-        ...context,
-        sessionId: interactionSessionId,
-        activeSession: Boolean(context.activeSession && isSameSession),
-      },
-    );
-    return;
-  }
-  if (event.kind === "interaction.resolved") {
-    clearAskConfirmationNotice(event.interactionId, event.leaseGeneration, context.sessionId);
-    return;
-  }
+  // The coordinator owns interaction reminders, including background sessions.
   if (event.kind === "command.receipt" && event.receipt.status === "failed") {
     const head = context.workspaceName ? `${t("shell.commandFailed")} · ${context.workspaceName}` : t("shell.commandFailed");
-    desktopNotice("error", head, event.receipt.error.message, {
+    desktopNotice("diagnostic", head, event.receipt.error.message, {
       dedupeKey: `receipt:${context.targetId ?? "local"}:${event.receipt.requestId}`,
-      urgency: "critical",
       ...(context.workspaceName ? { workspaceName: context.workspaceName } : {}),
       ...(context.sessionTitle ? { sessionTitle: context.sessionTitle } : {}),
       ...(context.activeSession === undefined ? {} : { activeSession: context.activeSession }),
@@ -72,9 +51,8 @@ export function notifyFromEvent(
   }
   if (event.kind === "resync.required") {
     const head = context.workspaceName ? `${t("shell.resyncRequired")} · ${context.workspaceName}` : t("shell.resyncRequired");
-    desktopNotice("error", head, event.reason, {
+    desktopNotice("diagnostic", head, event.reason, {
       dedupeKey: `resync:${context.targetId ?? "local"}:${event.reason}`,
-      urgency: "critical",
       ...(context.workspaceName ? { workspaceName: context.workspaceName } : {}),
       ...(context.activeSession === undefined ? {} : { activeSession: context.activeSession }),
       target: {

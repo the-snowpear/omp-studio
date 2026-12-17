@@ -125,6 +125,7 @@ import { DraftModeRegion } from "../composer/DraftModeRegion";
 import { MessageQueueBar, type QueuedMessage } from "../MessageQueueBar";
 import type { MagicKeyword } from "../composerMode";
 import { RuntimeLossBanner } from "../RuntimeLossBanner";
+import { useViewedConversation } from "../notifications/useActivityCoordinator";
 import { ToastHost } from "../ToastHost";
 import { OmpLogsPanel } from "../panels/OmpLogsPanel";
 import { OutputPanel } from "../panels/OutputPanel";
@@ -823,6 +824,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const cachedBodyReady = selectedSessionId !== undefined && convo.state.identity?.sessionId === selectedSessionId && convo.rows.length > 0;
   const preparationCard = draftWorktree && "state" in draftWorktree ? draftWorktree : undefined;
   const contentLoading = state.loading && !draftInteractiveReady && !cachedBodyReady && !preparationCard;
+  useViewedConversation(executionTarget.id,
+    !preview && workbenchVisible && state.route === "workbench" && (!mdi || mdi.active)
+      && !contentLoading && convo.state.hydrateStatus === "ready" && convo.state.identity?.sessionId === conversationIdentity?.sessionId
+      ? conversationIdentity?.sessionId : undefined);
   const [compactReloadHold, setCompactReloadHold] = useOwnerState(scope, false);
   const compactingNow = compactPending === true || snapshot?.isCompacting === true || compactReloadHold;
   const wasCompactPending = useOwnerRef(scope, false);

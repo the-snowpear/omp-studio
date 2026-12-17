@@ -2,7 +2,7 @@
 import type { spawn } from "node:child_process";
 import type { Socket } from "node:net";
 import type { RuntimeContainmentPort, SessionLeaseStore, WindowsBridgeAclPort, WorkspaceRegistry } from "@omp-studio/studio-host";
-import type { ChatSystemPromptConfig, OperatorStateSnapshot, SessionKind } from "@omp-studio/studio-protocol";
+import type { ChatSystemPromptConfig, SessionKind } from "@omp-studio/studio-protocol";
 import type { DesktopRuntimeSession, DesktopRuntimeSessionContext, DesktopRuntimeSessionPort } from "./host-composition.js";
 import type { HostLog } from "./host-log.js";
 import type { MemoryCredentialProvider } from "./memory-credentials.js";
@@ -31,7 +31,6 @@ export type SingleRuntimeWorkerPort = Pick<
 
 export interface DesktopRuntimeSessionPortOptions {
   readonly chatWorkspace?: DesktopChatWorkspace;
-  readonly onPtyInputWait?: (wait: NonNullable<OperatorStateSnapshot["ptyInputWaits"]>[number]) => void;
   readonly managedBrowser?: boolean;
   readonly memoryCredentials?: MemoryCredentialProvider;
   /** Current registry truth for saved restore identities and diagnostic project names. */

@@ -63,7 +63,6 @@ describe("DesktopNotificationService", () => {
     const created: FakeNotification[] = [];
     const actions: DesktopShellAction[] = [];
     let activated = 0;
-    let cues = 0;
 
     const service = new DesktopNotificationService({
       isSupported: () => true,
@@ -75,7 +74,6 @@ describe("DesktopNotificationService", () => {
       isAppFocused: () => focused,
       onActivateWindow: () => { activated += 1; },
       onShellAction: (action) => actions.push(action),
-      onAttentionCue: () => { cues += 1; },
       now: () => now,
     });
 
@@ -88,7 +86,7 @@ describe("DesktopNotificationService", () => {
     }), false);
     assert.equal(created.length, 0);
 
-    // Focused on another session + urgent confirm -> fires OS popup + attention cue.
+    // Focused on another session + urgent confirm -> fires OS popup.
     assert.equal(service.notify({
       kind: "confirm",
       title: "Approval needed",
@@ -98,7 +96,6 @@ describe("DesktopNotificationService", () => {
       target: { workspaceId: "ws-1", sessionId: "s-2", focusKind: "interaction" },
     }), true);
     assert.equal(created.length, 1);
-    assert.equal(cues, 1);
 
     // Clicking the notification activates main window and sends navigate deep-link.
     created[0]!.trigger("click");
@@ -129,6 +126,8 @@ describe("DesktopNotificationService", () => {
     focused = false;
     now += 5_000;
     assert.equal(service.notify({ kind: "taskDone", title: "Finished", target: { sessionId: "s-1" } }), true);
+    assert.equal(service.notify({ kind: "backgroundTask", title: "Job failed" }), false);
+    assert.equal(service.notify({ kind: "longTask", title: "Still running" }), false);
     service.setPrefs({ ...DEFAULT_DESKTOP_SHELL_PREFS, notifyDoNotDisturb: true });
     now += 5_000;
     assert.equal(service.notify({ kind: "taskDone", title: "Muted", target: { sessionId: "s-1" } }), false);
@@ -146,7 +145,6 @@ describe("DesktopNotificationService", () => {
       createNotification: opts => { const popup = new FakeNotification(opts); popups.push(popup); return popup; },
       onActivateWindow: () => clicks.push("activate"),
       onShellAction: action => clicks.push(action),
-      onAttentionCue: () => assert.fail("an update is not an urgent taskbar interrupt"),
     });
     const target = { focusKind: "app-update", itemKey: "app:2.0.0|runtime:18.0.0-studio.2" } as const;
     const notify = () => service.notify({ kind: "update", title: "Update ready", activeSession: false, target });
@@ -171,7 +169,7 @@ describe("DesktopNotificationService", () => {
     assert.equal(popups[1]?.shown, true);
   });
 
-  test("PTY wait and download notifications mirror to Renderer inbox and respect preferences", () => {
+  test("only Main-originated downloads are mirrored into the inbox", () => {
     const created: FakeNotification[] = [];
     const actions: DesktopShellAction[] = [];
     const service = new DesktopNotificationService({
@@ -182,74 +180,38 @@ describe("DesktopNotificationService", () => {
       onShellAction: (action) => actions.push(action),
     });
 
-    assert.equal(service.notifyPtyInputWait({
-      command: "npm login",
-      waiting: true,
-      notify: true,
-      sessionId: "s-pty",
-      toolCallId: "tc-1",
-    }), true);
+    assert.equal(service.notify({ kind: "pty", title: "Input", target: { sessionId: "s-pty" } }), true);
     assert.equal(service.notifyDownloadComplete({ id: "dl-1", name: "report.pdf", sessionId: "s-1" }), true);
     assert.equal(created.length, 2);
-    assert.equal(actions.filter((a) => a.kind === "notification-record").length, 2);
+    assert.equal(actions.filter((a) => a.kind === "notification-record").length, 1);
 
     // Turning off notifyDownloads suppresses OS popup while still mirroring to inbox.
     service.setPrefs({ ...DEFAULT_DESKTOP_SHELL_PREFS, notifyDownloads: false });
     assert.equal(service.notifyDownloadComplete({ id: "dl-2", name: "archive.zip" }), false);
     assert.equal(created.length, 2);
-    assert.equal(actions.filter((a) => a.kind === "notification-record").length, 3);
+    assert.equal(actions.filter((a) => a.kind === "notification-record").length, 2);
   });
 
-  test("PTY wait suppresses OS popup when user is focused on that session and dedupes inbox replays", () => {
-    let focusedSession: string | undefined = "s-active";
+  test("PTY waits honor focus and settings and route distinct cycles to the terminal", () => {
     const created: FakeNotification[] = [];
     const actions: DesktopShellAction[] = [];
     const service = new DesktopNotificationService({
       isSupported: () => true,
-      createNotification: (opts) => { const n = new FakeNotification(opts); created.push(n); return n; },
+      createNotification: opts => { const n = new FakeNotification(opts); created.push(n); return n; },
       isAppFocused: () => true,
-      getFocusedSessionId: () => focusedSession,
       onActivateWindow: () => {},
-      onShellAction: (action) => actions.push(action),
+      onShellAction: action => actions.push(action),
     });
-
-    // Focused on the same session: smart policy suppresses OS popup, records inbox once.
-    assert.equal(service.notifyPtyInputWait({
-      command: "sudo apt update",
-      waiting: true,
-      notify: true,
-      sessionId: "s-active",
-      toolCallId: "tc-active",
-    }), false);
-    assert.equal(created.length, 0);
-    assert.equal(actions.filter((a) => a.kind === "notification-record").length, 1);
-
-    // Upstream replay of the exact same dedupeKey must NOT append a duplicate inbox record.
-    assert.equal(service.notifyPtyInputWait({
-      command: "sudo apt update",
-      waiting: true,
-      notify: true,
-      sessionId: "s-active",
-      toolCallId: "tc-active",
-    }), false);
-    assert.equal(actions.filter((a) => a.kind === "notification-record").length, 1);
-
-    // Background session PTY wait while app is focused elsewhere -> pops OS toast & targets terminal panel.
-    focusedSession = "s-other";
-    assert.equal(service.notifyPtyInputWait({
-      command: "npm publish",
-      waiting: true,
-      notify: true,
-      sessionId: "s-bg",
-      toolCallId: "tc-bg",
-    }), true);
-    assert.equal(created.length, 1);
+    const target = { targetId: "ssh", sessionId: "s-bg", route: "workbench", panel: "terminal", focusKind: "pty", itemKey: "tc-bg" } as const;
+    const input = { kind: "pty", title: "Input", target } as const;
+    assert.equal(service.notify({ ...input, activeSession: true }), false);
+    assert.equal(service.notify({ ...input, dedupeKey: "wait:1" }), true);
+    assert.equal(service.notify({ ...input, dedupeKey: "wait:1" }), false);
+    assert.equal(service.notify({ ...input, dedupeKey: "wait:2" }), true);
     created[0]!.trigger("click");
-    const navAction = actions.find((a) => a.kind === "navigate");
-    assert.deepEqual(navAction, {
-      kind: "navigate",
-      target: { sessionId: "s-bg", route: "workbench", panel: "terminal", focusKind: "pty", itemKey: "tc-bg" },
-    });
+    assert.deepEqual(actions, [{ kind: "navigate", target }]);
+    service.setPrefs({ ...DEFAULT_DESKTOP_SHELL_PREFS, notifyPtyWait: false });
+    assert.equal(service.notify(input), false);
   });
 });
 
@@ -278,11 +240,11 @@ describe("TaskbarController & PNG icons", () => {
     });
     assert.equal(state(0).overlay, null);
     assert.equal(state(0).progressMode, "none");
-    assert.equal(state(2).overlay?.description, "2 agents running");
+    assert.equal(state(2).overlay, null);
     assert.equal(state(2).progressMode, "indeterminate");
   });
 
-  test("quiet default: normal running stays calm while focused, shows overlay when unfocused, escalates waiting/error", () => {
+  test("only unread conversations drive the overlay, with waiting taking priority", () => {
     const running: DesktopAttentionSnapshot = { ...EMPTY_ATTENTION_SNAPSHOT, runningCount: 2 };
     const focusedRunning = computeTaskbarVisualState({
       attention: running,
@@ -299,19 +261,19 @@ describe("TaskbarController & PNG icons", () => {
       focused: false,
       locale: "zh",
     });
-    assert.equal(unfocusedRunning.overlay?.tone, "running");
+    assert.equal(unfocusedRunning.overlay, null);
     assert.equal(unfocusedRunning.progressMode, "none");
 
     // Waiting takes priority over running and error.
     const waiting = computeTaskbarVisualState({
-      attention: { ...EMPTY_ATTENTION_SNAPSHOT, runningCount: 2, waitingCount: 1, errorCount: 1 },
+      attention: { ...EMPTY_ATTENTION_SNAPSHOT, runningCount: 2, waitingCount: 1, errorCount: 1, unreadSessions: 3, unreadWaiting: 1, unreadErrors: 1, unreadCompleted: 1 },
       prefs: DEFAULT_DESKTOP_SHELL_PREFS,
       focused: false,
       locale: "en",
     });
     assert.equal(waiting.overlay?.tone, "waiting");
     assert.equal(waiting.progressMode, "paused");
-    assert.equal(waiting.badgeLabel, "1");
+    assert.equal(waiting.badgeLabel, "3");
 
     // Disabling badges while enabling taskbarProgress preserves running/determinate progress even alongside waiting/error.
     const progressOnlyRunning = computeTaskbarVisualState({
@@ -350,8 +312,11 @@ describe("TaskbarController & PNG icons", () => {
     ctl.setFocused(false);
     log.length = 0;
 
-    ctl.setAttention({ ...EMPTY_ATTENTION_SNAPSHOT, waitingCount: 1 });
-    assert.ok(log.some((entry) => entry.startsWith("overlay:1 item(s) waiting")));
+    const pending = { ...EMPTY_ATTENTION_SNAPSHOT, waitingCount: 1, ptyWaitCount: 1, unreadSessions: 1, unreadWaiting: 1, reminderSeq: 1 };
+    ctl.setAttention(pending);
+    ctl.setAttention({ ...pending, errorCount: 5 });
+    assert.equal(log.filter(entry => entry === "flash:true").length, 1);
+    assert.ok(log.some((entry) => entry.startsWith("overlay:1 unread conversation")));
     assert.ok(log.includes("progress:paused:1"));
     assert.ok(log.includes("flash:true"));
 
@@ -360,13 +325,26 @@ describe("TaskbarController & PNG icons", () => {
     assert.ok(log.includes("flash:false"));
   });
 
+  test("Linux counts silently during DND and clears read reminders despite live failures", () => {
+    const { surface, log } = fakeSurface();
+    const ctl = createTaskbarController({ platform: "linux", surface, locale: "en",
+      initialPrefs: { ...DEFAULT_DESKTOP_SHELL_PREFS, notifyDoNotDisturb: true } });
+    ctl.setFocused(false);
+    const active = { ...EMPTY_ATTENTION_SNAPSHOT, waitingCount: 1, errorCount: 3, reminderSeq: 1 };
+    ctl.setAttention({ ...active, unreadSessions: 1, unreadCompleted: 1 });
+    assert.ok(log.includes("badgeCount:1"));
+    assert.ok(!log.includes("flash:true"));
+    ctl.setAttention(active);
+    assert.equal(log.filter(entry => entry.startsWith("badgeCount")).at(-1), "badgeCount:0");
+  });
+
   test("macOS controller uses Dock badge and informational bounce", () => {
     const { surface, log } = fakeSurface();
     const ctl = createTaskbarController({ platform: "darwin", surface, locale: "en" });
     ctl.setFocused(false);
     log.length = 0;
 
-    ctl.setAttention({ ...EMPTY_ATTENTION_SNAPSHOT, errorCount: 2 });
+    ctl.setAttention({ ...EMPTY_ATTENTION_SNAPSHOT, unreadSessions: 2, unreadErrors: 2, reminderSeq: 1 });
     assert.ok(log.includes("dockBadge:2"));
     assert.ok(log.includes("bounce:informational"));
   });
@@ -377,9 +355,9 @@ describe("TaskbarController & PNG icons", () => {
     // IHDR width and height at bytes 16..23
     assert.equal(png.readUInt32BE(16), 32);
     assert.equal(png.readUInt32BE(20), 32);
-    const runningDot = renderTaskbarOverlayPng("running", 0);
-    assert.equal(runningDot.readUInt32BE(16), 32);
-    assert.equal(runningDot.readUInt32BE(20), 32);
+    const completedDot = renderTaskbarOverlayPng("completed", 0);
+    assert.equal(completedDot.readUInt32BE(16), 32);
+    assert.equal(completedDot.readUInt32BE(20), 32);
     const blank = new Uint8Array(16 * 16 * 4);
     const stamped = stampBgraStatusDot(blank, 16, 16, "error");
     assert.equal(stamped.length, blank.length);
@@ -445,6 +423,16 @@ describe("Enhanced Tray, closeWindowBehavior, and shell-prefs persistence", () =
       assert.match(menuItems[1]?.label ?? "", /待审批.*Needs approval/u);
       menuItems[1]?.click?.();
       assert.deepEqual(openedSessions, ["s-wait"]);
+
+      tray.setAttention?.({
+        ...EMPTY_ATTENTION_SNAPSHOT,
+        unreadSessions: 1, unreadCompleted: 1, reminderSeq: 1,
+        sessions: [{ sessionId: "s-done", targetId: "remote", workspaceId: "ws", title: "Result", phase: "completed" }],
+      });
+      assert.match(toolTip, /1 个对话有新提醒/u);
+      assert.match(menuItems[1]?.label ?? "", /已完成.*Result/u);
+      menuItems[1]?.click?.();
+      assert.deepEqual(openedSessions, ["s-wait", "s-done"]);
 
       const dndItem = menuItems.find((item) => item.type === "checkbox");
       assert.ok(dndItem);

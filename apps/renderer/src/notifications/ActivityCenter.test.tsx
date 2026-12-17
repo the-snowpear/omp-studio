@@ -13,9 +13,8 @@ import { LocalSettings } from "../settings/LocalSettings";
 import type { SettingsCtl } from "../settings/tabs";
 import {
   __resetAskConfirmationNoticeForTests,
-  notifyAskConfirmation,
+  notifyWaiting,
   notifyBackgroundTaskEvent,
-  notifyPlanReview,
   notifyTaskCompleted,
   notifyTurnError,
 } from "../settings/desktopNotice";
@@ -27,7 +26,7 @@ import { ActivityCenter } from "./ActivityCenter";
 import { DesktopShellBridge } from "./DesktopShellBridge";
 import { activityHub, type DesktopAttentionSnapshot, type DesktopShellAction } from "./activityStore";
 import { SERVICE_DISMISSAL_PREFIX } from "./serviceDismissals";
-import { useActivityCoordinator, type ActivityCoordinatorInput } from "./useActivityCoordinator";
+import { useActivityCoordinator, useViewedConversation, type ActivityCoordinatorInput } from "./useActivityCoordinator";
 
 beforeEach(() => {
   activityHub.resetForTests();
@@ -42,7 +41,28 @@ afterEach(() => {
   for (const key of Object.keys(localStorage)) if (key.startsWith(SERVICE_DISMISSAL_PREFIX)) localStorage.removeItem(key);
   activityHub.resetForTests();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
+
+const attention = () => activityHub.toDesktopAttentionSnapshot();
+
+function Viewer({ targetId }: { targetId: string | null }) {
+  useViewedConversation(targetId, "s");
+  return null;
+}
+
+function Harness({ row, targetId = null, preview = false, zh = true, runtimeStatus = "connected", snapshot }: {
+  row: unknown; targetId?: string | null; preview?: boolean; zh?: boolean; runtimeStatus?: string;
+  snapshot?: ActivityCoordinatorInput["snapshot"];
+}) {
+  const residentRows = row ? [row as ActivityCoordinatorInput["residentRows"][number]] : [];
+  useActivityCoordinator({
+    isTargetOwner: true, ownerId: "doc", preview, zh, targetId, runtimeStatus, snapshot,
+    residentModel: row === undefined ? undefined : { residents: residentRows, generatedAt: "t" }, residentRows,
+    workspaces: undefined, selectedWorkspaceId: "ws", projectHistories: {}, notifyLongTasks: false, notifyLongTaskMinutes: 5,
+  });
+  return null;
+}
 
 describe("ActivityCenter & unified notification hub", () => {
   it("shows live background sessions and inbox items, navigates on click, toggles DND, and hot-switches zh -> en -> zh", () => {
@@ -82,10 +102,11 @@ describe("ActivityCenter & unified notification hub", () => {
         },
       ]);
       // Concurrent multi-session asks must not clobber each other's dedupe keys.
-      notifyAskConfirmation("int-1", 1, "Run npm test", { zh: true, sessionId: "s-wait", workspaceId: "ws-1", workspaceName: "omp-studio", sessionTitle: "Fix auth flow" });
-      notifyAskConfirmation("int-2", 1, "Write file", { zh: true, sessionId: "s-other", workspaceId: "ws-1", workspaceName: "omp-studio" });
-      notifyAskConfirmation("int-1", 1, "Run npm test", { zh: true, sessionId: "s-wait", workspaceId: "ws-1", workspaceName: "omp-studio", sessionTitle: "Fix auth flow" });
-      notifyPlanReview({ zh: true, sessionId: "s-plan", workspaceId: "ws-1", workspaceName: "omp-studio", sessionTitle: "Migration plan" }, "p-1");
+      for (const id of ["s-wait", "s-other", "s-wait"]) {
+        notifyWaiting({ zh: true, sessionId: id, workspaceId: "ws-1", workspaceName: "omp-studio" },
+          { kind: "approval", id: "approval:1", itemKey: "int-1" });
+      }
+      notifyWaiting({ zh: true, sessionId: "s-plan", workspaceId: "ws-1", workspaceName: "omp-studio", sessionTitle: "Migration plan" }, { kind: "plan", id: "p-1" });
       notifyTurnError({ zh: true, sessionId: "s-err", workspaceId: "ws-1", workspaceName: "omp-studio", sessionTitle: "Broken run" }, "Network error");
 
       expect(notifyMock).toHaveBeenCalledTimes(4);
@@ -218,7 +239,8 @@ describe("ActivityCenter & unified notification hub", () => {
       notifyFromEvent(receiptEvent, (k) => k, { zh: true, targetId: null, workspaceId: "ws-1", sessionId: "s-1" });
       notifyFromEvent(receiptEvent, (k) => k, { zh: true, targetId: null, workspaceId: "ws-1", sessionId: "s-1" });
       expect(activityHub.getSnapshot().inbox.length).toBe(1);
-      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect(notifyMock).not.toHaveBeenCalled();
+      expect(activityHub.toDesktopAttentionSnapshot().unreadSessions).toBe(0);
 
       // Sliding 3s cooldown across an epoch boundary (2995ms -> 3005ms) still dedupes, then allows after 3s.
       const nowSpy = vi.spyOn(Date, "now");
@@ -255,77 +277,128 @@ describe("ActivityCenter & unified notification hub", () => {
     expect(snap.runningCount).toBe(1);
   });
 
-  it("clears focusedSessionId on secondary routes and keeps background SSH target alive when focus switches", () => {
-    const notifyMock = vi.fn(async () => true);
-    const prevChrome = globalThis.ompStudioChrome;
-    globalThis.ompStudioChrome = {
-      ...(prevChrome ?? {}),
-      notify: notifyMock,
-      syncAttention: vi.fn(async () => undefined),
-    } as typeof globalThis.ompStudioChrome;
+  it("counts only fresh, verified endings, isolated by target, and reads only a visible conversation", () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const notify = vi.fn();
+    vi.stubGlobal("ompStudioChrome", { notify, syncAttention: vi.fn() });
+    const idle = { phase: "idle" as const, sessionId: "s", workspaceId: "ws", pendingMessages: 0, lastActivityAt: "t" };
+    const run = { ...idle, phase: "running", attention: {} };
+    const done = { ...idle, attention: { terminal: { id: "1", kind: "completed" } } };
+    const error = { ...idle, lastTurnError: true, attention: { terminal: { id: "2", kind: "error" } } };
+    const renderRows = (row: unknown, viewed?: string | null, preview = false) => <>
+      <Harness row={row} targetId={null} preview={preview} />
+      <Harness row={row} targetId="ssh" preview={preview} />
+      {viewed !== undefined && <Viewer targetId={viewed} />}
+    </>;
+    const view = render(renderRows(run));
+    view.rerender(renderRows({ ...idle, lastTurnError: true, attention: {} }));
+    expect(notify).not.toHaveBeenCalled();
+    view.rerender(renderRows(done));
+    expect(attention()).toMatchObject({ unreadSessions: 2, unreadCompleted: 2, reminderSeq: 2 });
+    expect(notify).toHaveBeenCalledTimes(2);
+    activityHub.navigate({ sessionId: "s", targetId: "ssh" });
+    expect(attention().unreadSessions).toBe(2);
+    view.rerender(renderRows(done, null));
+    expect(attention().unreadSessions).toBe(1);
+    expect(attention().sessions[0]).toMatchObject({ targetId: "ssh", phase: "completed" });
+    view.rerender(renderRows(error, null));
+    expect(attention()).toMatchObject({ unreadSessions: 1, unreadErrors: 1, reminderSeq: 3 });
+    view.rerender(renderRows(error, "ssh"));
+    expect(attention().unreadSessions).toBe(0);
+    view.rerender(renderRows(done, undefined, true));
+    view.rerender(renderRows(done));
+    expect(attention().reminderSeq).toBe(3);
+  });
 
-    function CoordinatorHarness(props: ActivityCoordinatorInput) {
-      useActivityCoordinator(props);
-      return null;
-    }
+  it("keeps the selected conversation unread while minimized even if the document reports focus", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const notify = vi.fn();
+    vi.stubGlobal("ompStudioChrome", { notify, syncAttention: vi.fn() });
+    const ui = (terminal?: string) => <>
+      <Viewer targetId={null} />
+      <Harness row={{ sessionId: "s", workspaceId: "ws", phase: terminal ? "idle" : "running",
+        attention: terminal ? { terminal: { id: terminal, kind: "completed" } } : {} }} />
+    </>;
+    const view = render(ui());
+    activityHub.handleDesktopAction({ kind: "window-visibility", visible: false });
+    view.rerender(ui("one"));
+    expect(attention().unreadCompleted).toBe(1);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ activeSession: false }));
+    activityHub.handleDesktopAction({ kind: "window-visibility", visible: true });
+    await waitFor(() => expect(attention().unreadSessions).toBe(0));
+    view.rerender(ui("two"));
+    expect(attention().unreadSessions).toBe(0);
+  });
 
-    try {
-      const sshResident = {
-        sessionId: "s-ssh",
-        workspaceId: "ws-ssh",
-        title: "Remote build",
-        phase: "running",
-        lastActivityAt: new Date().toISOString(),
-      } as unknown as ActivityCoordinatorInput["residentRows"][number];
+  it("never replays terminal history after disconnect or removal and ignores ambiguous legacy idle", () => {
+    const notify = vi.fn();
+    vi.stubGlobal("ompStudioChrome", { notify, syncAttention: vi.fn() });
+    const done = { sessionId: "s", workspaceId: "ws", phase: "idle", attention: { terminal: { id: "t", kind: "completed" } } };
+    const view = render(<Harness row={done} />);
+    view.rerender(<Harness row={{ ...done, phase: "running" }} />);
+    view.rerender(<Harness row={null} runtimeStatus="disconnected" />);
+    view.rerender(<Harness row={done} />);
+    view.rerender(<Harness row={{ ...done, phase: "running" }} />);
+    view.rerender(<Harness row={null} />);
+    const legacy = (data: object) => <Harness row={undefined}
+      snapshot={{ sessionId: "old", stateVersion: 7, ...data } as ActivityCoordinatorInput["snapshot"]} />;
+    view.rerender(legacy({ isStreaming: true }));
+    view.rerender(legacy({ isStreaming: false }));
+    view.rerender(legacy({ isStreaming: true }));
+    view.rerender(legacy({ lastTurnOutcome: "interrupted", lastTurnError: false }));
+    expect(notify).not.toHaveBeenCalled();
+    expect(attention().unreadSessions).toBe(0);
+    view.rerender(legacy({ isStreaming: true }));
+    view.rerender(legacy({ lastTurnOutcome: "completed" }));
+    expect(attention().unreadCompleted).toBe(1);
+  });
 
-      const baseProps: ActivityCoordinatorInput = {
-        isFocusedWindow: true,
-        isTargetOwner: true,
-        ownerId: "doc-ssh",
-        route: "workbench",
-        preview: false,
-        zh: true,
-        targetId: "ssh-prod",
-        runtimeStatus: "connected",
-        snapshot: { sessionId: "s-ssh", sessionTitle: "Remote build" } as ActivityCoordinatorInput["snapshot"],
-        residentModel: { generatedAt: new Date().toISOString(), residents: [sshResident] } as unknown as ActivityCoordinatorInput["residentModel"],
-        residentRows: [sshResident],
-        workspaces: undefined,
-        selectedWorkspaceId: "ws-ssh",
-        focusedSessionId: "s-ssh",
-        projectHistories: {},
-        notifyLongTasks: false,
-        notifyLongTaskMinutes: 5,
-      };
+  it("keeps read waits acknowledged across handoff, language changes and inbox eviction", () => {
+    const notify = vi.fn();
+    vi.stubGlobal("ompStudioChrome", { notify, syncAttention: vi.fn() });
+    const pending = (id: string, kind = "approval") => ({
+      sessionId: "s", workspaceId: "ws", phase: "waiting", waitKind: kind,
+      attention: { wait: { id, kind } },
+    });
+    const view = render(<Harness row={pending("one")} />);
+    for (let i = 0; i < 51; i++) activityHub.pushNotification({ kind: "download", title: String(i) });
+    expect(attention()).toMatchObject({ unreadSessions: 1, unreadWaiting: 1 });
+    activityHub.markSessionRead("s", null);
+    view.rerender(<Harness key="new-owner" row={pending("one")} zh={false} />);
+    expect(attention()).toMatchObject({ unreadSessions: 0, waitingCount: 1 });
+    expect(notify).toHaveBeenCalledTimes(1);
+    view.rerender(<Harness key="new-owner" row={pending("two")} />);
+    expect(notify).toHaveBeenCalledTimes(2);
+    activityHub.markAllRead();
+    view.rerender(<Harness key="new-owner" row={pending("two")} />);
+    expect(attention().unreadSessions).toBe(0);
+    view.rerender(<Harness key="new-owner" row={pending("plan1", "plan")} />);
+    expect(attention().unreadSessions).toBe(1);
+    view.rerender(<Harness key="new-owner" row={{ sessionId: "s", workspaceId: "ws", phase: "running", attention: {} }} />);
+    expect(attention().unreadSessions).toBe(0);
+    view.rerender(<Harness key="new-owner" row={pending("plan2", "plan")} />);
+    expect(attention().reminderSeq).toBe(4);
+  });
 
-      const view = render(<CoordinatorHarness {...baseProps} />);
-      expect(activityHub.getSnapshot().focusedSessionId).toBe("s-ssh");
-      expect(activityHub.getSnapshot().runningCount).toBe(1);
-
-      // Navigating to Settings clears focusedSessionId so smart mode won't silence errors/approvals.
-      view.rerender(<CoordinatorHarness {...baseProps} route="settings" />);
-      expect(activityHub.getSnapshot().focusedSessionId).toBeUndefined();
-
-      // Switching focus to another MDI window (isFocusedWindow=false, isTargetOwner still true)
-      // must keep target:ssh-prod alive in activityHub AND fire completion with activeSession=false.
-      const idleResident = { ...sshResident, phase: "idle" } as unknown as ActivityCoordinatorInput["residentRows"][number];
-      view.rerender(<CoordinatorHarness {...baseProps} isFocusedWindow={false} route="workbench" />);
-      expect(activityHub.getSnapshot().runningCount).toBe(1);
-      expect(activityHub.getSnapshot().sessions[0]?.sessionId).toBe("s-ssh");
-
-      view.rerender(
-        <CoordinatorHarness
-          {...baseProps}
-          isFocusedWindow={false}
-          route="workbench"
-          residentModel={{ generatedAt: new Date().toISOString(), residents: [idleResident] } as unknown as ActivityCoordinatorInput["residentModel"]}
-          residentRows={[idleResident]}
-        />,
-      );
-      expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ kind: "taskDone", activeSession: false }));
-    } finally {
-      globalThis.ompStudioChrome = prevChrome;
-    }
+  it("counts PTY once, honors mute independently and leaves failed jobs in the inbox", () => {
+    const notify = vi.fn();
+    vi.stubGlobal("ompStudioChrome", { notify, syncAttention: vi.fn() });
+    const wait = (id: string) => ({ sessionId: "s", workspaceId: "ws", phase: "running",
+      attention: { ptyWaiting: true, wait: { id, kind: "pty", itemKey: "cmd" } } });
+    updateAppSettings({ notifyPtyWait: false });
+    const view = render(<Harness row={wait("1")} />);
+    expect(attention()).toMatchObject({ unreadSessions: 1, waitingCount: 1, ptyWaitCount: 1 });
+    activityHub.clearInbox();
+    updateAppSettings({ notifyPtyWait: true, notifyDoNotDisturb: true });
+    view.rerender(<Harness row={wait("2")} />);
+    notifyBackgroundTaskEvent({ zh: true, sessionId: "s" }, { key: "build", label: "build", kind: "job", failed: true });
+    expect(attention()).toMatchObject({ unreadSessions: 1, unreadWaiting: 1, reminderSeq: 2 });
+    expect(notify).not.toHaveBeenCalled();
+    updateAppSettings({ notifyDoNotDisturb: false });
+    notifyBackgroundTaskEvent({ zh: true, sessionId: "s" }, { key: "service", label: "service", kind: "service", failed: true });
+    view.rerender(<Harness row={wait("3")} />);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "pty", target: expect.objectContaining({ panel: "terminal", itemKey: "cmd" }) }));
   });
 
   it("defers cross-target navigation until the target navigator mounts and cancels cleanly on failure", () => {
@@ -819,6 +892,7 @@ describe("LocalSettings taskbar & notification controls", () => {
       const view = render(ui("zh"));
       expect(screen.getByText("任务栏与系统托盘")).toBeTruthy();
       expect(screen.getByText("系统通知")).toBeTruthy();
+      expect(screen.getByRole("switch", { name: "未读对话角标" })).toBeTruthy();
 
       fireEvent.click(screen.getByRole("switch", { name: "免打扰模式" }));
       expect(getAppSettings().notifyDoNotDisturb).toBe(true);
@@ -826,6 +900,7 @@ describe("LocalSettings taskbar & notification controls", () => {
 
       view.rerender(ui("en"));
       expect(screen.getByText("Taskbar & System Tray")).toBeTruthy();
+      expect(screen.getByRole("switch", { name: "Unread conversation badges" })).toBeTruthy();
       expect(screen.getByRole("switch", { name: "Do Not Disturb" }).getAttribute("aria-checked")).toBe("true");
 
       fireEvent.click(screen.getByRole("button", { name: "Send Test Notification" }));

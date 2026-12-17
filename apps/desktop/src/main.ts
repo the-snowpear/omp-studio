@@ -80,7 +80,7 @@ import {
 } from "./chrome-notify-shared.js";
 import {
   createElectronNotificationService,
-  notifyPtyInputWait,
+  isDesktopFocused,
   registerChromeNotifyIpc,
   setActiveNotificationService,
 } from "./chrome-notify.js";
@@ -320,7 +320,6 @@ export async function main(): Promise<void> {
     packaged: app.isPackaged,
     ...(runtimeInstallLayout ? { installLayout: runtimeInstallLayout } : {}),
   }, {
-    onPtyInputWait: notifyPtyInputWait,
     startupProgress,
     memoryCredentials: localMemoryCredentialProvider(memoryCredentials, "local"),
     loginEnvironment,
@@ -726,11 +725,8 @@ export async function main(): Promise<void> {
   };
 
   const notificationService = createElectronNotificationService({
-    isAppFocused: () => BrowserWindow.getFocusedWindow() !== null,
-    getFocusedSessionId: () => latestAttention?.focusedSessionId,
     onActivateWindow: showMainWindow,
     onShellAction: sendShellAction,
-    onAttentionCue: () => taskbarController?.requestAttentionCue(),
     initialPrefs: shellPrefs,
   });
   setActiveNotificationService(notificationService);
@@ -984,7 +980,7 @@ export async function main(): Promise<void> {
       }),
     });
     const onAppFocusChange = (): void => {
-      taskbarController?.setFocused(BrowserWindow.getFocusedWindow() !== null);
+      taskbarController?.setFocused(isDesktopFocused());
     };
     app.on("browser-window-focus", onAppFocusChange);
     app.on("browser-window-blur", onAppFocusChange);
@@ -1067,6 +1063,8 @@ export async function main(): Promise<void> {
     });
     const refreshWindowVisibility = () => {
       const visible = windowSurface.isVisible() && !windowSurface.isMinimized();
+      onAppFocusChange();
+      sendShellAction({ kind: "window-visibility", visible });
       const id = window.webContents.id;
       dictationAudio.setVisible(id, visible);
       if (!visible) { liveAudio.disposeWindow(id); browserObservation.disposeWindow(id); prediction.disposeWindow(id); }
