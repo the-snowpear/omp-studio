@@ -3812,7 +3812,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const browserReveal = useLiveBrowserReopen({
     client,
     sessionId: pureChat ? undefined : browserChatId,
-    available: !pureChat && hubRuntimeConnected && state.clientState?.connection.resyncRequired !== true,
+    available: !pureChat && browserChatId === snapshot?.sessionId && hubRuntimeConnected && state.clientState?.connection.resyncRequired !== true,
     capabilities,
     agentBusy: snapshot?.isStreaming === true,
   });

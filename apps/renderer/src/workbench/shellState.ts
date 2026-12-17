@@ -34,6 +34,9 @@ export function notifyFromEvent(
 ): void {
   // The coordinator owns interaction reminders, including background sessions.
   if (event.kind === "command.receipt" && event.receipt.status === "failed") {
+    // Directory reads are background work. Their owning pane handles failures,
+    // including receipts that arrive after the user has switched conversations.
+    if (event.receipt.commandName === "browser.tabs.get") return;
     const head = context.workspaceName ? `${t("shell.commandFailed")} · ${context.workspaceName}` : t("shell.commandFailed");
     desktopNotice("diagnostic", head, event.receipt.error.message, {
       dedupeKey: `receipt:${context.targetId ?? "local"}:${event.receipt.requestId}`,

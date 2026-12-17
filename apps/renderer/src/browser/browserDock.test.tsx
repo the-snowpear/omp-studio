@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { ClientBootstrap, StudioClient } from "@omp-studio/client-contract";
 import type { ManagedBrowserApi, ManagedBrowserCommand, ManagedBrowserEvent, ManagedBrowserPage, ManagedBrowserState } from "@omp-studio/studio-protocol";
 import { DockProvider } from "../dock/DockContext";
 import { DockGroupRegion } from "../dock/DockRegions";
@@ -179,4 +180,42 @@ it("finds the page an Agent is already debugging under the service base URL", as
   act(() => { expect(routeBrowserLink("http://localhost:5173/app/", true, { reuse: true, reuseKey: "agent-server", sessionId: "chat", preview: false })).toBe(true); });
   await waitFor(() => expect(browser.commands.some(command => command.action === "select" && command.pageId === "dev")).toBe(true));
   expect(browser.commands.some(command => command.action === "create" || command.action === "take")).toBe(false);
+});
+
+it("restores a pinned native tab from A without querying A through B's Runtime", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const scope = { target: "local", project: "project", session: "A" };
+  const panel = browserPagePanelId("A", "docs");
+  const store = new DockStore(localStorage);
+  store.switchScope(scope, false);
+  store.dispatch({ type: "browser-page-open", panel, descriptor: { sessionId: "A", pageId: "docs", title: "Docs" }, reveal: true });
+  store.dispatch({ type: "move", panels: [panel], target: { region: "float" } });
+  store.setPin(store.getSnapshot().layout.floats[0]!.id, "application");
+  store.flush();
+  store.dispose();
+  const restored = new DockStore(localStorage);
+  restored.switchScope({ ...scope, session: "B" }, false);
+  const command = vi.fn(async () => ({ requestId: "tabs" }));
+  const client = { command, getState: () => ({ commands: { tabs: { status: "completed", result: { result: { tabs: [] } } } } }) } as unknown as StudioClient;
+  const capabilities = { capabilities: [{ id: "browser.native.open", grade: "available" }] } as unknown as ClientBootstrap["capabilityManifest"];
+  const view = render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+    <DockProvider definitions={WORKBENCH_PANELS} store={restored}>
+      <BrowserDockInstances client={client} sessionId="B" available capabilities={capabilities} remote={false} onReferences={() => {}} />
+    </DockProvider>
+  </PreviewModeProvider></I18nProvider>);
+  try {
+    await act(async () => {});
+    expect(command.mock.calls).toEqual([["browser.tabs.get", { sessionId: "B" }]]);
+    expect(restored.getSnapshot().layout.browserPages[panel]?.sessionId).toBe("A");
+  } finally { view.unmount(); restored.dispose(); }
+});
+
+it("does not copy A's browser pages into B while the dock switches ahead of React", async () => {
+  const browser = fakeBrowser({ sessionId: "chat", pages: [page("docs", { title: "Docs" })], activePageId: "docs",
+    spaces: [], control: "agent", connection: "connected", settings: { maxTabs: 16, downloadDirectory: "", askDownloadLocation: false },
+    downloads: [], permissions: [] });
+  const store = mount(browser);
+  await screen.findByRole("tab", { name: /Docs/ });
+  act(() => store.switchScope({ target: "local", project: "project", session: "B" }, false));
+  expect(store.getSnapshot().layout.browserPages[browserPagePanelId("chat", "docs")]).toBeUndefined();
 });

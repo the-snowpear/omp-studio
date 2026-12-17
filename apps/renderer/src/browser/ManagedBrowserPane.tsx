@@ -23,7 +23,7 @@ export function useBrowserCopy(): Copy {
   return useCallback((zh: string, en: string) => resolvedLanguage === "zh" ? zh : en, [resolvedLanguage]);
 }
 
-export function useChatBrowser(sessionId: string | undefined, nativeClient?: StudioClient): { session: BrowserSession | null; snap: BrowserSessionSnapshot } {
+export function useChatBrowser(sessionId: string | undefined, nativeClient?: StudioClient, cachedOnly = false): { session: BrowserSession | null; snap: BrowserSessionSnapshot } {
   const { preview } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
   const api = useSurfaceChrome()?.managedBrowser;
@@ -32,7 +32,7 @@ export function useChatBrowser(sessionId: string | undefined, nativeClient?: Stu
   useEffect(() => {
     if (preview && session) void session.read();
   }, [preview, session, resolvedLanguage]);
-  return { session, snap: useBrowserSession(session) };
+  return { session, snap: useBrowserSession(session, cachedOnly) };
 }
 
 function Bars({ session, snap, pageId, copy, find, findInput, onFind }: {
@@ -78,8 +78,9 @@ export function ManagedBrowserPane({ client, nativeClient, sessionId, pageId, vi
 }) {
   const { preview, marks } = usePreviewMode();
   const copy = useBrowserCopy();
-  const { session, snap } = useChatBrowser(sessionId, nativeClient);
-  useBrowserWatch(session, visible);
+  const paused = foreign && !!nativeClient && !preview;
+  const { session, snap } = useChatBrowser(sessionId, nativeClient, paused);
+  useBrowserWatch(session, visible && !paused);
   const page = snap.state?.pages.find(item => item.id === pageId);
   const api = useSurfaceChrome()?.managedBrowser, document = useSurfaceDocument();
   const surfaceId = useId();
@@ -88,7 +89,7 @@ export function ManagedBrowserPane({ client, nativeClient, sessionId, pageId, vi
   const [find, setFind] = useState<string | null>(null);
   const nativePage = !!page?.descriptor && page.descriptor.transport !== "embedded";
   const inspect = view === "activity" ? "console" : view === "console" || view === "network" || view === "downloads" ? view : undefined;
-  const native = useNativeBrowserObservation({ client: nativeClient, session, page, visible: visible && (nativePage && (view === "page" || !!inspect) || !!page?.descriptor && (view === "activity" || view === "downloads")), capture: view === "page", inspection: inspect });
+  const native = useNativeBrowserObservation({ client: nativeClient, session, page, visible: visible && !paused && (nativePage && (view === "page" || !!inspect) || !!page?.descriptor && (view === "activity" || view === "downloads")), capture: view === "page", inspection: inspect });
   const human = nativePage ? native.state?.control === "human" : snap.state?.control === "human";
   const nativeControl: BrowserControlPresentation | undefined = nativePage ? { control: native.state?.control ?? "agent", available: native.available && !native.connecting && !native.paused && !!native.state && page!.descriptor!.capabilities.control,
     reason: page!.descriptor!.capabilities.reasons.control ?? copy("先连接同页观察，接管会等待原生动作结束", "Connect same-page viewing first; takeover waits for the native action"), viewer: native.viewer,
@@ -113,6 +114,12 @@ export function ManagedBrowserPane({ client, nativeClient, sessionId, pageId, vi
     return () => document.removeEventListener("keydown", key);
   }, [snap.picking, pageId, session, document]);
   let content;
+  if (paused && (!page || nativePage)) {
+    return <section className="managed-browser" hidden={!visible} aria-label={copy("对话浏览器", "Chat browser")}>
+      <div className="mb-state" role="status"><Icon name="globe" /><strong>{copy("浏览器已暂停", "Browser paused")}</strong>
+        <p>{copy("切回此页签所属的对话后自动恢复。", "Return to the conversation that owns this tab to resume.")}</p></div>
+    </section>;
+  }
   if (!session) content = <BrowserPageState kind="read-failed" copy={copy} />;
   else if (!snap.state) content = <BrowserPageState kind={snap.readFailed ? "read-failed" : "loading"} copy={copy} {...(snap.readFailed ? { onRetry: () => void session.read() } : {})} />;
   else if (!page) content = <BrowserPageState kind="closed" copy={copy} />;

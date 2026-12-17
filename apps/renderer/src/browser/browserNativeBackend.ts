@@ -1,6 +1,6 @@
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { BrowserObservationResultMap, ManagedBrowserApi, ManagedBrowserCommand, ManagedBrowserEvent, ManagedBrowserPage, ManagedBrowserState, StudioBrowserTab } from "@omp-studio/studio-protocol";
-import { waitReceipt } from "../hostError";
+import { hostErrorMessage, waitReceipt } from "../hostError";
 import type { BrowserBackend, BrowserPageController } from "./browserSessions";
 
 export const browserAddress = (value: string): string => value === "about:blank" ? value : new URL(/^[a-z][a-z0-9+.-]*:\/\//iu.test(value) ? value : `http://${value}`).href;
@@ -8,6 +8,37 @@ export const browserAddress = (value: string): string => value === "about:blank"
 export function nativeBrowserPage(tab: StudioBrowserTab, sessionId: string): ManagedBrowserPage {
   return { id: tab.id, sessionId, spaceId: "", title: tab.title, url: tab.url, status: "ready", canGoBack: false, canGoForward: false,
     zoom: 1, devtools: false, descriptor: tab };
+}
+
+/** One outstanding directory read. A blocked session needs a new binding,
+ * not another timer. Transient failures back off until the next success. */
+export function watchBrowserDirectory(
+  read: () => Promise<void>,
+  report: (cause: unknown) => void,
+): () => void {
+  let active = true;
+  let timer: number | undefined;
+  let delay = 2000;
+  let lastError: string | undefined;
+  const poll = async () => {
+    try {
+      await read();
+      delay = 2000;
+      lastError = undefined;
+    } catch (cause) {
+      if (!active) return;
+      const message = hostErrorMessage(cause, String(cause));
+      if (message !== lastError) report(cause);
+      lastError = message;
+      // Host maps COMMAND_BLOCKED to INVALID_ARGUMENT on the public client.
+      const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+      if (code === "COMMAND_BLOCKED" || code === "INVALID_ARGUMENT") return;
+      delay = Math.min(delay * 2, 60_000);
+    }
+    if (active) timer = window.setTimeout(poll, delay);
+  };
+  void poll();
+  return () => { active = false; window.clearTimeout(timer); };
 }
 
 /** Joins real native targets with the explicitly selected local embedded adapter. It never reopens a page to display it. */
@@ -20,8 +51,7 @@ export function createNativeBrowserBackend(client: StudioClient, api?: ManagedBr
   const patches = new Map<string, Partial<ManagedBrowserPage>>();
   const controllers = new Map<string, BrowserPageController>();
   const listeners = new Set<(event: ManagedBrowserEvent) => void>();
-  const watches = new Map<string, { count: number; timer?: number | undefined; reading: boolean }>();
-  const clock: Window = window;
+  const watches = new Map<string, { count: number; stop: () => void }>();
   const signatures = new Map<string, string>();
   let unsubscribe: (() => void) | undefined;
   const pageKey = (sessionId: string, pageId: string) => `${sessionId}\n${pageId}`;
@@ -66,7 +96,7 @@ export function createNativeBrowserBackend(client: StudioClient, api?: ManagedBr
     prune(sessionId);
     for (const listener of listeners) listener({ kind: "state", state: current });
   };
-  const read = async (sessionId: string): Promise<ManagedBrowserState> => {
+  const load = async (sessionId: string) => {
     const nativeVersion = nativeVersions.get(sessionId), embeddedVersion = embeddedVersions.get(sessionId);
     const reads: Promise<void>[] = [(async () => {
       const receipt = await client.command("browser.tabs.get", { sessionId });
@@ -79,16 +109,34 @@ export function createNativeBrowserBackend(client: StudioClient, api?: ManagedBr
     })()];
     if (api) reads.push(api.read(sessionId).then(value => { if (embeddedVersions.get(sessionId) === embeddedVersion) embedded.set(sessionId, value); }));
     const results = await Promise.allSettled(reads);
-    const failed = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
-    if (failed.length) {
-      const message = failed.map(result => result.reason instanceof Error ? result.reason.message : String(result.reason)).join(" · ");
-      if (failed.length === results.length) throw new Error(message);
-      for (const listener of listeners) listener({ kind: "error", sessionId, message });
-    }
-    return state(sessionId);
+    const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+    return { failures, available: failures.length < results.length };
+  };
+  // The initial subscription and the visible pane often start in the same
+  // commit. Share the request, but never reuse a detached watch's response.
+  const pending = new Map<string, ReturnType<typeof load>>();
+  const directory = (id: string) => {
+    const existing = pending.get(id);
+    if (existing) return existing;
+    const request: ReturnType<typeof load> = load(id).finally(() => {
+      if (pending.get(id) !== request) throw new DOMException("Browser watch detached", "AbortError");
+      pending.delete(id);
+    });
+    pending.set(id, request);
+    return request;
+  };
+  const report = (sessionId: string, cause: unknown) => {
+    const message = hostErrorMessage(cause, String(cause));
+    for (const listener of listeners) listener({ kind: "error", sessionId, message });
   };
   return {
-    native: true, embedded: !!api, read,
+    native: true, embedded: !!api,
+    async read(sessionId) {
+      const { failures, available } = await directory(sessionId);
+      if (!available) throw new Error(failures.map(({ reason }) => hostErrorMessage(reason, String(reason))).join(" · "));
+      if (failures.length && !watches.has(sessionId)) report(sessionId, failures[0]!.reason);
+      return state(sessionId);
+    },
     async execute(command: ManagedBrowserCommand): Promise<ManagedBrowserState> {
       const id = command.sessionId;
       if (command.action === "create" && command.app !== "embedded") {
@@ -133,22 +181,27 @@ export function createNativeBrowserBackend(client: StudioClient, api?: ManagedBr
     },
     watch(sessionId) {
       let watch = watches.get(sessionId);
-      if (!watch) watches.set(sessionId, watch = { count: 0, reading: false });
+      if (!watch) {
+        const stop = watchBrowserDirectory(async () => {
+          const { failures, available } = await directory(sessionId);
+          if (watches.get(sessionId) !== watch) return;
+          if (available) emit(sessionId);
+          // An embedded read can succeed even when the native Runtime has
+          // rejected the old session. Preserve the native error code here.
+          if (failures.length) throw failures[0]!.reason;
+        }, cause => report(sessionId, cause));
+        watch = { count: 0, stop };
+        watches.set(sessionId, watch);
+      }
       watch.count++;
       const current = watch;
-      const poll = async () => {
-        if (!current.count || current.reading) return;
-        current.reading = true;
-        try { await read(sessionId); if (current.count) emit(sessionId); }
-        catch (cause) { if (current.count) for (const listener of listeners) listener({ kind: "error", sessionId, message: cause instanceof Error ? cause.message : String(cause) }); }
-        finally { current.reading = false; if (current.count) current.timer = clock.setTimeout(() => void poll(), 2000); }
-      };
-      if (current.count === 1) void poll();
       return () => {
-        if (--current.count === 0) {
-          clearTimeout(current.timer);
-          current.timer = undefined;
-          watches.delete(sessionId);
+        if (--current.count) return;
+        current.stop();
+        watches.delete(sessionId);
+        if (pending.delete(sessionId)) {
+          bump(nativeVersions, sessionId);
+          bump(embeddedVersions, sessionId);
         }
       };
     },

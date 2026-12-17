@@ -16,14 +16,16 @@ import { ManagedBrowserPane, useBrowserCopy } from "./ManagedBrowserPane";
 import { useBrowserWatch } from "./useNativeBrowserObservation";
 
 function useSessionSnapshots(sessions: readonly BrowserSession[]): readonly BrowserSessionSnapshot[] {
-  const key = sessions.map(session => session.id).join("\n");
   const cache = useRef<readonly BrowserSessionSnapshot[]>([]);
-  const subscribe = useCallback((listener: () => void) => { const off = sessions.map(session => session.subscribe(listener)); return () => off.forEach(stop => stop()); }, [key]);
+  const subscribe = useCallback((listener: () => void) => {
+    const off = sessions.map(session => session.nativeAvailable ? session.subscribeCached(listener) : session.subscribe(listener));
+    return () => off.forEach(stop => stop());
+  }, [sessions]);
   const read = useCallback(() => {
     const next = sessions.map(session => session.getSnapshot());
     if (next.length !== cache.current.length || next.some((value, index) => value !== cache.current[index])) cache.current = next;
     return cache.current;
-  }, [key]);
+  }, [sessions]);
   return useSyncExternalStore(subscribe, read);
 }
 
@@ -54,7 +56,7 @@ export function BrowserDockInstances({ client, sessionId, available, capabilitie
   // Keep watching while the Agent is running or any browser page exists, even when the sidebar is closed.
   useBrowserWatch(bound ? session : null, bound && (watching || (ownSnap.state?.pages.length ?? 0) > 0));
   useEffect(() => {
-    if (bound && session && watching) void session.read();
+    if (bound && session && watching && !session.nativeAvailable) void session.read();
   }, [bound, session, watching]);
   const tabs = (Object.entries(pages.browserPages) as [BrowserPagePanelId, (typeof pages.browserPages)[string]][]).filter(([id]) => pages.placed.has(id));
   const sessionIds = [...new Set(tabs.map(([, descriptor]) => descriptor.sessionId))];
@@ -95,8 +97,11 @@ export function BrowserDockInstances({ client, sessionId, available, capabilitie
   useEffect(() => {
     if (!session || !bound) return;
     let running = false;
+    let disposed = false;
     const run = () => {
-      if (running) return;
+      // The dock switches synchronously, before React tears down the old listener.
+      const current = store.getSnapshot().scope;
+      if (disposed || running || current.draft || current.session !== session.id) return;
       running = true;
       try {
         // Each pass settles membership first, then focus; four passes is more than any change needs.
@@ -127,7 +132,7 @@ export function BrowserDockInstances({ client, sessionId, available, capabilitie
     };
     const offStore = store.subscribe(run), offSession = session.subscribe(run);
     run();
-    return () => { offStore(); offSession(); };
+    return () => { disposed = true; offStore(); offSession(); };
   }, [store, session, bound]);
 
   // A pinned page from another chat leaves once that chat confirms the page is gone.
@@ -183,7 +188,14 @@ export function BrowserDockInstances({ client, sessionId, available, capabilitie
     return () => { listening = false; conversationWindow.removeEventListener("omp:browser-link", open); };
   }, [conversationWindow, remote, session, bound, store, preview]);
 
-  return <>{tabs.map(([id, descriptor]) => <DockPanel key={id} id={id as PanelId}>{visibility =>
-    <ManagedBrowserPane nativeClient={nativeClient} client={available && descriptor.sessionId === sessionId && capabilities?.capabilities.some(item => item.id === "browser.webmcp.list" && item.grade !== "unavailable") ? client : undefined} sessionId={descriptor.sessionId} pageId={descriptor.pageId} visible={visibility.visible} width={visibility.width} foreign={descriptor.sessionId !== sessionId}
-      onReferences={onReferences} onActivate={() => { if (store.getSnapshot().layout.lastBrowserPage !== id) store.dispatch({ type: "browser-page-focus", panel: id }); }} />}</DockPanel>)}</>;
+  const webMcp = available && capabilities?.capabilities.some(item => item.id === "browser.webmcp.list" && item.grade !== "unavailable");
+  return <>{tabs.map(([id, descriptor]) => {
+    const foreign = !bound || descriptor.sessionId !== sessionId;
+    return <DockPanel key={id} id={id as PanelId}>{visibility =>
+      <ManagedBrowserPane nativeClient={nativeClient} client={webMcp && !foreign ? client : undefined}
+        sessionId={descriptor.sessionId} pageId={descriptor.pageId} visible={visibility.visible} width={visibility.width}
+        foreign={foreign} onReferences={onReferences}
+        onActivate={() => { if (store.getSnapshot().layout.lastBrowserPage !== id) store.dispatch({ type: "browser-page-focus", panel: id }); }} />}
+    </DockPanel>;
+  })}</>;
 }

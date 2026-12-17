@@ -11,6 +11,7 @@ import { getPreviewBrowserTab, previewBrowserInspection, PREVIEW_BROWSER_IMAGE }
 import { BrowserInspectionContent } from "./BrowserInspection";
 import "./browser.css";
 import { useSurfaceDocument, useSurfaceChrome } from "../dock/SurfaceContext";
+import { watchBrowserDirectory } from "./browserNativeBackend";
 import { useBrowserVisible } from "./useNativeBrowserObservation";
 
 interface BrowserPaneProps {
@@ -43,8 +44,9 @@ export function useManagedBrowserAvailable(available: boolean, capabilities: Cli
 
 export function BrowserPane(props: BrowserPaneProps) {
   const workspace = useManagedBrowserAvailable(props.available, props.capabilities);
-  if (workspace) return <BrowserStartPanel nativeClient={supportsNativeBrowser(props.available, props.capabilities) ? props.client : undefined} relayClient={props.available && props.capabilities?.capabilities.some(item => item.id === "browser.relayHost.status" && item.grade !== "unavailable") ? props.client : undefined} relaySessionId={props.sessionId} remote={props.remote} sessionId={props.chatId ?? props.sessionId} visible={props.visible} />;
-  return <LegacyBrowserPane {...props} />;
+  const bound = !props.chatId || props.chatId === props.sessionId;
+  if (workspace) return <BrowserStartPanel nativeClient={bound && supportsNativeBrowser(props.available, props.capabilities) ? props.client : undefined} relayClient={props.available && props.capabilities?.capabilities.some(item => item.id === "browser.relayHost.status" && item.grade !== "unavailable") ? props.client : undefined} relaySessionId={props.sessionId} remote={props.remote} sessionId={props.chatId ?? props.sessionId} visible={props.visible} />;
+  return <LegacyBrowserPane {...props} available={props.available && bound} />;
 }
 function LegacyBrowserPane({ client, sessionId, available, visible, capabilities }: BrowserPaneProps) {
   const { preview, marks } = usePreviewMode(); const { resolvedLanguage } = useI18n(); const zh = resolvedLanguage === "zh";
@@ -97,13 +99,15 @@ function LegacyBrowserPane({ client, sessionId, available, visible, capabilities
     else if (demoTab) { setTabs([demoTab]); }
     setError(""); setBusy(false);
     if (!shown || !enabled || document.hidden) return;
-    let active = true; let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        if (!preview && !document.hidden && sessionId) { const handle = await client.command("browser.tabs.get", { sessionId }); const value = (await waitReceipt<{ result: BrowserObservationResultMap["browser.tabs.get"] }>(client, handle.requestId)).result; if (active) { setTabs(value.tabs); setSelected(current => value.tabs.some(tab => tab.id === current) ? current : value.tabs[0]?.id ?? ""); } }
-      } catch (cause) { if (active) setError(hostErrorMessage(cause, zhRef.current ? "浏览器目录读取失败" : "Cannot read browser targets")); }
-      finally { if (active && !preview) timer = setTimeout(() => void poll(), 2000); }
-    };
+    let active = true;
+    const stopPolling = !preview && sessionId ? watchBrowserDirectory(async () => {
+      if (document.hidden) return;
+      const handle = await client.command("browser.tabs.get", { sessionId });
+      const value = (await waitReceipt<{ result: BrowserObservationResultMap["browser.tabs.get"] }>(client, handle.requestId)).result;
+      if (!active) return;
+      setTabs(value.tabs);
+      setSelected(current => value.tabs.some(tab => tab.id === current) ? current : value.tabs[0]?.id ?? "");
+    }, cause => setError(hostErrorMessage(cause, zhRef.current ? "浏览器目录读取失败" : "Cannot read browser targets"))) : undefined;
     const unsubscribe = chrome?.onBrowserObservation?.(event => {
       if (!active || observation.current !== event.observationId) return;
       if (event.kind === "frame") setFrame(event);
@@ -114,8 +118,7 @@ function LegacyBrowserPane({ client, sessionId, available, visible, capabilities
     });
     const heartbeat = setInterval(() => { if (observation.current && !document.hidden) void send({ kind: "ping" }); }, 5000);
     const hide = () => { if (document.hidden) { epoch.current++; detach(); } }; document.addEventListener("visibilitychange", hide);
-    void poll();
-    return () => { active = false; epoch.current++; clearTimeout(timer); clearInterval(heartbeat); unsubscribe?.(); document.removeEventListener("visibilitychange", hide); detach(); };
+    return () => { active = false; epoch.current++; stopPolling?.(); clearInterval(heartbeat); unsubscribe?.(); document.removeEventListener("visibilitychange", hide); detach(); };
   }, [client, sessionId, available, shown, enabled, preview, chrome, detach, send, document]);
   const observe = async () => {
     const target = tabs.find(tab => tab.id === selected); if (!target?.observable || !canObserve || busy || !visible) return;

@@ -3,6 +3,7 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import type { BrowserObservationOperation, ManagedBrowserApi, ManagedBrowserState, StudioBrowserTab } from "@omp-studio/studio-protocol";
 import { PREVIEW_BROWSER_TAB, previewBrowserDescriptor } from "../preview/browserPreview";
 import { createNativeBrowserBackend } from "./browserNativeBackend";
+import { BrowserHub } from "./browserSessions";
 
 const nativeTab = (): StudioBrowserTab => ({ ...PREVIEW_BROWSER_TAB, ...previewBrowserDescriptor("webkit"), sessionId: "chat", ownerSessionId: "native-owner", targetId: "native-webkit-block-9" });
 function nativeClient(options: { failWebKit?: boolean } = {}) {
@@ -81,5 +82,72 @@ it("returns the window's private lease before native close and never closes its 
   expect(closed.pages).toHaveLength(0);
   expect(release).toHaveBeenCalledTimes(1);
   expect(embedded.execute).not.toHaveBeenCalled();
+  off();
+});
+
+it.each(["COMMAND_BLOCKED", "INVALID_ARGUMENT"])("stops %s polls even if the embedded directory succeeds, then restarts on rebind", async code => {
+  vi.useFakeTimers();
+  const error = { code, message: "The active session changed; reload browser targets" };
+  const command = vi.fn(async () => ({ requestId: "blocked" }));
+  const client = { command, getState: () => ({ commands: { blocked: { status: "failed", error } } }) } as unknown as StudioClient;
+  const backend = createNativeBrowserBackend(client, embeddedApi().api);
+  const listener = vi.fn();
+  const off = backend.subscribe(listener);
+  try {
+    const read = backend.read("chat");
+    const stop = backend.watch!("chat");
+    const second = backend.watch!("chat");
+    expect((await read).sessionId).toBe("chat");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(listener.mock.calls.filter(([e]) => e.kind === "error")).toEqual([[{ kind: "error", sessionId: "chat", message: error.message }]]);
+    stop();
+    second();
+    const restart = backend.watch!("chat");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(command).toHaveBeenCalledTimes(2);
+    restart();
+  } finally { off(); vi.useRealTimers(); }
+});
+
+it("backs off repeated transient failures and returns to two seconds after recovery", async () => {
+  vi.useFakeTimers();
+  const { client, calls } = nativeClient();
+  const error = { code: "UNAVAILABLE", message: "Offline" };
+  vi.mocked(client.command).mockRejectedValueOnce(error).mockRejectedValueOnce(error);
+  const backend = createNativeBrowserBackend(client);
+  const listener = vi.fn();
+  backend.subscribe(listener);
+  const stop = backend.watch!("chat");
+  try {
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(client.command).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(client.command).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2001);
+    expect(calls).toHaveLength(2);
+    stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toHaveLength(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it("ignores a stale directory failure after a tab is pinned and the user switches chats", async () => {
+  const native = nativeClient();
+  let reject!: (error: unknown) => void;
+  const read = new Promise<never>((_, fail) => { reject = fail; });
+  vi.mocked(native.client.command).mockReturnValueOnce(read);
+  const backend = createNativeBrowserBackend(native.client, embeddedApi().api);
+  const session = new BrowserHub(backend).session("chat");
+  const off = session.subscribeCached(() => {});
+  const initial = session.read();
+  const stop = session.watch();
+  stop();
+  reject({ code: "INVALID_ARGUMENT", message: "Stale session" });
+  await initial;
+  expect(session.getSnapshot()).toMatchObject({ state: null, error: "", readFailed: false });
+  await session.read();
+  expect(session.getSnapshot().state?.pages[0]?.id).toBe(nativeTab().id);
   off();
 });

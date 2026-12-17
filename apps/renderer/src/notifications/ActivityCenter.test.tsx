@@ -216,6 +216,20 @@ describe("ActivityCenter & unified notification hub", () => {
     expect(snapshot.unreadCount).toBe(3);
   });
 
+  it("leaves browser directory failures in the owning pane even when each request has a different id", () => {
+    const notify = vi.fn();
+    vi.stubGlobal("ompStudioChrome", { notify });
+    for (let index = 0; index < 16; index++) {
+      notifyFromEvent({ kind: "command.receipt", receipt: {
+        requestId: `tabs-${index}`, commandName: "browser.tabs.get", status: "failed",
+        error: { code: "INVALID_ARGUMENT", message: "The active session changed; reload browser targets" },
+      } } as ClientEvent, key => key, { targetId: null, sessionId: "B" });
+    }
+    expect(notify).not.toHaveBeenCalled();
+    expect(activityHub.getSnapshot().inbox).toHaveLength(0);
+    expect(attention()).toMatchObject({ unreadSessions: 0, reminderSeq: 0 });
+  });
+
   it("dedupes duplicate command.receipt failures across MDI windows and enforces sliding cooldown on turn completion", () => {
     const notifyMock = vi.fn(async () => true);
     const prevChrome = globalThis.ompStudioChrome;
