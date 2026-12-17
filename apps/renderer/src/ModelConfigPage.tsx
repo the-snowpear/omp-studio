@@ -8,6 +8,7 @@ import { useListReorder } from "./models/useListReorder";
 import { AppSelect } from "./AppSelect";
 import { PageTabBar } from "./PageTabBar";
 import { isOpenCodeProvider, NativeModelAccessPane } from "./models/NativeModelAccessPane";
+import { NativeModelSignInStatus } from "./models/NativeModelSignInStatus";
 import { modelServiceAvailable, useModelAuth } from "./models/useModelAuth";
 import { ProviderDeprecation } from "./models/ProviderDeprecation";
 import { ImageBudgetField } from "./models/config/ImageBudgetField";
@@ -99,7 +100,6 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     ? { className: pagePhaseClass(tabPhase), "data-page-axis": "x", "data-page-dir": pageDir(tabDir) }
     : {});
   const modelContext = useMemo(() => ({ client, sessionId, available: runtimeAvailable, capabilities }), [client, sessionId, runtimeAvailable, capabilities]);
-  const nativeAuth = useModelAuth(modelContext, preview, shownTab === "providers" || shownTab === "accounts" || shownTab === "roles");
   const [nativeProvider, setNativeProvider] = useState("");
 
   const modelRead = useMemo(() => secondaryRead(client, "models.get", { workspaceId, sessionId, locale: resolvedLanguage, key: runtimeAvailable }, {}),
@@ -141,6 +141,8 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const [providerLimitDirty, setProviderLimitDirty] = useState(false);
   const providerLimits = useProviderLimits(client, sessionId, workspaceId, runtimeAvailable, capabilities, preview);
   const [editorState, setEditor] = useState<Draft | null>(null);
+  const loginSurface = tab === "providers" && editorState ? `editor:${editorState.id}:${editorState.authType}` : tab;
+  const nativeAuth = useModelAuth(modelContext, preview, shownTab === "providers" || shownTab === "accounts" || shownTab === "roles", loginSurface);
   const [showKey, setShowKey] = useState(false);
   const { shown: editor, phase: editorPhase, live: editorLive, dir: editorDir } = useDeferredPresence(editorState);
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
@@ -1029,6 +1031,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
       return;
     }
     if (preview) {
+      if (!await nativeAuth.login(loginId ?? providerId)) return;
       mutateLocal((current) => {
         const known = current.loginProviders.some((item) => item.id === providerId);
         const loginProviders = known
@@ -1804,6 +1807,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                             <button type="button" className="btn small outline" disabled={busy} onClick={() => discard.guard(providerFormDirty || modelsYmlDirty || providerLimitDirty, () => { setEditor(null); setTab("accounts"); })}>{resolvedLanguage === "zh" ? "管理账户" : "Manage accounts"}</button>
                           ) : null}
                         </div>
+                        <NativeModelSignInStatus auth={nativeAuth} providerId={loginFlowByProvider[editor.id] ?? editor.id} />
                         {nativeAuth.error ? <p role="alert" className="small">{nativeAuth.error}</p> : null}
                       </>
                     );

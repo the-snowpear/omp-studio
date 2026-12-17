@@ -11,9 +11,11 @@ import { Settings } from "../src/config/settings";
 import { cfgAuthUnpausedProviders } from "../src/config/model-settings";
 import { applyUnpausedProviders } from "../src/session/auth-broker-config";
 import type { AgentSession } from "../src/session/agent-session";
+import { StudioRuntimeCommandArbiter } from "../src/studio/command-arbiter";
 import type { ModelServicesOperation } from "../src/studio/model-services-protocol";
-import type { StudioInteractionGateway } from "../src/studio/services/interaction-port";
+import { StudioInteractionGateway, StudioRemoteInteractionPort } from "../src/studio/services/interaction-port";
 import { StudioModelAuthService } from "../src/studio/services/model-auth-service";
+import * as browser from "../src/utils/open";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 
 let settingsState: SettingsTestState | undefined;
@@ -81,7 +83,7 @@ describe("Studio native model authentication", () => {
 			},
 			pending: () => undefined,
 			notify: () => {},
-			cancel: () => {},
+			cancelCommand: () => {},
 		} as unknown as StudioInteractionGateway;
 		try {
 			const paused = (await service.list("owner")).providers.find(row => row.id === provider)!;
@@ -178,7 +180,7 @@ describe("Studio native model authentication", () => {
 		service.interaction = {
 			pending: () => undefined,
 			notify: () => {},
-			cancel: () => {},
+			cancelCommand: () => {},
 		} as unknown as StudioInteractionGateway;
 		try {
 			const running = service.login("owner", "typesafe");
@@ -207,7 +209,7 @@ describe("Studio native model authentication", () => {
 		service.interaction = {
 			pending: () => undefined,
 			notify: () => {},
-			cancel: () => {},
+			cancelCommand: () => {},
 		} as unknown as StudioInteractionGateway;
 		try {
 			expect(service.isBusy()).toBe(false);
@@ -219,6 +221,106 @@ describe("Studio native model authentication", () => {
 			expect(service.isBusy()).toBe(false);
 		} finally {
 			service.dispose();
+			auth.close();
+		}
+	});
+
+	test.each([
+		{ providerId: "github-copilot", outcome: "authorize" },
+		{ providerId: "openai-codex-device", outcome: "cancel" },
+		{ providerId: "kiro", outcome: "profile prompt" },
+		{ providerId: "mistral", outcome: "browser-only" },
+		{ providerId: "github-copilot", outcome: "legacy client" },
+	] as const)("$providerId browser sign-in supports $outcome", async ({ providerId, outcome }) => {
+		const auth = await AuthStorage.create(":memory:");
+		const polling = Promise.withResolvers<undefined>();
+		const profilePromptOpened = Promise.withResolvers<void>();
+		const url = "https://example.test/authorize";
+		const userCode = "ABCD-1234";
+		const instructions = outcome === "browser-only" ? "Approve sign-in in the browser" : `Enter code: ${userCode}`;
+		const notify = vi.fn();
+		const refreshProvider = vi.fn(async () => {});
+		const arbiter = new StudioRuntimeCommandArbiter(
+			() => ({ runtimeEpoch: 1, stateVersion: 0, isStreaming: false, isCompacting: false }),
+			[],
+		);
+		const port = new StudioRemoteInteractionPort(
+			arbiter,
+			pending => {
+				if (pending.request.kind === "input") profilePromptOpened.resolve();
+			},
+			() => {},
+		);
+		const gateway = new StudioInteractionGateway(notify);
+		gateway.bind(port);
+		const open = spyOn(browser, "openPath").mockImplementation(() => {});
+		spyOn(auth.oauth, "login").mockImplementation(async (_provider, control) => {
+			if (outcome === "browser-only") control.onAuth?.({ url, instructions });
+			else if (outcome === "cancel") control.onAuth?.({ url, userCode });
+			else control.onAuth?.({ url, userCode, instructions });
+			control.signal?.addEventListener("abort", () => polling.resolve(undefined), { once: true });
+			await polling.promise;
+			if (outcome === "profile prompt") {
+				expect(await control.onPrompt?.({ message: "Choose your Kiro profile" })).toBe("1");
+			}
+			return undefined;
+		});
+		const service = new StudioModelAuthService({
+			sessionId: "owner",
+			modelRegistry: { authStorage: auth, refreshProvider },
+			refreshScopedModels: async () => {},
+		} as unknown as AgentSession);
+		service.interaction = gateway;
+		try {
+			const read = (attemptId = "current-login") =>
+				service.execute({
+					kind: "models.auth.deviceCode.read",
+					sessionId: "owner",
+					providerId,
+					attemptId,
+				});
+			const running = service.login("owner", providerId, outcome === "legacy client" ? undefined : "current-login");
+			expect(port.pending()).toBeUndefined();
+			expect(await read("another-login")).toEqual({});
+			if (outcome === "browser-only" || outcome === "legacy client") {
+				expect(open).toHaveBeenCalledWith(url);
+				expect(notify).toHaveBeenCalledWith(instructions, "info");
+				expect(await read()).toEqual({});
+			} else {
+				expect(await read()).toMatchObject({ deviceCode: { userCode, url } });
+				expect(open).not.toHaveBeenCalled();
+				expect(notify).not.toHaveBeenCalled();
+			}
+			if (outcome === "cancel") {
+				const cancel = (attemptId?: string) =>
+					service.execute({ kind: "models.auth.cancel", sessionId: "owner", providerId, attemptId });
+				expect(await cancel("previous-login")).toEqual({ cancelled: false });
+				expect(await cancel()).toEqual({ cancelled: false });
+				expect(await read()).toMatchObject({ deviceCode: { userCode, url } });
+				expect(await cancel("current-login")).toEqual({ cancelled: true });
+			} else {
+				polling.resolve(undefined);
+			}
+			if (outcome === "profile prompt") {
+				await profilePromptOpened.promise;
+				expect(await read()).toEqual({});
+				const profile = port.pending()!.request;
+				expect(profile).toMatchObject({ kind: "input", title: "Choose your Kiro profile" });
+				port.respond({
+					kind: "interaction.respond",
+					interactionId: profile.interactionId,
+					commandId: profile.commandId,
+					decision: "submit",
+					value: "1",
+				});
+			}
+			expect((await running).cancelled).toBe(outcome === "cancel");
+			expect(await read()).toEqual({});
+			expect(refreshProvider).toHaveBeenCalledTimes(outcome === "cancel" ? 0 : 1);
+			expect(port.pending()).toBeUndefined();
+		} finally {
+			service.dispose();
+			gateway.unbind(port);
 			auth.close();
 		}
 	});

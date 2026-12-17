@@ -1,5 +1,6 @@
 import { AppSelect } from "../AppSelect";
 import { WebRoleChain } from "./WebRoleChain";
+import { NativeModelSignInStatus } from "./NativeModelSignInStatus";
 import { explicitSearchChain, searchChain } from "./webSearchChain";
 /**
  * Search-chain drafts and provider credential management.
@@ -176,7 +177,7 @@ export function WebSearchPanel({ client, preview, sessionId, visible = true, run
   const [loginBusy, setLoginBusy] = useState(false);
   const credentials = useSearchCredentials(client, preview, sessionId, visible, webSearch.providers);
   const modelContext = { client, sessionId, available: runtimeAvailable, capabilities };
-  const nativeAuth = useModelAuth(modelContext, preview, visible && !!credModalId);
+  const nativeAuth = useModelAuth(modelContext, preview, visible && !!credModalId, credModalId ?? undefined);
   const providers = useMemo<SearchProvider[]>(() => webSearch.providers.map(provider => {
     const ids = credentialProviders(provider);
     const states = ids.flatMap(id => credentials.statuses.get(id) ?? []);
@@ -329,7 +330,10 @@ export function WebSearchPanel({ client, preview, sessionId, visible = true, run
     if (await credentials.remove(provider, credentialId)) setFlash(t("modelConfig.webSearchApiKeyRemoved"));
   };
   const runLogin = async (loginId: string) => {
-    if (preview) { if (marks) setFlash(t("modelConfig.toastDemoLogin")); return; }
+    if (preview) {
+      if (await nativeAuth.login(loginId) && marks) setFlash(t("modelConfig.toastDemoLogin"));
+      return;
+    }
     setLoginBusy(true);
     try {
       if (!modelServiceAvailable(modelContext, "models.auth.login")) return;
@@ -565,9 +569,9 @@ export function WebSearchPanel({ client, preview, sessionId, visible = true, run
                   <button type="button" className="btn small outline" disabled={!canEdit || (!preview && (!loginAvailable || !nativeAuth.canLogin))} onClick={() => void runLogin(loginId)}>
                     {t("modelConfig.webSearchLogin")}
                   </button>
-                  {nativeAuth.busyProvider ? <button type="button" className="btn small outline" onClick={() => void nativeAuth.cancel()}>{t("common.cancel")}</button> : null}
                   {!preview && (!loginAvailable || !nativeAuth.canLogin) ? <span className="wsx-modal-hint">{t("modelConfig.webSearchLoginUnavailable", { id: loginId })}</span> : null}
                 </div> : null}
+                {loginId ? <NativeModelSignInStatus auth={nativeAuth} providerId={loginId} /> : null}
                 {envKeys.length > 0 ? <div className="wsx-modal-env">
                   <span>{t("modelConfig.webSearchEnvHint")}</span><code>{envKeys.join(" · ")}</code>
                   <button type="button" className="btn small outline" onClick={() => copyEnvKeys(envKeys)}><Icon name="copy" extra="sm" />{t("modelConfig.webSearchCopyEnv")}</button>

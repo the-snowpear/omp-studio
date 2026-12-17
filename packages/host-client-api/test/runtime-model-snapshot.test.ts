@@ -400,6 +400,40 @@ for (const phase of ["acceptance", "completion"] as const) {
   });
 }
 
+test("device authorization stays query-only and attempt-scoped while the login command is pending", async () => {
+  const target = { sessionId: "session", providerId: "github-copilot", attemptId: "active" };
+  const deviceCode = { userCode: "TEST-1234", url: "https://example.test/device" };
+  const finish = deferred<void>();
+  const runtime = liveModels(new ModelRuntime());
+  const controller = {
+    readRuntimeView: async (op: { kind: string; attemptId: string }) => {
+      assert.equal(op.kind, "models.auth.deviceCode.read");
+      return op.attemptId === target.attemptId ? { deviceCode } : {};
+    },
+  } as unknown as StudioRuntimeSessionController;
+  const api = facade({ get: () => config() } as unknown as HostModelsService,
+    { ...runtime, currentSession: () => controller }, async operation => {
+      assert.deepEqual(operation, { ...target, kind: "models.auth.login" });
+      await finish.promise;
+      return { providerId: target.providerId, authenticated: true, cancelled: false };
+    });
+  const events: unknown[] = [];
+  const unsubscribe = api.subscribe({ scope: "all" }, event => events.push(event));
+  try {
+    const login = submit(api, { commandName: "models.auth.login", input: target,
+      requestId: "login" as CommandRequestId, idempotencyKey: "login" as IdempotencyKey });
+    await login.accepted;
+    const read = (attemptId: string) => api.query({ queryName: "models.auth.deviceCode.read", input: { ...target, attemptId } });
+    const [owner, other] = await Promise.all([read("active"), read("other")]);
+    assert.ok(owner.ok && other.ok);
+    assert.deepEqual(owner.result, { deviceCode });
+    assert.deepEqual(other.result, {});
+    finish.resolve();
+    assert.equal((await login.receipt).status, "completed");
+    assert.ok(!JSON.stringify(events).includes(deviceCode.userCode));
+  } finally { finish.resolve(); unsubscribe(); await api.close(); }
+});
+
 test("the explicit native model refresh keeps its lightweight result on the normal Runtime command path", async () => {
   const runtime = new ModelRuntime();
   const api = facade({ get: () => config() } as unknown as HostModelsService, liveModels(runtime), operation => {

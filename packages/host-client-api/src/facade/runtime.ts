@@ -1,7 +1,7 @@
 import { isHostLocaleZh } from "../locale.js";
 import { readInputPreferences } from "../input-preferences.js";
 import type { RuntimeReadScope } from "../shared-environment-reads.js";
-import { MODEL_SERVICES_COMMAND_KINDS } from "@omp-studio/studio-protocol";
+import { MODEL_SERVICES_COMMAND_KINDS, MODEL_SERVICES_QUERY_KINDS } from "@omp-studio/studio-protocol";
 import { randomUUID } from "node:crypto";
 import { isSensitiveOperationKind, isWorkbenchQueryKind } from "@omp-studio/studio-protocol";
 import type { RuntimeViewOperation, WorkbenchOperation, StudioRequest } from "@omp-studio/studio-protocol";
@@ -98,9 +98,8 @@ const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
   "archive.search", "archive.transcript.read", "archive.calls.list",
   "archive.messages.grep", "archive.stats.read", "history.prompts.list",
   "history.prompts.read", "session.lease.read", "session.cache.get", "session.rewind.preview",
-  "models.available.read", "models.available.release", "models.antigravity.readiness",
-  "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read",
-  "models.auth.providers.read", "commit.draft.prepare", "commit.draft.read",
+  ...MODEL_SERVICES_QUERY_KINDS,
+  "commit.draft.prepare", "commit.draft.read",
   "commit.draft.preview", "commit.draft.release", "agent.spawn.options.read",
   "agent.messages.list", "agent.peers.list", "extensions.links.list",
   "browser.relayHost.status", "runtime.close.confirm", "interaction.form.read",

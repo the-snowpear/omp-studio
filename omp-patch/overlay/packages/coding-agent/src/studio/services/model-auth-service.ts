@@ -15,12 +15,17 @@ import { applyUnpausedProviders } from "../../session/auth-broker-config";
 import { logoutCredential, toLogoutAccounts } from "../../slash-commands/helpers/logout";
 import { openPath } from "../../utils/open";
 import {
+	validateModelAuthAttemptId,
 	validateModelAuthUnpauseOperation,
 	type ModelAuthLoginResult,
 	type ModelAuthProvidersResult,
 	type ModelServicesOperation,
 } from "../model-services-protocol";
-import type { ModelAuthProvider } from "../generated/contracts/model-services";
+import type {
+	ModelAuthDeviceCode,
+	ModelAuthDeviceCodeResult,
+	ModelAuthProvider,
+} from "../generated/contracts/model-services";
 import { runtimeText } from "../locale";
 import type { StudioAccountStatusService } from "./account-status-service";
 import type { StudioInteractionGateway } from "./interaction-port";
@@ -86,10 +91,17 @@ function googlePlanState(
 	return { authStatus: "active" };
 }
 
-/** Native AuthStorage login, including prompt-first warnings, through the existing secret/challenge Deck. */
+interface NativeModelLogin {
+	abort: AbortController;
+	commandId: string;
+	attemptId: string | undefined;
+	deviceCode?: ModelAuthDeviceCode;
+}
+
+/** Native AuthStorage login with transient device codes and interactive credential prompts. */
 export class StudioModelAuthService {
 	interaction?: StudioInteractionGateway;
-	#inFlight = new Map<string, { abort: AbortController; commandId: string }>();
+	#inFlight = new Map<string, NativeModelLogin>();
 	#lastGoogleSignIn = 0;
 	#googleLoginDisabled = false;
 	constructor(
@@ -202,26 +214,26 @@ export class StudioModelAuthService {
 		};
 	}
 
-	cancel(sessionId: string, providerId: string): { cancelled: boolean } {
+	cancel(sessionId: string, providerId: string, attemptId?: string): { cancelled: boolean } {
 		this.#check(sessionId);
 		const pending = this.#inFlight.get(providerId);
-		if (!pending) return { cancelled: false };
+		// A late close from another view must not cancel a newer sign-in. Legacy pairs omit both IDs.
+		if (!pending || pending.attemptId !== attemptId) return { cancelled: false };
 		pending.abort.abort("Login cancelled");
-		if (this.interaction?.pending()?.request.commandId === pending.commandId)
-			this.interaction.cancel("Login cancelled");
+		this.interaction?.cancelCommand(pending.commandId, "Login cancelled");
 		return { cancelled: true };
 	}
 	dispose(): void {
 		for (const pending of this.#inFlight.values()) {
 			pending.abort.abort("Session disposed");
-			if (this.interaction?.pending()?.request.commandId === pending.commandId)
-				this.interaction.cancel("Session disposed");
+			this.interaction?.cancelCommand(pending.commandId, "Session disposed");
 		}
 		this.#inFlight.clear();
 	}
 
-	async login(sessionId: string, providerId: string): Promise<ModelAuthLoginResult> {
+	async login(sessionId: string, providerId: string, attemptId?: string): Promise<ModelAuthLoginResult> {
 		this.#check(sessionId);
+		if (attemptId !== undefined) validateModelAuthAttemptId(attemptId);
 		const paused = providerPauseReason(providerId);
 		if (paused !== undefined) throw new SessionControlError("COMMAND_BLOCKED", paused);
 		const provider = getOAuthProviders().find(row => row.id === providerId && row.available);
@@ -233,12 +245,23 @@ export class StudioModelAuthService {
 		const interaction = this.interaction;
 		const abort = new AbortController();
 		const commandId = `model-login:${sessionId}:${crypto.randomUUID()}`;
-		this.#inFlight.set(providerId, { abort, commandId });
+		const pending: NativeModelLogin = { abort, commandId, attemptId };
+		this.#inFlight.set(providerId, pending);
 		try {
 			await this.session.modelRegistry.authStorage.oauth.login(providerId, {
 				signal: abort.signal,
 				onAuth: info => {
 					if (abort.signal.aborted) return;
+					if (info.userCode && attemptId) {
+						// The client opens this URL after copying to its own clipboard.
+						pending.deviceCode = {
+							url: info.url,
+							userCode: info.userCode,
+							...(info.instructions ? { instructions: info.instructions } : {}),
+						};
+						return;
+					}
+					delete pending.deviceCode;
 					openPath(info.url);
 					if (info.instructions) interaction.notify(info.instructions);
 				},
@@ -248,6 +271,7 @@ export class StudioModelAuthService {
 				onPrompt: async prompt => {
 					this.#check(sessionId);
 					abort.signal.throwIfAborted();
+					delete pending.deviceCode;
 					// Pass the actual native warning/key/code question through. Never synthesize an accepted "yes".
 					const value = await interaction.input({
 						commandId,
@@ -260,6 +284,7 @@ export class StudioModelAuthService {
 					return value;
 				},
 			});
+			delete pending.deviceCode;
 			this.#check(sessionId);
 			abort.signal.throwIfAborted();
 			if (providerId === GOOGLE_PLAN) {
@@ -297,18 +322,27 @@ export class StudioModelAuthService {
 			}
 			throw error;
 		} finally {
-			if (interaction.pending()?.request.commandId === commandId) interaction.cancel("Login completed");
 			this.#inFlight.delete(providerId);
+			interaction.cancelCommand(commandId, "Login completed");
 		}
 	}
 
 	async execute(
 		operation: Extract<ModelServicesOperation, { kind: `models.auth.${string}` }>,
-	): Promise<ModelAuthProvidersResult | ModelAuthLoginResult | { cancelled: boolean }> {
+	): Promise<ModelAuthProvidersResult | ModelAuthLoginResult | ModelAuthDeviceCodeResult | { cancelled: boolean }> {
 		this.#check(operation.sessionId);
 		if (operation.kind === "models.auth.providers.read") return this.list(operation.sessionId);
-		if (operation.kind === "models.auth.login") return this.login(operation.sessionId, operation.providerId);
-		if (operation.kind === "models.auth.cancel") return this.cancel(operation.sessionId, operation.providerId);
+		if (operation.kind === "models.auth.deviceCode.read") {
+			validateModelAuthAttemptId(operation.attemptId);
+			const pending = this.#inFlight.get(operation.providerId);
+			return pending?.attemptId === operation.attemptId && !pending.abort.signal.aborted && pending.deviceCode
+				? { deviceCode: pending.deviceCode }
+				: {};
+		}
+		if (operation.kind === "models.auth.login")
+			return this.login(operation.sessionId, operation.providerId, operation.attemptId);
+		if (operation.kind === "models.auth.cancel")
+			return this.cancel(operation.sessionId, operation.providerId, operation.attemptId);
 		if (operation.kind === "models.auth.unpause") {
 			validateModelAuthUnpauseOperation(operation);
 			if (authPolicyFor(operation.providerId)?.disabled === undefined)

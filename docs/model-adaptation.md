@@ -26,6 +26,8 @@
 
 “原生供应商目录”和账户登录使用当前 Runtime 的认证与 scoped discovery。Otari 等目录只显示该凭据真实获准的模型；Liquid 接 Judge 角色、凭据与既有评测，不作为聊天参数编辑器。Antigravity 等登录风险须经 GUI 中的原生 challenge 明确接受，Studio 不代答 yes。
 
+使用 GitHub Copilot 等供应商的设备码登录时，支持该功能的 Runtime 会将设备码显示在发起登录的面板中。点击「复制并打开登录页」后，在浏览器中核对并完成授权。若无法访问剪贴板，可手动复制代码，再点「仅打开登录页」。授权期间请保留原面板，离开面板会取消本次登录。
+
 账户详情分别显示 LiteLLM Key/User 的 USD 费用预算，以及 Token/百分比额度。未报告的金额保持未知。5h、weekly、Fable reset 策略分别写对应 native key；只读刷新不会自动兑券。
 
 ## 更新和维护目录

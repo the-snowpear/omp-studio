@@ -1,7 +1,7 @@
 import { previewModelAdaptation } from "./preview/modelAdaptationPreview";
 import { dragList } from "./test/drag-list";
 import { selectOption } from "./test/selectOption";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   ClientBootstrap,
@@ -43,6 +43,7 @@ afterEach(() => {
   cleanup();
   window.localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY);
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const T0 = "2026-08-20T00:00:00.000Z";
@@ -384,6 +385,70 @@ it("saves only the edited global provider limit from the main form while a sessi
   expect(client.command.mock.calls.some(([name]) => name === "models.yml.write" || name === "models.provider.upsert")).toBe(false);
   fireEvent.click(await edit());
   expect((await screen.findByLabelText<HTMLInputElement>("全局并发上限")).value).toBe("7");
+});
+
+it.each([true, false])("ends editor sign-in when leaving before the code arrives=%s", async leaveEarly => {
+  const code = Promise.withResolvers<void>();
+  const providerId = "github-copilot";
+  const name = "GitHub Copilot";
+  const userCode = "ABCD-1234";
+  const url = "https://github.com/login/device";
+  const configuredProvider = { ...gateway(), id: providerId, name, auth: { type: "oauth" as const, hasSecret: false }, models: [] };
+  const client = fakeClient(PROBE_OK, { ...readModel(), providers: [configuredProvider] });
+  const provider: ModelAuthProvider = { id: providerId, name, kind: "oauth", available: true, authenticated: false, credentials: [] };
+  const read = client.query.getMockImplementation() as (name: string, input: unknown) => Promise<unknown>;
+  client.query.mockImplementation(async (name, input) => {
+    if (name === "models.auth.providers.read") return { sessionId: "owner", providers: [provider] };
+    if (name === "models.auth.deviceCode.read") {
+      await code.promise;
+      return { deviceCode: { userCode, url } };
+    }
+    return read(name, input);
+  });
+  const capabilities = { capabilities: ["models.auth.providers.read", "models.auth.login", "models.auth.deviceCode.read"]
+    .map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  let onLoginReceipt: ((event: ClientEvent) => void) | undefined;
+  const subscribe = client.subscribe;
+  vi.spyOn(client, "subscribe").mockImplementation((filter, listener) => {
+    if (filter.scope === "command" && filter.requestId === "req-models.auth.login") {
+      onLoginReceipt = listener;
+      return () => {};
+    }
+    return subscribe(filter, listener);
+  });
+  vi.stubGlobal("ompStudioChrome", { openUrl: vi.fn(async () => {}) });
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+    <ModelConfigPage client={client} sessionId="owner" runtimeAvailable capabilities={capabilities} />
+  </I18nProvider>;
+  const { rerender } = render(page("zh"));
+  fireEvent.click(await screen.findByRole("button", { name: "编辑供应商" }));
+  const signIn = await screen.findByRole("button", { name: "登录" });
+  await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
+  const box = signIn.closest(".auth-box") as HTMLElement;
+  fireEvent.click(signIn);
+
+  await waitFor(() => expect(client.query).toHaveBeenCalledWith("models.auth.deviceCode.read", expect.anything()));
+  if (leaveEarly) {
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    const login = client.command.mock.calls.find(([name]) => name === "models.auth.login")![1];
+    expect(login).toEqual({ sessionId: "owner", providerId, attemptId: expect.any(String) });
+    await waitFor(() => expect(client.command).toHaveBeenCalledWith("models.auth.cancel", login));
+    await act(async () => code.resolve());
+    expect(screen.queryByText(userCode)).toBeNull();
+  } else {
+    await act(async () => code.resolve());
+    expect(await within(box).findByText(userCode)).toBeTruthy();
+    expect(within(box).getByText(/剩余 \d+:\d+/)).toBeTruthy();
+    rerender(page("en"));
+    expect(within(box).getByRole("link", { name: "Open without copying" }).getAttribute("href")).toBe(url);
+    rerender(page("zh"));
+    expect(within(box).getByRole("button", { name: "取消登录" })).toBeTruthy();
+  }
+  await act(async () => onLoginReceipt?.({
+    kind: "command.receipt",
+    receipt: { requestId: "req-models.auth.login", status: "completed", result: { providerId, authenticated: false, cancelled: true } },
+  } as ClientEvent));
+  expect(within(box).queryByText(userCode)).toBeNull();
 });
 
 it("configures OpenCode Go from the provider editor and keeps a saved key when the catalog needs a retry", async () => {

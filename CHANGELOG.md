@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 归档等操作提示改在工作区顶部居中显示，不再遮挡底部输入框。
   Toasts such as archive confirmations now appear at the top center of the workspace, clear of the composer.
 
+### Fixed
+
+- 登录 GitHub Copilot 等供应商时，模型设置会在倒计时旁显示设备码。点击「复制并打开登录页」即可继续，离开登录页会取消等待。
+  Model Settings shows the device code beside the countdown for GitHub Copilot and other providers. Choose “Copy and open sign-in page” to continue. Leaving the sign-in panel cancels the request.
+
 ## [0.2.18] - 2026-12-14
 
 ### Added

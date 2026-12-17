@@ -2,7 +2,7 @@
 
 [架构总览](../../architecture.md) · [Host 与 Bridge](../runtime-bridge-and-host.md) · [Renderer 与工作台](../renderer-and-workbench.md) · [功能代码索引](../../../doc/feature-index.md)
 
-本文按一条消息从发送到归档的过程说明四个子系统如何配合。实现基线为 [OMP 19.5.0，studio.28](../../../omp-patch/patches/series.json)。修改行为时先查下表，再顺着对应的代码入口核对。设计稿中的版本、行号、待办与性能数字反映各自的评审时点。
+本文按一条消息从发送到归档的过程说明四个子系统如何配合。四线合流时的基线为 OMP 19.5.0 的 `studio.28`，当前 Runtime 修订见 [series.json](../../../omp-patch/patches/series.json)。修改行为时先查下表，再顺着对应的代码入口核对。设计稿中的版本、行号、待办与性能数字反映各自的评审时点。
 
 | 要解决的问题 | 当前实现 | 设计依据 | 验收与排查 |
 | --- | --- | --- | --- |

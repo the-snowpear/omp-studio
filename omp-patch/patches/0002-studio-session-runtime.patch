@@ -492,6 +492,134 @@ index c2aa79fe89..9b11e45b83 100644
  		const disableStrictTools =
  			disableStrictToolsOverride || isStrictToolsDisabledForScope(providerSessionState, strictToolsScope);
  		const strictMode = !disableStrictTools && model.compat.supportsStrictMode !== false;
+diff --git a/packages/ai/src/registry/engine/device-code.ts b/packages/ai/src/registry/engine/device-code.ts
+index 670d7ac9ff..8f0cd17e6d 100644
+--- a/packages/ai/src/registry/engine/device-code.ts
++++ b/packages/ai/src/registry/engine/device-code.ts
+@@ -69,6 +69,7 @@ export function createDeviceCodeLogin(
+ 		}
+ 		ctrl.onAuth?.({
+ 			url: verificationUriComplete ?? verificationUri,
++			userCode,
+ 			instructions: template(rule.instructions, { user_code: userCode }),
+ 		});
+ 		ctrl.onProgress?.("Waiting for device authorization...");
+diff --git a/packages/ai/src/registry/oauth/github-copilot.ts b/packages/ai/src/registry/oauth/github-copilot.ts
+index 6bcfac1ad7..014ab7d073 100644
+--- a/packages/ai/src/registry/oauth/github-copilot.ts
++++ b/packages/ai/src/registry/oauth/github-copilot.ts
+@@ -55,7 +55,7 @@ const INITIAL_POLL_INTERVAL_MULTIPLIER = 1.2;
+ const SLOW_DOWN_POLL_INTERVAL_MULTIPLIER = 1.4;
+ 
+ type GitHubCopilotLoginOptions = {
+-	onAuth: (url: string, instructions?: string) => void;
++	onAuth: (url: string, instructions: string, userCode: string) => void;
+ 	onPrompt: (prompt: OAuthPrompt) => Promise<string>;
+ 	onProgress?: (message: string) => void;
+ 	copilotIntegrationId?: unknown;
+@@ -312,7 +312,7 @@ async function enableAllGitHubCopilotModels(
+ /**
+  * Login with GitHub Copilot OAuth (device code flow)
+  *
+- * @param options.onAuth - Callback with URL and optional instructions (user code)
++ * @param options.onAuth - Callback with the URL, instructions, and user code
+  * @param options.onPrompt - Callback to prompt user for input
+  * @param options.onProgress - Optional progress callback
+  * @param options.signal - Optional AbortSignal for cancellation
+@@ -342,7 +342,7 @@ export async function loginGitHubCopilot(options: GitHubCopilotLoginOptions): Pr
+ 		normalizedDomain && isPublicGitHubHost(normalizedDomain) ? "github.com" : (normalizedDomain ?? "github.com");
+ 
+ 	const device = await startDeviceFlow(domain, fetchImpl);
+-	options.onAuth(device.verification_uri, `Enter code: ${device.user_code}`);
++	options.onAuth(device.verification_uri, `Enter code: ${device.user_code}`, device.user_code);
+ 
+ 	const githubAccessToken = await pollForGitHubAccessToken(
+ 		domain,
+@@ -386,7 +386,7 @@ export async function loginGitHubCopilotHook(callbacks: OAuthController): Promis
+ 	const onPrompt = callbacks.onPrompt;
+ 	if (!onPrompt) throw new AIError.OnPromptRequiredError("GitHub Copilot");
+ 	return loginGitHubCopilot({
+-		onAuth: (url, instructions) => callbacks.onAuth?.({ url, instructions }),
++		onAuth: (url, instructions, userCode) => callbacks.onAuth?.({ url, instructions, userCode }),
+ 		onPrompt,
+ 		onProgress: callbacks.onProgress,
+ 		signal: callbacks.signal,
+diff --git a/packages/ai/src/registry/oauth/kilo.ts b/packages/ai/src/registry/oauth/kilo.ts
+index 25454b380c..04627684ef 100644
+--- a/packages/ai/src/registry/oauth/kilo.ts
++++ b/packages/ai/src/registry/oauth/kilo.ts
+@@ -51,6 +51,7 @@ export async function loginKilo(callbacks: OAuthController): Promise<OAuthCreden
+ 
+ 	callbacks.onAuth?.({
+ 		url: verificationUrl,
++		userCode,
+ 		instructions: `Enter code: ${userCode}`,
+ 	});
+ 
+diff --git a/packages/ai/src/registry/oauth/kiro.ts b/packages/ai/src/registry/oauth/kiro.ts
+index 26196e845a..2c86a7965f 100644
+--- a/packages/ai/src/registry/oauth/kiro.ts
++++ b/packages/ai/src/registry/oauth/kiro.ts
+@@ -169,9 +169,9 @@ async function ask(ctrl: OAuthController, request: OAuthPrompt, field: string):
+ 	return answer;
+ }
+ 
+-function showCode(ctrl: OAuthController, url: string, instructions: string): void {
++function showCode(ctrl: OAuthController, url: string, userCode: string, instructions: string): void {
+ 	if (!ctrl.onAuth) throw new AIError.OnPromptRequiredError("Kiro browser authorization");
+-	ctrl.onAuth({ url, instructions });
++	ctrl.onAuth({ url, userCode, instructions });
+ 	ctrl.onProgress?.("Waiting for device authorization...");
+ }
+ 
+@@ -237,7 +237,8 @@ async function loginDevice(ctrl: OAuthController, startUrl: string, oidcRegion:
+ 		"Kiro device authorization failed",
+ 	);
+ 	const deviceCode = field(device, "deviceCode");
+-	showCode(ctrl, field(device, "verificationUriComplete"), `Confirm code ${field(device, "userCode")} in the browser`);
++	const userCode = field(device, "userCode");
++	showCode(ctrl, field(device, "verificationUriComplete"), userCode, `Confirm code ${userCode} in the browser`);
+ 	const tokens = await pollOAuthDeviceCodeFlow<OAuthCredentials>({
+ 		poll: async () => {
+ 			const grant = {
+@@ -292,6 +293,7 @@ async function loginSocial(ctrl: OAuthController, loginProvider: "Google" | "Git
+ 	showCode(
+ 		ctrl,
+ 		field(device, "verificationUriComplete"),
++		userCode,
+ 		`Confirm code ${userCode} in the browser and sign in with ${label}`,
+ 	);
+ 	const completed = await pollOAuthDeviceCodeFlow<Record<string, unknown>>({
+diff --git a/packages/ai/src/registry/oauth/openai-codex.ts b/packages/ai/src/registry/oauth/openai-codex.ts
+index 40a6602730..fae3cd267c 100644
+--- a/packages/ai/src/registry/oauth/openai-codex.ts
++++ b/packages/ai/src/registry/oauth/openai-codex.ts
+@@ -247,10 +247,11 @@ export async function loginOpenAICodexDevice(ctrl: OAuthController): Promise<OAu
+ 
+ 	ctrl.onAuth?.({
+ 		url: DEVICE_AUTH_URL,
++		userCode,
+ 		instructions: `Enter code: ${userCode}`,
+ 	});
+ 
+-	ctrl.onProgress?.(`Waiting for browser authorization (code: ${userCode})…`);
++	ctrl.onProgress?.("Waiting for browser authorization…");
+ 
+ 	for (let poll = 0; poll < DEVICE_MAX_POLLS; poll++) {
+ 		await Bun.sleep(poll === 0 ? Math.min(pollIntervalMs, DEVICE_POLL_INTERVAL_MS) : pollIntervalMs);
+diff --git a/packages/ai/src/registry/oauth/types.ts b/packages/ai/src/registry/oauth/types.ts
+index 4945bd1ca9..5c712d6585 100644
+--- a/packages/ai/src/registry/oauth/types.ts
++++ b/packages/ai/src/registry/oauth/types.ts
+@@ -109,6 +109,8 @@ export type OAuthAuthInfo = {
+ 	 * providers with fixed non-loopback redirects, etc.).
+ 	 */
+ 	launchUrl?: string;
++	/** Code the user enters or confirms in the browser during device authorization. */
++	userCode?: string;
+ 	instructions?: string;
+ };
+ 
 diff --git a/packages/ai/src/types.ts b/packages/ai/src/types.ts
 index b4236dabc8..9c99c376f2 100644
 --- a/packages/ai/src/types.ts
@@ -669,6 +797,168 @@ index e8d9ccf59d..ebb0b2988d 100644
  		expect(compacting.payload).toMatchObject({
  			compaction: { type: "summarize", instructions: "Record the findings." },
  			tool_choice: { type: "auto" },
+diff --git a/packages/ai/test/github-copilot-login.test.ts b/packages/ai/test/github-copilot-login.test.ts
+index dda41a9cc5..136e8c6a8f 100644
+--- a/packages/ai/test/github-copilot-login.test.ts
++++ b/packages/ai/test/github-copilot-login.test.ts
+@@ -157,6 +157,19 @@ describe("loginGitHubCopilot", () => {
+ 		).rejects.toThrow("Login cancelled");
+ 	});
+ 
++	it("exposes the browser user code through the registered Copilot login hook", async () => {
++		const provider = getProviderDefinition("github-copilot");
++		if (!provider?.login) throw new Error("expected github-copilot provider");
++		const abort = new AbortController();
++		const onAuth = vi.fn(() => abort.abort());
++		await expect(
++			provider.login({ onAuth, onPrompt: async () => "", signal: abort.signal, fetch: copilotFetch().fetch }),
++		).rejects.toThrow("Login cancelled");
++		expect(onAuth).toHaveBeenCalledWith(
++			expect.objectContaining({ url: "https://github.com/login/device", userCode: "ABCD-1234" }),
++		);
++	});
++
+ 	it("poll handles authorization_pending and slow_down then succeeds", async () => {
+ 		const flow = copilotFetch({
+ 			polls: [{ error: "authorization_pending" }, { error: "slow_down", interval: 1 }, undefined],
+diff --git a/packages/ai/test/kilo-login.test.ts b/packages/ai/test/kilo-login.test.ts
+index 21589e75ce..e3f02facf9 100644
+--- a/packages/ai/test/kilo-login.test.ts
++++ b/packages/ai/test/kilo-login.test.ts
+@@ -33,7 +33,11 @@ it.each([
+ 			expect(credential).toMatchObject({ access: "kilo-access-token", refresh: "" });
+ 			expect(credential.expires).toBeGreaterThan(Date.now());
+ 		}
+-		expect(onAuth).toHaveBeenCalledWith({ url: verificationUrl, instructions: "Enter code: ABC123" });
++		expect(onAuth).toHaveBeenCalledWith({
++			url: verificationUrl,
++			userCode: "ABC123",
++			instructions: "Enter code: ABC123",
++		});
+ 	}
+ 	expect(requests[0]?.method).toBe("POST");
+ 	expect(requests.map(request => request.url)).toEqual(poll === undefined ? [device] : [device, `${device}/ABC123`]);
+diff --git a/packages/ai/test/kiro-auth.test.ts b/packages/ai/test/kiro-auth.test.ts
+index df4cb49241..c8a60de7d8 100644
+--- a/packages/ai/test/kiro-auth.test.ts
++++ b/packages/ai/test/kiro-auth.test.ts
+@@ -1,4 +1,4 @@
+-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
++import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+ import * as AIError from "@oh-my-pi/pi-ai/error";
+ import { loginKiroHook, refreshKiroHook } from "@oh-my-pi/pi-ai/registry/oauth/kiro";
+ import type { OAuthController, OAuthCredentials, OAuthPrompt } from "@oh-my-pi/pi-ai/registry/oauth/types";
+@@ -101,8 +101,13 @@ describe("Kiro device login", () => {
+ 			),
+ 		);
+ 		const { ctrl, prompts } = controller(fetch, "1", START, "eu-west-1", "2");
++		const onAuth = mock(() => {});
++		ctrl.onAuth = onAuth;
+ 		const row = (await loginKiroHook(ctrl)) as OAuthCredentials;
+ 
++		expect(onAuth).toHaveBeenCalledWith(
++			expect.objectContaining({ url: OIDC_DEVICE.verificationUriComplete, userCode: OIDC_DEVICE.userCode }),
++		);
+ 		const oidc = "https://oidc.eu-west-1.amazonaws.com";
+ 		expect(calls.slice(0, 4).map(call => call.url)).toEqual([
+ 			`${oidc}/client/register`,
+@@ -175,7 +180,13 @@ describe("Kiro device login", () => {
+ describe("Kiro social login", () => {
+ 	it("routes by the poll's profile ARN without listing profiles", async () => {
+ 		const { fetch, calls } = server(socialHandler({ profileArn: PROFILE_EU }, () => json({}, 500)));
+-		const row = (await loginKiroHook(controller(fetch, "4").ctrl)) as OAuthCredentials;
++		const { ctrl } = controller(fetch, "4");
++		const onAuth = mock(() => {});
++		ctrl.onAuth = onAuth;
++		const row = (await loginKiroHook(ctrl)) as OAuthCredentials;
++		expect(onAuth).toHaveBeenCalledWith(
++			expect.objectContaining({ url: SOCIAL_DEVICE.verificationUriComplete, userCode: SOCIAL_DEVICE.userCode }),
++		);
+ 		expect(calls[0]?.body).toEqual({ clientId: "Kiro-CLI", loginProvider: "Google" });
+ 		expect(calls.map(call => call.url)).toEqual([
+ 			`${SOCIAL_AUTH}/oauth/device/authorization`,
+diff --git a/packages/ai/test/registry/oauth/muse-code.test.ts b/packages/ai/test/registry/oauth/muse-code.test.ts
+index e0926ee44c..12e7b95d28 100644
+--- a/packages/ai/test/registry/oauth/muse-code.test.ts
++++ b/packages/ai/test/registry/oauth/muse-code.test.ts
+@@ -1,6 +1,7 @@
+ import { afterEach, describe, expect, test, vi } from "bun:test";
+ import { getProviderDefinition } from "../../../src/registry/registry";
+ import { attachMuseCodeApiKey, parseMuseCodeCredential } from "../../../src/registry/oauth/muse-code";
++import type { OAuthAuthInfo } from "../../../src/registry/oauth/types";
+ import type { FetchImpl } from "../../../src/types";
+ 
+ const DEVICE_URL = "https://auth.meta.com/oidc/device/authorization/";
+@@ -96,12 +97,12 @@ function exchange(fetch: FetchImpl, access = "meta-account-access", phase: "logi
+ 	);
+ }
+ 
+-async function loginMuse(fetchImpl: FetchImpl, onAuth: (url: string, instructions: string) => void = () => {}) {
++async function loginMuse(fetchImpl: FetchImpl, onAuth?: (info: OAuthAuthInfo) => void) {
+ 	const provider = getProviderDefinition("muse-code");
+ 	if (!provider?.login) throw new Error("Muse Code login is not registered");
+ 	const credentials = await provider.login({
+ 		fetch: fetchImpl,
+-		onAuth: info => onAuth(info.url, info.instructions ?? ""),
++		onAuth,
+ 	});
+ 	if (typeof credentials === "string") throw new Error("expected OAuth credentials");
+ 	return credentials;
+@@ -114,12 +115,13 @@ afterEach(() => {
+ describe("Muse Code OAuth", () => {
+ 	test("treats Meta's expiry-less device token as a durable minted subscription key", async () => {
+ 		const { fetch: fetchImpl, requests } = createMuseLoginFetch();
+-		const authEvents: Array<{ url: string; instructions: string }> = [];
+-		const credentials = await loginMuse(fetchImpl, (url, instructions) => authEvents.push({ url, instructions }));
++		const authEvents: OAuthAuthInfo[] = [];
++		const credentials = await loginMuse(fetchImpl, info => authEvents.push(info));
+ 
+ 		expect(authEvents).toEqual([
+ 			{
+ 				url: "https://auth.meta.com/device?user_code=ABCD-EFGH",
++				userCode: "ABCD-EFGH",
+ 				instructions: "Enter code: ABCD-EFGH",
+ 			},
+ 		]);
+@@ -160,7 +162,7 @@ describe("Muse Code OAuth", () => {
+ 			device: { body: { ...DEVICE_AUTHORIZATION, verification_uri_complete: undefined } },
+ 		});
+ 		let authUrl = "";
+-		await loginMuse(fetchImpl, url => {
++		await loginMuse(fetchImpl, ({ url }) => {
+ 			authUrl = url;
+ 		});
+ 		expect(authUrl).toBe("https://auth.meta.com/device");
+diff --git a/packages/ai/test/registry/oauth/openai-codex.test.ts b/packages/ai/test/registry/oauth/openai-codex.test.ts
+index 8c831dfe61..05d425014c 100644
+--- a/packages/ai/test/registry/oauth/openai-codex.test.ts
++++ b/packages/ai/test/registry/oauth/openai-codex.test.ts
+@@ -33,8 +33,12 @@ test("completes device login when the token has email but no workspace claim", a
+ 		),
+ 	);
+ 
+-	const credentials = await loginOpenAICodexDevice({});
++	const onAuth = vi.fn();
++	const onProgress = vi.fn();
++	const credentials = await loginOpenAICodexDevice({ onAuth, onProgress });
+ 
++	expect(onAuth).toHaveBeenCalledWith(expect.objectContaining({ userCode: "USER-CODE" }));
++	expect(onProgress.mock.calls.flat().join(" ")).not.toContain("USER-CODE");
+ 	expect(credentials.email).toBe("fixture@example.com");
+ 	expect(credentials.accountId).toBeUndefined();
+ 	expect(credentials.orgId).toBeUndefined();
+diff --git a/packages/ai/test/registry/oauth/xai-oauth.test.ts b/packages/ai/test/registry/oauth/xai-oauth.test.ts
+index cfbed6c5f7..0b80663bee 100644
+--- a/packages/ai/test/registry/oauth/xai-oauth.test.ts
++++ b/packages/ai/test/registry/oauth/xai-oauth.test.ts
+@@ -254,6 +254,7 @@ describe("xAI OAuth login", () => {
+ 			[
+ 				{
+ 					url: DEVICE_AUTHORIZATION.verification_uri_complete,
++					userCode: DEVICE_AUTHORIZATION.user_code,
+ 					instructions: `Enter code: ${DEVICE_AUTHORIZATION.user_code}`,
+ 				},
+ 			],
 diff --git a/packages/coding-agent/src/archive/archive.ts b/packages/coding-agent/src/archive/archive.ts
 index 9e40142ac4..b0505725f2 100644
 --- a/packages/coding-agent/src/archive/archive.ts

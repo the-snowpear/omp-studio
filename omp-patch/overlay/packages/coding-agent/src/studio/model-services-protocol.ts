@@ -1,6 +1,10 @@
 import type { RuntimeModelChoice } from "./workbench-protocol";
 import type { AccountResetPolicy, AccountResetPolicyKey } from "./accounts-protocol";
-import type { ModelAuthProvidersResult, ProviderEngineDetection } from "./generated/contracts/model-services";
+import type {
+	ModelAuthDeviceCodeResult,
+	ModelAuthProvidersResult,
+	ProviderEngineDetection,
+} from "./generated/contracts/model-services";
 import { runtimeText } from "./locale";
 
 export interface ModelSystemPromptSelection {
@@ -188,6 +192,7 @@ export interface ModelServicesQueryInputMap {
 	"models.systemTemplates.inspect": { sessionId: string; selector: string };
 	"models.systemTemplates.file.read": { sessionId: string; pattern: string };
 	"models.auth.providers.read": { sessionId: string };
+	"models.auth.deviceCode.read": { sessionId: string; providerId: string; attemptId: string };
 }
 export interface ModelServicesQueryResultMap {
 	"models.antigravity.readiness": ModelAntigravityReadiness;
@@ -197,6 +202,7 @@ export interface ModelServicesQueryResultMap {
 	"models.systemTemplates.inspect": ModelSystemTemplateInspection;
 	"models.systemTemplates.file.read": ModelSystemTemplateFile;
 	"models.auth.providers.read": ModelAuthProvidersResult;
+	"models.auth.deviceCode.read": ModelAuthDeviceCodeResult;
 }
 export interface ModelServicesCommandInputMap {
 	"models.available.refresh": { sessionId: string };
@@ -208,8 +214,8 @@ export interface ModelServicesCommandInputMap {
 		file: string | null;
 	};
 	"models.systemTemplates.file.write": { sessionId: string; pattern: string; version: string; content: string };
-	"models.auth.login": { sessionId: string; providerId: string };
-	"models.auth.cancel": { sessionId: string; providerId: string };
+	"models.auth.login": { sessionId: string; providerId: string; attemptId?: string };
+	"models.auth.cancel": { sessionId: string; providerId: string; attemptId?: string };
 	"models.auth.key.set": { sessionId: string; providerId: string; apiKey: string };
 	"models.auth.key.remove": { sessionId: string; providerId: string; credentialId: number };
 	"models.auth.unpause": { sessionId: string; providerId: string; scope: "global"; confirmed: true };
@@ -248,6 +254,7 @@ export const MODEL_SERVICES_QUERY_KINDS = [
 	"models.systemTemplates.inspect",
 	"models.systemTemplates.file.read",
 	"models.auth.providers.read",
+	"models.auth.deviceCode.read",
 ] as const satisfies readonly (keyof ModelServicesQueryInputMap)[];
 export const MODEL_SERVICES_COMMAND_KINDS = [
 	"models.available.refresh",
@@ -273,6 +280,9 @@ function modelInputError(message: string): never {
 }
 function modelInputText(value: unknown, max = 512): value is string {
 	return typeof value === "string" && value.trim().length > 0 && value.length <= max && !value.includes("\0");
+}
+export function validateModelAuthAttemptId(attemptId: unknown): void {
+	if (!modelInputText(attemptId, 128)) modelInputError("Invalid native sign-in attempt identifier");
 }
 /** Called only by the executing Runtime model service. */
 export function validateModelAvailableOperation(
