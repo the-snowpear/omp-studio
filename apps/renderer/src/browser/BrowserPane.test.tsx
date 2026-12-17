@@ -6,7 +6,7 @@ import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { BrowserPane } from "./BrowserPane";
 import { ManagedBrowserPane } from "./ManagedBrowserPane";
-import { PREVIEW_BROWSER_TAB, previewBrowserDescriptor } from "../preview/browserPreview";
+import { getPreviewBrowserTab, previewBrowserDescriptor } from "../preview/browserPreview";
 const originalUrl = window.location.href;
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); window.history.replaceState(null, "", originalUrl); });
 it("keeps multi-element feedback and control local in preview across panel hiding", async () => {
@@ -37,7 +37,7 @@ it("does not ask an old Runtime for unknown browser commands", () => {
 
 it("does not use WebContentsView for a native WebKit descriptor just because Electron is present", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
-  const tab = { ...PREVIEW_BROWSER_TAB, ...previewBrowserDescriptor("webkit"), sessionId: "native-chat", targetId: "native-webkit-8" };
+  const tab = { ...getPreviewBrowserTab(), ...previewBrowserDescriptor("webkit"), sessionId: "native-chat", targetId: "native-webkit-8" };
   const command = vi.fn(async () => ({ requestId: "native-tabs" }));
   const client = { command, getState: () => ({ commands: { "native-tabs": { status: "completed", result: { result: { tabs: [tab] } } } } }), subscribe: () => () => {} } as unknown as StudioClient;
   const present = vi.fn(async () => {});

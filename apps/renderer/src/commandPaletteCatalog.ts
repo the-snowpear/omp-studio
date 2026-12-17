@@ -124,7 +124,7 @@ function recents(input: PaletteCatalogInput): PaletteItem[] {
   });
 }
 
-function staticGroups(preview: boolean, chatAvailable?: boolean): PaletteGroup[] {
+function staticGroups(chatAvailable?: boolean): PaletteGroup[] {
   return [
     {
       id: "recommended",
@@ -272,7 +272,7 @@ export function buildPaletteGroups(input: PaletteCatalogInput): PaletteGroup[] {
   const groups: PaletteGroup[] = [];
   const chat = recents(input).filter((item) => matches(item, query, resolveLabel));
   if (chat.length) groups.push({ id: "chat", label: "palette.groupChat", items: chat });
-  for (const group of staticGroups(input.preview, input.chatAvailable)) {
+  for (const group of staticGroups(input.chatAvailable)) {
     const items = group.items.filter((item) => matches(item, query, resolveLabel));
     if (items.length) groups.push({ ...group, items });
   }

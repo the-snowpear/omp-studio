@@ -136,7 +136,7 @@ export class DesktopManagedBrowser {
     const existing = this.#spaces.get(spaceId);
     if (existing) return existing.space;
     const space = session.fromPartition(`persist:omp-managed-browser-${spaceId}`);
-    space.setPermissionCheckHandler((contents, permission, origin, details) => {
+    space.setPermissionCheckHandler((_contents, permission, origin, details) => {
       if (permission === "clipboard-sanitized-write") return true;
       const requestingOrigin = details.securityOrigin || origin;
       if (!requestingOrigin || requestingOrigin === "null") return false;

@@ -36,7 +36,6 @@ export const PREVIEW_SYSTEM_TEMPLATES: ModelSystemTemplatesList = {
     { pattern: "openai/gpt", file: "~/studio-prompts/gpt.md", source: "global", editable: true, effective: true },
   ],
 };
-export const PREVIEW_SYSTEM_TEMPLATE_CONTENT = "You are a coding assistant.\n\n{{#each tools}}- {{this}}\n{{/each}}\n\nWork in {{cwd}}.\n";
 /** Pre-rendered fixture: preview never runs a second model-pattern matcher or Handlebars engine. */
 export function previewSystemTemplateInspection(selector: string): ModelSystemTemplateInspection {
   return {

@@ -41,6 +41,14 @@ export function isResourceUri(uri: string) {
   return resourceParts(uri) !== undefined;
 }
 
+/** File links and search citations can reference Studio readers, never workspace actions. */
+export function isResourceCitation(uri: string) {
+  const parts = resourceParts(uri);
+  if (!parts?.value) return false;
+  if (parts.scheme === "mr") return parseMergeRequestLink(uri) !== undefined;
+  return parts.scheme === "git" || parts.scheme === "proc" || parts.scheme === "session";
+}
+
 export type ForgeRef = { kind: "pr" | "issue"; project?: string; number?: string; diff?: boolean };
 
 function parseForge(kind: ForgeRef["kind"], value: string): ForgeRef | undefined {

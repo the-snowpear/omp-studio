@@ -465,8 +465,6 @@ export function getPreviewCtxParts(zh = isZh()): PreviewCtxPart[] {
   ];
 }
 
-export const PREVIEW_CTX_PARTS: PreviewCtxPart[] = getPreviewCtxParts();
-
 export function getPreviewChanges(zh = isZh()) {
   const main = zh ? "主 Agent" : "Main Agent";
   const deps = zh ? "deps 子 Agent" : "deps subagent";
@@ -619,8 +617,6 @@ export function getPreviewDiff(zh = isZh()) {
     ] as PreviewDiffLine[],
   };
 }
-
-export const PREVIEW_DIFF = getPreviewDiff();
 
 export function getPreviewProblems(zh = isZh()): PreviewProblem[] {
   return [
@@ -868,30 +864,6 @@ export function getPreviewAppUpdate(zh = isZh()): PreviewAppUpdate {
     assetSize: 89452000,
     ...(PLATFORM === "linux" ? { requiresSystemAuthorization: true } : {}),
   };
-}
-
-export function getPreviewUpdates(zh = isZh()) {
-  return {
-    awaitingApply: {
-      jobId: "prev-job-1",
-      kind: "runtime" as const,
-      phase: "awaiting-apply" as const,
-      step: 2,
-      steps: 3,
-      message: zh ? "工件已验签，准备安装" : "Artifact verified and ready to install",
-    },
-    downloading: {
-      jobId: "prev-job-2",
-      kind: "runtime" as const,
-      phase: "downloading" as const,
-      step: 1,
-      steps: 3,
-      receivedBytes: 71_303_168,
-      totalBytes: 165_821_320,
-      bytesPerSecond: 4_194_304,
-      message: zh ? "正在下载 Runtime (43%)..." : "Downloading Runtime (43%)...",
-    },
-  } as const;
 }
 
 /**

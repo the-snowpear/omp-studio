@@ -42,8 +42,6 @@ export function getPreviewFormShort(zh = isZh()): InteractionForm {
   };
 }
 
-export const PREVIEW_FORM_SHORT: InteractionForm = getPreviewFormShort();
-
 /** A longer form exercises native fieldsets, single/multiple selects, numeric/text values and hidden defaults. */
 export function getPreviewFormLong(zh = isZh()): InteractionForm {
   const short = getPreviewFormShort(zh);
@@ -82,8 +80,6 @@ export function getPreviewFormLong(zh = isZh()): InteractionForm {
     defaults: { ...short.defaults, revision: "preview-inertia", decay: 0.92, threshold: 0.01, scope: "panel", checks: ["mouse", "keyboard"], criteria: zh ? "关闭惯性时，松手即停。" : "When inertia is off, stop immediately on release." },
   };
 }
-
-export const PREVIEW_FORM_LONG: InteractionForm = getPreviewFormLong();
 
 export function getPreviewFormCards(zh = isZh()): InteractionForm {
   const questions = [

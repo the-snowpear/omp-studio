@@ -271,6 +271,17 @@ export interface SessionHistoryMatch {
   readonly entry: SessionHistoryEntry;
 }
 
+/** A known session must resolve to one owner. Prefix matches are for search only. */
+export function exactHistoryEntry(matches: readonly SessionHistoryMatch[], sessionId: string, workspaceId?: WorkspaceId) {
+  let found: SessionHistoryEntry | undefined;
+  for (const match of matches) {
+    if (match.entry.sessionId !== sessionId || (workspaceId !== undefined && workspaceId !== match.workspaceId)) continue;
+    if (found) return undefined;
+    found = match.entry;
+  }
+  return found;
+}
+
 export interface SessionHistoryReadModel {
   readonly entries: ReadonlyArray<SessionHistoryEntry>;
   readonly total: number;

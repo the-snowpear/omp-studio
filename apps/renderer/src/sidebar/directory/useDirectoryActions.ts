@@ -5,6 +5,7 @@ import type { ConversationRef } from "../../conversationWorkspace/model";
 import { useShellProps } from "../../conversationWorkspace/shellBridge";
 import type { ConversationWorkspaceStore } from "../../conversationWorkspace/store";
 import type { SidebarDirectory } from "../../conversationWorkspace/useDirectory";
+import { locateHistoryEntry } from "../../sessionLifecycle";
 import { waitReceipt } from "../../hostError";
 import { useI18n } from "../../i18n";
 import type { PathAction, Route, ShellChrome } from "../../workbench/types";
@@ -160,9 +161,8 @@ export function useDirectoryActions(options: Options): DirectoryActions {
           // The single-document shell still consumes a full history DTO.
           // Only an explicit selection on an indexed Host needs this read.
           if (sessionId) return real.route("open", row, async (client, current) => {
-            const matches = await client.query("history.locate", { workspaceId, sessionId });
-            const selected = matches.find(item => item.entry.historyId === historyId && item.entry.threadId === threadId)?.entry;
-            if (!current() || !selected) return false;
+            const selected = await locateHistoryEntry(client, sessionId, workspaceId);
+            if (!current() || !selected || selected.historyId !== historyId || selected.threadId !== threadId) return false;
             legacyAction(chrome, selected, row, action);
             return true;
           }).then(opened => { if (!opened) throw new Error(t("sidebar.actionFailed")); });

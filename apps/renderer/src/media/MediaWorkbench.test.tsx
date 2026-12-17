@@ -5,12 +5,21 @@ import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { MediaWorkbench } from "./MediaWorkbench";
+import { useMediaCatalog } from "./useMediaCatalog";
+
+function DemoWorkbench({ client, onInsert }: { client: StudioClient; onInsert?: (text: string) => void }) {
+  const catalog = useMediaCatalog(client);
+  return <MediaWorkbench catalog={catalog} client={client} available={false} onInsert={onInsert} onArtifactsChanged={() => {}} />;
+}
 beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 it("reviews demo media requests, inserts transcription only on click, and never calls Host", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient; const insert = vi.fn();
-  render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled><MediaWorkbench client={client} available={false} onInsert={insert} onArtifactsChanged={() => {}} /></PreviewModeProvider></I18nProvider>);
+  const page = (lang: "zh" | "en") => <I18nProvider forcedLanguage={lang}><PreviewModeProvider switchEnabled>
+    <DemoWorkbench client={client} onInsert={insert} />
+  </PreviewModeProvider></I18nProvider>;
+  const view = render(page("zh"));
   expect(insert).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: /转写音频.*已完成/ }));
   fireEvent.click(screen.getByRole("button", { name: "放入主对话输入框" })); expect(insert).toHaveBeenCalledOnce();
@@ -19,6 +28,11 @@ it("reviews demo media requests, inserts transcription only on click, and never 
   expect(screen.getByLabelText("确认媒体请求")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "确认提交媒体任务" }));
   await screen.findByDisplayValue("演示任务已完成。真实结果会保存到产物库。");
+  view.rerender(page("en"));
+  expect(screen.getByDisplayValue(/Demo task completed/)).toBeTruthy();
+  expect(screen.getByDisplayValue("A preview image")).toBeTruthy();
+  view.rerender(page("zh"));
+  expect(screen.getByDisplayValue(/演示任务已完成/)).toBeTruthy();
   expect(client.command).not.toHaveBeenCalled(); expect(client.query).not.toHaveBeenCalled();
 });
 
@@ -28,7 +42,7 @@ it("defers reference thumbnails until drawer opens and clears video-only aspect 
   const { container } = render(
     <I18nProvider forcedLanguage="zh">
       <PreviewModeProvider switchEnabled>
-        <MediaWorkbench client={client} available={false} onArtifactsChanged={() => {}} />
+        <DemoWorkbench client={client} />
       </PreviewModeProvider>
     </I18nProvider>,
   );

@@ -6,7 +6,9 @@ import { DockProvider } from "../dock/DockContext";
 import { DockRail } from "../dock/DockRegions";
 import { DockStore } from "../dock/store";
 import { WORKBENCH_PANELS } from "../panels/registry";
-import { PREVIEW_DOCK_AGENTS } from "../preview/agentDockPreview";
+import { getPreviewDockAgents } from "../preview/agentDockPreview";
+
+const PREVIEW_DOCK_AGENTS = getPreviewDockAgents();
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 

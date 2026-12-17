@@ -107,7 +107,6 @@ export const SLASH_GROUP_LABEL: Record<SlashGroup, string> = {
 const GROUP_ORDER: readonly SlashGroup[] = ["mode", "model", "session", "context", "capability", "workspace", "collab", "help"];
 
 export const MODE_MUTEX = ["plan", "vibe", "goal"] as const;
-export const MODE_SOLO = ["fast", "prewalk", "loop"] as const;
 
 function cmd(
   name: string,

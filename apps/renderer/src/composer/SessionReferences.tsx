@@ -1,3 +1,4 @@
+import { locateHistoryEntry } from "../sessionLifecycle";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useConversationOwner } from "../conversationWorkspace/SessionSurface";
 import { CHAT_WORKSPACE_ID, type OpaqueCursor, type SessionHistoryEntry, type SessionHistoryMatch, type SessionId, type StudioClient, type WorkspaceId } from "@omp-studio/client-contract";
@@ -199,8 +200,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
           return;
         }
         if (source.targetId !== target.id) throw unavailable();
-        const matches = await root.query("history.locate", { workspaceId: source.workspaceId, sessionId });
-        const entry = matches.find(match => match.entry.sessionId === sessionId)?.entry;
+        const entry = await locateHistoryEntry(root, sessionId, source.workspaceId);
         if (!entry) throw unavailable();
         if (lifetime.active) onOpenLegacy(entry, source.workspaceId);
       },

@@ -2,9 +2,6 @@ import { isPlanToolName, projectToolPlan, type ToolPlan } from "@omp-studio/stud
 import type { OmittedField } from "../content/blockReader";
 import { type AssistantSegment, type TimelineRow, type ToolView, jsonRecord, jsonString, toolSummaryOnly } from "./conversationViewModel";
 
-export { isPlanArtifactPath } from "@omp-studio/studio-protocol";
-
-export type PlanProposal = { readonly title: string; readonly body?: string };
 export type PlanDocument = { readonly title: string; readonly body: string };
 
 export type DeferredPlanBody = {
@@ -65,20 +62,6 @@ export function isPlanProposeTool(tool: ToolView): boolean {
   return !!planFacts(tool)?.proposal;
 }
 
-export function planProposalRawTitle(tool: ToolView): string | undefined {
-  return planFacts(tool)?.proposal?.title;
-}
-
-export function planProposedContent(tool: ToolView): string | undefined {
-  const body = planFacts(tool)?.proposal?.body;
-  return typeof body === "string" ? body : undefined;
-}
-
-export function planArtifactWriteContent(tool: ToolView): string | undefined {
-  const draft = planFacts(tool)?.draft;
-  return typeof draft === "string" && draft ? draft : undefined;
-}
-
 export type PlanSource = { readonly planFilePath?: string | undefined; readonly body?: PlanBody | undefined };
 
 /** Advance the draft only in execution order. An acknowledgement has no
@@ -114,12 +97,4 @@ export function collectLatestPlanDocument(rows: readonly TimelineRow[]): PlanDoc
   }
   const body = source?.body;
   if (title || body) return { title: title ?? "Plan", body: typeof body === "string" ? body : "" };
-}
-
-export function collectPlanProposal(segments: readonly AssistantSegment[]): PlanProposal | undefined {
-  let found: PlanProposal | undefined;
-  for (const step of planSteps(segments)) {
-    if (step.proposal) found = { title: step.title ?? "Plan", ...(typeof step.body === "string" && { body: step.body }) };
-  }
-  return found;
 }

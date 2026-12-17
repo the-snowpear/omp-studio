@@ -68,8 +68,7 @@ function resolvePreProfileAgentDir(
  */
 function resolveXdgBase(
   envVar: string,
-  profile: string | undefined,
-  home: string
+  profile: string | undefined
 ): string | undefined {
   if (process.platform !== "linux" && process.platform !== "darwin") return undefined;
   const value = process.env[envVar];
@@ -118,9 +117,9 @@ class DirResolver {
     let xdgState: string | undefined;
     let xdgCache: string | undefined;
     if (isDefault) {
-      xdgData = resolveXdgBase("XDG_DATA_HOME", profile, this.home);
-      xdgState = resolveXdgBase("XDG_STATE_HOME", profile, this.home);
-      xdgCache = resolveXdgBase("XDG_CACHE_HOME", profile, this.home);
+      xdgData = resolveXdgBase("XDG_DATA_HOME", profile);
+      xdgState = resolveXdgBase("XDG_STATE_HOME", profile);
+      xdgCache = resolveXdgBase("XDG_CACHE_HOME", profile);
     }
 
     this.#rootDirs = {

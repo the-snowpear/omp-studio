@@ -1,3 +1,4 @@
+import { locateHistoryEntry } from "../sessionLifecycle";
 import type { SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import type { SidebarDirectory } from "../conversationWorkspace/useDirectory";
 import type { SessionMutationEntry, SessionScope } from "./directory/types";
@@ -152,8 +153,7 @@ export class SessionArchiveCoordinator {
       let entry: SessionMutationEntry;
       if (pending.kind === "bound") {
         const { sessionId, workspaceId } = pending;
-        const matches = await client.query("history.locate", { sessionId, workspaceId });
-        const found = matches.find(row => row.entry.sessionId === sessionId)?.entry;
+        const found = await locateHistoryEntry(client, sessionId, workspaceId);
         if (!found) throw new ArchiveNotice("history.deleteHistoryPending");
         entry = found;
         ids.push(...entryIds(entry));

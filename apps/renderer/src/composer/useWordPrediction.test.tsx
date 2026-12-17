@@ -12,9 +12,11 @@ import type { PredictionChannel, PredictionEvent, PredictionInput } from "@omp-s
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
-import { getPreviewNextMessages, PREVIEW_NEXT_MESSAGES } from "../preview/nextMessagePreview";
+import { getPreviewNextMessages } from "../preview/nextMessagePreview";
 import { ChipComposer } from "./ChipComposer";
 import { predictionDraft } from "./useWordPrediction";
+const PREVIEW_NEXT_MESSAGES = getPreviewNextMessages();
+
 afterEach(() => {
   cleanup();
   localStorage.clear();

@@ -1,3 +1,4 @@
+import { locateHistoryEntry } from "../sessionLifecycle";
 import type { CommandName, SessionHistoryEntry, StudioClient, StudioPlanSaveAndQuitResult, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
 import { waitReceipt } from "../hostError";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
@@ -9,8 +10,7 @@ import { type ArchivePending } from "./types";
 export async function resumePreparedHistoryEntry(client: StudioClient, threadId: ThreadId, workspaceId: WorkspaceId, missingMessage: string): Promise<SessionHistoryEntry> {
   const handle = await client.command("session.resume", { threadId });
   const resumed = await waitReceipt<OperatorStateSnapshot>(client, handle.requestId);
-  const matches = await client.query("history.locate", { workspaceId, sessionId: resumed.sessionId });
-  const entry = matches.find(item => item.entry.sessionId === resumed.sessionId)?.entry;
+  const entry = await locateHistoryEntry(client, resumed.sessionId, workspaceId);
   if (!entry) throw new Error(missingMessage);
   return entry;
 }

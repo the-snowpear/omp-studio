@@ -3,6 +3,7 @@ import type {
   ClientQueryRequest, ClientQueryResponse, ClientTransport, CommandName, QueryName,
   SessionHistoryEntry, SessionId, WorkspaceId,
 } from "@omp-studio/client-contract";
+import { exactHistoryEntry } from "@omp-studio/client-contract";
 import type { WebAdapterHost } from "@omp-studio/transport-web";
 
 function denied(): never {
@@ -108,19 +109,19 @@ function scopedConversation(transport: ClientTransport, row: SessionHistoryEntry
 }
 
 export function createMobileScope(host: WebAdapterHost, workspaceId: WorkspaceId): WebAdapterHost {
-  const history = (input: Pick<ClientQueryRequest<"history.list">["input"], "offset" | "sessionId">) =>
-    host.query({ queryName: "history.list", input: { ...input, workspaceId, status: "active", limit: 200 } });
   return {
     async query<TName extends QueryName>(request: ClientQueryRequest<TName>) {
       if (request.queryName !== "history.list") denied();
       const { offset } = (request as ClientQueryRequest<"history.list">).input;
-      return await history(offset === undefined ? {} : { offset }) as ClientQueryResponse<TName>;
+      return await host.query({ queryName: "history.list", input: {
+        workspaceId, status: "active", limit: 200, ...(offset !== undefined && { offset }),
+      } }) as ClientQueryResponse<TName>;
     },
     async openContext(scope: ClientContextScope) {
       if (!host.openContext || typeof scope.sessionId !== "string" || scope.workspaceId !== workspaceId) denied();
-      const catalog = await history({ sessionId: scope.sessionId });
-      const row = catalog.ok ? catalog.result.entries.find(entry => entry.sessionId === scope.sessionId) : undefined;
-      if (!row?.sessionId) denied();
+      const catalog = await host.query({ queryName: "history.locate", input: { workspaceId, sessionId: scope.sessionId } });
+      const row = catalog.ok && exactHistoryEntry(catalog.result, scope.sessionId, workspaceId);
+      if (!row || !row.sessionId || row.status !== "active") denied();
       const transport = await host.openContext({ workspaceId, sessionId: row.sessionId });
       return scopedConversation(transport, { ...row, sessionId: row.sessionId }, workspaceId);
     },

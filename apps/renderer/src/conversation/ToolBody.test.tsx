@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushHighlightWorker, installHighlightWorker } from "../test/highlightWorker";
 import { ToolBody, TOOL_ROWS_MAX } from "./ToolBody";
-import { SpillViewer } from "./SpillLink";
+import { InternalResourceRouter } from "../content/resourceRoutes";
 import { CHUNK_LINES } from "./textChunks";
 import { I18nProvider } from "../i18n";
 import { PreviewSurface } from "../preview/PreviewContext";
@@ -85,7 +85,7 @@ it("keeps user refusal styling distinct and sends internal citations to the Runt
     type: "toolResult", toolCallId: "internal-cite", toolName: "web_search", isError: false,
     data: { response: { sources: [{ title: "Commit", url: "git://commit/abcdef123456" }] } },
   } };
-  const citation = render(<I18nProvider forcedLanguage="en"><SpillViewer.Provider value={open}><ToolBody tool={cited} /></SpillViewer.Provider></I18nProvider>);
+  const citation = render(<I18nProvider forcedLanguage="en"><InternalResourceRouter.Provider value={{ preview: false, read: open }}><ToolBody tool={cited} /></InternalResourceRouter.Provider></I18nProvider>);
   fireEvent.click(citation.getByRole("button", { name: "Commit" }));
   expect(open).toHaveBeenCalledWith("git://commit/abcdef123456");
   expect(openUrl).not.toHaveBeenCalled();

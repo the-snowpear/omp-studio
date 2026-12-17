@@ -368,7 +368,7 @@ export function createDesktopRuntimeSessionPort(
         });
       }
       if (publication.snapshot.sessionId !== resident.sessionId) {
-        void runExclusive(async permit => {
+        void runExclusive(async () => {
           try {
             await rebindResidentIdentity(resident);
             emitResidents(publication.terminalOutcomes);

@@ -1,6 +1,5 @@
 import { useContext, type ReactNode } from "react";
 import { BrowserLink } from "../../browser/browserLinks";
-import { SpillViewer } from "../../conversation/SpillLink";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { usePreviewMode } from "../../preview/PreviewContext";
@@ -9,11 +8,10 @@ import { InternalResourceRouter, resourceAction } from "../resourceRoutes";
 
 export function OmpResourceChip({ uri, children, readOnly }: { uri: string; children: ReactNode; readOnly: boolean }) {
   const router = useContext(InternalResourceRouter);
-  const legacy = useContext(SpillViewer);
   const { preview } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const routes = router?.preview === preview ? router : { preview, read: preview || router ? undefined : legacy };
+  const routes = router?.preview === preview ? router : { preview };
   const action = resourceAction(uri, routes, readOnly);
   if (!action) {
     const reason = !routes.read && /^(?:omp|git|mr|local|attachment|conflict|proc|artifact):/iu.test(uri)
@@ -27,5 +25,5 @@ export function OmpResourceChip({ uri, children, readOnly }: { uri: string; chil
   }
   const label = <><Icon name={action.icon} extra="xs" /><span>{children}</span></>;
   if ("href" in action) return <span className="md-resource"><BrowserLink href={action.href}>{label}<Icon name="external" extra="xs" /></BrowserLink></span>;
-  return <button type="button" className="md-spill-link md-resource" data-tip={uri} onClick={action.run}>{label}</button>;
+  return <button type="button" className="md-resource" data-tip={uri} onClick={action.run}>{label}</button>;
 }

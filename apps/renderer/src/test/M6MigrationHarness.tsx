@@ -21,7 +21,7 @@ import { changeSettingsRegistryPreview, createSettingsRegistryPreview } from "..
 import { ToolInterceptorRulesEditor } from "../settings/ToolInterceptorRulesEditor";
 import { ToolBody } from "../conversation/ToolBody";
 import type { ToolView } from "../conversation/conversationViewModel";
-import { SpillViewer } from "../conversation/SpillLink";
+import { InternalResourceRouter } from "../content/resourceRoutes";
 import { ContentView } from "../content";
 import { ResourceReader } from "../capabilities/ResourcesPane";
 import { readPreviewResource } from "../preview/resourcesPreview";
@@ -125,7 +125,7 @@ export function M6MigrationHarness() {
     <section><h2>{t("工具拦截规则", "Tool interceptor rules")}</h2>
       <ToolInterceptorRulesEditor label={t("工具拦截规则", "Tool interceptor rules")} value={rules} disabled={false} save={setRules} />
     </section>
-    <SpillViewer.Provider value={setUri}>
+    <InternalResourceRouter.Provider value={{ preview, read: setUri }}>
       <section><h2>{t("工具结果与内部资源", "Tool results and internal resources")}</h2>
         <ToolBody tool={tool("m6-policy", "eval", 'Tool "eval" is blocked by tool policy.\nReason: Use a direct shell invocation.\n(Suggested tool: `bash`)')} />
         <ToolBody tool={tool("m6-refusal", "bash", "Denied by user")} />
@@ -133,6 +133,6 @@ export function M6MigrationHarness() {
         <ContentView preset="main-conversation" text="[Git](git://status) · [Session](session://) · [GitLab MR](mr://gitlab.example.com/group/project/41)" />
         {uri ? <ResourceReader key={uri} client={client} sessionId={sessionId} available initialUri={uri} /> : null}
       </section>
-    </SpillViewer.Provider>
+    </InternalResourceRouter.Provider>
   </main>;
 }

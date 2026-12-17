@@ -104,7 +104,7 @@ import { toUpdateBadge, useAppUpdate } from "../settings/appUpdate";
 import { usePreviewUpdate } from "../preview/updatePreview";
 import { useOperatorProfile } from "../settings/operatorProfile";
 import { getPreviewAppUpdate, defaultPreviewSelection, findPreviewProject, findPreviewThread, PREVIEW_HISTORY_THREADS } from "../preview/fixtures";
-import { getPreviewBtwQuestion, PREVIEW_BTW_SNAPSHOTS, previewBtwSnapshot } from "../preview/btwPreview";
+import { getPreviewBtwQuestion, previewBtwSnapshot } from "../preview/btwPreview";
 import { useBtwSession } from "../btw/useBtwSession";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { residentForSession } from "../sidebar/threadRunning";
@@ -116,7 +116,7 @@ import type { SessionMutationEntry, UnifiedConversationRow } from "../sidebar/di
 import { forkTreeMemory } from "../sidebar/forkTree";
 import { isPlaceholderSessionTitle, sidebarThreadTitle, workspaceForSession } from "../sidebar/sessionTitle";
 import { type ThreadWaitKind } from "../sidebar/threadWait";
-import { createResumeGenerationGate, ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
+import { createResumeGenerationGate, ensureSelectedSessionActive, locateHistoryEntry, type NewSessionWaitResult } from "../sessionLifecycle";
 import { createSerialTaskQueue } from "../workspaceActionQueue";
 import { applyDraftPreset, draftSessionInput, DRAFT_PRESET_MEMORY_KEY } from "./draftSession";
 import { type ArchivePending, type ClientStateSource, type ProjectShellActionResult, type Route, type SecondaryRoute, type ShellChrome, type ShellDialog, type PathAction, type PathRequest, type ThreadRowActionKind, type ViewState } from "./types";
@@ -1762,7 +1762,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
         const { workspaceId, targetId, sessionId, historyId } = row;
         const removed = await realDirectory?.dispatch("delete", row, async (_, scoped) => {
           const threadId = row.threadId ?? (sessionId
-            ? (await scoped.query("history.locate", { workspaceId, sessionId })).find(match => match.entry.sessionId === sessionId)?.entry.threadId
+            ? (await locateHistoryEntry(scoped, sessionId, workspaceId))?.threadId
             : undefined);
           if (!threadId) throw new Error(t("history.deleteHistoryPending"));
           const handle = await scoped.command("session.delete", { threadId, deleteManagedArtifacts });
@@ -2356,9 +2356,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       return;
     }
     void sessionAction(async () => {
-      const matches = await client.query("history.locate", { workspaceId, sessionId });
+      const entry = await locateHistoryEntry(client, sessionId, workspaceId);
       if (!navigationGate.isCurrent(generation)) return;
-      const entry = matches.find(item => item.entry.sessionId === sessionId)?.entry;
       if (entry) await openHistoryEntry(entry, workspaceId);
       else setSessionActionError(t("history.deleteHistoryPending"));
     });
@@ -2454,8 +2453,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       commitDockSelection({ target: executionTarget.id ?? "local", project, session: destination.sessionId });
       onNewThread(); setSelectedBoundSessionId(destination.sessionId); onRoute("workbench");
       // Explicit locate includes empty transcripts; normal history.list does not.
-      const matches = await client.query("history.locate", { workspaceId: project, sessionId: destination.sessionId });
-      const entry = matches.find(item => item.entry.sessionId === destination.sessionId)?.entry ?? matches[0]?.entry;
+      const entry = await locateHistoryEntry(client, destination.sessionId, project);
       if (entry && dockSelectionRef.current.session === destination.sessionId) {
         const handle = await client.command("session.resume", { threadId: entry.threadId });
         await waitReceipt(client, handle.requestId);
@@ -2472,8 +2470,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       else {
         commitDockSelection({ target: executionTarget.id ?? "local", project, session: destination.sourceSessionId });
         onNewThread(); setSelectedBoundSessionId(destination.sourceSessionId);
-        const matches = await client.query("history.locate", { workspaceId: project, sessionId: destination.sourceSessionId });
-        const source = matches.find(item => item.entry.sessionId === destination.sourceSessionId)?.entry ?? matches[0]?.entry;
+        const source = await locateHistoryEntry(client, destination.sourceSessionId, project);
         if (source && !archiveStore.isPending(source, project)) {
           const handle = await client.command("session.resume", { threadId: source.threadId });
           await waitReceipt(client, handle.requestId);
@@ -2490,12 +2487,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     adoptDraftSession({ sessionId, workspaceId: project, fromScope, clearThreadRef: true, submitted: true });
     await sessionWait(() => refreshHistoryModels(project as WorkspaceId));
     try {
-      const matches = await sessionWait(() => client.query("history.locate", {
-        workspaceId: project as WorkspaceId,
-        sessionId,
-      }));
-      const entry = matches.find((item) => item.entry.sessionId === sessionId && item.entry.status === "active")?.entry;
-      if (entry === undefined) return false;
+      const entry = await sessionWait(() => locateHistoryEntry(client, sessionId, project as WorkspaceId));
+      if (entry?.status !== "active") return false;
       if (mdi) onSelectThread(entry);
       else openHistoryEntry(entry);
       return true;
@@ -2816,8 +2809,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       if (workspaceId && (snapshot?.sessionId !== id || route !== state.route)) {
         const current = navigationGate.next();
         void sessionAction(async () => {
-          const matches = await client.query("history.locate", { workspaceId, sessionId: id });
-          const entry = matches.find(item => item.entry.sessionId === id)?.entry;
+          const entry = await locateHistoryEntry(client, id, workspaceId);
           if (entry && navigationGate.isCurrent(current)) await openHistoryEntry(entry, workspaceId);
         });
       }
@@ -3263,7 +3255,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       void sessionAction(() => workspaceActionQueue.enqueue(async () => {
         try {
           const target = branch.sessionId && branch.sessionId !== entry.sessionId
-            ? (await client.query("history.locate", { ...(workspaceId ? { workspaceId } : {}), sessionId: branch.sessionId })).find(row => row.entry.sessionId === branch.sessionId)?.entry
+            ? await locateHistoryEntry(client, branch.sessionId, workspaceId)
             : entry;
           if (!target) throw new Error(zhRef.current ? "找不到所选分支" : "The selected branch is unavailable");
           if (archiveStore.isPending(target, workspaceId ?? contextWorkspaceId)) return;
@@ -3789,7 +3781,11 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
                       throw error;
                     }
                   }}
-                  onImportedOpen={(sessionId, workspaceId) => { void sessionAction(() => client.query("history.locate", { workspaceId, sessionId }).then(matches => { const entry = matches.find(item => item.entry.sessionId === sessionId)?.entry; if (entry) void sessionAction(() => openHistoryEntry(entry, workspaceId)); else setSessionActionError(zhRef.current ? "导入的会话尚未出现在目录中，请刷新会话历史" : "Imported session is not yet available; refresh history"); })); }}
+                  onImportedOpen={(sessionId, workspaceId) => void sessionAction(async () => {
+                    const entry = await locateHistoryEntry(client, sessionId, workspaceId);
+                    if (entry) await openHistoryEntry(entry, workspaceId);
+                    else setSessionActionError(zhRef.current ? "导入的会话尚未出现在目录中，请刷新会话历史" : "Imported session is not yet available; refresh history");
+                  })}
                   {...(historyModel ? { history: historyModel } : {})}
                   onRoute={go}
                   onSelectThread={chrome.onSelectThread}
@@ -3918,7 +3914,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             workbenchVisible={!workbenchHidden && (!mdi || mdi.visible)}
             viewedSessionName={threadTitle}
             railMode={layout.railMode}
-            layoutOverlayDismiss={layout.dismissOverlay}
             onOpenWorktree={openManagedWorktree}
             state={state}
             client={client}
@@ -3983,7 +3978,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             onPinCompleted={refreshPinnedHistory}
             onSlashUi={applySlashUi}
             btwSession={btwSession}
-            onBtwDemoNext={() => setBtwDemoRound((round) => (round + 1) % PREVIEW_BTW_SNAPSHOTS.length)}
+            onBtwDemoNext={() => setBtwDemoRound(round => round + 1)}
             onBtwPreviewAsk={() => setBtwDemoRound(0)}
             compactPending={compactPending}
             onCompactThread={chrome.onCompactThread}

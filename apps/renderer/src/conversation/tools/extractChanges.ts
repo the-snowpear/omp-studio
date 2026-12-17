@@ -1,5 +1,5 @@
 import type { JsonValue } from "@omp-studio/client-contract";
-import { appliedToolChanges, diffCounts, toolOwnerKey, type ToolChangeSummary } from "@omp-studio/studio-protocol";
+import { appliedToolChanges, toolOwnerKey, type ToolChangeSummary } from "@omp-studio/studio-protocol";
 import { type AssistantSegment, type ToolView, jsonRecord, jsonString } from "../conversationViewModel";
 import { normalizeToolEnvelope, toolResultFields, type ToolRecord } from "./envelope";
 
@@ -43,11 +43,6 @@ export function editDiffRows(diff: JsonValue | undefined): EditDiffRow[] {
     } else if (line.length) push(" ", "", "", line);
   }
   return rows;
-}
-
-export function editDiffStats(diff: JsonValue | undefined): { readonly add: number; readonly del: number } {
-  const { add = 0, del = 0 } = diffCounts(diff);
-  return { add, del };
 }
 
 export type AppliedEditFileResult = {

@@ -6,9 +6,12 @@ import { InteractionDeck } from "../InteractionDeck";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PreviewDeck } from "../preview/PreviewDeck";
-import { getPreviewFormCards, PREVIEW_FORM_LONG, PREVIEW_FORM_SHORT } from "../preview/formPreview";
+import { getPreviewFormCards, getPreviewFormLong, getPreviewFormShort } from "../preview/formPreview";
 import { closeFormSession, FormSession, type FormInteraction, type ReadInteractionForm } from "./FormSession";
 import { QueuedDeck, type QueuedDeckItem } from "./QueuedDeck";
+
+const PREVIEW_FORM_SHORT = getPreviewFormShort();
+const PREVIEW_FORM_LONG = getPreviewFormLong();
 
 const interactions: FormInteraction[] = [];
 const localSessions: FormSession[] = [];

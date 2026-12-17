@@ -83,8 +83,7 @@ async function collectPluginsAtRoot(
   pluginsDir: string,
   scope: "user" | "project",
   disabled: ReadonlySet<string>,
-  marketplaceNames: ReadonlySet<string>,
-  warnings: DiscoveryWarning[]
+  marketplaceNames: ReadonlySet<string>
 ): Promise<OmpPluginRoot[]> {
   const names = new Map<string, string>(); // name → dependency spec ("" for lock-only)
   const lockEnabled = new Map<string, boolean>();
@@ -135,11 +134,7 @@ async function collectPluginsAtRoot(
  * dir anchored at the nearest `.omp/` / `.git/` above cwd. Project entries
  * shadow user entries with the same package name.
  */
-export async function listOmpPluginRoots(home: string, cwd: string): Promise<{
-  roots: OmpPluginRoot[];
-  warnings: DiscoveryWarning[];
-}> {
-  const warnings: DiscoveryWarning[] = [];
+export async function listOmpPluginRoots(home: string, cwd: string): Promise<OmpPluginRoot[]> {
   const userRoot = getPluginsDir(home);
 
   // Names present in the user marketplace registry keep the npm/link
@@ -163,27 +158,21 @@ export async function listOmpPluginRoots(home: string, cwd: string): Promise<{
     }
   }
 
-  const roots = await collectPluginsAtRoot(userRoot, "user", disabled, marketplaceNames, warnings);
+  const roots = await collectPluginsAtRoot(userRoot, "user", disabled, marketplaceNames);
 
   const projectRegistryPath = await resolveActiveProjectRegistryPath(cwd);
   if (projectRegistryPath) {
     const projectRoot = path.dirname(projectRegistryPath);
     if (projectRoot !== userRoot) {
-      const projectPlugins = await collectPluginsAtRoot(
-        projectRoot,
-        "project",
-        disabled,
-        marketplaceNames,
-        warnings
-      );
+      const projectPlugins = await collectPluginsAtRoot(projectRoot, "project", disabled, marketplaceNames);
       // Project entries shadow user entries with the same package name.
       const merged = new Map<string, OmpPluginRoot>();
       for (const plugin of roots) merged.set(plugin.name, plugin);
       for (const plugin of projectPlugins) merged.set(plugin.name, plugin);
-      return { roots: [...merged.values()], warnings };
+      return [...merged.values()];
     }
   }
-  return { roots, warnings };
+  return roots;
 }
 
 async function readSettingsExtensions(settingsPath: string): Promise<string[]> {

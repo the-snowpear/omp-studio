@@ -133,8 +133,7 @@ export async function loadOmpPluginsSkills(ctx: DiscoveryScanContext): Promise<P
   const allSkills: DiscoveredSkill[] = [];
   const allWarnings: DiscoveryWarning[] = [];
 
-  const { roots, warnings } = await ctx.omp();
-  allWarnings.push(...warnings);
+  const roots = await ctx.omp();
 
   const scanRoots: Array<{ dir: string; scope: "workspace" | "global" | "builtin" }> = [];
   for (const root of roots) {
@@ -231,8 +230,7 @@ export async function loadAgentPluginsSkills(ctx: DiscoveryScanContext): Promise
     candidates.push({ path: root.path, scope: root.scope === "project" ? "workspace" : "builtin" });
   }
 
-  const { roots: ompRoots, warnings: ompWarnings } = await ctx.omp();
-  allWarnings.push(...ompWarnings);
+  const ompRoots = await ctx.omp();
   for (const root of ompRoots) {
     if (!root.enabled) continue;
     if (seen.has(root.root)) continue;

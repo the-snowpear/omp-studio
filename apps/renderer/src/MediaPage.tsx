@@ -3,6 +3,7 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import type { MediaKind, CapabilityManifest } from "@omp-studio/studio-protocol";
 import { LiveAudioPane } from "./media/LiveAudioPane";
 import { ArtifactLibraryPane } from "./media/ArtifactLibraryPane";
+import { useMediaCatalog } from "./media/useMediaCatalog";
 import { MediaWorkbench } from "./media/MediaWorkbench";
 import { WorkspacePanel, WorkspaceTabs } from "./workspaces/Workspace";
 import { PageTabBar } from "./PageTabBar";
@@ -62,8 +63,9 @@ export function MediaPage({
     setVoiceView(next);
   };
   const changed = useCallback(() => setRefresh((value) => value + 1), []);
+  const catalog = useMediaCatalog(client, workspaceId, runtimeAvailable ? sessionId : undefined, capabilities);
   const common = {
-    client,
+    client, catalog, capabilities,
     workspaceId,
     sessionId,
     available: runtimeAvailable,

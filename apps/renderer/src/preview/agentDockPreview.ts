@@ -113,8 +113,6 @@ export function getPreviewDockAgents(zh = isZh()): readonly StudioAgentSnapshot[
   return withSubagent195([...side, ...extra], zh);
 }
 
-export const PREVIEW_DOCK_AGENTS: readonly StudioAgentSnapshot[] = getPreviewDockAgents();
-
 export function previewAgentDisplay(agentId: string, zh = isZh()) {
   const fixture = getPreviewSideAgents(zh).find(agent => agent.hubId === agentId);
   return fixture ? {

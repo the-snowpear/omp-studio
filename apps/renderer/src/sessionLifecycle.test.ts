@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import type { SessionId, StudioClient, ThreadId } from "@omp-studio/client-contract";
-import { ensureSelectedSessionActive } from "./sessionLifecycle";
+import type { SessionId, StudioClient, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
+import { ensureSelectedSessionActive, locateHistoryEntry } from "./sessionLifecycle";
+
+it("never opens a prefix hit or guesses the workspace of a duplicate session id", async () => {
+  const match = (workspaceId: string, sessionId: string) => ({ workspaceId, entry: { sessionId, threadId: workspaceId } });
+  const query = vi.fn(async () => [match("a", "abc-long"), match("a", "abc"), match("b", "abc")]);
+  const client = { query } as unknown as StudioClient;
+  expect(await locateHistoryEntry(client, "ab", "a" as WorkspaceId)).toBeUndefined();
+  expect(await locateHistoryEntry(client, "abc")).toBeUndefined();
+  expect((await locateHistoryEntry(client, "abc", "b" as WorkspaceId))?.threadId).toBe("b");
+});
 
 function completedResumeClient(sessionId: SessionId, snapshotEpoch = 1, sessionBound = true) {
   const command = vi.fn(async () => ({ requestId: "resume-request" }));

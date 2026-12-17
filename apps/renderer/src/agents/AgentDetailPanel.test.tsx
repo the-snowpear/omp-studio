@@ -5,7 +5,7 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import { AgentDetailPanel } from "./AgentDetailPanel";
 import { AgentRosterPanel } from "./AgentRosterPanel";
 import { PreviewModeProvider } from "../preview/PreviewContext";
-import { PREVIEW_DOCK_AGENTS } from "../preview/agentDockPreview";
+import { getPreviewDockAgents } from "../preview/agentDockPreview";
 import { createSubagentViewBook, createSubagentViewState, nextSubagentBtwIntent, subagentViewKey } from "../conversation/subagentViewState";
 import type { SubagentHubTarget } from "../conversation/subagentMeta";
 import { DockProvider, DockPanel, DockSlot, useDock, useDockEngine } from "../dock/DockContext";
@@ -14,6 +14,8 @@ import { locatePanel } from "../dock/model";
 import { DockStore } from "../dock/store";
 import { conversationPages } from "@omp-studio/testkit";
 import type { SessionId } from "@omp-studio/client-contract";
+
+const PREVIEW_DOCK_AGENTS = getPreviewDockAgents();
 
 beforeEach(() => {
   localStorage.setItem("omp.previewMode", "1");

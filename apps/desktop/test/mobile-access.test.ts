@@ -37,15 +37,20 @@ function fakeHost() {
     close: async () => { calls.push("close"); },
   } as unknown as ClientTransport;
   const host = {
-    query: async (call: { input: { workspaceId: string; status: string; offset?: number; sessionId?: string } }) => {
+    query: async (call: { queryName: string; input: { workspaceId: string; status: string; offset?: number; sessionId?: string } }) => {
       assert.equal(call.input.workspaceId, workspaceId);
+      const older = { sessionId, threadId, status: "active" };
+      const recent = { sessionId: "recent-session", threadId: "recent-thread", status: "active" };
+      if (call.queryName === "history.locate") {
+        const result = [older, recent, { ...older, sessionId: "archived", status: "archived" }]
+          .filter(entry => entry.sessionId.startsWith(call.input.sessionId!))
+          .map(entry => ({ workspaceId, entry }));
+        return { ok: true, result };
+      }
+      assert.equal(call.queryName, "history.list");
       assert.equal(call.input.status, "active");
-      const older = { sessionId, threadId };
-      const recent = { sessionId: "recent-session", threadId: "recent-thread" };
-      const entries = call.input.sessionId === undefined
-        ? [call.input.offset === 1 ? older : recent]
-        : [older, recent].filter(entry => entry.sessionId === call.input.sessionId);
-      return { ok: true, result: { entries, total: 2 } };
+      assert.equal(call.input.sessionId, undefined);
+      return { ok: true, result: { entries: [call.input.offset === 1 ? older : recent], total: 2 } };
     },
     openContext: async (scope: { sessionId: string }) => { assert.equal(scope.sessionId, sessionId); return context; },
   } as unknown as WebAdapterHost;
@@ -106,6 +111,10 @@ test("the HTTPS phone can pair, stream and command only the selected conversatio
   assert.equal(pairedClients, 1);
   assert.equal((await call("/api/v1/context/open", { workspaceId: "another", sessionId })).status, 400);
   assert.equal((await call("/api/v1/context/open", { workspaceId, sessionId: "another" })).status, 400);
+  for (const id of ["visible", "archived"]) {
+    assert.equal((await call("/api/v1/context/open", { workspaceId, sessionId: id })).status, 400);
+  }
+  assert.equal((await call("/api/v1/query", { queryName: "history.locate", input: { sessionId } })).status, 400);
   const recent = await call("/api/v1/query", { queryName: "history.list", input: {} });
   const older = await call("/api/v1/query", { queryName: "history.list", input: { offset: 1 } });
   assert.equal(recent.data.result.entries[0].sessionId, "recent-session");

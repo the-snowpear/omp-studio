@@ -12,7 +12,7 @@ import { PlanReviewDeck, PlanViewDialog } from "../deck/PlanCard";
 import { usePlanNavigation } from "../workbench/usePlanNavigation";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { buildTimeline, emptyConversationState } from "./conversationViewModel";
-import { collectLatestPlanDocument, collectPlanProposal, isPlanProposeTool, planProposalRawTitle, planProposedContent } from "./planExtraction";
+import { collectLatestPlanDocument, isPlanProposeTool, planSteps } from "./planExtraction";
 
 beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -47,11 +47,9 @@ it.each(["bash", "eval"])("recognizes ordered %s draft and proposal dispatches, 
   const doc = { title: formal.title, body: formal.planContent };
   expect(collectLatestPlanDocument(rows)).toEqual(doc);
   const segments = rows.flatMap(row => row.type === "assistant" ? [...row.segments] : []);
-  expect(collectPlanProposal(segments)).toEqual(doc);
+  expect([...planSteps(segments)].filter(step => step.proposal)).toEqual([expect.objectContaining(doc)]);
   const submit = segments.flatMap(segment => segment.type === "batch" ? [...segment.tools] : []).at(-1)!;
   expect(isPlanProposeTool(submit)).toBe(true);
-  expect(planProposalRawTitle(submit)).toBe(formal.title);
-  expect(planProposedContent(submit)).toBe(formal.planContent);
   const onOpen = vi.fn();
   render(<I18nProvider forcedLanguage="en"><ConvoTranscript rows={rows} planLink={{ onOpen }} /></I18nProvider>);
   fireEvent.click(button("Alpha"));

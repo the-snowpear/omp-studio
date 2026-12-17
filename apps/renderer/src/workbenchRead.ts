@@ -14,10 +14,11 @@ export async function readWorkbench<K extends WorkbenchViewKind>(
   input: CommandInput<K>,
   manifest?: ClientBootstrap["capabilityManifest"],
   timeout?: number,
+  signal?: AbortSignal,
 ): Promise<WorkbenchViewResults[K]> {
   const negotiated = client.getState?.()?.connection?.capabilityManifest ?? manifest;
   if (supportsWorkbenchReads(negotiated)) {
-    return await client.query(kind, input as never) as WorkbenchViewResults[K];
+    return await client.query(kind, input as never, ...signal ? [signal] : []) as WorkbenchViewResults[K];
   }
   const handle = await client.command(kind, input);
   const outcome = await waitReceipt<{ result: WorkbenchViewResults[K] } | WorkbenchViewResults["runtime.settings.get"]>(client, handle.requestId, timeout);

@@ -88,8 +88,7 @@ export async function discoverPlugins(options: DiscoveryOptions = {}, ctx = scan
   const warnings: DiscoveryWarning[] = [];
 
   // 1. OMP plugin roots (npm/link/git, user + project)
-  const { roots, warnings: rootWarnings } = await ctx.omp();
-  warnings.push(...rootWarnings);
+  const roots = await ctx.omp();
   for (const root of roots) {
     plugins.push({
       name: root.name,

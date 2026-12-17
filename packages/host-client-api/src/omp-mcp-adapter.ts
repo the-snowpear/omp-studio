@@ -843,7 +843,7 @@ export function createOmpMcpService(options: OmpMcpAdapterOptions = {}): HostMcp
       if (!addPath(ext.path)) continue;
       servers.push(...(await loadOmpPluginMcp(ext.path, ext.level, warnings, seq)));
     }
-    const { roots: ompRoots } = await listOmpPluginRoots(home, scanCwd);
+    const ompRoots = await listOmpPluginRoots(home, scanCwd);
     for (const root of ompRoots) {
       if (!root.enabled || root.sourceKind === "marketplace") continue;
       if (!addPath(root.root)) continue;

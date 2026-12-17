@@ -239,11 +239,11 @@ export function previewPerfReport(days: number, now: number): PerfSamplingReport
     enabled: true, days, sampleCount: buckets * 37,
     summary: { totalStalls, maxLagMs: Math.max(...eventLoopStalls.map(bucket => bucket.maxLagMs)), avgLagMs: 23.6 },
     cpuHotspots: [
-      { name: "renderMarkdownBlocks", module: "conversation/markdown", selfMs: 4120, totalMs: 9800, share: 0.21 },
-      { name: "diffWords", module: "changes/diffEngine", selfMs: 3310, totalMs: 4020, share: 0.17 },
+      { name: "HastRenderer", module: "content/hastRenderer", selfMs: 4120, totalMs: 9800, share: 0.21 },
+      { name: "compareChanges", module: "conversation/tools/inlineDiff", selfMs: 3310, totalMs: 4020, share: 0.17 },
       { name: "JSON.parse", module: "(native)", selfMs: 2150, totalMs: 2150, share: 0.11 },
       { name: "projectWorkTape", module: "studio-protocol/work-tape", selfMs: 980, totalMs: 1410, share: 0.05 },
-      { name: "tokenize", module: "highlight/shiki", selfMs: 760, totalMs: 2240, share: 0.04 },
+      { name: "compute", module: "highlight/compute", selfMs: 760, totalMs: 2240, share: 0.04 },
     ],
     eventLoopStalls,
   };

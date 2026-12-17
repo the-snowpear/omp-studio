@@ -7,7 +7,7 @@ import { registerFileOpener } from "../files/fileLinks";
 import { registerFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { invalidateFilePathKinds, registerPathResolver } from "../files/pathResolution";
 
-import { SpillViewer } from "./SpillLink";
+import { InternalResourceRouter } from "../content/resourceRoutes";
 import { ContentInline, ContentView } from "../content";
 
 vi.mock("../conversationWorkspace/Context", () => ({ useConversationView: () => ({ document: { id: "markdown-tests", ref: { targetId: "markdown-host", workspaceId: "markdown-workspace" } } }) }));
@@ -30,7 +30,7 @@ describe("MarkdownInline", () => {
 
   it("opens current and legacy spill URIs written as inline code", () => {
     const open = vi.fn();
-    render(<SpillViewer.Provider value={open}><ContentInline text={"`local://7.log` and `artifact://8`"} /></SpillViewer.Provider>);
+    render(<InternalResourceRouter.Provider value={{ preview: false, read: open }}><ContentInline text={"`local://7.log` and `artifact://8`"} /></InternalResourceRouter.Provider>);
     for (const uri of ["local://7.log", "artifact://8"]) {
       fireEvent.click(screen.getByRole("button", { name: uri }));
       expect(open).toHaveBeenLastCalledWith(uri);
@@ -40,9 +40,9 @@ describe("MarkdownInline", () => {
   it("routes proc, git, session and multi-level mr URIs inside Studio without external URL opening", () => {
     const open = vi.fn(), openUrl = vi.fn();
     (globalThis as unknown as { ompStudioChrome?: { openUrl: typeof openUrl } }).ompStudioChrome = { openUrl };
-    render(<SpillViewer.Provider value={open}><I18nProvider forcedLanguage="en"><ContentView text={
+    render(<InternalResourceRouter.Provider value={{ preview: false, read: open }}><I18nProvider forcedLanguage="en"><ContentView text={
       "[output](proc://build/streams/0) · [branch](git://branch/main) · [session](session://01JDEMO0000000000000000000) · [merge request](mr://gitlab.example.com/group/subgroup/project/41/diff/all)"
-    } /></I18nProvider></SpillViewer.Provider>);
+    } /></I18nProvider></InternalResourceRouter.Provider>);
     fireEvent.click(screen.getByRole("button", { name: "output" }));
     fireEvent.click(screen.getByRole("button", { name: "branch" }));
     fireEvent.click(screen.getByRole("button", { name: "session" }));

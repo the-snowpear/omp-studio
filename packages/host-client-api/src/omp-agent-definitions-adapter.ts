@@ -763,7 +763,7 @@ export function createOmpAgentDefinitionsService(
       /* ignore */
     }
     try {
-      const { roots } = await listOmpPluginRoots(home, cwd ?? home);
+      const roots = await listOmpPluginRoots(home, cwd ?? home);
       for (const root of roots) pluginDirs.push(path.join(root.root, "agents"));
     } catch {
       /* ignore */

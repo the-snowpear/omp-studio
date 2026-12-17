@@ -39,7 +39,4 @@ export function getPreviewDictationText(zh = isZh()): string {
     : "Check whether the API configuration and attachments remain intact after restoring the session.";
 }
 
-export const PREVIEW_DICTATION_CONFIGURATION: DictationConfiguration = getPreviewDictationConfiguration();
-export const PREVIEW_DICTATION_TEXT = getPreviewDictationText();
-
 export const PREVIEW_DICTATION_PREPARATION: DictationProgress = { stage: "initiate", component: "sherpa-onnx-node", loaded: 0, total: 0 };

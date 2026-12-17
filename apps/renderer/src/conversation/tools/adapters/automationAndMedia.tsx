@@ -6,7 +6,8 @@ import {
 } from "../primitives";
 import { Icon } from "../../../icons";
 import { type MouseEvent } from "react";
-import { SpillLink, hasStudioInternalScheme, isStudioInternalUri } from "../../SpillLink";
+import { OmpResourceChip } from "../../../content/inline/OmpResourceChip";
+import { isResourceCitation } from "../../../content/resourceRoutes";
 import { type ToolBodyProps } from "../envelope";
 import { jsonNumber } from "../values";
 import { jsonRecord, jsonString } from "../../conversationViewModel";
@@ -85,7 +86,6 @@ export function WebSearchBody({ env }: ToolBodyProps) {
   const provider = jsonString(fields.provider ?? response.provider ?? env.args.provider);
   const queries = env.args.queries ?? env.args.query ?? fields.queries ?? fields.query;
   const openExternal = (event: MouseEvent<HTMLAnchorElement>, url: string) => {
-    if (hasStudioInternalScheme(url)) { event.preventDefault(); return; }
     const chrome = (globalThis as { ompStudioChrome?: { openUrl?: (args: { url: string }) => unknown } }).ompStudioChrome;
     if (chrome?.openUrl === undefined) return;
     event.preventDefault(); chrome.openUrl({ url });
@@ -103,8 +103,8 @@ export function WebSearchBody({ env }: ToolBodyProps) {
         {cites.map((entry, index) => {
           const cite = jsonRecord(entry) ?? {};
           const rawUrl = jsonString(cite.url) ?? (typeof entry === "string" ? entry : undefined);
-          if (rawUrl && hasStudioInternalScheme(rawUrl)) {
-            return isStudioInternalUri(rawUrl) ? <SpillLink key={index} uri={rawUrl}>{jsonString(cite.title) ?? rawUrl}</SpillLink> : null;
+          if (rawUrl && isResourceCitation(rawUrl)) {
+            return <OmpResourceChip key={index} uri={rawUrl} readOnly>{jsonString(cite.title) ?? rawUrl}</OmpResourceChip>;
           }
           const url = rawUrl === undefined ? undefined : normalizeUrl(rawUrl);
           if (url === undefined) return null;

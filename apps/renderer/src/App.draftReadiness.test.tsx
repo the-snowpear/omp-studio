@@ -4,7 +4,7 @@ import type { ClientEvent, ModelConfigReadModel, StudioClient, TokenUsageReadMod
 import { contractFixtures } from "@omp-studio/testkit";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import { ConversationEmpty } from "./conversation/ConversationEmpty";
-import { acquireProjectReads, bindConnectionReads, getCachedUsage, readCachedUsage } from "./conversationWorkspace/projectReads";
+import { acquireProjectReads, bindConnectionReads, getCachedUsage, readCachedUsage, recentHistoryPage } from "./conversationWorkspace/projectReads";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { createPreviewModelConfig } from "./preview/modelConfigFixtures";
@@ -301,6 +301,16 @@ function usageClient(usage: TokenUsageReadModel = EMPTY_USAGE) {
   const client = { query, bootstrap: vi.fn(async () => contractFixtures.bootstrap), subscribe: () => () => {} } as unknown as StudioClient;
   return { client, query };
 }
+
+it("shares the shell's pending recent-history page with a new draft", async () => {
+  const { client, query } = usageClient();
+  bindConnectionReads(client, client);
+  const workspaceId = "project" as WorkspaceId;
+  const pending = recentHistoryPage(client, workspaceId, "en").refresh();
+  render(<I18nProvider forcedLanguage="en"><ConversationEmpty client={client} workspaceId={workspaceId} onOpenHistory={() => {}} /></I18nProvider>);
+  await act(async () => { await pending; });
+  expect(query.mock.calls.filter(([name]) => name === "history.list")).toHaveLength(1);
+});
 
 it("scopes welcome history to its workspace and starts usage only after a frame and a task", async () => {
   vi.useFakeTimers();

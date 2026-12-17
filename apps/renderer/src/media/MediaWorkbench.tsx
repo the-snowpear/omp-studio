@@ -6,14 +6,13 @@ import {
 } from "../workspaces/Workspace";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon, type IconName } from "../icons";
-import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
+import type { ClientBootstrap, CommandInput, StudioClient } from "@omp-studio/client-contract";
 import {
   mediaInputArtifacts,
   type ArtifactRecord,
   type MediaDetail,
   type MediaJob,
   type MediaKind,
-  type MediaModelChoice,
   type MediaRequest,
   type MediaResultMap,
 } from "@omp-studio/studio-protocol";
@@ -23,9 +22,9 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import {
   getPreviewMediaDetail,
   getPreviewMediaDetails,
-  PREVIEW_MEDIA_INPUTS,
-  PREVIEW_MEDIA_MODELS,
 } from "../preview/mediaWorkbenchPreview";
+import type { useMediaCatalog } from "./useMediaCatalog";
+import { readWorkbench } from "../workbenchRead";
 import { AudioCapturePane } from "./AudioCapturePane";
 import { previewMediaUrl } from "../preview/mediaFixtureUrls";
 import { artifactUrl } from "./artifactUrl";
@@ -36,6 +35,8 @@ const active = (job: MediaJob) =>
   ["queued", "running", "waiting"].includes(job.state);
 export function MediaWorkbench({
   client,
+  catalog,
+  capabilities,
   workspaceId,
   sessionId,
   available,
@@ -53,6 +54,8 @@ export function MediaWorkbench({
   onOpenLibrary?: () => void;
   onOpenCanvas?: ((artifactIds: string[]) => void) | undefined;
   client: StudioClient;
+  catalog: ReturnType<typeof useMediaCatalog>;
+  capabilities?: ClientBootstrap["capabilityManifest"] | undefined;
   workspaceId?: string | undefined;
   sessionId?: string | undefined;
   available: boolean;
@@ -79,16 +82,14 @@ export function MediaWorkbench({
   const [type, setType] = useState<MediaKind>(
     () => initialType ?? takeMediaIntent(),
   );
-  const [models, setModels] = useState<MediaModelChoice[]>([]);
+  const { models, inputs, inputCursor, loadInputs } = catalog;
   const [model, setModel] = useState("");
-  const [inputCursor, setInputCursor] = useState<string>();
-  const demos = useRef(
-    new Map(getPreviewMediaDetails(zh).map((value) => [value.job.id, value])),
-  );
-  const [inputs, setInputs] = useState<ArtifactRecord[]>([]);
-  const [jobs, setJobs] = useState<MediaJob[]>([]);
+  const [demos, setDemos] = useState<MediaDetail[]>([]);
+  const [liveJobs, setJobs] = useState<MediaJob[]>([]);
   const [selected, setSelected] = useState<string>();
-  const [detail, setDetail] = useState<MediaDetail>();
+  const [liveDetail, setDetail] = useState<MediaDetail>();
+  const jobs = preview ? demos.map(row => row.job) : liveJobs;
+  const detail = preview ? demos.find(row => row.job.id === selected) : liveDetail;
   const [detailError, setDetailError] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [text, setText] = useState("");
@@ -118,8 +119,8 @@ export function MediaWorkbench({
   const [review, setReview] = useState<MediaRequest>();
   const [closeId, setCloseId] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [fileChannel, setFileChannel] = useState(false);
+  const [actionError, setError] = useState("");
+  const error = actionError || catalog.error;
   const [refresh, setRefresh] = useState(0);
   const [refsOpen, setRefsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -129,7 +130,7 @@ export function MediaWorkbench({
   const lock = useRef(false);
   const confirm = useRef<HTMLButtonElement>(null);
   const invoke = useCallback(
-    async <K extends keyof MediaResultMap>(
+    async <K extends Exclude<keyof MediaResultMap, "media.models" | "media.list">>(
       kind: K,
       input: CommandInput<K>,
     ): Promise<MediaResultMap[K]> => {
@@ -144,69 +145,20 @@ export function MediaWorkbench({
     },
     [client],
   );
-  const loadInputs = useCallback(
-    async (cursor?: string) => {
-      const generation = epoch.current;
-      if (preview) {
-        setInputs(PREVIEW_MEDIA_INPUTS);
-        setInputCursor(undefined);
-        return;
-      }
-      const page = await client.query("artifacts.list", {
-        ...(workspaceId ? { workspaceId } : {}),
-        limit: 200,
-        ...(cursor ? { cursor } : {}),
-      });
-      if (generation === epoch.current) {
-        setInputs(
-          (rows) =>
-            [
-              ...(cursor ? rows : []),
-              ...page.artifacts.filter((row) =>
-                ["image", "audio", "video"].includes(row.kind),
-              ),
-            ] as ArtifactRecord[],
-        );
-        setInputCursor(page.nextCursor);
-      }
-    },
-    [client, workspaceId, preview],
-  );
   const zhRef = useRef(zh);
   zhRef.current = zh;
   const typeRef = useRef(type);
   typeRef.current = type;
   useEffect(() => {
-    const previewDetails = getPreviewMediaDetails(zh);
-    demos.current = new Map(
-      previewDetails.map((value) => [value.job.id, value]),
-    );
-    if (!preview) return;
-    setJobs(previewDetails.map((value) => value.job));
-    setDetail((current) =>
-      current ? demos.current.get(current.job.id) ?? current : undefined,
-    );
-  }, [preview, zh]);
-  useEffect(() => {
-    epoch.current++;
-    const previewDetails = getPreviewMediaDetails(zhRef.current);
-    demos.current = new Map(
-      previewDetails.map((value) => [value.job.id, value]),
-    );
-    setInputs([]);
-    setInputCursor(undefined);
+    const demoRows = preview ? getPreviewMediaDetails(zhRef.current) : [];
+    setDemos(demoRows);
+    setSelected(demoRows.find(row => row.job.type === typeRef.current)?.job.id);
     lock.current = false;
     setBusy(false);
     setError("");
-    setModels([]);
-    const example = previewDetails.find(
-      (value) => value.job.type === typeRef.current,
-    );
-    setJobs(preview ? previewDetails.map((value) => value.job) : []);
-    setSelected(preview ? example?.job.id : undefined);
-    setDetail(preview ? example : undefined);
+    setJobs([]);
+    setDetail(undefined);
     setDetailError(false);
-    setFileChannel(preview);
     setReview(undefined);
     setCloseId(undefined);
     setPicked([]);
@@ -214,53 +166,16 @@ export function MediaWorkbench({
     setFirst("");
     setLast("");
     setModel("");
-    const generation = epoch.current;
-    void loadInputs().catch((cause) => {
-      if (epoch.current === generation)
-        setError(hostErrorMessage(cause, "Media inputs unavailable"));
-    });
-    if (preview) {
-      setModels(PREVIEW_MEDIA_MODELS);
-      return () => {
-        epoch.current++;
-      };
-    }
-    if (!available || !sessionId)
-      return () => {
-        epoch.current++;
-      };
-    void (async () => {
-      const rows: MediaModelChoice[] = [];
-      let cursor: string | undefined;
-      const seen = new Set<string>();
-      do {
-        const value = await invoke("media.models", {
-          sessionId,
-          ...(cursor ? { cursor } : {}),
-        });
-        if (generation !== epoch.current) return;
-        setFileChannel(value.available);
-        rows.push(...value.models);
-        cursor = value.nextCursor;
-        if (cursor && (seen.has(cursor) || seen.size >= 99))
-          throw new Error("Media catalog exceeds its page limit");
-        if (cursor) seen.add(cursor);
-      } while (cursor);
-      setModels(rows);
-    })().catch((cause) => {
-      if (generation === epoch.current)
-        setError(hostErrorMessage(cause, "Media catalog unavailable"));
-    });
-    return () => {
-      epoch.current++;
-    };
-  }, [available, sessionId, preview, invoke, loadInputs]);
+    return () => { epoch.current++; };
+  }, [client, workspaceId, available, sessionId, preview]);
   useEffect(() => {
     if (review) confirm.current?.focus();
   }, [review]);
   useEffect(() => {
     if (preview || !available || !sessionId || !visible) return;
-    let alive = true;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pending = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const clearTimer = () => {
       if (timer !== undefined) {
@@ -270,19 +185,20 @@ export function MediaWorkbench({
     };
     const poll = async () => {
       clearTimer();
-      if (!alive || document.hidden) return;
+      if (signal.aborted || pending || document.hidden) return;
+      pending = true;
       let keepPolling = false;
       try {
-        const value = await invoke("media.list", { sessionId });
-        if (alive) {
+        const value = await readWorkbench(client, "media.list", { sessionId }, capabilities, 180_000, signal);
+        if (!signal.aborted) {
           setJobs(value.jobs);
-          setFileChannel(value.available);
           keepPolling = value.jobs.some(active);
         }
       } catch (cause) {
-        if (alive) setError(hostErrorMessage(cause, "Cannot read media tasks"));
+        if (!signal.aborted) setError(hostErrorMessage(cause, "Cannot read media tasks"));
       } finally {
-        if (alive && keepPolling && !document.hidden) {
+        pending = false;
+        if (!signal.aborted && keepPolling && !document.hidden) {
           timer = setTimeout(() => void poll(), 3000);
         }
       }
@@ -294,11 +210,11 @@ export function MediaWorkbench({
     void poll();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      alive = false;
+      controller.abort();
       clearTimer();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [preview, available, sessionId, invoke, refresh, visible]);
+  }, [preview, available, sessionId, client, capabilities, refresh, visible]);
   useEffect(() => {
     if (preview || !selected || !sessionId || !available || !visible) return;
     let alive = true;
@@ -359,7 +275,7 @@ export function MediaWorkbench({
     [choice, type],
   );
   const show = (name: string) => parameters.has(name);
-  const enabled = preview || (available && !!sessionId && fileChannel);
+  const enabled = preview || (available && !!sessionId && catalog.available);
   const prepare = () => {
     try {
       const optionalNumber = (value: string) =>
@@ -443,35 +359,18 @@ export function MediaWorkbench({
     void run(async (generation) => {
       if (!review) return;
       if (preview) {
-        const baseDetail = getPreviewMediaDetail(zh);
+        const now = Date.now();
         const value: MediaDetail = {
-          ...baseDetail,
           job: {
-            ...baseDetail.job,
-            id: crypto.randomUUID(),
-            type: review.type,
-            model: review.model ?? (marks ? "demo/role" : t("角色链", "Role chain")),
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            cost: 0,
+            id: crypto.randomUUID(), sessionId: "preview", type: review.type, state: "completed",
+            ...(review.model ? { model: review.model } : marks ? { model: "demo/role" } : {}),
+            createdAt: now, updatedAt: now, cost: 0, canResume: false, outputCount: 0,
           },
           request: review,
           outputs: [],
-          ...(review.type === "transcription"
-            ? { text: baseDetail.text! }
-            : {
-                text: marks
-                  ? t(
-                      "演示任务已完成。真实结果会保存到产物库。",
-                      "Demo task completed. Real outputs are saved to the artifact library.",
-                    )
-                  : "",
-              }),
         };
-        demos.current.set(value.job.id, value);
-        setJobs((rows) => [value.job, ...rows].slice(0, 50));
+        setDemos(rows => [value, ...rows].slice(0, 50));
         setSelected(value.job.id);
-        setDetail(value);
         setReview(undefined);
         return;
       }
@@ -486,11 +385,7 @@ export function MediaWorkbench({
       setRefresh((value) => value + 1);
     });
   const updateDemo = (value: MediaDetail) => {
-    demos.current.set(value.job.id, value);
-    setDetail(value);
-    setJobs((rows) =>
-      rows.map((row) => (row.id === value.job.id ? value.job : row)),
-    );
+    setDemos(rows => rows.map(row => row.job.id === value.job.id ? value : row));
   };
   const changeType = (next: MediaKind) => {
     setType(next);
@@ -504,7 +399,7 @@ export function MediaWorkbench({
   };
   const chooseJob = (job: MediaJob) => {
     setSelected(job.id);
-    setDetail(preview ? demos.current.get(job.id) : undefined);
+    setDetail(undefined);
     setDetailError(false);
     setCloseId(undefined);
     setError("");
@@ -577,6 +472,10 @@ export function MediaWorkbench({
   const runningJobs = visibleJobs.filter(active).length;
   const stageDetail =
     detail && kinds.includes(detail.job.type) ? detail : undefined;
+  const stageText = preview && stageDetail?.job.state === "completed" && !stageDetail.outputs.length
+    ? stageDetail.job.type === "transcription" ? getPreviewMediaDetail(zh).text
+      : marks ? t("演示任务已完成。真实结果会保存到产物库。", "Demo task completed. Real outputs are saved to the artifact library.") : ""
+    : stageDetail?.text;
   const canvasButton = onOpenCanvas ? (
     <button
       type="button"
@@ -882,12 +781,7 @@ export function MediaWorkbench({
                     workspaceId={workspaceId}
                     sessionId={sessionId}
                     onSaved={(artifact) => {
-                      setInputs((rows) => [
-                        artifact,
-                        ...rows.filter(
-                          (row) => row.artifactId !== artifact.artifactId,
-                        ),
-                      ]);
+                      catalog.addInput(artifact);
                       setAudio(artifact.artifactId);
                       onArtifactsChanged();
                     }}
@@ -1467,7 +1361,7 @@ export function MediaWorkbench({
                   ) : null}
                   {active(stageDetail.job) &&
                   !stageDetail.outputs.length &&
-                  !stageDetail.text ? (
+                  !stageText ? (
                     <div className="mw-frame mw-pending" aria-hidden="true">
                       <span className="mw-pending-orb">
                         <Icon name={kindIcon[stageDetail.job.type]} />
@@ -1482,7 +1376,7 @@ export function MediaWorkbench({
                   ) : null}
                   {!active(stageDetail.job) &&
                   !stageDetail.outputs.length &&
-                  !stageDetail.text &&
+                  !stageText &&
                   !stageDetail.job.error ? (
                     <div className="mw-frame mw-frame-empty">
                       <Icon name={kindIcon[stageDetail.job.type]} />
@@ -1551,7 +1445,7 @@ export function MediaWorkbench({
                       </figcaption>
                     </figure>
                   ))}
-                  {stageDetail.text ? (
+                  {stageText ? (
                     <div className="mw-transcript">
                       <div className="mw-transcript-head">
                         <Icon name={stageDetail.job.type === "transcription" ? "transcribe" : "message"} extra="sm" />
@@ -1566,7 +1460,7 @@ export function MediaWorkbench({
                         rows={5}
                         readOnly
                         aria-label={t("媒体结果文本", "Media result text")}
-                        value={stageDetail.text}
+                        value={stageText}
                       />
                       {stageDetail.textTruncated ? (
                         <p className="mw-hint">
@@ -1582,7 +1476,7 @@ export function MediaWorkbench({
                             type="button"
                             className="btn small primary"
                             disabled={!onInsert}
-                            onClick={() => onInsert?.(stageDetail.text!)}
+                            onClick={() => onInsert?.(stageText)}
                           >
                             <Icon name="send" extra="sm" />
                             {t("放入主对话输入框", "Insert into main Composer")}
@@ -1686,9 +1580,8 @@ export function MediaWorkbench({
                                   id: closeId,
                                 });
                               if (generation === epoch.current) {
-                                setJobs((rows) =>
-                                  rows.filter((job) => job.id !== closeId),
-                                );
+                                if (preview) setDemos(rows => rows.filter(row => row.job.id !== closeId));
+                                else setJobs(rows => rows.filter(job => job.id !== closeId));
                                 setSelected(undefined);
                                 setDetail(undefined);
                                 setCloseId(undefined);

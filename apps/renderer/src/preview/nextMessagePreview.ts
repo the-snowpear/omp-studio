@@ -15,5 +15,3 @@ export function getPreviewNextMessages(zh = isZh()): string[] {
         "Add edge-case verification.",
       ];
 }
-
-export const PREVIEW_NEXT_MESSAGES = getPreviewNextMessages();

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
-import { PREVIEW_DICTATION_CONFIGURATION } from "../preview/dictationPreview";
+import { getPreviewDictationConfiguration } from "../preview/dictationPreview";
 import { agentBtwPreview } from "../preview/agentBtwPreview";
 import { AgentBtwPane } from "./AgentBtwPane";
 import { BtwPanel } from "./BtwPanel";
@@ -19,7 +19,7 @@ for (const preview of [false, true]) {
       const command = vi.fn(async (kind: string) => {
         const requestId = `voice-${++sequence}`;
         const result = kind === "dictation.inspect"
-          ? { ...PREVIEW_DICTATION_CONFIGURATION, enabled: false }
+          ? { ...getPreviewDictationConfiguration(), enabled: false }
           : kind === "agent.btw.read" ? agentBtwPreview("child") : { sessionId: "connected", topics: [] };
         receipts[requestId] = { requestId, status: "completed", result: { result } };
         return { requestId };

@@ -1,6 +1,6 @@
 import type { SessionTelemetrySnapshot, SessionCompactionState, SessionCompactionThreshold } from "@omp-studio/studio-protocol";
 
-/** Same composition as ver1's PREVIEW_CTX_PARTS, measured against the full window. */
+/** Context usage measured against the full window. */
 export const PREVIEW_CONTEXT_CARD: NonNullable<SessionTelemetrySnapshot["context"]> = {
   contextWindow: 1_000_000,
   usedTokens: 220_400,

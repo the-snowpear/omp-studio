@@ -1,6 +1,7 @@
 import { selectOption } from "./test/selectOption";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CapabilityManifest } from "@omp-studio/studio-protocol";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { MediaPage } from "./MediaPage";
 import { I18nProvider } from "./i18n";
@@ -24,6 +25,43 @@ afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.unstubAllGlobals();
+});
+
+it("shares one paged catalog and one input read across all editors, with one visible task poll", async () => {
+  const capabilities: CapabilityManifest = {
+    profile: "limited", generatedAt: "2026-12-18", hash: "media",
+    capabilities: [{ id: "runtime.views.workbenchRead", grade: "stable", version: 1, evidence: "test" }],
+  };
+  const command = vi.fn();
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const query = vi.fn(async (kind: string, input: { limit?: number; cursor?: string }, _signal?: AbortSignal) => {
+    if (kind === "artifacts.list") return { artifacts: [] };
+    if (kind === "media.models") return { available: true, models: [], nextCursor: input.cursor ? undefined : "page2" };
+    if (kind === "media.list") { await pending; return { available: true, jobs: [] }; }
+    throw new Error(kind);
+  });
+  const client = { query, command } as unknown as StudioClient;
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+    <MediaPage client={client} workspaceId="w" sessionId="s" runtimeAvailable capabilities={capabilities} />
+  </I18nProvider>;
+  const view = render(page("zh"));
+  const requests = (name: string) => query.mock.calls.filter(([kind]) => kind === name);
+  await waitFor(() => expect(requests("media.models").map(([, input]) => input)).toEqual([
+    { sessionId: "s" }, { sessionId: "s", cursor: "page2" },
+  ]));
+  view.rerender(page("en"));
+  view.rerender(page("zh"));
+  fireEvent(document, new Event("visibilitychange"));
+  expect(requests("artifacts.list").filter(([, input]) => input.limit === 200)).toHaveLength(1);
+  expect(requests("media.models")).toHaveLength(2);
+  expect(requests("media.list")).toHaveLength(1);
+  expect(command).not.toHaveBeenCalled();
+  view.unmount();
+  expect(requests("media.list")[0]![2]?.aborted).toBe(true);
+  await act(async () => { finish(); await pending; });
+  fireEvent(document, new Event("visibilitychange"));
+  expect(requests("media.list")).toHaveLength(1);
 });
 
 function open() {

@@ -145,28 +145,31 @@ a:is(:hover, :focus-visible) > .external-image-card { border-color: var(--accent
 .md-capsule { display: inline; }
 .atom-paste-text { white-space: pre-wrap; font-family: var(--font-mono); }
 /* Resource labels stay compact, with a copy action when navigation is unavailable. */
-:is(.convo-md, .md-inline, .tc-footer) .md-resource {
+.md-resource {
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   max-width: 100%;
   gap: var(--sp-4);
   margin-inline: 1px;
-  padding-inline: var(--sp-6);
+  padding: 0 var(--sp-6);
   vertical-align: -.28em;
-  border: 1px solid color-mix(in srgb, var(--md-link) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-link, var(--accent)) 20%, transparent);
   border-radius: var(--r-6);
-  background: color-mix(in srgb, var(--md-link) 8%, transparent);
-  color: var(--md-link);
+  background: color-mix(in srgb, var(--md-link, var(--accent)) 8%, transparent);
+  color: var(--md-link, var(--accent));
   font: .87em/1.65 var(--font-output-code);
   text-decoration: none;
 }
 .md-resource > a { display: inline-flex; align-items: center; min-width: 0; gap: var(--sp-4); }
 .md-resource span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md-resource .icon { flex: none; }
-:is(.convo-md, .md-inline, .tc-footer) .md-resource.is-unavailable { color: var(--md-muted); border-color: var(--md-line); background: transparent; }
+.md-resource.is-unavailable { color: var(--md-muted, var(--text-2)); border-color: var(--md-line, var(--border)); background: transparent; }
 .md-resource.is-unavailable .md-code-copy { flex: none; width: 19px; height: 19px; color: inherit; padding: 2px; }
 :is(.convo-md, .md-inline) .chip-code:has(> .md-resource) { padding: 0; font-size: inherit; background: transparent; }
-:is(.convo-md, .md-inline, .tc-footer) button.md-resource:hover { border-color: currentColor; }
+button.md-resource { cursor: pointer; transition: border-color var(--dur-fast) var(--ease); }
+button.md-resource:hover { border-color: currentColor; }
+button.md-resource:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .md-inactive-link { color: var(--md-muted); text-decoration: underline dotted; text-underline-offset: .2em; }
 
 /* Muted text on the filled dark bubble follows the bubble ink. Callouts and

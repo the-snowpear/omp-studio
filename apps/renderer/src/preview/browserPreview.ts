@@ -16,7 +16,6 @@ export function previewBrowserDescriptor(engine: BrowserEngine, embedded = false
 export function getPreviewBrowserTab(zh = isZh()): StudioBrowserTab {
   return { ...previewBrowserDescriptor("chromium", false, zh), id: "11111111-1111-4111-8111-111111111111", name: "workspace", title: "Studio component preview", url: "http://localhost:5173", kind: "headless", busy: false, frozen: false, observable: true };
 }
-export const PREVIEW_BROWSER_TAB: StudioBrowserTab = getPreviewBrowserTab();
 export function previewBrowserFrame(tabId: string, generation: string): Extract<BrowserObservationEvent, { kind: "frame" }> {
   return { kind: "frame", observationId: "preview-observation", tabId, generation, documentEpoch: 0, sequence: 1, data: "", width: 960, height: 600, cssWidth: 960, cssHeight: 600, timestamp: 0 };
 }

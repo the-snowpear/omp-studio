@@ -66,8 +66,6 @@ export function getPreviewTemplates(zh = isZh()): PromptTemplateRow[] {
   }));
 }
 
-export const PREVIEW_TEMPLATES: PromptTemplateRow[] = getPreviewTemplates();
-
 export function getPreviewTemplateContent(id: string, zh = isZh()): string {
   const templates = buildTemplates(zh);
   const rows = getPreviewTemplates(zh);

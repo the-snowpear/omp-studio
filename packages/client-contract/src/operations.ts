@@ -1049,7 +1049,7 @@ export interface OperatorInvokeOutcome {
 }
 
 /**
- * `session.tree.navigate` / `session.tree.branch` completion: post-command
+ * `session.tree.navigate` returns the post-command
  * snapshot plus the editor fill-back (text and optional images). Images
  * travel only on this receipt; the public transcript still strips them.
  */

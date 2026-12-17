@@ -1,11 +1,11 @@
 import { expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { BrowserObservationOperation, ManagedBrowserApi, ManagedBrowserState, StudioBrowserTab } from "@omp-studio/studio-protocol";
-import { PREVIEW_BROWSER_TAB, previewBrowserDescriptor } from "../preview/browserPreview";
+import { getPreviewBrowserTab, previewBrowserDescriptor } from "../preview/browserPreview";
 import { createNativeBrowserBackend } from "./browserNativeBackend";
 import { BrowserHub } from "./browserSessions";
 
-const nativeTab = (): StudioBrowserTab => ({ ...PREVIEW_BROWSER_TAB, ...previewBrowserDescriptor("webkit"), sessionId: "chat", ownerSessionId: "native-owner", targetId: "native-webkit-block-9" });
+const nativeTab = (): StudioBrowserTab => ({ ...getPreviewBrowserTab(), ...previewBrowserDescriptor("webkit"), sessionId: "chat", ownerSessionId: "native-owner", targetId: "native-webkit-block-9" });
 function nativeClient(options: { failWebKit?: boolean } = {}) {
   const receipts: Record<string, { status: "completed"; requestId: string; result: { result: unknown } }> = {};
   const calls: { kind: string; input: unknown }[] = [];

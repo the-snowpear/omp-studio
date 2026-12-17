@@ -195,7 +195,7 @@ describe("omp-discovery scope alignment", () => {
       assert.equal(plugin?.hasOmpManifest, true);
 
       // The shared root enumeration classifies it as project-scoped
-      const { roots } = await listOmpPluginRoots(home, cwd);
+      const roots = await listOmpPluginRoots(home, cwd);
       const root = roots.find((entry) => entry.name === "lock-only");
       assert.equal(root?.scope, "project");
 

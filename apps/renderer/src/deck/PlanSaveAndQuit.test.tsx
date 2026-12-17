@@ -261,7 +261,7 @@ describe("PlanExecutionPicker & PlanViewDialog", () => {
           type: "toolCall",
           toolCallId: "exec-read-1",
           toolName: "read",
-          arguments: { path: "apps/renderer/src/conversation/toolMeta.ts" },
+          arguments: { path: "apps/renderer/src/conversation/filePathMeta.ts" },
         },
       ],
     };

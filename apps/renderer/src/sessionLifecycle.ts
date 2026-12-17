@@ -4,12 +4,20 @@ import type {
   CommandState,
   RuntimeConnection,
   SessionId,
+  StudioClient,
+  WorkspaceId,
   ThreadId,
 } from "@omp-studio/client-contract";
+import { exactHistoryEntry } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import type { ClientStateSource } from "./workbench/types";
 import { waitReceipt } from "./hostError";
 import { pickLocale } from "./i18n";
+
+export async function locateHistoryEntry(client: StudioClient, sessionId: string, workspaceId?: WorkspaceId) {
+  const matches = await client.query("history.locate", { sessionId, ...(workspaceId !== undefined && { workspaceId }) });
+  return exactHistoryEntry(matches, sessionId, workspaceId);
+}
 
 export type NewSessionWaitResult =
   | { readonly ok: true; readonly sessionId?: SessionId; readonly worktreeWorkspaceId?: string }

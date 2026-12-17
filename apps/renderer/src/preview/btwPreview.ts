@@ -112,5 +112,3 @@ export function createBtwPreviewHistory(zh = isZh()) {
     ["demo-interrupted-topic", getPreviewBtwInterruptedTurns(zh)],
   ]);
 }
-
-export const PREVIEW_BTW_SNAPSHOTS: readonly BtwSnapshot[] = getPreviewBtwSnapshots();

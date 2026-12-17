@@ -8,11 +8,12 @@ import type {
   MediaModelChoice,
   MediaRequest,
 } from "@omp-studio/studio-protocol";
-import type { ClientBootstrap, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { invoke } from "./commands";
 import { previewMediaSession } from "../preview/canvasMediaPreview";
 import { prepareCanvasRequest } from "./mediaInputs";
+import { readMediaModels } from "../media/mediaModels";
 import { readWorkbench } from "../workbenchRead";
 
 export interface CanvasMedia {
@@ -31,17 +32,6 @@ class CanvasSessionError extends Error {
   constructor(readonly key: "canvas.contextsUnavailable" | "canvas.sessionUnavailable") {
     super(key);
   }
-}
-
-async function readModels(client: StudioClient, sessionId: string, manifest?: ClientBootstrap["capabilityManifest"]) {
-  const models: MediaModelChoice[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await readWorkbench(client, "media.models", { sessionId, ...(cursor ? { cursor } : {}) }, manifest);
-    models.push(...page.models);
-    cursor = page.nextCursor;
-  } while (cursor);
-  return models;
 }
 
 async function connect(root: StudioClient, project: CanvasProject) {
@@ -68,7 +58,8 @@ async function connect(root: StudioClient, project: CanvasProject) {
       sessionId,
       models() {
         // Share concurrent reads, but do not retain a potentially stale catalog.
-        modelLoad ??= readModels(client, sessionId, boot.capabilityManifest).finally(() => { modelLoad = undefined; });
+        modelLoad ??= readMediaModels(client, sessionId, boot.capabilityManifest)
+          .then(page => page.models).finally(() => { modelLoad = undefined; });
         return modelLoad;
       },
       list: async () => (await readWorkbench(client, "media.list", scope, boot.capabilityManifest)).jobs,

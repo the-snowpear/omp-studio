@@ -290,7 +290,7 @@ async function updateProjectOverrides(cwd: string, name: string, enabled: boolea
   await writeJsonFile(overridesPath, { ...current, disabled: nextDisabled });
 }
 
-async function applyMarketplaceToggle(state: PluginScopeState, name: string, enabled: boolean): Promise<void> {
+async function applyMarketplaceToggle(state: PluginScopeState, enabled: boolean): Promise<void> {
   const registry = state.registry ?? { version: 2, plugins: {} };
   const plugins = asRecord(registry.plugins) ?? {};
   const nextPlugins: Record<string, unknown> = { ...plugins };
@@ -452,7 +452,7 @@ export function createOmpExtensibilityService(
 
       if (target.marketplaceKeys.length > 0) {
         // Marketplace installs: installed_plugins.json entries carry enabled.
-        await applyMarketplaceToggle(target, name, enabled);
+        await applyMarketplaceToggle(target, enabled);
       } else {
         // npm/link/git packages: the scope lock file is the runtime config.
         await applyNpmToggle(target, name, enabled);

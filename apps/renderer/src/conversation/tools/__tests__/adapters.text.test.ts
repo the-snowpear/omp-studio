@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { collectRendererResources } from "../../../rendererResources";
-import { collectPlanProposal } from "../../planExtraction";
+import { collectLatestPlanDocument } from "../../planExtraction";
 import { toolWorkTape } from "../envelope";
 import type { EditDiffRow } from "../extractChanges";
 import { exceedsInlineLimit, inlineDiff } from "../inlineDiff";
@@ -73,6 +73,9 @@ it("preserves the last structured plan across a short native proposal receipt an
     result: { type: "toolResult" as const, isError: false, toolCallId: id, output: "ok",
       data: index === 0 ? { planContent: "# Keep this" } : {} },
   }));
-  expect(collectPlanProposal([{ type: "batch", key: "proposals", tools }]))
+  expect(collectLatestPlanDocument([{
+    type: "assistant", itemId: "submission", createdAt: "now", status: "completed",
+    segments: [{ type: "batch", key: "proposals", tools }],
+  }]))
     .toEqual({ title: "confirm", body: "# Keep this" });
 });

@@ -5,7 +5,7 @@ import { PreviewSurface } from "../preview/PreviewContext";
 import { registerFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { FileDocumentContext, FileLink, LocalFileImage, registerFileOpener } from "./fileLinks";
 import { invalidateFilePathKinds, registerPathResolver } from "./pathResolution";
-import { SpillViewer } from "../conversation/SpillLink";
+import { InternalResourceRouter } from "../content/resourceRoutes";
 
 vi.mock("../conversationWorkspace/Context", () => ({ useConversationView: () => ({ document: { ref: { targetId: "current-ssh", workspaceId: "current-workspace" } } }) }));
 const stops: (() => void)[] = [];
@@ -22,11 +22,28 @@ it("routes git, session and mr file links to Studio and never calls an external 
   const open = vi.fn(), openUrl = vi.fn(), openExternal = vi.fn();
   vi.stubGlobal("ompStudioChrome", { openUrl, openExternal });
   const uris = ["git://status", "session://recent", "mr://gitlab.example.com/group/project/41/diff/all"];
-  render(<SpillViewer.Provider value={open}>{uris.map(uri => <FileLink key={uri} href={uri} inline>{uri}</FileLink>)}</SpillViewer.Provider>);
+  render(<InternalResourceRouter.Provider value={{ preview: false, read: open }}>{uris.map(uri => <FileLink key={uri} href={uri} inline>{uri}</FileLink>)}</InternalResourceRouter.Provider>);
   for (const uri of uris) fireEvent.click(screen.getByRole("button", { name: uri }));
   expect(open.mock.calls).toEqual(uris.map(uri => [uri]));
   expect(screen.queryByRole("link")).toBeNull();
   expect(openUrl).not.toHaveBeenCalled(); expect(openExternal).not.toHaveBeenCalled();
+});
+
+it("never resolves a process link against a parent session or a real router inside a demo", () => {
+  const read = vi.fn();
+  const renderLink = (child: boolean, preview: boolean) => (
+    <InternalResourceRouter.Provider value={{ preview: false, child, read }}>
+      <PreviewSurface preview={preview}><FileLink href="proc://build/streams/0">Log</FileLink></PreviewSurface>
+    </InternalResourceRouter.Provider>
+  );
+  const view = render(renderLink(true, false));
+  expect(screen.queryByRole("button", { name: "Log" })).toBeNull();
+  view.rerender(renderLink(false, true));
+  expect(screen.queryByRole("button", { name: "Log" })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+  view.rerender(renderLink(false, false));
+  fireEvent.click(screen.getByRole("button", { name: "Log" }));
+  expect(read).toHaveBeenCalledExactlyOnceWith("proc://build/streams/0");
 });
 
 it("decodes local Markdown image paths and retains an explicit local source in a remote chat", async () => {

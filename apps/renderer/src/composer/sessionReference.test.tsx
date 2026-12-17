@@ -349,7 +349,7 @@ it("unifies @ session mentions and pasted IDs into one session capsule with nati
   expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
   expect(ref.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}`);
 
-  // 6. UserMessageBody renders native session:// mention as the same clickable .cm-chip-session with data-chip
+  // 6. UserContentView renders native session:// mention as the same clickable .cm-chip-session with data-chip
   cleanup();
   render(wrap(client, <UserContentView
     text={`Check session://${sourceId}`}
@@ -521,7 +521,7 @@ it("downgrades session:// capsules for legacy Runtimes, renders mixed native+inl
   fireEvent.click(within(clearDialog).getByRole("button", { name: "Apply" }));
   expect(subRef.current!.getSnapshot().text.trim()).toBe(url);
 
-  // 5. Mixed native session:// + excerpted <session-reference> renders both as capsules in UserMessageBody and round-trips queueEdit with richText.
+  // 5. Mixed native session:// + excerpted <session-reference> renders both as capsules in UserContentView and round-trips queueEdit with richText.
   const excerptText = serializeSessionReference({ sessionId: secondId, messages: [{ role: "user", text: "Excerpt line" }] });
   const mixedRichText = [
     { type: "mention" as const, url: `session://${sourceId}`, category: "chat" as const, label: "Design review" },

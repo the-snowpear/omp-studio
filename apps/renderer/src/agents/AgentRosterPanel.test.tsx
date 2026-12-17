@@ -2,9 +2,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentId, Generation, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { AgentRosterPanel } from "./AgentRosterPanel";
-import { PREVIEW_DOCK_AGENTS } from "../preview/agentDockPreview";
+import { getPreviewDockAgents } from "../preview/agentDockPreview";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { __resetAppSettingsForTests, getAppSettings } from "../settings/appSettings";
+
+const PREVIEW_DOCK_AGENTS = getPreviewDockAgents();
 
 beforeEach(() => { localStorage.clear(); __resetAppSettingsForTests(null); });
 afterEach(() => { cleanup(); localStorage.clear(); __resetAppSettingsForTests(null); });

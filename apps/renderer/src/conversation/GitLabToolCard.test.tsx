@@ -4,7 +4,7 @@ import type { JsonValue } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
 import { parseMergeRequestLink } from "../git/mrLink";
 import { ToolBody } from "./ToolBody";
-import { SpillViewer } from "./SpillLink";
+import { InternalResourceRouter } from "../content/resourceRoutes";
 
 afterEach(cleanup);
 
@@ -20,11 +20,11 @@ it("renders MR listings, discussion, approval and diff and opens grouped MR link
   expect(parseMergeRequestLink("mr://group/subgroup/project/123")).toEqual({ kind: "detail", project: "group/subgroup/project", iid: 123 });
   expect(parseMergeRequestLink("mr://123/diff/all")).toEqual({ kind: "diff", iid: 123, file: "all" });
   expect(parseMergeRequestLink("mr://host/group/../123")).toBeUndefined();
-  render(<I18nProvider forcedLanguage="en"><SpillViewer.Provider value={open}>
+  render(<I18nProvider forcedLanguage="en"><InternalResourceRouter.Provider value={{ preview: false, read: open }}>
     {card("search_mrs", "# Merge requests\n\n- !123 Fix rendering\n\n[Inspect diff](" + uri + ")")}
     {card("mr_discussions", "## Discussion\n\nReviewed line 17.\n\n**Approval**: approved")}
     {card("", "~~~diff\n-before\n+after\n~~~", {}, "read", uri)}
-  </SpillViewer.Provider></I18nProvider>);
+  </InternalResourceRouter.Provider></I18nProvider>);
   expect(screen.getByText("!123 Fix rendering")).toBeTruthy();
   expect(screen.getByText("Reviewed line 17.")).toBeTruthy();
   expect(screen.getByText("Approval")).toBeTruthy();

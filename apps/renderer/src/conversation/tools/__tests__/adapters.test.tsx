@@ -7,7 +7,7 @@ import { getNativeToolGallery, nativeToolBlocks } from "../../../preview/nativeT
 import { getPreviewConvoLive } from "../../../preview/conversationFixtures";
 import { highlightPool } from "../../../highlight/service";
 import { ToolBody } from "../../ToolBody";
-import { SpillViewer } from "../../SpillLink";
+import { InternalResourceRouter } from "../../../content/resourceRoutes";
 import { type ToolView, jsonRecord } from "../../conversationViewModel";
 import { compareChanges, type InlineRequest, type InlineResponse } from "../inlineDiff";
 import { useInlineDiff } from "../useInlineDiff";
@@ -234,12 +234,12 @@ describe("tool adapters", () => {
       inner: { serverName: "example_team", mcpToolName: "read", rawContent, structuredContent: { value: 72 } } }],
       meta: { truncation: { artifactId: "777" } } }, "[log](artifact://777) [Resource: artifact://777] <img src='https://example.invalid/a.png'>");
     const tool: ToolView = { ...wrapper, result: { ...wrapper.result!, toolProjection: "mcp-v1" } };
-    const view = render(<SpillViewer.Provider value={open}>{surface(tool)}</SpillViewer.Provider>);
+    const view = render(<InternalResourceRouter.Provider value={{ preview: false, read: open }}>{surface(tool)}</InternalResourceRouter.Provider>);
     const server = screen.getByText("[example_team]");
     expect(server).toBeTruthy();
     expect(view.container.textContent).toContain("audio/wav");
     expect(view.container.textContent).toContain("4 KiB");
-    expect(view.container.querySelector("img, .md-resource, .md-spill-link, .tc-action")).toBeNull();
+    expect(view.container.querySelector("img, .md-resource, .tc-action")).toBeNull();
     expect(view.container.querySelector(".external-image-card")).toBeTruthy();
     for (const node of screen.getAllByText(/artifact:\/\/777/)) fireEvent.click(node);
     expect(open).not.toHaveBeenCalled();
@@ -250,7 +250,7 @@ describe("tool adapters", () => {
       "**Ready** [project](omp://tools)")));
     const markdown = view.container.querySelector('[data-content-preset="forge-content"]')!;
     expect(markdown.querySelector("strong")?.textContent).toBe("Ready");
-    expect(markdown.querySelector(".md-spill-link")).toBeNull();
+    expect(markdown.querySelector(".md-resource")).toBeNull();
     expect(view.container.textContent).toMatch(/typecheck[\s\S]*trees\/updates/);
   });
 
@@ -259,7 +259,7 @@ describe("tool adapters", () => {
     const tool = result("bash", { meta: { truncation: {
       headRange: { start: 1, end: 10 }, tailRange: { start: 95, end: 104 }, artifactId: "42", artifactElidedBytes: 4096,
     }, limits: { columnTruncated: { maxColumn: 220, unit: "chars", rawByteCap: 900, selectorBase: "src/table.tsv" } } } }, "preview");
-    const show = (entry: ToolView) => <SpillViewer.Provider value={open}>{surface(entry)}</SpillViewer.Provider>;
+    const show = (entry: ToolView) => <InternalResourceRouter.Provider value={{ preview: false, read: open }}>{surface(entry)}</InternalResourceRouter.Provider>;
     const view = render(show(tool));
     const footer = document.querySelector<HTMLElement>(".tc-footer")!;
     expect(footer.textContent).toContain("Lines 1–10 and 95–104");

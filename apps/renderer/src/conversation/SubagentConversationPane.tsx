@@ -7,7 +7,6 @@ import type { MentionCandidate } from "../composer/types";
 import { Icon } from "../icons";
 import { MessageQueueBar } from "../MessageQueueBar";
 import { InternalResourceRouter, MessagePreset, TranscriptContentProvider } from "../content";
-import { SpillViewer } from "./SpillLink";
 import { ConvoTranscript } from "./ConvoTranscript";
 import {
   findSubagentComposerAgent,
@@ -194,9 +193,9 @@ function SubagentConversationSurface({
             <RuntimeToolProvider client={client} actions={sendClient} sessionId={liveSessionId} sourceSessionId={snapshot.state.identity?.sessionId} agentId={parentSessionId !== undefined && parentSessionId === liveSessionId ? target.agentId : undefined} enabled={visible && (preview || runtimeConnected)}><TranscriptContentProvider
               client={preview ? null : client} sessionId={parentSessionId ?? liveSessionId} agentId={target.agentId}
               childSessionId={snapshot.state.identity?.sessionId} rows={snapshot.rows} generation={snapshot.state.generation} visible={visible} live={runtimeConnected} loadContent={snapshot.loadContent}>
-              <InternalResourceRouter.Provider value={resources}><SpillViewer.Provider value={preview ? resources?.read : undefined}>
+              <InternalResourceRouter.Provider value={resources}>
               <MessagePreset.Provider value="subagent"><ConvoTranscript scrollerRef={scrollerRef} rows={snapshot.rows} {...(snapshot.state.identity && { sessionId: snapshot.state.identity.sessionId })} stateScopeKey={snapshot.state.identity?.sessionId ?? target.agentId} {...(snapshot.demo ? { demo: true } : {})} /></MessagePreset.Provider>
-              </SpillViewer.Provider></InternalResourceRouter.Provider>
+              </InternalResourceRouter.Provider>
             </TranscriptContentProvider></RuntimeToolProvider>
           )}
           {state.hydrateStatus === "resyncing" ? (
