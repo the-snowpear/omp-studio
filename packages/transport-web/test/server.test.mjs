@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BrowserWebClientTransport, LoopbackWebAdapter, createLoopbackHttpServer } from '../dist/src/index.js';
+import { BrowserWebClientTransport, LoopbackWebAdapter, attachWebEventConnection, createLoopbackHttpServer } from '../dist/src/index.js';
 
 test('an expired mobile pairing code cannot grant access', async (t) => {
   const origin = 'http://localhost';
@@ -58,9 +58,10 @@ test('a dropped browser stream reconnects its context without replaying a comman
   const sockets = [];
   const calls = [];
   const connection = [];
+  const recovery = Promise.withResolvers();
   const transport = new BrowserWebClientTransport({
     baseUrl: 'http://localhost', contextId: 'existing',
-    mobile: { onDisconnect() {} }, onRecovered() {},
+    mobile: { onDisconnect() {} }, onRecovered: recovery.resolve,
     fetcher: async (url, init) => {
       calls.push([url, init?.method]);
       if (url.endsWith('/api/v1/session')) return Response.json({ csrf: 'restored', expiresAt: Date.now() + 10000 });
@@ -79,12 +80,228 @@ test('a dropped browser stream reconnects its context without replaying a comman
   sockets[0].onclose();
   await assert.rejects(transport.command({ commandName: 'core.prompt', input: { text: 'pending' } }), /connection_lost/);
   transport.reconnect();
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await recovery.promise; // This older server only sends mobile.ready.
   assert.deepEqual(connection, [false, true]);
   assert.equal(sockets.length, 2);
   assert.equal(calls.filter(([url]) => url.endsWith('/api/v1/command')).length, 0);
   off();
   await transport.close();
+});
+
+test('the replacement context binds history before releasing a queued page and bootstrap exactly once', async t => {
+  const opening = Promise.withResolvers(), replacement = Promise.withResolvers(), attached = Promise.withResolvers();
+  const reads = [], order = [], scopes = [], sockets = [], subscriptions = [];
+  const transport = new BrowserWebClientTransport({
+    baseUrl: 'http://localhost',
+    mobile: { onDisconnect() {} }, // The paired Web workbench also receives mobile.ready.
+    onRecovered: () => order.push('recovered'),
+    async fetcher(url, init) {
+      const ctx = init.headers['X-Studio-Context'];
+      if (url.endsWith('/session')) return Response.json({ csrf: 'new' });
+      if (url.endsWith('/context/open')) {
+        scopes.push(JSON.parse(init.body));
+        if (scopes.length === 1) return Response.json({ contextId: 'old' });
+        opening.resolve();
+        return replacement.promise;
+      }
+      if (url.endsWith('/query')) reads.push(['page', ctx, JSON.parse(init.body).input.offset]);
+      if (url.endsWith('/bootstrap')) reads.push(['baseline', ctx]);
+      return Response.json({ selected: { sessionId: 'selected' }, ok: true });
+    },
+    webSocketFactory(url) {
+      const params = new URL(url).searchParams;
+      const frames = [], sent = [];
+      const remote = attachWebEventConnection({
+        host: { ...host(), subscribe(scope, send, options) {
+          subscriptions.push([params.get('contextId'), options.acceptHistoryChanged]);
+          return () => {};
+        } },
+        historyEvents: params.get('historyEvents') === '1',
+      }, frame => frames.push(frame));
+      const socket = {
+        frames, sent,
+        send(data) { sent.push(JSON.parse(data)); remote.onMessage(data); },
+        receive(frame) { this.onmessage({ data: JSON.stringify(frame) }); },
+        close() { remote.dispose(); this.onclose(); },
+      };
+      sockets.push(socket);
+      if (sockets.length > 1) attached.resolve(socket);
+      return socket;
+    },
+  });
+  const child = await transport.openContext({ workspaceId: 'project' });
+  t.after(async () => { await child.close(); await transport.close(); });
+  child.onConnectionChange(up => order.push(up ? 'up' : 'down'));
+  child.onEventsReady(() => order.push('ready'));
+  child.subscribe({ scope: 'all' }, event => order.push(event.kind), { acceptHistoryChanged: true });
+  const [old] = sockets;
+  old.onopen();
+  for (const frame of old.frames) old.receive(frame);
+  await child.bootstrap();
+  old.close();
+  assert.equal(child.eventsReady, false);
+
+  const page = child.query({ queryName: 'session.transcript.readBlock', input: { offset: 98012 } });
+  const boot = child.bootstrap();
+  transport.reconnect();
+  await opening.promise;
+  transport.reconnect(); // A second click cannot open a parallel context.
+  assert.deepEqual(scopes, [{ workspaceId: 'project' }, { workspaceId: 'project', sessionId: 'selected' }]);
+  assert.deepEqual(reads, [['baseline', 'old']]);
+  replacement.resolve(Response.json({ contextId: 'next' }));
+  const next = await attached.promise;
+  next.onopen();
+  assert.deepEqual(subscriptions, [['old', true], ['next', true]]);
+  for (const socket of sockets) assert.deepEqual(socket.sent, [{ scope: { scope: 'all' }, historyEvents: true }]);
+  assert.deepEqual(next.frames.map(f => f.kind), ['mobile.ready', 'events.ready']);
+  next.receive(next.frames[0]);
+  old.receive({ kind: 'events.ready' });
+  old.receive({ kind: 'history.changed' });
+  old.onclose();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order, ['ready', 'down']);
+  assert.deepEqual(reads, [['baseline', 'old']]);
+  assert.equal(child.eventsReady, false);
+
+  next.receive(next.frames[1]);
+  next.receive({ kind: 'history.changed', change: { workspaceId: 'project', workspaceRevision: 2 } });
+  next.receive(next.frames[1]);
+  old.receive({ kind: 'history.changed' });
+  await Promise.all([page, boot]);
+  assert.deepEqual(order, ['ready', 'down', 'ready', 'up', 'recovered', 'history.changed']);
+  assert.deepEqual(reads, [['baseline', 'old'], ['page', 'next', 98012], ['baseline', 'next']]);
+  assert.equal(child.eventsReady, true);
+  assert.equal(sockets.length, 2);
+});
+
+test('a failed Web handshake cannot release recovery, reuse an old timer, or restart after close', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sockets = [], order = [], sent = [];
+  const client = new BrowserWebClientTransport({
+    baseUrl: 'http://localhost',
+    onRecovered: () => order.push('recovered'),
+    fetcher: async () => Response.json({ csrf: 'new', selected: {} }),
+    webSocketFactory(url) {
+      const socket = { url, send(data) { sent.push(JSON.parse(data)); }, close() { this.onclose(); } };
+      sockets.push(socket);
+      return socket;
+    },
+  });
+  t.after(() => client.close());
+  client.onEventsReady(() => order.push('ready'));
+  client.onConnectionChange(up => order.push(up ? 'up' : 'down'));
+  client.subscribe({ scope: 'all' }, event => order.push(event.kind), { acceptHistoryChanged: false });
+  const reconnect = async () => {
+    client.reconnect();
+    await new Promise(resolve => setImmediate(resolve));
+    const socket = sockets.at(-1);
+    socket.onopen();
+    return socket;
+  };
+  sockets[0].onopen();
+  t.mock.timers.tick(150);
+  await client.bootstrap();
+  sockets[0].close();
+  const failed = await reconnect();
+  const baseline = client.bootstrap();
+  // Closing a failed attempt must not reject a read belonging to the
+  // logical connection or let it run against an unbound context.
+  const result = baseline.then(() => "restored", error => error.message);
+  t.mock.timers.tick(100);
+  failed.close();
+  const live = await reconnect();
+  failed.onopen();
+  failed.onmessage({ data: '{"kind":"events.ready"}' });
+  t.mock.timers.tick(149);
+  assert.equal(client.eventsReady, false);
+  assert.deepEqual(order, ['ready', 'down']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(order, ['ready', 'down', 'ready', 'up', 'recovered']);
+  assert.equal(await result, "restored");
+  assert.ok(sockets.every(socket => !new URL(socket.url).searchParams.has('historyEvents')));
+  assert.deepEqual(sent, Array.from({ length: 3 }, () => ({ scope: { scope: 'all' } })));
+
+  live.close();
+  const pending = client.bootstrap();
+  await new Promise(resolve => setImmediate(resolve));
+  const closed = client.close();
+  assert.equal(client.eventsReady, false);
+  await assert.rejects(pending, /transport_closed/);
+  t.mock.timers.tick(20_000);
+  await closed;
+  assert.equal(sockets.length, 3);
+  assert.deepEqual(order, ['ready', 'down', 'ready', 'up', 'recovered', 'down']);
+});
+
+async function reconnectingChild(t) {
+  const opening = Promise.withResolvers(), replacement = Promise.withResolvers(), sockets = [], reads = [], writes = [], closed = [], events = [];
+  let first = true;
+  const root = new BrowserWebClientTransport({
+    baseUrl: 'http://localhost', mobile: { onDisconnect() {} }, onRecovered() {},
+    fetcher: async (url, init) => {
+      if (url.endsWith('/api/v1/session')) return Response.json({ csrf: 'restored' });
+      if (url.endsWith('/api/v1/context/open')) {
+        if (first) { first = false; return Response.json({ contextId: 'old' }); }
+        opening.resolve();
+        return replacement.promise;
+      }
+      if (url.endsWith('/api/v1/context/close')) closed.push(init.headers['X-Studio-Context']);
+      if (url.endsWith('/api/v1/query')) reads.push([init.headers['X-Studio-Context'], JSON.parse(init.body).input.offset]);
+      if (url.endsWith('/api/v1/command')) writes.push(url);
+      return Response.json({ selected: { sessionId: 'A' }, ok: true });
+    },
+    webSocketFactory: () => {
+      const socket = { send() {}, close() { this.onclose?.(); } };
+      sockets.push(socket);
+      queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ kind: 'mobile.ready' }) }));
+      return socket;
+    },
+  });
+  const child = await root.openContext({ workspaceId: 'workspace', sessionId: 'A' });
+  const off = child.subscribe({ scope: 'all' }, event => events.push(event));
+  t.after(async () => { off(); await child.close(); await root.close(); });
+  await child.bootstrap();
+  sockets[0].close();
+  root.reconnect();
+  await opening.promise;
+  const restore = () => replacement.resolve(Response.json({ contextId: 'replacement' }));
+  return { child, restore, off, reads, writes, closed, sockets, events };
+}
+
+test('an open document waits for its own replacement context and never reads via the root', async t => {
+  const { child, restore, off, reads, writes, sockets, events } = await reconnectingChild(t);
+  const request = offset => ({ queryName: 'session.transcript.readBlock', input: { sessionId: 'A', offset } });
+  const page = child.query(request(98012));
+  const cancel = new AbortController();
+  const stale = child.query(request(0), cancel.signal);
+  cancel.abort();
+  await assert.rejects(stale, { name: 'AbortError' });
+  await assert.rejects(child.command({ commandName: 'core.prompt' }), /connection_lost/);
+  assert.deepEqual(reads, []);
+  restore();
+  await page;
+  const snapshot = sessionId => ({ kind: 'snapshot', snapshot: { sessionId } });
+  sockets[0].onmessage({ data: JSON.stringify(snapshot('previous')) });
+  sockets[1].onmessage({ data: JSON.stringify(snapshot('A')) });
+  assert.deepEqual(events, [snapshot('A')]);
+  assert.deepEqual(reads, [['replacement', 98012]]);
+  assert.deepEqual(writes, []);
+
+  sockets[1].close();
+  const abandoned = child.query(request(196019));
+  off();
+  await assert.rejects(abandoned, /connection_lost|transport_closed/);
+  assert.equal(reads.length, 1);
+});
+
+test('closing a document while its context is reopening releases the late context', async t => {
+  const { child, restore, off, closed, sockets } = await reconnectingChild(t);
+  off();
+  await child.close();
+  restore();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(closed, ['old', 'replacement']);
+  assert.equal(sockets.length, 1);
 });
 
 test('a paired browser can bootstrap with a normal same-origin GET without an Origin header', async t => {

@@ -134,8 +134,8 @@ export type RuntimeViewOperation =
   | { kind: "tan.get"; sessionId: string; tanId: string }
   | { kind: "loop.draftHold"; sessionId: string; holding: boolean }
   | ({ kind: "diagnostics.request.read" } & LiveRequestDiagnosticsInput)
-  | { kind: "shell.view.read"; sessionId: string; sourceSessionId?: string; agentId?: string; toolCallId: string; preferences?: ShellVizPreferences }
-  | { kind: "shell.view.release"; sessionId: string; sourceSessionId?: string; agentId?: string; toolCallId: string }
+  | { kind: "shell.view.read"; sessionId: string; sourceSessionId?: string; agentId?: string; itemId?: string; toolCallId: string; preferences?: ShellVizPreferences }
+  | { kind: "shell.view.release"; sessionId: string; sourceSessionId?: string; agentId?: string; itemId?: string; toolCallId: string }
   | { kind: "live.webrtc.connect"; sessionId: string; audioId: string; sdpOffer: string; voice?: string }
   | { kind: "live.webrtc.status"; sessionId: string; audioId?: string }
   | { kind: "live.webrtc.mute"; sessionId: string; audioId: string; muted: boolean }
@@ -162,7 +162,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "tan.get": { tan: TanSessionView };
   "loop.draftHold": { holding: boolean };
   "diagnostics.request.read": LiveRequestDiagnostics;
-  "shell.view.read": { available: boolean; presentation?: ShellVizPresentation; reason?: string };
+  "shell.view.read": { available: boolean; itemId?: string; unavailable?: "ambiguous" | "missing" | "disabled" | "unsupported"; presentation?: ShellVizPresentation; reason?: string };
   "shell.view.release": { released: true };
   "live.webrtc.connect": { audioId: string; sdpAnswer: string; state: LiveAudioState };
   "live.webrtc.status": LiveAudioState;

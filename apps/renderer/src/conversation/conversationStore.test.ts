@@ -1,3 +1,4 @@
+import { toolOwnerKey } from "@omp-studio/studio-protocol";
 import { describe, expect, it } from "vitest";
 import { tailUtf8, type ConversationMessageItem, type ConversationRuntimeEvent, type SessionId } from "@omp-studio/client-contract";
 import { ConversationStore } from "./conversationStore";
@@ -5,6 +6,8 @@ import { turnChangeBinds } from "./ConvoTranscript";
 import { subagentTurnRunning } from "./subagentComposerGate";
 import { timelineStructureToken, tailInterrupted } from "./conversationViewModel";
 import { sessionChangeScope, sessionTaskProgress } from "./toolMeta";
+import { extractChanges } from "./tools/extractChanges";
+import { normalizeToolEnvelope } from "./tools/envelope";
 
 function item(id: string, role: "user" | "assistant", text: string): ConversationMessageItem {
   return { kind: "message", itemId: id, parentId: null, createdAt: id, role, content: [{ type: "text", text }] };
@@ -114,7 +117,7 @@ it.each(["result", "nested call", "oversized latest", "aborted owner"] as const)
   const state = store.getSnapshot().state;
   expect(state.items.map(row => row.itemId)).toEqual([aborted ? "other" : "owner"]);
   expect(state.hasMoreBefore).toBe(true);
-  if (aborted) expect(state.liveTools.parent?.result?.output).toHaveLength(2400);
+  if (aborted) expect(state.liveTools[toolOwnerKey("owner", "parent")]?.result?.output).toHaveLength(2400);
   else expect(state.items[0]).toMatchObject({ content: expect.arrayContaining([expect.objectContaining({ type: nested ? "toolCall" : "toolResult", toolCallId })]) });
   store.dispose();
 });
@@ -190,7 +193,7 @@ it.each([
   const target = { sessionId, turnId: "old-turn", toolCallId: call.toolCallId };
   store.applyEvent({ kind: "conversation.tool.updated", ...target, output: "build progress", updateMode: "replace" }, 1);
   frames.flush();
-  expect(store.getSnapshot().state.liveTools.background?.output).toBe("build progress");
+  expect(store.getSnapshot().state.liveTools[toolOwnerKey("owner", "background")]?.output).toBe("build progress");
   store.applyEvent({ kind: "conversation.turn.completed", sessionId, turnId: "old-turn" }, 2);
   const result = { type: "toolResult" as const, toolCallId: call.toolCallId, isError: final === "failed",
     ...(final === "cancelled" ? {} : { output: "final output" }), data: { async: { state: final, jobId: "job" } } };
@@ -283,7 +286,7 @@ it("releases a late result for a paged-out owner while a newer turn is active", 
   const latest = item("latest", "assistant", "working");
   store.applyEvent({ kind: "conversation.message.completed", sessionId, turnId: "next", messageId: latest.itemId, item: latest });
   frames.flush();
-  expect(store.getSnapshot().state.liveTools.job?.status).toBe("running");
+  expect(store.getSnapshot().state.liveTools[toolOwnerKey("owner", "job")]?.status).toBe("running");
   store.applyEvent({ kind: "conversation.tool.completed", ...target, completedAt: "later", result: { ...result, data: { async: { state: "completed" } } } });
   frames.flush();
   const { state } = store.getSnapshot();
@@ -365,7 +368,7 @@ describe("ConversationStore", () => {
     expect(store.getSnapshot().rows[0]).toMatchObject({ type: "assistant", status: "aborted" });
     // The aborted row stays on screen until the next turn opens, so its tools
     // stay addressable there with a terminal status instead of vanishing.
-    expect(store.getSnapshot().state.liveTools.tool).toMatchObject({ toolCallId: "tool", status: "aborted" });
+    expect(store.getSnapshot().state.liveTools[toolOwnerKey("live", "tool")]).toMatchObject({ toolCallId: "tool", status: "aborted" });
     store.applyEvent(started(sessionId, "next", "turn-2"), 4); frames.flush();
     expect(store.getSnapshot().state.liveTools).toEqual({});
   });
@@ -741,7 +744,7 @@ describe("ConversationStore", () => {
     store.applyEvent({ kind: "conversation.tool.updated", sessionId, turnId: "turn", toolCallId: "tool", updateMode: "replace", output }, 3);
     const elapsed = performance.now() - begun;
     frames.flush();
-    const tool = store.getSnapshot().state.liveTools["tool"]!;
+    const tool = store.getSnapshot().state.liveTools[toolOwnerKey("live", "tool")]!;
     expect(tool.truncated).toBe(true);
     expect(tool.output!.length).toBeLessThan(output.length);
     expect(tool.output!.endsWith("国")).toBe(true);
@@ -756,13 +759,13 @@ describe("ConversationStore", () => {
     const prefix = "a".repeat(limit - 3);
     store.applyEvent({ ...target, kind: "conversation.tool.updated", output: prefix, updateMode: "replace" });
     frames.flush();
-    const first = store.getSnapshot().state.liveTools.tool!;
+    const first = store.getSnapshot().state.liveTools[toolOwnerKey("live", "tool")]!;
     let expected = prefix;
     for (const piece of ["中🚀", "日志".repeat(8000), "\ud83d", "\ude80", "\uFEFF", "b".repeat(limit - 4), "!", "🪐"]) {
       store.applyEvent({ ...target, kind: "conversation.tool.updated", output: piece, updateMode: "append" });
       expected = tailUtf8(expected + piece, limit).text;
       frames.flush();
-      expect(store.getSnapshot().state.liveTools.tool?.output).toBe(expected);
+      expect(store.getSnapshot().state.liveTools[toolOwnerKey("live", "tool")]?.output).toBe(expected);
     }
     expect(first.output).toBe(prefix);
     store.dispose();
@@ -905,11 +908,213 @@ describe("ConversationStore", () => {
     expect(afterHydrate.items[0]).toBe(m2);
     expect(afterHydrate.items[2]).toBe(m4);
     expect(Object.keys(afterHydrate.openTurnItems)).toEqual(["m-2", "m-3", "m-4", "m-5"]);
-    expect(afterHydrate.liveTools["call-1"]).toBeUndefined();
+    expect(afterHydrate.liveTools[toolOwnerKey("m-1", "call-1")]).toBeUndefined();
 
     store.prepend({ items: [m0, m1], headCursor: "cursor-m4" as never, hasMoreBefore: false });
     expect(store.getSnapshot().state.items.map((entry) => entry.itemId)).toEqual(["m-0", "m-1", "m-2", "m-3", "m-4", "m-5"]);
     expect(store.getSnapshot().state.hasMoreBefore).toBe(false);
     store.dispose();
   });
+});
+
+it("never appends the first legacy delta to a background receipt or a metadata-only event", () => {
+  const { store, sessionId, frames } = create();
+  const id = { sessionId, turnId: "turn", toolCallId: "build" };
+  const call = { type: "toolCall" as const, toolName: "bash", toolCallId: "build" };
+  const result = { type: "toolResult" as const, toolCallId: "build", isError: false,
+    output: "started", data: { async: { jobId: "job", state: "running" } } };
+  store.applyEvent(started(sessionId, "owner"));
+  store.applyEvent({ ...id, kind: "conversation.tool.started", messageId: "owner", toolName: "bash", startedAt: "start" });
+  store.applyEvent({ ...id, kind: "conversation.tool.completed", completedAt: "now", result });
+  store.applyEvent({ ...id, kind: "conversation.tool.updated", updateMode: "replace", changesOmitted: 1, waitingPhase: "fetch" });
+  frames.flush();
+  expect(store.getSnapshot().state.liveTools[toolOwnerKey("owner", "build")]?.output).toBeUndefined();
+  expect(store.getSnapshot().rows[0]).toMatchObject({ segments: [{ tools: [{
+    itemId: "owner", status: "running", result, startedAt: "start", workTape: { changesOmitted: 1, waitingPhase: "fetch" },
+  }] }] });
+  store.applyEvent({ kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "owner",
+    item: { ...item("owner", "assistant", ""), content: [call] } });
+  store.applyEvent({ kind: "conversation.turn.completed", sessionId, turnId: "turn" });
+  store.applyEvent({ ...id, kind: "conversation.tool.updated", updateMode: "append", output: "progress" });
+  frames.flush();
+  expect(store.getSnapshot().rows[0]).toMatchObject({ segments: [{ tools: [{
+    status: "running", output: "progress", startedAt: "start", workTape: { waitingPhase: "fetch" },
+  }] }] });
+  store.applyEvent({ ...id, kind: "conversation.tool.completed", completedAt: "later",
+    result: { ...result, output: "", data: { async: { jobId: "job", state: "completed" } } } });
+  frames.flush();
+  expect(store.getSnapshot().state.liveTools).toEqual({});
+  expect(store.getSnapshot().rows[0]).toMatchObject({ segments: [{ tools: [{ status: "succeeded", result: { output: "" } }] }] });
+  store.dispose();
+});
+
+it("settles a foreground card before its owner arrives and keeps the result through folding", () => {
+  const { store, sessionId, frames } = create();
+  const id = { sessionId, turnId: "turn", toolCallId: "read" };
+  const result = { type: "toolResult" as const, toolCallId: "read", output: "finished", isError: false };
+  store.applyEvent(started(sessionId, "owner"));
+  store.applyEvent({ ...id, kind: "conversation.tool.started", messageId: "owner", toolName: "read", startedAt: "start" });
+  store.applyEvent({ ...id, kind: "conversation.tool.updated", updateMode: "append", waitingPhase: "reading" });
+  store.applyEvent({ ...id, kind: "conversation.tool.completed", completedAt: "end", result });
+  const check = () => {
+    frames.flush();
+    const row = store.getSnapshot().rows[0];
+    const batch = row?.type === "assistant" && row.segments[0];
+    const tool = batch && batch.type === "batch" ? batch.tools[0] : undefined;
+    expect(tool).toMatchObject({ itemId: "owner", status: "succeeded", result });
+    expect(tool?.workTape).toBeUndefined();
+  };
+  check();
+  store.applyEvent({ kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "owner",
+    item: { ...item("owner", "assistant", ""), content: [{ type: "toolCall", toolCallId: "read", toolName: "read" }] } });
+  check();
+  store.applyEvent({ kind: "conversation.turn.completed", sessionId, turnId: "turn" });
+  check();
+  expect(store.getSnapshot().state.liveTools).toEqual({});
+  store.dispose();
+});
+
+it("keeps both the pending owner and its sibling with reused call and job ids while the next turn streams", () => {
+  const { store, sessionId, frames } = create();
+  const call = { type: "toolCall" as const, toolCallId: "same", toolName: "bash" };
+  const running = { type: "toolResult" as const, toolCallId: "same", output: "started", isError: false, data: { async: { jobId: "job", state: "running" } } };
+  const owner = (id: string) => ({ ...item(id, "assistant", ""), content: [call, running] });
+  const target = (messageId: string) => ({ sessionId, turnId: "old", messageId, jobId: "job", toolCallId: "same" });
+  store.hydrate({ items: [owner("A"), owner("B")], headCursor: "head" as never, hasMoreBefore: false });
+  store.applyEvent(started(sessionId, "new", "new-turn"), 1);
+  store.applyEvent(delta(sessionId, "new", "alpha", "new-turn"), 2);
+  store.applyEvent({ ...target("B"), kind: "conversation.tool.updated", updateMode: "append", changesOmitted: 1 }, 3);
+  store.applyEvent({ ...target("B"), kind: "conversation.tool.updated", updateMode: "replace", output: "B progress" }, 4);
+  store.applyEvent({ ...target("A"), kind: "conversation.tool.updated", updateMode: "replace", output: "A progress" }, 5);
+  frames.flush();
+  const tools = store.getSnapshot().state.liveTools;
+  expect(tools[toolOwnerKey("A", "same")]?.output).toBe("A progress");
+  expect(tools[toolOwnerKey("B", "same")]?.output).toBe("B progress");
+  store.applyEvent({ ...target("B"), kind: "conversation.tool.completed", completedAt: "now",
+    result: { type: "toolResult", isError: false, toolCallId: "same", data: { async: { state: "completed", jobId: "job" } } } }, 6);
+  store.applyEvent({ ...target("B"), kind: "conversation.tool.completed", completedAt: "late", result: running }, 7);
+  store.applyEvent(delta(sessionId, "new", " beta", "new-turn"), 8);
+  frames.flush();
+  const { state, rows } = store.getSnapshot();
+  expect(Object.keys(state.liveTools)).toEqual([toolOwnerKey("A", "same")]);
+  expect(rows[0]).toMatchObject({ segments: [{ tools: [{ itemId: "A", status: "running", output: "A progress" }] }] });
+  expect(rows[1]).toMatchObject({ segments: [{ tools: [{ itemId: "B", status: "succeeded", result: { output: "B progress" } }] }] });
+  expect(rows[2]).toMatchObject({ segments: [{ text: "alpha beta" }] });
+  store.dispose();
+});
+
+it.each([true, false])("streams only the generating tool without changing timeline structure (persisted=%s)", persisted => {
+  const { sessionId, store, frames } = create();
+  const ids = ["write", "bash"];
+  const content = ids.map(toolName => ({ type: "toolCall" as const, toolName, toolCallId: toolName, arguments: {} }));
+  const owner = { sessionId, turnId: "turn", messageId: "owner" };
+  const start = { ...owner, kind: "conversation.tool.started" as const, startedAt: "now", arguments: {} };
+  const update = { ...owner, kind: "conversation.tool.updated" as const, toolCallId: "write", updateMode: "append" as const };
+  const items = [item("prior", "user", "hello"), ...(persisted ? [{ ...item("owner", "assistant", ""), content }] : [])];
+  store.hydrate({ items, hasMoreBefore: false, headCursor: "h" as never });
+  if (!persisted) store.applyEvent(started(sessionId, "owner"));
+  for (const toolName of ids) store.applyEvent({ ...start, toolName, toolCallId: toolName });
+  const read = () => {
+    frames.flush();
+    const { rows } = store.getSnapshot();
+    const [write, bash] = rows.flatMap(row => row.type === "assistant"
+      ? row.segments.flatMap(segment => segment.type === "batch" ? segment.tools : []) : []);
+    return { token: timelineStructureToken(rows), prior: rows[0], write: write!, bash: bash! };
+  };
+  const first = read();
+  for (let i = 0; i < 32; i++) {
+    const argsPreview = { key: "content", text: "value " + i, targetPath: "src/config.ts" };
+    store.applyEvent({ ...update, argsPreview });
+    const next = read();
+    expect(next.write.argsPreview).toEqual(argsPreview);
+    expect(next.write.arguments).toEqual({});
+    expect(next.write.output).toBeUndefined();
+    expect(extractChanges(next.write)).toEqual([]);
+    expect(normalizeToolEnvelope(next.write).argsComplete).toBe(false);
+    expect(next.token).toBe(first.token);
+    expect(next.prior).toBe(first.prior);
+    expect(next.bash).toBe(first.bash);
+  }
+  store.applyEvent({ ...update, waitingPhase: "idle" });
+  expect(read().write.argsPreview?.text).toBe("value 31");
+  store.applyEvent({ ...update, argsPreview: null });
+  expect(read().write.argsPreview).toBeUndefined();
+  expect(read().token).toBe(first.token);
+  store.applyEvent({ ...update, argsPreview: { key: "content", text: "unfinished" } });
+  store.applyEvent({ ...update, output: "only execution text" });
+  expect(read().write.output).toBe("only execution text");
+  expect(read().write.argsPreview).toBeUndefined();
+  store.applyEvent({ ...update, toolCallId: "bash", argsPreview: { key: "command", text: "echo partial" } });
+  expect(read().bash.argsPreview?.text).toBe("echo partial");
+  store.applyEvent({ ...start, toolCallId: "bash", toolName: "bash", arguments: { command: "echo final" }, argumentsVerbatim: true });
+  const final = read().bash;
+  expect(final.argsPreview).toBeUndefined();
+  expect(final.arguments).toEqual({ command: "echo final" });
+  expect(normalizeToolEnvelope(final).argsComplete).toBe(true);
+  store.dispose();
+});
+
+it("settles a generating card without leaving preview text in aborted rows or completed results", () => {
+  for (const abort of [false, true]) {
+    const { sessionId, store, frames } = create();
+    const owner = { sessionId, turnId: "turn", messageId: "m", toolCallId: "id" };
+    store.applyEvent(started(sessionId, "m"));
+    store.applyEvent({ ...owner, kind: "conversation.tool.started", toolName: "edit", arguments: {}, startedAt: "now" });
+    store.applyEvent({ ...owner, kind: "conversation.tool.updated", updateMode: "append",
+      argsPreview: { key: "input", text: "uncommitted patch" } });
+    if (abort) store.applyEvent({ sessionId, turnId: "turn", kind: "conversation.turn.aborted" });
+    else store.applyEvent({ ...owner, kind: "conversation.tool.completed", completedAt: "end",
+      result: { type: "toolResult", isError: false, toolCallId: "id", output: "done" } });
+    frames.flush();
+    expect(JSON.stringify(store.getSnapshot())).not.toContain("uncommitted patch");
+    expect(store.getSnapshot().state.liveTools[toolOwnerKey("m", "id")]?.status).toBe(abort ? "aborted" : "succeeded");
+    store.dispose();
+  }
+});
+
+it("clears Work Tape domains, retains new values and charges replay and local loss exactly once", () => {
+  const { sessionId, store, frames } = create();
+  const key = toolOwnerKey("m", "cmd");
+  const of = () => { frames.flush(); return store.getSnapshot().state.liveTools[key]!; };
+  const id = { sessionId, turnId: "turn", messageId: "m", toolCallId: "cmd" };
+  const update = { ...id, kind: "conversation.tool.updated" as const, updateMode: "append" as const };
+  store.applyEvent(started(sessionId, "m"), 1);
+  store.applyEvent({ ...id, kind: "conversation.tool.started", startedAt: "now", toolName: "bash" }, 2);
+  store.applyEvent({ ...update, waitingPhase: "wait", changesOmitted: 2 }, 3);
+  expect(of().workTape).toEqual({ waitingPhase: "wait", changesOmitted: 2 });
+  store.applyEvent({ ...update, workTapeCleared: ["eval"] }, 4);
+  expect(of().workTape).toEqual({ changesOmitted: 2 });
+  store.applyEvent({ ...update, workTapeCleared: ["changes"] }, 5);
+  expect(of().workTape).toBeUndefined();
+  const replace = { ...update, updateMode: "replace" as const, output: "x".repeat(256 * 1024),
+    outputGap: { mode: "tail" as const, elidedHeadBytes: 1024 } };
+  store.applyEvent(replace, 6);
+  expect(of().outputGap?.elidedHeadBytes).toBe(193 * 1024);
+  const next = { ...update, output: "中", waitingPhase: "new" };
+  store.applyEvent(next, 7);
+  expect(store.applyEvent(next, 7)).toBe(false);
+  expect(of().outputGap?.elidedHeadBytes).toBe(193 * 1024 + 3);
+  store.applyEvent({ ...update, updateMode: "replace", output: "reset" }, 8);
+  const tool = of();
+  expect(tool.outputGap).toBeUndefined();
+  expect(tool.truncated).toBe(false);
+  expect(tool.workTape).toEqual({ waitingPhase: "new" });
+  store.dispose();
+});
+
+it.each([false, true])("keeps 96 KiB formal replies intact, replay=%s", replay => {
+  const { sessionId, store, frames } = create();
+  const id = { sessionId, turnId: "turn", messageId: "m", toolCallId: "answer" };
+  const text = "HEAD" + "x".repeat(96 * 1024 - 4);
+  const events: ConversationRuntimeEvent[] = [started(sessionId, "m"),
+    { ...id, kind: "conversation.tool.started", toolName: "write", presentation: "reply", startedAt: "now" },
+    { ...id, kind: "conversation.tool.updated", updateMode: "replace", output: text.slice(0, 32 * 1024) },
+    { ...id, kind: "conversation.tool.updated", updateMode: "append", output: text.slice(32 * 1024) },
+  ];
+  if (replay) store.hydrate({ items: [], headCursor: "head" as never, hasMoreBefore: false },
+    events.map((update, i) => ({ update, streamSeq: i + 1 })));
+  else events.forEach((event, i) => store.applyEvent(event, i + 1));
+  frames.flush();
+  expect(store.getSnapshot().state.liveTools[toolOwnerKey("m", "answer")]?.output).toBe(text);
+  store.dispose();
 });

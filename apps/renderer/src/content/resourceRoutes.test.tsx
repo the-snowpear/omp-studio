@@ -117,3 +117,18 @@ it("keeps the hover preview inert and prevents a nested demo from reaching a rea
   expect(run).not.toHaveBeenCalled();
   expect(view.container.querySelector("button.md-resource")).toBeNull();
 });
+
+it("only routes explicit valid merge request links in Forge output, never in MCP content", () => {
+  const routes = targets();
+  const uri = "mr://host/group/project/17/diff/2";
+  const text = `[Review](${uri}) [log](artifact://2) [unsafe](mr://host/group/../17) ${uri}`;
+  const { container } = render(<InternalResourceRouter.Provider value={routes}>
+    <ContentView preset="forge-content" text={text} />
+    <ContentView preset="mcp-content" text={text} />
+  </InternalResourceRouter.Provider>);
+  expect(container.querySelector('[data-content-preset="mcp-content"] button')).toBeNull();
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(routes.read).not.toHaveBeenCalled();
+  fireEvent.click(button("Review"));
+  expect(routes.read).toHaveBeenCalledWith(uri);
+});

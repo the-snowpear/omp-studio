@@ -57,3 +57,18 @@ it("preview and marks=off use the same partial-edit warning without a demo badge
   expect(screen.getByRole("alert").textContent).toContain("未应用的部分不计入统计");
   expect(screen.getByRole("button", { name: /MermaidBlock\.tsx/ })).toBeTruthy();
 });
+
+it("recognizes earlier AST changes even when the current turn is empty and no line counts are available", () => {
+  const history: TimelineRow[] = [
+    { type: "assistant", itemId: "earlier", turnId: "first", createdAt: "now", status: "completed",
+      segments: [{ type: "batch", key: "ast", tools: [{
+        toolCallId: "replace", toolName: "ast_edit", status: "succeeded",
+        result: { type: "toolResult", isError: false, toolCallId: "replace",
+          data: { applied: true, fileReplacements: [{ path: "src/token.ts", count: 2 }] } },
+      }] }] },
+    { type: "assistant", itemId: "latest", turnId: "second", createdAt: "now", status: "completed", segments: [] },
+  ];
+  render(<I18nProvider forcedLanguage="zh"><SessionChanges rows={history} /></I18nProvider>);
+  expect(screen.getByText("这一轮还没有文件改动。")).toBeTruthy();
+  expect(screen.queryByText("本会话还没有文件改动。")).toBeNull();
+});

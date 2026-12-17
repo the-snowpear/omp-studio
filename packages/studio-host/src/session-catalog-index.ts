@@ -1008,6 +1008,7 @@ export class SessionCatalogIndex {
       file,
       archived ? this.#prefixBytes : Math.min(this.#prefixBytes, size),
       this.#maxSessionBytes,
+      archived ? undefined : size,
     ).catch(() => undefined);
     if (header === undefined) return undefined;
 
@@ -1047,7 +1048,8 @@ export class SessionCatalogIndex {
       size,
       ino,
       checkedAtMs: nowMs,
-      hasConversationMessage: header.hasConversationMessage,
+      // Only complete records can disprove an optimistic prefix match.
+      hasConversationMessage: activity && activity.bytes === size ? activity.hasConversationMessage : header.hasConversationMessage,
       hasTitleSlot: header.hasTitleSlot === true,
       workspaceKey,
       sessionId: header.id,

@@ -12,9 +12,12 @@ import {
 	type ConversationRole,
 	type ConversationMessageError,
 	type ConversationToolProgress,
+	type ToolProjection,
+	type ToolOutputGap,
 	type ConversationToolImage,
 	type JsonValue,
 	type StreamingAskPreview,
+	type StreamingToolArgsPreview,
 	type SessionTranscriptReadBlockInput,
 	type TranscriptContentCursor,
 } from "./generated/contracts/conversation";
@@ -27,7 +30,10 @@ export type {
 	ConversationRole,
 	ConversationMessageError,
 	ConversationToolProgress,
+	ToolProjection,
+	ToolOutputGap,
 	ConversationToolImage,
+	StreamingToolArgsPreview,
 	JsonValue,
 	SessionTranscriptReadBlockInput,
 	TranscriptContentCursor,
@@ -36,6 +42,7 @@ export type {
 	JsonPrimitive,
 	ConversationResetBoundaryItem,
 	ContentOmissions,
+	FieldSanitizationNote,
 	ContentOmission,
 	ContentLocation,
 	DeferredContentRef,
@@ -75,18 +82,12 @@ export const CONVERSATION_IGNORED_SESSION_ENTRY_TYPES = [
 	"service_tier_change",
 ] as const;
 export const CONVERSATION_MESSAGE_DELTA_INCREMENTS_STATE_VERSION = false as const;
-export const CONVERSATION_REDACT_KEY_PATTERN =
-	/token|secret|password|api[_-]?key|authorization|cookie|providerpayload/iu;
-
-/** Usage totals that contain `token` but are not credentials. */
-const CONVERSATION_USAGE_TOKEN_KEYS =
-	/^(tokens|tokensBefore|contextTokens|inputTokens|outputTokens|totalTokens|tokenUsage|tokensPerSecond)$/iu;
-
-/** Whether a JSON key must be replaced with `[redacted]` on the public conversation surface. */
-export function conversationRedactKey(key: string): boolean {
-	if (CONVERSATION_USAGE_TOKEN_KEYS.test(key)) return false;
-	return CONVERSATION_REDACT_KEY_PATTERN.test(key);
-}
+export {
+	CONVERSATION_REDACT_KEY_PATTERN,
+	CONVERSATION_USAGE_TOKEN_KEYS,
+	isNumericUsageValue,
+	conversationRedactKey,
+} from "./generated/contracts/transcript-projection";
 
 /** Runtime dispatcher allow-list. session.history is advertised only after the reader exists. */
 export const STUDIO_CONVERSATION_DISPATCH_ALLOW_LIST = [
@@ -128,6 +129,9 @@ export type ConversationRuntimeEvent =
 	  }
 	| {
 			kind: "conversation.tool.started";
+			argumentsVerbatim?: true;
+			toolProjection?: ToolProjection;
+			truncated?: boolean;
 			parentToolCallId?: string;
 			presentation?: "reply";
 			sessionId: string;
@@ -140,7 +144,14 @@ export type ConversationRuntimeEvent =
 	  }
 	| (WorkTapeDetails & {
 			kind: "conversation.tool.updated";
+			messageId?: string;
+			jobId?: string;
+			outputGap?: ToolOutputGap;
+			metadataTruncated?: true;
+			toolProjection?: ToolProjection;
+			workTapeCleared?: readonly ("eval" | "program" | "changes")[];
 			askPreview?: StreamingAskPreview;
+			argsPreview?: StreamingToolArgsPreview | null;
 			images?: readonly ConversationToolImage[];
 			presentation?: "reply";
 			replies?: readonly string[];
@@ -155,6 +166,8 @@ export type ConversationRuntimeEvent =
 	  })
 	| {
 			kind: "conversation.tool.completed";
+			messageId?: string;
+			jobId?: string;
 			sessionId: string;
 			turnId: string;
 			toolCallId: string;

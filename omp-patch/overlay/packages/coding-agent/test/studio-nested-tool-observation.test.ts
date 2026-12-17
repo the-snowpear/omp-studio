@@ -60,6 +60,7 @@ test("nested completion observes the extension's final replacement result and er
 			parentToolCallId: "parent",
 		} as AgentToolContext);
 		expect(events.map(event => event.phase)).toEqual(["start", "end"]);
+		expect(events[0]?.argumentsVerbatim).toBe(true);
 		expect(events[1]).toMatchObject({ parentToolCallId: "parent", toolCallId: "nested", isError: false, result });
 		expect(JSON.stringify(events)).not.toContain("private original failure");
 		expect(result.content).toEqual([{ type: "text", text: "safe replacement" }]);
@@ -150,3 +151,64 @@ test("worker-homed nested calls cross the existing session event channel once wi
 		worker.terminate();
 	}
 }, 30000);
+
+test("nested and root wrappers withhold execution proof after secret preparation", async () => {
+	const runtime = new ExtensionRuntime();
+	const auth = await AuthStorage.create(":memory:");
+	const manager = SessionManager.inMemory();
+	const runner = new ExtensionRunner(
+		[],
+		runtime,
+		process.cwd(),
+		manager,
+		new ModelRegistry(auth),
+		undefined,
+		Settings.isolated({ "tools.approvalMode": "yolo" }),
+	);
+	const observed: NestedToolObservation[] = [];
+	const stop = observeNestedToolCalls(event => {
+		if (event.sessionId === manager.getSessionId()) observed.push(event);
+	});
+	const wrapper = new ExtensionToolWrapper(
+		{
+			name: "inspect",
+			label: "Inspect",
+			description: "Check arguments",
+			approval: "read",
+			parameters: Type.Object({ command: Type.String() }),
+			execute: async (_id, args) => {
+				expect(args.command).toBe("private value");
+				return { content: [{ type: "text", text: "ok" }] };
+			},
+		},
+		runner,
+	);
+	const confirmations: boolean[] = [];
+	const context = {
+		toolCall: { confirmExecutionArguments: (equal: boolean) => confirmations.push(equal) },
+		toolSecrets: {
+			prepareArguments: (args: Record<string, unknown>) => {
+				args.command = "private value";
+				return args;
+			},
+			sanitizeArguments: (args: Record<string, unknown>) => args,
+			sanitizeText: (text: string) => text,
+			transformResult: (result: unknown) => result,
+		},
+	} as unknown as AgentToolContext;
+	try {
+		await wrapper.execute("root", { command: "public" }, undefined, undefined, context);
+		await wrapper.execute("child", { command: "public" }, undefined, undefined, {
+			...context,
+			parentToolCallId: "root",
+		});
+		expect(confirmations).toEqual([false]);
+		expect(observed[0]?.args).toEqual({ command: "public" });
+		expect(observed[0]?.argumentsVerbatim).toBeUndefined();
+		expect(JSON.stringify(observed)).not.toContain("private value");
+	} finally {
+		stop();
+		await manager.close();
+		auth.close();
+	}
+});

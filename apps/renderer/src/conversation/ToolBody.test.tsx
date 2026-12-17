@@ -1,3 +1,4 @@
+import { TranscriptContentProvider } from "../content/TranscriptContent";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushHighlightWorker, installHighlightWorker } from "../test/highlightWorker";
@@ -10,7 +11,7 @@ import type { ToolView } from "./conversationViewModel";
 import { ChangesPanel } from "./ChangesPanel";
 import { TurnDiffCard } from "./TurnDiffCard";
 import { buildChangesDockMeter } from "./ChangesDockMeter";
-import { chainItemDetail, collectTurnFileChanges, toolTarget } from "./toolMeta";
+import { chainItemDetail, collectAgents, collectTurnFileChanges, resolveToolTextOutput, toolTarget } from "./toolMeta";
 import { sessionFileDiffs } from "./sessionDiff";
 
 beforeEach(installHighlightWorker);
@@ -208,10 +209,14 @@ describe("ToolBody: WebSearchBody", () => {
       },
     };
 
-    const { container } = render(<ToolBody tool={web} />);
-    expect(container.textContent).toContain("provider");
+    const view = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><ToolBody tool={web} /></I18nProvider>;
+    const { container, rerender } = render(view("zh"));
+    for (const language of ["zh", "en", "zh"] as const) {
+      rerender(view(language));
+      expect(container.textContent).toContain(language === "zh" ? "提供方" : "Provider");
+      expect(container.textContent).toContain(language === "zh" ? "来源数" : "Sources");
+    }
     expect(container.textContent).toContain("firecrawl");
-    expect(container.textContent).toContain("sources");
     expect(container.textContent).toContain("3");
 
     const cites = container.querySelectorAll<HTMLAnchorElement>(".tc-cite");
@@ -420,6 +425,8 @@ describe("ToolBody: 代码视图语法高亮", () => {
     expect(delRow?.querySelector(".syn-number")?.textContent).toBe("1");
     expect(addRow?.querySelector(".syn-keyword")?.textContent).toBe("const");
     expect(addRow?.querySelector(".syn-string")?.textContent).toBe("\"ok\"");
+    expect(delRow?.querySelector(".syn-number .diff-inline-del")?.textContent).toBe("1");
+    expect(addRow?.querySelector(".syn-string .diff-inline-add")?.textContent).toBe("\"ok\"");
   });
 
   it("在 Bash 命令头与 Eval 代码格中产出语法着色节点", async () => {
@@ -564,4 +571,95 @@ it("renders native Ask results and notes by control name across language changes
     expect(row.textContent).toContain("include legend");
     expect(view.container.textContent).toContain("one\ntwo");
   }
+});
+
+describe("tool output across live and persisted views", () => {
+  const settled = (toolName: string, output: string): ToolView => ({
+    toolCallId: "call", toolName, status: "succeeded",
+    result: { type: "toolResult", toolCallId: "call", output, isError: false },
+  });
+
+  it.each(["read", "grep", "glob", "ask", "bash", "unknown_tool"])("recovers %s text after the stream disappears", name => {
+    const tool = settled(name, "persisted.txt");
+    const view = render(<ToolBody tool={tool} />);
+    expect(view.container.textContent).toContain("persisted.txt");
+  });
+
+  it("prefers live output over a running job receipt, then honors an explicit final empty string", () => {
+    const tool = settled("bash", "started");
+    const pending: ToolView = { ...tool, status: "running", result: {
+      ...tool.result!, data: { async: { state: "running", jobId: "build" } },
+    } };
+    expect(resolveToolTextOutput(pending)).toBe("started");
+    expect(resolveToolTextOutput({ ...pending, output: "" })).toBe("");
+    const view = render(<ToolBody tool={{ ...pending, output: "progress" }} />);
+    expect(view.container.textContent).toContain("progress");
+    expect(view.container.textContent).not.toContain("started");
+    view.rerender(<ToolBody tool={{ ...settled("bash", ""), output: "progress" }} />);
+    expect(view.container.textContent).not.toContain("progress");
+    view.rerender(<ToolBody tool={{ ...settled("bash", "done"), output: "progress" }} />);
+    expect(view.container.textContent).toContain("done");
+    expect(view.container.textContent).not.toContain("progress");
+  });
+
+  it.each([
+    ["mcp__server_read", { rawContent: [{ text: "private" }] }],
+    ["bash", { toolCommands: [{ inner: { structuredContent: { token: "private" } } }] }],
+    ["write", { xdev: { tool: "mcp__server_read", inner: { result: "private" } } }],
+    ["bash", {}],
+  ] as const)("never opens unverified %s payloads or probes deferred data", (name, data) => {
+    const base = settled(name, "private");
+    const tool: ToolView = { ...base, result: { ...base.result!, data }, omittedFields: [{
+      location: { itemId: "m", toolCallId: "call", part: "data" },
+      omission: { state: "deferred", ref: { ref: "old", source: "runtime", version: "1", totalBytes: 2048, part: "data" } },
+    }] };
+    const query = vi.fn();
+    const view = render(<TranscriptContentProvider client={{ query } as never} sessionId="s" visible live loadContent={vi.fn()}>
+      <ToolBody tool={tool} />
+    </TranscriptContentProvider>);
+    expect(resolveToolTextOutput(tool)).toBeUndefined();
+    expect(view.container.textContent).not.toContain("private");
+    expect(view.queryByRole("button")).toBeNull();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("keeps a plain serverName on LSP and warns when only the UI shortened a Bash log", () => {
+    const base = settled("lsp", "symbols");
+    expect(resolveToolTextOutput({ ...base, result: { ...base.result!, data: { serverName: "tsserver" } } })).toBe("symbols");
+    const view = render(<ToolBody tool={settled("bash", "old\n".repeat(1600) + "latest")} />);
+    expect(view.getByRole("note").textContent).toMatch(/已截断|Truncated/);
+    expect(view.container.textContent).toContain("latest");
+  });
+
+  it("shows native resolve, executable and subagent outcomes", () => {
+    const tool = (name: string, data: NonNullable<ToolView["result"]>["data"]): ToolView => {
+      const base = settled(name, "");
+      return { ...base, result: { ...base.result!, data: data ?? {} } };
+    };
+    const view = render(<ToolBody tool={tool("resolve", { action: "apply" })} />);
+    expect(view.container.textContent).toMatch(/已应用|Applied/);
+    view.rerender(<ToolBody tool={tool("write", { madeExecutable: true })} />);
+    expect(view.container.textContent).toMatch(/已设为可执行|Marked executable/);
+    expect(collectAgents([tool("task", { results: [
+      { name: "A", aborted: true, exitCode: 1 }, { name: "B", error: "failed" },
+      { name: "C", exitCode: 2 }, { name: "D", exitCode: 0 },
+    ] })]).map(agent => agent.status)).toEqual(["aborted", "failed", "failed", "done"]);
+  });
+});
+
+it.each(["mcp__server_read", "bash", "write"])("uses the restricted public MCP body for %s with no automatic images or internal links", name => {
+  const output = '![remote](https://example.invalid/icon.png) <img src="https://example.invalid/html.png" alt="html"> [log](artifact://77) [local](file:///private) [doc](omp://content)';
+  const query = vi.fn();
+  const tool: ToolView = { toolCallId: "x", toolName: name, status: "succeeded", result: {
+    type: "toolResult", toolCallId: "x", toolName: name, toolProjection: "mcp-v1", output, isError: false,
+    data: { serverName: "server", mcpToolName: "read", structuredContent: { accessToken: "[redacted]" } },
+  } };
+  const view = render(<TranscriptContentProvider client={{ query } as never} sessionId="s" visible live loadContent={vi.fn()}>
+    <ToolBody tool={tool} />
+  </TranscriptContentProvider>);
+  expect(view.container.querySelector('[data-content-preset="mcp-content"]')).toBeTruthy();
+  expect(view.container.querySelector("img")).toBeNull();
+  expect(view.container.querySelectorAll('a[href^="artifact:"],a[href^="file:"],a[href^="omp:"]')).toHaveLength(0);
+  fireEvent.click(view.container.querySelector('[data-content-preset="mcp-content"]')!);
+  expect(query).not.toHaveBeenCalled();
 });

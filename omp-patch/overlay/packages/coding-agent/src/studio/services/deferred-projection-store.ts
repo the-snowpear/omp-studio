@@ -19,6 +19,7 @@ import {
 	type SessionTranscriptReadBlockInput,
 } from "../generated/contracts/conversation";
 import {
+	fieldEvidence,
 	fieldLocation,
 	projectionAuthority,
 	publicField,
@@ -34,12 +35,19 @@ export interface ProjectionScope {
 	parentSessionId?: string;
 }
 
-type Slot = {
-	scope: string;
+export type ProjectionTicket = {
 	itemId: string;
-	anchor: string | null;
 	location?: ContentLocation;
-	ref?: DeferredContentRef;
+	ref?: DeferredContentRef & { argumentsVerbatim?: true };
+	jobId?: string;
+	jobState?: string;
+};
+export type DurableProjection = (ticket: ProjectionTicket) => boolean;
+
+type Slot = ProjectionTicket & {
+	scope: string;
+	anchor: string | null;
+	shadow?: boolean;
 	state: "pending" | "persisted" | "unavailable";
 	memory?: Buffer;
 	file?: string;
@@ -120,17 +128,46 @@ export class DeferredProjectionStore {
 		}
 		let retained = !!shown.contentCursor && !original.contentCursor;
 		for (const [index, block] of shown.content.entries()) {
-			if (!block.omissions) continue;
-			for (const omission of Object.values(block.omissions)) {
-				if (omission?.state !== "deferred") continue;
-				const ref = omission.ref,
-					full = original.content[index]!;
-				const text = publicField(full, ref.part);
-				if (text === undefined) continue;
-				const location = fieldLocation(original.itemId, full, index, ref.part);
-				const slot: Slot = { scope: owner, location, itemId: location.itemId, ref, state: "pending", anchor };
-				this.#put(slotKey(scope, location), slot, text);
-				if (slot.state === "unavailable") block.omissions[ref.part] = { state: "unavailable", reason: "evicted" };
+			const full = original.content[index]!;
+			const job =
+				full.type === "toolResult"
+					? (full.data as { async?: { jobId?: string; state?: string } } | undefined)
+					: undefined;
+			const parts =
+				full.type === "toolResult"
+					? (["output", "data"] as const)
+					: full.type === "toolCall"
+						? (["arguments"] as const)
+						: ([full.type] as const);
+			for (const part of parts) {
+				const location = fieldLocation(original.itemId, full, index, part);
+				const key = slotKey(scope, location);
+				const omission = block.omissions?.[part];
+				const deferred = omission?.state === "deferred";
+				// Revoke even when the replacement is inline, empty or inaccessible.
+				// Until its own append completes it must mask the older durable receipt.
+				if (!deferred && (full.type !== "toolResult" || !this.#slots.has(key))) continue;
+				const prior = this.#slots.get(key);
+				if (prior) this.#remove(key, prior);
+				const text = publicField(full, part);
+				const slot: Slot = {
+					scope: owner,
+					location,
+					itemId: location.itemId,
+					anchor,
+					state: "pending",
+					jobId: job?.async?.jobId,
+					jobState: job?.async?.state,
+					shadow: !deferred,
+				};
+				if (text === undefined) this.#slots.set(key, slot);
+				else {
+					const ref = deferred ? omission.ref : this.authority(scope).reference(location, text);
+					slot.ref = { ...ref, ...fieldEvidence(full, part) };
+					this.#put(key, slot, text);
+					if (slot.state === "unavailable" && deferred)
+						block.omissions![part] = { state: "unavailable", reason: "evicted" };
+				}
 				retained = true;
 			}
 		}
@@ -163,15 +200,27 @@ export class DeferredProjectionStore {
 		this.#slots.set(key, slot);
 	}
 
-	/** The SessionManager confirms the entry only after the completion event.
-	 * Check the individual tool result too, since it has its own append boundary. */
-	confirm(scope: ProjectionScope, durable: (itemId: string, field?: ContentLocation) => boolean) {
+	/** A completion callback owns only the instances pending when it was scheduled. */
+	capture(scope: ProjectionScope) {
 		const owner = JSON.stringify(identity(scope));
-		for (const [key, slot] of this.#slots) {
-			if (slot.scope !== owner || slot.state !== "pending" || !durable(slot.itemId, slot.location)) continue;
-			slot.state = "persisted";
-			if (slot.file || !slot.location) this.#remove(key, slot);
-		}
+		const pending = [...this.#slots].filter(([, slot]) => slot.scope === owner && slot.state === "pending");
+		if (!pending.length) return;
+		return (durable: DurableProjection) => {
+			for (const [key, slot] of pending) {
+				if (this.#slots.get(key) !== slot || slot.state !== "pending" || !durable(slot)) continue;
+				slot.state = "persisted";
+				if (slot.file || !slot.location || slot.shadow) this.#remove(key, slot);
+			}
+		};
+	}
+
+	/** Tool execution may start after the assistant message has been published. */
+	proveArguments(scope: ProjectionScope, itemId: string, toolCallId: string, text: string) {
+		const location = { itemId, toolCallId, part: "arguments" as const };
+		const key = slotKey(scope, location);
+		const slot = this.#slots.get(key);
+		if (!slot?.ref || this.authority(scope).reference(location, text).version !== slot.ref.version) return;
+		this.#slots.set(key, { ...slot, state: "pending", ref: { ...slot.ref, argumentsVerbatim: true } });
 	}
 
 	#lookup(scope: ProjectionScope, at: ContentLocation | string, onBranch: (id: string) => boolean) {
@@ -212,7 +261,8 @@ export class DeferredProjectionStore {
 		durableVersion?: string,
 	) {
 		const slot = this.#lookup(scope, at, onBranch);
-		if (!slot?.ref) return;
+		if (!slot) return;
+		if (!slot.ref) throw blockUnavailable();
 		if (slot.state === "persisted" && slot.ref.version !== durableVersion) {
 			this.#remove(slotKey(scope, at), slot);
 			return;

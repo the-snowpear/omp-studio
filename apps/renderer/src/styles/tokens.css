@@ -316,6 +316,8 @@
 
   --diff-add-bg: rgba(19, 122, 82, 0.11);
   --diff-add-gutter: rgba(19, 122, 82, 0.2);
+  --diff-add-inline: rgba(19, 122, 82, 0.24);
+  --diff-del-inline: rgba(192, 39, 44, 0.22);
   --diff-del-bg: rgba(192, 39, 44, 0.09);
   --diff-del-gutter: rgba(192, 39, 44, 0.18);
 
@@ -503,6 +505,8 @@
 
   --diff-add-bg: rgba(70, 185, 131, 0.16);
   --diff-add-gutter: rgba(70, 185, 131, 0.28);
+  --diff-add-inline: rgba(70, 185, 131, 0.34);
+  --diff-del-inline: rgba(240, 101, 104, 0.32);
   --diff-del-bg: rgba(240, 101, 104, 0.14);
   --diff-del-gutter: rgba(240, 101, 104, 0.26);
 

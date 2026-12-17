@@ -8,6 +8,8 @@ import { test } from "node:test";
 import {
   SessionCatalogCache,
   SessionCatalogIndex,
+  StudioSessionArchiveReader,
+  scanSessionCatalog,
   catalogCacheFilePath,
   type CatalogChangeEvent,
 } from "../src/index.js";
@@ -91,6 +93,111 @@ async function createTestTree() {
   ]);
   return { root, agentDir, sessionsRoot, archiveRoot, cacheDir, projectA, projectB };
 }
+
+test("directory and archive agree on operator prompts across hidden rows, append and SQLite restart", async t => {
+  const tree = await createTestTree();
+  const options = {
+    sessionsRoot: tree.sessionsRoot, archiveRoot: tree.archiveRoot, agentDir: tree.agentDir,
+    cacheDirectory: tree.cacheDir, watch: false, hasExclusiveAuthorityLock: true,
+  };
+  const query = { workspaceId: "ws-a", cwd: tree.projectA };
+  const sessionId = "public-roles";
+  const file = join(tree.sessionsRoot, "proj-a", "2026-08-23T01-00-00-000Z_" + sessionId + ".jsonl");
+  const at = (n: number) => new Date(1_800_000_000_000 + n * 1000).toISOString();
+  const header = (id: string) => ({
+    type: "session", version: 3, id, cwd: tree.projectA, timestamp: at(0), studioOrigin: "studio-host", title: id,
+  });
+  const lines = (...rows: object[]) => rows.map(row => JSON.stringify(row) + "\n").join("");
+  const message = (id: string, parentId: string | null, n: number, message: object) =>
+    ({ type: "message", id, parentId, timestamp: at(n), message });
+  const internal = { role: "user", content: "hidden steer", steering: true, attribution: "agent" };
+  await writeFile(join(tree.sessionsRoot, "proj-a", "injected.jsonl"), lines(header("injected"),
+    message("private", null, 30, { ...internal, content: "x".repeat(80_000) })));
+  await writeFile(join(tree.sessionsRoot, "proj-a", "hidden.jsonl"), lines(header("hidden"),
+    message("request", null, 30, { role: "user", synthetic: true, content: "private" })));
+  const prefix = await scanSessionCatalog({
+    ...options, locate: { sessionId: "hidd", allowPrefix: true, workspaces: [{ workspaceId: query.workspaceId, canonicalPath: tree.projectA }] },
+  });
+  assert.deepEqual(prefix.sessions, []);
+  await writeFile(file, lines(header(sessionId),
+    message("root", null, 1, { role: "user", content: "Root" }),
+    message("peer", "root", 2, internal),
+    message("steer", "root", 3, { ...internal, attribution: "user", content: "Correct this" }),
+    { type: "custom_message", id: "continue", parentId: "root", timestamp: at(4),
+      customType: "studio-computer-continue", display: true, attribution: "user", content: "Keep going" },
+    message("internal", "continue", 5, { role: "user", synthetic: true, content: "hidden cleanup" }),
+    { type: "custom_message", id: "notify", parentId: "internal", timestamp: at(6),
+      display: true, customType: "async-result", content: "hidden result" },
+  ));
+  let index = new SessionCatalogIndex(options);
+  const reader = new StudioSessionArchiveReader({ ...options, allowedCwd: tree.projectA });
+  t.after(async () => {
+    reader.clearCache();
+    await index.dispose();
+    await rm(tree.root, { recursive: true, force: true });
+  });
+  const legacy = async () => (await scanSessionCatalog({ ...options, allowedCwd: tree.projectA })).sessions;
+  const details = async () => (await index.queryDirectoryDetails({ ...query, sessionIds: [sessionId] })).rows[0]!.branches;
+  const expected = ["Correct this", "Keep going"];
+  const cold = await index.queryDirectoryIndex(query);
+  assert.deepEqual(cold.entries.map(row => row.sessionId), [sessionId]);
+  assert.equal(cold.entries[0]?.lastActiveAt, at(4));
+  assert.deepEqual((await details()).map(b => b.firstPrompt), expected);
+  const list = await legacy();
+  assert.deepEqual(list.map(row => row.sessionId), [sessionId]);
+  assert.equal(list[0]?.lastActivityAt, at(4));
+  assert.deepEqual(list[0]?.branches?.map(b => b.firstPrompt), expected);
+  const { items } = await reader.readPage({ sessionId });
+  assert.deepEqual(items.map(item => [item.itemId, item.kind === "message" && item.role]), [["root", "user"], ["continue", "user"]]);
+
+  const append = async (...records: object[]) => {
+    await appendFile(file, lines(...records));
+    index.notifyMutated({ file, reason: "updated" });
+    await index.flush();
+    return (await index.queryDirectoryIndex(query)).entries[0]!;
+  };
+  const pending = await append(
+    message("call", "notify", 7, { role: "assistant", content: [{ type: "toolCall", id: "job", name: "bash", arguments: {} }] }),
+    message("result", "call", 8, { role: "toolResult", toolName: "bash", toolCallId: "job",
+      details: { async: { jobId: "build", state: "running" } }, content: [{ type: "text", text: "started" }] }),
+  );
+  assert.equal(pending.waitingForApproval, undefined);
+  const owner = (await reader.readPage({ sessionId })).items.find(item => item.itemId === "call");
+  assert.ok(owner?.kind === "message");
+  const result = owner.content.find(block => block.type === "toolResult");
+  assert.deepEqual(result?.data, { async: { jobId: "build", state: "unknown" } });
+
+  const wait = await append(
+    { type: "custom", id: "ask", parentId: "result", customType: "tool_approval_requested", data: { toolCallId: "nested", parentToolCallId: "outer" } },
+    message("failed", "ask", 9, { role: "assistant", stopReason: "error", content: [] }),
+    message("ignored", "failed", 10, internal),
+  );
+  assert.deepEqual([wait.waitingForApproval, wait.lastTurnError, wait.lastActiveAt], [true, true, at(9)]);
+  assert.equal((await legacy())[0]?.waitingForApproval, true);
+  const repaired = await append(message("repair", "ignored", 11, { role: "toolResult", toolCallId: "outer", content: "Interrupted" }));
+  assert.equal(repaired.waitingForApproval, undefined);
+  assert.equal((await legacy())[0]?.waitingForApproval, undefined);
+
+  // A persisted navigation target wins over the pointer record's parent.
+  // A later append can select a different branch, or preserve it explicitly.
+  const restored = await append({ type: "active_leaf", id: "back", parentId: "repair", targetId: "ask" });
+  assert.equal(restored.waitingForApproval, true);
+  assert.equal((await legacy())[0]?.waitingForApproval, true);
+  assert.equal((await reader.readPage({ sessionId })).branchLeafId, "ask");
+  const other = await append({ type: "active_leaf", id: "other", parentId: "ask", targetId: "steer" });
+  assert.equal(other.waitingForApproval, undefined);
+  assert.equal((await details()).find(row => row.isActive)?.leafId, "steer");
+  assert.equal((await reader.readPage({ sessionId })).branchLeafId, "steer");
+  await append({ type: "custom", id: "late", parentId: "ask", activeLeafId: "repair", customType: "job_result" });
+  assert.equal((await reader.readPage({ sessionId })).branchLeafId, "repair");
+
+  await index.dispose();
+  index = new SessionCatalogIndex(options);
+  assert.deepEqual((await index.queryDirectoryIndex(query)).entries, [repaired]);
+  await index.whenWarmReconciled();
+  assert.equal(index.stats().warmReconcileOpenedFiles, 0);
+  assert.deepEqual((await details()).map(b => b.firstPrompt), expected);
+});
 
 test("SessionCatalogCache roundtrips NTFS 64-bit bigint ino losslessly as TEXT", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "omp-catalog-ino-"));

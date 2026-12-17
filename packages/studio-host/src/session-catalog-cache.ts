@@ -5,7 +5,9 @@ import { Worker } from "node:worker_threads";
 import type { SessionKind } from "@omp-studio/studio-protocol";
 import type { CatalogSessionOrigin, SessionCatalogBranch } from "./session-catalog.js";
 
-export const SESSION_CATALOG_CACHE_SCHEMA_VERSION = "1";
+// Rebuild derived prompts, branch leaves and timestamps from before the
+// catalog shared the transcript's public role rules, even for unchanged files.
+export const SESSION_CATALOG_CACHE_SCHEMA_VERSION = "2";
 const DEFAULT_BUSY_TIMEOUT_MS = 500;
 const DEFAULT_LOCK_RETRY_BACKOFF_MS = 30_000;
 const WORKER_CLOSE_TIMEOUT_MS = 2_000;

@@ -1,7 +1,10 @@
+import { BlockExpansionActions } from "../content/blocks/TruncatedBlockBar";
+import { useBlockHydrationController } from "../content/blocks/blockHydrationController";
+import type { OmittedField } from "../content/blockReader";
 import "../client/runtime195.css";
 import { BranchNavPill, type ConversationTreeActionsProps } from "./BranchNavPill";
 import { AnnotationButton } from "../annotations/Annotations";
-import { memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessageError } from "@omp-studio/client-contract";
 import type { ConversationAtomReferences, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
@@ -21,6 +24,44 @@ import { SubmissionAction, SubmissionProgress } from "../composer/SubmissionProg
 import { UserMessageBody, type CopyRichMessage } from "./UserMessageBody";
 import { AssistantArrival, UserArrival } from "./messageMotion";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
+
+type UserRow = Extract<TimelineRow, { type: "user" }>;
+
+export function userBlockText(row: UserRow, restored: ReadonlyMap<number, string>): string {
+  if (!restored.size) return row.text;
+  if (!row.blocks) return restored.size === 1 ? restored.values().next().value ?? row.text : row.text;
+  return row.blocks.flatMap((block, index) =>
+    block.type === "text" ? [restored.get(index) ?? block.text] : [],
+  ).join("\n");
+}
+
+function UserField({ field, changed }: {
+  field: OmittedField; changed: (index: number, text?: string) => void;
+}) {
+  const controller = useBlockHydrationController(field);
+  const index = field.location.blockIndex ?? 0;
+  useLayoutEffect(() => {
+    changed(index, controller.text);
+    return () => changed(index);
+  }, [index, controller.text, changed]);
+  return <BlockExpansionActions controller={controller} />;
+}
+
+function UserBlocks({ row, body }: { row: UserRow; body: (text: string, full?: boolean) => ReactNode }) {
+  const [restored, setRestored] = useState<ReadonlyMap<number, string>>(() => new Map());
+  const changed = useCallback((index: number, text?: string) => setRestored(previous => {
+    if (previous.get(index) === text) return previous;
+    const next = new Map(previous);
+    if (text === undefined) next.delete(index);
+    else next.set(index, text);
+    return next;
+  }), []);
+  return <>
+    {body(userBlockText(row, restored), restored.size > 0)}
+    {row.omittedFields?.map(field => <UserField key={JSON.stringify([field.location, field.omission?.ref?.version])}
+      field={field} changed={changed} />)}
+  </>;
+}
 
 function formatTime(iso: string): string {
   if (!iso) return "";
@@ -860,9 +901,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           <span>{formatTime(row.createdAt)}</span>
           {row.pending === "failed" ? <span className="chip red xs">{resolvedLanguage === "zh" ? "发送失败" : "Failed"}</span> : null}
         </div>
-        {row.omittedFields?.length ? <TruncatedBlockBar fields={row.omittedFields} renderFull={text => body(text, true)}>
-          {body(row.text)}
-        </TruncatedBlockBar> : body(row.text)}
+        {row.omittedFields?.length ? <UserBlocks row={row} body={body} /> : body(row.text)}
         {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
         {row.pending === "failed" && row.requestId && onRestore ? (
           <div className="err-actions">

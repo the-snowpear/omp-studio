@@ -181,7 +181,7 @@ describe("PlanExecutionPicker & PlanViewDialog", () => {
     expect(within(dialog).getByText(/实施步骤说明第 24 行/)).not.toBeNull();
   });
 
-  it("ignores read xd://propose doc lookups and pins a single PlanCreatedCard inline above post-approval execution chains", () => {
+  it.each([true, false])("pins the plan body without substituting a short receipt (planContent present: %s)", structured => {
     const onOpen = vi.fn();
     const a1: ConversationMessageItem = {
       kind: "message",
@@ -212,7 +212,7 @@ describe("PlanExecutionPicker & PlanViewDialog", () => {
           type: "toolCall",
           toolCallId: "write-plan-file",
           toolName: "write",
-          arguments: { path: "local://tool-card-file-icons-and-highlight-plan.md", content: "# Spec\n\nDetailed steps" },
+          arguments: { path: "local://tool-card-file-icons-and-highlight-plan.md", content: "# Earlier plan file" },
         },
         {
           type: "toolResult",
@@ -242,7 +242,7 @@ describe("PlanExecutionPicker & PlanViewDialog", () => {
                 planFilePath: "local://tool-card-file-icons-and-highlight-plan.md",
                 title: "tool-card-file-icons-and-highlight",
                 planExists: true,
-                planContent: "# Spec\n\nDetailed steps",
+                ...(structured && { planContent: "# Spec\n\nDetailed steps" }),
               },
             },
           },
@@ -297,7 +297,7 @@ describe("PlanExecutionPicker & PlanViewDialog", () => {
     fireEvent.click(planButton);
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(planButton, {
       title: "tool-card-file-icons-and-highlight",
-      body: "# Spec\n\nDetailed steps",
+      body: structured ? "# Spec\n\nDetailed steps" : "# Earlier plan file",
     });
   });
 });

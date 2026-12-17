@@ -1,10 +1,12 @@
+import type { DeferredContentRef } from "@omp-studio/studio-protocol";
 import { utf8ByteLength } from "@omp-studio/client-contract";
 import { registerRendererResource } from "../rendererResources";
 
 export const INLINE_BLOCK_BYTES = 256 * 1024;
 const MAX_BYTES = 16 * 1024 * 1024;
 
-type Entry = { scope: string; text: string; bytes: number };
+type PublicSource = Pick<DeferredContentRef, "source" | "toolProjection">;
+type Entry = { scope: string; text: string; bytes: number; origin?: PublicSource; instance: symbol };
 
 /** Public display values only. Never retain an authority's access token or a client here. */
 export class ExpandedBlocksCache {
@@ -17,9 +19,9 @@ export class ExpandedBlocksCache {
 
   constructor(readonly limit = MAX_BYTES) {}
 
-  scope(owner: object, sessionId: string, agentId?: string, childSessionId?: string) {
+  scope(owner: object, sessionId: string, agentId?: string, childSessionId?: string, generation?: number) {
     if (!this.owners.has(owner)) this.owners.set(owner, ++this.nextOwner);
-    return JSON.stringify([this.owners.get(owner), sessionId, agentId, childSessionId]);
+    return JSON.stringify([this.owners.get(owner), sessionId, agentId, childSessionId, generation]);
   }
 
   retain(scope: string) {
@@ -38,12 +40,18 @@ export class ExpandedBlocksCache {
     return () => { group.delete(notify); if (!group.size) this.listeners.delete(key); };
   }
 
-  get(key: string) {
+  get(key: string, expected?: PublicSource) {
+    return this.entry(key, expected)?.text;
+  }
+
+  entry(key: string, expected?: PublicSource) {
     const entry = this.entries.get(key);
     if (!entry) return;
+    if (expected && (expected.toolProjection !== entry.origin?.toolProjection ||
+      (expected.toolProjection === "mcp-v1" && expected.source !== entry.origin?.source))) return;
     this.entries.delete(key);
     this.entries.set(key, entry);
-    return entry.text;
+    return entry;
   }
 
   remove(key: string) {
@@ -54,13 +62,19 @@ export class ExpandedBlocksCache {
     this.listeners.get(key)?.forEach(notify => notify());
   }
 
-  put(scope: string, key: string, text: string) {
+  invalidate(scope: string) {
+    for (const [key, entry] of this.entries) if (entry.scope === scope) this.remove(key);
+  }
+
+  put(scope: string, key: string, text: string, source?: PublicSource): symbol | undefined {
     const size = utf8ByteLength(text), bytes = size + utf8ByteLength(key) + utf8ByteLength(scope);
     if (size > INLINE_BLOCK_BYTES || bytes > this.limit) return;
     const prior = this.entries.get(key);
     if (prior) { this.bytes -= prior.bytes; this.entries.delete(key); }
     this.bytes += bytes;
-    this.entries.set(key, { scope, text, bytes });
+    const origin = source && { source: source.source, ...(source.toolProjection && { toolProjection: source.toolProjection }) };
+    const instance = Symbol();
+    this.entries.set(key, { scope, text, bytes, instance, ...(origin && { origin }) });
     for (const includeActive of [false, true]) {
       for (const [id, entry] of this.entries) {
         if (this.bytes <= this.limit && this.entries.size <= 512) break;
@@ -68,6 +82,7 @@ export class ExpandedBlocksCache {
       }
     }
     this.listeners.get(key)?.forEach(notify => notify());
+    return instance;
   }
 
   diagnostics() { return { expandedEntries: this.entries.size, expandedBytes: this.bytes, expandedActiveScopes: this.active.size }; }

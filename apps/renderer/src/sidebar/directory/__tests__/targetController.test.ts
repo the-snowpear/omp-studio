@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   AuthorityEpoch, AuthorityId, EnvironmentId, SessionDirectoryDetailsResult, SessionDirectoryIndexResult,
 } from "@omp-studio/client-contract";
+import { StudioClientImpl } from "@omp-studio/client";
+import { contractFixtures } from "@omp-studio/testkit";
+import { BrowserWebClientTransport, type WebSocketLike } from "@omp-studio/transport-web/browser";
 import { forkKey } from "../../forkTree";
 import { A, B, branch, delivery, entry, host, id, page, resident, target, threads, time, titles } from "./fixture";
 
@@ -152,6 +155,71 @@ describe("snapshot and authority fences", () => {
     server.index.mockReturnValue(page(A, 2, [entry("current")], authority));
     await directory.reconcile(A);
     expect(titles(store)).toEqual(["current"]);
+  });
+
+  it("restores one live Web directory on the same authority and ignores the old socket's revisions", async () => {
+    const sockets: WebSocketLike[] = [];
+    const reads: number[] = [];
+    let revision = 1, boots = 0;
+    const ready = Promise.withResolvers<void>();
+    const wire = new BrowserWebClientTransport({
+      baseUrl: "http://localhost",
+      onRecovered: () => ready.resolve(),
+      webSocketFactory() {
+        const socket: WebSocketLike = { send() {}, close() { socket.onclose?.(); } };
+        sockets.push(socket);
+        return socket;
+      },
+      async fetcher(url, init) {
+        if (String(url).endsWith("/session")) return Response.json({ csrf: "token" });
+        if (String(url).endsWith("/bootstrap")) {
+          boots++;
+          return Response.json({ ...contractFixtures.bootstrap, historyDirectory: true, cursor: "0" });
+        }
+        const { queryName } = JSON.parse(String(init?.body));
+        if (queryName !== "history.directoryIndex") return Response.json({ ok: true, queryName, result: [] });
+        reads.push(revision);
+        const result = page(A, revision, [entry("thread", 1000, { title: "Title " + revision })]);
+        return Response.json({ ok: true, queryName, result });
+      },
+    });
+    const client = new StudioClientImpl(wire);
+    const directory = target();
+    const store = directory.project({ workspaceId: A, name: "A" });
+    const send = (index: number, rev?: number) => sockets[index]!.onmessage!({ data: JSON.stringify(rev === undefined
+      ? { kind: "events.ready" }
+      : { kind: "history.changed", change: { globalRevision: rev, workspaceId: A, workspaceRevision: rev, detailsRevision: rev, reason: "title" },
+        authorityEpoch: contractFixtures.bootstrap.authority.authorityEpoch, cursor: "1", occurredAt: time(0), stateVersion: 0 }) });
+    try {
+      const opening = directory.connect(client);
+      send(0);
+      await opening;
+      expect(titles(store)).toEqual(["Title 1"]);
+      const previous = directory.connectionGeneration;
+      sockets[0]!.close();
+      revision = 2;
+      wire.reconnect();
+      await vi.waitFor(() => expect(sockets).toHaveLength(2));
+      send(0, 100);
+      expect(titles(store)).toEqual(["Title 1"]);
+      expect(reads).toEqual([1]);
+      send(1);
+      await ready.promise;
+      await vi.waitFor(() => expect(titles(store)).toEqual(["Title 2"]));
+      expect(directory.connectionGeneration).toBeGreaterThan(previous);
+      const shell = vi.fn();
+      client.onState(shell);
+      revision = 3;
+      send(0, 100);
+      send(1, revision);
+      await vi.waitFor(() => expect(titles(store)).toEqual(["Title 3"]));
+      expect(boots).toBe(2);
+      expect(reads).toEqual([1, 2, 3]);
+      expect(shell).not.toHaveBeenCalled();
+    } finally {
+      directory.dispose();
+      await client.close();
+    }
   });
 
   it("reconciles the first HTTP read once the event subscription is actually ready", async () => {

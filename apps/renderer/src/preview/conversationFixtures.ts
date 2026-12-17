@@ -10,7 +10,7 @@ import type { JsonValue } from "@omp-studio/client-contract";
 import type { TimelineRow } from "../conversation/conversationViewModel";
 import { isZh } from "../i18n";
 import { previewPaths } from "./fixtures";
-import { getNativeToolGallery } from "./nativeToolGallery";
+import { getNativeToolGallery, nativeToolBlocks, previewEditArguments } from "./nativeToolGallery";
 import { getPreviewThreadItems, PreviewConversationTree } from "./conversationScenarios";
 const previewTrees = new Map<string, PreviewConversationTree>();
 export function getPreviewConversationTree(threadId: string | undefined, zh: boolean): PreviewConversationTree {
@@ -62,7 +62,7 @@ function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[]
       toolCallId: id,
       toolName: name,
       output: outputString(card),
-      ...(resultData !== undefined ? { data: resultData } : {}),
+      data: resultData ?? card,
       isError: status === "error",
     });
   }
@@ -70,7 +70,7 @@ function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[]
 }
 
 function galleryBlocks(zh = isZh()): ConversationContentBlock[] {
-  return blocksFromCards(getNativeToolGallery(zh), "preview-gallery");
+  return getNativeToolGallery(zh).flatMap((card, index) => nativeToolBlocks(card, `preview-gallery-${index}`));
 }
 
 const RESET: ConversationItem = {
@@ -511,7 +511,11 @@ export function previewConversationItems(threadId = "t1", zh = isZh()): readonly
   return previewChatItems(threadId, zh) ?? getPreviewThreadItems(zh)[threadId] ?? getPreviewConvoItems(zh);
 }
 
+// Keep demo clocks stable across locale changes, relative to this session.
+const liveSince = Date.now();
+
 export function getPreviewConvoLive(zh = isZh()): readonly ConversationRuntimeEvent[] {
+  const edit = { sessionId: session, turnId: "preview-live-turn", messageId: "preview-live-assistant", toolCallId: "preview-edit-live" };
   return [
     {
       kind: "conversation.message.started",
@@ -585,7 +589,7 @@ export function getPreviewConvoLive(zh = isZh()): readonly ConversationRuntimeEv
       toolCallId: "preview-bash-live",
       toolName: "Bash",
       arguments: { command: "npm run typecheck", cwd: "D:/Project/omp-web" },
-      startedAt: at(21),
+      startedAt: new Date(liveSince - 1000).toISOString(),
     },
     {
       kind: "conversation.tool.updated",
@@ -595,6 +599,8 @@ export function getPreviewConvoLive(zh = isZh()): readonly ConversationRuntimeEv
       updateMode: "replace",
       output: "\u001b[33m> tsc --noEmit\u001b[0m\n\nsrc/index.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.\n",
     },
+    { ...edit, kind: "conversation.tool.started", toolName: "edit", arguments: {}, startedAt: new Date(liveSince).toISOString() },
+    { ...edit, kind: "conversation.tool.updated", updateMode: "append", argsPreview: previewEditArguments },
   ];
 }
 

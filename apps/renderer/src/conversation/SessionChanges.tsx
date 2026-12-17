@@ -1,3 +1,4 @@
+import { hasIncompleteChanges } from "./tools/extractChanges";
 import { useEffect, useMemo, useState } from "react";
 import { ChangesPanel, type ChangesDiffFile, type ChangesTurnOption } from "./ChangesPanel";
 import { useI18n } from "../i18n";
@@ -26,6 +27,8 @@ function fileDiff(file: TurnFileChange, diff: SessionFileDiff | undefined): Chan
     file: file.path,
     add: file.add,
     del: file.del,
+    ...(file.linesUnknown && { linesUnknown: true }),
+    ...(file.replacements !== undefined && { replacements: file.replacements }),
     hunks: diff?.hunks ?? [],
     ...(diff?.truncated === true ? { truncated: true } : {}),
     ...(file.partial || diff?.partial ? { partial: true } : {}),
@@ -55,7 +58,8 @@ export function SessionChanges({
 }) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const turns = useMemo(() => listSessionChangeTurns(rows, zh).map(toTurnOption), [rows, zh]);
+  const sourceTurns = useMemo(() => listSessionChangeTurns(rows, zh), [rows, zh]);
+  const turns = useMemo(() => sourceTurns.map(toTurnOption), [sourceTurns]);
   const [turnId, setTurnId] = useState(SESSION_CHANGE_LAST_ID);
   const [split, setSplit] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -85,7 +89,8 @@ export function SessionChanges({
   }, [focusPath, focusTurnId, rows, zh]);
 
   const files: readonly ChangesDiffFile[] = scope.files.map((file) => fileDiff(file, diffs.get(file.path)));
-  const sessionHasFiles = turns.some((turn) => turn.id === SESSION_CHANGE_SESSION_ID && (turn.add > 0 || turn.del > 0));
+  const incomplete = hasIncompleteChanges(scope.segments);
+  const sessionHasFiles = sourceTurns.some(turn => turn.id === SESSION_CHANGE_SESSION_ID && turn.files.length > 0);
 
   return (
     <ChangesPanel
@@ -107,7 +112,8 @@ export function SessionChanges({
       }}
       split={split}
       onSplit={setSplit}
-      empty={(
+      incomplete={incomplete}
+      empty={!incomplete && (
         <div className="empty" style={{ padding: 18 }}>
           {sessionHasFiles ? (
             <p>{t("changes.emptyTurnTitle")}</p>

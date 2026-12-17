@@ -580,7 +580,8 @@ test("archive relocation cannot reveal a redacted object or omitted image, even 
   const message = previous.items[0];
   assert.ok(message?.kind === "message");
   const omissions = message.content[1]?.omissions;
-  assert.deepEqual(omissions?.data, { state: "redacted" });
+  assert.deepEqual(message.content[1]?.sanitizations?.data, { hasRedactions: true });
+  assert.equal(omissions?.data, undefined);
   assert.equal(omissions?.output?.state, "deferred");
 });
 

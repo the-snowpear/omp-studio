@@ -1,5 +1,5 @@
 import type { AgentRegistryApi } from "../../registry/agent-registry";
-import type { AgentRef, AgentRegistry, RegistryEvent } from "../../registry/agent-registry";
+import type { AgentRef, RegistryEvent } from "../../registry/agent-registry";
 import { MAIN_AGENT_ID } from "../../registry/agent-registry";
 import type { AgentSessionHandle } from "../../session/agent-session-handle";
 import type { ConversationRuntimeEvent } from "../conversation-protocol";
@@ -50,11 +50,11 @@ export class ConversationProjectorHub {
 		return () => this.#listeners.delete(listener);
 	}
 
-	toolResult(sessionId: string, toolCallId: string) {
-		const main = this.#main.toolResult(sessionId, toolCallId);
+	toolResult(sessionId: string, toolCallId: string, itemId?: string, jobId?: string) {
+		const main = this.#main.toolResult(sessionId, toolCallId, itemId, jobId);
 		if (main) return main;
 		for (const child of this.#children.values()) {
-			const result = child.projector.toolResult(sessionId, toolCallId);
+			const result = child.projector.toolResult(sessionId, toolCallId, itemId, jobId);
 			if (result) return result;
 		}
 		return undefined;

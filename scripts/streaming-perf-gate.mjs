@@ -296,6 +296,7 @@ let scenarios = [];
 let contract = null;
 let switchContract = null;
 let expandContract = null;
+let detachedContract = null;
 let relayContract = null;
 let completion = null;
 let heap = null;
@@ -342,6 +343,9 @@ try {
       + `below-shift=${expandContract.maxShiftPx.toFixed(1)}px  doc-bottom-shift=${expandContract.maxDocBottomShiftPx.toFixed(1)}px  `
       + `samples=${expandContract.samples}  tail-distance=${expandContract.tailDistancePx.toFixed(1)}px`,
   );
+  detachedContract = await page.evaluate(() => window.ompPerf.detachedExpansion());
+  console.log(`detached tool expansion    drift=${detachedContract.drift.toFixed(2)}px  grew=${detachedContract.grew.toFixed(1)}px  `
+    + `samples=${detachedContract.samples}  tail-distance=${detachedContract.distance.toFixed(1)}px`);
   relayContract = await page.evaluate(() => window.ompPerf.toolRelay());
   console.log(
     `tool handoff               remounts=${relayContract.remounts}  `
@@ -369,7 +373,7 @@ const short = byName["short-history"];
 const long = byName["long-history"];
 const busy = byName["long+expanding-card"];
 const checks = [];
-if (error === null && short !== undefined && long !== undefined && busy !== undefined && contract !== null && switchContract !== null && expandContract !== null && relayContract !== null && heap !== null && dom !== null && completion !== null) {
+if (error === null && short !== undefined && long !== undefined && busy !== undefined && contract !== null && switchContract !== null && expandContract !== null && detachedContract !== null && relayContract !== null && heap !== null && dom !== null && completion !== null) {
   checks.push(check("message-completed-p95-ms", completion.p95, 32, "事件发出至首个完成态绘制"));
   checks.push(check("message-completed-worst-ms", completion.worst, 100, "单次严重卡顿上限"));
   checks.push(check("message-completed-loaf-ms", completion.maxLoaf, 100, "收尾长动画帧"));
@@ -453,6 +457,10 @@ if (error === null && short !== undefined && long !== undefined && busy !== unde
     1.5,
     `展开动画期间文档底边相对视口底边的最大位移；收场距尾部 ${expandContract.tailDistancePx.toFixed(1)}px`,
   ));
+  checks.push(check(
+    "detached-tool-expansion-anchor-drift-px", detachedContract.drift, 2,
+    `脱离跟底后展开工具卡，点击的行头逐帧最大位移（采样 ${detachedContract.samples} 帧）`,
+  ));
   /* 模型连续产出多个工具的交替：链条从一张卡长到多张卡时，首张卡必须原地收起、
      新卡动画进场。React 重挂载会把首张卡的展开状态连同过渡一起吞掉（实测 258px
      正文一帧消失），所以元素身份与两侧是否经过中间高度都要判。 */
@@ -498,6 +506,7 @@ await writeFile(
     ...(contract === null ? {} : { toolCardTransition: contract }),
     ...(switchContract === null ? {} : { sessionSwitch: switchContract }),
     ...(expandContract === null ? {} : { expandJitter: expandContract }),
+    ...(detachedContract === null ? {} : { detachedExpansion: detachedContract }),
     ...(relayContract === null ? {} : { toolHandoff: relayContract }),
     checks,
     ...(error === null ? {} : { error }),

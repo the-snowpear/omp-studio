@@ -2,7 +2,7 @@ import { open, readdir, lstat } from "node:fs/promises";
 import { createReadStream, type Dirent } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import type { SessionKind } from "@omp-studio/studio-protocol";
+import { isHarnessInjectedUserMessage, publicConversationRole, type SessionKind } from "@omp-studio/studio-protocol";
 
 import { MAX_SESSION_HEADER_BYTES, readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
 import { sameWorkspacePath, workspacePathKey } from "./workspace-path.js";
@@ -196,6 +196,7 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     if (idPrefix === undefined && !archived) {
       try { activity = await readSessionActivity(file, metadata, header.forkPointId); }
       catch { return { note: "CORRUPT_SKIPPED" }; }
+      if (activity.bytes === activity.size && !activity.hasConversationMessage && !options.includeEmptySessions && !exactIdMatch) return {};
     }
     const title = sanitizeTitle(header.title);
     const createdAt = normalizeTimestamp(header.timestamp);
@@ -401,7 +402,7 @@ async function cachedSessionHeader(
   }
   let header: ParsedHeader | undefined;
   try {
-    header = await readSessionHeader(file, byteLimit, maxSessionBytes);
+    header = await readSessionHeader(file, byteLimit, maxSessionBytes, file.endsWith(".gz") ? undefined : metadata.size);
   } catch {
     // The file vanished or became unreadable between lstat and open.
     return undefined;
@@ -559,20 +560,36 @@ export async function readSessionHeader(
   file: string,
   byteLimit: number,
   maxSessionBytes: number,
+  plainFileSize?: number,
 ): Promise<ParsedHeader | undefined> {
+  const parse = (text: string, limit: number) => parseCatalogPrefix(text,
+    plainFileSize === undefined ? Buffer.byteLength(text) >= limit : plainFileSize > limit);
   const text = await readSessionHeaderPrefix(file, byteLimit, maxSessionBytes);
-  const header = parseCatalogPrefix(text);
+  const header = parse(text, byteLimit);
   // A complete Chat header can fill the prefix and push the first message out
   // of view. Only retry a full prefix that would otherwise look like an empty chat.
   const longLimit = Math.min(MAX_SESSION_HEADER_BYTES, maxSessionBytes);
   if (header?.sessionKind === "chat" && !header.hasConversationMessage &&
       byteLimit === SESSION_HEADER_PREFIX_BYTES && byteLimit < longLimit && Buffer.byteLength(text) >= byteLimit) {
-    return parseCatalogPrefix(await readSessionHeaderPrefix(file, longLimit, maxSessionBytes));
+    return parse(await readSessionHeaderPrefix(file, longLimit, maxSessionBytes), longLimit);
   }
   return header;
 }
 
-export function parseCatalogPrefix(text: string): ParsedHeader | undefined {
+/** Normalize only the envelope. The catalog never projects or stores tool
+ * bodies. A tool result can settle an approval without creating a new path. */
+function catalogMessage(row: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (row.type === "message" && isRecord(row.message)) return row.message;
+  if (row.type === "custom_message" && row.display === true) return { ...row, role: "custom" };
+}
+
+function catalogRole(message: Record<string, unknown>) {
+  if (isHarnessInjectedUserMessage(message)) return undefined;
+  if (message.role === "toolResult") return "toolResult";
+  return publicConversationRole(message.role, message);
+}
+
+export function parseCatalogPrefix(text: string, partial = false): ParsedHeader | undefined {
   let titleSlot: string | undefined;
   let headerTitle: string | undefined;
   let latestTitleChange: string | undefined;
@@ -609,10 +626,11 @@ export function parseCatalogPrefix(text: string): ParsedHeader | undefined {
       }
       continue;
     }
-    if (
-      isRecord(value) &&
-      (value.type === "message" || (value.type === "custom_message" && value.display === true))
-    ) {
+    const message = isRecord(value) && catalogMessage(value);
+    if (message) {
+      // A visible prompt can follow an injected row beyond a bounded
+      // prefix. Keep the candidate until the full activity scan decides.
+      if (!partial && catalogRole(message) === undefined) continue;
       hasConversationMessage = true;
       // Only short-circuit when the fixed-width title slot already carries the
       // current title; otherwise finish scanning the in-memory prefix for a
@@ -664,6 +682,7 @@ export interface ApprovalNode {
 }
 
 export interface IncrementalActivityState {
+  hasConversationMessage: boolean;
   passedForkPoint: boolean;
   branches?: SessionCatalogBranch[];
   firstPrompt?: string;
@@ -673,28 +692,27 @@ export interface IncrementalActivityState {
   ino: string;
   nodes: Map<string, ApprovalNode>;
   leaf: string | null;
-  lastSelfSelected: string | null;
   waiting: boolean;
   lastTurnError: boolean;
   lastActivityAt?: string;
 }
 
-interface ApprovalScan {
-  passedForkPoint: boolean;
-  branches?: SessionCatalogBranch[];
-  firstPrompt?: string;
-  bytes: number;
-  size: number;
-  mtime: number;
-  ino: number;
-  nodes: Map<string, ApprovalNode>;
-  leaf: string | null;
-  lastSelfSelected: string | null;
-  waiting: boolean;
-  lastTurnError: boolean;
-  lastActivityAt?: string;
+const approvalCache = new Map<string, IncrementalActivityState>();
+
+/** An explicit navigation pointer selects an existing entry. A late result
+ * can preserve another branch with activeLeafId. Both formats can select
+ * the root, and an unavailable target leaves the previous selection intact. */
+export function nextSessionLeaf(
+  row: Readonly<Record<string, unknown>>, previous: string | null, hasEntry: (id: string) => boolean,
+): string | null {
+  const pointer = row.type === "active_leaf";
+  const target = pointer ? row.targetId : row.activeLeafId;
+  if (target === null) return null;
+  if (typeof target === "string") {
+    return (!pointer && target === row.id) || (target && hasEntry(target)) ? target : previous;
+  }
+  return !pointer && typeof row.id === "string" ? row.id : previous;
 }
-const approvalCache = new Map<string, ApprovalScan>();
 
 export function branchWaitingForApproval(nodes: ReadonlyMap<string, ApprovalNode>, leaf: string | null): boolean {
   const resolved = new Set<string>();
@@ -759,88 +777,17 @@ export function scanBranches(nodes: ReadonlyMap<string, ApprovalNode>, activeLea
   });
 }
 
-/** Read appended approval records once; polling a growing transcript must not replay its whole body. */
-async function readSessionActivity(file: string, { size, mtimeMs: mtime, ino }: { size: number; mtimeMs: number; ino: number }, forkPointId?: string): Promise<Pick<ApprovalScan, "waiting" | "lastTurnError" | "lastActivityAt" | "branches" | "firstPrompt" | "nodes">> {
-  // A rewind atomically replaces the journal. Usage and cursor records can make it larger than before.
+/** The legacy list owns its cache, while SessionCatalogIndex owns an LRU.
+ * Both consume the same append cursor and public activity projection. */
+async function readSessionActivity(
+  file: string, { size, mtimeMs, ino }: { size: number; mtimeMs: number; ino: number }, forkPointId?: string,
+): Promise<IncrementalActivityState> {
   const prior = approvalCache.get(file);
-  const cached = prior?.ino === ino ? prior : undefined;
-  if (cached?.size === size && cached.mtime === mtime) return cached;
-  const append = cached !== undefined && size > cached.size;
-  const nodes = new Map(append ? cached.nodes : []);
-  let leaf = append ? cached.leaf : null;
-  let lastSelfSelected = append ? cached.lastSelfSelected : null;
-  let bytes = append ? cached.bytes : 0;
-  let lastActivityAt = append ? cached.lastActivityAt : undefined;
-  let firstPrompt = append ? cached.firstPrompt : undefined;
-  let passedForkPoint = append ? cached.passedForkPoint : forkPointId === undefined;
-  if (size === 0) return { waiting: false, lastTurnError: false, nodes };
-  const input = createReadStream(file, { start: bytes, end: size - 1 });
-  let parts: Buffer[] = [];
-  let partBytes = 0;
-  try {
-    for await (const chunk of input) {
-      const buffer = chunk as Buffer;
-      let start = 0;
-      for (let end = buffer.indexOf(10); end >= 0; end = buffer.indexOf(10, start)) {
-        const tail = buffer.subarray(start, end);
-        const line = (parts.length ? Buffer.concat([...parts, tail], partBytes + tail.length) : tail).toString("utf8");
-        bytes += partBytes + tail.length + 1;
-        parts = []; partBytes = 0;
-        start = end + 1;
-        let row: unknown;
-        try { row = JSON.parse(line); } catch { continue; }
-        if (!isRecord(row)) continue;
-        if (row.type === "message" || (row.type === "custom_message" && row.display === true)) {
-          const time = normalizeTimestamp(typeof row.timestamp === "string" ? row.timestamp : undefined);
-          if (time && (!lastActivityAt || time > lastActivityAt)) lastActivityAt = time;
-        }
-        if (row.type === "session" || row.type === "title" || typeof row.id !== "string") continue;
-        const node: ApprovalNode = { parentId: typeof row.parentId === "string" ? row.parentId : null };
-        if (row.type === "custom" && isRecord(row.data) && typeof row.data.toolCallId === "string") {
-          if (row.customType === "tool_approval_requested") node.request = { toolCallId: row.data.toolCallId, ...(typeof row.data.parentToolCallId === "string" ? { parentToolCallId: row.data.parentToolCallId } : {}) };
-          else if (row.customType === "tool_approval_resolved") node.resolved = row.data.toolCallId;
-        } else if (row.type === "message" && isRecord(row.message)) {
-          node.messageOutcome = row.message.role === "assistant" && row.message.stopReason === "error" ? "error" : "other";
-          if (row.message.role === "toolResult" && typeof row.message.toolCallId === "string") {
-            node.result = row.message.toolCallId;
-          }
-        }
-        if (isRecord(row.message) && (row.message.role === "user" || row.message.role === "assistant")) {
-          // Recovery can continue from the failed reply's parent after compaction.
-          // A discarded, empty attempt is still an outcome, not a second conversation.
-          const { role, stopReason, content } = row.message;
-          const discarded = role === "assistant" && (stopReason === "error" || stopReason === "aborted");
-          node.visible = !discarded || (typeof content === "string" ? !!content.trim() :
-            Array.isArray(content) && content.some(part => isRecord(part) && (
-              part.type === "toolCall" || part.type === "image" ||
-              (part.type === "text" && typeof part.text === "string" && !!part.text.trim()) ||
-              (part.type === "thinking" && typeof part.thinking === "string" && !!part.thinking.trim())
-            )));
-          const time = normalizeTimestamp(typeof row.timestamp === "string" ? row.timestamp : undefined);
-          if (time) node.at = time;
-          if (role === "user") {
-            const text = typeof content === "string" ? content : Array.isArray(content)
-              ? content.find(part => isRecord(part) && part.type === "text" && typeof part.text === "string" && part.text.trim())?.text
-              : undefined;
-            const prompt = typeof text === "string" ? sanitizeTitle(text.trimStart()) : undefined;
-            if (prompt) { node.prompt = prompt; if (passedForkPoint) firstPrompt ??= prompt; }
-          }
-        }
-        if (row.id === forkPointId) passedForkPoint = true;
-        nodes.set(row.id, node);
-        leaf = row.activeLeafId === null ? null : typeof row.activeLeafId === "string" ? row.activeLeafId : row.id;
-        if (leaf === row.id) lastSelfSelected = row.id;
-      }
-      if (start < buffer.length) { const remaining = buffer.subarray(start); parts.push(remaining); partBytes += remaining.length; }
-    }
-  } finally { input.destroy(); }
-  if (leaf !== null && !nodes.has(leaf)) leaf = lastSelfSelected;
-  const waiting = branchWaitingForApproval(nodes, leaf);
-  const lastTurnError = branchLastTurnError(nodes, leaf);
-  if (approvalCache.size >= HEADER_CACHE_MAX) approvalCache.clear();
-  const branches = scanBranches(nodes, leaf);
-  const scan = { passedForkPoint, ...(branches.length && { branches }), ...(firstPrompt && { firstPrompt }), bytes, size, mtime, ino, nodes, leaf, lastSelfSelected, waiting, lastTurnError, ...(lastActivityAt && { lastActivityAt }) };
-  approvalCache.set(file, scan);
+  const scan = await scanSessionActivityIncremental(file, { size, mtimeMs, ino: String(ino) }, prior, forkPointId);
+  if (scan !== prior) {
+    if (approvalCache.size >= HEADER_CACHE_MAX) approvalCache.clear();
+    approvalCache.set(file, scan);
+  }
   return scan;
 }
 
@@ -875,13 +822,15 @@ export async function scanSessionActivityIncremental(
   const append = cached !== undefined && size > cached.size;
   const nodes = new Map(append ? cached.nodes : []);
   let leaf = append ? cached.leaf : null;
-  let lastSelfSelected = append ? cached.lastSelfSelected : null;
+  const hasEntry = (id: string) => nodes.has(id);
   let bytes = append ? cached.bytes : 0;
   let lastActivityAt = append ? cached.lastActivityAt : undefined;
   let firstPrompt = append ? cached.firstPrompt : undefined;
+  let hasConversationMessage = append && cached.hasConversationMessage;
   let passedForkPoint = append ? cached.passedForkPoint : forkPointId === undefined;
   if (size === 0) {
     return {
+      hasConversationMessage,
       passedForkPoint,
       bytes: 0,
       size: 0,
@@ -889,7 +838,6 @@ export async function scanSessionActivityIncremental(
       ino,
       nodes,
       leaf: null,
-      lastSelfSelected: null,
       waiting: false,
       lastTurnError: false,
     };
@@ -911,11 +859,14 @@ export async function scanSessionActivityIncremental(
         let row: unknown;
         try { row = JSON.parse(line); } catch { continue; }
         if (!isRecord(row)) continue;
-        if (row.type === "message" || (row.type === "custom_message" && row.display === true)) {
-          const time = normalizeTimestamp(typeof row.timestamp === "string" ? row.timestamp : undefined);
-          if (time && (!lastActivityAt || time > lastActivityAt)) lastActivityAt = time;
-        }
+        const message = catalogMessage(row);
+        const role = message && catalogRole(message);
+        const time = role && typeof row.timestamp === "string" ? normalizeTimestamp(row.timestamp) : undefined;
+        if (role) hasConversationMessage = true;
+        if (time && (!lastActivityAt || time > lastActivityAt)) lastActivityAt = time;
         if (row.type === "session" || row.type === "title" || typeof row.id !== "string") continue;
+        leaf = nextSessionLeaf(row, leaf, hasEntry);
+        if (row.type === "active_leaf") continue;
         const node: ApprovalNode = { parentId: typeof row.parentId === "string" ? row.parentId : null };
         if (row.type === "custom" && isRecord(row.data) && typeof row.data.toolCallId === "string") {
           if (row.customType === "tool_approval_requested") {
@@ -926,14 +877,14 @@ export async function scanSessionActivityIncremental(
           } else if (row.customType === "tool_approval_resolved") {
             node.resolved = row.data.toolCallId;
           }
-        } else if (row.type === "message" && isRecord(row.message)) {
-          node.messageOutcome = row.message.role === "assistant" && row.message.stopReason === "error" ? "error" : "other";
-          if (row.message.role === "toolResult" && typeof row.message.toolCallId === "string") {
-            node.result = row.message.toolCallId;
-          }
+        } else if (role && message) {
+          node.messageOutcome = role === "assistant" && message.stopReason === "error" ? "error" : "other";
+          if (role === "toolResult" && typeof message.toolCallId === "string") node.result = message.toolCallId;
         }
-        if (isRecord(row.message) && (row.message.role === "user" || row.message.role === "assistant")) {
-          const { role, stopReason, content } = row.message;
+        if (message && (role === "user" || role === "assistant")) {
+          // An empty failed attempt affects the outcome, but recovery from
+          // its parent must not create a phantom sibling branch.
+          const { stopReason, content } = message;
           const discarded = role === "assistant" && (stopReason === "error" || stopReason === "aborted");
           node.visible = !discarded || (typeof content === "string" ? !!content.trim() :
             Array.isArray(content) && content.some(part => isRecord(part) && (
@@ -941,7 +892,6 @@ export async function scanSessionActivityIncremental(
               (part.type === "text" && typeof part.text === "string" && !!part.text.trim()) ||
               (part.type === "thinking" && typeof part.thinking === "string" && !!part.thinking.trim())
             )));
-          const time = normalizeTimestamp(typeof row.timestamp === "string" ? row.timestamp : undefined);
           if (time) node.at = time;
           if (role === "user") {
             const text = typeof content === "string" ? content : Array.isArray(content)
@@ -956,8 +906,6 @@ export async function scanSessionActivityIncremental(
         }
         if (row.id === forkPointId) passedForkPoint = true;
         nodes.set(row.id, node);
-        leaf = row.activeLeafId === null ? null : typeof row.activeLeafId === "string" ? row.activeLeafId : row.id;
-        if (leaf === row.id) lastSelfSelected = row.id;
       }
       if (start < buffer.length) {
         const remaining = buffer.subarray(start);
@@ -968,11 +916,11 @@ export async function scanSessionActivityIncremental(
   } finally {
     input.destroy();
   }
-  if (leaf !== null && !nodes.has(leaf)) leaf = lastSelfSelected;
   const waiting = branchWaitingForApproval(nodes, leaf);
   const lastTurnError = branchLastTurnError(nodes, leaf);
   const branches = scanBranches(nodes, leaf);
   return {
+    hasConversationMessage,
     passedForkPoint,
     ...(branches.length ? { branches } : {}),
     ...(firstPrompt ? { firstPrompt } : {}),
@@ -982,7 +930,6 @@ export async function scanSessionActivityIncremental(
     ino,
     nodes,
     leaf,
-    lastSelfSelected,
     waiting,
     lastTurnError,
     ...(lastActivityAt ? { lastActivityAt } : {}),

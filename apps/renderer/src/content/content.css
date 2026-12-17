@@ -1,5 +1,5 @@
 /* Text follows the output scale. Toolbars keep the UI scale from typography.css. */
-.convo-md, .md-inline {
+.convo-md, .md-inline, .tc-footer {
   --md-link: var(--accent);
   --md-muted: var(--text-2);
   --md-line: var(--border);
@@ -145,7 +145,7 @@ a:is(:hover, :focus-visible) > .external-image-card { border-color: var(--accent
 .md-capsule { display: inline; }
 .atom-paste-text { white-space: pre-wrap; font-family: var(--font-mono); }
 /* Resource labels stay compact, with a copy action when navigation is unavailable. */
-:is(.convo-md, .md-inline) .md-resource {
+:is(.convo-md, .md-inline, .tc-footer) .md-resource {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
@@ -163,10 +163,10 @@ a:is(:hover, :focus-visible) > .external-image-card { border-color: var(--accent
 .md-resource > a { display: inline-flex; align-items: center; min-width: 0; gap: var(--sp-4); }
 .md-resource span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md-resource .icon { flex: none; }
-:is(.convo-md, .md-inline) .md-resource.is-unavailable { color: var(--md-muted); border-color: var(--md-line); background: transparent; }
+:is(.convo-md, .md-inline, .tc-footer) .md-resource.is-unavailable { color: var(--md-muted); border-color: var(--md-line); background: transparent; }
 .md-resource.is-unavailable .md-code-copy { flex: none; width: 19px; height: 19px; color: inherit; padding: 2px; }
 :is(.convo-md, .md-inline) .chip-code:has(> .md-resource) { padding: 0; font-size: inherit; background: transparent; }
-:is(.convo-md, .md-inline) button.md-resource:hover { border-color: currentColor; }
+:is(.convo-md, .md-inline, .tc-footer) button.md-resource:hover { border-color: currentColor; }
 .md-inactive-link { color: var(--md-muted); text-decoration: underline dotted; text-underline-offset: .2em; }
 
 /* Muted text on the filled dark bubble follows the bubble ink. Callouts and

@@ -1,3 +1,5 @@
+import { runtimeMediaOptions } from "./conversation-media";
+import { homedir } from "node:os";
 import {
 	fitTranscriptFrame,
 	transcriptPageStart,
@@ -10,9 +12,25 @@ import {
 	staleBlock,
 	blockUnavailable,
 	type DeferredProjectionStore,
+	type DurableProjection,
 	type ProjectionScope,
 } from "./deferred-projection-store";
-import { jobResultOf } from "../../session/transcript/tool-execution";
+import {
+	indexToolHistory,
+	mcpName,
+	nativeJobId,
+	normalizePendingAsyncJob,
+	toolOwnerKey,
+	type NativeToolOwner,
+	projectToolResultCore,
+	projectConversationJson,
+	projectArchiveBodyAtoms,
+	publicRichText as projectRichText,
+	projectUserMessageBlocks,
+	unavailableBinaryImageBlock,
+	isReplyWriteCall,
+	isExecutionMessageRole,
+} from "../generated/contracts/transcript-projection";
 import { isIdleCompactionMarkerInfo, IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../../session/compaction/labels";
 import { stepSummariesFromUsage } from "../../step-summary/step-summarizer";
 import { sessionExecutionText, turnLatencyFromMessage } from "../generated/contracts/conversation";
@@ -20,82 +38,16 @@ import { compactionMetadata } from "./conversation-metadata";
 import { StudioDomainError } from "../domain-error";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { SessionManager } from "../../session/session-manager";
-import { flattenRichText, type RichText, type RichTextPart, type RichTextAtom } from "@oh-my-pi/pi-wire";
-import { richTextFromProviderText, type ProviderWireResolver } from "../../atoms/format";
+import type { RichText } from "@oh-my-pi/pi-wire";
+import type { ProviderWireResolver } from "../../atoms/format";
 import { buildWireReferenceResolver } from "../../atoms/session-refs";
-import { scanWireReferences } from "../../atoms/wire-reference";
-import { isReplyWrite } from "../../session/transcript/reply-write";
 
-/** Public projection deliberately strips media bytes and any secret object extras. */
-export function publicRichText(rich: RichText): readonly RichTextPart[] {
-	return flattenRichText(rich).map(part => {
-		if (typeof part === "string") return shortenHomePath(part);
-		switch (part.type) {
-			case "secret":
-				return {
-					type: "secret",
-					id: part.id,
-					...(part.n === undefined ? {} : { n: part.n }),
-					...(part.ephemeral === undefined ? {} : { ephemeral: part.ephemeral }),
-					...(part.ref === undefined ? {} : { ref: part.ref }),
-				};
-			case "paste":
-				return {
-					type: "paste",
-					n: part.n,
-					ref: part.ref,
-					wrapped: part.wrapped,
-					content: publicRichText(part.content),
-				};
-			case "image":
-			case "video":
-				return { type: part.type, n: part.n, ref: part.ref, dims: part.dims, link: part.link };
-			case "model":
-				return { type: "model", selector: part.selector, name: part.name, agent: part.agent };
-			case "skill":
-				return { type: "skill", name: part.name, path: part.path };
-			case "mention":
-				return {
-					type: "mention",
-					url: part.url,
-					category: part.category,
-					label: part.label,
-					fallbackLabel: part.fallbackLabel,
-					agent: part.agent,
-				};
-			case "md":
-				return { type: "md", data: shortenHomePath(part.data) };
-		}
-	});
+export function publicRichText(rich: RichText) {
+	return projectRichText(rich, homedir());
 }
 
-export function projectBodyAtoms(
-	text: string,
-	sessionId: string,
-	resolver: ProviderWireResolver,
-	authored?: RichText,
-): {
-	richText?: readonly RichTextPart[];
-	atomReferences?: Record<string, { token: string; sessionId: string; atom: RichTextAtom }>;
-} {
-	if (!authored && !text.includes("$$") && !text.includes("@s:")) return {};
-	const atomReferences: Record<string, { token: string; sessionId: string; atom: RichTextAtom }> = {};
-	for (const reference of scanWireReferences(text)) {
-		if (reference.kind === "SEC") continue;
-		const atom = resolver.resolveAtom(reference.kind, reference.n);
-		if (atom)
-			atomReferences[reference.token] = {
-				token: reference.token,
-				sessionId,
-				atom: publicRichText(atom)[0] as RichTextAtom,
-			};
-	}
-	const richText = publicRichText(authored ?? richTextFromProviderText(text, undefined, resolver));
-	// Store authored chip data once. A long Markdown string is already carried
-	// by the text block and must never be repeated in a second representation.
-	const rich =
-		richText.some(part => typeof part !== "string") && Buffer.byteLength(JSON.stringify(richText)) <= 16 * 1024;
-	return { ...(rich && { richText }), ...(Object.keys(atomReferences).length && { atomReferences }) };
+export function projectBodyAtoms(text: string, sessionId: string, resolver: ProviderWireResolver, authored?: RichText) {
+	return projectArchiveBodyAtoms(text, sessionId, authored, resolver, homedir());
 }
 import { readModelMentions } from "../../session/model-mentions";
 import { expandModelMentionTags } from "../../session/model-mention-syntax";
@@ -110,7 +62,6 @@ import {
 	type ConversationItem,
 	type ConversationRole,
 	type ConversationTranscriptPage,
-	type JsonValue,
 	type TranscriptContentCursor,
 	type SessionTranscriptReadBlockInput,
 	type SessionTranscriptReadBlockResult,
@@ -125,7 +76,6 @@ import {
 	sanitizeToolArguments,
 	shortenHomePath,
 } from "./conversation-sanitizer";
-import { projectToolMedia } from "./conversation-media";
 import { isHarnessInjectedUserMessage, publicConversationRole } from "./conversation-visibility";
 
 export type StudioSessionTranscriptSessionManager = {
@@ -137,6 +87,8 @@ export type StudioSessionTranscriptSessionManager = {
 
 export type StudioToolResultResolver = (
 	toolCallId: string,
+	itemId: string,
+	jobId: string,
 ) => Extract<ConversationContentBlock, { type: "toolResult" }> | undefined;
 export type StudioSessionTranscriptContext = {
 	projections?: DeferredProjectionStore;
@@ -190,6 +142,7 @@ function mapContentBlock(block: unknown, fallbackToolCallId: string): Conversati
 		const toolName = sanitizePublicText(record.name, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS);
 		const mapped: ConversationContentBlock = {
 			type: "toolCall",
+			toolProjection: mcpName(record.name) ? "mcp-v1" : "native-v1",
 			toolCallId: publicId.id.length > 0 ? publicId.id : fallbackToolCallId,
 			toolName: toolName.text.length > 0 ? toolName.text : "tool",
 		};
@@ -198,60 +151,15 @@ function mapContentBlock(block: unknown, fallbackToolCallId: string): Conversati
 			const args = sanitizeToolArguments(record.arguments, { complete: true });
 			if (args.arguments !== undefined) mapped.arguments = args.arguments;
 			if (args.omission) mapped.omissions = { arguments: args.omission };
+			if (args.sanitization) mapped.sanitizations = { arguments: args.sanitization };
 			truncated ||= args.truncated;
 		}
-		if (isReplyWrite(toolName.text, record.arguments) === true) mapped.presentation = "reply";
+		if (isReplyWriteCall(toolName.text, record.arguments)) mapped.presentation = "reply";
 		if (truncated) mapped.truncated = true;
 		return mapped;
 	}
-	if (record.type === "image") {
-		return {
-			type: "text",
-			text: "",
-			truncated: true,
-			omissions: { text: { state: "unavailable", reason: "binary_image" } },
-		};
-	}
+	if (record.type === "image") return unavailableBinaryImageBlock();
 	return undefined;
-}
-
-function mapToolResultMessage(
-	message: Record<string, unknown>,
-	fallbackName: string | undefined,
-	fallbackToolCallId: string,
-): Extract<ConversationContentBlock, { type: "toolResult" }> {
-	const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
-	const publicId = publicToolCallId(rawId, fallbackToolCallId);
-	const toolCallId = publicId.id.length > 0 ? publicId.id : fallbackToolCallId;
-	const nameSource = typeof message.toolName === "string" ? message.toolName : fallbackName;
-	const toolName =
-		nameSource === undefined ? undefined : sanitizePublicText(nameSource, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS);
-	const texts: string[] = [];
-
-	let truncated = toolName?.truncated === true || publicId.truncated;
-	if (Array.isArray(message.content)) {
-		for (const block of message.content) {
-			const record = asRecord(block);
-			if (record === undefined) continue;
-			if (record.type === "text" && typeof record.text === "string") texts.push(record.text);
-		}
-	} else if (typeof message.content === "string") {
-		texts.push(message.content);
-	}
-	const output = shortenHomePath(texts.join("\n"));
-	const mapped: Extract<ConversationContentBlock, { type: "toolResult" }> = {
-		type: "toolResult",
-		toolCallId,
-		isError: message.isError === true,
-	};
-	if (toolName !== undefined && toolName.text.length > 0) mapped.toolName = toolName.text;
-	if (output) mapped.output = output;
-	const media = projectToolMedia(message.content, message.details);
-	if (media.data !== undefined) mapped.data = media.data;
-	if (media.omission) mapped.omissions = { data: media.omission };
-	truncated ||= media.truncated;
-	if (truncated) mapped.truncated = true;
-	return mapped;
 }
 
 function mapMessageEntry(
@@ -262,8 +170,10 @@ function mapMessageEntry(
 	const createdAt =
 		typeof entry.timestamp === "string" && entry.timestamp.length > 0 ? entry.timestamp : new Date(0).toISOString();
 	const content: ConversationContentBlock[] = [];
-	if (message.role === "bashExecution" || message.role === "pythonExecution") {
+	if (isExecutionMessageRole(message.role)) {
 		content.push({ type: "text", text: shortenHomePath(sessionExecutionText(message)) });
+	} else if (role === "user") {
+		content.push(...projectUserMessageBlocks(message.content, { homeDir: homedir() }));
 	} else if (role === "advisor") {
 		content.push(...projectAdvisorContent(message.details, message.content));
 	} else if (typeof message.content === "string") {
@@ -374,7 +284,7 @@ function indexConversationEntry(entry: SessionEntry): IndexedConversationItem | 
 	if (entry.type === "message" || entry.type === "custom_message") {
 		const message = entry.type === "message" ? (asRecord(entry.message) ?? {}) : { ...entry, role: "custom" };
 		if (isHarnessInjectedUserMessage(message)) return undefined;
-		const execution = message.role === "bashExecution" || message.role === "pythonExecution";
+		const execution = isExecutionMessageRole(message.role);
 		role = execution ? "extension" : publicConversationRole(message.role, message);
 		if (role === undefined) return undefined;
 		const content = message.content;
@@ -390,7 +300,7 @@ function indexConversationEntry(entry: SessionEntry): IndexedConversationItem | 
 				if (record.type === "toolCall" && typeof record.id === "string" && typeof record.name === "string") {
 					// Match mapMessageEntry's count of *mapped* blocks, not the raw array index.
 					const fallback = entry.type === "message" ? `tool:${entry.id}:${count}` : `extension:${entry.id}`;
-					toolCallIds.push(publicToolCallId(record.id, fallback).id);
+					toolCallIds.push(record.id || fallback);
 				} else if (
 					!(record.type === "text" && typeof record.text === "string") &&
 					!(record.type === "thinking" && typeof record.thinking === "string") &&
@@ -521,7 +431,10 @@ export function projectRuntimeBranchNavigation(
 }
 
 /** Index identities and result ownership without cleaning or expanding any message bodies. */
-function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConversationItem[] {
+function indexConversationBranch(
+	entries: readonly SessionEntry[],
+	history = indexToolHistory(entries),
+): IndexedConversationItem[] {
 	const items: IndexedConversationItem[] = [];
 	const toolOwners = new Map<string, IndexedConversationItem>();
 	const itemOwners = new Map<string, IndexedConversationItem>();
@@ -538,8 +451,10 @@ function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConve
 		const message = entry.type === "message" ? asRecord(entry.message) : undefined;
 		if (entry.type === "message" && message?.role === "toolResult") {
 			const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
-			let toolCallId = publicToolCallId(rawId, `tool:${entry.id}`).id;
-			let owner = toolOwners.get(toolCallId);
+			let toolCallId = rawId || `tool:${entry.id}`;
+			const matched = history.byResult.get(entry.id);
+			let owner = matched ? itemOwners.get(matched.itemId) : toolOwners.get(toolCallId);
+			if (!owner && ((matched && matched.itemId !== entry.id) || message.executionId || message.messageId)) continue;
 			if (owner === undefined && rawId.length === 0 && entry.parentId !== null) {
 				const parent = itemOwners.get(entry.parentId);
 				const call = parent?.toolCallIds.findLast(
@@ -575,37 +490,37 @@ function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConve
 
 function projectToolResult(
 	entry: ToolResultEntry,
+	itemId: string,
+	owner?: NativeToolOwner,
 	resolveToolResult?: StudioToolResultResolver,
-	settled?: ReadonlyMap<string, ReturnType<typeof jobResultOf>>,
 ): Extract<ConversationContentBlock, { type: "toolResult" }> {
-	const original = mapToolResultMessage(asRecord(entry.message) ?? {}, undefined, `tool:${entry.id}`);
-	const candidate = resolveToolResult?.(original.toolCallId);
-	const originalJob = asRecord(asRecord(original.data)?.async)?.jobId;
-	const candidateJob = asRecord(asRecord(candidate?.data)?.async)?.jobId;
-	// A provider may reuse a tool-call id in a later turn. Only the same
-	// native job may replace this persisted background result.
-	const live = typeof originalJob === "string" && originalJob === candidateJob ? candidate : undefined;
-	const final = typeof originalJob === "string" ? settled?.get(original.toolCallId + "\0" + originalJob) : undefined;
+	const message = asRecord(entry.message) ?? {};
+	const args = owner && projectConversationJson(owner.call.arguments, homedir()).value;
+	const original = projectToolResultCore(message, "tool:" + entry.id, {
+		...runtimeMediaOptions,
+		args,
+		toolName: typeof owner?.call.name === "string" ? owner.call.name : undefined,
+	});
+	const job = nativeJobId(message);
+	const live = job ? resolveToolResult?.(original.toolCallId, itemId, job) : undefined;
+	const candidate = live && asRecord(asRecord(live.data)?.async)?.jobId === job ? live : undefined;
 	const recorded =
-		final &&
-		mapToolResultMessage(
-			{
-				...final.result,
-				isError: final.result.isError || asRecord(asRecord(final.result.details)?.async)?.state === "failed",
-				toolCallId: final.toolCallId,
-				toolName: final.toolName,
-			},
-			final.toolName,
-			original.toolCallId,
-		);
-	const mapped = recorded ?? live ?? original;
-	if (!recorded && !live) {
-		const data = asRecord(mapped.data),
-			async = asRecord(data?.async);
-		if (data && async?.state === "running")
-			mapped.data = { ...data, async: { ...async, state: "unknown" } } as JsonValue;
-	}
-	return mapped;
+		owner?.final &&
+		projectToolResultCore(owner.final, original.toolCallId, {
+			...runtimeMediaOptions,
+			toolName: original.toolName,
+			args,
+		});
+	const result = recorded ?? candidate ?? original;
+	const fallback =
+		result.output === undefined &&
+		original.output !== undefined &&
+		!result.omissions?.output &&
+		result.toolProjection !== "mcp-summary" &&
+		(!result.toolProjection || result.toolProjection === original.toolProjection)
+			? { output: original.output }
+			: {};
+	return normalizePendingAsyncJob({ ...result, ...fallback, messageId: itemId }, !!recorded, !!candidate);
 }
 
 function projectConversationWindow(
@@ -616,12 +531,7 @@ function projectConversationWindow(
 	allEntries: readonly SessionEntry[] = entries,
 ): ConversationItem[] {
 	const items: ConversationItem[] = [];
-	const settled = new Map<string, ReturnType<typeof jobResultOf>>();
-	for (const entry of allEntries) {
-		const frame = jobResultOf(entry);
-		const jobId = asRecord(asRecord(frame?.result.details)?.async)?.jobId;
-		if (frame && typeof jobId === "string") settled.set(frame.toolCallId + "\0" + jobId, frame);
-	}
+	const history = indexToolHistory(allEntries);
 	const summaries = stepSummariesFromUsage(entries, allEntries, text => text);
 	const markers = new Map(
 		entries.flatMap(entry =>
@@ -641,7 +551,7 @@ function projectConversationWindow(
 	for (const indexed of window) {
 		const { entry } = indexed;
 		if (entry.type === "message" && asRecord(entry.message)?.role === "toolResult") {
-			const mapped = projectToolResult(entry, resolveToolResult, settled);
+			const mapped = projectToolResult(entry, entry.id, history.byResult.get(entry.id), resolveToolResult);
 			items.push({
 				kind: "message",
 				itemId: entry.id,
@@ -679,14 +589,33 @@ function projectConversationWindow(
 			const caption = summaries.get(entry.message.timestamp);
 			if (caption) item.stepSummary = sanitizePublicText(caption, 1024).text;
 		}
+		if (item.kind === "message" && indexed.toolCallIds.length) {
+			const calls = item.content.filter(block => block.type === "toolCall");
+			for (const [i, rawId] of indexed.toolCallIds.entries()) {
+				const owner = history.owners.get(toolOwnerKey(item.itemId, rawId));
+				const call = calls[i];
+				if (
+					call &&
+					owner?.argumentsVerbatim &&
+					call.arguments !== undefined &&
+					Bun.deepEquals(owner.call.arguments, call.arguments, true)
+				)
+					call.argumentsVerbatim = true;
+			}
+		}
 		if (item.kind === "message" && indexed.toolResults.length > 0) {
 			item = {
 				...item,
 				content: [
 					...item.content,
 					...indexed.toolResults.map(result => ({
-						...projectToolResult(result.entry, resolveToolResult, settled),
-						toolCallId: result.toolCallId,
+						...projectToolResult(
+							result.entry,
+							indexed.itemId,
+							history.byResult.get(result.entry.id),
+							resolveToolResult,
+						),
+						toolCallId: publicToolCallId(result.toolCallId, "tool:" + result.entry.id).id,
 					})),
 				],
 			};
@@ -898,6 +827,43 @@ export function readConversationTranscriptPage(
 }
 
 /** Only the public projection of an entry on this branch can be addressed. */
+/** Reconstruct from the persisted branch only. No live resolver or pending
+ * store is allowed to supply the evidence for its own eviction. */
+export function durableProjection(
+	scope: ProjectionScope,
+	store: DeferredProjectionStore,
+	branch: readonly SessionEntry[],
+	entries: readonly SessionEntry[] = branch,
+): DurableProjection {
+	const authority = store.authority(scope);
+	const index = new Map(indexConversationBranch(branch).map(item => [item.itemId, item]));
+	const projected = new Map<string, ConversationItem | undefined>();
+	return ({ itemId, location, ref, jobId, jobState }) => {
+		const indexed = index.get(itemId);
+		if (!indexed) return false;
+		if (!location) return true;
+		if (!projected.has(itemId)) {
+			projected.set(itemId, projectConversationWindow([indexed], branch, undefined, scope.sessionId, entries)[0]);
+		}
+		const item = projected.get(itemId);
+		if (item?.kind !== "message") return false;
+		if (location.toolCallId && location.part !== "arguments") {
+			const block = item.content.find(b => b.type === "toolResult" && b.toolCallId === location.toolCallId);
+			if (block?.type !== "toolResult") return false;
+			const job = asRecord(asRecord(block.data)?.async);
+			if (job?.jobId !== jobId || (job?.state !== jobState && !(job?.state === "unknown" && jobState === "running")))
+				return false;
+		}
+		const field = locatePublicField(item, location);
+		if (!ref || !field) return !ref && !field;
+		return (
+			authority.reference(field.location, field.text).version === ref.version &&
+			field.evidence.toolProjection === ref.toolProjection &&
+			(!ref.argumentsVerbatim || field.evidence.argumentsVerbatim === true)
+		);
+	};
+}
+
 export function readConversationTranscriptBlock(
 	source: ConversationTranscriptSource,
 	input: SessionTranscriptReadBlockInput,
@@ -925,7 +891,7 @@ export function readConversationTranscriptBlock(
 			)[0]
 		: source.projections?.pendingItem(source, at.itemId, onBranch);
 	const field = item?.kind === "message" ? locatePublicField(item, at) : undefined;
-	const ref = field && authority.reference(field.location, field.text);
+	const ref = field && { ...authority.reference(field.location, field.text), ...field.evidence };
 	const buffered = source.projections?.read(source, at, input, onBranch, ref?.version);
 	if (buffered) return buffered;
 	if (!field || !ref) {

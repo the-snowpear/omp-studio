@@ -15,24 +15,24 @@ const STATUS_TONE: Record<ShellProgramStep["status"], string> = { queued: "", ru
  * step marked live. Eval helper calls, the waiting phase and the count of
  * changes left out sit underneath.
  */
-export function WorkTapeDetailsView({ tape, defaultOpen = false }: { tape: WorkTapeDetails; defaultOpen?: boolean }) {
+export function WorkTapeDetailsView({ tape, defaultOpen = false, compact = false }: { tape: WorkTapeDetails; defaultOpen?: boolean; compact?: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(defaultOpen);
-  const chain = tape.programChain ?? [];
+  const chain = tape.programChain ?? (tape.activeStep ? [tape.activeStep] : []);
   const active = tape.activeStep;
   const title = chain.length ? summarizeChain(chain) : undefined;
   const failed = chain.filter(step => step.status === "failed").length;
   if (!chain.length && !tape.evalHelpers?.length && !tape.waitingPhase && !tape.changesOmitted) return null;
-  return <div className="wt">
-    {chain.length ? <>
+  return <div className={compact ? "wt wt-compact" : "wt"}>
+    {chain.length || compact ? <>
       <button type="button" className="wt-title" aria-expanded={open} onClick={() => setOpen(value => !value)}>
         <Icon name="chevron-r" extra={`xs wt-chevron${open ? " open" : ""}`} />
-        <span className="wt-chain mono">{title}</span>
-        <span className="wt-count">{t("r195.tape.steps", { count: chain.length })}</span>
+        <span className="wt-chain mono">{title ?? tape.waitingPhase ?? t("r195.tape.title")}</span>
+        {chain.length ? <span className="wt-count">{t("r195.tape.steps", { count: chain.length })}</span> : null}
         {failed ? <span className="r195-pill red">{t("r195.tape.failed", { count: failed })}</span> : null}
         {active?.status === "running" ? <span className="wt-live"><span className="wt-dot" />{active.program}</span> : null}
       </button>
-      {open ? <ol className="wt-steps">
+      {open && chain.length > 0 ? <ol className="wt-steps">
         {chain.map(step => {
           const isActive = active !== undefined && step.index === active.index;
           return <li key={step.index} className={`wt-step${isActive ? " active" : ""} ${step.status}`}>
@@ -47,6 +47,7 @@ export function WorkTapeDetailsView({ tape, defaultOpen = false }: { tape: WorkT
         })}
       </ol> : null}
     </> : null}
+    {(!compact || open) && <>
     {tape.evalHelpers?.length ? <details className="wt-helpers">
       <summary>{t("r195.tape.helpers", { count: tape.evalHelpers.length })}</summary>
       <ul>{tape.evalHelpers.map((helper, index) => <li key={`${helper.cell}:${index}`} className={helper.error ? "error" : ""}>
@@ -56,5 +57,6 @@ export function WorkTapeDetailsView({ tape, defaultOpen = false }: { tape: WorkT
     </details> : null}
     {tape.waitingPhase ? <p className="wt-waiting"><span className="wt-dot amber" />{t("r195.tape.waiting", { phase: tape.waitingPhase })}{tape.waitingAgentIds?.length ? ` · ${t("r195.tape.waitingAgents", { count: tape.waitingAgentIds.length })}` : ""}</p> : null}
     {tape.changesOmitted ? <p className="wt-omitted">{t("r195.tape.omitted", { count: tape.changesOmitted, total: tape.changedFilesCount ?? tape.changesOmitted })}</p> : null}
+    </>}
   </div>;
 }

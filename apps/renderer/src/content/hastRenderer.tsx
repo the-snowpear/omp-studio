@@ -1,5 +1,6 @@
 import { createElement, Fragment, memo, useContext, type ReactNode } from "react";
 import type { Element, Root, RootContent } from "hast";
+import { parseMergeRequestLink } from "../git/mrLink";
 import { BrowserLink } from "../browser/browserLinks";
 import { ExtensionAwareLink } from "../conversation/ExtensionLinks";
 import { TableBlockView } from "./blocks/TableBlockView";
@@ -28,6 +29,9 @@ export function isSafeMarkdownUrl(value: string, image = false): boolean {
 function MarkdownLink({ href, children, policy }: { href: string; children: ReactNode; policy: ContentPolicy }) {
   if (!policy.interactive) return <span className="md-static-link">{children}</span>;
   if (href.startsWith("#")) return <a href={href}>{children}</a>;
+  // Explicit MR links in Forge output can open the read-only viewer. Local
+  // paths, general Studio resources and terminal controls stay unavailable.
+  if (policy.mergeRequestLinks && parseMergeRequestLink(href)) return <OmpResourceChip uri={href} readOnly>{children}</OmpResourceChip>;
   if (policy.resources !== "none" && isResourceUri(href)) return <OmpResourceChip uri={href} readOnly={policy.resources === "read"}>{children}</OmpResourceChip>;
   if (parseFileReference(href, true)) return policy.files ? <FileLink href={href}>{children}</FileLink> : <>{children}</>;
   const url = href.startsWith("//") ? "https:" + href : href;
@@ -92,7 +96,7 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
     if (inline && tag === "p") return <Fragment key={key}>{children()}</Fragment>;
     switch (tag) {
       case "omp-token":
-        if (!policy.interactive || linked) return <Fragment key={key}>{restoreCapsuleText(textValue(node), map)}</Fragment>;
+        if (!policy.interactive || linked || policy.automaticImages === false) return <Fragment key={key}>{restoreCapsuleText(textValue(node), map)}</Fragment>;
         return <AtomChipView key={key} token={textValue(node)} />;
       case "omp-note":
         return policy.interactive
@@ -117,6 +121,7 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
       case "a":
         return <MarkdownLink key={key} href={String(props.href ?? "").trim()} policy={policy}>{children()}</MarkdownLink>;
       case "img": {
+        if (policy.automaticImages === false) return <span key={key}>{String(props.alt ?? "")}</span>;
         const width = size(props.width), height = size(props.height);
         return atomic(<ImageView src={String(props.src ?? "")} alt={String(props.alt ?? "")} local={policy.files} resources={policy.resources !== "none"}
           interactive={policy.interactive && !linked} {...(width && { width })} {...(height && { height })} />);

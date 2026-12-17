@@ -7,16 +7,16 @@ import { useI18n } from "../../i18n";
 import { Icon } from "../../icons";
 import type { BlockPage, OmittedField } from "../blockReader";
 import { useBlockRead } from "../useBlockRead";
-import type { ReadAccess } from "../TranscriptContent";
+import type { InlineDocument, ReadAccess } from "../TranscriptContent";
 import { CopyControl } from "./CopyControl";
 
 const clamp = (value: number, max: number) => Math.max(0, Math.min(max, value));
 
 /** Retain only the current page and navigation offsets. Source is always inert,
  * including when a page boundary falls in the middle of Markdown or JSON. */
-export function TranscriptDocument({ access, target, visible, onClose }: {
-  access: ReadAccess; target: OmittedField; visible: boolean; onClose(): void;
-}) {
+export function TranscriptDocument({ access, target, inline, visible, onClose }: {
+  visible: boolean; onClose(): void;
+} & ({ access: ReadAccess; target: OmittedField; inline?: never } | { access: null; inline: InlineDocument; target?: never })) {
   const { t, resolvedLanguage } = useI18n();
   const doc = useSurfaceDocument(), owner = surfaceWindow(doc);
   const boundsOf = () => ({ x: 0, y: 0, width: owner.innerWidth, height: owner.innerHeight });
@@ -38,8 +38,8 @@ export function TranscriptDocument({ access, target, visible, onClose }: {
     setHistory(pending.current.history);
     const { ref: _ref, ...display } = next;
     setPage(display);
-  });
-  useEffect(() => { run(0, false); }, [run]);
+  }, () => setPage(undefined));
+  useEffect(() => { if (!inline) run(0, false); }, [run, inline]);
   useEffect(() => {
     const priorFocus = doc.activeElement as HTMLElement | null;
     viewport.current?.focus({ preventScroll: true });
@@ -52,7 +52,7 @@ export function TranscriptDocument({ access, target, visible, onClose }: {
   }, [owner]);
   const current = maximized ? bounds : { width: Math.min(rect.width, bounds.width), height: Math.min(rect.height, bounds.height),
     x: clamp(rect.x, bounds.width - rect.width), y: clamp(rect.y, bounds.height - rect.height) };
-  const title = t("content.part." + target.location.part);
+  const title = inline?.title ?? t("content.part." + target!.location.part);
   const busy = state === "loading";
   const format = (n: number) => n.toLocaleString(resolvedLanguage);
   const step = (offset: number, offsets: number[]) => {
@@ -67,7 +67,7 @@ export function TranscriptDocument({ access, target, visible, onClose }: {
       <WindowFrame title={title} icon="file" rect={current} bounds={bounds} maximized={maximized} visible={visible && !minimized}
         frameProps={{ className: "md-document", hidden: minimized, role: "dialog", "aria-label": title,
           onKeyDown: event => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } } }}
-        titleExtra={<span className="md-readonly">{t("content.readOnly")}</span>}
+        titleExtra={<span className="md-readonly">{inline?.language ? inline.language + " · " : ""}{t("content.readOnly")}</span>}
         onRectChange={setRect} onControl={action => action === "minimize" ? minimize(true) : maximize(!maximized)}
         onClose={onClose} closeLabel={t("content.close")}
         onTitleDrag={event => {
@@ -76,6 +76,9 @@ export function TranscriptDocument({ access, target, visible, onClose }: {
             () => {}, () => setRect(current));
         }}>
         <div className="md-document-actions">
+          {inline ? <span className="md-page-range ellipsis">
+            {inline.generatingArgs && <>{t("toolCard.generatingArgs")}{inline.subtitle && " · "}</>}{inline.subtitle}
+          </span> : <>
           <button type="button" className="icon-btn" disabled={busy || !history.length} aria-label={t("content.previousPage")}
             onClick={() => step(history.at(-1)!, history.slice(0, -1))}><Icon name="chevron-l" /></button>
           <span>{t("content.page", { page: history.length + 1 })}</span>
@@ -83,18 +86,18 @@ export function TranscriptDocument({ access, target, visible, onClose }: {
             onClick={() => step(page!.nextOffset!, [...history, page!.offset])}><Icon name="chevron-r" /></button>
           <span className="md-page-range">{page && t("content.range", {
             from: format(page.totalBytes ? page.offset + 1 : 0), to: format(page.nextOffset ?? page.totalBytes), total: format(page.totalBytes),
-          })}</span>
+          })}</span></>}
           <button className="icon-btn" type="button" aria-pressed={wrap} aria-label={t(wrap ? "content.noWrap" : "content.wrap")}
             onClick={() => setWrap(!wrap)}><Icon name="wrap" /></button>
-          <CopyControl value={page?.text ?? ""} label={t("content.copyPage")} disabled={!page} />
+          <CopyControl value={inline?.text ?? page?.text ?? ""} label={t(inline?.generatingArgs ? "toolCard.copy" : inline ? "content.copyFull" : "content.copyPage")} disabled={!inline && !page} />
         </div>
         {busy && <div className="md-document-status" role="status">{t("content.loading")}
           <button className="btn small ghost" type="button" onClick={cancel}>{t("content.cancel")}</button></div>}
-        {!busy && (state === "error" || !page) && <div className="md-document-status" role="status">
+        {!inline && !busy && (state === "error" || !page) && <div className="md-document-status" role="status">
           {state === "error" && t("content.failed")}<button className="btn small" type="button" onClick={retry}>{t("content.retry")}</button>
         </div>}
         {page?.restartedFromZero && <div role="status" className="md-document-status">{t("content.changed")}</div>}
-        <pre className={"md-document-text" + (wrap ? " is-wrapped" : "")} ref={viewport} tabIndex={0}>{page?.text}</pre>
+        <pre className={"md-document-text" + (wrap ? " is-wrapped" : "")} ref={viewport} tabIndex={0}>{inline?.text ?? page?.text}</pre>
       </WindowFrame>
   </div>, doc.body);
 }

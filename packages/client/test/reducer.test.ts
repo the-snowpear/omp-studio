@@ -1074,6 +1074,41 @@ test("a result or event from an expired pipe cannot overwrite the restored conve
   await client.close();
 });
 
+test("a recoverable link interruption leaves the reconnecting subscription alive and refreshes the baseline once", async () => {
+  let connected!: (up: boolean) => void;
+  let emit!: (event: ClientEvent) => void;
+  let opens = 0, stops = 0, requests = 0;
+  const transport: ClientTransport = {
+    onConnectionChange(listener) { connected = listener; return () => {}; },
+    async bootstrap() { return bootstrap(++requests); },
+    async query() { throw new Error("unused"); },
+    async command() { throw new Error("unexpected command"); },
+    subscribe(_, listener) {
+      opens++;
+      emit = listener;
+      return () => { stops++; };
+    },
+    async close() {},
+  };
+  const client = new StudioClientImpl(transport);
+  await client.bootstrap();
+  connected(false);
+  assert.equal(stops, 0);
+  assert.equal(client.currentBootstrap(), undefined);
+  assert.equal(client.getState().connection.resyncRequired, true);
+  emit(changed(11));
+  assert.notEqual(client.getState().connection.cursor, "11");
+  connected(true);
+  await client.bootstrap();
+  assert.equal(requests, 2);
+  assert.equal(opens, 1);
+  assert.equal(client.getState().connection.resyncRequired, false);
+  emit(changed(11));
+  assert.equal(client.getState().connection.cursor, "11");
+  await client.close();
+  assert.equal(stops, 1);
+});
+
 test("lost SSH acknowledgement remains unknown and is not retried on reconnect", async () => {
   let calls = 0;
   const client = new StudioClientImpl(new MemoryClientTransport({
@@ -1526,6 +1561,93 @@ test("terminal command receipts are capped so a long session cannot retain unbou
   assert.equal(Object.keys(state.commands).length, COMMAND_STATE_TERMINAL_CAP + 1);
 });
 
+function historyChanged(cursor: number): ClientEvent {
+  return {
+    ...base(String(cursor), { stateVersion: 0 as StateVersion }),
+    kind: "history.changed",
+    change: {
+      globalRevision: 1,
+      workspaceId: "ws-1" as WorkspaceId,
+      workspaceRevision: 2,
+      detailsRevision: 1,
+      sessionIds: ["sess-1" as SessionId],
+      reason: "title",
+    },
+  };
+}
+
+test("history opt-in survives a recoverable interruption and only the current stream can advance the directory", async () => {
+  let connected!: (up: boolean) => void;
+  let ready: (() => void) | undefined;
+  const streams: Array<(event: ClientEvent) => void> = [];
+  const optIns: boolean[] = [];
+  let stops = 0, requests = 0, attaches = 0;
+  let restore!: (boot: ClientBootstrap) => void;
+  const replacement = new Promise<ClientBootstrap>(resolve => { restore = resolve; });
+  const transport: ClientTransport = {
+    onConnectionChange(listener) { connected = listener; return () => {}; },
+    onEventsReady(listener) { ready = listener; return () => { ready = undefined; }; },
+    subscribe(_, listener, options) {
+      optIns.push(options?.acceptHistoryChanged === true);
+      streams.push(listener);
+      return () => { stops++; };
+    },
+    async bootstrap() {
+      requests++;
+      return requests === 2 ? replacement : bootstrap(1, requests === 1 ? "10" : "30");
+    },
+    async query() { throw new Error("unused"); },
+    async command() { throw new Error("unexpected command"); },
+    async close() {},
+  };
+  const client = new StudioClientImpl(transport);
+  const offReady = client.onEventsReady(() => { attaches++; });
+  const cursors: string[] = [], states: Array<string | null> = [];
+  client.subscribe({ scope: "all" }, event => cursors.push(event.cursor));
+  try {
+    const first = client.bootstrap();
+    ready?.();
+    await first;
+    client.onState(state => states.push(state.connection.cursor));
+    const emit = streams[0]!;
+    emit(historyChanged(11));
+    assert.deepEqual(states, []);
+    connected(false);
+    emit(historyChanged(12));
+    assert.deepEqual(cursors, ["11"]);
+    assert.equal(client.getState().connection.cursor, "11");
+    assert.equal(stops, 0);
+
+    ready?.();
+    connected(true);
+    const boot = client.bootstrap();
+    emit(historyChanged(21)); // The replacement baseline is still in flight.
+    assert.deepEqual(cursors, ["11"]);
+    restore(bootstrap(1, "20"));
+    await boot;
+    emit(historyChanged(22));
+    assert.deepEqual(cursors, ["11", "21", "22"]);
+    assert.deepEqual(states, ["11", "20"], "only loss and the replacement baseline wake the shell");
+    assert.deepEqual(optIns, [true]);
+    assert.equal(requests, 2);
+    assert.equal(attaches, 2);
+
+    client.transportLost("replaced transport");
+    await client.bootstrap();
+    emit(historyChanged(31)); // The old callback cannot steal the new cursor.
+    assert.equal(client.getState().connection.cursor, "30");
+    streams[1]!(historyChanged(31));
+    assert.deepEqual(optIns, [true, true]);
+    assert.deepEqual(cursors, ["11", "21", "22", "31"]);
+    assert.equal(stops, 1);
+  } finally {
+    offReady();
+    await client.close();
+  }
+  assert.equal(ready, undefined);
+  assert.equal(stops, 2);
+});
+
 test("history.changed advances cursor without waking shell state listeners and delivers to subscribers", async () => {
   const transport = new MemoryClientTransport({ bootstrap: () => bootstrap() });
   const client = new StudioClientImpl(transport);
@@ -1536,21 +1658,7 @@ test("history.changed advances cursor without waking shell state listeners and d
     const received: ClientEvent[] = [];
     client.subscribe({ scope: "all" }, (event) => received.push(event));
 
-    transport.emit({
-      kind: "history.changed",
-      authorityEpoch: 1 as AuthorityEpoch,
-      stateVersion: 0 as StateVersion,
-      cursor: "11" as EventCursor,
-      occurredAt: TS,
-      change: {
-        globalRevision: 1,
-        workspaceId: "ws-1" as WorkspaceId,
-        workspaceRevision: 2,
-        detailsRevision: 1,
-        sessionIds: ["sess-1" as SessionId],
-        reason: "title",
-      },
-    });
+    transport.emit(historyChanged(11));
 
     assert.equal(stateNotifications, 0, "history.changed must not wake shell stateListeners");
     assert.equal(client.getState().connection.cursor, "11");

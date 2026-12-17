@@ -4,6 +4,8 @@ import type { Definition, FootnoteDefinition } from "mdast";
 export interface ContentPolicy {
   readonly files: boolean;
   readonly terminal: boolean;
+  readonly automaticImages?: boolean;
+  readonly mergeRequestLinks?: true;
   readonly resources: "open" | "read" | "none";
   readonly repairOrphanFences: boolean;
   readonly magic: boolean;

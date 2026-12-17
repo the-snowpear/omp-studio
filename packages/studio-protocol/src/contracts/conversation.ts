@@ -32,7 +32,40 @@ export const CONTENT_PARTS = ["text", "thinking", "arguments", "output", "data"]
 export type ContentPart = typeof CONTENT_PARTS[number];
 export type UnavailableReason = "binary_image" | "source_missing" | "evicted" | "unsupported";
 
+/** A first-party projection assertion, independent of the variable-sized payload. */
+export type ToolProjection = "native-v1" | "mcp-v1" | "mcp-summary";
+export interface FieldSanitizationNote {
+  readonly hasRedactions?: true;
+  readonly mediaStripped?: true;
+  readonly unsupportedStripped?: true;
+}
+export interface ToolOutputGap {
+  readonly mode: "tail" | "head-tail";
+  readonly elidedHeadBytes?: number;
+  readonly elidedMiddleBytes?: number;
+}
+export interface ToolChangeSummary {
+  readonly state: "confirmed" | "preview" | "empty" | "incomplete";
+  readonly files: readonly {
+    readonly path: string;
+    readonly op: "create" | "update" | "delete" | "move";
+    readonly add?: number;
+    readonly del?: number;
+    readonly replacements?: number;
+    readonly partial?: true;
+  }[];
+  readonly omittedFiles?: number;
+}
+export interface ToolMediaSummary {
+  readonly inlineCount: number;
+  readonly omittedCount: number;
+  readonly totalCount: number;
+  readonly frameRefTotal: number;
+  readonly frameRefsOmitted?: number;
+}
+
 export interface DeferredContentRef {
+  readonly toolProjection?: ToolProjection;
   readonly ref: string;
   readonly version: string;
   readonly totalBytes: number;
@@ -84,6 +117,7 @@ export interface SessionTranscriptReadBlockByRelocate extends SessionTranscriptR
 }
 export type SessionTranscriptReadBlockInput = SessionTranscriptReadBlockByRef | SessionTranscriptReadBlockByRelocate;
 export interface SessionTranscriptReadBlockResult extends DeferredContentRef {
+  readonly argumentsVerbatim?: true;
   readonly text: string;
   readonly offset: number;
   readonly nextOffset?: number;
@@ -91,11 +125,17 @@ export interface SessionTranscriptReadBlockResult extends DeferredContentRef {
   readonly restartedFromZero?: true;
 }
 
-export type ConversationContentBlock = { omissions?: ContentOmissions } & (
+export type ConversationContentBlock = {
+  omissions?: ContentOmissions;
+  sanitizations?: Partial<Record<ContentPart, FieldSanitizationNote>>;
+} & (
   | { type: "text"; text: string; richText?: readonly RichTextPart[]; atomReferences?: ConversationAtomReferences; truncated?: boolean; advisor?: string; severity?: "nit" | "concern" | "blocker" }
   | { type: "thinking"; text: string; truncated?: boolean }
   | {
       type: "toolCall";
+      parentToolCallId?: string;
+      argumentsVerbatim?: true;
+      toolProjection?: ToolProjection;
       presentation?: "reply";
       toolCallId: string;
       toolName: string;
@@ -104,6 +144,11 @@ export type ConversationContentBlock = { omissions?: ContentOmissions } & (
     }
   | {
       type: "toolResult";
+      messageId?: string;
+      toolProjection?: ToolProjection;
+      changesSummary?: ToolChangeSummary;
+      mediaSummary?: ToolMediaSummary;
+      outputGap?: ToolOutputGap;
       toolCallId: string;
       toolName?: string;
       output?: string;
@@ -166,6 +211,14 @@ export interface RefusalDumpSummary {
   readonly inputTokens?: number;
   readonly outputTokens?: number;
   readonly dumpPath?: string;
+}
+
+/** A public, display-only tail of an argument still being generated. */
+export interface StreamingToolArgsPreview {
+  readonly key: string;
+  readonly text: string;
+  readonly targetPath?: string;
+  readonly truncated?: boolean;
 }
 
 export interface StreamingAskPreview {
@@ -421,24 +474,9 @@ export const CONVERSATION_IGNORED_SESSION_ENTRY_TYPES = [
  */
 export const CONVERSATION_MESSAGE_DELTA_INCREMENTS_STATE_VERSION = false as const;
 
-/**
- * Secret-shaped key names. The Runtime sanitizer replaces matching keys
- * before a public item is emitted, except usage-count keys that only share
- * the substring `token` — see `conversationRedactKey`. Public parsers still
- * reject unknown item/block fields via exact-key checks.
- */
-export const CONVERSATION_REDACT_KEY_PATTERN =
-  /token|secret|password|api[_-]?key|authorization|cookie|providerpayload/iu;
-
-/** Usage totals that contain `token` but are not credentials. */
-const CONVERSATION_USAGE_TOKEN_KEYS =
-  /^(tokens|tokensBefore|contextTokens|inputTokens|outputTokens|totalTokens|tokenUsage|tokensPerSecond)$/iu;
-
-/** Whether a JSON key must be replaced with `[redacted]` on the public conversation surface. */
-export function conversationRedactKey(key: string): boolean {
-  if (CONVERSATION_USAGE_TOKEN_KEYS.test(key)) return false;
-  return CONVERSATION_REDACT_KEY_PATTERN.test(key);
-}
+export {
+  CONVERSATION_REDACT_KEY_PATTERN, CONVERSATION_USAGE_TOKEN_KEYS, isNumericUsageValue, conversationRedactKey,
+} from "./transcript-projection.js";
 
 /**
  * Live conversation events. Time source freeze:
@@ -508,6 +546,9 @@ export type ConversationRuntimeEvent =
     }
   | {
       kind: "conversation.tool.started";
+      argumentsVerbatim?: true;
+      toolProjection?: ToolProjection;
+      truncated?: boolean;
       parentToolCallId?: string;
       presentation?: "reply";
       sessionId: SessionId;
@@ -520,7 +561,15 @@ export type ConversationRuntimeEvent =
     }
   | (WorkTapeDetails & {
       kind: "conversation.tool.updated";
+      messageId?: string;
+      jobId?: string;
+      outputGap?: ToolOutputGap;
+      metadataTruncated?: true;
+      toolProjection?: ToolProjection;
+      workTapeCleared?: readonly ("eval" | "program" | "changes")[];
       askPreview?: StreamingAskPreview;
+      /** A missing field preserves the preview. null ends it explicitly. */
+      argsPreview?: StreamingToolArgsPreview | null;
       images?: readonly ConversationToolImage[];
       presentation?: "reply";
       replies?: readonly string[];
@@ -535,6 +584,8 @@ export type ConversationRuntimeEvent =
     })
   | {
       kind: "conversation.tool.completed";
+      messageId?: string;
+      jobId?: string;
       sessionId: SessionId;
       turnId: string;
       toolCallId: string;

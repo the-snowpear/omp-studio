@@ -1,11 +1,21 @@
-import type { WorkTapeDetails } from "../generated/contracts/work-tape";
-import { DeferredProjectionStore, type ProjectionScope } from "./deferred-projection-store";
-import { fitTranscriptFrame, transcriptEncodedBytes } from "../generated/contracts/transcript-budget";
+import { homedir } from "node:os";
 import {
-	turnLatencyFromMessage,
-	type ContentLocation,
-	type ContentOmission,
-} from "../generated/contracts/conversation";
+	isExecutionMessageRole,
+	isReplyWriteCall,
+	projectUserMessageBlocks,
+} from "../generated/contracts/transcript-projection";
+import { sessionExecutionText } from "../generated/contracts/conversation";
+import { ConversationToolStream, type ToolSnapshot } from "./conversation-tool-stream";
+import { ConversationArgsPreview, pendingWriteArgs } from "./conversation-args-preview";
+import {
+	toolOwnerKey,
+	projectToolResultCore,
+	isMcpSource,
+	projectedOutputGap,
+} from "../generated/contracts/transcript-projection";
+import { DeferredProjectionStore, type ProjectionScope, type DurableProjection } from "./deferred-projection-store";
+import { fitTranscriptFrame, transcriptEncodedBytes, toolUpdateFrames } from "../generated/contracts/transcript-budget";
+import { turnLatencyFromMessage, type ToolProjection } from "../generated/contracts/conversation";
 import { compactionMetadata } from "./conversation-metadata";
 import {
 	IDLE_COMPACTION_MARKER_MESSAGE_TYPE,
@@ -17,8 +27,8 @@ import { buildWireReferenceResolver } from "../../atoms/session-refs";
 import type { ModelMention } from "../../session/model-mention-syntax";
 import { projectBodyAtoms } from "./session-transcript-service";
 import { isReplyWrite, toolResultReplies } from "../../session/transcript/reply-write";
-import { asyncJobState } from "../../session/transcript/tool-execution";
-import { projectToolMedia } from "./conversation-media";
+import { asyncJobId, asyncJobState, isSettledJobFrame } from "../../session/transcript/tool-execution";
+import { runtimeMediaOptions, projectToolMedia } from "./conversation-media";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, AssistantMessageEvent, ToolCall } from "@oh-my-pi/pi-ai";
 import { logger } from "@oh-my-pi/pi-utils";
@@ -34,7 +44,8 @@ import {
 	type ConversationRole,
 	type ConversationRuntimeEvent,
 	type ConversationToolProgress,
-	type ConversationToolImage,
+	type JsonValue,
+	type StreamingToolArgsPreview,
 } from "../conversation-protocol";
 import {
 	projectAdvisorContent,
@@ -58,6 +69,7 @@ export const CONVERSATION_LIVE_COALESCE_CHAR_THRESHOLD = 64;
  */
 export const CONVERSATION_LIVE_TOOL_FLUSH_CHARS = 4 * 1024;
 export const CONVERSATION_LIVE_STATE_LIMIT = 256;
+const ARGS_PREVIEW_INTERVAL_MS = 150;
 
 export interface ConversationLiveClock {
 	nowMs(): number;
@@ -77,7 +89,7 @@ export interface ConversationLiveProjectorOptions {
 	agentId?: string;
 	parentSessionId?: string;
 	persistedLeaf?: () => string | null;
-	settleProjection?: () => Promise<(itemId: string, field?: ContentLocation) => boolean>;
+	settleProjection?: (scope: ProjectionScope) => Promise<DurableProjection>;
 	/** Completed-message boundary only; never invoked for token deltas. */
 	branchNav?: (itemId: string, message: AgentMessage) => ConversationMessageItem["branchNav"];
 	restoreModelMentions?: (text: string) => string;
@@ -113,18 +125,20 @@ type PendingDelta = {
 	delta: string;
 };
 
-/** Buffered tool output: the full text lives in `#toolOutput`, so a pending
- *  entry only records which tool is dirty and whether it hit its cap. */
-type PendingToolOutput = {
-	workTape?: WorkTapeDetails;
-	images?: ConversationToolImage[];
-	ask?: { html: string; partial: boolean };
-	presentation?: "reply";
-	replies?: readonly string[];
+type ToolFlow = {
+	key: string;
+	messageId: string;
 	turnId: string;
-	truncated: boolean;
-	/** Newest MCP progress notification not yet sent. */
-	progress?: ConversationToolProgress;
+	toolCallId: string;
+	toolName: string;
+	executionId?: string;
+	jobId?: string;
+	publicArgs?: JsonValue;
+	argumentsVerbatim?: true;
+	projection: ToolProjection;
+	presentation?: "reply";
+	background: boolean;
+	stream: ConversationToolStream;
 };
 
 const PROGRESS_MESSAGE_MAX_CHARS = 1024;
@@ -146,13 +160,6 @@ function mcpProgressOf(details: unknown): ConversationToolProgress | undefined {
 	}
 	return result;
 }
-
-type SentToolOutput = {
-	images?: ConversationToolImage[];
-	replies?: readonly string[];
-	text: string;
-	truncated: boolean;
-};
 
 type OpenMessage = {
 	messageId: string;
@@ -247,73 +254,14 @@ function createdAtOf(message: AgentMessage, fallbackIso: string): string {
 	return fallbackIso;
 }
 
-function userText(message: AgentMessage): string {
-	if (message.role !== "user" && message.role !== "custom" && message.role !== "hookMessage") return "";
-	if (!("content" in message)) return "";
-	if (typeof message.content === "string") return message.content;
-	if (!Array.isArray(message.content)) return "";
-	return message.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("");
+function nativeToolPayload(value: unknown): Record<string, unknown> {
+	if (value instanceof Error) return { content: value.message, isError: true };
+	if (value && typeof value === "object") return value as Record<string, unknown>;
+	return value == null ? {} : { content: String(value) };
 }
 
-function toolText(
-	result: unknown,
-	partial = false,
-): {
-	omission?: ContentOmission;
-	text: string;
-	isError: boolean;
-	data?: import("../conversation-protocol").JsonValue;
-	images?: ConversationToolImage[];
-	workTape?: WorkTapeDetails;
-	truncated?: boolean;
-} {
-	if (result instanceof Error) return { text: result.message, isError: true };
-	if (result === null || result === undefined) return { text: "", isError: false };
-	if (typeof result === "string") return { text: result, isError: false };
-	if (typeof result !== "object") return { text: String(result), isError: false };
-	const record = result as Record<string, unknown>;
-	const isError = record.isError === true;
-	const details = projectToolMedia(record.content, record.details, partial);
-	const extra = {
-		...(details.omission && { omission: details.omission }),
-		...(details.data === undefined ? {} : { data: details.data }),
-		...(details.images ? { images: details.images } : {}),
-		...(details.workTape ? { workTape: details.workTape } : {}),
-	};
-	const truncated = details?.truncated === true ? { truncated: true } : {};
-	if (Array.isArray(record.content)) {
-		const texts: string[] = [];
-
-		for (const block of record.content) {
-			if (
-				block !== null &&
-				typeof block === "object" &&
-				(block as { type?: unknown }).type === "text" &&
-				typeof (block as { text?: unknown }).text === "string"
-			) {
-				texts.push((block as { text: string }).text);
-			}
-		}
-		return { text: texts.join("\n"), isError, ...extra, ...truncated };
-	}
-	if (typeof record.content === "string") return { text: record.content, isError, ...extra, ...truncated };
-	if (typeof record.output === "string") return { text: record.output, isError, ...extra, ...truncated };
-	if (typeof record.message === "string") return { text: record.message, isError, ...extra, ...truncated };
-	return { text: "", isError, ...extra, ...truncated };
-}
-
-/**
- * Projects `AgentSession.subscribe()` events into contract live events.
- * Does not wrap StudioEventEnvelope; StateProjector owns eventSeq/stateVersion.
- *
- * Flow control is deliberately synchronous: a parsed event is handed straight to
- * the listeners, so a slow carrier back-pressures the Runtime instead of letting
- * an unbounded queue grow (and instead of a queue that would have to choose
- * which events to drop). The only batching is the coalesce buffer — per text
- * block in `#pending`, per tool in `#toolPending` — which is lossless: the
- * accumulated text lives in `#openMessages` / `#toolOutput` and a flush emits
- * exactly what the client has not been told yet.
- */
+/** Live dispatch, ordered by the owning assistant message, independent of the
+ * currently open foreground turn. */
 export class ConversationLiveProjector {
 	readonly #options: ConversationLiveProjectorOptions;
 	readonly projections: DeferredProjectionStore;
@@ -325,7 +273,10 @@ export class ConversationLiveProjector {
 		event: Extract<ConversationRuntimeEvent, { kind: "conversation.message.completed" }>;
 	};
 	#lastFailure?: Extract<ConversationRuntimeEvent, { kind: "conversation.message.completed" }>;
-	readonly #toolPending = new Map<string, PendingToolOutput>();
+	readonly #toolPending = new Set<string>();
+	readonly #argsPreviews = new Map<string, ConversationArgsPreview>();
+	readonly #flows = new Map<string, ToolFlow>();
+	readonly #executionOwners = new Map<string, string>();
 	readonly #openMessages = new Map<string, OpenMessage>();
 	readonly #completedMessageIds = new Set<string>();
 	readonly #completedToolIds = new Set<string>();
@@ -334,12 +285,6 @@ export class ConversationLiveProjector {
 		{ readonly result: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly bytes: number }
 	>();
 	#retainedToolResultBytes = 0;
-	readonly #backgroundTools = new Map<string, { turnId: string; toolName: string }>();
-	readonly #toolOutput = new Map<string, string>();
-	/** Full tool state the client has actually been sent. `append` is decided
-	 *  against this, never against `#toolOutput`, so a coalesced run of partials
-	 *  can never assume a prefix the client never received. */
-	readonly #toolSent = new Map<string, SentToolOutput>();
 	readonly #toolOwners = new Map<string, string>();
 	#sessionId: string;
 	#runtimeEpoch: number;
@@ -357,6 +302,7 @@ export class ConversationLiveProjector {
 	#unsubscribe: (() => void) | undefined;
 	#unsubscribeNested: (() => void) | undefined;
 	#coalesceTimer: unknown;
+	#coalesceDue = Infinity;
 	#disposed = false;
 
 	constructor(options: ConversationLiveProjectorOptions) {
@@ -379,6 +325,7 @@ export class ConversationLiveProjector {
 					parentToolCallId: event.parentToolCallId,
 					toolName: event.toolName,
 					args: event.args,
+					argumentsVerbatim: event.argumentsVerbatim,
 				});
 			else
 				this.#onToolEnd({
@@ -401,7 +348,7 @@ export class ConversationLiveProjector {
 			for (const block of message.blocks.values()) blockBytes += block.bytes;
 		return {
 			messages: this.#openMessages.size,
-			tools: this.#toolOutput.size,
+			tools: this.#flows.size,
 			pending: this.#pending.size + this.#toolPending.size,
 			blockBytes,
 			listeners: this.#listeners.size,
@@ -442,18 +389,23 @@ export class ConversationLiveProjector {
 	}
 
 	flush(): void {
-		this.#flushPending();
+		this.#flushPending(true);
 	}
 
-	toolResult(
-		sessionId: string,
-		toolCallId: string,
-	): Extract<ConversationContentBlock, { type: "toolResult" }> | undefined {
-		if (this.#disposed || sessionId !== this.#sessionId) return undefined;
-		const retained = this.#retainedToolResults.get(toolCallId);
-		if (!retained) return undefined;
-		const output = this.#toolOutput.get(toolCallId) ?? retained.result.output;
-		return structuredClone({ ...retained.result, ...(output === undefined ? {} : { output }) });
+	toolResult(sessionId: string, toolCallId: string, itemId?: string, jobId?: string) {
+		if (this.#disposed || sessionId !== this.#sessionId) return;
+		let match: Extract<ConversationContentBlock, { type: "toolResult" }> | undefined;
+		for (const [key, { result }] of this.#retainedToolResults) {
+			if (
+				result.toolCallId !== toolCallId ||
+				(itemId && result.messageId !== itemId) ||
+				(jobId && asyncJobId(result.data) !== jobId)
+			)
+				continue;
+			if (match) return;
+			match = { ...result, ...this.#flows.get(key)?.stream.preview() };
+		}
+		return match;
 	}
 	dispose(): void {
 		this.#unsubscribeNested?.();
@@ -483,6 +435,7 @@ export class ConversationLiveProjector {
 				this.#onAgentStart();
 				return;
 			case "agent_pause":
+				this.#clearArgsPreviews();
 				this.#flushPending();
 				this.#continuationPending = true;
 				this.#openAssistantId = undefined;
@@ -498,9 +451,11 @@ export class ConversationLiveProjector {
 				this.#onMessageUpdate(event.message, event.assistantMessageEvent);
 				return;
 			case "message_end":
-				this.#onMessageEnd(event.message, event.studioEntryId);
+				if (event.message.role === "toolResult") this.#confirmPending();
+				else this.#onMessageEnd(event.message, event.studioEntryId);
 				return;
 			case "turn_end": {
+				this.#clearArgsPreviews();
 				const target = this.#captionTarget;
 				this.#captionTarget = undefined;
 				if (
@@ -534,6 +489,7 @@ export class ConversationLiveProjector {
 				this.#onToolEnd(event);
 				return;
 			case "manual_compaction_start":
+				this.#clearArgsPreviews();
 				this.#onCompactionStart("compact", event.studioEntryId);
 				return;
 			case "auto_compaction_start":
@@ -544,6 +500,7 @@ export class ConversationLiveProjector {
 				this.#onCompactionEnd(event);
 				return;
 			case "auto_retry_start":
+				this.#clearArgsPreviews();
 				this.#emitNotice("warning", `Retry ${event.attempt}/${event.maxAttempts}`, "retry");
 				return;
 			case "auto_retry_end":
@@ -603,7 +560,9 @@ export class ConversationLiveProjector {
 	}
 
 	#onAgentEnd(): void {
-		this.#flushPending();
+		this.#clearArgsPreviews();
+		this.#confirmPending();
+		this.#flushPending(true);
 		const turnId = this.#ensureTurnId();
 		this.#continuationPending = false;
 		if (this.#turnAborted) {
@@ -704,6 +663,10 @@ export class ConversationLiveProjector {
 		if (this.#turnAborted) return;
 		const open = this.#openAssistant();
 		if (open === undefined || open.completed || this.#completedMessageIds.has(open.messageId)) return;
+		if (stream.type === "error") {
+			this.#clearArgsPreviews(open);
+			return;
+		}
 		if (stream.type === "text_delta" || stream.type === "thinking_delta") {
 			const blockType = stream.type === "text_delta" ? "text" : "thinking";
 			this.#appendDelta(open, stream.contentIndex, blockType, stream.delta);
@@ -751,12 +714,17 @@ export class ConversationLiveProjector {
 		}
 		if (stream.type === "toolcall_start" || stream.type === "toolcall_delta") {
 			const call = message.content[stream.contentIndex];
-			if (call?.type === "toolCall" && call.name === "ask") {
-				const raw =
-					getStreamingPartialJson(call) ??
-					(open.rawReplyArgs.get(call.id) ?? "") + (stream.type === "toolcall_delta" ? stream.delta : "");
+			if (call?.type !== "toolCall") return;
+			const id = publicToolCallId(call.id, "").id;
+			if (!id) return;
+			const key = toolOwnerKey(open.messageId, id);
+			const delta = stream.type === "toolcall_delta" ? stream.delta : "";
+			const active = this.#argsPreviews.get(key);
+			if (active && (active.name !== call.name || call.namespace)) this.#finishArgsPreview(key);
+			if (call.name === "ask") {
+				const raw = getStreamingPartialJson(call) ?? (open.rawReplyArgs.get(key) ?? "") + delta;
 				if (raw.length <= 128 * 1024) {
-					open.rawReplyArgs.set(call.id, raw);
+					this.#rememberBoundedMap(open.rawReplyArgs, key, raw);
 					const args = decodeStreamedToolArgs(raw, {
 						rawInput: false,
 						fullArgs: call.arguments,
@@ -764,25 +732,16 @@ export class ConversationLiveProjector {
 					});
 					this.#queueAsk(open, call, args.html, true);
 				}
+				return;
 			}
-			if (call?.type === "toolCall" && call.name === "write" && isReplyWrite(call.name, call.arguments) !== false) {
-				// Worker events omit provider-local Symbols. Their native deltas rebuild
-				// the same buffer, so a lagging provider parse cannot stall out:// prose.
-				const raw =
-					getStreamingPartialJson(call) ??
-					(open.rawReplyArgs.get(call.id) ?? "") + (stream.type === "toolcall_delta" ? stream.delta : "");
-				open.rawReplyArgs.set(call.id, raw);
-				const { __partialJson: _partial, ...args } = decodeStreamedToolArgs(raw, {
-					rawInput: false,
-					fullArgs: call.arguments,
-					streamingStringKeys: streamingStringKeysForTool(call.name, false),
-				});
-				this.#publishReplyWrite(open, { ...call, arguments: args });
-			}
+			if (call.namespace || !["write", "edit", "eval", "bash"].includes(call.name)) return;
+			this.#streamArgs(open, call, id, key, delta);
 			return;
 		}
 		if (stream.type === "toolcall_end") {
-			open.rawReplyArgs.delete(stream.toolCall.id);
+			const key = toolOwnerKey(open.messageId, publicToolCallId(stream.toolCall.id, "").id);
+			this.#finishArgsPreview(key);
+			open.rawReplyArgs.delete(key);
 			if (stream.toolCall.name === "ask")
 				this.#queueAsk(open, stream.toolCall, stream.toolCall.arguments.html, false);
 			this.#publishReplyWrite(open, stream.toolCall);
@@ -797,35 +756,110 @@ export class ConversationLiveProjector {
 		}
 	}
 
+	#streamArgs(open: OpenMessage, call: ToolCall, id: string, key: string, delta: string): void {
+		let preview = this.#argsPreviews.get(key);
+		if (call.name === "write") {
+			// Worker messages omit provider-local symbols. Retain the undecided
+			// prefix until the decoded path can exclude a formal reply.
+			const prior = open.rawReplyArgs.get(key) ?? "";
+			const reply = isReplyWrite(call.name, call.arguments);
+			const confirmedReply = reply === true || isReplyWriteCall(call.name, call.arguments);
+			if (confirmedReply || (!preview && reply === undefined)) {
+				const raw = getStreamingPartialJson(call) ?? prior + delta;
+				const { __partialJson: _partial, ...args } = decodeStreamedToolArgs(raw, {
+					rawInput: false,
+					fullArgs: call.arguments,
+					streamingStringKeys: streamingStringKeysForTool(call.name, false),
+				});
+				if (confirmedReply || isReplyWrite(call.name, args) !== false || isReplyWriteCall(call.name, args)) {
+					this.#finishArgsPreview(key);
+					this.#rememberBoundedMap(open.rawReplyArgs, key, pendingWriteArgs(raw));
+					this.#publishReplyWrite(open, { ...call, arguments: args });
+					return;
+				}
+			}
+			delta = prior + delta;
+			open.rawReplyArgs.delete(key);
+		}
+		if (!preview) {
+			if (this.#flows.has(key) || this.#completedToolIds.has(key)) return;
+			if (this.#argsPreviews.size >= CONVERSATION_LIVE_STATE_LIMIT) return;
+			preview = new ConversationArgsPreview(open.messageId, open.turnId, id, call.name);
+			this.#argsPreviews.set(key, preview);
+		}
+		preview.append(call, delta);
+		if (preview.timer === undefined) this.#publishArgsPreview(key, preview);
+	}
+
+	#publishArgsPreview(key: string, preview: ConversationArgsPreview): void {
+		if (this.#argsPreviews.get(key) !== preview) return;
+		preview.timer = undefined;
+		const delay = preview.lastSent + ARGS_PREVIEW_INTERVAL_MS - this.#clock.nowMs();
+		if (delay > 0) {
+			preview.timer = this.#clock.setTimer(() => this.#publishArgsPreview(key, preview), delay);
+			return;
+		}
+		const argsPreview = preview.read();
+		if (!argsPreview) return;
+		const { messageId, turnId, toolCallId, name } = preview;
+		if (!this.#previewFlow(key, messageId, turnId, toolCallId, name)) return;
+		preview.lastSent = this.#clock.nowMs();
+		this.#emitArgsPreview(preview, argsPreview);
+	}
+
+	#finishArgsPreview(key: string, notify = true): void {
+		const preview = this.#argsPreviews.get(key);
+		if (!preview) return;
+		this.#argsPreviews.delete(key);
+		if (preview.timer !== undefined) this.#clock.clearTimer(preview.timer);
+		if (notify && preview.lastSent !== -Infinity) this.#emitArgsPreview(preview, null);
+	}
+
+	// This independent metadata stream never enters the execution output cursor.
+	#emitArgsPreview(preview: ConversationArgsPreview, argsPreview: StreamingToolArgsPreview | null): void {
+		const { messageId, turnId, toolCallId } = preview;
+		this.#emit({
+			kind: "conversation.tool.updated",
+			sessionId: this.#sessionId,
+			messageId,
+			turnId,
+			toolCallId,
+			updateMode: "append",
+			argsPreview,
+		});
+	}
+
+	#clearArgsPreviews(open?: OpenMessage, notify = true): void {
+		for (const [key, preview] of this.#argsPreviews) {
+			if (!open || preview.messageId === open.messageId) this.#finishArgsPreview(key, notify);
+		}
+		if (open) open.rawReplyArgs.clear();
+		else for (const message of this.#openMessages.values()) message.rawReplyArgs.clear();
+	}
+
+	#previewFlow(key: string, messageId: string, turnId: string, toolCallId: string, toolName: string) {
+		if (!this.#flows.has(key)) this.#emitToolStarted({ messageId, turnId, toolCallId, toolName, args: {} });
+		return this.#flows.get(key);
+	}
+
 	#queueAsk(open: OpenMessage, call: ToolCall, html: unknown, partial: boolean): void {
 		if (typeof html !== "string" || !html) return;
 		const id = publicToolCallId(call.id, "").id;
 		if (!id) return;
-		if (!this.#toolOwners.has(id))
-			this.#emitToolStarted({
-				messageId: open.messageId,
-				turnId: open.turnId,
-				toolCallId: id,
-				toolName: call.name,
-				args: {},
-			});
-		this.#rememberBoundedMap(this.#toolPending, id, {
-			turnId: open.turnId,
-			truncated: false,
-			ask: { html: html.slice(0, 64 * 1024), partial },
-		});
-		this.#scheduleCoalesce();
+		const flow = this.#previewFlow(toolOwnerKey(open.messageId, id), open.messageId, open.turnId, id, call.name);
+		if (!flow) return;
+		this.#queueTool(flow, { askPreview: streamingAskPreview(html.slice(0, 64 * 1024), partial) });
 	}
 
 	#publishReplyWrite(open: OpenMessage, call: ToolCall): void {
-		if (isReplyWrite(call.name, call.arguments) !== true) return;
+		if (!isReplyWriteCall(call.name, call.arguments)) return;
 		const id = publicToolCallId(call.id, "").id;
 		if (!id) return;
 		const content = typeof call.arguments.content === "string" ? call.arguments.content : "";
-		const first = !open.toolCalls.has(id);
-		if (!first && this.#toolOutput.get(id) === content) return;
+		const key = toolOwnerKey(open.messageId, id);
+		if (this.#flows.get(key)?.stream.text === content) return;
 		this.#recordToolCall(open, call);
-		if (first)
+		if (!this.#flows.has(key))
 			this.#emitToolStarted({
 				messageId: open.messageId,
 				turnId: open.turnId,
@@ -833,14 +867,10 @@ export class ConversationLiveProjector {
 				toolName: call.name,
 				args: call.arguments,
 			});
+		const flow = this.#flows.get(key);
+		if (!flow) return;
 		const output = sanitizePublicText(content, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-		this.#rememberBoundedMap(this.#toolOutput, id, output.text);
-		this.#rememberBoundedMap(this.#toolPending, id, {
-			turnId: open.turnId,
-			truncated: output.truncated,
-			presentation: "reply",
-		});
-		this.#scheduleCoalesce();
+		this.#queueTool(flow, { presentation: "reply", output: output.text, truncated: output.truncated });
 	}
 
 	#onMessageEnd(message: AgentMessage, entryId?: string): void {
@@ -868,10 +898,10 @@ export class ConversationLiveProjector {
 					: [...this.#openMessages.values()].find(item => item.role === role && !item.completed);
 		}
 		if (open === undefined) return;
-		open.rawReplyArgs.clear();
+		this.#clearArgsPreviews(open);
 		this.#completeMessage(open, message, messageErrorOf(message));
 		if (isAssistant(message) && message.stopReason === "aborted") this.#turnAborted = true;
-		if (role === "assistant") this.#openAssistantId = undefined;
+		if (this.#openAssistantId === open.messageId) this.#openAssistantId = undefined;
 	}
 
 	#onToolStart(event: Extract<AgentSessionEvent, { type: "tool_execution_start" }>): void {
@@ -879,183 +909,202 @@ export class ConversationLiveProjector {
 		const turnId = this.#ensureTurnId();
 		const publicId = publicToolCallId(event.toolCallId, "").id;
 		const messageId =
-			(event.parentToolCallId ? this.#toolOwners.get(publicToolCallId(event.parentToolCallId, "").id) : undefined) ??
-			(publicId.length > 0 ? this.#toolOwners.get(publicId) : undefined) ??
+			event.messageId ??
+			(event.executionId && this.#executionOwners.get(event.executionId)) ??
+			(event.parentToolCallId && this.#toolOwners.get(publicToolCallId(event.parentToolCallId, "").id)) ??
 			this.#openAssistantId ??
+			this.#toolOwners.get(publicId) ??
 			this.#lastAssistantId;
-		if (messageId === undefined) {
+		if (!messageId) {
 			this.#diagnostic("dropped tool start with no owning assistant message");
 			return;
 		}
-		if (
-			!this.#emitToolStarted({
-				messageId,
-				turnId,
-				toolCallId: event.toolCallId,
-				...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
-				toolName: event.toolName,
-				args: event.args,
-			})
-		) {
-			return;
+		const key = toolOwnerKey(messageId, publicId);
+		this.#finishArgsPreview(key);
+		this.#openMessages.get(messageId)?.rawReplyArgs.delete(key);
+		if (!this.#emitToolStarted({ ...event, messageId, turnId })) return;
+		if (event.argumentsVerbatim) {
+			const full = sanitizeToolArguments(event.args, { complete: true, argumentsVerbatim: true });
+			if (full.argumentsVerbatim) {
+				this.projections.proveArguments(this.#scope(), messageId, publicId, JSON.stringify(full.arguments));
+				this.#confirmPending();
+			}
 		}
 		const open = this.#openMessages.get(messageId);
-		if (open !== undefined) {
+		if (open && !open.completed)
 			this.#recordToolCall(open, {
 				type: "toolCall",
 				id: event.toolCallId,
 				name: event.toolName,
-				arguments: (event.args ?? {}) as Record<string, unknown>,
+				executionId: event.executionId,
+				arguments: event.args ?? {},
 			});
+	}
+
+	#toolFor(event: { toolCallId: string; executionId?: string; messageId?: string }, jobId?: string) {
+		const id = publicToolCallId(event.toolCallId, "").id;
+		const owner = event.messageId ?? (event.executionId && this.#executionOwners.get(event.executionId));
+		if (owner) {
+			const flow = this.#flows.get(toolOwnerKey(owner, id));
+			if (
+				flow &&
+				(!event.executionId || !flow.executionId || event.executionId === flow.executionId) &&
+				(!jobId || !flow.jobId || flow.jobId === jobId)
+			)
+				return flow;
+			return;
 		}
+		if (event.executionId) return;
+		// Without an execution identity a unique native job can disambiguate
+		// a delayed update. A reused call id alone cannot.
+		let active: ToolFlow | undefined;
+		let matched: ToolFlow | undefined;
+		let candidates = 0;
+		for (const flow of this.#flows.values()) {
+			if (flow.toolCallId !== id) continue;
+			if (jobId && flow.jobId === jobId) {
+				if (matched) return;
+				matched = flow;
+			} else if (!jobId || !flow.jobId) {
+				active = flow;
+				candidates++;
+			}
+		}
+		return matched ?? (candidates === 1 ? active : undefined);
+	}
+
+	#queueTool(flow: ToolFlow, snapshot: ToolSnapshot) {
+		const unsent = flow.stream.queue(snapshot);
+		this.#toolPending.add(flow.key);
+		if (unsent >= (this.#options.toolFlushCharThreshold ?? CONVERSATION_LIVE_TOOL_FLUSH_CHARS) || snapshot.progress) {
+			this.#flushPendingTool(flow.key);
+		} else this.#scheduleCoalesce();
 	}
 
 	#onToolUpdate(event: Extract<AgentSessionEvent, { type: "tool_execution_update" }>): void {
-		const toolCallId = publicToolCallId(event.toolCallId, "").id;
-		if (toolCallId.length === 0 || this.#completedToolIds.has(toolCallId)) return;
-		const background = this.#backgroundTools.get(toolCallId);
-		if (this.#turnAborted && !background) return;
-		const partial = event.partialResult as { details?: unknown; isError?: boolean };
-		const jobState = asyncJobState(partial?.details);
-		if (background && ["completed", "failed", "cancelled"].includes(jobState ?? "")) {
+		const partial = nativeToolPayload(event.partialResult);
+		const jobId = asyncJobId(partial.details);
+		const flow = this.#toolFor(event, jobId);
+		if (!flow || (this.#turnAborted && !flow.background)) return;
+		this.#finishArgsPreview(flow.key);
+		if (jobId) flow.jobId = jobId;
+		if (isSettledJobFrame(partial.details)) {
+			// A job may finish before execute() has returned its running receipt.
 			this.#onToolEnd({
 				type: "tool_execution_end",
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
+				messageId: flow.messageId,
 				result: event.partialResult,
-				isError: jobState === "failed" || partial?.isError === true,
+				isError: asyncJobState(partial.details) === "failed" || partial.isError === true,
 			});
 			return;
 		}
-		const extracted = toolText(event.partialResult, true);
-		const sanitized = sanitizePublicText(extracted.text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-		const truncated = sanitized.truncated || extracted.truncated === true;
-		const progress = mcpProgressOf(partial?.details);
-		const nativeReplies = toolResultReplies(extracted.data);
-		const replies = nativeReplies.length ? nativeReplies : undefined;
-		if (
-			sanitized.text.length === 0 &&
-			!truncated &&
-			progress === undefined &&
-			replies === undefined &&
-			!extracted.images &&
-			!extracted.workTape
-		)
-			return;
-		const previous = this.#toolOutput.get(toolCallId);
-		const pending = this.#toolPending.get(toolCallId);
-		const sent = this.#toolSent.get(toolCallId);
-		const priorImages = pending?.images ?? sent?.images;
-		const imagesChanged =
-			extracted.images &&
-			(priorImages?.length !== extracted.images.length ||
-				extracted.images.some((image, i) => priorImages?.[i]?.data !== image.data));
-		const priorReplies = pending?.replies ?? sent?.replies;
-		const sameReplies =
-			replies === undefined ||
-			(priorReplies !== undefined &&
-				priorReplies.length === replies.length &&
-				replies.every((text, index) => text === priorReplies[index]));
-		if (
-			progress === undefined &&
-			sameReplies &&
-			!imagesChanged &&
-			!extracted.workTape &&
-			previous === sanitized.text &&
-			(!truncated || pending?.truncated === true || sent?.truncated === true)
-		)
-			return;
-		if (sanitized.text.length > 0 || previous === undefined)
-			this.#rememberBoundedMap(this.#toolOutput, toolCallId, sanitized.text);
-		// Buffer rather than emit. A streaming tool (build log, test run) produces
-		// far more updates than a frame can show, and a partial result that is not
-		// a prefix extension of the last one has to ship the whole retained text —
-		// up to TEXT_BLOCK_MAX_BYTES — on every single update. Buffering is
-		// lossless because the full text stays in `#toolOutput`; the flush sends
-		// whatever the client is still missing.
-		this.#rememberBoundedMap(this.#toolPending, toolCallId, {
-			turnId: background?.turnId ?? pending?.turnId ?? this.#ensureTurnId(),
-			images: imagesChanged ? extracted.images : pending?.images,
-			workTape: extracted.workTape ?? pending?.workTape,
-			truncated: truncated || pending?.truncated === true,
-			...((replies ?? pending?.replies) ? { replies: replies ?? pending?.replies } : {}),
-			...((progress ?? pending?.progress) === undefined ? {} : { progress: progress ?? pending?.progress }),
+		const content = partial.content ?? partial.output ?? partial.message;
+		const projection = projectToolMedia(content, partial.details, true, event.toolName);
+		if (projection.toolProjection !== "native-v1") flow.projection = projection.toolProjection;
+		const progress = mcpProgressOf(projection.data);
+		const replies = toolResultReplies(projection.data);
+		const { output, images, workTape } = projection;
+		if (output === undefined && !progress && !replies.length && !images && !workTape) return;
+		const reply =
+			flow.presentation === "reply" && output !== undefined
+				? truncateUtf8(output, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES)
+				: undefined;
+		this.#queueTool(flow, {
+			...workTape,
+			progress,
+			images,
+			presentation: flow.presentation,
+			toolProjection: flow.projection,
+			...(replies.length && { replies }),
+			output: reply?.text ?? output,
+			outputGap: flow.presentation === "reply" ? undefined : projectedOutputGap(projection.data),
+			truncated: reply?.truncated || projection.truncated,
 		});
-		const sentText = sent?.text ?? "";
-		const unsent = sanitized.text.startsWith(sentText)
-			? sanitized.text.length - sentText.length
-			: sanitized.text.length;
-		const threshold = this.#options.toolFlushCharThreshold ?? CONVERSATION_LIVE_TOOL_FLUSH_CHARS;
-		// Progress is sparse (the MCP bridge already coalesces it) and is the
-		// whole point of the update, so it never waits for the coalesce timer.
-		if (unsent >= threshold || progress !== undefined) this.#flushPendingTool(toolCallId);
-		else this.#scheduleCoalesce();
 	}
 
 	#onToolEnd(event: Extract<AgentSessionEvent, { type: "tool_execution_end" }>): void {
-		this.#flushPending();
-		const toolCallId = publicToolCallId(event.toolCallId, "").id;
-		if (toolCallId.length === 0) {
-			this.#diagnostic("dropped tool end with empty toolCallId");
-			return;
+		const raw = nativeToolPayload(event.result);
+		const jobId = asyncJobId(raw.details);
+		let flow = this.#toolFor(event, jobId);
+		if (!flow && !jobId && !event.executionId && this.#openAssistantId) {
+			// Legacy emitters sometimes only report the end inside the open message.
+			const messageId = event.messageId ?? this.#openAssistantId;
+			const toolCallId = publicToolCallId(event.toolCallId, "").id;
+			const key = toolOwnerKey(messageId, toolCallId);
+			if (!toolCallId || this.#completedToolIds.has(key) || this.#flows.has(key)) return;
+			flow = {
+				key,
+				messageId,
+				turnId: this.#ensureTurnId(),
+				toolCallId,
+				toolName: event.toolName,
+				projection: "native-v1",
+				background: false,
+				stream: new ConversationToolStream(),
+			};
 		}
-		if (this.#completedToolIds.has(toolCallId)) return;
-		const previousBackground = this.#backgroundTools.get(toolCallId);
-		const details =
-			event.result && typeof event.result === "object" && "details" in event.result
-				? event.result.details
-				: undefined;
-		const background =
-			["task", "bash", "eval"].includes(event.toolName) && asyncJobState(details) === "running" && !event.isError;
-		const turnId = previousBackground?.turnId ?? this.#ensureTurnId();
-		if (background) this.#rememberBoundedMap(this.#backgroundTools, toolCallId, { turnId, toolName: event.toolName });
-		else {
-			this.#backgroundTools.delete(toolCallId);
-			this.#rememberCompletedTool(toolCallId);
-		}
-		const extracted = toolText(event.result);
-		const isError = event.isError === true || extracted.isError || event.result instanceof Error;
-		const output = shortenHomePath(extracted.text);
-		const toolName = sanitizePublicText(event.toolName, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS).text;
-		const result: Extract<ConversationContentBlock, { type: "toolResult" }> = {
-			type: "toolResult",
+		if (!flow) return;
+		if (jobId) flow.jobId = jobId;
+		const { key, messageId, turnId, toolCallId, toolName } = flow;
+		this.#finishArgsPreview(key);
+		this.#flushPendingDeltas();
+		this.#flushPendingTool(key, true);
+		const background = asyncJobState(raw.details) === "running" && !event.isError;
+		const result = projectToolResultCore(
+			{
+				...raw,
+				toolName,
+				toolCallId: event.toolCallId,
+				isError: event.isError === true || raw.isError === true,
+			},
 			toolCallId,
-			isError,
-		};
-		if (toolName.length > 0) result.toolName = toolName;
-		if (output) result.output = output;
-		if (extracted.omission) result.omissions = { data: extracted.omission };
-		if (extracted.data !== undefined) result.data = extracted.data;
-		if (extracted.truncated === true) result.truncated = true;
-		if (background || previousBackground) {
-			const previousRetained = this.#retainedToolResults.get(toolCallId);
-			if (previousRetained !== undefined) {
-				this.#retainedToolResultBytes -= previousRetained.bytes;
-				this.#retainedToolResults.delete(toolCallId);
+			{ ...runtimeMediaOptions, args: flow.publicArgs },
+		);
+		result.messageId = messageId;
+		if (flow.projection !== "native-v1" && result.toolProjection === "native-v1") {
+			result.toolProjection = "mcp-summary";
+			delete result.output;
+			delete result.data;
+		}
+		if (background || flow.background || jobId) {
+			const retained = this.#retainedToolResults.get(key);
+			if (retained) {
+				this.#retainedToolResultBytes -= retained.bytes;
+				this.#retainedToolResults.delete(key);
 			}
-			const entryBytes = utf8ByteLength(JSON.stringify(result));
-			this.#retainedToolResults.set(toolCallId, { result, bytes: entryBytes });
+			const preview =
+				!background && result.output === undefined && result.toolProjection !== "mcp-summary"
+					? flow.stream.preview()
+					: {};
+			const snapshot = { ...result, ...preview };
+			const entryBytes = transcriptEncodedBytes(snapshot);
+			this.#retainedToolResults.set(key, { result: snapshot, bytes: entryBytes });
 			this.#retainedToolResultBytes += entryBytes;
 			while (this.#retainedToolResults.size > 32 || this.#retainedToolResultBytes > 4 * 1024 * 1024) {
 				const oldest = this.#retainedToolResults.keys().next().value;
 				if (!oldest) break;
-				const evicted = this.#retainedToolResults.get(oldest);
-				if (evicted !== undefined) this.#retainedToolResultBytes -= evicted.bytes;
+				this.#retainedToolResultBytes -= this.#retainedToolResults.get(oldest)!.bytes;
 				this.#retainedToolResults.delete(oldest);
 			}
 		}
-		this.#toolOutput.delete(toolCallId);
-		this.#toolSent.delete(toolCallId);
-		this.#toolPending.delete(toolCallId);
+		if (background) flow.background = true;
+		else {
+			this.#flows.delete(key);
+			this.#rememberCompletedTool(key);
+			if (this.#toolOwners.get(toolCallId) === messageId) this.#toolOwners.delete(toolCallId);
+		}
 		this.#emit({
 			kind: "conversation.tool.completed",
 			sessionId: this.#sessionId,
+			messageId,
 			turnId,
 			toolCallId,
+			...(jobId && { jobId }),
 			result,
 			completedAt: this.#clock.nowIso(),
 		});
-		if (!background) this.#toolOwners.delete(toolCallId);
 	}
 
 	#onCompactionStart(action: string, entryId?: string): void {
@@ -1206,10 +1255,18 @@ export class ConversationLiveProjector {
 			return projectAdvisorContent(message.details, message.content);
 		}
 		if (message.role === "user" || message.role === "custom" || message.role === "hookMessage") {
-			const raw = userText(message);
-			const text = this.#options.restoreModelMentions?.(raw) ?? raw;
-			return text ? [{ type: "text", text: shortenHomePath(text) }] : [];
+			return projectUserMessageBlocks(message.content, {
+				homeDir: homedir(),
+				restoreModelMentions: this.#options.restoreModelMentions,
+			});
 		}
+		if (isExecutionMessageRole(message.role))
+			return [
+				{
+					type: "text",
+					text: shortenHomePath(sessionExecutionText(message as unknown as Record<string, unknown>)),
+				},
+			];
 		if (!isAssistant(message) || !Array.isArray(message.content)) return this.#contentFromLiveBuffers(open);
 		const content: ConversationContentBlock[] = [];
 		for (const block of message.content) {
@@ -1230,23 +1287,29 @@ export class ConversationLiveProjector {
 	#recordToolCall(open: OpenMessage, toolCall: ToolCall, complete = false): void {
 		const publicId = publicToolCallId(toolCall.id, "");
 		if (publicId.id.length === 0) return;
-		const previousOwner = this.#toolOwners.get(publicId.id);
-		if (previousOwner && previousOwner !== open.messageId && !this.#backgroundTools.has(publicId.id)) {
-			this.#toolOutput.delete(publicId.id);
-			this.#toolPending.delete(publicId.id);
-			this.#toolSent.delete(publicId.id);
-		}
+		const key = toolOwnerKey(open.messageId, publicId.id);
+		if (toolCall.executionId) this.#rememberBoundedMap(this.#executionOwners, toolCall.executionId, open.messageId);
 		const args = sanitizeToolArguments(toolCall.arguments, { complete });
 		const toolName = sanitizePublicText(toolCall.name, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS).text;
 		if (toolName.length === 0) return;
 		const block: Extract<ConversationContentBlock, { type: "toolCall" }> = {
 			type: "toolCall",
 			toolCallId: publicId.id,
+			toolProjection: isMcpSource(toolName, undefined) ? "mcp-v1" : "native-v1",
 			toolName,
 		};
 		if (args.arguments !== undefined) block.arguments = args.arguments;
+		const flow = this.#flows.get(key);
+		if (
+			flow?.argumentsVerbatim &&
+			!args.truncated &&
+			!args.sanitization &&
+			Bun.deepEquals(flow.publicArgs, args.arguments, true)
+		)
+			block.argumentsVerbatim = true;
 		if (args.omission) block.omissions = { arguments: args.omission };
-		if (isReplyWrite(toolCall.name, toolCall.arguments) === true) block.presentation = "reply";
+		if (args.sanitization) block.sanitizations = { arguments: args.sanitization };
+		if (isReplyWriteCall(toolCall.name, toolCall.arguments)) block.presentation = "reply";
 		if (args.truncated || publicId.truncated) block.truncated = true;
 		open.toolCalls.set(publicId.id, block);
 		this.#rememberBoundedMap(this.#toolOwners, publicId.id, open.messageId);
@@ -1258,6 +1321,8 @@ export class ConversationLiveProjector {
 		turnId: string;
 		toolCallId: string;
 		parentToolCallId?: string;
+		executionId?: string;
+		argumentsVerbatim?: true;
 		toolName: string;
 		args: unknown;
 	}): boolean {
@@ -1267,13 +1332,16 @@ export class ConversationLiveProjector {
 			this.#diagnostic("dropped tool start with empty toolCallId");
 			return false;
 		}
-		this.#completedToolIds.delete(publicId.id);
+		const key = toolOwnerKey(input.messageId, publicId.id);
+		this.#completedToolIds.delete(key);
+		if (input.executionId) this.#rememberBoundedMap(this.#executionOwners, input.executionId, input.messageId);
 		const toolName = sanitizePublicText(input.toolName, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS).text;
 		if (toolName.length === 0) {
 			this.#diagnostic("dropped tool start with empty tool name");
 			return false;
 		}
-		const args = sanitizeToolArguments(input.args);
+		const args = sanitizeToolArguments(input.args, { argumentsVerbatim: input.argumentsVerbatim });
+		const projection = isMcpSource(toolName, undefined) ? "mcp-v1" : "native-v1";
 		const started: Extract<ConversationRuntimeEvent, { kind: "conversation.tool.started" }> = {
 			kind: "conversation.tool.started",
 			sessionId: this.#sessionId,
@@ -1285,7 +1353,26 @@ export class ConversationLiveProjector {
 			startedAt: this.#clock.nowIso(),
 		};
 		if (args.arguments !== undefined) started.arguments = args.arguments;
-		if (isReplyWrite(input.toolName, input.args) === true) started.presentation = "reply";
+		if (args.truncated) started.truncated = true;
+		if (args.argumentsVerbatim) started.argumentsVerbatim = true;
+		started.toolProjection = projection;
+		if (isReplyWriteCall(input.toolName, input.args)) started.presentation = "reply";
+		const prior = this.#flows.get(key);
+		this.#rememberBoundedMap(this.#flows, key, {
+			key,
+			messageId: input.messageId,
+			turnId: input.turnId,
+			toolCallId: publicId.id,
+			toolName,
+			executionId: input.executionId ?? prior?.executionId,
+			jobId: prior?.jobId,
+			background: prior?.background ?? false,
+			projection,
+			presentation: started.presentation,
+			publicArgs: args.arguments,
+			argumentsVerbatim: args.argumentsVerbatim,
+			stream: prior?.stream ?? new ConversationToolStream(),
+		});
 		this.#rememberBoundedMap(this.#toolOwners, publicId.id, input.messageId);
 		this.#lastAssistantId = input.messageId;
 		this.#emit(started);
@@ -1321,7 +1408,9 @@ export class ConversationLiveProjector {
 			role: open.role,
 			content,
 			...(message?.role === "assistant" ? { turnLatency: turnLatencyFromMessage(message) } : {}),
-			...(message?.role === "custom" && message.excludeFromContext ? { excludeFromContext: true } : {}),
+			...(message && "excludeFromContext" in message && message.excludeFromContext
+				? { excludeFromContext: true }
+				: {}),
 			...(message?.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
 		};
 		if (message && (open.role === "user" || open.role === "assistant")) {
@@ -1386,6 +1475,7 @@ export class ConversationLiveProjector {
 	}
 
 	#clearTerminalTurnState(): void {
+		this.#clearArgsPreviews();
 		this.#clearCoalesceTimer();
 		if (this.#turnId !== undefined) {
 			for (const [messageId, message] of this.#openMessages) {
@@ -1393,10 +1483,14 @@ export class ConversationLiveProjector {
 			}
 		}
 		this.#pending.clear();
-		for (const id of this.#toolPending.keys()) if (!this.#backgroundTools.has(id)) this.#toolPending.delete(id);
-		for (const id of this.#toolOutput.keys()) if (!this.#backgroundTools.has(id)) this.#toolOutput.delete(id);
-		for (const id of this.#toolSent.keys()) if (!this.#backgroundTools.has(id)) this.#toolSent.delete(id);
-		for (const id of this.#toolOwners.keys()) if (!this.#backgroundTools.has(id)) this.#toolOwners.delete(id);
+		for (const [key, flow] of this.#flows) {
+			if (flow.background) continue;
+			this.#flows.delete(key);
+			this.#toolPending.delete(key);
+		}
+		for (const [id, owner] of this.#toolOwners) {
+			if (!this.#flows.has(toolOwnerKey(owner, id))) this.#toolOwners.delete(id);
+		}
 	}
 
 	#blockId(messageId: string, contentIndex: number, blockType: "text" | "thinking"): string {
@@ -1414,9 +1508,11 @@ export class ConversationLiveProjector {
 		return this.#turnId ?? "turn-1";
 	}
 
-	#scheduleCoalesce(): void {
-		if (this.#coalesceTimer !== undefined) return;
-		const delay = this.#options.coalesceIntervalMs ?? CONVERSATION_LIVE_COALESCE_INTERVAL_MS;
+	#scheduleCoalesce(delay = this.#options.coalesceIntervalMs ?? CONVERSATION_LIVE_COALESCE_INTERVAL_MS): void {
+		const due = this.#clock.nowMs() + delay;
+		if (this.#coalesceTimer !== undefined && this.#coalesceDue <= due) return;
+		this.#clearCoalesceTimer();
+		this.#coalesceDue = due;
 		const generation = this.#generation;
 		this.#coalesceTimer = this.#clock.setTimer(() => {
 			this.#coalesceTimer = undefined;
@@ -1431,74 +1527,38 @@ export class ConversationLiveProjector {
 		this.#coalesceTimer = undefined;
 	}
 
-	/** Everything buffered, in wire order: text deltas first, then tool output. */
-	#flushPending(): void {
+	#flushPending(force = false): void {
+		this.#clearCoalesceTimer();
 		this.#flushPendingDeltas();
-		this.#flushPendingTools();
+		for (const key of this.#toolPending) this.#flushPendingTool(key, force);
 	}
 
 	#flushPendingDeltas(): void {
-		this.#clearCoalesceTimer();
-		for (const key of [...this.#pending.keys()]) this.#flushPendingKey(key);
+		for (const key of this.#pending.keys()) this.#flushPendingKey(key);
 	}
 
-	#flushPendingTools(): void {
-		for (const toolCallId of [...this.#toolPending.keys()]) this.#flushPendingTool(toolCallId);
-	}
-
-	/**
-	 * Emit the part of one tool's retained output the client has not been sent.
-	 *
-	 * `append` is decided against `#toolSent` (what was emitted), not against the
-	 * previous host-side snapshot, so a coalesced run of partials — or one that
-	 * rewrote its text — always resolves to a payload the client can apply.
-	 */
-	#flushPendingTool(toolCallId: string): void {
-		const pending = this.#toolPending.get(toolCallId);
-		if (pending === undefined) return;
-		this.#toolPending.delete(toolCallId);
-		if (this.#completedToolIds.has(toolCallId) || (this.#turnAborted && !this.#backgroundTools.has(toolCallId)))
+	#flushPendingTool(key: string, force = false): void {
+		const flow = this.#flows.get(key);
+		if (!flow || (this.#turnAborted && !flow.background)) {
+			this.#toolPending.delete(key);
 			return;
-		const full = this.#toolOutput.get(toolCallId) ?? "";
-		const sent = this.#toolSent.get(toolCallId);
-		const textChanged = sent === undefined || full !== sent.text;
-		const append = textChanged && sent !== undefined && full.startsWith(sent.text) && full.length > sent.text.length;
-		const output = !textChanged ? "" : append ? full.slice(sent.text.length) : full;
-		const truncatedChanged = pending.truncated && sent?.truncated !== true;
-		if (
-			output.length === 0 &&
-			!truncatedChanged &&
-			pending.progress === undefined &&
-			pending.replies === undefined &&
-			pending.presentation === undefined &&
-			pending.ask === undefined &&
-			pending.images === undefined &&
-			pending.workTape === undefined
-		)
-			return;
-		const updated: Extract<ConversationRuntimeEvent, { kind: "conversation.tool.updated" }> = {
-			kind: "conversation.tool.updated",
-			...pending.workTape,
-			sessionId: this.#sessionId,
-			turnId: pending.turnId,
-			toolCallId,
-			// A progress-only update carries no text; `append` of nothing keeps the client's output.
-			updateMode: append || output.length === 0 ? "append" : "replace",
-		};
-		if (pending.images) updated.images = pending.images;
-		if (pending.ask) updated.askPreview = streamingAskPreview(pending.ask.html, pending.ask.partial);
-		if (output.length > 0) updated.output = output;
-		if (truncatedChanged) updated.truncated = true;
-		if (pending.progress !== undefined) updated.progress = pending.progress;
-		if (pending.presentation) updated.presentation = pending.presentation;
-		if (pending.replies) updated.replies = pending.replies;
-		this.#rememberBoundedMap(this.#toolSent, toolCallId, {
-			text: full,
-			images: pending.images ?? sent?.images,
-			...((pending.replies ?? sent?.replies) ? { replies: pending.replies ?? sent?.replies } : {}),
-			truncated: sent?.truncated === true || pending.truncated,
-		});
-		this.#emit(updated);
+		}
+		const { toolCallId, messageId, turnId, jobId } = flow;
+		const delay = flow.stream.flush(this.#clock.nowMs(), force, update =>
+			this.#emit({
+				...update,
+				kind: "conversation.tool.updated",
+				sessionId: this.#sessionId,
+				toolCallId,
+				messageId,
+				turnId,
+				...(jobId && { jobId }),
+				toolProjection: flow.projection,
+				...(flow.presentation && { presentation: flow.presentation }),
+			}),
+		);
+		if (delay !== undefined) this.#scheduleCoalesce(delay);
+		else this.#toolPending.delete(key);
 	}
 
 	#flushPendingKey(key: string): void {
@@ -1539,14 +1599,21 @@ export class ConversationLiveProjector {
 	#retain(original: ConversationMessageItem, shown: ConversationMessageItem) {
 		const scope = this.#scope();
 		if (!this.projections.retain(scope, original, shown, this.#options.persistedLeaf?.() ?? null)) return;
+		this.#confirmPending();
+	}
+
+	#confirmPending() {
 		if (!this.#options.settleProjection) return;
+		const scope = this.#scope();
+		const confirm = this.projections.capture(scope);
+		if (!confirm) return;
 		const generation = this.#generation;
 		// AgentSession queues persistence after notifying live subscribers.
 		setImmediate(async () => {
 			if (this.#disposed || generation !== this.#generation) return;
 			try {
-				const durable = await this.#options.settleProjection!();
-				if (!this.#disposed && generation === this.#generation) this.projections.confirm(scope, durable);
+				const durable = await this.#options.settleProjection!(scope);
+				if (!this.#disposed && generation === this.#generation) confirm(durable);
 			} catch {
 				// No confirmation: keep the public projection pinned or on its private spill file.
 				this.#diagnostic("Transcript persistence not confirmed");
@@ -1572,7 +1639,7 @@ export class ConversationLiveProjector {
 		} else if (event.kind === "conversation.tool.completed") {
 			const original: ConversationMessageItem = {
 				kind: "message",
-				itemId: this.#toolOwners.get(event.toolCallId) ?? this.#lastAssistantId ?? event.toolCallId,
+				itemId: event.messageId!,
 				parentId: null,
 				createdAt: event.completedAt,
 				role: "assistant",
@@ -1603,20 +1670,8 @@ export class ConversationLiveProjector {
 				rest = rest.slice(part.length);
 			}
 			return;
-		} else if (
-			event.kind === "conversation.tool.updated" &&
-			transcriptEncodedBytes(event) > CONVERSATION_LIMITS.PAGE_MAX_BYTES
-		) {
-			const { kind, sessionId, turnId, toolCallId, output, updateMode, presentation } = event;
-			const base = { kind, sessionId, turnId, toolCallId, ...(presentation && { presentation }) };
-			let rest = output ?? "",
-				first = true;
-			do {
-				const part = truncateUtf8(rest, CONVERSATION_LIMITS.DELTA_MAX_BYTES).text;
-				this.#deliver({ ...base, output: part, updateMode: first ? updateMode : "append", truncated: true });
-				first = false;
-				rest = rest.slice(part.length);
-			} while (rest);
+		} else if (event.kind === "conversation.tool.updated") {
+			for (const chunk of toolUpdateFrames(event)) this.#deliver(chunk);
 			return;
 		} else if (event.kind === "conversation.compaction.completed" && event.item) {
 			const compact = fitTranscriptFrame(
@@ -1644,6 +1699,7 @@ export class ConversationLiveProjector {
 	}
 
 	#clearLiveState(): void {
+		this.#clearArgsPreviews(undefined, false);
 		this.projections.clear(this.#scope());
 		this.#captionTarget = undefined;
 		this.#lastFailure = undefined;
@@ -1653,11 +1709,10 @@ export class ConversationLiveProjector {
 		this.#openMessages.clear();
 		this.#completedMessageIds.clear();
 		this.#completedToolIds.clear();
-		this.#backgroundTools.clear();
+		this.#flows.clear();
+		this.#executionOwners.clear();
 		this.#retainedToolResults.clear();
 		this.#retainedToolResultBytes = 0;
-		this.#toolOutput.clear();
-		this.#toolSent.clear();
 		this.#toolOwners.clear();
 		this.#turnId = undefined;
 		this.#continuationPending = false;
