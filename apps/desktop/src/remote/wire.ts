@@ -155,9 +155,9 @@ export class RemotePeer {
     }
   }
 
-  publish(event: unknown): void {
+  publish(event: unknown, written?: () => void): void {
     if (this.#closed) throw this.#closed;
-    try { this.#flow.push(wireFrame({ type: "event", event }), "normal"); }
+    try { this.#flow.push(wireFrame({ type: "event", event }), "normal", written); }
     catch (error) { this.close(error as Error); throw error; }
   }
 

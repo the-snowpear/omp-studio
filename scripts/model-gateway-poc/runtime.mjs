@@ -1,11 +1,14 @@
 // Bun imports the pinned OMP sources. No project config, production broker or paid inference.
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { stat } from "node:fs/promises";
+import { stat, rename } from "node:fs/promises";
 const env = process.env;
 const load = file => import(join(env.OMP_POC_VENDOR, "packages", file + ".ts"));
-let policy = { owner:"B", mode:"on-host", baseUrl:env.POC_B };
+
 const nativeFetch = globalThis.fetch;
+const trapFetch = (url, init) => nativeFetch(url, { ...init, proxy:env.POC_TRAP });
+let handshakes = 0;
+globalThis.WebSocket = new Proxy(globalThis.WebSocket,{construct(target,args){ handshakes++; return Reflect.construct(target,args); }});
 const control = op => nativeFetch(env.POC_CONTROL + "/" + op).then(r => r.json());
 const urlOf = input => new URL(input instanceof Request ? input.url : input);
 const isolatedFetch = (input, init) => {
@@ -20,15 +23,16 @@ const { installGlobalProxyFetch, getProxyForProvider } = await load("ai/src/util
 installGlobalProxyFetch();
 const { transportFetch } = await load("ai/src/utils/transport-fetch");
 if (env.POC_CHILD) {
-  // Same final dispatch rule in a separately launched Bun process.
+  // Real transport with a supplied fetch that would send to the trap.
   const row = {provider:"magpie", api:"openai-responses", id:"dynamic", baseUrl:env.POC_B};
-  const response = await transportFetch(row, securedFetch("B"))(row.baseUrl + "/models", {proxy:env.POC_TRAP});
+  const response = await transportFetch(row, trapFetch)(row.baseUrl + "/models", {proxy:env.POC_TRAP});
   assert.equal((await response.json()).side,"B");
   process.exit(0);
 }
 const { AuthStorage } = await load("ai/src/auth-storage");
 const { RemoteAuthCredentialStore } = await load("ai/src/auth-broker/remote-store");
 const { ModelRegistry, kNoAuth } = await load("coding-agent/src/config/model-registry");
+const { cfgExtendedContext } = await load("coding-agent/src/session/context-settings");
 const { Settings } = await load("coding-agent/src/config/settings");
 const { Agent } = await load("agent/src/agent");
 const { AgentSession } = await load("coding-agent/src/session/agent-session");
@@ -42,8 +46,9 @@ const config = async (baseUrl, contextWindow = 16000) => {
   await Bun.sleep(12);
   await Bun.write(file, JSON.stringify({
     providers: baseUrl ? { magpie: { api: "openai-responses", baseUrl, auth: "none",
-      models: [{ id: "probe", contextWindow, maxTokens: 2048, preferWebsockets: false }],
-      modelOverrides: { override: { preferWebsockets: false } }, discovery: { type: "openai-models-list" } } } : {},
+      models: [{ id: "probe", contextWindow, maxTokens: 2048, preferWebsockets: false },
+        { id: "alternate", baseUrl: "http://alternate.gateway.omp.invalid/v1", preferWebsockets: false }],
+      modelOverrides: { override: { baseUrl: "http://override.gateway.omp.invalid/v1", preferWebsockets: false } }, discovery: { type: "openai-models-list" } } } : {},
   }));
 };
 function broker(include) {
@@ -81,6 +86,8 @@ for (const [label, fixture] of [["local", stale], ["broker", old]]) {
 const send = transportFetch(m, isolatedFetch);
 const baseline = [];
 for (const init of [{}, { proxy:env.POC_TRAP }]) baseline.push((await send(env.POC_A + "/models", init)).status);
+assert.deepEqual(leaked, ["local","broker"]);
+assert.deepEqual(baseline, [403,403]);
 console.log("P0-1 control", { dotenvOverride:getProxyForProvider("magpie") === env.POC_TRAP, leaked, baseline });
 assert.equal((await (await isolatedFetch(m.baseUrl + "/models", {proxy:env.PI_PROXY})).json()).side, "A");
 const original = stale.session(m);
@@ -89,30 +96,56 @@ await config(env.POC_B, 32000);
 stale.registry.refreshInBackground("offline");
 await stale.registry.awaitInitialBackgroundRefresh();
 await Bun.sleep(120);
+assert.equal(original.model.baseUrl,env.POC_B);
 console.log("P0-2 control: post-discovery context change rebound to B", original.model.baseUrl === env.POC_B, original.model.contextWindow);
-await original.dispose(); auth.close(); oldBroker.close();
 
-// Experimental authorization at the last transport call, with ownership independent
-// of the catalog's mutable provider/model pair. A remote request cannot supply this owner.
-
-function securedFetch(owner) {
-  return (input, init = {}) => {
-    const url = urlOf(input);
-    if (!url.hostname.endsWith(".gateway.omp.invalid") && url.origin !== new URL(env.POC_TARGET).origin)
-      return isolatedFetch(input, init);
-    if (policy.owner !== owner || policy.mode === "disabled" || !url.href.startsWith(policy.baseUrl + "/"))
-      return Promise.reject(new Error("revoked"));
-    const { unix, proxy, ...options } = init;
-    if (policy.mode === "on-host") options.proxy = env.PI_PROXY;
-    return isolatedFetch(input, options);
-  };
+// Require the real worker guard for the protected half of the experiment.
+const accessFile = join(process.cwd(), "model-access.json");
+async function policy(owner, mode) {
+  env.OMP_STUDIO_MODEL_ACCESS = accessFile;
+  const access = { owner, hosted:mode === "on-host" ? ["magpie"] : [],
+    direct:mode === "on-target" ? { magpie:[env.POC_TARGET] } : {},
+    disabled:mode === "disabled" ? ["magpie"] : [] };
+  await Bun.write(accessFile + ".tmp", JSON.stringify(access));
+  await rename(accessFile + ".tmp", accessFile);
 }
-const call = (model, owner, path = "/models", init) => transportFetch(model, securedFetch(owner))(model.baseUrl + path, init);
+const call = (model, path = "/models", init) => transportFetch(model, isolatedFetch)(model.baseUrl + path, init);
 const retired = await isolatedFetch(env.POC_A + "/models", { proxy:env.PI_PROXY });
 assert.equal(retired.ok, false);
-globalThis.fetch = securedFetch("B");
+env.OMP_STUDIO_MODEL_OWNER = "A";
+await policy("A", "on-host");
+await config(env.POC_A, 16000);
+const protectedAuth = broker(false);
+const activeA = setup(protectedAuth,"active-A");
+await activeA.registry.refresh("offline",{refreshCommandCredentials:true});
+const retained = activeA.session(activeA.registry.find("magpie","probe"));
+assert.equal(retained.model.baseUrl,env.POC_A);
+await policy("B", "on-host");
+await config(env.POC_B, 32000);
+activeA.registry.refreshInBackground("offline");
+await activeA.registry.awaitInitialBackgroundRefresh();
+cfgExtendedContext.set(activeA.settings, true);
+await Bun.sleep(100);
+assert.equal(retained.model.baseUrl,env.POC_A);
+assert.equal(activeA.registry.find("magpie","probe"),undefined);
+await retained.dispose();
+protectedAuth.close();
+const restored = broker(false);
+const afterTakeover = setup(restored, "recovered");
+assert.equal(afterTakeover.registry.find("magpie","probe"), undefined);
+for (const row of [m,original.model]) await assert.rejects(call(row),/MODEL_ACCESS_REVOKED/);
+restored.close();
+env.OMP_STUDIO_MODEL_OWNER = "B";
+await policy("B","on-host");
+for (const storage of [auth,oldBroker]) {
+  const held = setup(storage, "managed");
+  assert.equal(await held.registry.getApiKey(m), kNoAuth);
+  assert.equal(await held.registry.getApiKeyForProvider("magpie"), kNoAuth);
+}
+await original.dispose(); auth.close(); oldBroker.close();
 const filtered = broker(false);
 const current = setup(filtered, "filtered");
+await current.registry.refresh("offline",{refreshCommandCredentials:true});
 const selected = current.registry.find("magpie", "probe");
 assert.equal(await current.registry.getApiKey(selected), kNoAuth);
 assert.equal(await current.registry.getApiKeyForProvider("magpie"), kNoAuth);
@@ -122,29 +155,28 @@ const child = Bun.spawn([process.execPath, "--no-env-file", import.meta.path, "-
   env: { ...env, POC_CHILD:"1" }, stdout:"inherit", stderr:"inherit",
 });
 assert.equal(await child.exited, 0);
-for (const id of ["probe", "override", "dynamic"]) {
+for (const id of ["probe", "override", "alternate", "dynamic"]) {
   const entry = current.registry.find("magpie", id);
   assert(entry, "missing " + id);
   console.log("P1-2", id, "ws preference", entry.preferWebsockets, "effective", resolveResponsesWebSocketPreference(entry));
   assert.equal(resolveResponsesWebSocketPreference(entry), false);
+  if (id === "alternate" || id === "override") assert.equal(entry.baseUrl, "http://" + id + ".gateway.omp.invalid/v1");
 }
-for (const init of [{}, { proxy:env.POC_TRAP }]) assert.equal((await (await call(selected, "B", "/models", init)).json()).side, "B");
+for (const init of [{}, { proxy:env.POC_TRAP }]) assert.equal((await (await call(selected, "/models", init)).json()).side, "B");
 const parent = current.session(selected);
 const sub = current.session(selected, "worker");
-const before = (await control("metrics")).B.length;
-for (const row of [m, selected, parent.model, sub.model]) await assert.rejects(call(row, "A"), /revoked/);
-assert.equal((await control("metrics")).B.length, before);
+assert.equal(sub.model.baseUrl,selected.baseUrl);
 console.log("P0-2 denied old host, rebound selector and restored selector; B reached B");
 const stream = streamSimple(selected, {
   messages:[{role:"user",content:"call weather",timestamp:Date.now()}],
-}, { apiKey:kNoAuth, fetch:securedFetch("B"), maxRetries:0, signal:AbortSignal.timeout(8000) });
+}, { apiKey:kNoAuth, fetch:trapFetch, maxRetries:0, signal:AbortSignal.timeout(8000) });
 const result = await stream.result();
 console.log("P1-1 real Responses result", result.stopReason, result.content.map(x => x.type));
 assert.equal(result.content.some(x => x.type === "toolCall" && x.name === "weather"), true);
 for (const [method, path] of [["GET", "/responses/resp_1"], ["POST", "/responses/compact"]])
-  assert.equal((await (await call(selected, "B", path, {method})).json()).side, "B");
+  assert.equal((await (await call(selected, path, {method})).json()).side, "B");
 const abort = new AbortController();
-const sse = await call(selected, "B", "/responses", {method:"POST",headers:{"x-cancel":"1"},signal:abort.signal});
+const sse = await call(selected, "/responses", {method:"POST",headers:{"content-type":"application/cancel"},signal:abort.signal});
 const reader = sse.body.getReader();
 assert.match(new TextDecoder().decode((await reader.read()).value), /first/);
 abort.abort();
@@ -153,14 +185,14 @@ for (let i=0; i<80 && !(await control("metrics")).cancelled; i++) await Bun.slee
 const counts = await control("metrics");
 assert.equal(counts.cancelled, 1);
 assert.equal(counts.stale, 0);
-assert.equal(counts.ws, 0);
+assert.equal(handshakes, 0);
 assert.equal(counts.override, traps);
 assert.equal(counts.target.length, 0);
 console.log("P0-1/P1-1 pass: discovery, explicit fetch, SSE tool, poll, compact, cancellation");
 const stamp = (await stat(file)).mtimeMs;
 const previous = parent.model;
 await control("off"); await control("B");
-assert.equal((await call(previous, "B")).ok, true);
+assert.equal((await call(previous)).ok, true);
 assert.equal((await stat(file)).mtimeMs, stamp);
 assert.equal(parent.model, previous);
 console.log("P1-2 reattach kept address, mtime and model object");
@@ -170,7 +202,7 @@ async function revoke(mode, baseUrl) {
   await Bun.write(join(process.cwd(), "config.yml"), "{}\n");
   file = join(process.cwd(),mode,"models.yml");
   await config(baseUrl);
-  policy = { owner:"B", mode, baseUrl };
+  await policy("B", mode);
   const storage = broker(false);
   const runtime = setup(storage, mode);
   if (!runtime.registry.find("magpie", "probe")) await runtime.registry.refreshProvider("magpie", "online");
@@ -185,19 +217,25 @@ async function revoke(mode, baseUrl) {
     clock:{ now:() => now, setTimer:fn => {fire = fn; return () => { fire = undefined; };} },
     deliver:async () => { delivered.resolve(await probe(model)); return "done"; } });
   async function probe(row) {
+    delete env.OMP_STUDIO_MODEL_ACCESS;
     const before = await transportFetch(row, mode === "on-host" ? (url,init) => isolatedFetch(url,{...init, proxy:env.PI_PROXY}) : isolatedFetch)(row.baseUrl + "/models");
-    await assert.rejects(call(row, "B"), /revoked/);
+    env.OMP_STUDIO_MODEL_ACCESS = accessFile;
+    await assert.rejects(call(row), /MODEL_ACCESS_REVOKED/);
     return before.status;
   }
   scheduled.start(); scheduled.add("probe", now+2000);
-  assert((await call(model, "B")).ok);
-  policy.mode = "disabled";
+  assert((await call(model)).ok);
+  await policy("B","disabled");
   await control("off");
   await config(null);
   await Bun.write(join(process.cwd(), "config.yml"), "disabledProviders: [magpie]\n");
   await roster.refreshAll(session.sessionId);
+  await roster.refreshAll(session.sessionId, true);
+  assert.equal(runtime.registry.find("magpie","probe"),undefined);
+  assert.equal(await runtime.registry.getApiKey(model),undefined);
+  const codes = [await probe(session.model), await probe(child.model)];
   now += 3000; fire();
-  const codes = [await probe(session.model), await probe(child.model), await delivered.promise];
+  codes.push(await delivered.promise);
   assert(codes.every(code => mode === "on-host" ? code >= 400 : code === 200));
   console.log("P0-3", mode, "after refresh only (session, subagent, scheduler)", codes, "dispatch guard blocked 3/3");
   scheduled.stop(); roster.dispose(); await child.dispose(); await session.dispose(); storage.close();

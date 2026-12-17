@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { ClientContextScope, ClientEvent, ClientQueryRequest, ClientTransport, CommandName } from "@omp-studio/client-contract";
 import { parseClientCommandRequest, parseClientQueryRequest } from "@omp-studio/transport-desktop";
 import { listWslDistributions } from "./wsl.js";
-import { REMOTE_CHANNELS, remoteWorkspaceName, type RemoteConnectionProfile, type RemoteCredentials } from "./shared.js";
+import { REMOTE_CHANNELS, remoteWorkspaceName, type RemoteConnectionProfile, type RemoteCredentials, type GatewaySelection } from "./shared.js";
 import type { LiveRemote, RemoteConnectionManager } from "./manager.js";
 import { RemoteOperationError } from "./wire.js";
 import { desktopText, onDesktopLanguageChange } from "../desktop-language-shared.js";
@@ -100,6 +100,8 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
   };
   handle(REMOTE_CHANNELS.wslDistributions, listWslDistributions);
   handle(REMOTE_CHANNELS.ensureWsl, distro => manager.ensureWsl(String(distro)));
+  handle(REMOTE_CHANNELS.gatewayCandidates, id => manager.gatewayCandidates(idOf(id)));
+  handle(REMOTE_CHANNELS.gatewayDecide, (id, selection) => manager.gatewayDecide(idOf(id), selection as GatewaySelection));
   handle(REMOTE_CHANNELS.list, () => manager.list());
   handle(REMOTE_CHANNELS.save, profile => manager.save(profile as Omit<RemoteConnectionProfile, "id"> & { id?: string }));
   handle(REMOTE_CHANNELS.remove, async id => {
@@ -124,7 +126,7 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
       });
       const confirmed = options.confirmDeployment ? await Promise.race([options.confirmDeployment(manager.profile(target)), cancelled]) : true;
       if (!confirmed || attempt.controller.signal.aborted || disposed) throw new Error(desktopText("连接已取消", "Connection cancelled"));
-      await manager.connect(target, credentials, attempt.controller.signal);
+      await manager.connect(target, credentials, attempt.controller.signal, true);
     } finally {
       stopWaiting?.();
       if (connecting.get(target) === attempt) connecting.delete(target);

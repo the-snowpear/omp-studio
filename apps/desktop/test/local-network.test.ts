@@ -151,3 +151,17 @@ test("direct connections use only the checked lookup results and never perform a
     assert.ok(pinned === "203.0.113.8" || Array.isArray(pinned) && pinned.length === 1 && pinned[0].address === "203.0.113.8");
   } finally { context.mock.restoreAll(); syncBuiltinESMExports(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
+
+test("a model gateway host or wildcard is never a general-purpose public egress destination", async () => {
+  const proxy = await proxyFixture();
+  try {
+    let lookups = 0;
+    for (const host of ["127.99.17.42","0.0.0.0","::1","::","localhost","example.gateway.omp.invalid","EXAMPLE.gateway.omp.invalid."]) {
+      await assert.rejects(localNetworkConnect({host,port:3425},proxy.url,undefined,async () => {
+        lookups++; return [{address:"203.0.113.10",family:4}];
+      }),{code:"PRIVATE_NETWORK_DESTINATION"});
+    }
+    assert.equal(lookups,0);
+    assert.equal(proxy.requests.length,0);
+  } finally { await proxy.close(); }
+});

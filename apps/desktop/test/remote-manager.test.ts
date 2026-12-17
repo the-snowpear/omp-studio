@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+import { connectRemoteServices } from "../src/remote/connected-services.js";
+import { LocalCredentialVault } from "../src/remote/local-vault.js";
+import { RemotePeer, REMOTE_PROTOCOL_VERSION } from "../src/remote/wire.js";
+import { SshRemoteTransport } from "../src/remote/transport.js";
+import type { RemoteProvisioning } from "../src/remote/provisioning.js";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import type { WorkspaceId } from "@omp-studio/client-contract";
@@ -158,4 +165,87 @@ test("remote bookmarks survive restart and profile edits until forgotten or the 
     await reloaded.remove(wsl.id);
     assert.deepEqual((await new RemoteConnectionManager(path, root).list()).profiles.map(profile => profile.id), [ssh.id]);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+for (const kind of ["ssh", "wsl"] as const) test(kind + " confirms and provisions before bootstrap; skipping and unattended reattachment stay usable", {timeout:15000}, async t => {
+  const root = await mkdtemp(join(tmpdir(),"remote-managed-"));
+  const calls: string[] = [];
+  const snapshots: RemoteProvisioning[] = [];
+  const peers: RemotePeer[] = [];
+  let supported = true;
+  const vault = new LocalCredentialVault({agentDirectory:() => root,brokerFile:async () => join(root,"broker.json"),runtimeExecutable:async () => ""});
+  vault.nativeKeys = async () => new Map([["magpie","native-secret"]]);
+  await writeFile(join(root,"models.yml"), JSON.stringify({providers:{
+    magpie:{baseUrl:"http://127.0.0.1:3425/v1",api:"openai-responses",apiKey:"host-secret"},
+    second:{baseUrl:"https://localhost:4555/api",api:"openai-completions"},
+    public:{baseUrl:"https://public.example/v1",api:"openai-completions"},
+  }}));
+  const manager: RemoteConnectionManager = new RemoteConnectionManager(join(root,"profiles.json"),root,{
+    probeRemote:async () => ({platform:"linux",arch:"x64",home:"/home/test",node:"/bin/node",version:"22",root:"/remote"}),
+    deployRemote:async () => ({entry:"/remote/host.mjs",state:"/remote/state",bundleVersion:"test"}),
+    attachRemote:async (_profile,_env,_installation,_signal,_auth,_attachment,network) => {
+      calls.push(network ? "channel" : "control");
+      const a = new PassThrough(), b = new PassThrough();
+      const server = new RemotePeer(a,b);
+      peers.push(server);
+      const transport = new SshRemoteTransport(new RemotePeer(b,a));
+      transport.hello = { protocolVersion:REMOTE_PROTOCOL_VERSION, platform:"linux", arch:"x64", bundleVersion:"test",
+        instanceId:"running", remoteTargetId:"installed", capabilities:supported ? ["modelGateway.v1"] : [] };
+      server.handle(async (method,input) => {
+        calls.push(method);
+        if (method === "provisioning.apply") {
+          snapshots.push(input as RemoteProvisioning);
+          return {applied:true,runtimeRefresh:"not-needed"};
+        }
+        return {};
+      });
+      return transport;
+    },
+    createPasswordAuthentication:async () => { throw new Error("not needed"); },
+  },root,undefined,{ connected:(id,remote,signal,report) =>
+    connectRemoteServices(manager,id,remote,signal,report,vault,async () => "DIRECT") });
+  t.after(async () => {
+    await manager.close(); vault.close(); for (const peer of peers) peer.close();
+    await rm(root,{recursive:true,force:true});
+  });
+  const {id} = await manager.save({kind,host:"dev",name:"Dev",...(kind === "wsl" && {distro:"Ubuntu"})});
+  const first = manager.connect(id,undefined,undefined,true);
+  for (let i=0;i<150 && !(await manager.list()).statuses[0]?.gatewayPrompt;i++) await delay(10);
+  const review = await manager.gatewayCandidates(id);
+  assert.equal(review.candidates.length,2);
+  assert(review.candidates.every(item => item.state === "pending"));
+  assert.deepEqual(calls,["control","channel","network.configure","provisioning.apply"]);
+  assert.deepEqual(snapshots[0]?.settings.disabledProviders,["magpie","second"]);
+  assert.doesNotMatch(JSON.stringify(snapshots[0]),/host-secret|native-secret|3425|4555/);
+  assert.match(snapshots[0]!.modelsYml,/public\.example/);
+  await manager.gatewayDecide(id,{version:review.version,decisions:[]});
+  await first;
+  assert(calls.indexOf("bootstrap") > calls.indexOf("provisioning.apply"));
+  assert.equal((await manager.list()).statuses[0]?.state,"connected");
+  await manager.disconnect(id);
+  await manager.connect(id);
+  assert.equal((await manager.list()).statuses[0]?.gatewayPrompt,undefined);
+  assert.equal((await manager.list()).statuses[0]?.gateway?.[0]?.state,"pending");
+
+  const current = await manager.gatewayCandidates(id);
+  const selected = await manager.gatewayDecide(id,{version:current.version,decisions:[
+    {providerId:"magpie",choice:"on-host"},{providerId:"second",choice:"disabled"},
+  ]});
+  assert.equal(selected.candidates[0]?.choice,"on-host");
+  assert.doesNotMatch(JSON.stringify(selected),/secret|routeId|brokerToken/);
+  assert.match(snapshots.at(-1)!.modelsYml,/gateway\.omp\.invalid/);
+  assert.doesNotMatch(snapshots.at(-1)!.modelsYml,/host-secret|native-secret|3425/);
+  const previous = snapshots.at(-1)!;
+  await manager.disconnect(id);
+  await manager.connect(id,undefined,undefined,true);
+  assert.equal(snapshots.at(-1)?.modelsYml,previous.modelsYml);
+  assert.notEqual(snapshots.at(-1)?.bindings?.[0]?.routeId,previous.bindings?.[0]?.routeId);
+  assert.notEqual(snapshots.at(-1)?.brokerToken,previous.brokerToken);
+  await manager.disconnect(id);
+  const count = snapshots.length;
+  supported = false;
+  await assert.rejects(manager.connect(id),/Host/);
+  assert.equal(snapshots.length,count);
+  await manager.remove(id);
+  assert.doesNotMatch(await readFile(join(root,"model-gateway.json"),"utf8"),/magpie|installed/);
 });

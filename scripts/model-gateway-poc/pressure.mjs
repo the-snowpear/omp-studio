@@ -22,13 +22,13 @@ const pending = new Map();
 const waiters = [];
 const sent = new Map();
 const publish = remote.publish.bind(remote);
-remote.publish = packet => {
+remote.publish = (packet, written) => {
   if (packet.kind === "data" && pending.has(packet.id)) {
     const bytes = (sent.get(packet.id) ?? 0) + Buffer.byteLength(packet.data, "base64");
     sent.set(packet.id, bytes);
     maxPerStream = Math.max(maxPerStream, bytes);
   }
-  publish(packet);
+  publish(packet, written);
 };
 local.onEvent(packet => {
   if (packet?.kind !== "data" || !pending.has(packet.id)) return;
@@ -83,4 +83,3 @@ try {
 } finally {
   receiver.close(); sender.close(); local.close(); remote.close();
 }
-

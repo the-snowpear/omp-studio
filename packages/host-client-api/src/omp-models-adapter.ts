@@ -62,6 +62,7 @@ import { deleteYamlRecordEntry, patchYamlRoot, replaceYamlRecordStrings, upsertY
 import { readProviderIconPreview } from "./provider-icon-preview.js";
 import { toClientError } from "./services.js";
 
+export { parseModelsYml } from "./models-yml.js";
 export { deleteYamlRecordEntry, upsertNestedRecordList, upsertYamlRecordEntry, upsertYamlStringList } from "./model-config-yaml.js";
 
 const execFileAsync = promisify(execFile);

@@ -20,7 +20,7 @@ import { remoteAuthority } from "./authority.js";
 import type { DesktopHostComposition } from "../types.js";
 import { remotePlatform, secureRemoteDirectory } from "./platform.js";
 import { RemoteNetworkProxy } from "./network-proxy.js";
-import { applyRemoteProvisioning, type RemoteProvisioning } from "./provisioning.js";
+import { RemoteProvisioner, type ProvisioningReceipt, type RemoteProvisioning } from "./provisioning.js";
 import { TransientMemoryCredentials, type MemoryCredentialEntry } from "../memory-credentials.js";
 import { timeTravelService, type TimeTravelSettings } from "../time-travel-service.js";
 
@@ -33,12 +33,20 @@ export interface RemoteHostOptions {
 export interface RemoteHost {
   updateTimeTravelSettings?(settings: TimeTravelSettings): Promise<void>;
   readonly network?: RemoteNetworkProxy;
-  provision?(input: RemoteProvisioning): Promise<void>;
+  provision?(input: RemoteProvisioning): Promise<ProvisioningReceipt>;
+  detachModels?(): void;
   replaceMemoryCredentials?(entries: MemoryCredentialEntry[]): void;
   readonly composition: DesktopHostComposition;
   workspacePath(workspaceId: string): string;
   registerWorkspace(path: string, name?: string): Promise<WorkspaceListReadModel>;
   close(): Promise<void>;
+}
+
+export function configureRemoteProxy(env: NodeJS.ProcessEnv, network: Pick<RemoteNetworkProxy, "modelProxyUrl" | "proxyUrl">): void {
+  for (const name of Object.keys(env)) if (/^PI_PROXY_|^no_proxy$/iu.test(name)) delete env[name];
+  env.PI_PROXY = network.modelProxyUrl;
+  for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) env[name] = network.proxyUrl;
+  env.NO_PROXY = "localhost,127.0.0.1,::1";
 }
 
 /** Headless composition shares domain services, never imports the Electron factory. */
@@ -47,8 +55,7 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
   const network = new RemoteNetworkProxy();
   await network.start();
   // These belong only to this private Host and its children, never the user's shell configuration.
-  for (const name of ["PI_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) process.env[name] = network.proxyUrl;
-  process.env.NO_PROXY = "localhost,127.0.0.1,::1";
+  configureRemoteProxy(process.env, network);
   const stateDirectory = resolve(options.stateDirectory);
   await secureRemoteDirectory(stateDirectory);
   const registry = new WorkspaceRegistry(join(stateDirectory, "workspaces.json"));
@@ -62,7 +69,24 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
     onDiagnostic: (info) => log.write(info.level, info.event, info.detail),
   });
   const memoryCredentials = new TransientMemoryCredentials();
-  const runtimes = createDesktopRuntimeSessionPort({ log, memoryCredentials, workspaces: registry, onCatalogMutated: hint => catalogIndex.notifyMutated(hint) });
+  const provisioner: RemoteProvisioner = new RemoteProvisioner(stateDirectory, network, async () => {
+    const workers = runtimes.listResidents?.().residents ?? [];
+    if (!workers.length) return "not-needed";
+    const results = await Promise.allSettled(workers.map(async worker => {
+      const session = runtimes.sessionFor?.(worker.sessionId);
+      const snapshot = session?.controller.publication()?.snapshot;
+      if (!session || !snapshot || !session.capabilityManifest()?.capabilities.some(item =>
+        item.id === "studio.modelGateway" && item.grade !== "unavailable")) return false;
+      const receipt = await session.controller.invoke({
+        type: "studio.request", runtimeEpoch: snapshot.runtimeEpoch,
+        requestId: randomUUID() as import("@omp-studio/studio-protocol").RequestId,
+        operation: { kind: "models.available.refresh", sessionId: snapshot.sessionId, provisioning: true },
+      });
+      return receipt.status === "completed";
+    }));
+    return results.every(result => result.status === "fulfilled" && result.value) ? "applied" : "pending-verification";
+  });
+  const runtimes = createDesktopRuntimeSessionPort({ log, remoteModels: provisioner.access, memoryCredentials, workspaces: registry, onCatalogMutated: hint => catalogIndex.notifyMutated(hint) });
   const runner = new HostProcessRunner();
   const queue = new GitWriteQueue();
   const pickDirectory = async (): Promise<undefined> => { throw new Error("Choose a remote directory with workspace.register"); };
@@ -132,7 +156,8 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
     return {
       updateTimeTravelSettings: async settings => { await timeTravelService(stateDirectory).updateSettings(settings); },
       network,
-      provision: input => applyRemoteProvisioning(stateDirectory, network.brokerUrl, input),
+      provision: input => provisioner.apply(input),
+      detachModels: () => provisioner.detach(),
       replaceMemoryCredentials: entries => memoryCredentials.replace(entries),
       composition: host,
       workspacePath(workspaceId) {
