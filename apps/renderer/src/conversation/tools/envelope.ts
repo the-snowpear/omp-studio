@@ -132,6 +132,7 @@ export interface NormalizedToolEnvelope {
   readonly isError: boolean;
   readonly xdevTool?: string;
   readonly args: Readonly<Record<string, JsonValue>>;
+  readonly argsPreview?: ToolView["argsPreview"];
   readonly argsComplete: boolean;
   readonly result: Readonly<Record<string, JsonValue>>;
   readonly textOutput: string | undefined;
@@ -207,9 +208,11 @@ function createEnvelope(tool: ToolView, parts?: ReadonlySet<ContentPart>): Norma
   const sanitizations = { ...tool.result?.sanitizations, ...(tool.argumentSanitization && { arguments: tool.argumentSanitization }) };
   return {
     tool, kind, status, isLive, restricted, args, result, textOutput,
+    ...(status === "running" && !restricted && projection !== "mcp-v1" && tool.presentation !== "reply" &&
+      !tool.result && textOutput === undefined && tool.argsPreview && { argsPreview: tool.argsPreview }),
     isError: status === "failed" || tool.result?.isError === true || result.isError === true ||
       (!isLive && kind === "bash" && typeof result.exitCode === "number" && result.exitCode !== 0),
-    argsComplete: !restricted && !xdevTool && tool.argumentsVerbatim === true && !tool.argumentSanitization &&
+    argsComplete: !restricted && !xdevTool && !tool.argsPreview && tool.argumentsVerbatim === true && !tool.argumentSanitization &&
       (!tool.truncated || parts?.has("arguments") === true) &&
       !tool.omittedFields?.some(field => field.location.part === "arguments"),
     ...(projection && { projection }), ...(xdevTool && { xdevTool }),

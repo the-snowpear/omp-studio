@@ -10,7 +10,7 @@ import type {
   JsonValue,
   OpaqueCursor,
 } from "@omp-studio/client-contract";
-import type { ToolOutputGap, ToolProjection, WorkTapeDetails, ConversationToolImage, StreamingAskPreview, TurnLatencyMeta, ConversationBranchNav, ConversationRootBranchNav, ConversationAtomReferences, RichTextPart } from "@omp-studio/studio-protocol";
+import type { ToolOutputGap, ToolProjection, WorkTapeDetails, ConversationToolImage, StreamingAskPreview, StreamingToolArgsPreview, TurnLatencyMeta, ConversationBranchNav, ConversationRootBranchNav, ConversationAtomReferences, RichTextPart } from "@omp-studio/studio-protocol";
 import type { ComposerDoc } from "../composer/types";
 import type { ConversationIdentity } from "./conversationHost";
 import type { UserMessageThumb, UserThumbMap } from "./userMessageThumbs";
@@ -30,6 +30,7 @@ type LiveOutput = {
   readonly startedAt?: string;
   readonly workTape?: WorkTapeDetails | undefined;
   readonly askPreview?: StreamingAskPreview;
+  readonly argsPreview?: StreamingToolArgsPreview | undefined;
   readonly images?: readonly ConversationToolImage[];
 };
 export type LiveTool = LiveOutput & { readonly invocationOrder?: number; readonly parentToolCallId?: string; readonly presentation?: "reply" | undefined; readonly replies?: readonly string[] | undefined; readonly toolCallId: string; readonly messageId: string; readonly turnId: string; readonly toolName: string; readonly arguments?: JsonValue; readonly output?: string; readonly truncated?: boolean; readonly result?: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly status: ToolStatus; readonly progress?: ToolProgress };
@@ -300,6 +301,7 @@ function toolViews(
         ...(tool.startedAt && { startedAt: tool.startedAt }),
         ...(tool.workTape && { workTape: tool.workTape }),
         ...(tool.askPreview && { askPreview: tool.askPreview }),
+        ...(tool.argsPreview && !result && tool.output === undefined && { argsPreview: tool.argsPreview }),
         ...(tool.images && { images: tool.images }),
         ...(tool.progress && { progress: tool.progress }),
       }),

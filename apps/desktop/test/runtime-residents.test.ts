@@ -4,13 +4,14 @@ import { test } from "node:test";
 import type { HostRuntimeHelloView } from "@omp-studio/host-client-api";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/studio-protocol";
 import type { DesktopChatWorkspace } from "../src/runtime-session-types.js";
-import { InMemorySessionLeaseStore } from "@omp-studio/studio-host";
+import { ConversationEventFanout, InMemorySessionLeaseStore } from "@omp-studio/studio-host";
 import type {
   CommandLedgerEntry,
   OperatorStateSnapshot,
   RuntimeEpoch,
   SessionId,
   StateVersion,
+  StudioEventEnvelope,
   StudioOperation,
   StudioReceipt,
 } from "@omp-studio/studio-protocol";
@@ -55,6 +56,7 @@ type FakePublication = {
 };
 
 function createHarness(options: {
+  conversation?: ConversationEventFanout;
   onPtyInputWait?: DesktopRuntimeSessionPortOptions["onPtyInputWait"];
   maxResidentSessions?: number;
   idleWorkerTtlMs?: number;
@@ -100,6 +102,7 @@ function createHarness(options: {
     const session = {
       controller: {
         publication: currentPublication,
+        onConversationEvent: options.conversation?.onEvent.bind(options.conversation),
         invoke: async (request: { requestId: string; operation: StudioOperation }): Promise<StudioReceipt> => {
           if (request.operation.kind === "permissions.mode.set") {
             const { persist } = request.operation;
@@ -264,6 +267,33 @@ test("resident projection prioritizes GUI interaction and plan review as waiting
   assert.equal(model.residents[0]?.phase, "waiting");
   assert.equal(model.residents[0]?.waitKind, "plan");
   await port.stop();
+});
+
+test("streaming arguments and clearing them never broadcast a resident change", async () => {
+  const conversation = new ConversationEventFanout();
+  const { port, publish } = createHarness({ conversation });
+  await port.start(context);
+  const changes: DesktopResidentsChange[] = [];
+  const detach = port.attachResidentsSink!(change => changes.push(change));
+  try {
+    publish("fresh-1", { isStreaming: true });
+    const before = changes.length;
+    for (let i = 1; i <= 256; i++) {
+      conversation.forward({
+        type: "studio.event", runtimeEpoch: 1, stateVersion: 1, eventSeq: i, occurredAt: new Date().toISOString(),
+        event: { kind: "conversation.tool.updated", sessionId: "fresh-1", messageId: "m", turnId: "t", toolCallId: "call",
+          updateMode: "append", argsPreview: i === 256 ? null : { key: "command", text: "echo " + i } },
+      } as StudioEventEnvelope);
+    }
+    assert.equal(conversation.snapshot("fresh-1" as SessionId).watermark, 256);
+    assert.equal(changes.length, before);
+    publish("fresh-1", { isStreaming: false });
+    assert.equal(changes.length, before + 1);
+  } finally {
+    detach();
+    await port.stop();
+    conversation.dispose();
+  }
 });
 
 test("resident changes expose terminal outcomes without copying background publications", async () => {

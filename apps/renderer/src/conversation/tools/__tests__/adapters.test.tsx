@@ -4,12 +4,15 @@ import type { JsonValue } from "@omp-studio/studio-protocol";
 import { I18nProvider } from "../../../i18n";
 import { PreviewModeProvider, PreviewSurface } from "../../../preview/PreviewContext";
 import { getNativeToolGallery, nativeToolBlocks } from "../../../preview/nativeToolGallery";
+import { getPreviewConvoLive } from "../../../preview/conversationFixtures";
+import { highlightPool } from "../../../highlight/service";
 import { ToolBody } from "../../ToolBody";
 import { SpillViewer } from "../../SpillLink";
 import { type ToolView, jsonRecord } from "../../conversationViewModel";
 import { compareChanges, type InlineRequest, type InlineResponse } from "../inlineDiff";
 import { useInlineDiff } from "../useInlineDiff";
 import { normalizeToolEnvelope } from "../envelope";
+import { extractChanges } from "../extractChanges";
 import { resolveToolKind } from "../registry";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState({}, "", "/"); });
@@ -101,6 +104,60 @@ describe("tool adapters", () => {
     render(<PreviewModeProvider>{surface(result("bash", { wallTimeMs: 431 }, "ls"))}</PreviewModeProvider>);
     expect(!!document.querySelector(".tc-head .tc-demo")).toBe(marks === "on");
     expect(screen.getByRole("button", { name: /Execution trace/ }).textContent?.includes("Demo")).toBe(marks === "on");
+  });
+
+  it.each(["host", "on", "off"])("renders a live argument tail without highlighting or losing card state (%s)", mode => {
+    const preview = mode !== "host";
+    window.history.replaceState({}, "", preview ? "?preview=1&marks=" + mode : "/");
+    const patch = getPreviewConvoLive(false).find(event => event.kind === "conversation.tool.updated" && event.argsPreview);
+    if (patch?.kind !== "conversation.tool.updated" || !patch.argsPreview) throw new Error("missing live fixture");
+    const argsPreview = { ...patch.argsPreview, truncated: true };
+    const tool: ToolView = { itemId: "m", toolCallId: "call", toolName: "edit", status: "running", arguments: {}, argsPreview };
+    const highlight = vi.spyOn(highlightPool, "request");
+    const view = (lang: "zh" | "en") => <PreviewModeProvider switchEnabled={false}>
+      <I18nProvider forcedLanguage={lang}><ToolBody tool={tool} follow={false} /></I18nProvider>
+    </PreviewModeProvider>;
+    const mounted = render(view("zh"));
+    const body = mounted.container.querySelector(".tc-args-preview");
+    fireEvent.click(screen.getByRole("button", { name: "展开更高" }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭自动折行" }));
+    for (const lang of ["zh", "en", "zh"] as const) {
+      mounted.rerender(view(lang));
+      expect(mounted.container.querySelector(".tc-frame.is-raised:not(.is-wrapped)")).toBeTruthy();
+      expect(mounted.container.querySelector(".tc-args-preview")).toBe(body);
+      expect(body?.textContent).toBe(argsPreview.text);
+      expect(mounted.container.textContent).toContain(lang === "zh" ? "正在生成参数" : "Writing parameters");
+      expect(mounted.container.textContent).toContain(lang === "zh" ? "仅显示末尾 32 KiB" : "Showing the last 32 KiB");
+      expect(mounted.container.textContent).toContain("src/index.ts");
+      expect(!!mounted.container.querySelector(".tc-demo")).toBe(mode === "on");
+    }
+    expect(highlight).not.toHaveBeenCalled();
+    highlight.mockRestore();
+    expect(extractChanges(tool)).toEqual([]);
+  });
+
+  it("keeps Bash generation out of drafts and switches the mounted card to authoritative content", () => {
+    const tool: ToolView = { toolCallId: "bash", toolName: "bash", status: "running",
+      arguments: { command: "earlier" }, argumentsVerbatim: true, argsPreview: { key: "command", text: "echo unfinished" } };
+    const env = normalizeToolEnvelope(tool);
+    expect(env.argsComplete).toBe(false);
+    expect(env.textOutput).toBeUndefined();
+    expect(env.args).toEqual({ command: "earlier" });
+    const view = render(surface(tool));
+    const frame = view.container.querySelector(".tc-frame");
+    expect(frame?.textContent).toContain("echo unfinished");
+    expect(frame?.textContent).not.toContain("earlier");
+    expect(screen.queryByRole("button", { name: "Fill terminal draft" })).toBeNull();
+    for (const output of ["", "first line"]) {
+      view.rerender(surface({ ...tool, output }));
+      expect(view.container.querySelector(".tc-frame")).toBe(frame);
+      expect(frame?.querySelector(".tc-args-preview")).toBeNull();
+      expect(frame?.textContent).toContain(output);
+    }
+    view.rerender(surface({ ...tool, ...result("bash", { exitCode: 0 }, "done") }));
+    expect(frame?.textContent).toContain("done");
+    expect(frame?.textContent).not.toContain("echo unfinished");
+    expect(frame?.querySelector(".tc-args-context")).toBeNull();
   });
 
   it("switches the shell cause and child outcomes without translating the underlying errors", () => {

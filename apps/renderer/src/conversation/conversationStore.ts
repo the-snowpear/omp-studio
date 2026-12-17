@@ -481,8 +481,11 @@ export class ConversationStore {
           // cards missing from the final message, which can never receive a result.
           const callIds = new Set(update.item.content.flatMap(block => block.type === "toolCall" ? [block.toolCallId] : []));
           for (const [id, tool] of this.liveTools) {
-            if (tool.messageId === update.messageId && tool.turnId === update.turnId && tool.result === undefined && !callIds.has(tool.toolCallId) && !(tool.parentToolCallId && callIds.has(tool.parentToolCallId))) {
+            if (tool.messageId !== update.messageId || tool.turnId !== update.turnId) continue;
+            if (tool.result === undefined && !callIds.has(tool.toolCallId) && !(tool.parentToolCallId && callIds.has(tool.parentToolCallId))) {
               this.deleteLiveTool(id);
+            } else if (tool.argsPreview) {
+              this.setLiveTool(id, { ...tool, argsPreview: undefined }, this.toolOutputTails.get(id));
             }
           }
         }
@@ -517,6 +520,7 @@ export class ConversationStore {
         }
         this.setLiveTool(key, {
           ...existing,
+          argsPreview: undefined,
           argumentsVerbatim: update.argumentsVerbatim,
           toolProjection: update.toolProjection ?? existing?.toolProjection,
           startedAt: existing?.startedAt ?? update.startedAt,
@@ -553,6 +557,7 @@ export class ConversationStore {
         }
         this.setLiveTool(key, {
           ...tool, ...text, jobId: update.jobId ?? tool.jobId,
+          ...(update.argsPreview !== undefined && { argsPreview: update.argsPreview ?? undefined }),
           workTape: mergeLiveTape(tool.workTape, update),
           toolProjection: update.toolProjection ?? tool.toolProjection,
           ...(update.metadataTruncated && { metadataTruncated: true }),
@@ -582,7 +587,7 @@ export class ConversationStore {
         }
         // Keep the settled result until its owner can absorb it. Never seed the
         // live log with a background start receipt, even on older append-only hosts.
-        const updatedTool = { ...tool, result, jobId: jobId ?? tool.jobId, status: toolResultStatus(result) };
+        const updatedTool = { ...tool, argsPreview: undefined, result, jobId: jobId ?? tool.jobId, status: toolResultStatus(result) };
         if (pending || this.openTurnItems.get(tool.messageId) === tool.turnId
           || (this.liveMessages.has(tool.messageId) && !this.hasItem(tool.messageId))) {
           this.setLiveTool(key, updatedTool, pending ? this.toolOutputTails.get(key) : undefined);
@@ -737,7 +742,7 @@ export class ConversationStore {
       // only their non-terminal status is settled. Everything else is either
       // folded into a persisted item above or orphaned, and can go.
       if (!aborted || this.hasItem(tool.messageId) || !this.liveMessages.has(tool.messageId)) { this.deleteLiveTool(id); continue; }
-      if (tool.status === "running" || tool.status === "queued") this.setLiveTool(id, { ...tool, status: "aborted" });
+      if (tool.status === "running" || tool.status === "queued") this.setLiveTool(id, { ...tool, argsPreview: undefined, status: "aborted" });
     }
     for (const [itemId, owner] of this.openTurnItems) if (owner === turnId) this.openTurnItems.delete(itemId);
     this.markStructureChanged();

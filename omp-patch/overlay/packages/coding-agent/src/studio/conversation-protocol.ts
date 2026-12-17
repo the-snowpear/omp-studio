@@ -17,6 +17,7 @@ import {
 	type ConversationToolImage,
 	type JsonValue,
 	type StreamingAskPreview,
+	type StreamingToolArgsPreview,
 	type SessionTranscriptReadBlockInput,
 	type TranscriptContentCursor,
 } from "./generated/contracts/conversation";
@@ -32,6 +33,7 @@ export type {
 	ToolProjection,
 	ToolOutputGap,
 	ConversationToolImage,
+	StreamingToolArgsPreview,
 	JsonValue,
 	SessionTranscriptReadBlockInput,
 	TranscriptContentCursor,
@@ -149,6 +151,7 @@ export type ConversationRuntimeEvent =
 			toolProjection?: ToolProjection;
 			workTapeCleared?: readonly ("eval" | "program" | "changes")[];
 			askPreview?: StreamingAskPreview;
+			argsPreview?: StreamingToolArgsPreview | null;
 			images?: readonly ConversationToolImage[];
 			presentation?: "reply";
 			replies?: readonly string[];

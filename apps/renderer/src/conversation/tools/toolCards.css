@@ -75,6 +75,35 @@
 .tc-frame.is-raised .tc-viewport, .tc-viewport.think-scroll.is-raised { max-height: 65vh; }
 .tc-viewport.is-overflowing { mask-image: linear-gradient(to bottom, black calc(100% - 22px), transparent); }
 .tc-content { display: flow-root; min-width: 0; overflow-wrap: anywhere; }
+.tc-args-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-8);
+  padding: var(--sp-6) var(--sp-12);
+  border-block-end: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.tc-args-context code {
+  min-width: 0;
+  flex: 1 1 12em;
+  color: var(--text-2);
+  font: inherit;
+  font-family: var(--font-output-code);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container tool-card (max-width: 360px) {
+  .tc-args-context code { flex-basis: 100%; }
+}
+.tc-frame .tc-content > .tc-args-preview {
+  padding: var(--sp-8) var(--sp-12);
+  font-family: var(--font-output-code);
+  white-space: pre;
+  tab-size: 2;
+}
 .tc-frame .tc-content > * { min-width: 0; max-width: 100%; }
 .tc-frame .tc-content > :not(.tc-sticky-cmd, .codeblock, .tc-code, .tc-diff, .tc-tree, .tc-head-elided, .tc-json) {
   margin: var(--sp-8) var(--sp-10);
@@ -119,6 +148,12 @@
   background: color-mix(in srgb, var(--surface-2) 42%, var(--surface));
 }
 .tc-footer .md-omission { margin: 0; border: 0; border-radius: 0; background: transparent; }
+.tc-footer .tc-meta-line .md-resource {
+  min-width: 0;
+  margin-inline: 0;
+  font: inherit;
+  white-space: nowrap;
+}
 .tc-footer > * + * { border-block-start: 1px solid var(--border); }
 .tc-footer .tc-warning, .tc-meta-line {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8);

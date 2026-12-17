@@ -169,6 +169,23 @@ it("never revives a late expansion after a version switch, and restores a struct
   expect(view.container.textContent).not.toContain("summary");
 });
 
+it("follows a live argument preview in its read-only window and revokes it before execution", () => {
+  const { client, query } = connection();
+  const owner: ToolView = { itemId: "owner", toolCallId: "reused", toolName: "bash", status: "running", arguments: {} };
+  const show = (text: string) => body(client, { ...owner, argsPreview: { key: "command", text } });
+  const view = render(show("echo start"));
+  fireEvent.click(screen.getByRole("button", { name: "Open in a separate window" }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.querySelector(".md-document-text")?.textContent).toBe("echo start");
+  view.rerender(show("echo next"));
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect(dialog.querySelector(".md-document-text")?.textContent).toBe("echo next");
+  view.rerender(body(client, { ...owner, arguments: { command: "echo final" } }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.body.textContent).not.toContain("echo next");
+  expect(query).not.toHaveBeenCalled();
+});
+
 it("opens a read-only local viewer without another query or cache charge", async () => {
   const { client, query } = connection();
   const view = render(body(client, bash));

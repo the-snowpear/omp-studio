@@ -4,7 +4,7 @@ import { useI18n } from "../i18n";
 import { type ToolView } from "./conversationViewModel";
 import { normalizeToolEnvelope, type ToolBodyProps } from "./tools/envelope";
 import { createToolRegistry } from "./tools/registry";
-import { FallbackToolBody, RestrictedToolBody, ToolCardFrame, ToolCardLive, ToolMedia, TruncationMark } from "./tools/primitives";
+import { FallbackToolBody, RestrictedToolBody, ToolCardFrame, ToolCardLive, ToolCodeText, ToolMedia, TruncationMark } from "./tools/primitives";
 import { ConfigBody, DocumentationBody, ReadBody, WriteBody } from "./tools/adapters/filesystem";
 import { AstEditBody, EditBody, ResolveBody } from "./tools/adapters/edit";
 import { FindBody, GlobBody, GrepBody } from "./tools/adapters/search";
@@ -54,7 +54,8 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
   return (
     <ToolCardLive.Provider value={follow ?? env.isLive}>
       <ToolCardFrame env={env} slots={slots} follow={follow ?? env.isLive}>
-        {tool.status === "running" && tool.askPreview ? <div className="tc-ask-preview" aria-live="polite">
+        {env.argsPreview ? <ToolCodeText text={env.argsPreview.text} language={env.kind} className="tc-args-preview" disabled />
+          : tool.status === "running" && tool.askPreview ? <div className="tc-ask-preview" aria-live="polite">
           <strong>{tool.askPreview.title ?? t("r195.ask.preview")}</strong>
           {tool.askPreview.questions.map(question => <div key={question.id}>
             <p>{question.prompt}</p>

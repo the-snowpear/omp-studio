@@ -60,7 +60,8 @@ function CardStatus({ env }: ToolBodyProps) {
   const { result, status, isLive, isError } = env;
   const time = isLive ? undefined : toolDuration(env);
   const code = env.kind === "bash" ? result.exitCode ?? result.exit : undefined;
-  const label = result.timedOut ? t("toolCard.timeout") : !isLive && typeof code === "number" ? t("toolCard.exitCode", { code })
+  const label = env.argsPreview ? t("toolCard.generatingArgs")
+    : result.timedOut ? t("toolCard.timeout") : !isLive && typeof code === "number" ? t("toolCard.exitCode", { code })
     : statusLabel(isError ? "failed" : status, resolvedLanguage === "zh");
   const tone = isError ? "error" : isLive ? "live" : status === "succeeded" && !result.timedOut ? "done" : "muted";
   const notes = Object.values(env.sanitizations ?? {});
@@ -110,12 +111,13 @@ export function ToolCardFrame({ env, slots, children, follow }: ToolBodyProps & 
   const [wrap, setWrap] = useState(true);
   const [editing, setEditing] = useState(false);
   const access = useTranscriptContent();
-  const { openInline, window } = useInlineDocument();
-  const copy = useCallback(() => publicCardText(env), [env]);
+  const { openInline, window } = useInlineDocument(env.argsPreview);
+  const copy = useCallback(() => env.argsPreview?.text ?? publicCardText(env), [env]);
   const command = env.kind === "bash" && env.argsComplete && !env.decline && env.projection !== "mcp-v1"
     ? bashCommand(env.args) : undefined;
   const fields = slots.filter(slot => slot.target);
   const open = () => {
+    if (env.argsPreview) return openInline({ ...cardDocument(env, env.argsPreview.text), generatingArgs: true });
     const remote = fields.find(slot => slot.readable && slot.target?.location.part === "output")
       ?? fields.find(slot => slot.readable && slot.target?.location.part === "data")
       ?? fields.find(slot => slot.readable && slot.large);
@@ -134,6 +136,10 @@ export function ToolCardFrame({ env, slots, children, follow }: ToolBodyProps & 
         </CardActions>
       </div>
       <ToolNotice env={env} />
+      {env.argsPreview && (env.argsPreview.targetPath || env.argsPreview.truncated) && <div className="tc-args-context">
+        {env.argsPreview.targetPath && <code title={env.argsPreview.targetPath}>{env.argsPreview.targetPath}</code>}
+        {env.argsPreview.truncated && <span>{t("toolCard.argsTail")}</span>}
+      </div>}
       {editing && command && <TerminalDraft initial={command} onClose={() => setEditing(false)} />}
       <ToolViewport follow={follow}>{children}</ToolViewport>
       <ToolOutputMetaFooter env={env}>{fields.length ? fields.map(slot =>

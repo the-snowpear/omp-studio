@@ -76,7 +76,9 @@ export function TranscriptDocument({ access, target, inline, visible, onClose }:
             () => {}, () => setRect(current));
         }}>
         <div className="md-document-actions">
-          {inline ? <span className="md-page-range ellipsis">{inline.subtitle}</span> : <>
+          {inline ? <span className="md-page-range ellipsis">
+            {inline.generatingArgs && <>{t("toolCard.generatingArgs")}{inline.subtitle && " · "}</>}{inline.subtitle}
+          </span> : <>
           <button type="button" className="icon-btn" disabled={busy || !history.length} aria-label={t("content.previousPage")}
             onClick={() => step(history.at(-1)!, history.slice(0, -1))}><Icon name="chevron-l" /></button>
           <span>{t("content.page", { page: history.length + 1 })}</span>
@@ -87,7 +89,7 @@ export function TranscriptDocument({ access, target, inline, visible, onClose }:
           })}</span></>}
           <button className="icon-btn" type="button" aria-pressed={wrap} aria-label={t(wrap ? "content.noWrap" : "content.wrap")}
             onClick={() => setWrap(!wrap)}><Icon name="wrap" /></button>
-          <CopyControl value={inline?.text ?? page?.text ?? ""} label={t(inline ? "content.copyFull" : "content.copyPage")} disabled={!inline && !page} />
+          <CopyControl value={inline?.text ?? page?.text ?? ""} label={t(inline?.generatingArgs ? "toolCard.copy" : inline ? "content.copyFull" : "content.copyPage")} disabled={!inline && !page} />
         </div>
         {busy && <div className="md-document-status" role="status">{t("content.loading")}
           <button className="btn small ghost" type="button" onClick={cancel}>{t("content.cancel")}</button></div>}

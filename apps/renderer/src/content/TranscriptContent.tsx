@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { toolSummaryOnly, type TimelineRow, type ToolStatus } from "../conversation/conversationViewModel";
 import { onAuthorityReset } from "../conversationWorkspace/projectReads";
 import type { SessionId, StudioClient } from "@omp-studio/client-contract";
-import type { AgentId, ToolProjection, TranscriptContentCursor } from "@omp-studio/studio-protocol";
+import type { AgentId, StreamingToolArgsPreview, ToolProjection, TranscriptContentCursor } from "@omp-studio/studio-protocol";
 import { createConversationSource, type ConversationSourceClient } from "../conversation/conversationSource";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
@@ -13,6 +13,7 @@ import { TranscriptDocument } from "./blocks/TranscriptDocument";
 type LoadContent = (cursor: TranscriptContentCursor, signal: AbortSignal) => Promise<void>;
 export type InlineDocument = {
   title: string; subtitle?: string; text: string; language?: string;
+  generatingArgs?: true;
   owner?: { itemId: string; toolCallId: string; status: ToolStatus; projection?: ToolProjection };
 };
 
@@ -29,12 +30,19 @@ export type ReadAccess = {
 
 const LocalDocument = createContext<((document: InlineDocument) => void) | null>(null);
 
-export function useInlineDocument() {
+function previewDocument(document: InlineDocument, preview?: StreamingToolArgsPreview): InlineDocument | undefined {
+  if (!document.generatingArgs) return document;
+  if (preview) return { ...document, text: preview.text, subtitle: preview.targetPath ?? "" };
+}
+
+export function useInlineDocument(preview?: StreamingToolArgsPreview) {
   const shared = useContext(LocalDocument);
   const [local, setLocal] = useState<InlineDocument>();
+  const current = local && previewDocument(local, preview);
+  useLayoutEffect(() => { if (local && !current) setLocal(undefined); }, [local, current]);
   return {
     openInline: shared ?? setLocal,
-    window: local && <TranscriptDocument access={null} inline={local} visible onClose={() => setLocal(undefined)} />,
+    window: current && <TranscriptDocument access={null} inline={current} visible onClose={() => setLocal(undefined)} />,
   };
 }
 
@@ -51,10 +59,12 @@ function documentTool(rows: readonly TimelineRow[], itemId: string, toolCallId: 
   }
 }
 
-function inlineCurrent({ owner }: InlineDocument, rows?: readonly TimelineRow[]) {
-  if (!owner || !rows) return true;
+function currentInlineDocument(document: InlineDocument, rows?: readonly TimelineRow[]) {
+  const { owner } = document;
+  if (!owner || !rows) return document;
   const tool = documentTool(rows, owner.itemId, owner.toolCallId);
-  return tool && tool.status === owner.status && (tool.result?.toolProjection ?? tool.toolProjection) === owner.projection;
+  if (!tool || tool.status !== owner.status || (tool.result?.toolProjection ?? tool.toolProjection) !== owner.projection) return;
+  return previewDocument(document, tool.argsPreview);
 }
 
 /** A detached document can outlive its virtualized card. Follow the canonical
@@ -104,7 +114,7 @@ export function TranscriptContentProvider({ children, client, sessionId, agentId
     };
   }, [client, sessionId, agentId, childSessionId, loadContent, live, generation, openInline]);
   const key = access?.key;
-  const local = inline && inlineCurrent(inline, rows) ? inline : undefined;
+  const local = inline && currentInlineDocument(inline, rows);
   const document = viewer && viewer.key === key ? documentTarget(viewer.target, rows) : undefined;
   useLayoutEffect(() => {
     if (!key || !client) return;

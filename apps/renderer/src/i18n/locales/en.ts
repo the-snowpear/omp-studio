@@ -4,6 +4,8 @@ import type { LocaleDictionary } from "./zh";
 export const en: LocaleDictionary = {
   chatComposer: chatComposerEn,
   toolCard: {
+    generatingArgs: "Writing parameters",
+    argsTail: "Showing the last 32 KiB",
     coverage: { complete: "Complete", partial: "Partial", unavailable: "Unavailable" },
     copy: "Copy card content",
     taller: "Expand height",

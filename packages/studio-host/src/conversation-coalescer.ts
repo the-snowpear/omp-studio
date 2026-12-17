@@ -7,7 +7,7 @@ export type ToolUpdate = Extract<ConversationRuntimeEvent, { kind: "conversation
 export function toolUpdateMetadata(previous: ToolUpdate | undefined, next: ToolUpdate): ToolUpdate {
   const { output: _text, ...event } = next;
   const patch: ToolUpdate = { ...event, ...mergeWorkTape(previous, next) };
-  for (const key of ["presentation", "progress", "replies", "images", "askPreview", "toolProjection", "metadataTruncated"] as const) {
+  for (const key of ["presentation", "progress", "replies", "images", "askPreview", "argsPreview", "toolProjection", "metadataTruncated"] as const) {
     if (next[key] === undefined && previous?.[key] !== undefined) Object.assign(patch, { [key]: previous[key] });
   }
   if (next.updateMode === "append" && previous?.outputGap && !next.outputGap) patch.outputGap = previous.outputGap;

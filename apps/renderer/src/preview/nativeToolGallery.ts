@@ -1,6 +1,19 @@
-import { projectToolResultCore, type ConversationContentBlock, type JsonValue } from "@omp-studio/studio-protocol";
+import { projectToolResultCore, type ConversationContentBlock, type JsonValue, type StreamingToolArgsPreview } from "@omp-studio/studio-protocol";
 import { PREVIEW_COMPUTER_TOOL_MEDIA } from "./computerPreview";
 import { demoPath } from "./demoPaths";
+
+/** A generation sample belongs to the live demo only, never to a transcript. */
+export const previewEditArguments: StreamingToolArgsPreview = {
+  key: "input",
+  targetPath: "src/index.ts",
+  text: [
+    "*** Begin Patch",
+    "*** Update File: src/index.ts",
+    "@@",
+    '-export const port: number = "30141";',
+    "+export const port: number = 30141;",
+  ].join("\n"),
+};
 
 export type NativeToolSample = {
   readonly kind: string;

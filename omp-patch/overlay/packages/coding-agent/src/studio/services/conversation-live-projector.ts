@@ -6,6 +6,7 @@ import {
 } from "../generated/contracts/transcript-projection";
 import { sessionExecutionText } from "../generated/contracts/conversation";
 import { ConversationToolStream, type ToolSnapshot } from "./conversation-tool-stream";
+import { ConversationArgsPreview, pendingWriteArgs } from "./conversation-args-preview";
 import {
 	toolOwnerKey,
 	projectToolResultCore,
@@ -44,6 +45,7 @@ import {
 	type ConversationRuntimeEvent,
 	type ConversationToolProgress,
 	type JsonValue,
+	type StreamingToolArgsPreview,
 } from "../conversation-protocol";
 import {
 	projectAdvisorContent,
@@ -67,6 +69,7 @@ export const CONVERSATION_LIVE_COALESCE_CHAR_THRESHOLD = 64;
  */
 export const CONVERSATION_LIVE_TOOL_FLUSH_CHARS = 4 * 1024;
 export const CONVERSATION_LIVE_STATE_LIMIT = 256;
+const ARGS_PREVIEW_INTERVAL_MS = 150;
 
 export interface ConversationLiveClock {
 	nowMs(): number;
@@ -271,6 +274,7 @@ export class ConversationLiveProjector {
 	};
 	#lastFailure?: Extract<ConversationRuntimeEvent, { kind: "conversation.message.completed" }>;
 	readonly #toolPending = new Set<string>();
+	readonly #argsPreviews = new Map<string, ConversationArgsPreview>();
 	readonly #flows = new Map<string, ToolFlow>();
 	readonly #executionOwners = new Map<string, string>();
 	readonly #openMessages = new Map<string, OpenMessage>();
@@ -431,6 +435,7 @@ export class ConversationLiveProjector {
 				this.#onAgentStart();
 				return;
 			case "agent_pause":
+				this.#clearArgsPreviews();
 				this.#flushPending();
 				this.#continuationPending = true;
 				this.#openAssistantId = undefined;
@@ -450,6 +455,7 @@ export class ConversationLiveProjector {
 				else this.#onMessageEnd(event.message, event.studioEntryId);
 				return;
 			case "turn_end": {
+				this.#clearArgsPreviews();
 				const target = this.#captionTarget;
 				this.#captionTarget = undefined;
 				if (
@@ -483,6 +489,7 @@ export class ConversationLiveProjector {
 				this.#onToolEnd(event);
 				return;
 			case "manual_compaction_start":
+				this.#clearArgsPreviews();
 				this.#onCompactionStart("compact", event.studioEntryId);
 				return;
 			case "auto_compaction_start":
@@ -493,6 +500,7 @@ export class ConversationLiveProjector {
 				this.#onCompactionEnd(event);
 				return;
 			case "auto_retry_start":
+				this.#clearArgsPreviews();
 				this.#emitNotice("warning", `Retry ${event.attempt}/${event.maxAttempts}`, "retry");
 				return;
 			case "auto_retry_end":
@@ -552,6 +560,7 @@ export class ConversationLiveProjector {
 	}
 
 	#onAgentEnd(): void {
+		this.#clearArgsPreviews();
 		this.#confirmPending();
 		this.#flushPending(true);
 		const turnId = this.#ensureTurnId();
@@ -654,6 +663,10 @@ export class ConversationLiveProjector {
 		if (this.#turnAborted) return;
 		const open = this.#openAssistant();
 		if (open === undefined || open.completed || this.#completedMessageIds.has(open.messageId)) return;
+		if (stream.type === "error") {
+			this.#clearArgsPreviews(open);
+			return;
+		}
 		if (stream.type === "text_delta" || stream.type === "thinking_delta") {
 			const blockType = stream.type === "text_delta" ? "text" : "thinking";
 			this.#appendDelta(open, stream.contentIndex, blockType, stream.delta);
@@ -701,12 +714,17 @@ export class ConversationLiveProjector {
 		}
 		if (stream.type === "toolcall_start" || stream.type === "toolcall_delta") {
 			const call = message.content[stream.contentIndex];
-			if (call?.type === "toolCall" && call.name === "ask") {
-				const raw =
-					getStreamingPartialJson(call) ??
-					(open.rawReplyArgs.get(call.id) ?? "") + (stream.type === "toolcall_delta" ? stream.delta : "");
+			if (call?.type !== "toolCall") return;
+			const id = publicToolCallId(call.id, "").id;
+			if (!id) return;
+			const key = toolOwnerKey(open.messageId, id);
+			const delta = stream.type === "toolcall_delta" ? stream.delta : "";
+			const active = this.#argsPreviews.get(key);
+			if (active && (active.name !== call.name || call.namespace)) this.#finishArgsPreview(key);
+			if (call.name === "ask") {
+				const raw = getStreamingPartialJson(call) ?? (open.rawReplyArgs.get(key) ?? "") + delta;
 				if (raw.length <= 128 * 1024) {
-					open.rawReplyArgs.set(call.id, raw);
+					this.#rememberBoundedMap(open.rawReplyArgs, key, raw);
 					const args = decodeStreamedToolArgs(raw, {
 						rawInput: false,
 						fullArgs: call.arguments,
@@ -714,25 +732,16 @@ export class ConversationLiveProjector {
 					});
 					this.#queueAsk(open, call, args.html, true);
 				}
+				return;
 			}
-			if (call?.type === "toolCall" && call.name === "write" && isReplyWrite(call.name, call.arguments) !== false) {
-				// Worker events omit provider-local Symbols. Their native deltas rebuild
-				// the same buffer, so a lagging provider parse cannot stall out:// prose.
-				const raw =
-					getStreamingPartialJson(call) ??
-					(open.rawReplyArgs.get(call.id) ?? "") + (stream.type === "toolcall_delta" ? stream.delta : "");
-				open.rawReplyArgs.set(call.id, raw);
-				const { __partialJson: _partial, ...args } = decodeStreamedToolArgs(raw, {
-					rawInput: false,
-					fullArgs: call.arguments,
-					streamingStringKeys: streamingStringKeysForTool(call.name, false),
-				});
-				this.#publishReplyWrite(open, { ...call, arguments: args });
-			}
+			if (call.namespace || !["write", "edit", "eval", "bash"].includes(call.name)) return;
+			this.#streamArgs(open, call, id, key, delta);
 			return;
 		}
 		if (stream.type === "toolcall_end") {
-			open.rawReplyArgs.delete(stream.toolCall.id);
+			const key = toolOwnerKey(open.messageId, publicToolCallId(stream.toolCall.id, "").id);
+			this.#finishArgsPreview(key);
+			open.rawReplyArgs.delete(key);
 			if (stream.toolCall.name === "ask")
 				this.#queueAsk(open, stream.toolCall, stream.toolCall.arguments.html, false);
 			this.#publishReplyWrite(open, stream.toolCall);
@@ -747,20 +756,97 @@ export class ConversationLiveProjector {
 		}
 	}
 
+	#streamArgs(open: OpenMessage, call: ToolCall, id: string, key: string, delta: string): void {
+		let preview = this.#argsPreviews.get(key);
+		if (call.name === "write") {
+			// Worker messages omit provider-local symbols. Retain the undecided
+			// prefix until the decoded path can exclude a formal reply.
+			const prior = open.rawReplyArgs.get(key) ?? "";
+			const reply = isReplyWrite(call.name, call.arguments);
+			const confirmedReply = reply === true || isReplyWriteCall(call.name, call.arguments);
+			if (confirmedReply || (!preview && reply === undefined)) {
+				const raw = getStreamingPartialJson(call) ?? prior + delta;
+				const { __partialJson: _partial, ...args } = decodeStreamedToolArgs(raw, {
+					rawInput: false,
+					fullArgs: call.arguments,
+					streamingStringKeys: streamingStringKeysForTool(call.name, false),
+				});
+				if (confirmedReply || isReplyWrite(call.name, args) !== false || isReplyWriteCall(call.name, args)) {
+					this.#finishArgsPreview(key);
+					this.#rememberBoundedMap(open.rawReplyArgs, key, pendingWriteArgs(raw));
+					this.#publishReplyWrite(open, { ...call, arguments: args });
+					return;
+				}
+			}
+			delta = prior + delta;
+			open.rawReplyArgs.delete(key);
+		}
+		if (!preview) {
+			if (this.#flows.has(key) || this.#completedToolIds.has(key)) return;
+			if (this.#argsPreviews.size >= CONVERSATION_LIVE_STATE_LIMIT) return;
+			preview = new ConversationArgsPreview(open.messageId, open.turnId, id, call.name);
+			this.#argsPreviews.set(key, preview);
+		}
+		preview.append(call, delta);
+		if (preview.timer === undefined) this.#publishArgsPreview(key, preview);
+	}
+
+	#publishArgsPreview(key: string, preview: ConversationArgsPreview): void {
+		if (this.#argsPreviews.get(key) !== preview) return;
+		preview.timer = undefined;
+		const delay = preview.lastSent + ARGS_PREVIEW_INTERVAL_MS - this.#clock.nowMs();
+		if (delay > 0) {
+			preview.timer = this.#clock.setTimer(() => this.#publishArgsPreview(key, preview), delay);
+			return;
+		}
+		const argsPreview = preview.read();
+		if (!argsPreview) return;
+		const { messageId, turnId, toolCallId, name } = preview;
+		if (!this.#previewFlow(key, messageId, turnId, toolCallId, name)) return;
+		preview.lastSent = this.#clock.nowMs();
+		this.#emitArgsPreview(preview, argsPreview);
+	}
+
+	#finishArgsPreview(key: string, notify = true): void {
+		const preview = this.#argsPreviews.get(key);
+		if (!preview) return;
+		this.#argsPreviews.delete(key);
+		if (preview.timer !== undefined) this.#clock.clearTimer(preview.timer);
+		if (notify && preview.lastSent !== -Infinity) this.#emitArgsPreview(preview, null);
+	}
+
+	// This independent metadata stream never enters the execution output cursor.
+	#emitArgsPreview(preview: ConversationArgsPreview, argsPreview: StreamingToolArgsPreview | null): void {
+		const { messageId, turnId, toolCallId } = preview;
+		this.#emit({
+			kind: "conversation.tool.updated",
+			sessionId: this.#sessionId,
+			messageId,
+			turnId,
+			toolCallId,
+			updateMode: "append",
+			argsPreview,
+		});
+	}
+
+	#clearArgsPreviews(open?: OpenMessage, notify = true): void {
+		for (const [key, preview] of this.#argsPreviews) {
+			if (!open || preview.messageId === open.messageId) this.#finishArgsPreview(key, notify);
+		}
+		if (open) open.rawReplyArgs.clear();
+		else for (const message of this.#openMessages.values()) message.rawReplyArgs.clear();
+	}
+
+	#previewFlow(key: string, messageId: string, turnId: string, toolCallId: string, toolName: string) {
+		if (!this.#flows.has(key)) this.#emitToolStarted({ messageId, turnId, toolCallId, toolName, args: {} });
+		return this.#flows.get(key);
+	}
+
 	#queueAsk(open: OpenMessage, call: ToolCall, html: unknown, partial: boolean): void {
 		if (typeof html !== "string" || !html) return;
 		const id = publicToolCallId(call.id, "").id;
 		if (!id) return;
-		const key = toolOwnerKey(open.messageId, id);
-		if (!this.#flows.has(key))
-			this.#emitToolStarted({
-				messageId: open.messageId,
-				turnId: open.turnId,
-				toolCallId: id,
-				toolName: call.name,
-				args: {},
-			});
-		const flow = this.#flows.get(key);
+		const flow = this.#previewFlow(toolOwnerKey(open.messageId, id), open.messageId, open.turnId, id, call.name);
 		if (!flow) return;
 		this.#queueTool(flow, { askPreview: streamingAskPreview(html.slice(0, 64 * 1024), partial) });
 	}
@@ -812,10 +898,10 @@ export class ConversationLiveProjector {
 					: [...this.#openMessages.values()].find(item => item.role === role && !item.completed);
 		}
 		if (open === undefined) return;
-		open.rawReplyArgs.clear();
+		this.#clearArgsPreviews(open);
 		this.#completeMessage(open, message, messageErrorOf(message));
 		if (isAssistant(message) && message.stopReason === "aborted") this.#turnAborted = true;
-		if (role === "assistant") this.#openAssistantId = undefined;
+		if (this.#openAssistantId === open.messageId) this.#openAssistantId = undefined;
 	}
 
 	#onToolStart(event: Extract<AgentSessionEvent, { type: "tool_execution_start" }>): void {
@@ -833,6 +919,9 @@ export class ConversationLiveProjector {
 			this.#diagnostic("dropped tool start with no owning assistant message");
 			return;
 		}
+		const key = toolOwnerKey(messageId, publicId);
+		this.#finishArgsPreview(key);
+		this.#openMessages.get(messageId)?.rawReplyArgs.delete(key);
 		if (!this.#emitToolStarted({ ...event, messageId, turnId })) return;
 		if (event.argumentsVerbatim) {
 			const full = sanitizeToolArguments(event.args, { complete: true, argumentsVerbatim: true });
@@ -897,6 +986,7 @@ export class ConversationLiveProjector {
 		const jobId = asyncJobId(partial.details);
 		const flow = this.#toolFor(event, jobId);
 		if (!flow || (this.#turnAborted && !flow.background)) return;
+		this.#finishArgsPreview(flow.key);
 		if (jobId) flow.jobId = jobId;
 		if (isSettledJobFrame(partial.details)) {
 			// A job may finish before execute() has returned its running receipt.
@@ -958,6 +1048,7 @@ export class ConversationLiveProjector {
 		if (!flow) return;
 		if (jobId) flow.jobId = jobId;
 		const { key, messageId, turnId, toolCallId, toolName } = flow;
+		this.#finishArgsPreview(key);
 		this.#flushPendingDeltas();
 		this.#flushPendingTool(key, true);
 		const background = asyncJobState(raw.details) === "running" && !event.isError;
@@ -1384,6 +1475,7 @@ export class ConversationLiveProjector {
 	}
 
 	#clearTerminalTurnState(): void {
+		this.#clearArgsPreviews();
 		this.#clearCoalesceTimer();
 		if (this.#turnId !== undefined) {
 			for (const [messageId, message] of this.#openMessages) {
@@ -1607,6 +1699,7 @@ export class ConversationLiveProjector {
 	}
 
 	#clearLiveState(): void {
+		this.#clearArgsPreviews(undefined, false);
 		this.projections.clear(this.#scope());
 		this.#captionTarget = undefined;
 		this.#lastFailure = undefined;

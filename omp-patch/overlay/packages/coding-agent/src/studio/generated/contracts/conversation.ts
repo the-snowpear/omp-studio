@@ -319,6 +319,14 @@ export interface RefusalDumpSummary {
 	readonly dumpPath?: string;
 }
 
+/** A public, display-only tail of an argument still being generated. */
+export interface StreamingToolArgsPreview {
+	readonly key: string;
+	readonly text: string;
+	readonly targetPath?: string;
+	readonly truncated?: boolean;
+}
+
 export interface StreamingAskPreview {
 	readonly title?: string;
 	readonly partial: boolean;
@@ -616,6 +624,8 @@ export type ConversationRuntimeEvent =
 			toolProjection?: ToolProjection;
 			workTapeCleared?: readonly ("eval" | "program" | "changes")[];
 			askPreview?: StreamingAskPreview;
+			/** A missing field preserves the preview. null ends it explicitly. */
+			argsPreview?: StreamingToolArgsPreview | null;
 			images?: readonly ConversationToolImage[];
 			presentation?: "reply";
 			replies?: readonly string[];

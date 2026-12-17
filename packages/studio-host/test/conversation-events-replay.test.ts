@@ -494,6 +494,52 @@ function replayFixture(incrementalToolReplay = true, backgroundCoalescing = fals
 }
 
 for (const incremental of [false, true]) for (const coalesce of [false, true]) {
+  test(`generation replay isolates owners and releases stale previews (${incremental}, ${coalesce})`, () => {
+    const { host, send, update, read, finish } = replayFixture(incremental, coalesce);
+    const start = { ...activeCall, kind: "conversation.tool.started" as const, toolName: "bash", startedAt: CREATED_AT };
+    const a = { key: "command", text: "still writing" };
+    const b = { key: "command", text: "another command" };
+    send(start);
+    send({ ...start, messageId: "second" });
+    update({ argsPreview: a });
+    update({ messageId: "second", argsPreview: b });
+    update({ workTapeCleared: ["program"] });
+    const fetch = (id = activeCall.messageId) => read().filter(e => e.kind === "conversation.tool.updated").find(e => e.messageId === id);
+    assert.deepEqual(fetch()?.argsPreview, a);
+    assert.equal(fetch()?.output, undefined);
+    assert.equal(host.getDiagnostics().toolChunks, 0);
+    assert.deepEqual(fetch("second")?.argsPreview, b);
+    update({ argsPreview: null });
+    update({ output: "first" });
+    assert.equal(fetch()?.argsPreview, null);
+    assert.equal(fetch()?.output, "first");
+    send({ ...start, messageId: "second", arguments: { command: "confirmed" } });
+    assert.equal(fetch("second")?.argsPreview, undefined);
+    update({ argsPreview: a });
+    finish("completed");
+    assert.equal(fetch(), undefined);
+    assert.equal(read().find(e => e.kind === "conversation.tool.completed")?.result.output, "first");
+    assert.ok(!JSON.stringify(read()).includes(a.text));
+    host.dispose();
+  });
+
+  test(`foreground barriers drop argument previews and retain other metadata (${incremental}, ${coalesce})`, () => {
+    for (const kind of ["conversation.turn.aborted", "conversation.turn.completed"] as const) {
+      const { host, send, update, progress } = replayFixture(incremental, coalesce);
+      send({ ...activeCall, kind: "conversation.tool.started", toolName: "edit", startedAt: CREATED_AT });
+      const argsPreview = { key: "input", text: "\0".repeat(32 * 1024), truncated: true };
+      update({ argsPreview, changesOmitted: 2 });
+      assert.deepEqual(progress()?.argsPreview, argsPreview);
+      const bytes = host.getDiagnostics().replayBytes!;
+      assert.ok(bytes >= Buffer.byteLength(JSON.stringify(argsPreview)));
+      send({ kind, sessionId: SESSION_ID, turnId: "A" });
+      assert.equal(progress()?.argsPreview, undefined);
+      assert.equal(progress()?.changesOmitted, 2);
+      assert.ok(host.getDiagnostics().replayBytes! < bytes - 32 * 1024);
+      host.dispose();
+    }
+  });
+
   test(`foreground survives an older job at three snapshot boundaries (incremental=${incremental}, coalesce=${coalesce})`, () => {
     const { host, send, finish, read, update } = replayFixture(incremental, coalesce);
     send({ ...activeCall, kind: "conversation.message.started", role: "assistant", createdAt: CREATED_AT });
@@ -548,6 +594,29 @@ for (const incremental of [false, true]) for (const coalesce of [false, true]) {
 }
 
 for (const incremental of [false, true]) {
+  test("an escape-heavy preview never evicts the execution baseline or overflows a replay frame (" + incremental + ")", () => {
+    const { host, send, update, progress } = replayFixture(incremental);
+    send({ ...activeCall, kind: "conversation.tool.started", toolName: "write", startedAt: CREATED_AT });
+    const argsPreview = { key: "content", text: "\0".repeat(32 * 1024), truncated: true };
+    update({ argsPreview });
+    const chunk = "\0".repeat(25_000);
+    for (let i = 0; i < 5; i++) update({ output: chunk });
+    const snapshot = host.snapshot(SESSION_ID);
+    assert.equal(snapshot.status, "complete");
+    for (const frame of snapshot.events) {
+      assert.ok(Buffer.byteLength(JSON.stringify(frame)) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+    }
+    const last = progress();
+    assert.equal(last.argsPreview, null);
+    assert.equal(last.metadataTruncated, true);
+    assert.equal(last.truncated, undefined);
+    assert.equal(last.output, chunk.repeat(5));
+    assert.equal(last.outputGap, undefined);
+    update({ output: " tail" });
+    assert.equal(progress().output, chunk.repeat(5) + " tail");
+    host.dispose();
+  });
+
   test(`metadata-only frames, tape clears and tail gaps survive replay without double counting (${incremental})`, () => {
     const { update, finish, progress, read, live } = replayFixture(incremental);
     finish("running", "started");

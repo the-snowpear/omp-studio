@@ -353,7 +353,7 @@ function ActionItem({ tool, open, onToggle, slot, showDetail = true, band = 0 }:
   const failed = env.isError;
   const active = running && kind === "task" ? collectAgents([tool])
     .filter(agent => ["starting", "running", "pending"].includes(agent.status)).length : 0;
-  const phase = workTape?.waitingPhase ?? workTape?.activeStep?.program ?? tool.progress?.message ??
+  const phase = env.argsPreview && !open ? t("toolCard.generatingArgs") : workTape?.waitingPhase ?? workTape?.activeStep?.program ?? tool.progress?.message ??
     (active ? t("toolCard.activeAgents", { count: active }) : undefined);
   const duration = !running && !queued && toolDuration(env);
   const diff = toolDiffStats(tool);

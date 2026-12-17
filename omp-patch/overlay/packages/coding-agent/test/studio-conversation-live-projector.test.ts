@@ -1,10 +1,12 @@
 import { OutputSink } from "../src/tools/streaming-output";
+import { homedir } from "node:os";
+import { setStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { StudioSessionTranscriptService } from "../src/studio/services/session-transcript-service";
 import type { SessionId } from "../src/studio/generated/contracts/ids";
 import { DeferredProjectionStore } from "../src/studio/services/deferred-projection-store";
 import { describe, expect, test } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, AssistantMessageEvent, UserMessage } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent, ToolCall, UserMessage } from "@oh-my-pi/pi-ai";
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
 import {
 	CONVERSATION_LIMITS,
@@ -1305,6 +1307,300 @@ describe("ConversationLiveProjector", () => {
 		).toHaveLength(2);
 		expect(events.some(event => event.kind === "conversation.tool.updated")).toBe(false);
 	});
+});
+
+function previewStream(name: string, args: Record<string, unknown> = {}) {
+	let now = 0;
+	const timers = new Map<() => void, number>();
+	let id = 0;
+	const events: ConversationRuntimeEvent[] = [];
+	const sent: number[] = [];
+	const projector = new ConversationLiveProjector({
+		sessionId: "session-1",
+		runtimeEpoch: 1,
+		reserveMessageId: () => "msg-" + ++id,
+		clock: {
+			nowMs: () => now,
+			nowIso: () => new Date(now).toISOString(),
+			setTimer(callback, delay) {
+				timers.set(callback, now + delay);
+				return callback;
+			},
+			clearTimer(timer) {
+				timers.delete(timer as () => void);
+			},
+		},
+	});
+	projector.onEvent(event => {
+		events.push(event);
+		if (event.kind === "conversation.tool.updated" && event.argsPreview) sent.push(now);
+	});
+	const tick = (ms: number) => {
+		now += ms;
+		for (const [callback, due] of timers) {
+			if (due > now) continue;
+			timers.delete(callback);
+			callback();
+		}
+	};
+	const call: ToolCall = { type: "toolCall", name, arguments: args, id: "same" };
+	const message = assistant([call]);
+	const start = () => {
+		projector.project({ type: "message_start", message });
+		projector.project(update(message, { type: "toolcall_start", contentIndex: 0, partial: message }));
+	};
+	const delta = (text: string) =>
+		projector.project(
+			update(message, {
+				type: "toolcall_delta",
+				contentIndex: 0,
+				delta: text,
+				partial: message,
+			}),
+		);
+	const updates = () => events.filter(event => event.kind === "conversation.tool.updated");
+	const previews = () => updates().flatMap(event => (event.argsPreview ? [event.argsPreview] : []));
+	start();
+	return { call, message, events, sent, tick, projector, start, delta, updates, previews };
+}
+
+describe("streamed argument previews", () => {
+	for (const [name, key] of [
+		["write", "content"],
+		["edit", "input"],
+		["edit", "_input"],
+		["eval", "code"],
+		["bash", "command"],
+	] as const) {
+		test(name + "." + key + " is a throttled public preview, independent of execution and output", () => {
+			const s = previewStream(name);
+			const path = homedir() + "/src/app.ts";
+			const args = { file_path: path, [key]: homedir() + "/project" };
+			s.delta(JSON.stringify(args).slice(0, -2));
+			s.tick(50);
+			s.delta(" A");
+			s.tick(99);
+			s.delta(" B");
+			expect(s.sent).toEqual([0]);
+			s.tick(1);
+			expect(s.sent).toEqual([0, 150]);
+			expect(s.previews()).toEqual([
+				{ key, targetPath: "~/src/app.ts", text: "~/project" },
+				{ key, targetPath: "~/src/app.ts", text: "~/project A B" },
+			]);
+			const starts = () => s.events.filter(event => event.kind === "conversation.tool.started");
+			expect(starts()).toHaveLength(1);
+			expect(starts()[0]?.arguments).toEqual({});
+			expect(starts()[0]?.argumentsVerbatim).toBeUndefined();
+			s.delta(" NEVER SENT");
+			const final = { [key]: "final", path: "src/app.ts" };
+			s.projector.project(
+				update(s.message, {
+					type: "toolcall_end",
+					contentIndex: 0,
+					toolCall: { ...s.call, arguments: final },
+					partial: s.message,
+				}),
+			);
+			expect(starts().at(-1)?.arguments).toEqual(final);
+			expect(starts().at(-1)?.argumentsVerbatim).toBeUndefined();
+			expect(s.updates().at(-1)?.argsPreview).toBeNull();
+			expect(s.updates().every(event => event.output === undefined)).toBe(true);
+			const execution = { toolCallId: s.call.id, toolName: name, args: final };
+			s.projector.project({ type: "tool_execution_start", ...execution, argumentsVerbatim: true });
+			expect(starts().at(-1)?.argumentsVerbatim).toBe(true);
+			s.projector.project({
+				type: "tool_execution_update",
+				...execution,
+				partialResult: { content: [{ type: "text", text: "first" }] },
+			});
+			s.tick(500);
+			expect(s.updates().at(-1)).toMatchObject({ output: "first", updateMode: "replace" });
+			expect(s.sent).toEqual([0, 150]);
+			s.projector.dispose();
+		});
+	}
+
+	test("a large worker JSON stream keeps the latest UTF-8 tail across escapes and later fields", () => {
+		const s = previewStream("write");
+		s.delta('{"path":"lib.ts","content":"start');
+		for (let i = 0; i < 256; i++) {
+			s.tick(50);
+			s.delta("a".repeat(4096) + i + "\\n");
+		}
+		s.delta('🌿终点","apiKey":"NEVER PUBLISH"}');
+		s.tick(150);
+		expect(s.sent.every((time, i) => i === 0 || time - s.sent[i - 1]! >= 150)).toBe(true);
+		expect(s.sent.length).toBeGreaterThan(80);
+		for (const frame of s.previews()) expect(Buffer.byteLength(frame.text)).toBeLessThanOrEqual(32 * 1024);
+		const last = s.previews().at(-1)!;
+		expect(last.truncated).toBe(true);
+		expect(Buffer.byteLength(last.text)).toBe(32 * 1024);
+		expect(last.text.endsWith("255\n🌿终点")).toBe(true);
+		expect(JSON.stringify(s.events)).not.toContain("NEVER PUBLISH");
+		s.projector.dispose();
+	});
+
+	test("rolling the private window never turns a split escape or the next field into command text", () => {
+		const s = previewStream("bash");
+		s.delta('{"env":{"TOKEN":"HIDDEN"},"command":"' + "\\\\".repeat(150_000) + "\\");
+		s.tick(50);
+		s.delta('nEND","description":"PRIVATE"}');
+		s.tick(100);
+		expect(s.previews().at(-1)).toEqual({
+			key: "command",
+			truncated: true,
+			text: "\\".repeat(32 * 1024 - 4) + "\nEND",
+		});
+		expect(JSON.stringify(s.events)).not.toMatch(/HIDDEN|PRIVATE/);
+		s.projector.dispose();
+	});
+
+	test("a multi-byte boundary keeps the last complete scalar with no replacement characters", () => {
+		const s = previewStream("eval");
+		s.delta('{"code":"' + "🌱".repeat(10_000) + "!");
+		expect(s.previews()[0]).toEqual({ key: "code", truncated: true, text: "🌱".repeat(8191) + "!" });
+		s.projector.dispose();
+	});
+
+	test("provider prefixes, split escapes and custom edit input keep their own latest text", () => {
+		const s = previewStream("edit");
+		setStreamingPartialJson(s.call, '{"_input":"part\\u4e');
+		s.delta("ignored");
+		setStreamingPartialJson(s.call, '{"_input":"part\\u4e2d\\nline');
+		s.delta("ignored");
+		s.tick(150);
+		expect(s.previews().map(p => p.text)).toEqual(["part", "part中\nline"]);
+		s.projector.dispose();
+		const custom = previewStream("edit");
+		custom.call.customWireName = "apply_patch";
+		custom.delta("*** Begin Patch\n");
+		expect(custom.previews()[0]).toEqual({ key: "input", text: "*** Begin Patch\n" });
+		custom.projector.dispose();
+	});
+
+	test("a reused id inside a second message does not steal a pending preview or its execution", () => {
+		const s = previewStream("bash");
+		s.delta('{"command":"first');
+		s.delta(" tail");
+		s.start();
+		s.delta('{"command":"second');
+		s.delta(" tail");
+		s.projector.project({
+			type: "tool_execution_start",
+			toolName: "bash",
+			messageId: "msg-1",
+			toolCallId: "same",
+			args: { command: "one" },
+		});
+		s.tick(150);
+		expect(s.updates().map(e => [e.messageId, e.argsPreview?.text ?? e.argsPreview])).toEqual([
+			["msg-1", "first"],
+			["msg-2", "second"],
+			["msg-1", null],
+			["msg-2", "second tail"],
+		]);
+		s.projector.dispose();
+	});
+
+	test("no candidate paths, out:// replies, MCP, unknown tools or nested lookalikes become parameter previews", () => {
+		for (const name of ["mcp__ops__bash", "server.write", "other", "ask", "write", "bash"]) {
+			const s = previewStream(name);
+			s.delta('{"meta":{"command":"not top level"},"content":"private","code":"private","input":"private"');
+			s.tick(200);
+			expect(s.previews()).toEqual([]);
+			s.projector.dispose();
+		}
+		const s = previewStream("write");
+		s.delta('{"content":"formal","path":"ou');
+		s.tick(200);
+		expect(s.updates()).toEqual([]);
+		s.delta('t://answer"}');
+		s.tick(200);
+		expect(s.previews()).toEqual([]);
+		expect(s.updates().at(-1)).toMatchObject({ presentation: "reply", output: "formal" });
+		s.projector.dispose();
+	});
+
+	test("content before a late path preserves an ordinary write's tail and a reply's head", () => {
+		for (const path of ["lib.ts", "out://answer"]) {
+			const s = previewStream("write");
+			s.delta('{"content":"HEAD' + "a".repeat(2 * 1024 * 1024) + "TAIL");
+			expect(s.updates()).toHaveLength(0);
+			s.delta('","path":"' + path + '"}');
+			s.projector.flush();
+			if (path === "lib.ts") {
+				expect(s.previews()[0]?.text.endsWith("TAIL")).toBe(true);
+				expect(s.previews()[0]?.targetPath).toBe(path);
+			} else {
+				expect(s.previews()).toHaveLength(0);
+				expect(s.updates()[0]?.output?.startsWith("HEAD")).toBe(true);
+				expect(s.updates()[0]?.presentation).toBe("reply");
+			}
+			s.projector.dispose();
+		}
+	});
+
+	test("a known reply or namespaced tool cannot publish a command or file preview", () => {
+		const reply = previewStream("write", { path: "out://answer" });
+		reply.delta('{"path":"file.ts","content":"not a file"}');
+		expect(reply.previews()).toEqual([]);
+		reply.projector.dispose();
+		const other = previewStream("bash");
+		other.call.namespace = "mcp_server";
+		other.delta('{"command":"not a native command"}');
+		expect(other.previews()).toEqual([]);
+		other.projector.dispose();
+	});
+
+	for (const boundary of [
+		"aborted",
+		"error",
+		"message_end",
+		"turn_end",
+		"agent_pause",
+		"agent_end",
+		"reset",
+		"rebind",
+		"dispose",
+	] as const) {
+		test(boundary + " cancels the trailing timer and drops the private prefix", () => {
+			const s = previewStream("eval");
+			s.delta('{"code":"first');
+			s.delta(" must not escape");
+			switch (boundary) {
+				case "aborted":
+				case "error":
+					s.projector.project(update(s.message, { type: "error", reason: boundary, error: s.message }));
+					break;
+				case "message_end":
+					s.projector.project({ type: boundary, message: assistant([], { stopReason: "aborted" }) });
+					break;
+				case "turn_end":
+					s.projector.project({ type: boundary, message: s.message, toolResults: [] });
+					break;
+				case "agent_end":
+					s.projector.project({ type: boundary, messages: [] });
+					break;
+				case "agent_pause":
+					s.projector.project({ type: boundary, messages: [], yielded: false, awaiting: false });
+					break;
+				case "reset":
+					s.projector.resetBranch(null);
+					break;
+				case "rebind":
+					s.projector.rebind(undefined, { sessionId: "other", runtimeEpoch: 2 });
+					break;
+				case "dispose":
+					s.projector.dispose();
+					break;
+			}
+			s.tick(500);
+			expect(s.previews().map(p => p.text)).toEqual(["first"]);
+			if (!["reset", "rebind", "dispose"].includes(boundary)) expect(s.updates().at(-1)?.argsPreview).toBeNull();
+			s.projector.dispose();
+		});
+	}
 });
 
 test("streams Ask's authored HTML questions and their diagrams before tool execution", () => {

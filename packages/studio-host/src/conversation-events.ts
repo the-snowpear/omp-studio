@@ -309,6 +309,9 @@ export class ConversationEventFanout {
         this.#rememberDelta(session, forward, event);
         return;
       case "conversation.message.completed":
+        for (const [id, slot] of session.tools) {
+          if (slot.messageId === event.messageId) this.#clearArgsPreview(session, `tool-updated:${id}`);
+        }
         this.#delete(session, `message-started:${event.messageId}`);
         for (const key of [...session.events.keys()]) {
           if (key.startsWith(`message-delta:${event.messageId}:`)) this.#delete(session, key);
@@ -325,6 +328,9 @@ export class ConversationEventFanout {
       case "conversation.turn.completed":
       case "conversation.turn.aborted":
         if (session.turnId !== turnId) return;
+        for (const [id, slot] of session.tools) {
+          if (slot.turnId === turnId) this.#clearArgsPreview(session, `tool-updated:${id}`);
+        }
         this.#releaseToolBuffers(session);
         this.#store(session, "turn-terminal", structuredClone(forward));
         return;
@@ -385,6 +391,7 @@ export class ConversationEventFanout {
     if (event.kind !== "conversation.tool.completed" && event.presentation) slot.presentation = event.presentation;
     const key = `tool-updated:${id}`;
     if (event.kind === "conversation.tool.started") {
+      this.#clearArgsPreview(session, key);
       this.#store(session, `tool-started:${id}`, structuredClone(forward));
       return;
     }
@@ -397,7 +404,8 @@ export class ConversationEventFanout {
     const receipt = session.events.get(completedKey)?.envelope.event;
     const running = job?.state === "running" && !event.result.isError;
     let completed = forward;
-    if (!running) {
+    if (running) this.#clearArgsPreview(session, key);
+    else {
       // Materialize the last actual progress before dropping the buffer. A
       // receipt can be displayed but must never form an append baseline.
       const last = session.events.get(key);
@@ -423,6 +431,16 @@ export class ConversationEventFanout {
     return completed;
   }
 
+  /** A refreshed start or a terminal barrier seals generation. Preserve any
+   * progress and its buffer, including the incremental JSON byte charge. */
+  #clearArgsPreview(session: ReplaySession, key: string): void {
+    const saved = session.events.get(key);
+    if (!saved || saved.envelope.event.kind !== "conversation.tool.updated" || !saved.envelope.event.argsPreview) return;
+    const { argsPreview: _preview, ...event } = saved.envelope.event;
+    const next = { ...saved, envelope: { ...saved.envelope, event } };
+    this.#store(session, key, next, utf8ByteLength(JSON.stringify(next)) + (session.toolBuffers.get(key)?.jsonBytes ?? 0));
+  }
+
   #rememberUpdate(session: ReplaySession, key: string, forward: StudioConversationForward, event: ToolUpdate, slot: ToolSlot) {
     const existing = session.events.get(key)?.envelope.event;
     const previous = existing?.kind === "conversation.tool.updated" ? existing : undefined;
@@ -430,27 +448,32 @@ export class ConversationEventFanout {
     if (slot.messageId) meta.messageId = slot.messageId;
     if (slot.jobId) meta.jobId = slot.jobId;
     if (slot.presentation) meta.presentation = slot.presentation;
+    // Reserve the wire envelope first, including escaped JSON payload bytes.
+    const cap = CONVERSATION_LIMITS.PAGE_MAX_BYTES - utf8ByteLength(JSON.stringify({ ...forward, envelope: { ...forward.envelope, event: {} } })) - 512;
+    meta.updateMode = "replace";
+    if (event.output === undefined && previous?.output === undefined) {
+      if (previous?.truncated) meta.truncated = true;
+      if (previous?.outputGap) meta.outputGap = previous.outputGap;
+      this.#store(session, key, { ...forward, envelope: { ...forward.envelope, event: fitUpdateMetadata(meta, cap) } });
+      return;
+    }
     let buffer = session.toolBuffers.get(key);
-    const hasOutput = event.output !== undefined || previous?.output !== undefined;
     if (!buffer) {
       buffer = new ReplayTextBuffer(CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES, meta.presentation === "reply" ? "head" : "tail");
       if (previous?.output !== undefined) buffer.replace(previous.output);
     }
     const replace = event.output !== undefined && event.updateMode === "replace";
     const clipped = replace ? buffer.replace(event.output!) : buffer.append(event.output ?? "");
-    // Reserve the wire envelope first, including escaped JSON payload bytes.
-    const cap = CONVERSATION_LIMITS.PAGE_MAX_BYTES - utf8ByteLength(JSON.stringify({ ...forward, envelope: { ...forward.envelope, event: {} } })) - 512;
     const escaped = buffer.limitJson(cap - 16 * 1024);
     const gap = advanceToolOutputGap(previous?.outputGap, event.outputGap, replace, buffer.droppedBytes);
     if (gap) meta.outputGap = gap;
     else delete meta.outputGap;
     if (clipped || escaped || (!replace && previous?.truncated)) meta.truncated = true;
-    meta.updateMode = "replace";
     const bounded = fitUpdateMetadata(meta, cap - buffer.jsonBytes);
     const incremental = this.options.incrementalToolReplay === true;
-    if (hasOutput && incremental) session.toolBuffers.set(key, buffer);
+    if (incremental) session.toolBuffers.set(key, buffer);
     const saved = { ...forward, envelope: { ...forward.envelope,
-      event: hasOutput ? { ...bounded, output: incremental ? "" : buffer.materialize() } : bounded } };
+      event: { ...bounded, output: incremental ? "" : buffer.materialize() } } };
     this.#store(session, key, saved, utf8ByteLength(JSON.stringify(saved)) + (incremental ? buffer.jsonBytes : 0));
   }
 

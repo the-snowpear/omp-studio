@@ -4,6 +4,8 @@ type DeepString<T> = { readonly [K in keyof T]: T[K] extends string ? string : D
 const zhRaw = {
   chatComposer: chatComposerZh,
   toolCard: {
+    generatingArgs: "正在生成参数",
+    argsTail: "仅显示末尾 32 KiB",
     coverage: { complete: "完整", partial: "部分", unavailable: "无法验证" },
     copy: "复制卡片内容",
     taller: "展开更高",

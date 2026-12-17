@@ -163,6 +163,32 @@ test("coalescing preserves UTF-8 and split surrogates when the replay tail slide
   assert.deepEqual(s.fanout.snapshot(sessionId).events[0]?.envelope.event, legacy.snapshot(sessionId).events[0]?.envelope.event);
 });
 
+test("background argument patches keep the last preview or clear across silent text and tape updates", () => {
+  const s = setup();
+  s.fanout.setVisibleSessions(new Set());
+  const append = (patch: Partial<Extract<ConversationRuntimeEvent, { kind: "conversation.tool.updated" }>>) => s.send({
+    kind: "conversation.tool.updated", sessionId, turnId: "turn", toolCallId: "shared", messageId: "A", updateMode: "append", ...patch,
+  });
+  const preview = { key: "input", text: "new" };
+  append({ argsPreview: { ...preview, text: "old" } });
+  append({ argsPreview: null });
+  append({ argsPreview: preview, waitingPhase: "waiting" });
+  append({ output: "first", workTapeCleared: ["eval"] });
+  s.tick(250);
+  append({ argsPreview: preview });
+  append({ argsPreview: null });
+  append({ output: " second" });
+  append({ messageId: "B", argsPreview: preview });
+  s.tick(250);
+  const updates = s.delivered.map(row => row.envelope.event).filter(row => row.kind === "conversation.tool.updated");
+  assert.deepEqual(updates.map(u => [u.messageId, u.argsPreview, u.output]), [
+    ["A", preview, "first"], ["A", null, " second"], ["B", preview, undefined],
+  ]);
+  assert.deepEqual(updates[0]?.workTapeCleared, ["eval"]);
+  assert.equal(updates[0]?.waitingPhase, undefined);
+  s.fanout.dispose();
+});
+
 test("background groups merge metadata by domain and never cross a message or job boundary", () => {
   const s = setup();
   s.fanout.setVisibleSessions(new Set());

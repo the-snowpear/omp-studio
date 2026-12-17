@@ -699,6 +699,12 @@ type ToolUpdate = Omit<
  * fit. Ordinary frames retain every field, including pure Work Tape clears. */
 export function fitUpdateMetadata<T extends ToolUpdate>(metadata: T, max: number): T {
 	if (transcriptEncodedBytes(metadata) <= max) return metadata;
+	// Escaping can inflate a 32 KiB preview beyond the remaining space in
+	// replay. Drop only that preview, without labelling the output truncated.
+	if (metadata.argsPreview) {
+		const cleared = { ...metadata, argsPreview: null, metadataTruncated: true as const };
+		if (transcriptEncodedBytes(cleared) <= max) return cleared;
+	}
 	const next = { ...metadata, metadataTruncated: true as const, truncated: true };
 	const budget = Math.floor(max / 12);
 	for (const key of ["replies", "images", "programChain", "evalHelpers", "waitingAgentIds"] as const) {
@@ -724,6 +730,7 @@ export function fitUpdateMetadata<T extends ToolUpdate>(metadata: T, max: number
 			else Reflect.deleteProperty(next, key);
 		}
 	}
+	if (next.argsPreview && transcriptEncodedBytes(next) > max) next.argsPreview = null;
 	return next;
 }
 

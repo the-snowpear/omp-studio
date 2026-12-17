@@ -299,16 +299,18 @@ function prettyJson(value: JsonValue): string {
   return JSON.stringify(value, null, 2);
 }
 
-function FormattedJsonText({ text }: { text: string }) {
+export function ToolCodeText({ text, language, className, disabled = false }: {
+  text: string; language: string; className: string; disabled?: boolean;
+}) {
   const live = useContext(ToolCardLive);
   const rootRef = useRef<HTMLDivElement>(null);
-  const tokens = useCodeHighlight("json", text, { disabled: live, rootRef });
-  return <ScrollPane containerRef={rootRef} className="codeblock tc-json">{tokens && tokens.length > 0 ? renderHighlightTokens(tokens) : text}</ScrollPane>;
+  const tokens = useCodeHighlight(language, text, { disabled: disabled || live, rootRef });
+  return <ScrollPane containerRef={rootRef} className={`codeblock ${className}`}>{tokens?.length ? renderHighlightTokens(tokens) : text}</ScrollPane>;
 }
 
 export function JsonBlock({ value }: { value: JsonValue }) {
   if (value !== null && typeof value === "object") return <ScrollPane className="codeblock tc-json"><JsonTree value={value} /></ScrollPane>;
-  return <FormattedJsonText text={prettyJson(value)} />;
+  return <ToolCodeText text={prettyJson(value)} language="json" className="tc-json" />;
 }
 
 /** Preserve the three independent public surfaces even when a tool also

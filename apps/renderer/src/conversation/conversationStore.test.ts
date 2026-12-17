@@ -6,6 +6,8 @@ import { turnChangeBinds } from "./ConvoTranscript";
 import { subagentTurnRunning } from "./subagentComposerGate";
 import { timelineStructureToken, tailInterrupted } from "./conversationViewModel";
 import { sessionChangeScope, sessionTaskProgress } from "./toolMeta";
+import { extractChanges } from "./tools/extractChanges";
+import { normalizeToolEnvelope } from "./tools/envelope";
 
 function item(id: string, role: "user" | "assistant", text: string): ConversationMessageItem {
   return { kind: "message", itemId: id, parentId: null, createdAt: id, role, content: [{ type: "text", text }] };
@@ -999,6 +1001,75 @@ it("keeps both the pending owner and its sibling with reused call and job ids wh
   expect(rows[1]).toMatchObject({ segments: [{ tools: [{ itemId: "B", status: "succeeded", result: { output: "B progress" } }] }] });
   expect(rows[2]).toMatchObject({ segments: [{ text: "alpha beta" }] });
   store.dispose();
+});
+
+it.each([true, false])("streams only the generating tool without changing timeline structure (persisted=%s)", persisted => {
+  const { sessionId, store, frames } = create();
+  const ids = ["write", "bash"];
+  const content = ids.map(toolName => ({ type: "toolCall" as const, toolName, toolCallId: toolName, arguments: {} }));
+  const owner = { sessionId, turnId: "turn", messageId: "owner" };
+  const start = { ...owner, kind: "conversation.tool.started" as const, startedAt: "now", arguments: {} };
+  const update = { ...owner, kind: "conversation.tool.updated" as const, toolCallId: "write", updateMode: "append" as const };
+  const items = [item("prior", "user", "hello"), ...(persisted ? [{ ...item("owner", "assistant", ""), content }] : [])];
+  store.hydrate({ items, hasMoreBefore: false, headCursor: "h" as never });
+  if (!persisted) store.applyEvent(started(sessionId, "owner"));
+  for (const toolName of ids) store.applyEvent({ ...start, toolName, toolCallId: toolName });
+  const read = () => {
+    frames.flush();
+    const { rows } = store.getSnapshot();
+    const [write, bash] = rows.flatMap(row => row.type === "assistant"
+      ? row.segments.flatMap(segment => segment.type === "batch" ? segment.tools : []) : []);
+    return { token: timelineStructureToken(rows), prior: rows[0], write: write!, bash: bash! };
+  };
+  const first = read();
+  for (let i = 0; i < 32; i++) {
+    const argsPreview = { key: "content", text: "value " + i, targetPath: "src/config.ts" };
+    store.applyEvent({ ...update, argsPreview });
+    const next = read();
+    expect(next.write.argsPreview).toEqual(argsPreview);
+    expect(next.write.arguments).toEqual({});
+    expect(next.write.output).toBeUndefined();
+    expect(extractChanges(next.write)).toEqual([]);
+    expect(normalizeToolEnvelope(next.write).argsComplete).toBe(false);
+    expect(next.token).toBe(first.token);
+    expect(next.prior).toBe(first.prior);
+    expect(next.bash).toBe(first.bash);
+  }
+  store.applyEvent({ ...update, waitingPhase: "idle" });
+  expect(read().write.argsPreview?.text).toBe("value 31");
+  store.applyEvent({ ...update, argsPreview: null });
+  expect(read().write.argsPreview).toBeUndefined();
+  expect(read().token).toBe(first.token);
+  store.applyEvent({ ...update, argsPreview: { key: "content", text: "unfinished" } });
+  store.applyEvent({ ...update, output: "only execution text" });
+  expect(read().write.output).toBe("only execution text");
+  expect(read().write.argsPreview).toBeUndefined();
+  store.applyEvent({ ...update, toolCallId: "bash", argsPreview: { key: "command", text: "echo partial" } });
+  expect(read().bash.argsPreview?.text).toBe("echo partial");
+  store.applyEvent({ ...start, toolCallId: "bash", toolName: "bash", arguments: { command: "echo final" }, argumentsVerbatim: true });
+  const final = read().bash;
+  expect(final.argsPreview).toBeUndefined();
+  expect(final.arguments).toEqual({ command: "echo final" });
+  expect(normalizeToolEnvelope(final).argsComplete).toBe(true);
+  store.dispose();
+});
+
+it("settles a generating card without leaving preview text in aborted rows or completed results", () => {
+  for (const abort of [false, true]) {
+    const { sessionId, store, frames } = create();
+    const owner = { sessionId, turnId: "turn", messageId: "m", toolCallId: "id" };
+    store.applyEvent(started(sessionId, "m"));
+    store.applyEvent({ ...owner, kind: "conversation.tool.started", toolName: "edit", arguments: {}, startedAt: "now" });
+    store.applyEvent({ ...owner, kind: "conversation.tool.updated", updateMode: "append",
+      argsPreview: { key: "input", text: "uncommitted patch" } });
+    if (abort) store.applyEvent({ sessionId, turnId: "turn", kind: "conversation.turn.aborted" });
+    else store.applyEvent({ ...owner, kind: "conversation.tool.completed", completedAt: "end",
+      result: { type: "toolResult", isError: false, toolCallId: "id", output: "done" } });
+    frames.flush();
+    expect(JSON.stringify(store.getSnapshot())).not.toContain("uncommitted patch");
+    expect(store.getSnapshot().state.liveTools[toolOwnerKey("m", "id")]?.status).toBe(abort ? "aborted" : "succeeded");
+    store.dispose();
+  }
 });
 
 it("clears Work Tape domains, retains new values and charges replay and local loss exactly once", () => {
