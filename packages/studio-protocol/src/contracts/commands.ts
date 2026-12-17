@@ -4,7 +4,6 @@ import type { ModelServicesOperation } from "./model-services.js";
 import type { SessionOwnerOperation } from "./session-owner";
 import type { ContextViewOperation } from "./context-view";
 import type { WorkbenchOperation } from "./workbench";
-import type { PredictionOperation } from "./prediction.js";
 import type { UpgradeOperation } from "./runtime-upgrade";
 import type { AgentOperation, JobOperation } from "./agents-jobs";
 import type { EvaluationOperation } from "./evaluation";
@@ -128,7 +127,6 @@ export type SessionOperation =
       exactLeaf?: boolean;
       restoreRoot?: boolean;
     }
-  | { kind: "session.tree.branch"; targetId: string }
   | { kind: "turn.retry" }
   /**
    * Resume the turn that stopped without a final report (operator abort,
@@ -212,7 +210,6 @@ export type StudioOperation =
   | ContextViewOperation
   | RuntimeViewOperation
   | ModelServicesOperation
-  | PredictionOperation
   | WorkbenchOperation
   | UpgradeOperation
   | CoreOperation

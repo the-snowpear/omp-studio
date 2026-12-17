@@ -1,4 +1,4 @@
-import type { ComputerAction, ComputerFrame, ComputerStructureSnapshot, ComputerWorkspaceSnapshot, FeatureSettingRow, StudioComputerStatus } from "@omp-studio/studio-protocol";
+import type { ComputerAction, ComputerFrame, ComputerStructureSnapshot, ComputerTarget, ComputerWorkspaceSnapshot, FeatureSettingRow } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
 
 export const COMPUTER_PREVIEW_SCENARIOS = ["running", "disabled", "observe-only", "waiting", "stopped", "history", "target-gone", "locked", "asleep", "permission-denied", "expired", "unconfirmed", "secure-input"] as const;
@@ -46,7 +46,7 @@ export function buildComputerPreview(sessionId: string, scenario: ComputerPrevie
     // Secure-input demo also shows split knowledge: lock is reported, sleep is not.
     screen: secure ? { locked: false, asleep: false, lockKnown: true, sleepKnown: false, known: false } : { locked: scenario === "locked", asleep: scenario === "asleep", known: true },
     control: { status: scenario === "stopped" ? "stopped" : scenario === "unconfirmed" ? "unconfirmed" : "allowed", revision: 3, updatedAt: COMPUTER_PREVIEW_TIME, foreground: scenario === "waiting" ? "requested" : "unknown" },
-    targets: scenario === "target-gone" ? [] : PREVIEW_COMPUTER.targets, active, frames: scenario === "disabled" ? [] : frames,
+    targets: scenario === "target-gone" ? [] : PREVIEW_COMPUTER_TARGETS, active, frames: scenario === "disabled" ? [] : frames,
     ...(scenario === "target-gone" ? { reason: zh ? "所选窗口已关闭。请选择仍然存在的观察目标。" : "The selected window closed. Choose a target that still exists." } : scenario === "permission-denied" ? { reason: zh ? "屏幕录制权限已撤销。请在系统设置中重新授权。" : "Screen recording permission was revoked. Re-enable it in System Settings." } : {}),
   };
   if (scenario === "expired") snapshot.frames = frames.map(frame => ({ ...frame, availability: "expired" }));
@@ -67,14 +67,10 @@ export const PREVIEW_COMPUTER_SETTINGS: FeatureSettingRow[] = [
   { key: "computer.takeover", value: "refuse", source: "global" },
 ];
 
-export const PREVIEW_COMPUTER: StudioComputerStatus = {
-  enabled: true, available: true, backend: "demo",
-  capturePermission: "granted", inputPermission: "granted", axPermission: "granted", running: 1,
-  targets: [
-    { id: "demo-display", kind: "display", name: "Display 1", width: 1920, height: 1080 },
-    { id: "demo-window", kind: "window", name: "OMP Studio · Workspace", width: 960, height: 600 },
-  ],
-};
+const PREVIEW_COMPUTER_TARGETS: ComputerTarget[] = [
+  { id: "demo-display", kind: "display", name: "Display 1", width: 1920, height: 1080 },
+  { id: "demo-window", kind: "window", name: "OMP Studio · Workspace", width: 960, height: 600 },
+];
 
 // A local, static desktop fixture. Never used when preview mode is off.
 export const PREVIEW_COMPUTER_IMAGE = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">

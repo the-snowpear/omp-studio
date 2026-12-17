@@ -29,12 +29,6 @@ export type Runtime195Feature =
   | "session.capabilities"
   | "request.stall";
 
-export const RUNTIME_195_FEATURES: readonly Runtime195Feature[] = [
-  "tan.live", "extensions.layers.get", "extensions.layers.set", "session.move", "secrets.session.list", "secrets.session.remove",
-  "session.handoff.local", "loop.draftHold", "session.tree.graph", "session.rewind.fineGrained", "session.import.agy",
-  "diagnostics.request.read", "diagnostics.perf.read", "session.capabilities", "request.stall",
-];
-
 export type RuntimeCapabilities = {
   /** Version as the Runtime reported it, e.g. `19.5.0-studio.5`; undefined while disconnected. */
   readonly version: string | undefined;
@@ -79,11 +73,4 @@ export function resolveRuntimeCapabilities({ version, manifest, preview = false 
       return runtime195 && (!manifest || feature === "session.capabilities" || feature === "request.stall");
     },
   };
-}
-
-/** The Host's typed answer for an optional operation an older Runtime does not serve. */
-export function isCapabilityUnavailable(error: unknown): boolean {
-  if (error === null || typeof error !== "object") return false;
-  const record = error as { code?: unknown; error?: { code?: unknown } };
-  return record.code === "CAPABILITY_UNAVAILABLE" || record.error?.code === "CAPABILITY_UNAVAILABLE";
 }

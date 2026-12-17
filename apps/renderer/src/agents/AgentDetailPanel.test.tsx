@@ -7,7 +7,7 @@ import { AgentRosterPanel } from "./AgentRosterPanel";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_DOCK_AGENTS } from "../preview/agentDockPreview";
 import { createSubagentViewBook, createSubagentViewState, nextSubagentBtwIntent, subagentViewKey } from "../conversation/subagentViewState";
-import type { SubagentHubTarget } from "../conversation/toolMeta";
+import type { SubagentHubTarget } from "../conversation/subagentMeta";
 import { DockProvider, DockPanel, DockSlot, useDock, useDockEngine } from "../dock/DockContext";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { locatePanel } from "../dock/model";

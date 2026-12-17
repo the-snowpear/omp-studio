@@ -23,7 +23,6 @@ import type {
 import type {
   CapabilityManifest,
   OperatorCommandManifest,
-  RuntimeInstallationManifest,
 } from "@omp-studio/studio-protocol";
 
 /** Deterministic sha256 hex of a stable payload (used for neutral manifest hashes). */
@@ -180,18 +179,5 @@ export function buildDiagnosticsReadModel(
       occurredAt: entry.occurredAt,
     })),
     redacted: true,
-  };
-}
-
-/** Safe display facts from an installed runtime manifest (never its entrypoint path). */
-export function safeInstallerFacts(manifest: RuntimeInstallationManifest): {
-  readonly version: string;
-  readonly channel: "stable" | "canary";
-  readonly profile: "full-parity-v1" | "limited";
-} {
-  return {
-    version: manifest.runtimeVersion,
-    channel: manifest.channel,
-    profile: manifest.profile,
   };
 }

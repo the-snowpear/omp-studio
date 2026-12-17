@@ -66,8 +66,6 @@ export interface DesktopRuntimeSessionPortOptions {
   readonly autoRespawnDelayMs?: number;
   /** Maximum concurrently resident Runtime Workers. Omitted means no application-level cap. */
   readonly maxResidentSessions?: number;
-  /** @deprecated Worker parking is owned by the Runtime; this option is retained for test/API compatibility. */
-  readonly idleWorkerTtlMs?: number;
   /** Cross-process Session writer lease store; production defaults under the profile directory. */
   readonly sessionLeaseStore?: SessionLeaseStore;
   /** Session writer lease heartbeat interval; injectable for lifecycle tests. */

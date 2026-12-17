@@ -3,9 +3,8 @@ import { CompletionList } from "./CompletionList";
 import type { SessionKind } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
-import { useRuntime195 } from "../client/Runtime195Context";
 import { LuxRise } from "../lux/LuxRise";
-import { isDeprecatedMentionQuery, composerMentionScopes, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
+import { composerMentionScopes, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
 import type { MentionCandidate, MentionScope } from "./types";
 import "./mentionMenu.css";
 
@@ -39,7 +38,7 @@ export function localizeMentionStatus(status: string, zh: boolean): string {
   }
 }
 
-export function MentionMenu({ trigger, query, items, sessionKind = "agent", activeIndex, keyboardActive, emptyHint, onSelect, onHover, onScope, onConvert, addedSkills, onRemoveSkill }: {
+export function MentionMenu({ trigger, query, items, sessionKind = "agent", activeIndex, keyboardActive, emptyHint, onSelect, onHover, onScope, addedSkills, onRemoveSkill }: {
   trigger: "@" | "/" | "^";
   sessionKind?: SessionKind;
   query: string;
@@ -52,8 +51,6 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
   onRemoveSkill?: (item: MentionCandidate) => void;
   onHover: (item: MentionCandidate) => void;
   onScope?: (scope: MentionScope | undefined) => void;
-  /** Rewrites a deprecated `@mcp:` query to `@int:` in place. */
-  onConvert?: () => void;
 }) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -69,10 +66,8 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
     secrets: zh ? "秘密" : "Secrets",
     skills: zh ? "技能" : "Skills",
   };
-  const modern = useRuntime195().runtime195;
   const picker = trigger === "/";
-  const rawScope = picker ? "skills" : trigger === "^" ? "models" : mentionScope(query);
-  const scope = rawScope === "int" && !modern ? "mcp" : rawScope;
+  const scope = picker ? "skills" : trigger === "^" ? "models" : mentionScope(query);
   const search = picker ? query : mentionSearch(query);
   const selectedScope = scope ?? (sessionKind === "chat" ? "files" : undefined);
   const prefixFor = (category?: MentionScope) => category && !(sessionKind === "chat" && category === "files")
@@ -110,8 +105,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
   return <div className={"cm-mention cm-mention-palette" + (picker ? " cm-skill-picker" : "")}>
     <LuxRise tone={selectedScope ?? "all"} />
     {trigger === "@" ? <div className="cm-mention-scopes" role="tablist" aria-label={zh ? "引用分类" : "Mention categories"}>
-      {tabs.map(item => {
-        const category = !modern && item === "int" ? "mcp" : item;
+      {tabs.map(category => {
         const label = category ? labels[category] : zh ? "全部" : "All";
         return <button type="button" key={category ?? "all"} role="tab" aria-selected={selectedScope === category}
           data-tip={`${label}  ${prefixFor(category)}`} className="cm-mention-scope"
@@ -120,10 +114,6 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
           <span className="sr-only">{label}</span>
         </button>;
       })}
-    </div> : null}
-    {trigger === "@" && sessionKind !== "chat" && modern && isDeprecatedMentionQuery(query) ? <div className="cm-mention-renamed" role="status">
-      <Icon name="info" extra="xs" /><span>{t("r195.mention.renamed")}</span>
-      <button type="button" className="btn tiny outline" onMouseDown={event => { event.preventDefault(); onConvert?.(); }}>{t("r195.mention.convert")}</button>
     </div> : null}
     <div className="cm-mention-head">
       <span>{trigger === "@" ? prefixFor(scope) : picker ? "/skill:" : "^"}</span>

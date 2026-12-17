@@ -8,7 +8,6 @@ export const TMUX_IPC_CHANNELS = {
   detach: "omp-studio:desktop:terminal-tmux-detach",
   topology: "omp-studio:desktop:terminal-tmux-topology",
 } as const;
-export const TMUX_MIN_VERSION = [3, 2] as const;
 export const TMUX_MAX_CONNECTIONS_PER_WINDOW = 4;
 export const TMUX_MAX_PANES_PER_CONNECTION = 64;
 export const TMUX_SESSION_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;

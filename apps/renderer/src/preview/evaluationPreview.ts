@@ -7,7 +7,7 @@ import type {
 } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
 import { PREVIEW_RATCHET } from "./ratchetPreview";
-import { getPreviewJudgmentSpec, PREVIEW_JUDGMENT_SPEC } from "./judgmentsPreview";
+import { getPreviewJudgmentSpec } from "./judgmentsPreview";
 import { PREVIEW_BENCHMARK } from "./benchmarksPreview";
 
 export function previewEvaluationPlan(spec: EvaluationSpec): EvaluationPlan {

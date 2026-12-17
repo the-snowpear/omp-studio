@@ -355,17 +355,8 @@ describe("ActivityCenter & unified notification hub", () => {
     view.rerender(<Harness row={done} />);
     view.rerender(<Harness row={{ ...done, phase: "running" }} />);
     view.rerender(<Harness row={null} />);
-    const legacy = (data: object) => <Harness row={undefined}
-      snapshot={{ sessionId: "old", stateVersion: 7, ...data } as ActivityCoordinatorInput["snapshot"]} />;
-    view.rerender(legacy({ isStreaming: true }));
-    view.rerender(legacy({ isStreaming: false }));
-    view.rerender(legacy({ isStreaming: true }));
-    view.rerender(legacy({ lastTurnOutcome: "interrupted", lastTurnError: false }));
     expect(notify).not.toHaveBeenCalled();
     expect(attention().unreadSessions).toBe(0);
-    view.rerender(legacy({ isStreaming: true }));
-    view.rerender(legacy({ lastTurnOutcome: "completed" }));
-    expect(attention().unreadCompleted).toBe(1);
   });
 
   it("keeps read waits acknowledged across handoff, language changes and inbox eviction", () => {

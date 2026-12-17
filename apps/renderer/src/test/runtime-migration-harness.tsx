@@ -72,8 +72,7 @@ import { previewFile, previewFileBlob, previewOfficeState } from "../preview/fil
 import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer";
 import { emptySnapshot, type ComposerSnapshot, type PromptImage } from "../composer/types";
 import { snapshotFromDoc } from "../composer/serialize";
-import { UserMessageBody } from "../conversation/UserMessageBody";
-import { MarkdownText } from "../conversation/markdown";
+import { UserContentView, ContentView } from "../content";
 import { Surface195Harness } from "./surface195Harness";
 import { ToolBody } from "../conversation/ToolBody";
 import type { ToolView } from "../conversation/conversationViewModel";
@@ -199,8 +198,8 @@ function M3M4Harness() {
       <SettingsPage client={harness} nativeContext={{ sessionId: "m3m4-controlled", available: true, capabilities }} onSetApprovalMode={() => {}} />
     </div></section>
     <section data-acceptance-atoms><h2>{zh ? "对话图片引用" : "Conversation image references"}</h2>
-      {filesReady ? <MarkdownText preset="main-conversation" text="Review $$IMG1$$ before continuing." sessionId="m3m4-controlled" atomReferences={{ "$$IMG1$$": { token: "$$IMG1$$", sessionId: "m3m4-controlled", atom: { type: "image", n: 1, ref: 1, link: "/migration.png", dims: { w: 960, h: 600 } } } }} /> : null}
-      <UserMessageBody text="User reference $$IMG1$$" richText={["User reference ", { type: "image", n: 1, ref: 1 }]} sessionId="m3m4-controlled" />
+      {filesReady ? <ContentView preset="main-conversation" text="Review $$IMG1$$ before continuing." sessionId="m3m4-controlled" atomReferences={{ "$$IMG1$$": { token: "$$IMG1$$", sessionId: "m3m4-controlled", atom: { type: "image", n: 1, ref: 1, link: "/migration.png", dims: { w: 960, h: 600 } } } }} /> : null}
+      <UserContentView text="User reference $$IMG1$$" richText={["User reference ", { type: "image", n: 1, ref: 1 }]} sessionId="m3m4-controlled" />
     </section>
     {tools.map(tool => <section key={tool.toolCallId}><h2>{tool.toolName} · ToolCommandDispatch</h2><ToolBody tool={tool} /></section>)}
   </main>;

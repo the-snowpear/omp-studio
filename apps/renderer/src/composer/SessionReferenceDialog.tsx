@@ -7,7 +7,7 @@ import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import { sessionCopyMessage, useSessionReferences, writeSessionId } from "./SessionReferences";
 import { canUseNativeSessionReference, sameSessionMessage, sessionSourceKey, SESSION_REFERENCE_MESSAGE_LIMIT, type SessionReference, type SessionReferenceMessage, type SessionReferenceSource } from "./sessionReference";
 import { hasSessionReadOptions } from "./sessionUri";
@@ -197,7 +197,7 @@ export function SessionReferenceDialog({ reference, initialSources, nativeAvaila
             <span>{t("sessionReference." + message.role)}</span>
             {message.truncated ? <span className="session-reference-muted">{t("sessionReference.truncated")}</span> : null}
           </div>
-          <div className="session-reference-excerpt-text"><MarkdownText preset="static-preview" text={message.text} historical /></div>
+          <div className="session-reference-excerpt-text"><ContentView preset="static-preview" text={message.text} historical /></div>
         </div>;
         return editable ? <label key={index} className={"session-reference-row" + (checked ? " is-selected" : "")}>
           <input type="checkbox" checked={checked} aria-label={t("sessionReference.selectExcerpt", { index: index + 1 })}

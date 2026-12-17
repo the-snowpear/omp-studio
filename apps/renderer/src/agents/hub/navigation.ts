@@ -1,4 +1,4 @@
-import { isRealSubagentId } from "../../conversation/toolMeta";
+import { isRealSubagentId } from "../../conversation/subagentMeta";
 import { HUB_INTENT_KEY, type HubTab } from "../../pageIntents";
 import { type HubIntent, type Persisted } from "./types";
 

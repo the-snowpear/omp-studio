@@ -254,6 +254,7 @@ export function RoleAssignControl({
 export function RoleModelPicker({
   value,
   groups,
+  catalogComplete = true,
   disabled,
   ariaLabel,
   unavailableReason,
@@ -262,6 +263,7 @@ export function RoleModelPicker({
 }: {
   value: string;
   groups: ReadonlyArray<ModelPickGroup>;
+  catalogComplete?: boolean;
   disabled?: boolean;
   ariaLabel?: string;
   unavailableReason?: string | undefined;
@@ -280,13 +282,17 @@ export function RoleModelPicker({
   const [active, setActive] = useState(value);
   const selectedGroup = useMemo(() => value ? groups.find(group => group.models.some(item => item.selector === value)) : undefined, [groups, value]);
   const selected = selectedGroup?.models.find(item => item.selector === value);
-  const missing = Boolean(value) && (!selectedGroup || Boolean(unavailableReason));
+  const orphan = Boolean(value) && !selectedGroup;
+  const missing = (orphan && catalogComplete) || Boolean(value && unavailableReason);
+  const availabilityBadge = missing
+    ? <span className="rms-unavailable"><Icon name="alert" extra="sm" />{t("common.unavailable")}</span>
+    : orphan ? <span className="chip gray xs">{t("modelConfig.providerStatus.unverified")}</span> : null;
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const filteredGroups = !open ? [] : !terms.length ? groups : groups.map(group => ({
     ...group,
     models: group.models.filter(model => terms.every(term => `${group.providerName} ${group.providerId} ${model.name} ${model.id}`.toLocaleLowerCase().includes(term))),
   })).filter(group => group.models.length > 0);
-  const showOrphan = Boolean(value) && !selectedGroup && terms.every(term => value.toLocaleLowerCase().includes(term));
+  const showOrphan = orphan && terms.every(term => value.toLocaleLowerCase().includes(term));
   const showAuto = open && allowClear && terms.length === 0;
   const flat = !open ? [] : flattenModelGroups(filteredGroups, showOrphan ? value : undefined);
   if (showAuto) flat.unshift({ provider: "", id: "", selector: "", name: t("modelConfig.autoModel"), reasoning: false, image: false, tools: false });
@@ -412,7 +418,7 @@ export function RoleModelPicker({
         <span className="rms-brand" aria-hidden="true">
           {allowClear && !value ? <Icon name="sparkles" extra="sm" /> : <ProviderGlyph id={selectedGroup?.providerId || selected?.provider || value.split("/")[0] || ""} local={selectedGroup?.local ?? false} />}
         </span>
-        {missing ? <span className="rms-unavailable"><Icon name="alert" extra="sm" />{t("common.unavailable")}</span> : null}
+        {availabilityBadge}
         <span className="rms-copy">
           <span className="rms-name">{label}</span>
         </span>
@@ -443,16 +449,16 @@ export function RoleModelPicker({
                       role="option"
                       aria-selected="true"
                       data-active={activeItem?.selector === value ? "true" : undefined}
-                      className={`menu-item rms-option is-missing${activeItem?.selector === value ? " is-active" : ""}`}
+                      className={`menu-item rms-option${missing ? " is-missing" : ""}${activeItem?.selector === value ? " is-active" : ""}`}
                       onMouseDown={(event) => event.preventDefault()}
                       onFocus={() => setActive(value)}
                       onClick={() => pick(value)}
                     >
                       <span className="rms-option-copy">
                         <b>{value}</b>
-                        <span>{unavailableReason || t("modelConfig.currentNotInList")}</span>
+                        {missing && <span>{unavailableReason || t("modelConfig.currentNotInList")}</span>}
                       </span>
-                      <span className="rms-unavailable">{t("common.unavailable")}</span>
+                      {availabilityBadge}
                     </button>
                   ) : null}
                   {filteredGroups.map((group) => (

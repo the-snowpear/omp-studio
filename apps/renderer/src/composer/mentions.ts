@@ -425,8 +425,12 @@ export function createLocalSessionMentionSearch(client: StudioClient, zh: boolea
       ? (await client.query("projects.list", {}).catch(() => ({ workspaces: [] }))).workspaces
       : [];
     return (await Promise.all([chat, ...projects].map(async project => {
-      const history = await client.query("history.list", { workspaceId: project.workspaceId, limit: 200 });
-      return history.entries.flatMap(entry => historySessionMention({ workspaceId: project.workspaceId, workspaceName: project.name, entry }, zh));
+      const history = await client.query("history.directoryIndex", { workspaceId: project.workspaceId, limit: 200 });
+      return history.entries.map(entry => sessionMention({
+        targetId: null, workspaceId: project.workspaceId, workspaceName: project.name,
+        sessionId: entry.sessionId, historyId: entry.historyId, threadId: entry.threadId,
+        title: entry.title, archived: entry.status === "archived",
+      }, zh));
     }).map(request => request.catch(() => [])))).flat();
   }
   return async (query: string): Promise<MentionCandidate[]> => {

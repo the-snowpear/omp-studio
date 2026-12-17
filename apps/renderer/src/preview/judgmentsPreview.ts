@@ -1,7 +1,7 @@
-import type { JudgmentBatchItem, JudgmentBatchRow, JudgmentBatchSpec } from "@omp-studio/studio-protocol";
+import type { JudgmentEvaluationSpec } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
 
-export function getPreviewJudgmentSpec(zh = isZh()): JudgmentBatchSpec {
+export function getPreviewJudgmentSpec(zh = isZh()): Omit<JudgmentEvaluationSpec, "kind"> & { intent: string } {
   return {
     intent: zh ? "检查工作台验收说明" : "Check workbench acceptance notes",
     concurrency: 4,
@@ -21,29 +21,3 @@ export function getPreviewJudgmentSpec(zh = isZh()): JudgmentBatchSpec {
     questions: { clear: { type: "bool", instructions: "Does the description explain observable behavior?" } },
   };
 }
-
-export function getPreviewJudgmentBatch(zh = isZh()): JudgmentBatchRow {
-  return {
-    id: "batch-4f21",
-    intent: zh ? "检查工作台验收说明" : "Check workbench acceptance notes",
-    total: 3,
-    done: 3,
-    failed: 1,
-    cost: 0.003,
-    elapsedS: 2.4,
-    running: false,
-    model: "openai/gpt-5-mini",
-  };
-}
-
-export function getPreviewJudgmentItems(zh = isZh()): JudgmentBatchItem[] {
-  return [
-    { key: "composer", answers: { clear: { type: "bool", bool: 0.98 } }, model: "openai/gpt-5-mini" },
-    { key: "services", answers: { clear: { type: "bool", bool: 0.99 } }, model: "openai/gpt-5-mini" },
-    { key: "quota", error: zh ? "请求超时，可重试失败项" : "Request timed out; failed items can be retried" },
-  ];
-}
-
-export const PREVIEW_JUDGMENT_SPEC: JudgmentBatchSpec = getPreviewJudgmentSpec();
-export const PREVIEW_JUDGMENT_BATCH: JudgmentBatchRow = getPreviewJudgmentBatch();
-export const PREVIEW_JUDGMENT_ITEMS: JudgmentBatchItem[] = getPreviewJudgmentItems();

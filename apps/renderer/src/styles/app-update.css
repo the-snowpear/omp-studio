@@ -259,7 +259,8 @@
   font-weight: var(--fw-semibold);
   color: var(--text-3);
 }
-.upd-notes-body > :first-child { margin-top: 0; }
+.upd-notes-body > :first-child,
+.upd-notes-body .convo-md > :first-child { margin-top: 0; }
 .upd-notes-body p { margin: var(--sp-8) 0; }
 .upd-notes-body :is(ul, ol) { padding-left: var(--sp-20); margin: 0; }
 .upd-notes-body li { padding-left: var(--sp-4); }

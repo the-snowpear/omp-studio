@@ -1,7 +1,7 @@
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import { useI18n } from "../i18n";
 import type { GitHubReferenceSnapshot } from "./githubReference";
 import type { GitCommitReferenceSnapshot } from "./gitCommitReference";
@@ -21,7 +21,7 @@ export function GitHubReferencePreview({ reference, onClose, onSaveBrowser }: { 
   }, []);
   return createPortal(<dialog ref={dialog} className="github-reference-dialog" aria-label={title} onCancel={onClose}>
     <header><strong>{title}</strong>{reference.kind !== "commit" ? <a href={reference.url} target="_blank" rel="noreferrer">{reference.kind === "browser" ? resolvedLanguage === "zh" ? "打开网页" : "Open page" : t("github.openGithub")}</a> : null}<button type="button" className="btn small outline" onClick={onClose}>{t("common.close")}</button></header>
-    <div className="github-reference-content"><MarkdownText preset="forge-content" text={reference.text} /></div>
+    <div className="github-reference-content"><ContentView preset="forge-content" text={reference.text} /></div>
     {reference.kind === "browser" && onSaveBrowser ? <div className="browser-reference-note"><label>{resolvedLanguage === "zh" ? "备注" : "Note"}<textarea className="input" value={note} onChange={event => setNote(event.target.value)} /></label><button type="button" className="btn small primary" onClick={() => { onSaveBrowser(browserReferenceSnapshot({ ...reference.element, note })); onClose(); }}>{resolvedLanguage === "zh" ? "保存备注" : "Save note"}</button></div> : null}
   </dialog>, document.body);
 }

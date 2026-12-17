@@ -7,7 +7,7 @@ import { ConversationActionDialog } from "./ConversationActionDialog";
 
 export type ForkSource = "user-before" | "assistant-after" | "session-head" | "path";
 export type ForkOpenMode = "new-window" | "current";
-export type ForkSupport = "modern" | "legacy";
+export type ForkSupport = "modern";
 export type ForkAvailability = { status: ForkSupport | "checking" } | { status: "unavailable"; error?: unknown };
 const preferenceKey = (preview: boolean) => `omp.fork.open.${preview ? "preview" : "real"}`;
 function readPreference(preview: boolean): ForkOpenMode {
@@ -24,10 +24,8 @@ export function ForkDialog({ source, text, mdi, streaming, capability, preview =
   const submitting = useRef(false);
   const [error, setError] = useState<unknown>();
   const suffix = source === "path" ? "Path" : source === "user-before" ? "User" : source === "assistant-after" ? "Assistant" : "Head";
-  const modern = capability.status === "modern";
-  const legacy = capability.status === "legacy";
-  const canConfirm = modern || (legacy && source !== "assistant-after" && source !== "path");
-  const chooseDestination = mdi && modern;
+  const canConfirm = capability.status === "modern";
+  const chooseDestination = mdi && canConfirm;
   const destination = chooseDestination ? mode : "current";
   const destinations: readonly ForkOpenMode[] = chooseDestination ? ["new-window", "current"] : ["current"];
   const confirm = async () => {
@@ -50,8 +48,7 @@ export function ForkDialog({ source, text, mdi, streaming, capability, preview =
       </label>)}
     </fieldset> : null}
     {capability.status === "checking" ? <div className="conversation-action-loading" role="status"><span className="spinner" aria-hidden="true" />{t("conversationTree.forkChecking")}</div> : null}
-    {modern ? <Callout tone={streaming ? "success" : "info"}>{t(streaming ? "conversationTree.forkStreaming" : "conversationTree.forkSafe")}</Callout> : null}
-    {legacy ? <Callout tone="warn">{t(canConfirm ? "conversationTree.legacyFork" : "conversationTree.legacyAssistant")}</Callout> : null}
+    {canConfirm ? <Callout tone={streaming ? "success" : "info"}>{t(streaming ? "conversationTree.forkStreaming" : "conversationTree.forkSafe")}</Callout> : null}
     {capability.status === "unavailable" ? <Callout tone="error" role="alert">{t("conversationTree.forkCheckFailed")}{capability.error !== undefined ? <div>{hostErrorMessage(capability.error, "")}</div> : null}</Callout> : null}
     {error !== undefined ? <Callout tone="error" role="alert">{hostErrorMessage(error, t("conversationTree.failed"))}</Callout> : null}
     {preview && marks ? <p className="muted small">{t("conversationTree.demo")}</p> : null}

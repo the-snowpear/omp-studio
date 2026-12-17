@@ -58,6 +58,7 @@ export function host(modern = true) {
     "history.directoryIndex": vi.fn<Read<"history.directoryIndex">>(input => page(input.workspaceId, 1, [])),
     "history.directoryDetails": vi.fn<Read<"history.directoryDetails">>(input => ({ workspaceId: input.workspaceId, detailsRevision: 1, rows: [] })),
     "history.list": vi.fn<Read<"history.list">>(() => ({ entries: [], total: 0 })),
+    "history.locate": vi.fn<Read<"history.locate">>(() => []),
     "conversation.outbox.get": vi.fn<Read<"conversation.outbox.get">>(() => []),
   };
   const ready = new Set<() => void>();

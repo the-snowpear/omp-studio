@@ -10,7 +10,8 @@ import type {
   StudioClient,
 } from "@omp-studio/client-contract";
 import type { StudioSlashCommand } from "./composer/commands";
-import { CapabilitiesPage, setCapIntent } from "./CapabilitiesPage";
+import { CapabilitiesPage } from "./CapabilitiesPage";
+import { setCapIntent } from "./pageIntents";
 import { getAppSettings, updateAppSettings } from "./settings/appSettings";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";

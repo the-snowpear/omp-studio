@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import type { TanSessionView } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import { DemoMark, formatElapsed } from "../client/Runtime195Context";
 import { TanFollowUpCard } from "./TanFollowUpCard";
 import "../client/runtime195.css";
@@ -95,7 +95,7 @@ export function TanCard({ tan, now, actions, variant = "inline", demo = false, m
             </div>
           ) : null}
           {tan.error ? <div className="r195-error">{tan.error}</div> : null}
-          {tan.report ? <div className="tan-report"><MarkdownText preset="subagent" text={tan.report} /></div> : null}
+          {tan.report ? <div className="tan-report"><ContentView preset="subagent" text={tan.report} /></div> : null}
           {tan.followUps.length > 0 ? (
             <div className="tan-fus">{tan.followUps.map(entry => <TanFollowUpCard key={entry.id} entry={entry} now={now} />)}</div>
           ) : null}

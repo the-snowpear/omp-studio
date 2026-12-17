@@ -11,7 +11,7 @@ import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import type { RuntimeInstaller } from "@omp-studio/runtime-installer";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { terminateProcessTree } from "./platform/process-tree.js";
 import { redactText, type HostRuntimeDisconnect, type HostRuntimeUnavailable } from "@omp-studio/host-client-api";
 import {

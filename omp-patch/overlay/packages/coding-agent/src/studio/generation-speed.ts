@@ -8,7 +8,7 @@ import type {
 	GenerationSpeedTrace,
 	GenerationSpeedTurn,
 } from "./generated/contracts/telemetry";
-import { isHarnessInjectedUserMessage, publicConversationRole } from "./services/conversation-visibility";
+import { isHarnessInjectedUserMessage, publicConversationRole } from "./generated/contracts/transcript-projection";
 
 export const GENERATION_SPEED_ENTRY = "studio:generation-speed";
 const BUCKET_MS = 500;

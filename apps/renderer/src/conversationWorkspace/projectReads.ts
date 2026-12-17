@@ -244,7 +244,7 @@ export function conversationBodyReady(client: ReadClient): void { bodySignals.ge
 const metadataTtl: Partial<Record<QueryName, number>> = {
   // Authorized model availability belongs to the conversation's Runtime.
   "skills.get": 30_000, "projects.list": 5_000,
-  "history.list": 3_000, "workspace.fileTree": 3_000, "git.repository.get": 3_000, "git.repository.summary": 3_000,
+  "history.list": 3_000, "history.directoryIndex": 3_000, "workspace.fileTree": 3_000, "git.repository.get": 3_000, "git.repository.summary": 3_000,
 };
 export function isProjectRead(name: QueryName): boolean { return name in metadataTtl; }
 export function isAuxiliaryRead(name: QueryName): boolean {
@@ -348,7 +348,8 @@ class ConnectionReads {
       // Secondary surfaces may be mounted before a document has a project
       // context. Drop only this project's display reads, never other flights.
       const { workspaceId } = event.change;
-      const matches = (key: string) => workspaceId ? key.startsWith(`${workspaceId}\0history.list\0`) : key.includes("\0history.list\0");
+      const isHistory = (key: string, name: string) => workspaceId ? key.startsWith(`${workspaceId}\0${name}\0`) : key.includes(`\0${name}\0`);
+      const matches = (key: string) => isHistory(key, "history.list") || isHistory(key, "history.directoryIndex");
       for (const key of this.metadata.entries.keys()) if (matches(key)) this.metadata.delete(key);
       for (const key of this.pending.keys()) if (matches(key)) this.pending.delete(key);
       return;
@@ -572,18 +573,20 @@ export class ProjectReads {
       if (!await idle()) return;
       if (this.workspaceId !== CHAT_WORKSPACE_ID) await this.read("skills.get", {}, true).catch(() => {});
       if (!await idle()) return;
-      const history = await this.read("history.list", { workspaceId: this.workspaceId, limit: WARM_HISTORY_SCAN_LIMIT, status: "active" }, true);
+      const sessionIds = this.owner.indexedHistory
+        ? (await this.read("history.directoryIndex", { workspaceId: this.workspaceId, limit: WARM_HISTORY_SCAN_LIMIT, status: "active" }, true)).entries.map(row => row.sessionId)
+        : (await this.read("history.list", { workspaceId: this.workspaceId, limit: WARM_HISTORY_SCAN_LIMIT, status: "active" }, true)).entries.flatMap(row => row.sessionId ? [row.sessionId] : []);
       if (!await idle()) return;
       if (this.workspaceId !== CHAT_WORKSPACE_ID) await this.read("git.repository.summary", { workspaceId: this.workspaceId }, true).catch(() => {});
       if (!this.owner.prefetchSupported) return;
       let warmed = 0;
-      for (const row of history.entries.slice(0, WARM_HISTORY_SCAN_LIMIT)) {
-        if (!row.sessionId || row.sessionId === current || warmed === WARM_SESSION_BUDGET) continue;
-        if (this.page(row.sessionId)) { warmed++; continue; }
+      for (const sessionId of sessionIds.slice(0, WARM_HISTORY_SCAN_LIMIT)) {
+        if (sessionId === current || warmed === WARM_SESSION_BUDGET) continue;
+        if (this.page(sessionId)) { warmed++; continue; }
         if (!await idle()) return;
         try {
           const epoch = this.owner.epoch;
-          const result = await (await this.client()).query("session.transcript.prefetch", { sessionId: row.sessionId });
+          const result = await (await this.client()).query("session.transcript.prefetch", { sessionId });
           if (signal.aborted || epoch !== this.owner.epoch) return;
           if (result.status === "ready") { this.savePage(result.page); warmed++; }
         } catch (error) {

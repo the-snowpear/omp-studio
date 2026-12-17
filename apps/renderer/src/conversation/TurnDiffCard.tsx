@@ -5,7 +5,8 @@ import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { useToolFileLink } from "../files/fileLinks";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
-import { openableToolFilePath, type TurnFileChange } from "./toolMeta";
+import { openableToolFilePath } from "./filePathMeta";
+import type { TurnFileChange } from "./turnChanges";
 import { ChangeCountHint, FileStat } from "./ChangesPanel";
 
 /** 限高态可见行数：超过该数的列表在卡内滚动（与 workbench.css 的 36px 行高配套）。 */

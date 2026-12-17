@@ -71,12 +71,6 @@ export function serializeModelsYml(root: { [key: string]: YamlValue }, source = 
   return source.includes("\r\n") ? output.replace(/\n/g, "\r\n") : output;
 }
 
-export function redactModelsYmlText(source: string): string {
-  const document = readDocument(source);
-  visitKeys(document, source, true);
-  return document.toString(YAML_FORMAT);
-}
-
 export function isRedactedApiKey(value: unknown): boolean {
   return typeof value === "string" && /^\*{6,}$/.test(value);
 }

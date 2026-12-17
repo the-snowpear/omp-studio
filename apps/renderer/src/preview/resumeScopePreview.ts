@@ -23,5 +23,3 @@ export function getPreviewResumeSessions(zh = isZh()): SessionResumeRow[] {
       ];
   return [...rows, stranded];
 }
-
-export const PREVIEW_RESUME_SESSIONS: SessionResumeRow[] = getPreviewResumeSessions();

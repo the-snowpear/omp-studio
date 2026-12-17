@@ -160,8 +160,6 @@ export function launchExternalEditor(
   });
 }
 
-export type CreateExternalEditorOpenerOptions = ResolveExternalEditorOptions;
-
 /**
  * Build a launch command for an executable the user selected in the system
  * picker. On macOS an `.app` bundle is launched through `/usr/bin/open -a`.
@@ -180,15 +178,4 @@ export function externalEditorCommandForPath(
     };
   }
   return asCommand(undefined, label, file);
-}
-
-/** Main-side opener: discover an installed editor, then launch it detached. */
-export function createExternalEditorOpener(options: CreateExternalEditorOpenerOptions = {}) {
-  return async (cwd: string): Promise<void> => {
-    const command = resolveExternalEditorCommand(options);
-    if (command === undefined) {
-      throw new Error(desktopText("未找到外部编辑器，请安装 Visual Studio Code / Cursor / Windsurf", "No external editor found. Install Visual Studio Code, Cursor, or Windsurf."));
-    }
-    await launchExternalEditor(command, cwd, options);
-  };
 }

@@ -3,7 +3,6 @@
  * 缺少运行能力时同时提供可见原因，供鼠标和键盘用户阅读。
  */
 
-import { AppSelect } from "../AppSelect";
 import type { ReactNode } from "react";
 import { useI18n } from "../i18n";
 
@@ -156,34 +155,6 @@ export function Slider({
       />
       <span className="slider-value">{display ?? String(value)}</span>
     </div>
-  );
-}
-
-/**
- * 枚举占位：显示未来接入后的真实取值（OMP settings-schema 的枚举），
- * 接入前始终禁用。不做可交互的假控件。
- */
-export function StaticSelect({
-  value,
-  options,
-  label,
-  title,
-}: {
-  value: string;
-  options: ReadonlyArray<string | readonly [string, string]>;
-  label: string;
-  title?: string;
-}) {
-  const { t } = useI18n();
-  return (
-    <AppSelect className="select" value={value} disabled aria-label={label} data-tip={title ?? `（${t("common.notImplemented")}）`}>
-      {options.map((option) => {
-        const [optVal, optLabel] = Array.isArray(option) ? option : [option, option];
-        return (
-          <option key={optVal} value={optVal}>{optLabel}</option>
-        );
-      })}
-    </AppSelect>
   );
 }
 

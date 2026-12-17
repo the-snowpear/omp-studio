@@ -21,7 +21,8 @@ import { EMBED_SET_ROUTE_EVENT, WEBSITE_EMBED_SOURCE, consumePendingEmbedRoute, 
 import { conversationViewLeases } from "./conversation/conversationViews";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConversationWidthProvider } from "./settings/ConversationWidthContext";
-import type { SessionHistoryEntry, SessionHistoryReadModel, StudioClient, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type SessionHistoryEntry, type SessionHistoryReadModel, type StudioClient, type WorkspaceId, type WorkspaceListReadModel } from "@omp-studio/client-contract";
+import { isUnknownWorkspaceError } from "./hostError";
 import { type ClientState } from "@omp-studio/client";
 import { clientShellChanged, shouldRecordShellEvent } from "./shellMemory";
 import { Icon } from "./icons";
@@ -232,10 +233,16 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
         const clientState = client.getState?.();
         dispatch({ type: "ready", bootstrap, ...(clientState ? { clientState } : {}) });
       } catch (error) {
-        if (!cancelled) {
-          dispatch({ type: "ready", bootstrap: unavailableBootstrap(), hostError: asError(error) });
-          setProjectsSettled(true);
+        if (cancelled) return;
+        const ref = mdi?.document.ref;
+        if (mdi && !mdi.store.demo && ref?.workspaceId && ref.workspaceId !== CHAT_WORKSPACE_ID && isUnknownWorkspaceError(error)) {
+          // The saved window outlived its registration. Let the root client select
+          // the next project instead of reusing a possibly stale directory cache.
+          if (isCurrent()) mdi.store.removeProjectViews(ref.targetId, ref.workspaceId, undefined);
+          return;
         }
+        dispatch({ type: "ready", bootstrap: unavailableBootstrap(), hostError: asError(error) });
+        setProjectsSettled(true);
       }
     };
     void load();

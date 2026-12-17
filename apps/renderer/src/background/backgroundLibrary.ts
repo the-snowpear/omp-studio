@@ -211,11 +211,6 @@ export function getDefaultBackgroundLibrary(): BackgroundLibrary {
   return defaultLibrary;
 }
 
-/** 测试辅助：换掉默认库（传 undefined 恢复惰性创建）。 */
-export function __setDefaultBackgroundLibraryForTests(library: BackgroundLibrary | undefined): void {
-  defaultLibrary = library;
-}
-
 /** 打开库并读一次元数据，成功即认为本地存储可用。 */
 export async function probeBackgroundLibrary(library: BackgroundLibrary): Promise<boolean> {
   try {

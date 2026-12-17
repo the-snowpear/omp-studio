@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ModelCatalogEntry, ModelProviderRecord } from "@omp-studio/client-contract";
 
-import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured } from "../structured-editor";
+import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured } from "../structured-editor/parse";
 import { draftFromProvider } from "./config/drafts";
 import type { ProviderYamlDraft } from "./providerYaml";
 import { draftProviderYamlNode, serializeModelsYmlNode } from "./providerYaml";

@@ -44,7 +44,7 @@ export function ModelDelegationList({ client, preview, sessionId }: { client: St
      && event.update.kind === "conversation.message.completed" && event.update.item.role === "user") {
     void refresh();
    } else if (event.kind === "command.receipt" && event.receipt.status === "completed"
-     && ["session.tree.navigate", "session.tree.branch", "session.clearContext"].includes(event.receipt.commandName)) {
+     && ["session.tree.navigate", "session.clearContext"].includes(event.receipt.commandName)) {
     void refresh();
    }
   });

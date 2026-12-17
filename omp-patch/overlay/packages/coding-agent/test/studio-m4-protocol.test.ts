@@ -9,7 +9,6 @@ describe("M4 Runtime protocol mirror", () => {
 			{ kind: "commit.draft.prepare", sessionId: 123 },
 			{ kind: "archive.search", sessionId: "session-1", scope: "workspace", query: 123 },
 			{ kind: "browser.evaluate", expression: "1 + 1", timeoutMs: -1 },
-			{ kind: "prediction.query", sessionId: "session-1", version: 0, before: "", prefix: 123 },
 		]) {
 			expect(() => parseStudioRequest({ ...base, operation })).toThrow(StudioFrameError);
 		}

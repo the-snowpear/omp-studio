@@ -183,14 +183,14 @@ function liveSession(initial: OperatorStateSnapshot = SNAPSHOT): LiveHandle {
         if (operation?.kind === "session.fork") {
           receipt.result = { forked: true, sourceSessionId: handle.snapshot.sessionId, newSessionId: "forked-session", mode: "head", hasMessages: true };
         }
-        if (operation !== undefined && (operation.kind === "session.tree.navigate" || operation.kind === "session.tree.branch")) {
+        if (operation !== undefined && operation.kind === "session.tree.navigate") {
           receipt.result = {
             cancelled: false,
             editorText: "from-runtime",
             editorImages: [{ type: "image", mimeType: "image/png", data: "YWFh" }],
-            ...(operation.kind === "session.tree.branch"
-              ? { sessionId: "branched-session" }
-              : { leafId: "leaf-1", aborted: false, askReanswerCommitted: false }),
+            leafId: "leaf-1",
+            aborted: false,
+            askReanswerCommitted: false,
           };
         }
         if (operation !== undefined && operation.kind === "btw.ask") {
@@ -632,32 +632,6 @@ test("session.tree.navigate completion keeps editor fill-back and fences replay 
       snapshot: live.snapshot,
     });
     assert.deepEqual(resetsAtReceipt, [SESSION_A]);
-  });
-});
-
-test("session.tree.branch completion keeps sessionId and editor fill-back beside the snapshot", async () => {
-  await withReady(async ({ composition, live }) => {
-    const events: ClientEvent[] = [];
-    composition.facade.subscribe({ scope: "all" }, (event) => events.push(event));
-    await composition.facade.command({
-      commandName: "session.tree.branch",
-      input: { targetId: "entry-1" },
-      idempotencyKey: "idem-tree-branch-1" as IdempotencyKey,
-      requestId: "client-req-tree-branch-1" as CommandRequestId,
-    });
-    await waitUntil(() => live.invokes.length === 1);
-    await waitUntil(() => events.some((event) => event.kind === "command.receipt"));
-    const receiptEvent = events.find((event) => event.kind === "command.receipt");
-    assert.equal(receiptEvent?.kind, "command.receipt");
-    if (receiptEvent?.kind !== "command.receipt") return;
-    assert.equal(receiptEvent.receipt.status, "completed");
-    assert.deepEqual(receiptEvent.receipt.result, {
-      cancelled: false,
-      editorText: "from-runtime",
-      editorImages: [{ type: "image", mimeType: "image/png", data: "YWFh" }],
-      sessionId: "branched-session",
-      snapshot: live.snapshot,
-    });
   });
 });
 

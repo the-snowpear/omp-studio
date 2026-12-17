@@ -673,7 +673,7 @@ it("submits more than four user steps in one native spawn without changing globa
   });
   const command = vi.fn(async () => ({ requestId: "req-steps", commandName: "agent.spawn", status: "local_pending", idempotencyKey: "steps", issuedAt: "2026-11-12T00:00:00Z" }));
   const client = { ...mockClient(query), command, getState: () => ({ commands: { "req-steps": { requestId: "req-steps", status: "completed", result: { agentId: "same-child", jobId: "same-job", status: "starting" } } } }) } as unknown as StudioClient;
-  renderHub(snapshotWith([]), { client, runtimeConnected: true, canSend: true, capabilities: hubCapabilities("agent.spawn", "agent.spawn.options") });
+  renderHub(snapshotWith([]), { client, runtimeConnected: true, canSend: true, capabilities: hubCapabilities("agent.spawn", "agent.spawn.options.read") });
   fireEvent.click(screen.getAllByRole("button", { name: "创建代理" })[0]!);
   const dialog = await screen.findByRole("dialog", { name: "创建代理" });
   const stepsMode = within(dialog).getByRole("button", { name: "分步任务" });

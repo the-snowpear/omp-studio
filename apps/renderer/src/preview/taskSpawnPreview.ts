@@ -1,6 +1,6 @@
-import type { RuntimeFeatureResultMap } from "@omp-studio/studio-protocol";
+import type { RuntimeViewResultMap } from "@omp-studio/studio-protocol";
 
-export const PREVIEW_TASK_SPAWN_OPTIONS: RuntimeFeatureResultMap["agent.spawn.options"] = {
+export const PREVIEW_TASK_SPAWN_OPTIONS: RuntimeViewResultMap["agent.spawn.options.read"] = {
   stepsAdvertised: true,
   autoParallel: "off",
   effortSelection: true,

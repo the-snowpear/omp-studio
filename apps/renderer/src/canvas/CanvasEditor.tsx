@@ -51,7 +51,7 @@ import { GenerationContext } from "./nodes/GenNodeFrame";
 import { connectionError } from "./ports";
 import { useCanvasJobs } from "./useCanvasJobs";
 import { useCanvasSession, useMediaModels } from "./useCanvasSession";
-import { KIND, consumers, isGen, portFor, producers } from "./kinds";
+import { KIND, consumers, portFor, producers } from "./kinds";
 import { QuickAdd, type QuickPick } from "./QuickAdd";
 
 const nodeTypes = { item: CanvasNodeView };

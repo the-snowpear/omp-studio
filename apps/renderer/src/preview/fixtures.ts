@@ -359,8 +359,6 @@ export function getPreviewQueuedMessages(zh = isZh()): readonly { id: number; te
   ];
 }
 
-export const PREVIEW_QUEUED_MESSAGES: readonly { id: number; text: string }[] = getPreviewQueuedMessages();
-
 /**
  * 活动行演示（p1 · t1 流式期间）：对话滚动区底部的运行状态。
  * 与排队栏同一条故事线——正在跑 `npm run check`。
@@ -370,8 +368,6 @@ export function getPreviewRunActivity(zh = isZh()) {
     status: { phase: "tool", glyph: "bash", label: zh ? "正在运行" : "Running", detail: "npm run check" },
   } as const;
 }
-
-export const PREVIEW_RUN_ACTIVITY = getPreviewRunActivity();
 
 export function getPreviewFileTree(zh = isZh()): PreviewFileNode[] {
   return [
@@ -459,8 +455,6 @@ export function getPreviewTelemetry(zh = isZh()): PreviewTelemetry {
   };
 }
 
-export const PREVIEW_TELEMETRY: PreviewTelemetry = getPreviewTelemetry();
-
 export function getPreviewCtxParts(zh = isZh()): PreviewCtxPart[] {
   return [
     { name: zh ? "系统提示词" : "System prompt", v: "13k", pct: 5.9, color: "#8a919c" },
@@ -492,8 +486,6 @@ export function getPreviewChanges(zh = isZh()) {
   };
 }
 
-export const PREVIEW_CHANGES = getPreviewChanges();
-
 /** ver1 `D.todos` — composer-docked task list (display only). */
 export type PreviewTodoItem = {
   id: string;
@@ -515,8 +507,6 @@ export function getPreviewTodos(zh = isZh()): readonly PreviewTodoItem[] {
     { id: "t7", phase: verify, content: zh ? "创建 Checkpoint #13 并汇总本轮变更" : "Create Checkpoint #13 and summarize turn changes", status: "pending" },
   ];
 }
-
-export const PREVIEW_TODOS: readonly PreviewTodoItem[] = getPreviewTodos();
 
 /** Compact file set for the composer dock (turn + README from the ver1 story). */
 export const PREVIEW_TODO_FILES = [
@@ -632,18 +622,6 @@ export function getPreviewDiff(zh = isZh()) {
 
 export const PREVIEW_DIFF = getPreviewDiff();
 
-export const PREVIEW_PREVIEW = {
-  url: "127.0.0.1:30141",
-  path: "/?session=019fac94-5e18-7000",
-  status: "ok" as const,
-  logs: [
-    "[vite] connected.",
-    "[vite] hmr update /components/MermaidBlock.tsx",
-    "[vite] page reload src/App.tsx",
-    "[omp] preview attached, session=019fac94",
-  ],
-};
-
 export function getPreviewProblems(zh = isZh()): PreviewProblem[] {
   return [
     { sev: "error", src: "TypeScript", msg: "TS2322: Type 'string' is not assignable to type 'MermaidTheme'", file: "components/MermaidBlock.tsx", line: 147 },
@@ -656,8 +634,6 @@ export function getPreviewProblems(zh = isZh()): PreviewProblem[] {
     { sev: "info", src: zh ? "文档" : "Docs", msg: zh ? "检查记录含中文和空格文件名，等待补充 macOS 验收结果" : "Notes include UTF-8 & spaced filename; waiting on macOS sign-off", file: zh ? "docs/上游同步检查记录 v0.8.1.md" : "docs/upstream sync notes v0.8.1.md", line: 24 },
   ];
 }
-
-export const PREVIEW_PROBLEMS: PreviewProblem[] = getPreviewProblems();
 
 export function getPreviewTests(zh = isZh()): PreviewTest[] {
   return [
@@ -678,8 +654,6 @@ export function getPreviewTests(zh = isZh()): PreviewTest[] {
   ];
 }
 
-export const PREVIEW_TESTS: PreviewTest[] = getPreviewTests();
-
 export function getPreviewPvLogs(zh = isZh()) {
   return [
     { tone: "ok", text: "[vite] connected. (ws://127.0.0.1:30141)" },
@@ -698,8 +672,6 @@ export function getPreviewPvLogs(zh = isZh()) {
     { tone: "", text: "[summary] 6 suites · 98 checks · 96 passed · 2 failed" },
   ];
 }
-
-export const PREVIEW_PV_LOGS = getPreviewPvLogs();
 
 export function previewPaths(zh: boolean) {
   return getPreviewHistory(zh).find(row => row.threadId === "t1")!.branches!;
@@ -725,8 +697,6 @@ export function getPreviewHistory(zh = isZh()): PreviewHistoryRow[] {
     { id: "ph7", title: zh ? "对比 v0.8.0 → v0.8.1 变更清单" : "Compare v0.8.0 → v0.8.1 changelog", project: "pi-web (upstream)", branch: "v0.8.1", time: "7d ago", model: "gpt-5.2-codex", status: "archived", files: 3, cost: c("1.40"), forkedFrom: null, checkpoints: 4, pinned: false },
   ];
 }
-
-export const PREVIEW_HISTORY: PreviewHistoryRow[] = getPreviewHistory();
 
 /** History and sidebar fixtures that describe the same demo conversation. */
 export const PREVIEW_HISTORY_THREADS: Readonly<Record<string, string>> = {
@@ -763,8 +733,6 @@ export function getPreviewTimeTravel(zh = isZh()): PreviewTtNode[] {
   ];
 }
 
-export const PREVIEW_TIME_TRAVEL: PreviewTtNode[] = getPreviewTimeTravel();
-
 export function getPreviewActivity(zh = isZh()): PreviewActivity[] {
   return zh ? [
     { icon: "bot", color: "blue", text: "omp-web · 主 Agent 正在执行 npm run typecheck", time: "刚刚" },
@@ -781,8 +749,6 @@ export function getPreviewActivity(zh = isZh()): PreviewActivity[] {
   ];
 }
 
-export const PREVIEW_ACTIVITY: PreviewActivity[] = getPreviewActivity();
-
 export function getPreviewSideAgents(zh = isZh()): PreviewSideAgent[] {
   const main = zh ? "主 Agent" : "Main Agent";
   const c = (usd: string) => (zh ? `¥ ${usd}` : `$ ${usd}`);
@@ -793,8 +759,6 @@ export function getPreviewSideAgents(zh = isZh()): PreviewSideAgent[] {
     { id: "a4", hubId: "agent-019fcb55", name: zh ? "lint 子 Agent" : "lint subagent", role: "Lint Runner", parent: main, task: zh ? "ESLint 全量扫描" : "Full ESLint scan", status: "failed", statusText: "Failed", lastTool: "Bash · eslint . (exit 2)", time: "38s", tokens: "3.3k", cost: c("0.14"), files: 0, waiting: false, error: true },
   ];
 }
-
-export const PREVIEW_SIDE_AGENTS: PreviewSideAgent[] = getPreviewSideAgents();
 
 export function findPreviewProject(id: string, zh = isZh()): PreviewProject | undefined {
   if (id === CHAT_WORKSPACE_ID) return getPreviewChatProject(zh);
@@ -860,8 +824,6 @@ export function getPreviewDiagnostics(zh = isZh()): PreviewDiagnostics {
   };
 }
 
-export const PREVIEW_DIAGNOSTICS: PreviewDiagnostics = getPreviewDiagnostics();
-
 export type PreviewAppUpdate = {
   available: boolean;
   currentVersion: string;
@@ -908,8 +870,6 @@ export function getPreviewAppUpdate(zh = isZh()): PreviewAppUpdate {
   };
 }
 
-export const PREVIEW_APP_UPDATE: PreviewAppUpdate = getPreviewAppUpdate();
-
 export function getPreviewUpdates(zh = isZh()) {
   return {
     awaitingApply: {
@@ -933,8 +893,6 @@ export function getPreviewUpdates(zh = isZh()) {
     },
   } as const;
 }
-
-export const PREVIEW_UPDATES = getPreviewUpdates();
 
 /**
  * Statistics panel demo aggregates. The real page embeds the local `omp stats`

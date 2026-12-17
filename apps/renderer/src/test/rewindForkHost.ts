@@ -65,6 +65,11 @@ export function createRewindForkHost(options: { paths?: boolean; legacy?: boolea
             workspaceId: REWIND_WORKSPACE_ID, name: "Acceptance", root: "/acceptance",
             active: true, lastOpenedAt: "2026-12-01T10:03:00Z",
           }] };
+        } else if (request.queryName === "history.locate") {
+          const targetId = input.sessionId ?? sessionId;
+          result = sessions.has(targetId)
+            ? [{ workspaceId: REWIND_WORKSPACE_ID, workspaceName: "Acceptance", entry: entry(targetId) }]
+            : [];
         } else if (request.queryName === "history.list") {
           const ids = input.sessionId ? [input.sessionId] : [...sessions.keys()].filter(id => sessions.get(id)!.page().items.length > 0);
           result = { entries: ids.map(id => {
@@ -98,14 +103,13 @@ export function createRewindForkHost(options: { paths?: boolean; legacy?: boolea
           failNext = false;
           emit({ kind: "command.receipt", receipt: { status: "failed", commandName: request.commandName, requestId: request.requestId, observedAt: new Date().toISOString(), error: { code: "REWIND_CONFLICT", message: "Disk changed after the preview" } } });
         } else {
-          if (request.commandName === "session.fork" || request.commandName === "session.tree.branch") {
-            const mode = request.commandName === "session.tree.branch" ? "before-user" : input.mode ?? "head";
+          if (request.commandName === "session.fork") {
+            const mode = input.mode ?? "head";
             const clone = tree.fork(mode, input.targetId);
             const { tree: forkTree, ...editor } = clone;
             const id = `fork-${sessions.size}`; sessions.set(id, forkTree);
             const fill = mode === "before-user" && input.targetId === "user-first" ? { editorRichText: REWIND_RICH, editorImages: [REWIND_SVG] } : {};
             result = { snapshot: snapshot(), forked: true, sourceSessionId: sessionId, newSessionId: id, mode, hasMessages: clone.keptItemIds.length > 0, ...editor, ...fill };
-            if (options.legacy) { const old = sessionId; sessionId = id; streams.delete(old); result = { snapshot: snapshot(), forked: true, sessionId: id, ...editor, ...fill }; }
           } else if (request.commandName === "core.prompt") {
             const prompt = request.input as { text: string; richText?: import("@omp-studio/studio-protocol").RichTextPart[] };
             const turnId = `turn-${Date.now()}`;

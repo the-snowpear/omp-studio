@@ -1,5 +1,5 @@
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
-import type { SubagentHubTarget } from "../conversation/toolMeta";
+import type { SubagentHubTarget } from "../conversation/subagentMeta";
 import type { DockStore } from "../dock/store";
 import { agentPanelId } from "../dock/types";
 

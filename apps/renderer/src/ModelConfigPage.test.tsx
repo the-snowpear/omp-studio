@@ -337,6 +337,23 @@ it("distinguishes verified empty results from connection failures and disabled p
   expect(screen.queryByText("Offline")).toBeNull();
 });
 
+it("allows a disabled native provider to be enabled again on its own card", async () => {
+  const provider: ModelProviderRecord = {
+    id: "local", name: "Local", source: "runtime", status: "disabled", statusDetail: "Disabled",
+    api: "", enabled: false, local: true, auth: { type: "none", hasSecret: false }, models: [],
+  };
+  const client = fakeClient(PROBE_OK, { ...readModel(), providers: [provider], availableModels: [] });
+  render(<I18nProvider forcedLanguage="en"><ModelConfigPage client={client} /></I18nProvider>);
+  const toggle = await screen.findByRole("switch", { name: "Enable Local" });
+  const card = within(toggle.closest(".pv-card") as HTMLElement);
+  expect(card.getByText("Disabled")).toBeTruthy();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(client.command).toHaveBeenCalledWith("models.provider.setEnabled", { id: "local", enabled: true }));
+  expect(card.queryByText("Disabled")).toBeNull();
+  expect(card.getByText("Unverified")).toBeTruthy();
+  expect(card.getByRole("switch", { name: "Disable Local" })).toBe(toggle);
+});
+
 it("refreshes a connected provider through its own session and reports a failed refresh without losing the roster", async () => {
   const client = fakeClient(new Error("Catalog temporarily unavailable"), {
     ...readModel(), availability: { status: "verified", source: "runtime", sessionId: "live", total: 1 },
@@ -530,6 +547,37 @@ it("keeps the OpenCode Zen key draft through a live language switch in preview",
   fireEvent.click(screen.getByRole("button", { name: "保存 API Key" }));
   expect(await screen.findByText("可用模型 1 个")).toBeTruthy();
   expect(input.value).toBe("");
+  expect(client.command).not.toHaveBeenCalled();
+});
+
+it("keeps an assigned model neutral until the Runtime returns a complete catalog", async () => {
+  const cold: ModelConfigReadModel = {
+    ...readModel(), availableModels: [], availability: { status: "unverified", source: "none" },
+    roles: [{ id: "default", alias: "@default", name: "Default", desc: "", builtin: true, primary: "local/demo", scope: "global" }],
+  };
+  const client = fakeClient(PROBE_OK, cold);
+  const page = (language: "zh" | "en", sessionId?: string) => <I18nProvider forcedLanguage={language}>
+    <ModelConfigPage client={client} sessionId={sessionId} />
+  </I18nProvider>;
+  const view = render(page("zh"));
+  fireEvent.click(document.getElementById("mcTabRoles")!);
+  const picker = await screen.findByRole("button", { name: "主模型" });
+  expect(picker.textContent).toContain("未验证");
+  expect(picker.textContent).toContain("local/demo");
+  fireEvent.click(picker);
+  expect(await screen.findByRole("option", { name: /local\/demo.*未验证/ })).toBeTruthy();
+  view.rerender(page("en"));
+  expect(picker.textContent).toContain("Unverified");
+  expect(screen.getByRole("option", { name: /local\/demo.*Unverified/ })).toBeTruthy();
+  view.rerender(page("zh"));
+  fireEvent.keyDown(picker, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "编辑 Default" }));
+  const editor = await screen.findByRole("button", { name: "主模型" });
+  expect(editor.textContent).toContain("未验证");
+  client.query.mockImplementation(async name => name === "models.get"
+    ? { ...cold, availability: { status: "verified", source: "runtime", total: 0 } } : { agents: [] });
+  view.rerender(page("zh", "attached"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "主模型" }).textContent).toContain("不可用"));
   expect(client.command).not.toHaveBeenCalled();
 });
 

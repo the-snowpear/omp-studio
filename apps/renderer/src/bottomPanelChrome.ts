@@ -15,17 +15,3 @@ export type BottomBarChrome = {
 export function toggleBottomBarVisible(chrome: BottomBarChrome): BottomBarChrome {
   return { visible: !chrome.visible, open: chrome.open };
 }
-
-/**
- * Collapse or expand the tab body. A hidden bar is shown first so the
- * existing View-menu / Ctrl+J control is not a no-op.
- */
-export function toggleBottomBarOpen(chrome: BottomBarChrome): BottomBarChrome {
-  if (!chrome.visible) return { visible: true, open: chrome.open };
-  return { visible: true, open: !chrome.open };
-}
-
-/** Menu / palette "open this tab": bar on-screen and body expanded. */
-export function revealBottomBar(): BottomBarChrome {
-  return { visible: true, open: true };
-}

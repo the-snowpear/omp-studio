@@ -1,7 +1,5 @@
-import { readStudioTaskOptions } from "./task-options-service";
 import { SessionManager } from "../../session/session-manager";
 import { setSessionPinned } from "../../session/session-pins";
-import { probeSessionLeases } from "../../session/session-storage";
 import type { MCPManager } from "../../mcp/manager";
 import type { AgentSession } from "../../session/agent-session";
 import { clearApprovalGrants } from "../../tools/approval-cache";
@@ -33,13 +31,9 @@ export class StudioRuntimeFeatureService {
 
 	async #run(operation: RuntimeFeatureOperation): Promise<unknown> {
 		switch (operation.kind) {
-			case "agent.spawn.options":
-				return readStudioTaskOptions(this.session, operation.definition);
 			case "btw.inject":
 				if (!this.injectBtw) throw new SessionControlError("COMMAND_BLOCKED", "BTW injection is unavailable");
 				return this.injectBtw(operation.injectId);
-			case "session.lease.inspect":
-				return probeSessionLeases(operation.targetSessionIds);
 			case "session.history.pin":
 				await setSessionPinned(operation.targetSessionId, operation.pinned, this.session.settings.getAgentDir());
 				return { targetSessionId: operation.targetSessionId, pinned: operation.pinned };

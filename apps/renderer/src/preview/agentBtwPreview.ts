@@ -11,8 +11,6 @@ export function getPreviewChildBtwTurns(zh = isZh()): AgentBtwState["turns"] {
   }];
 }
 
-export const PREVIEW_CHILD_BTW_TURNS: AgentBtwState["turns"] = getPreviewChildBtwTurns();
-
 export function agentBtwPreview(agentId: string, zh = isZh()): AgentBtwState {
   return {
     binding: "demo-child-btw",

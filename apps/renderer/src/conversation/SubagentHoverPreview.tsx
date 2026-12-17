@@ -15,7 +15,7 @@ import { useSubagentConversation } from "./useSubagentConversation";
 import { conversationFollowKey, useConversationScroll } from "./useConversationScroll";
 import { useConversationViewLease } from "./conversationViews";
 import type { SubagentConversationClient } from "./subagentConversationEngine";
-import { saPill } from "./toolMeta";
+import { saPill } from "./subagentMeta";
 import "./subagentHoverPreview.css";
 
 export const SUBAGENT_HOVER_DELAY_MS = 300;

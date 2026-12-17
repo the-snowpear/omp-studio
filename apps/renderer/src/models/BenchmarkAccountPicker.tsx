@@ -3,7 +3,8 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import type { BenchmarkAccounts, BenchmarkAccountSelection } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../AppSelect";
 import { Icon } from "../icons";
-import { hostErrorMessage, waitReceipt } from "../hostError";
+import { hostErrorMessage } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 import { previewBenchmarkAccounts } from "../preview/benchmarksPreview";
 import "./benchmarkAccount.css";
 
@@ -50,8 +51,7 @@ export function BenchmarkAccountPicker({ client, sessionId, preview, zh, provide
     if (!unique.length || (!preview && !sessionId)) return;
     setLoading(true);
     const read = (providerId: string) => preview ? Promise.resolve(previewBenchmarkAccounts(providerId))
-      : client.command("benchmarks.accounts.read", { sessionId: sessionId!, providerId })
-        .then(handle => waitReceipt<{ result: BenchmarkAccounts }>(client, handle.requestId)).then(receipt => receipt.result);
+      : readWorkbench(client, "benchmarks.accounts.read", { sessionId: sessionId!, providerId });
     void Promise.all(unique.map(read)).then(next => {
       if (!active) return;
       setRosters(next);

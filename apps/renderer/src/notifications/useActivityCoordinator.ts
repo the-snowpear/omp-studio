@@ -8,7 +8,6 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type {
-  ResidentAttention,
   ResidentSessionRow,
   ResidentsReadModel,
   SessionId,
@@ -57,30 +56,9 @@ export function useViewedConversation(targetId: string | null, sessionId: string
   }, [surface, sessionId, targetId]);
 }
 
-type Wait = NonNullable<ResidentAttention["wait"]>;
 interface PriorResident {
   readonly phase: string;
   readonly terminalId?: string | undefined;
-  readonly wait?: Wait | undefined;
-}
-
-/** Older hosts have no event identity. Keep a stable id until the wait ends. */
-function legacyWait(row: ResidentSessionRow, snapshot: OperatorStateSnapshot | undefined, prior?: Wait): Wait | undefined {
-  const interaction = snapshot?.pendingInteraction;
-  if (interaction?.owner === "gui") {
-    const { request, leaseGeneration } = interaction;
-    return {
-      kind: request.kind === "approval" || request.kind === "confirm" ? "approval" : "ask",
-      id: JSON.stringify(["interaction", request.interactionId, leaseGeneration]),
-      itemKey: request.interactionId,
-    };
-  }
-  const pty = snapshot?.ptyInputWaits?.find(w => w.waiting && w.notify && w.sessionId === row.sessionId);
-  const kind = snapshot?.plan?.status === "review" ? "plan" : row.waitKind ?? (pty ? "pty" : undefined);
-  if (!kind) return;
-  const itemKey = kind === "pty" ? pty?.toolCallId : kind === "plan" ? snapshot?.plan?.planReference : undefined;
-  if (prior?.kind === kind && prior.itemKey === itemKey) return prior;
-  return { kind, id: JSON.stringify([kind, itemKey, row.lastActivityAt]), ...(itemKey && { itemKey }) };
 }
 
 export interface ActivityCoordinatorInput {
@@ -189,9 +167,8 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
       const title = sessionTitleOf(id, workspaceId, row.title) ?? (zh ? "未命名会话" : "Untitled session");
       const base = { sessionId: id, workspaceId, targetId, title, ...(workspaceName && { workspaceName }) };
       const prior = previous.get(id);
-      const live = snapshot?.sessionId === id ? snapshot : undefined;
-      const wait = row.attention ? row.attention.wait : legacyWait(row, live, prior?.wait);
-      const pty = row.attention ? row.attention.ptyWaiting : live?.ptyInputWaits?.some(w => w.waiting && w.sessionId === id);
+      const wait = row.attention?.wait;
+      const pty = row.attention?.ptyWaiting ?? false;
       if (pty) ptyCount++;
       const waitKind = wait?.kind ?? row.waitKind ?? (pty ? "pty" : undefined);
       const active = row.phase === "running" || row.phase === "compacting";
@@ -207,7 +184,7 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
       else if (row.lastTurnError) sessions.push({ ...entry, phase: "error" });
 
       const terminal = row.attention?.terminal;
-      current.set(id, { phase: waitKind ? "waiting" : row.phase, terminalId: terminal?.id, wait });
+      current.set(id, { phase: waitKind ? "waiting" : row.phase, terminalId: terminal?.id });
       const ctx: NoticeSessionContext = { zh, targetId, workspaceId, workspaceName, sessionId: id, sessionTitle: title };
       if (disconnected) continue;
       if (wait) {
@@ -218,13 +195,7 @@ export function useActivityCoordinator(input: ActivityCoordinatorInput): void {
       // Establish a baseline on hydration and owner handoff. An idle row alone
       // cannot distinguish failure, abort, retry, or a maintenance operation.
       if (!prior || waitKind) continue;
-      let ending = terminal && terminal.id !== prior.terminalId ? terminal : undefined;
-      if (!row.attention && prior.phase === "running" && row.phase === "idle" && !row.pendingMessages
-        && !live?.retry && !live?.awaitingAsyncWork && !live?.isCompacting && !live?.isStreaming && !live?.pendingInteraction) {
-        const outcome = row.lastTurnOutcome ?? live?.lastTurnOutcome;
-        const kind = row.lastTurnError || live?.lastTurnError ? "error" : outcome === "completed" ? "completed" : undefined;
-        if (kind) ending = { kind, id: `legacy:${row.lastActivityAt}` };
-      }
+      const ending = terminal && terminal.id !== prior.terminalId ? terminal : undefined;
       if (!ending) continue;
       activityHub.remind({ ...base, phase: ending.kind, eventId: ending.id });
       const notice = { ...ctx, eventId: ending.id };

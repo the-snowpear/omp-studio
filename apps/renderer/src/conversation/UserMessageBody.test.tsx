@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { WorkspaceId } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
-import { UserMessageBody } from "./UserMessageBody";
+import { UserContentView } from "../content";
 import { ConversationItemView } from "./ConversationItemView";
 import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer";
 import { readRichClipboard } from "../composer/richPaste";
@@ -61,7 +61,7 @@ it("copies a sent message in its own window with the original text and only publ
 
 it("keeps a prose-only selection native and copies just the selected text and capsule from a mixed range", () => {
   const container = detachedContainer(), owner = container.ownerDocument;
-  render(<UserMessageBody text={`before ${mention.url} after`} richText={["before ", mention, " after"]} />, { container });
+  render(<UserContentView text={`before ${mention.url} after`} richText={["before ", mention, " after"]} />, { container });
   const body = container.querySelector<HTMLElement>(".ev-user-rich")!;
   const start = within(body).getByText("before").firstChild!, end = within(body).getByText("after").firstChild!;
   const range = owner.createRange();
@@ -77,7 +77,7 @@ it("keeps a prose-only selection native and copies just the selected text and ca
 });
 
 it("copies an archived image placeholder as a plain marker, not an invented filename", () => {
-  const { container } = render(<I18nProvider forcedLanguage="en"><UserMessageBody text="Image [Img4]" /></I18nProvider>);
+  const { container } = render(<I18nProvider forcedLanguage="en"><UserContentView text="Image [Img4]" /></I18nProvider>);
   const body = container.querySelector<HTMLElement>(".ev-user-rich")!;
   const range = document.createRange(); range.selectNodeContents(body);
   document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(range);
@@ -94,7 +94,7 @@ it("keeps the open historical reference, chosen source and user title through zh
     environmentName: () => "Local", crossEnvironment: () => false, available: () => true, previewTitle: () => undefined,
   });
   const richText = ["See ", mention] as const;
-  const tree = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><UserMessageBody text={`See ${mention.url}`} richText={richText} /></I18nProvider>;
+  const tree = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><UserContentView text={`See ${mention.url}`} richText={richText} /></I18nProvider>;
   const view = render(tree("zh"));
   fireEvent.click(view.getByRole("button", { name: mention.label }));
   const dialog = document.querySelector("dialog")!;
@@ -113,7 +113,7 @@ it("switches existing message image labels without changing the saved document o
   const doc: ComposerDoc = { nodes: [{ type: "chip", chip: {
     id: "clipboard-image", kind: "image", label: "图1", image: { type: "image", mimeType: "image/png", data: "aW1hZ2U=" },
   } }] };
-  const view = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><UserMessageBody text="[图1]" doc={doc} /></I18nProvider>;
+  const view = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><UserContentView text="[图1]" doc={doc} /></I18nProvider>;
   const { container, rerender } = render(view("zh"));
   const source = container.querySelector("img")?.getAttribute("src");
   expect(container.textContent).toContain("图1");

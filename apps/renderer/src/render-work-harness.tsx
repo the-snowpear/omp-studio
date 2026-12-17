@@ -1,7 +1,7 @@
 /** Test-only real-browser fixtures. Imported exclusively by perf-harness-entry. */
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { MarkdownText } from "./conversation/markdown";
+import { ContentView } from "./content";
 import { highlightPool } from "./highlight/service";
 import { mermaidQueue } from "./conversation/LazyMermaid";
 import { performanceOptions } from "./performanceOptions";
@@ -50,7 +50,7 @@ export const renderWorkHarness = {
       // in Performance.ScriptDuration. Time the synchronous part separately.
       await new Promise<void>((resolve) => setTimeout(() => {
         const start = performance.now();
-        flushSync(() => root!.render(<MarkdownText preset="main-conversation" key={index} text={`\`\`\`ts\n${code}\n\`\`\``} />));
+        flushSync(() => root!.render(<ContentView preset="main-conversation" key={index} text={`\`\`\`ts\n${code}\n\`\`\``} />));
         syncRenderMs += performance.now() - start; resolve();
       }, 0));
       const outer = element.querySelector<HTMLElement>(".md-code")!;
@@ -72,14 +72,14 @@ export const renderWorkHarness = {
   },
   async fences() {
     const element = mount();
-    flushSync(() => root!.render(<MarkdownText preset="main-conversation" text={'```ts\nconst a ='} streaming />));
+    flushSync(() => root!.render(<ContentView preset="main-conversation" text={'```ts\nconst a ='} streaming />));
     const result = { framed: element.querySelector(".md-code") !== null, text: element.querySelector("pre code")?.textContent };
     flushSync(() => root!.render(null));
     return result;
   },
   async mermaid() {
     const element = mount();
-    flushSync(() => root!.render(<MarkdownText preset="main-conversation" text={'```mermaid\ngraph TD; A-->B\n```'} />));
+    flushSync(() => root!.render(<ContentView preset="main-conversation" text={'```mermaid\ngraph TD; A-->B\n```'} />));
     const deadline = performance.now() + 15000;
     while (element.querySelector(".mermaid-figure img.graphic-svg") === null && performance.now() < deadline) await frame();
     const rendered = element.querySelector(".mermaid-figure img.graphic-svg") !== null;
@@ -88,7 +88,7 @@ export const renderWorkHarness = {
   },
   async mermaidPressure() {
     const element = mount();
-    flushSync(() => root!.render(<div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>{Array.from({ length: 12 }, (_, i) => <MarkdownText preset="main-conversation" key={i} text={`\`\`\`mermaid\ngraph TD; A${i}-->B${i}\n\`\`\``} />)}</div>));
+    flushSync(() => root!.render(<div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>{Array.from({ length: 12 }, (_, i) => <ContentView preset="main-conversation" key={i} text={`\`\`\`mermaid\ngraph TD; A${i}-->B${i}\n\`\`\``} />)}</div>));
     // The offscreen preview scheduler waits for scrolling to settle. Two RAFs
     // can observe an empty queue long before any of the twelve jobs starts.
     const queuedBy = performance.now() + 3000;
@@ -97,7 +97,7 @@ export const renderWorkHarness = {
     flushSync(() => root!.render(null));
     const deadline = performance.now() + 15000;
     while (this.counters().mermaid.running !== 0 && performance.now() < deadline) await frame();
-    flushSync(() => root!.render(<MarkdownText preset="main-conversation" text={'```mermaid\n' + 'x'.repeat(20001) + '\n```'} />));
+    flushSync(() => root!.render(<ContentView preset="main-conversation" text={'```mermaid\n' + 'x'.repeat(20001) + '\n```'} />));
     const oversizedSource = element.querySelector("pre code")?.textContent?.trimEnd().length === 20001;
     const noOversizedSvg = element.querySelector(".mermaid-figure img.graphic-svg") === null;
     flushSync(() => root!.render(null));

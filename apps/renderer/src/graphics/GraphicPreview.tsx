@@ -305,7 +305,6 @@ function GraphicParseFailure({ message, onFailure }: { message: string; onFailur
  return null;
 }
 function NumericChart({ source, onFailure }: { source: string; onFailure: (reason: string) => void }) {
-  const { resolvedLanguage } = useI18n();
   try {
     const data = JSON.parse(source) as { columns: string[]; rows: number[][] };
     if (

@@ -139,11 +139,6 @@ export interface McpAuthResult {
 
 export type RuntimeFeatureOperation =
 	| {
-			kind: "agent.spawn.options";
-			sessionId: string;
-			definition: string;
-	  }
-	| {
 			kind: "btw.inject";
 			sessionId: string;
 			injectId: string;
@@ -159,11 +154,6 @@ export type RuntimeFeatureOperation =
 			sessionId: string;
 			targetSessionId: string;
 			pinned: boolean;
-	  }
-	| {
-			kind: "session.lease.inspect";
-			sessionId: string;
-			targetSessionIds: string[];
 	  }
 	| {
 			kind: "approvals.forget";
@@ -199,18 +189,6 @@ export type RuntimeFeatureOperation =
 	  };
 
 export interface RuntimeFeatureResultMap {
-	"agent.spawn.options": {
-		stepsAdvertised: boolean;
-		autoParallel: "off" | "suggest" | "on";
-		effortSelection: boolean;
-		modelSelection: boolean;
-		maxEffort: string;
-		models: Array<{
-			selector: string;
-			name: string;
-			thinkingLevels: readonly string[];
-		}>;
-	};
 	"btw.inject": {
 		sent: true;
 	};
@@ -221,10 +199,6 @@ export interface RuntimeFeatureResultMap {
 	"session.history.pin": {
 		targetSessionId: string;
 		pinned: boolean;
-	};
-	"session.lease.inspect": {
-		held: string[];
-		unknown: string[];
 	};
 	"approvals.forget": {
 		cleared: true;
@@ -239,11 +213,9 @@ export interface RuntimeFeatureResultMap {
 }
 
 export const RUNTIME_FEATURE_KINDS = [
-	"agent.spawn.options",
 	"btw.inject",
 	"session.history.rename",
 	"session.history.pin",
-	"session.lease.inspect",
 	"approvals.forget",
 	"jobs.inspect",
 	"jobs.input",
@@ -253,11 +225,9 @@ export const RUNTIME_FEATURE_KINDS = [
 ] as const;
 
 export const RUNTIME_FEATURE_READ_KINDS = [
-	"agent.spawn.options",
 	"btw.inject",
 	"session.history.rename",
 	"session.history.pin",
-	"session.lease.inspect",
 	"jobs.inspect",
 ] as const;
 

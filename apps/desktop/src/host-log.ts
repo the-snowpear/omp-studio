@@ -20,11 +20,6 @@ export type HostLogLevel = "info" | "warn" | "error";
 /** Dated Host log basename: `host-YYYY-MM-DD.log`. */
 export const HOST_LOG_BASENAME = /^host-\d{4}-\d{2}-\d{2}\.log$/u;
 
-/** Logs directory under a Host profile directory. */
-export function hostLogsDirectory(profileDirectory: string): string {
-  return join(profileDirectory, "logs");
-}
-
 /**
  * Production Host logs directory (`%APPDATA%\omp-studio\logs` on Windows).
  * Shared by the file log writer and the diagnostics chrome IPC so the

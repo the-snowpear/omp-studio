@@ -1,7 +1,7 @@
 import { open, readdir, lstat } from "node:fs/promises";
 import { createReadStream, type Dirent } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { isHarnessInjectedUserMessage, publicConversationRole, type SessionKind } from "@omp-studio/studio-protocol";
 
 import { MAX_SESSION_HEADER_BYTES, readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";

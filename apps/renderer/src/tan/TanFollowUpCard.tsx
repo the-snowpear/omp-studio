@@ -1,6 +1,6 @@
 import type { TanFollowUpEntry } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import { formatElapsed } from "../client/Runtime195Context";
 
 /** One question asked of a finished /tan and its answer; never reaches the main agent. */
@@ -16,7 +16,7 @@ export function TanFollowUpCard({ entry, now }: { entry: TanFollowUpEntry; now: 
           <span className="tan-fu-wait"><span className="tan-dot" aria-hidden="true" />{t("r195.tan.answering")}{elapsed ? ` · ${elapsed}` : ""}</span>
         ) : entry.status === "failed" ? (
           <span className="tan-fu-error">{entry.error ?? t("r195.tan.followUpFailed")}</span>
-        ) : entry.reply ? <MarkdownText preset="subagent" text={entry.reply} /> : <span className="muted">{t("r195.tan.noReply")}</span>}
+        ) : entry.reply ? <ContentView preset="subagent" text={entry.reply} /> : <span className="muted">{t("r195.tan.noReply")}</span>}
       </div>
     </div>
   );

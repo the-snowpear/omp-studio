@@ -93,18 +93,3 @@ export function validateStatsFilter(value: unknown): asserts value is StatsFilte
 		)
 			throw Error("Invalid stats dimension");
 }
-export function emptyStats(filter: StatsFilter, reason?: string): StatsSnapshot {
-	return {
-		available: false,
-		...(reason ? { reason } : {}),
-		filter,
-		updatedAt: 0,
-		cached: false,
-		sync: { state: "idle", current: 0, total: 0, processed: 0 },
-		overall: { id: "all", label: "All", requests: 0, errors: 0, tokens: 0, costEstimate: null, unpriced: 0 },
-		models: [],
-		providers: [],
-		projects: [],
-		tools: [],
-	};
-}

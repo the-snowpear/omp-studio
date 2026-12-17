@@ -6,7 +6,7 @@ import { asClientError, identityKey, isStaleCursorError } from "./conversationHo
 import { createConversationSource } from "./conversationSource";
 import { ConversationStore } from "./conversationStore";
 import type { ConversationState, TimelineRow } from "./conversationViewModel";
-import type { SubagentHubTarget } from "./toolMeta";
+import type { SubagentHubTarget } from "./subagentMeta";
 import { registerRendererResource } from "../rendererResources";
 import { isZh } from "../i18n";
 

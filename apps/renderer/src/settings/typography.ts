@@ -4,10 +4,6 @@ import { resetRowHeightCache } from "../conversation/rowHeightCache";
 export const TYPOGRAPHY_BEFORE_CHANGE = "omp-typography-before-change";
 export const TYPOGRAPHY_CHANGE = "omp-typography-change";
 
-export const FONT_SETTINGS_KEYS = [
-  "uiFontFamily", "uiFontSize", "terminalFontFamily", "terminalFontSize", "outputFontFamily", "outputFontSize",
-] as const satisfies readonly (keyof AppSettings)[];
-
 /** Treat a user-entered name as one CSS string, including names containing quotes. */
 export function fontFamilyStack(family: string, fallback: string): string {
   return family.trim() ? `${JSON.stringify(family.trim())}, ${fallback}` : fallback;

@@ -11,7 +11,7 @@ import {
 } from "../primitives";
 import { Icon } from "../../../icons";
 import { type JsonValue } from "@omp-studio/client-contract";
-import { MarkdownText } from "../../markdown";
+import { ContentView } from "../../../content";
 import { ShellView } from "../../ShellView";
 import { type ToolView, jsonRecord, jsonString } from "../../conversationViewModel";
 import { bashDisplay } from "../../bashDisplay";
@@ -175,7 +175,7 @@ function EvalViewBlock({ view }: { view: JsonValue }) {
     );
   }
   if (record?.kind === "json" && "value" in record) return <JsonBlock value={record.value ?? null} />;
-  if (record?.kind === "markdown" && typeof record.text === "string") return <div className="tc-markdown"><MarkdownText preset="tool-output" text={record.text} /></div>;
+  if (record?.kind === "markdown" && typeof record.text === "string") return <div className="tc-markdown"><ContentView preset="tool-output" text={record.text} /></div>;
   return null;
 }
 

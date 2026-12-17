@@ -3,14 +3,13 @@ import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { useToolFileLink } from "../files/fileLinks";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { openableToolFilePath, resolveFileIconMeta } from "./toolMeta";
+import { openableToolFilePath, resolveFileIconMeta } from "./filePathMeta";
 import { ActivityGlyph } from "./ActivityGlyph";
 import {
   formatElapsed,
   formatRetry,
   isLiveActivityPhase,
   reduceActivityRetry,
-  reduceAwaitingTurn,
   reduceRunStreaming,
   syncRunWindow,
   WORKING_LABEL,
@@ -30,39 +29,6 @@ const runWindowStore = new Map<string, number>();
  */
 export function useRunWindow(active: boolean, identityKey: string): { readonly startedAt: number | null } {
   return { startedAt: syncRunWindow(identityKey, active, Date.now(), runWindowStore) };
-}
-
-/**
- * True from the moment a prompt is in flight until the run ends. Survives the
- * gap after the optimistic user row is reconciled and before `isStreaming`.
- * `cancelGeneration` rises on an accepted user abort.
- */
-export function useAwaitingTurn(input: {
-  sending: boolean;
-  pending: boolean;
-  streaming: boolean;
-  failed: boolean;
-  identityKey: string;
-  cancelGeneration?: number;
-}): boolean {
-  const ref = useRef({ identityKey: input.identityKey, latched: false, wasStreaming: false, cancelGeneration: 0 });
-  if (ref.current.identityKey !== input.identityKey) {
-    ref.current = { identityKey: input.identityKey, latched: false, wasStreaming: false, cancelGeneration: 0 };
-  }
-  const next = reduceAwaitingTurn(
-    { latched: ref.current.latched, wasStreaming: ref.current.wasStreaming, cancelGeneration: ref.current.cancelGeneration },
-    {
-      sending: input.sending,
-      pending: input.pending,
-      streaming: input.streaming,
-      failed: input.failed,
-      ...(input.cancelGeneration === undefined ? {} : { cancelGeneration: input.cancelGeneration }),
-    },
-  );
-  ref.current.latched = next.latched;
-  ref.current.wasStreaming = next.wasStreaming;
-  ref.current.cancelGeneration = next.cancelGeneration;
-  return next.latched;
 }
 
 /**

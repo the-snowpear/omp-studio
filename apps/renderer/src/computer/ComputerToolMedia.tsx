@@ -1,7 +1,7 @@
 import { RasterPreview } from "../TerminalGraphicView";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
-import type { ComputerToolMediaItem } from "../conversation/toolMeta";
+import type { ComputerToolMediaItem } from "../conversation/toolMedia";
 import { useComputerLink } from "./links";
 import "./computerWorkspace.css";
 

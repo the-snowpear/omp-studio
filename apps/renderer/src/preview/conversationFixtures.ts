@@ -7,7 +7,6 @@ import type {
   SessionId,
 } from "@omp-studio/studio-protocol";
 import type { JsonValue } from "@omp-studio/client-contract";
-import type { TimelineRow } from "../conversation/conversationViewModel";
 import { isZh } from "../i18n";
 import { previewPaths } from "./fixtures";
 import { getNativeToolGallery, nativeToolBlocks, previewEditArguments } from "./nativeToolGallery";
@@ -396,8 +395,6 @@ export function getPreviewConvoItems(zh = isZh()): readonly ConversationItem[] {
   ];
 }
 
-export const PREVIEW_CONVO_ITEMS: readonly ConversationItem[] = getPreviewConvoItems();
-
 /**
  * A conversation whose last turn stopped without a final report. The demo story
  * is the empty-composer play button, so the tail here is a truncated answer, not
@@ -431,8 +428,6 @@ export function getPreviewInterruptedItems(zh = isZh()): readonly ConversationIt
     },
   ];
 }
-
-export const PREVIEW_INTERRUPTED_ITEMS: readonly ConversationItem[] = getPreviewInterruptedItems();
 
 /** Threads whose preview tail stands for an interrupted turn (`core.continue` demo). */
 const PREVIEW_INTERRUPTED_THREADS: ReadonlySet<string> = new Set(["t12", "t16"]);
@@ -604,11 +599,4 @@ export function getPreviewConvoLive(zh = isZh()): readonly ConversationRuntimeEv
   ];
 }
 
-export const PREVIEW_CONVO_LIVE: readonly ConversationRuntimeEvent[] = getPreviewConvoLive();
-
 export const PREVIEW_CONVO_IDENTITY = { runtimeEpoch: epoch, sessionId: session };
-
-// TODO: applyLiveEvent / buildTimeline removed — fixture generation needs reimplementation
-export function previewConversationRows(): TimelineRow[] {
-  return [];
-}

@@ -166,13 +166,11 @@ try{
  if(recovered.imported?.workspaceId!==imported.workspaceId)throw Error('Import result was not recoverable after refresh');
  await invoke('session.portability.anonymize',{targetSessionId:transferSessionId});
  report.checks.push('native archive export, private desktop transfer, collision-preserving import, recoverable result and anonymous export');
- for(const name of ['disassembler.status','session.queue.list','session.tier.get','session.skills.list']){const value=await invoke(name);if(name==='disassembler.status')report.disassembler=value;report.checks.push(name);}
+ for(const name of ['disassembler.status','session.queue.get','session.tier.get','session.skills.list']){const value=await invoke(name);if(name==='disassembler.status')report.disassembler=value;report.checks.push(name);}
  await invoke('resource.read',{uri:'omp://'});
- const prediction=await query('prediction.query',{sessionId:session.sessionId,version:1,before:'',prefix:'unsent-verification'});
- if(prediction.version!==1)throw Error('Prediction version mismatch');
  const dashboard=await query('stats.dashboard');
  if(!dashboard.available||!dashboard.url)throw Error(dashboard.reason??'Statistics dashboard unavailable');
- report.checks.push('resources, ephemeral prediction and live statistics dashboard');
+ report.checks.push('resources and live statistics dashboard');
  const editor=page.locator('.composer-region [contenteditable="true"]').first();await editor.fill('unsent draft ');
  const cdp=await page.context().newCDPSession(page);
  await cdp.send('Input.imeSetComposition',{text:'中文输入',selectionStart:4,selectionEnd:4});

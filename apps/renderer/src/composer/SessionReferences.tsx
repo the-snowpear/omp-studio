@@ -72,35 +72,10 @@ async function readExcerpts(client: StudioClient, sessionId: SessionId, signal: 
 }
 
 async function locateOnHost(
-  client: StudioClient, sessionId: string, workspaceId: WorkspaceId | undefined, legacyWorkspaceId: WorkspaceId | undefined,
+  client: StudioClient, sessionId: string, workspaceId: WorkspaceId | undefined,
 ): Promise<readonly SessionHistoryMatch[]> {
-  try {
-    const matches = await client.query("history.locate", { sessionId, ...(workspaceId !== undefined && { workspaceId }) });
-    // Older exact-ID Hosts ignore workspaceId and return matches from every registered project.
-    return workspaceId === undefined ? matches : matches.filter(match => match.workspaceId === workspaceId);
-  } catch {
-    // Before history.locate, history.list could only look up an exact ID. A
-    // partial match on its one-row page is not evidence that the ID is unique.
-    const { workspaces } = await client.query("projects.list", {}).catch(() => ({ workspaces: [] }));
-    const input = { sessionId: sessionId as SessionId, limit: 1 };
-    if (!workspaces.length) {
-      const active = workspaceId === undefined && legacyWorkspaceId ? legacyWorkspaceId : (await client.bootstrap()).selected?.workspaceId;
-      if (!active || (workspaceId !== undefined && workspaceId !== active)) return [];
-      const result = await client.query("history.list", input);
-      return result.entries.filter(entry => entry.sessionId === sessionId).map(entry => ({ workspaceId: active, workspaceName: "", entry }));
-    }
-    const matches: SessionHistoryMatch[] = [];
-    for (const workspace of workspaces) {
-      if (workspaceId !== undefined && workspace.workspaceId !== workspaceId) continue;
-      const result = await client.query("history.list", { ...input, workspaceId: workspace.workspaceId }).catch(() =>
-        workspace.active ? client.query("history.list", input).catch(() => undefined) : undefined,
-      );
-      for (const entry of result?.entries ?? []) if (entry.sessionId === sessionId) matches.push({
-        workspaceId: workspace.workspaceId, workspaceName: workspace.name, entry,
-      });
-    }
-    return matches;
-  }
+  const matches = await client.query("history.locate", { sessionId, ...(workspaceId !== undefined && { workspaceId }) });
+  return workspaceId === undefined ? matches : matches.filter(match => match.workspaceId === workspaceId);
 }
 
 /** Prefer the native exact ID across all searched environments, not the first Host to respond. */
@@ -169,7 +144,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
           .filter(status => status.state === "connected").map(status => status.id)]);
         const results = await Promise.allSettled([...ids].map(async targetId => {
           const client = await registry.readyClient(targetId);
-          const matches = await locateOnHost(client, sessionId, workspace as WorkspaceId | undefined, targetId === target.id ? workspaceId : undefined);
+          const matches = await locateOnHost(client, sessionId, workspace as WorkspaceId | undefined);
           return matches.map(({ entry, ...project }) => ({
             ...project, targetId, sessionId: entry.sessionId, title: entry.title, historyId: entry.historyId, threadId: entry.threadId,
             ...(entry.status === "archived" && { archived: true }),
@@ -224,8 +199,8 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
           return;
         }
         if (source.targetId !== target.id) throw unavailable();
-        const result = await root.query("history.list", { workspaceId: source.workspaceId, sessionId: sessionId as SessionId, limit: 1 });
-        const entry = result.entries.find(entry => entry.sessionId === sessionId);
+        const matches = await root.query("history.locate", { workspaceId: source.workspaceId, sessionId });
+        const entry = matches.find(match => match.entry.sessionId === sessionId)?.entry;
         if (!entry) throw unavailable();
         if (lifetime.active) onOpenLegacy(entry, source.workspaceId);
       },

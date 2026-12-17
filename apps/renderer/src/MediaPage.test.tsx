@@ -6,7 +6,7 @@ import { MediaPage } from "./MediaPage";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
-import { setMediaIntent } from "./media/MediaWorkbench";
+import { setMediaIntent } from "./pageIntents";
 
 beforeEach(() => {
   vi.stubGlobal(

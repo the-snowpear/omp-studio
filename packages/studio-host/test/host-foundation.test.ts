@@ -228,35 +228,6 @@ async function listenForHello(
   };
 }
 
-test("prediction preserves Runtime failure and rejection codes", async () => {
-  const token = "bridge-token-prediction-errors";
-  const failures = [
-    { status: "failed", code: "INVALID_ARGUMENT" },
-    { status: "rejected", code: "CAPABILITY_UNAVAILABLE" },
-  ] as const;
-  let index = 0;
-  const bridge = await listenForHello(hello => helloResponse(hello, token), {
-    onRequest(request, socket, hello) {
-      const failure = failures[index++]!;
-      socket.write(encodeFrame(`receipt:${request.requestId}`, hello.runtimeEpoch, {
-        type: "studio.receipt", requestId: request.requestId, runtimeEpoch: hello.runtimeEpoch,
-        stateVersion: 0, status: failure.status, error: { code: failure.code, message: "Prediction rejected", retryable: false },
-      }));
-    },
-  });
-  const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token });
-  try {
-    await client.connect();
-    await client.requestSnapshot();
-    for (const failure of failures) {
-      await assert.rejects(client.predict({ sessionId: "session", version: 1, before: "", prefix: "hello" }), { code: failure.code });
-    }
-  } finally {
-    client.close();
-    await bridge.close();
-  }
-});
-
 test("oversized requests report readable sizes and old Runtimes never receive image chunks", async () => {
   const token = "bridge-token-images";
   const bridge = await listenForHello(hello => helloResponse(hello, token));
@@ -2434,7 +2405,7 @@ for (const supported of [true, false]) {
       assert.equal(publications, 0);
       assert.equal(publicEvents, 0);
       assert.deepEqual(ledger.snapshot(), []);
-      const receipt = await controller.invoke(request({ kind: "computer.stop", sessionId: "session-1" }, "old-stop"));
+      const receipt = await controller.invoke(request({ kind: "computer.control.stop", sessionId: "session-1" }, "stop"));
       assert.equal(receipt.status, "completed");
       assert.equal(commands, 1);
       assert.equal(ledger.snapshot().length, 1);

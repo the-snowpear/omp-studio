@@ -22,7 +22,6 @@ import { DesktopBrowserObservation, registerBrowserObservationIpc } from "./brow
 import { DesktopManagedBrowser } from "./managed-browser.js";
 import { ManagedBrowserRelay } from "./managed-browser-relay.js";
 import { registerManagedBrowserIpc } from "./managed-browser-ipc.js";
-import { registerComputerCaptureIpc } from "./computer-observation.js";
 import { ComputerFrameStore, registerComputerFrameIpc } from "./computer-frames.js";
 import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
 /**
@@ -41,7 +40,7 @@ import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
  * context is just a transport plus a coarse availability status.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
 import { registerServiceDefinitionsIpc } from "./chrome-services.js";
 import { ServiceDefinitionStore } from "./service-definitions.js";
 import { localMemoryCredentialProvider, MemoryCredentialStore } from "./memory-credentials.js";
@@ -117,7 +116,7 @@ import {
   loadInstallerTrustedKeys,
   packagedRuntimeInstallLayout,
 } from "./runtime-install.js";
-import { createAppTray, quitBusyDialogStrings, quitBusyMessageBoxOptions, type TrayStatusTone } from "./tray.js";
+import { createAppTray, quitBusyDialogStrings, quitBusyMessageBoxOptions } from "./tray.js";
 import { spawn } from "./platform/shell-process.js";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -1152,7 +1151,6 @@ export async function main(): Promise<void> {
     const disposePrediction = registerPredictionIpc({ipcMain,isTrustedSender: isTrustedLocalSender,manager:prediction,isVisible:sender=>{const owner=BrowserWindow.fromWebContents(sender as WebContents);return !!owner&&owner.isVisible()&&!owner.isMinimized();}});
     const disposeBrowserObservation = registerBrowserObservationIpc({ ipcMain, isTrustedSender: isTrustedLocalSender, manager: browserObservation, isVisible: sender => { const owner = BrowserWindow.fromWebContents(sender as WebContents); return !!owner && owner.isVisible() && !owner.isMinimized(); } });
     const disposeManagedBrowser = registerManagedBrowserIpc({ ipcMain, isTrustedSender, isLocal: () => true, manager: managedBrowser });
-    const disposeComputerCapture = registerComputerCaptureIpc({ ipcMain, isTrustedSender: isTrustedLocalSender, directory: activeMediaDirectory, isVisible: sender => { const owner = BrowserWindow.fromWebContents(sender as WebContents); return !!owner && owner.isVisible() && !owner.isMinimized(); } });
     const disposeComputerFrames = registerComputerFrameIpc({
       ipcMain,
       store: new ComputerFrameStore({ directory: activeMediaDirectory, library: activeArtifactLibrary }),
@@ -1438,7 +1436,6 @@ export async function main(): Promise<void> {
         disposePrediction.dispose();
         disposeBrowserObservation.dispose();
         disposeManagedBrowser.dispose();
-        disposeComputerCapture.dispose();
         disposeComputerFrames.dispose();
         disposeServiceDefinitions.dispose();
         disposeMemoryCredentials.dispose();

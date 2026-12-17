@@ -3,7 +3,7 @@ import { externalImageUrl, ImageView } from "../../../content/inline/ImageView";
 import { Icon } from "../../../icons";
 import { useI18n } from "../../../i18n";
 import { jsonRecord, jsonString } from "../../conversationViewModel";
-import { MarkdownText } from "../../markdown";
+import { ContentView } from "../../../content";
 import { type ToolBodyProps, type ToolRecord } from "../envelope";
 import { JsonBlock, MediaList, ProgressBar, ScrollPane } from "../primitives";
 import { byteSize } from "../ToolOutputMetaFooter";
@@ -73,7 +73,7 @@ function McpResult({ call, text, live }: { call: McpCall; text?: string | undefi
       <JsonBlock value={args} />
     </details>}
     {message && <ScrollPane className="tc-answer tc-markdown">
-      <MarkdownText preset="mcp-content" text={message} streaming={live} />
+      <ContentView preset="mcp-content" text={message} streaming={live} />
     </ScrollPane>}
     {result.structuredContent !== undefined && <div className="tc-mcp-structured">
       <div className="tc-label">{t("toolCard.structured")}</div>
@@ -94,7 +94,7 @@ export function McpBody({ env }: ToolBodyProps) {
   const nested = calls.length > 1 || calls[0] && calls[0].result !== result;
   return <>
     {tool.progress && isLive && <ProgressBar progress={tool.progress} label={tool.toolName} />}
-    {nested && textOutput && <MarkdownText preset="mcp-content" text={textOutput} streaming={isLive} />}
+    {nested && textOutput && <ContentView preset="mcp-content" text={textOutput} streaming={isLive} />}
     {(calls.length ? calls : [primary]).map((call, index) =>
       <McpResult key={index} call={call} text={nested ? undefined : textOutput} live={isLive} />)}
     <MediaList value={isLive && tool.images?.length ? tool.images : result.media} />

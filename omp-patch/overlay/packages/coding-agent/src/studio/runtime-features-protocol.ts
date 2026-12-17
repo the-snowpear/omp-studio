@@ -98,11 +98,9 @@ export interface McpAuthResult {
 }
 
 export type RuntimeFeatureOperation =
-	| { kind: "agent.spawn.options"; sessionId: string; definition: string }
 	| { kind: "btw.inject"; sessionId: string; injectId: string }
 	| { kind: "session.history.rename"; sessionId: string; targetSessionId: string; title: string }
 	| { kind: "session.history.pin"; sessionId: string; targetSessionId: string; pinned: boolean }
-	| { kind: "session.lease.inspect"; sessionId: string; targetSessionIds: string[] }
 	| { kind: "approvals.forget"; sessionId: string }
 	| { kind: "jobs.inspect"; sessionId: string; jobId: string; streamId?: string }
 	| { kind: "jobs.input"; sessionId: string; jobId: string; expectedGeneration: number; data: string }
@@ -110,18 +108,9 @@ export type RuntimeFeatureOperation =
 	| { kind: "mcp.auth.unauth"; sessionId: string; name: string }
 	| { kind: "mcp.auth.reconnect"; sessionId: string; name: string };
 export interface RuntimeFeatureResultMap {
-	"agent.spawn.options": {
-		stepsAdvertised: boolean;
-		autoParallel: "off" | "suggest" | "on";
-		effortSelection: boolean;
-		modelSelection: boolean;
-		maxEffort: string;
-		models: Array<{ selector: string; name: string; thinkingLevels: readonly string[] }>;
-	};
 	"btw.inject": { sent: true };
 	"session.history.rename": { targetSessionId: string; title: string };
 	"session.history.pin": { targetSessionId: string; pinned: boolean };
-	"session.lease.inspect": { held: string[]; unknown: string[] };
 	"approvals.forget": { cleared: true };
 	"jobs.inspect": JobInspection;
 	"jobs.input": { sent: true };
@@ -130,11 +119,9 @@ export interface RuntimeFeatureResultMap {
 	"mcp.auth.reconnect": McpAuthResult;
 }
 export const RUNTIME_FEATURE_KINDS = [
-	"agent.spawn.options",
 	"btw.inject",
 	"session.history.rename",
 	"session.history.pin",
-	"session.lease.inspect",
 	"approvals.forget",
 	"jobs.inspect",
 	"jobs.input",
@@ -143,11 +130,9 @@ export const RUNTIME_FEATURE_KINDS = [
 	"mcp.auth.reconnect",
 ] as const;
 export const RUNTIME_FEATURE_READ_KINDS = [
-	"agent.spawn.options",
 	"btw.inject",
 	"session.history.rename",
 	"session.history.pin",
-	"session.lease.inspect",
 	"jobs.inspect",
 ] as const;
 export function isRuntimeFeatureKind(kind: string): kind is RuntimeFeatureOperation["kind"] {

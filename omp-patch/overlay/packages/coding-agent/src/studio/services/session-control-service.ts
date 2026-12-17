@@ -3,7 +3,6 @@ import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
 import type { ImageContent, UserMessageSubmission } from "@oh-my-pi/pi-ai";
 import { rasterizeSvg } from "@oh-my-pi/pi-natives";
-import type { AgentSession } from "../../session/agent-session";
 import type { CustomMessage } from "../../session/messages";
 import { USER_INTERRUPT_LABEL } from "../../session/messages";
 import { runtimeText } from "../locale";
@@ -105,27 +104,11 @@ export interface SessionControlHooks {
 	beforeQueuedUserTurn?: () => Promise<void>;
 }
 
-interface SessionTransitionState {
-	generation: number;
-	pending?: { cancelled: boolean; committing: boolean };
-}
-const sessionTransitions = new WeakMap<object, SessionTransitionState>();
-function transitionState(session: object): SessionTransitionState {
-	let state = sessionTransitions.get(session);
-	if (!state) {
-		state = { generation: 0 };
-		sessionTransitions.set(session, state);
-	}
-	return state;
-}
-
 /** Capture before asynchronous input preparation; re-check immediately before native admission. */
 export function captureStudioSessionInput(session: { readonly sessionId?: string }): () => void {
-	const state = transitionState(session);
-	const generation = state.generation;
 	const owner = session.sessionId;
-	const check = () => {
-		if (state.pending || state.generation !== generation || session.sessionId !== owner)
+	return () => {
+		if (session.sessionId !== owner)
 			throw new SessionControlError(
 				"COMMAND_BLOCKED",
 				runtimeText(
@@ -135,65 +118,6 @@ export function captureStudioSessionInput(session: { readonly sessionId?: string
 				true,
 			);
 	};
-	check();
-	return check;
-}
-
-export function cancelStudioSessionTransition(session: object): void {
-	const pending = sessionTransitions.get(session)?.pending;
-	if (pending && !pending.committing) pending.cancelled = true;
-}
-
-/**
- * One native AgentSession, one lifecycle boundary. Withdrawing/holding native
- * input groups preserves their original session identities; neither failure
- * nor cancellation automatically replays them into a new conversation.
- */
-export async function withStudioSessionTransition<T>(
-	session: AgentSession,
-	transition: () => Promise<T>,
-	beforeTransition?: () => Promise<void>,
-): Promise<T> {
-	const state = transitionState(session);
-	if (state.pending)
-		throw new SessionControlError(
-			"COMMAND_BLOCKED",
-			runtimeText("已有会话切换正在进行。", "A session transition is already running"),
-			true,
-		);
-	const pending = { cancelled: false, committing: false };
-	const owner = session.sessionId;
-	const barrier = crypto.randomUUID();
-	state.generation++;
-	state.pending = pending;
-	const current = () => {
-		if (pending.cancelled || session.isDisposed || session.sessionId !== owner)
-			throw new SessionControlError(
-				"COMMAND_BLOCKED",
-				runtimeText("会话切换已取消或已被新的操作替代。", "The session transition was cancelled or superseded"),
-				true,
-			);
-	};
-	try {
-		// abort cancels the old compaction barrier synchronously. Install ours
-		// before its first await so later native follow-ups cannot start a turn.
-		const aborted = session.abort({ reason: USER_INTERRUPT_LABEL, preserveQueuedInput: true });
-		session.beginStudioQueueBarrier(barrier, () => {
-			if (!pending.committing) pending.cancelled = true;
-		});
-		await aborted;
-		await session.waitForIdle();
-		current();
-		await beforeTransition?.();
-		current();
-		session.clearQueue({ forInterrupt: true, preserveGroups: true });
-		pending.committing = true;
-		return await transition();
-	} finally {
-		session.releaseStudioQueueBarrier(barrier, false);
-		state.pending = undefined;
-		state.generation++;
-	}
 }
 
 /** Pixel bound the upstream `:img` read selector applies to SVG rasterization. */
@@ -471,7 +395,6 @@ export class SessionControlService {
 	 *  refused — the GUI cancel button and native Esc share the semantics:
 	 *  `session.abort` → `abortCompaction`, then waits for its cleanup barrier. */
 	async abort(): Promise<{ aborted: true }> {
-		cancelStudioSessionTransition(this.#session);
 		try {
 			await this.#session.abort({ reason: USER_INTERRUPT_LABEL, preserveQueuedInput: true });
 		} catch (error) {

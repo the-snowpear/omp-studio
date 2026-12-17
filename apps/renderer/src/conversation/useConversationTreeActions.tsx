@@ -24,7 +24,6 @@ export const editorFillFromOutcome = (outcome: SessionEditorRestore): UserMessag
 export function forkSupportFromManifest(manifest: CapabilityManifest | undefined): ForkSupport | undefined {
   const supports = (id: string) => manifest?.capabilities.some(capability => capability.id === id && capability.grade !== "unavailable");
   if (supports("session.fork.nonDestructive")) return "modern";
-  if (supports("session.fork") || supports("session.tree.branch") || supports("session.tree")) return "legacy";
   return undefined;
 }
 
@@ -182,11 +181,6 @@ export function useConversationTreeActions(input: {
         const handle = await value.client.command("session.fork", { mode, ...(request.targetId ? { targetId: request.targetId } : {}) });
         const result = await waitReceipt<SessionForkOutcome>(value.client, handle.requestId);
         destination = { sessionId: result.newSessionId, sourceSessionId: result.sourceSessionId, hasMessages: result.hasMessages, title: result.title, keptItemIds: result.keptItemIds, fill: editorFillFromOutcome(result) };
-      } else if (capability.status === "legacy" && mode !== "after-entry") {
-        const handle = mode === "before-user" ? await value.client.command("session.tree.branch", { targetId: request.targetId! }) : await value.client.command("session.fork", {});
-        const result = await waitReceipt<SessionTreeCommandOutcome>(value.client, handle.requestId);
-        if (result.cancelled) { setRequest(null); return; }
-        destination = { sessionId: result.sessionId ?? result.snapshot.sessionId, sourceSessionId: value.sessionId!, fill: editorFillFromOutcome(result) };
       } else return false;
     }
     if (mode === "before-user" && destination.fill.text === undefined) destination.fill = { ...destination.fill, text: request.text ?? "" };

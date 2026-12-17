@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import { isPrimaryModifier } from "../keyboard/shortcuts";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { PlanDocument, notesForSection, type PlanNote } from "./planDocument";
@@ -81,7 +81,7 @@ export const PlanAnnotatedBody = memo(function PlanAnnotatedBody({
             {count ? <span className="plan-note-count" aria-hidden="true">{count}</span> : null}
           </button>
         </div>
-        {text.trim() ? <div className="plan-section-body"><MarkdownText preset="plan-review" text={text} sourceOffset={section.bodyFrom} /></div> : null}
+        {text.trim() ? <div className="plan-section-body"><ContentView preset="plan-review" text={text} sourceOffset={section.bodyFrom} /></div> : null}
         {saved.map(note => noteContent(note, title))}
       </section>;
     })}

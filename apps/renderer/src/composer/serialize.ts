@@ -130,11 +130,6 @@ export function snapshotFromTextAndImages(
   return snapshotFromDoc({ nodes });
 }
 
-export function docIsEmpty(doc: ComposerDoc): boolean {
-  if (doc.nodes.length === 0) return true;
-  return doc.nodes.every((node) => node.type === "text" && node.value.trim().length === 0);
-}
-
 export function snapshotIsEmpty(snapshot: ComposerSnapshot): boolean {
   if (snapshot.doc.nodes.some((node) => node.type === "chip")) return false;
   return snapshot.text.trim().length === 0 && snapshot.images.length === 0;

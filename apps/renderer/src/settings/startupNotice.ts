@@ -55,12 +55,3 @@ export function shouldShowStartupNotice(): boolean {
 export function dismissStartupNoticeForever(): void {
   writeStorage(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
 }
-
-/** 测试辅助：清掉持久化的「不再提醒」。 */
-export function __resetStartupNoticeForTests(): void {
-  try {
-    globalThis.localStorage?.removeItem(STARTUP_NOTICE_STORAGE_KEY);
-  } catch {
-    /* ignore */
-  }
-}

@@ -13,7 +13,7 @@ import type { StudioInteractionPort } from "./interaction-port";
 import { presentHtmlForm } from "./form-presentation";
 import { runtimeText } from "../locale";
 import { askTimeoutMs } from "../../modes/settings";
-import { editorImagesFrom, StudioForkService } from "./fork-service";
+import { editorImagesFrom } from "./fork-service";
 import { publicRichText } from "./session-transcript-service";
 import type { SessionManager } from "../../session/session-manager";
 
@@ -69,15 +69,10 @@ export class StudioTreeService {
 	#navigationGeneration = 0;
 	#reanswerAbort: AbortController | undefined;
 
-	#forkService: StudioForkService;
-
 	constructor(
 		private readonly session: AgentSession,
 		private readonly interaction?: StudioInteractionPort,
-		forkService?: StudioForkService,
-	) {
-		this.#forkService = forkService ?? new StudioForkService(session);
-	}
+	) {}
 
 	/** A new navigation, operator abort or Runtime teardown must not commit a late re-answer. */
 	cancelReanswer(reason = "Tree re-answer superseded"): void {
@@ -218,11 +213,6 @@ export class StudioTreeService {
 	/** Dispatcher calls only after resetting projections and publishing the terminal receipt. */
 	resumeAfterReanswer(): void {
 		this.session.resumeAfterAskReanswer();
-	}
-
-	async branch(_commandId: string, input: { targetId: string }): Promise<unknown> {
-		const result = await this.#forkService.fork({ mode: "before-user", targetId: input.targetId });
-		return { ...result, cancelled: false, sessionId: result.newSessionId };
 	}
 
 	#assertAskReanswerAvailable(targetId: string): void {

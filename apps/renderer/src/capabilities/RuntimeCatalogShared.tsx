@@ -1,7 +1,8 @@
 import { useCallback, type ReactNode } from "react";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
-import type { RuntimeCatalogResultMap } from "@omp-studio/studio-protocol";
+import { isWorkbenchViewKind, type RuntimeCatalogResultMap } from "@omp-studio/studio-protocol";
 import { waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 import { Icon, type IconName } from "../icons";
 import "./runtimeCatalog.css";
 
@@ -15,6 +16,9 @@ export interface RuntimeCatalogProps {
 export function useRuntimeCatalog(client: StudioClient, sessionId?: string) {
   return useCallback(
     async <K extends keyof RuntimeCatalogResultMap>(kind: K, input: CommandInput<K>): Promise<RuntimeCatalogResultMap[K]> => {
+      if (isWorkbenchViewKind(kind)) {
+        return await readWorkbench(client, kind, input as never) as RuntimeCatalogResultMap[K];
+      }
       const handle = await client.command(kind, input);
       return (await waitReceipt<{ result: RuntimeCatalogResultMap[K] }>(client, handle.requestId)).result;
     },

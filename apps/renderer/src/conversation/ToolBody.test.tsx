@@ -11,7 +11,10 @@ import type { ToolView } from "./conversationViewModel";
 import { ChangesPanel } from "./ChangesPanel";
 import { TurnDiffCard } from "./TurnDiffCard";
 import { buildChangesDockMeter } from "./ChangesDockMeter";
-import { chainItemDetail, collectAgents, collectTurnFileChanges, resolveToolTextOutput, toolTarget } from "./toolMeta";
+import { chainItemDetail, toolTarget } from "./tools/batchMeta";
+import { collectAgents } from "./subagentMeta";
+import { collectTurnFileChanges } from "./turnChanges";
+import { resolveToolTextOutput } from "./tools/envelope";
 import { sessionFileDiffs } from "./sessionDiff";
 
 beforeEach(installHighlightWorker);

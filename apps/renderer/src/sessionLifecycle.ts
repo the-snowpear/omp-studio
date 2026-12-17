@@ -1,10 +1,8 @@
 import type {
-  ClientInteraction,
   CommandReceipt,
   CommandRequestId,
   CommandState,
   RuntimeConnection,
-  SessionHistoryEntry,
   SessionId,
   ThreadId,
 } from "@omp-studio/client-contract";
@@ -13,37 +11,9 @@ import type { ClientStateSource } from "./workbench/types";
 import { waitReceipt } from "./hostError";
 import { pickLocale } from "./i18n";
 
-export function newConversationUnavailableReason(): string {
-  return pickLocale(
-    "Host 未提供 session.create，无法创建新的 Runtime 会话。",
-    "Host does not provide session.create, so a new Runtime session cannot be created.",
-  );
-}
-
-export const NEW_CONVERSATION_UNAVAILABLE_REASON =
-  "Host does not provide session.create, so a new Runtime session cannot be created.";
-
 export type NewSessionWaitResult =
   | { readonly ok: true; readonly sessionId?: SessionId; readonly worktreeWorkspaceId?: string }
   | { readonly ok: false; readonly error: string; readonly cancelled?: boolean };
-
-export function isNewConversationAvailable(): true {
-  return true;
-}
-
-/** The single Host pending interaction, if exactly one command is waiting. */
-export function selectPendingInteraction(
-  commands: Readonly<Record<string, CommandState>>,
-): ClientInteraction | null {
-  const pending: ClientInteraction[] = [];
-  for (const command of Object.values(commands)) {
-    if (command.status === "interaction_required") {
-      pending.push(command.interaction);
-    }
-  }
-  if (pending.length === 0) return null;
-  return pending[pending.length - 1] ?? null;
-}
 
 export type ResumeGenerationGate = {
   next(): number;
@@ -98,20 +68,6 @@ export function waitForCommandReceipt(
       resolve(raced);
     }
   });
-}
-
-export async function resumeHistoryEntry(
-  client: {
-    command(name: "session.resume", input: { threadId: SessionHistoryEntry["threadId"] }): Promise<{ requestId: CommandRequestId }>;
-    subscribe: CommandWaitClient["subscribe"];
-  },
-  entry: SessionHistoryEntry,
-  gate: ResumeGenerationGate,
-): Promise<{ generation: number; receipt: CommandReceipt }> {
-  const generation = gate.next();
-  const handle = await client.command("session.resume", { threadId: entry.threadId });
-  const receipt = await waitForCommandReceipt(client, handle.requestId);
-  return { generation, receipt };
 }
 
 export function connectedSessionId(connection?: RuntimeConnection | null, snapshot?: OperatorStateSnapshot | null): SessionId | undefined {

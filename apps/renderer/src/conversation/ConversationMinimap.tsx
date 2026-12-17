@@ -17,7 +17,8 @@ import { useI18n, isZh } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { compactMinimapPreview } from "./compactSummary";
 import { MOTION_MS } from "../motion";
-import { batchSummary, toolKind, type ThinkView } from "./toolMeta";
+import { batchSummary } from "./tools/batchMeta";
+import { toolKind, type ThinkView } from "./tools/registry";
 import { tailStreaming, timelineStructureToken } from "./conversationViewModel";
 import type { AssistantSegment, TimelineRow, ToolView } from "./conversationViewModel";
 

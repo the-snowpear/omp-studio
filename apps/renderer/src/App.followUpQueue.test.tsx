@@ -27,8 +27,7 @@ afterEach(async () => {
 function createFollowUpHarness(options?: { readonly degradedPrompt?: boolean; readonly stageImages?: boolean }) {
   const fixture = structuredClone(contractFixtures.bootstrap);
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
-  // Capability manifest without legacy `session.queue.list`, matching modern Runtimes (`core.followUp` + `session.queue.get`).
-  const capabilities = fixture.capabilityManifest.capabilities.filter((cap) => cap.id !== "session.queue.list");
+  const capabilities = [...fixture.capabilityManifest.capabilities];
   if (options?.stageImages) capabilities.push({ id: "composer.image.stage", grade: "stable", version: 1, evidence: "test" });
   if (!capabilities.some((cap) => cap.id === "core.followUp")) {
     capabilities.push({ id: "core.followUp", grade: "stable", version: 1, evidence: "test" });
@@ -209,13 +208,9 @@ async function mountApp(client: StudioClientImpl, preview = false) {
 }
 
 describe("queued follow-up timeline isolation", () => {
-  it.each([
-    { stageImages: true, preview: false },
-    { stageImages: false, preview: false },
-    { stageImages: false, preview: true },
-  ])("preserves three pathless screenshots (staging $stageImages, preview $preview)", async ({ stageImages, preview }) => {
-    const harness = createFollowUpHarness({ degradedPrompt: true, stageImages });
-    await mountApp(harness.client, preview);
+  it("preserves three pathless screenshots through staged uploads", async () => {
+    const harness = createFollowUpHarness({ degradedPrompt: true, stageImages: true });
+    await mountApp(harness.client, false);
     const editor = document.querySelector<HTMLElement>('.chip-composer-editor[contenteditable="true"]')!;
     editor.focus();
     editor.textContent = "你看看";
@@ -223,20 +218,6 @@ describe("queued follow-up timeline isolation", () => {
     const files = [1, 2, 3].map(n => new File([new Uint8Array(300 * 1024).fill(n)], "image.png", { type: "image/png" }));
     fireEvent.paste(editor, { clipboardData: { files, getData: () => "" } });
     await waitFor(() => expect(editor.querySelectorAll(".cm-chip-image")).toHaveLength(3));
-    if (!stageImages) {
-      for (const language of ["zh", "en", "zh"] as const) {
-        act(() => updateAppSettings({ language }));
-        await waitFor(() => expect(document.querySelector(".composer-error")?.textContent).toContain(
-          language === "zh" ? "升级 Runtime" : "Upgrade the Runtime",
-        ));
-        expect(document.querySelector(".composer-error")?.textContent).toMatch(/1\.18 MiB.*1 MiB/);
-      }
-      await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
-      expect(editor.textContent).toContain("你看看");
-      expect(editor.querySelectorAll(".cm-chip-image")).toHaveLength(3);
-      expect(harness.calls.some(call => ["composer.image.stage", "core.prompt"].includes(call.name))).toBe(false);
-      return;
-    }
     await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
     await waitFor(() => expect(harness.calls.filter(call => call.name === "conversation.submit")).toHaveLength(1));
     const chunks = harness.calls.filter(call => call.name === "conversation.image.stage")

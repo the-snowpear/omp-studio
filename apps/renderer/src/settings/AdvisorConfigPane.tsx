@@ -5,7 +5,8 @@ import { AppSelect } from "../AppSelect";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { hostErrorMessage, waitReceipt } from "../hostError";
-import type { NativePreferencesContext } from "./NativePreferencesPane";
+import { readWorkbench } from "../workbenchRead";
+import type { NativePreferencesContext } from "./nativeContext";
 import "../models/sessionOptions.css";
 
 function demoAdvisorConfig(zh: boolean): AdvisorConfigView {
@@ -43,7 +44,7 @@ export function AdvisorConfigPane({ client, context, visible }: { client?: Studi
     if (!available || !client || !context?.sessionId || loadedRef.current) return;
     const generation = ++epoch.current;
     setBusy(true); setError("");
-    void client.command("advisors.config.get", { sessionId: context.sessionId, scope }).then(handle => waitReceipt<{ result: AdvisorConfigView }>(client, handle.requestId)).then(result => { if (generation === epoch.current) { loadedRef.current = true; setView(result.result); } }).catch(cause => { if (generation === epoch.current) setError(hostErrorMessage(cause, "Advisor configuration unavailable")); }).finally(() => { if (generation === epoch.current) setBusy(false); });
+    void readWorkbench(client, "advisors.config.get", { sessionId: context.sessionId, scope }, context.capabilities).then(result => { if (generation === epoch.current) { loadedRef.current = true; setView(result); } }).catch(cause => { if (generation === epoch.current) setError(hostErrorMessage(cause, "Advisor configuration unavailable")); }).finally(() => { if (generation === epoch.current) setBusy(false); });
     return () => { if (!loadedRef.current) epoch.current++; };
   }, [visible, preview, available, client, context?.sessionId, scope]);
   useEffect(() => {

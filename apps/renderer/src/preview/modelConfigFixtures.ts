@@ -97,8 +97,6 @@ export function getModelPresets(zh = isZh()): ReadonlyArray<ModelPresetGroup> {
   ];
 }
 
-export const MODEL_PRESETS: ReadonlyArray<ModelPresetGroup> = getModelPresets();
-
 export { MODEL_THINKING, getModelAuthTypes } from "../models/config/modelOptions";
 
 function provider(

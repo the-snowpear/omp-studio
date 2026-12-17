@@ -3,7 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { projectTaskDockFiles, splitTaskDockFileName, TaskProgressDock } from "./TaskProgressDock";
-import { collectLatestTodos, collectTurnFileChanges, splitDisplayPath } from "./toolMeta";
+import { collectLatestTodos } from "./todoState";
+import { collectTurnFileChanges } from "./turnChanges";
+import { splitDisplayPath } from "./filePathMeta";
 import type { AssistantSegment, ToolView } from "./conversationViewModel";
 
 const initialUrl = window.location.href;

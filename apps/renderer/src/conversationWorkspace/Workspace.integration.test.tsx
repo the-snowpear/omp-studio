@@ -10,7 +10,7 @@ import { __resetAppSettingsForTests, updateAppSettings } from "../settings/appSe
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "../settings/startupNotice";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { PREVIEW_PROJECTS } from "../preview/fixtures";
-import { WORKSPACE_STORAGE_KEY } from "./store";
+import { ConversationWorkspaceStore, WORKSPACE_STORAGE_KEY } from "./store";
 const ghost = () => document.querySelector<HTMLElement>(".dock-drop-ghost");
 import { createDefaultLayout, dockReducer } from "../dock/model";
 import { __resetComposerDraftBooksForTests } from "../composer/draftStore";
@@ -219,6 +219,34 @@ function drag(element: Element, cancel = false) {
   else fireEvent.pointerUp(window, { clientX: 550, clientY: 200 });
 }
 describe("conversation windows", () => {
+  it("retires orphaned project windows on startup and persists a usable replacement", async () => {
+    const saved = new ConversationWorkspaceStore(localStorage);
+    saved.open({ targetId: null, workspaceId: "removed", sessionId: "lost-session" });
+    saved.flush();
+    const openContext = vi.fn(() => {
+      throw new Error("Error invoking remote method 'omp-studio:desktop:open-context': Error: Unknown workspace id");
+    });
+    await mount(false, client({ openContext, reportActiveProject: true }));
+    expect(openContext).toHaveBeenCalledWith({ workspaceId: "removed", sessionId: "lost-session" });
+    await waitFor(() => expect(document.querySelector("#projectList")?.textContent).toContain("First project"));
+    await waitFor(() => {
+      const restored = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY)!);
+      expect(restored.documents).toHaveLength(1);
+      expect(restored.documents[0].ref.workspaceId).not.toBe("removed");
+    });
+    expect(screen.queryByText(/Unknown workspace id/)).toBeNull();
+  });
+
+  it("keeps the restored document on a transient context failure", async () => {
+    const saved = new ConversationWorkspaceStore(localStorage);
+    const ref = { targetId: null, workspaceId: "ws-second", sessionId: "saved-session" };
+    saved.open(ref);
+    saved.flush();
+    await mount(false, client({ openContext() { throw new Error("Connection interrupted"); } }));
+    expect(await screen.findByText("Connection interrupted", { selector: ".banner-detail" })).toBeTruthy();
+    expect(new ConversationWorkspaceStore(localStorage).viewFor(ref)).toBeDefined();
+  });
+
   it("pins a cold SSH session in its own context without selecting the remote or opening a local context", async () => {
     const remote = remoteProjectHistories();
     const localOpen = vi.fn();

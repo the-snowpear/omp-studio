@@ -7,5 +7,3 @@ export function getPreviewServiceTier(zh = isZh()): SessionTierState {
   choices:[{id:"standard",available:true},{id:"slow",available:true},{id:"priority",available:true},{id:"ultrafast",available:false,reason:zh?"该模型不提供 Ultrafast":"This model does not offer Ultrafast"}],
  };
 }
-
-export const PREVIEW_SERVICE_TIER: SessionTierState = getPreviewServiceTier();

@@ -3,12 +3,12 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import type { MediaKind, CapabilityManifest } from "@omp-studio/studio-protocol";
 import { LiveAudioPane } from "./media/LiveAudioPane";
 import { ArtifactLibraryPane } from "./media/ArtifactLibraryPane";
-import { MediaWorkbench, takeMediaIntent } from "./media/MediaWorkbench";
+import { MediaWorkbench } from "./media/MediaWorkbench";
 import { WorkspacePanel, WorkspaceTabs } from "./workspaces/Workspace";
 import { PageTabBar } from "./PageTabBar";
 import { useI18n } from "./i18n";
 import "./media/media.css";
-import { setCanvasIntent } from "./pageIntents";
+import { setCanvasIntent, takeMediaIntent } from "./pageIntents";
 
 type MediaView = "generate" | "voice" | "library";
 const GENERATION_KINDS: readonly MediaKind[] = ["image", "video"];

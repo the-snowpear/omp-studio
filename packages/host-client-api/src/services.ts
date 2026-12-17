@@ -40,7 +40,6 @@ import type {
   AgentDefinitionsReadModel,
   AgentDefinitionUpsertInput,
   CommandRequestId,
-  IdempotencyKey,
   InteractionId,
   InteractionResponseValue,
   ModelConfigReadModel,
@@ -86,9 +85,6 @@ import type {
   GitCommitDiffReadModel,
   GitExecuteInput,
   GitOperationResult,
-  GitHubPullRequestListReadModel,
-  GitHubPullRequestDetailReadModel,
-  GitHubChecksReadModel,
   GitHubExecuteInput,
   GitHubOperationResult,
   StudioPlanSaveAndQuitResult,
@@ -99,16 +95,12 @@ import type {
 import type {
   ApprovalMode,
   CommandLedgerEntry,
-  CapabilityManifest,
   ConversationTranscriptPage,
   AgentTranscriptPage,
-  OperatorCommandManifest,
   OperatorStateSnapshot,
   RuntimeBackend,
   RuntimeClassification,
-  RuntimeEpoch,
   RuntimeRejectionCode,
-  RuntimeId,
   SessionTelemetrySnapshot,
   StudioAgentSnapshot,
 } from "@omp-studio/studio-protocol";
@@ -118,7 +110,6 @@ import {
   type CatalogDirectoryDetailsResult,
   type CatalogDirectoryIndexResult,
   type CatalogMutationHint,
-  type HostBackend,
   type RuntimePublication,
   type StudioBtwForward,
   type StudioTanForward,
@@ -867,11 +858,6 @@ export function isClientError(value: unknown): value is ClientError {
   const { code, message } = value;
   if (typeof code !== "string" || typeof message !== "string") return false;
   return code in CLIENT_ERROR_CODES;
-}
-
-/** Idempotency-key sentinel helper; non-empty or invalid. */
-export function isValidKey(value: IdempotencyKey): boolean {
-  return typeof value === "string" && value.length > 0;
 }
 
 /**

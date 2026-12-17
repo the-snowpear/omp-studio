@@ -4,18 +4,9 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { motionMs, motionReduced } from "../motion";
 import { useI18n } from "../i18n";
-import {
-  groupTodosByPhase,
-  isTodoPhaseComplete,
-  splitDisplayPath,
-  todoPhaseHeadersVisible,
-  todoPhaseOpenByDefault,
-  todoStepProgress,
-  type TodoPhaseGroup,
-  type TodoStatus,
-  type TodoTask,
-  type TurnFileChange,
-} from "./toolMeta";
+import { groupTodosByPhase, isTodoPhaseComplete, todoPhaseHeadersVisible, todoPhaseOpenByDefault, todoStepProgress, type TodoPhaseGroup, type TodoStatus, type TodoTask } from "./todoState";
+import { splitDisplayPath } from "./filePathMeta";
+import type { TurnFileChange } from "./turnChanges";
 
 const WINDOWS_DRIVE = /^[A-Za-z]:\//u;
 

@@ -13,7 +13,7 @@ import fsPromises from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { test } from "node:test";
 
 import { WorkspaceRegistry } from "../src/index.js";
@@ -41,6 +41,36 @@ test("upserting the same path twice yields the same workspace id", async () => {
     assert.equal(second.name, "alpha");
     assert.equal(second.lastOpenedAt, "2026-08-14T01:00:00.000Z");
     assert.equal(registry.list().length, 1);
+  });
+});
+
+test("a filesystem root remains named and active across restarts", async () => {
+  await withRegistry(async (registry, profile) => {
+    const root = await registry.upsertByPath(parse(profile).root, T0);
+    assert.equal(root.name, root.canonicalPath);
+    await registry.upsertByPath(root.canonicalPath, T0, "");
+    const restarted = new WorkspaceRegistry(registry.path);
+    await restarted.load();
+    assert.equal(restarted.activeWorkspaceId, root.workspaceId);
+    assert.equal(restarted.get(root.workspaceId)?.name, root.name);
+  });
+});
+
+test("repairs legacy empty names and a removed active id in one recovery write", async () => {
+  await withRegistry(async (registry, profile) => {
+    const kept = await registry.upsertByPath(profile, T0, "Named project");
+    const root = await registry.upsertByPath(parse(profile).root, "2026-08-14T01:00:00.000Z");
+    const original = JSON.stringify({ activeWorkspaceId: "removed", workspaces: [kept, { ...root, name: "" }] });
+    await writeFile(registry.path, original);
+    const restarted = new WorkspaceRegistry(registry.path);
+    await restarted.load();
+    assert.equal(restarted.activeWorkspaceId, root.workspaceId);
+    assert.equal(restarted.get(kept.workspaceId)?.name, kept.name);
+    assert.equal(JSON.parse(await readFile(registry.path, "utf8")).workspaces[0].name, root.canonicalPath);
+    await new WorkspaceRegistry(registry.path).load();
+    const copies = (await readdir(profile)).filter(name => name.startsWith("workspaces.json.recovery-"));
+    assert.equal(copies.length, 1);
+    assert.equal(await readFile(join(profile, copies[0]!), "utf8"), original);
   });
 });
 

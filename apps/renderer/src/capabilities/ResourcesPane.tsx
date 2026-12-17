@@ -11,7 +11,7 @@ import { WorkspaceEmpty, WorkspacePanel, WorkspaceTabs } from "../workspaces/Wor
 import { CapabilityEditor } from "./CapabilityEditor";
 import { ResourceTextView } from "./ResourceTextView";
 import { LocalFilesPane, resourceLanguage } from "./LocalFilesPane";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import "./resources.css";
 
 type ResourceProps = { client: StudioClient; sessionId: string | undefined; available: boolean };
@@ -151,7 +151,7 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
       </header>}
       {page.image && <figure className="resources-image"><img alt={page.uri} src={`data:${page.image.mimeType};base64,${page.image.data}`} /></figure>}
       {(page.text || !page.image) && (initialUri
-        ? internalDocument ? <article className="resources-internal-doc" key={`${page.uri}:${page.offset}`}><MarkdownText preset="resource-viewer" text={page.text} /></article> : <ResourceTextView key={page.offset} uri={page.uri} text={page.text} log={loaded?.log} label={zh ? "资源正文" : "Resource content"} readOnly />
+        ? internalDocument ? <article className="resources-internal-doc" key={`${page.uri}:${page.offset}`}><ContentView preset="resource-viewer" text={page.text} /></article> : <ResourceTextView key={page.offset} uri={page.uri} text={page.text} log={loaded?.log} label={zh ? "资源正文" : "Resource content"} readOnly />
         : <CapabilityEditor value={page.text} label={zh ? "资源正文" : "Resource content"} language={resourceLanguage(page.uri)} readOnly className="resources-text-editor" />)}
       {!initialUri || paged ? <div className="resources-pagination" style={{ "--progress": page.total ? `${Math.round(((page.nextOffset ?? page.total) / page.total) * 100)}%` : "0%" } as CSSProperties}>
         <span>{pageLabel}</span>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { applyLiveSubagentRoster, formatSubagentDuration, subagentDurationMs } from "./SubagentMetrics";
-import type { SubagentView } from "./toolMeta";
+import type { SubagentView } from "./subagentMeta";
 
 const STARTED = "2026-08-29T08:57:15.000Z";
 const STOPPED = "2026-08-29T09:05:15.000Z"; // 8m after STARTED

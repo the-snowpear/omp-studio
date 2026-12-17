@@ -2,7 +2,7 @@ import { createContext, useContext, useState } from "react";
 import type { BtwSessionApi } from "./useBtwSession";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import "./inlineBtw.css";
 
 export type BtwAnchor = { topicId: string; question: string; anchorItemId: string; scope: string };
@@ -47,10 +47,10 @@ function InlineNote({ anchor, session, openPanel }: { anchor: BtwAnchor; session
       {selected ? <>
         {earlier.map((turn, i) => <div className="btw-inline-turn" key={i}>
           <p className="btw-inline-ask">{turn.question}</p>
-          <div className="btw-inline-answer"><MarkdownText preset="subagent" text={turn.answer} /></div>
+          <div className="btw-inline-answer"><ContentView preset="subagent" text={turn.answer} /></div>
         </div>)}
         {earlier.length ? <p className="btw-inline-ask">{live?.question ?? anchor.question}</p> : null}
-        {live?.text ? <div className="btw-inline-answer"><MarkdownText preset="subagent" text={live.text} streaming={running} /></div>
+        {live?.text ? <div className="btw-inline-answer"><ContentView preset="subagent" text={live.text} streaming={running} /></div>
           : running ? <div className="btw-thinking" aria-label={zh ? "生成中" : "Writing"}><span /><span /><span /></div> : null}
         <form className="btw-inline-follow" onSubmit={event => { event.preventDefault(); void session.ask(followUp).then(ok => { if (ok) setFollowUp(""); }); }}>
           <input aria-label={zh ? "追问" : "Follow-up"} placeholder={zh ? "继续追问，不打断主对话…" : "Ask a follow-up without interrupting…"} value={followUp} onChange={event => setFollowUp(event.target.value)} />

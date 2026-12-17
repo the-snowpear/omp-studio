@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectAgents } from "./toolMeta";
+import { collectAgents } from "./subagentMeta";
 import type { ToolView } from "./conversationViewModel";
 
 describe("collectAgents at task start", () => {

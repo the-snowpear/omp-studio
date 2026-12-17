@@ -39,7 +39,7 @@ import { chmod, lstat, mkdir, open, readFile, rm, unlink, writeFile, type FileHa
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
-import { CHAT_WORKSPACE_ID, type ArchId, type WorkspaceId } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type ArchId } from "@omp-studio/client-contract";
 import type { RuntimePreference } from "@omp-studio/studio-protocol";
 import { createOmpWorkspaceService } from "@omp-studio/host-client-api/workspaces";
 import type { Win32PlatformServices, Win32AuthorityLockServices, Win32EndpointProviders } from "@omp-studio/platform-win32";

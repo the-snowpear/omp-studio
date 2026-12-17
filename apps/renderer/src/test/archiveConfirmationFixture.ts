@@ -50,6 +50,11 @@ export function createArchiveConfirmationFixture(options: { contexts?: boolean; 
         const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as { ok: boolean; result: unknown } | undefined;
         if (!response) throw new Error(`No archive fixture for ${request.queryName}`);
         if (request.queryName === "projects.list") response.result = projects;
+        if (request.queryName === "history.locate") {
+          const { sessionId: targetId } = request.input as { sessionId: string };
+          const found = entries.filter(entry => entry.sessionId === targetId && !archived.has(entry.threadId));
+          response.result = found.map(entry => ({ workspaceId, workspaceName: "Archive acceptance", entry }));
+        }
         if (request.queryName === "history.list") {
           if (options.failArchiveRefresh && archived.size) throw new Error("History refresh failed");
           const visible = entries.filter(entry => !archived.has(entry.threadId));

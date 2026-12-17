@@ -16,5 +16,3 @@ export function getPreviewLiveAudio(zh = isZh()): LiveAudioState {
     ],
   };
 }
-
-export const PREVIEW_LIVE_AUDIO: LiveAudioState = getPreviewLiveAudio();

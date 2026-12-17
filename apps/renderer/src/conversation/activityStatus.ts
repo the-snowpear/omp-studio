@@ -1,4 +1,6 @@
-import { fileBase, isPathKind, toolHeaderFileMeta, toolKind, toolLabel, toolTarget } from "./toolMeta";
+import { fileBase, toolHeaderFileMeta } from "./filePathMeta";
+import { isPathKind, toolKind, toolLabel } from "./tools/registry";
+import { toolTarget } from "./tools/batchMeta";
 import type { ConversationState, LiveTool } from "./conversationViewModel";
 import { isZh } from "../i18n";
 import { activityGlyphFor, type ActivityGlyphKind } from "./activityGlyphDrawing";

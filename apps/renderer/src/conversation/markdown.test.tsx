@@ -8,19 +8,19 @@ import { registerFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { invalidateFilePathKinds, registerPathResolver } from "../files/pathResolution";
 
 import { SpillViewer } from "./SpillLink";
-import { MarkdownInline, MarkdownText } from "./markdown";
+import { ContentInline, ContentView } from "../content";
 
 vi.mock("../conversationWorkspace/Context", () => ({ useConversationView: () => ({ document: { id: "markdown-tests", ref: { targetId: "markdown-host", workspaceId: "markdown-workspace" } } }) }));
 const owner = "markdown-tests", stops: (() => void)[] = [];
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const click = (name: string) => act(async () => fireEvent.click(screen.getByRole("link", { name })));
-const markdown = (text: string, language: "zh" | "en" = "zh", preview = false) => <PreviewSurface preview={preview}><I18nProvider forcedLanguage={language}><MarkdownText text={text} /></I18nProvider></PreviewSurface>;
+const markdown = (text: string, language: "zh" | "en" = "zh", preview = false) => <PreviewSurface preview={preview}><I18nProvider forcedLanguage={language}><ContentView text={text} /></I18nProvider></PreviewSurface>;
 afterEach(() => { cleanup(); for (const stop of stops.splice(0)) stop(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("MarkdownInline", () => {
   it("drops javascript and other unsafe hrefs that Ask cards would otherwise render", () => {
     const { container } = render(
-      <MarkdownInline text={'click [here](javascript:alert(1)) and [docs](https://example.com/a)'} />,
+      <ContentInline text={'click [here](javascript:alert(1)) and [docs](https://example.com/a)'} />,
     );
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
     expect(container.querySelectorAll("a")).toHaveLength(1);
@@ -30,7 +30,7 @@ describe("MarkdownInline", () => {
 
   it("opens current and legacy spill URIs written as inline code", () => {
     const open = vi.fn();
-    render(<SpillViewer.Provider value={open}><MarkdownInline text={"`local://7.log` and `artifact://8`"} /></SpillViewer.Provider>);
+    render(<SpillViewer.Provider value={open}><ContentInline text={"`local://7.log` and `artifact://8`"} /></SpillViewer.Provider>);
     for (const uri of ["local://7.log", "artifact://8"]) {
       fireEvent.click(screen.getByRole("button", { name: uri }));
       expect(open).toHaveBeenLastCalledWith(uri);
@@ -40,7 +40,7 @@ describe("MarkdownInline", () => {
   it("routes proc, git, session and multi-level mr URIs inside Studio without external URL opening", () => {
     const open = vi.fn(), openUrl = vi.fn();
     (globalThis as unknown as { ompStudioChrome?: { openUrl: typeof openUrl } }).ompStudioChrome = { openUrl };
-    render(<SpillViewer.Provider value={open}><I18nProvider forcedLanguage="en"><MarkdownText text={
+    render(<SpillViewer.Provider value={open}><I18nProvider forcedLanguage="en"><ContentView text={
       "[output](proc://build/streams/0) · [branch](git://branch/main) · [session](session://01JDEMO0000000000000000000) · [merge request](mr://gitlab.example.com/group/subgroup/project/41/diff/all)"
     } /></I18nProvider></SpillViewer.Provider>);
     fireEvent.click(screen.getByRole("button", { name: "output" }));
@@ -61,7 +61,7 @@ describe("MarkdownInline", () => {
   it("keeps remote Markdown and HTML images inert until activation", () => {
     const open = vi.fn();
     vi.stubGlobal("ompStudioChrome", { files: { open } });
-    const { container } = render(<MarkdownInline text={'![ok](https://example.com/a.png) ![bare](//example.org/b.png)\n\n<img src="//example.net/test" alt="HTML">'} />);
+    const { container } = render(<ContentInline text={'![ok](https://example.com/a.png) ![bare](//example.org/b.png)\n\n<img src="//example.net/test" alt="HTML">'} />);
     expect(container.querySelectorAll("img")).toHaveLength(0);
     expect(screen.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
       "https://example.com/a.png", "https://example.org/b.png", "https://example.net/test",
@@ -181,7 +181,7 @@ describe("AI Markdown file references", () => {
     expect(view.container.querySelector("pre .file-reference")).toBeNull();
     await advance(1200);
     expect(resolve).not.toHaveBeenCalled();
-    view.rerender(<MarkdownText text="```\ncat docs/README.md" streaming />);
+    view.rerender(<ContentView text="```\ncat docs/README.md" streaming />);
     expect(view.container.querySelector("pre .file-reference")).toBeNull();
     view.rerender(markdown("```\ncat docs/README.md\n```"));
     expect(view.container.querySelector("pre .file-reference")).toBeNull();

@@ -3,15 +3,10 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { beforeConversationLayoutChange, afterConversationLayoutChange } from "../conversation/conversationReflow";
 import { fitWorkbench, type LayoutPanel, type WorkbenchLayout, type WorkbenchPreferences } from "./workbenchLayout";
 
-const measurements = new WeakMap<HTMLElement, () => void>();
 type Geometry = { width: number; height: number; composerHeight: number };
 type RootMeasurement = { geometry?: Geometry; layout?: WorkbenchLayout };
 const rootMeasurements = new WeakMap<HTMLElement, RootMeasurement>();
 const observedSizes = new WeakMap<Element, { width: number; height: number }>();
-/** A drag restores a borrowed body and needs its responsive regions immediately. */
-export function measureWorkbenchLayout(root: HTMLElement | null) {
-  if (root) measurements.get(root)?.();
-}
 
 type LayoutVisibility = Pick<WorkbenchLayout, "sidebarShown" | "sideShown" | "bottomVisible" | "bottomOpen" | "overlay" | "railMode">;
 function visibilityOf(layout: WorkbenchLayout): LayoutVisibility {
@@ -149,7 +144,6 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
         schedule(entry.target.classList.contains("composer-region") && previous?.width === width ? height : undefined);
       }
     });
-    measurements.set(root, () => { window.cancelAnimationFrame(frame); measure(true); });
     if (cache.geometry) apply(cache.geometry);
     else {
       const initial = visibilityOf(fitWorkbench(prefs, initialGeometry(window), priorityRef.current));
@@ -180,7 +174,6 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
       if (frame) window.cancelAnimationFrame(frame);
       observer?.disconnect();
       structure.disconnect();
-      measurements.delete(root);
       if (!observer) window.removeEventListener("resize", resized);
     };
   }, [root, active, prefs.collapsed, prefs.sidebarWidth, prefs.sideOpen, prefs.panelWidth, prefs.bottomVisible, prefs.bottomOpen, prefs.bottomHeight, prefs.railMode, prefs.railWidth, priority]);

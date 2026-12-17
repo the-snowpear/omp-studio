@@ -11,8 +11,6 @@ import type {
   ConversationTranscriptPage,
   SessionTranscriptReadBlockInput, SessionTranscriptReadBlockResult, TranscriptContentCursor,
   OpaqueCursor,
-  PredictionQuery,
-  PredictionResult,
   RuntimeEpoch,
   RuntimeId,
   SessionId,
@@ -295,12 +293,6 @@ export class StudioRuntimeSessionController {
   onComputerEvent(listener: (event: StudioComputerForward) => void): () => void {
     this.#computerListeners.add(listener);
     return () => this.#computerListeners.delete(listener);
-  }
-
-  async predict(input:PredictionQuery):Promise<PredictionResult> {
-    const snapshot=this.bridge.projectionSnapshot();
-    if(!snapshot || snapshot.sessionId!==input.sessionId)throw new StudioHostError("OUTCOME_UNKNOWN","Prediction session unavailable");
-    return this.bridge.predict(input);
   }
 
   readBlock(input: SessionTranscriptReadBlockInput, signal?: AbortSignal): Promise<SessionTranscriptReadBlockResult> {

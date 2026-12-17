@@ -1,8 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { Brand } from "./brands";
+import { ContentView } from "./content";
 import { AppIcon, Icon } from "./icons";
 import { useI18n } from "./i18n";
 import { PLATFORM } from "./platform";
@@ -74,25 +73,10 @@ function formatDate(isoStr?: string): string | undefined {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-const REMARK_PLUGINS = [remarkGfm];
-
-const RELEASE_NOTE_COMPONENTS: Components = {
-  a: ({ children }) => <span>{children}</span>,
-  img: () => null,
-  h1: ({ children }) => <h4>{children}</h4>,
-  h2: ({ children }) => <h4>{children}</h4>,
-  h3: ({ children }) => <h4>{children}</h4>,
-  h4: ({ children }) => <h4>{children}</h4>,
-  h5: ({ children }) => <h4>{children}</h4>,
-  h6: ({ children }) => <h4>{children}</h4>,
-};
-
 const ReleaseNotes = memo(function ReleaseNotes({ source }: { source: string }) {
   return (
     <div className="upd-notes-body">
-      <ReactMarkdown skipHtml remarkPlugins={REMARK_PLUGINS} components={RELEASE_NOTE_COMPONENTS}>
-        {source}
-      </ReactMarkdown>
+      <ContentView text={source} preset="release-notes" />
     </div>
   );
 });

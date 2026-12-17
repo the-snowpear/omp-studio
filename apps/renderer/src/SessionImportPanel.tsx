@@ -8,7 +8,7 @@ import { usePreviewMode } from "./preview/PreviewContext";
 import { useI18n } from "./i18n";
 import { Icon } from "./icons";
 import { SlidingTabs } from "./SlidingTabs";
-import { MarkdownText } from "./conversation/markdown";
+import { ContentView } from "./content";
 import { WorkspaceDialog, WorkspaceEmpty } from "./workspaces/Workspace";
 import { SessionPickerKeys, SessionPickerList, SessionPickerSearch, sessionPickerTime } from "./history/SessionPicker";
 import { getPreviewForeignSessions, getPreviewImportPreviews, PREVIEW_IMPORT_WORKSPACES } from "./preview/runtimeUpgradeFixtures";
@@ -163,7 +163,7 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
                 <h4>{zh ? "对话预览" : "Conversation preview"}</h4>
                 {previewLoading ? <div className="session-picker-loading" role="status"><Icon name="refresh" extra="sm" />{t("common.loading")}</div>
                   : previewError ? <div className="session-picker-error" role="alert"><p>{previewError}</p><button type="button" className="btn small outline" onClick={() => setPreviewRefresh(value => value + 1)}>{zh ? "重新读取" : "Retry"}</button></div>
-                    : activeDetail?.preview ? <MarkdownText preset="static-preview" text={activeDetail.preview} /> : <p className="tiny muted">{zh ? "这条会话没有可预览的消息。" : "This session has no messages to preview."}</p>}
+                    : activeDetail?.preview ? <ContentView preset="static-preview" text={activeDetail.preview} /> : <p className="tiny muted">{zh ? "这条会话没有可预览的消息。" : "This session has no messages to preview."}</p>}
               </div> : <WorkspaceEmpty icon="message" title={zh ? "选择会话查看预览" : "Select a session to preview"} />}
             </div>
             {summary && (agyAvailable || !summary.cwdExists) && !imported ? <div className="session-picker-destination"><label>{!summary.cwdExists ? <span className="session-picker-missing"><Icon name="alert" extra="sm" /> {t("runtimeUpgrade.importCwd")}</span> : zh ? "导入位置" : "Destination"}

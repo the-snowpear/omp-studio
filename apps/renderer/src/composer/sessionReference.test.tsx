@@ -9,7 +9,7 @@ import { ExecutionTargets } from "../workspaces/ExecutionTargets";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { previewSessionId } from "../preview/fixtures";
 import { I18nProvider } from "../i18n";
-import { UserMessageBody } from "../conversation/UserMessageBody";
+import { UserContentView } from "../content";
 import { selectOption } from "../test/selectOption";
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
 import { CopySessionMenuItem, SessionReferencesProvider } from "./SessionReferences";
@@ -266,7 +266,7 @@ it("keeps selected preview messages through language switching and shows saved m
   const reference = nextSessionReference(ref.current!.getSnapshot().text, 0)!.reference;
   expect(reference.messages).toHaveLength(1);
   cleanup();
-  render(<I18nProvider forcedLanguage="en"><UserMessageBody text={serializeSessionReference(reference)} /></I18nProvider>);
+  render(<I18nProvider forcedLanguage="en"><UserContentView text={serializeSessionReference(reference)} /></I18nProvider>);
   fireEvent.click(screen.getByRole("button", { name: /1 attached/u }));
   expect(within(screen.getByRole("dialog")).getByText(reference.messages[0]!.text)).toBeTruthy();
 });
@@ -351,7 +351,7 @@ it("unifies @ session mentions and pasted IDs into one session capsule with nati
 
   // 6. UserMessageBody renders native session:// mention as the same clickable .cm-chip-session with data-chip
   cleanup();
-  render(wrap(client, <UserMessageBody
+  render(wrap(client, <UserContentView
     text={`Check session://${sourceId}`}
     richText={["Check ", { type: "mention", url: `session://${sourceId}`, category: "chat", label: "Design review" }]}
   />));
@@ -531,7 +531,7 @@ it("downgrades session:// capsules for legacy Runtimes, renders mixed native+inl
   const queued = snapshotOfQueued({ id: 1, text: `session://${sourceId} ${excerptText}`, richText: mixedRichText });
   expect(queued.doc.nodes.filter(node => node.type === "chip" && node.chip.kind === "session")).toHaveLength(2);
   cleanup();
-  render(wrap(client, <UserMessageBody text={`session://${sourceId} ${excerptText}`} richText={mixedRichText} />));
+  render(wrap(client, <UserContentView text={`session://${sourceId} ${excerptText}`} richText={mixedRichText} />));
   expect(screen.getByRole("button", { name: "Design review" })).toBeTruthy();
   expect(screen.getByRole("button", { name: /1 attached/u })).toBeTruthy();
   expect(screen.queryByText(/<session-reference/u)).toBeNull();

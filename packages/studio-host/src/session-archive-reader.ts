@@ -17,7 +17,6 @@ import {
   type ConversationBranchNav,
   type ConversationRootBranchNav,
   type ConversationItem,
-  type JsonValue,
   projectToolResultCore,
   sessionExecutionText, turnLatencyFromMessage,
   type OpaqueCursor,

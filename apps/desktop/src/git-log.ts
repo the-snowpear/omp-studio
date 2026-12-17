@@ -107,5 +107,4 @@ export function parseNameStatus(stdout: string): GitCommitChangeRecord[] {
   return files;
 }
 
-export const LOG_RECORD_SEPARATOR = RECORD_SEPARATOR;
 export const LOG_PRETTY_FORMAT = "%H%x00%P%x00%D%x00%s%x00%an%x00%aI%x1e";

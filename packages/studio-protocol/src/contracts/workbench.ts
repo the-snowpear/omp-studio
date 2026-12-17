@@ -27,10 +27,7 @@ import { ARCHIVE_OPERATION_KINDS, type ArchiveOperation, type ArchiveResultMap }
 import { AGENT_MODEL_KINDS, type AgentModelOperation, type AgentModelResultMap } from "./agent-model.js";
 import { SESSION_RESTORE_KINDS, type SessionRestoreOperation, type SessionRestoreResultMap } from "./session-restore.js";
 import { RUNTIME_QUEUE_KINDS, type RuntimeQueueOperation, type RuntimeQueueResultMap } from "./runtime-queue.js";
-import { NATIVE_PREFERENCE_KINDS, type NativePreferenceOperation, type NativePreferenceResultMap } from "./native-preferences.js";
-import { RATCHET_OPERATION_KINDS, type RatchetOperation, type RatchetResultMap } from "./ratchet.js";
 import { COMPUTER_WORKSPACE_COMMAND_KINDS, type ComputerWorkspaceCommand, type ComputerWorkspaceResultMap } from "./computer-workspace.js";
-import { COMPUTER_OBSERVATION_KINDS, type ComputerObservationOperation, type ComputerObservationResultMap } from "./computer-observation.js";
 import { BROWSER_OBSERVATION_KINDS, type BrowserObservationOperation, type BrowserObservationResultMap } from "./browser-observation.js";
 import { DISASSEMBLER_KINDS, type DisassemblerOperation, type DisassemblerResultMap } from "./disassembler.js";
 import { SESSION_OPTIONS_KINDS, type SessionOptionsOperation, type SessionOptionsResultMap } from "./session-options.js";
@@ -40,7 +37,6 @@ import { LIVE_AUDIO_OPERATION_KINDS, type LiveAudioOperation, type LiveAudioResu
 import { MEDIA_OPERATION_KINDS, type MediaOperation, type MediaResultMap } from "./media.js";
 import { BENCHMARK_OPERATION_KINDS, type BenchmarkOperation, type BenchmarkResultMap } from "./benchmarks.js";
 import { RUNTIME_CATALOG_OPERATION_KINDS, type RuntimeCatalogOperation, type RuntimeCatalogResultMap } from "./runtime-catalog.js";
-import { JUDGMENT_OPERATION_KINDS, type JudgmentOperation, type JudgmentResultMap } from "./judgments.js";
 import { RUNTIME_FEATURE_KINDS, RUNTIME_FEATURE_READ_KINDS, type RuntimeFeatureOperation, type RuntimeFeatureResultMap } from "./runtime-features.js";
 import { ANNOTATION_OPERATION_KINDS, type AnnotationOperation, type AnnotationResultMap } from "./annotations.js";
 import { SESSION_ACCOUNTS_KINDS, type AccountStatusResult, type SessionAccountsOperation, type SessionAccountsResultMap } from "./accounts.js";
@@ -143,14 +139,11 @@ export type WorkbenchOperation =
   | AgentModelOperation
  | SessionRestoreOperation
  | RuntimeQueueOperation
- | NativePreferenceOperation
   | FeatureSettingsOperation
   | SessionPortabilityOperation
   | SessionCompressionOperation
   | SessionWorktreeOperation
   | NativePlanReviewOperation
-  | RatchetOperation
-  | ComputerObservationOperation
   | ComputerWorkspaceCommand
   | BrowserObservationOperation
   | DisassemblerOperation
@@ -161,7 +154,6 @@ export type WorkbenchOperation =
   | MediaOperation
   | BenchmarkOperation
   | RuntimeCatalogOperation
-  | JudgmentOperation
   | AnnotationOperation
   | RuntimeFeatureOperation
   | { kind: "accounts.logout"; sessionId: string; accountId: string }
@@ -181,7 +173,7 @@ export type WorkbenchOperation =
   | { kind: "runtime.models.describe"; selector: string }
  | { kind: "runtime.models.list"; modelKind?: string; cursor?: string; limit?: number };
 
-export interface WorkbenchResultMap extends ExtensionLayerResultMap, SecretsResultMap, ScheduledPromptsResultMap, SamplingResultMap, SessionAccountsResultMap, ManagedSkillsResultMap, AgentSubcommandsResultMap, SettingsRegistryResultMap, ChromeRelayHostResultMap, McpAuthResultMap, TodoBackendResultMap, SelectiveCommitCommandResultMap, PromptHistoryCommandResultMap, SearchCredentialsResultMap, ExtensionLinkResultMap, WebMcpResultMap, EvaluationWorkspaceResultMap, AdvisorConfigResultMap, LocalResourceResultMap, DictationResultMap,SessionGuiResultMap, SessionTitlesResultMap, PredictionResultMap, MaintenanceResultMap, ProcessDiagnosticsResultMap, ArchiveResultMap, AgentModelResultMap, SessionRestoreResultMap, RuntimeQueueResultMap, NativePreferenceResultMap, FeatureSettingsResultMap, SessionPortabilityResultMap, SessionCompressionResultMap, SessionWorktreeResultMap, NativePlanReviewResultMap, RatchetResultMap, ComputerObservationResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceCommand["kind"]>, BrowserObservationResultMap, DisassemblerResultMap, SessionOptionsResultMap, SkillshareResultMap, LiveAudioResultMap, AnnotationResultMap, JudgmentResultMap, RuntimeCatalogResultMap, BenchmarkResultMap, MediaResultMap, RuntimeFeatureResultMap {
+export interface WorkbenchResultMap extends ExtensionLayerResultMap, SecretsResultMap, ScheduledPromptsResultMap, SamplingResultMap, SessionAccountsResultMap, ManagedSkillsResultMap, AgentSubcommandsResultMap, SettingsRegistryResultMap, ChromeRelayHostResultMap, McpAuthResultMap, TodoBackendResultMap, SelectiveCommitCommandResultMap, PromptHistoryCommandResultMap, SearchCredentialsResultMap, ExtensionLinkResultMap, WebMcpResultMap, EvaluationWorkspaceResultMap, AdvisorConfigResultMap, LocalResourceResultMap, DictationResultMap,SessionGuiResultMap, SessionTitlesResultMap, PredictionResultMap, MaintenanceResultMap, ProcessDiagnosticsResultMap, ArchiveResultMap, AgentModelResultMap, SessionRestoreResultMap, RuntimeQueueResultMap, FeatureSettingsResultMap, SessionPortabilityResultMap, SessionCompressionResultMap, SessionWorktreeResultMap, NativePlanReviewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceCommand["kind"]>, BrowserObservationResultMap, DisassemblerResultMap, SessionOptionsResultMap, SkillshareResultMap, LiveAudioResultMap, AnnotationResultMap, RuntimeCatalogResultMap, BenchmarkResultMap, MediaResultMap, RuntimeFeatureResultMap {
   "accounts.status": AccountStatusResult;
  "accounts.status.details": AccountStatusResult;
   "accounts.logout": { loggedOut: true; signOutError?: string };
@@ -214,13 +206,11 @@ export const WORKBENCH_OPERATION_KINDS = [...EXTENSION_LAYER_KINDS, "tan.followU
 ...AGENT_MODEL_KINDS,
 ...SESSION_RESTORE_KINDS,
 ...RUNTIME_QUEUE_KINDS,
-...NATIVE_PREFERENCE_KINDS, ...FEATURE_SETTINGS_KINDS, ...SESSION_PORTABILITY_KINDS, ...SESSION_COMPRESSION_KINDS, ...SESSION_WORKTREE_KINDS, ...NATIVE_PLAN_REVIEW_KINDS,
-...RATCHET_OPERATION_KINDS,
-...COMPUTER_OBSERVATION_KINDS,
+...FEATURE_SETTINGS_KINDS, ...SESSION_PORTABILITY_KINDS, ...SESSION_COMPRESSION_KINDS, ...SESSION_WORKTREE_KINDS, ...NATIVE_PLAN_REVIEW_KINDS,
 ...COMPUTER_WORKSPACE_COMMAND_KINDS,
 ...BROWSER_OBSERVATION_KINDS,
 ...DISASSEMBLER_KINDS,
-...SESSION_OPTIONS_KINDS,...SKILLSHARE_OPERATION_KINDS, ...LIVE_AUDIO_OPERATION_KINDS, ...MEDIA_OPERATION_KINDS, ...BENCHMARK_OPERATION_KINDS, ...RUNTIME_CATALOG_OPERATION_KINDS, ...JUDGMENT_OPERATION_KINDS, ...ANNOTATION_OPERATION_KINDS, ...RUNTIME_FEATURE_KINDS, "accounts.status", "accounts.status.details", "accounts.logout", "services.list", "services.start", "services.stop", "services.restart", "services.mode.set", "services.send", "services.logs", "services.leftovers.list", "services.leftovers.adopt", "services.leftovers.terminate", "tokens.count", "runtime.models.list", "runtime.models.describe"] as const;
+...SESSION_OPTIONS_KINDS,...SKILLSHARE_OPERATION_KINDS, ...LIVE_AUDIO_OPERATION_KINDS, ...MEDIA_OPERATION_KINDS, ...BENCHMARK_OPERATION_KINDS, ...RUNTIME_CATALOG_OPERATION_KINDS, ...ANNOTATION_OPERATION_KINDS, ...RUNTIME_FEATURE_KINDS, "accounts.status", "accounts.status.details", "accounts.logout", "services.list", "services.start", "services.stop", "services.restart", "services.mode.set", "services.send", "services.logs", "services.leftovers.list", "services.leftovers.adopt", "services.leftovers.terminate", "tokens.count", "runtime.models.list", "runtime.models.describe"] as const;
 export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [...EXTENSION_LAYER_READ_KINDS, "session.handoff.local.prepare", ...SENSITIVE_OPERATION_KINDS, "session.schedule.list", "session.sampling.get", "session.accounts.oauth.list", ...MANAGED_SKILLS_READ_KINDS, ...SETTINGS_REGISTRY_READ_KINDS, ...MCP_AUTH_READ_KINDS, ...TODO_BACKEND_READ_KINDS,
  "search.credentials.list",
  "evaluation.runtime.plan", "evaluation.runtime.read", "evaluation.runtime.rows", "evaluation.runtime.report", "evaluation.runtime.patch", "evaluation.runtime.control",...SESSION_GUI_READ_KINDS,
@@ -233,12 +223,10 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [...E
  "session.restore.inspect",
  "session.queue.get", "session.compaction.enqueue", "session.compaction.cancel", "session.compaction.status",
  "worktrees.session.create.status", "worktrees.session.create.cancel",
-"preferences.native.get", ...FEATURE_SETTINGS_READ_KINDS, "session.portability.status", "maintenance.compression.status", "worktrees.session.list", "worktrees.session.startPolicy", "worktrees.session.resume.list", "mode.plan.review.details",
-"ratchet.list", "ratchet.read", "ratchet.stop",
-"computer.status", "computer.capture", "computer.stop", "computer.observe.release",
+...FEATURE_SETTINGS_READ_KINDS, "session.portability.status", "maintenance.compression.status", "worktrees.session.list", "worktrees.session.startPolicy", "worktrees.session.resume.list", "mode.plan.review.details",
 "browser.tabs.get", "browser.observe.prepare", "browser.managed.prepare",
 "disassembler.status", "disassembler.metadata.read", "disassembler.query", "disassembler.edit.prepare", "disassembler.cancel",
-"session.speed.get", "session.budget.get", "session.warming.get", "models.presets.list","skillshare.status", "skillshare.home", "skillshare.search", "skillshare.package", "skillshare.installed", "skillshare.tokens", "skillshare.action", "live.audio.status", "live.audio.mute", "live.audio.release", "media.models", "media.list", "media.read", "benchmarks.accounts.read", "benchmarks.list", "benchmarks.read", "templates.list", "templates.get", "templates.prepare", "mcp.runtime.status", "mcp.runtime.list", "mcp.runtime.describe", "judgments.list", "judgments.read", ...ANNOTATION_OPERATION_KINDS, ...RUNTIME_FEATURE_READ_KINDS, "accounts.status", "accounts.status.details", "services.list", "services.logs", "services.leftovers.list", "tokens.count", "runtime.models.list", "runtime.models.describe"];
+"session.speed.get", "session.budget.get", "session.warming.get", "models.presets.list","skillshare.status", "skillshare.home", "skillshare.search", "skillshare.package", "skillshare.installed", "skillshare.tokens", "skillshare.action", "live.audio.status", "live.audio.mute", "live.audio.release", "media.models", "media.list", "media.read", "benchmarks.accounts.read", "templates.list", "templates.get", "templates.prepare", "mcp.runtime.status", "mcp.runtime.list", "mcp.runtime.describe", ...ANNOTATION_OPERATION_KINDS, ...RUNTIME_FEATURE_READ_KINDS, "accounts.status", "accounts.status.details", "services.list", "services.logs", "services.leftovers.list", "tokens.count", "runtime.models.list", "runtime.models.describe"];
 export function isWorkbenchOperationKind(value: string): value is WorkbenchOperation["kind"] {
   return (WORKBENCH_OPERATION_KINDS as readonly string[]).includes(value);
 }

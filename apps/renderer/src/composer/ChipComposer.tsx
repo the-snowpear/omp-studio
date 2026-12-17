@@ -14,7 +14,7 @@ import { useWordPrediction, type ComposerPrediction } from "./useWordPrediction"
 import { isPrimaryModifier } from "../keyboard/shortcuts";
 import { useRuntime195 } from "../client/Runtime195Context";
 import { useInputPreferences } from "./InputPreferences";
-import { isDeprecatedMentionQuery, mentionShortcuts, composerMentionScopes, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
+import { mentionShortcuts, composerMentionScopes, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
 import {
   forwardRef,
   useCallback,
@@ -35,7 +35,7 @@ import {
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, MentionScope, PromptImage } from "./types";
-import type { NamedSecretMeta, PredictionResult, RichTextAtom, RichTextPart, SecretAtom, SessionKind } from "@omp-studio/studio-protocol";
+import type { NamedSecretMeta, RichTextAtom, RichTextPart, SecretAtom, SessionKind } from "@omp-studio/studio-protocol";
 import { emptySnapshot, newChipId } from "./types";
 import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, parseFramedReferences, parseSessionText, hasSerializedReference } from "./serialize";
 import { fileToPromptImage, fileToBase64, textToBase64, imagePreviewUrl, isImageFile, isVideoFile } from "./ingest";
@@ -146,7 +146,6 @@ type Props = {
   mentionCatalogAvailable?: boolean;
   dictation?: ComposerDictationBinding;
  prediction?:ComposerPrediction;
-  predict?: (before:string,prefix:string,version:number)=>Promise<PredictionResult>;
   id?: string;
   ariaLabel?: string;
   fileAccept?: string;
@@ -323,7 +322,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     onBlur,
     onPointerDown,
     onError,
-    predict,
     dropTarget,
     onCapsuleDrag,
   },
@@ -468,11 +466,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     if (truncationFrame.current !== 0) cancelAnimationFrame(truncationFrame.current);
     truncationFrame.current = 0;
   }, []);
-  const [documentVersion,setDocumentVersion]=useState(0);
-  const predictionVersion=useRef(0);
-  const predictionBusy=useRef(false);
-  const [legacyPrediction,setPrediction]=useState<{suffix:string;version:number;left:number;top:number}|null>(null);
-  const invalidatePrediction=()=>{predictionVersion.current++;setPrediction(null);setDocumentVersion(value=>value+1);};
   const [empty, setEmpty] = useState(true);
   const [thumbs, setThumbs] = useState<Array<ImagePreviewSubject & { id: string }>>([]);
   const [preview, setPreview] = useState<(ImagePreviewSubject & { id: string }) | null>(null);
@@ -485,7 +478,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const [results, setCandidates] = useState<MentionCandidate[]>([]);
   const candidates = useMemo(() => {
     if (mention?.trigger === "/") return skills.items;
-    const hints = mention?.trigger === "@" ? mentionShortcuts(mention.query, runtime195.runtime195, zh, sessionKind) : [];
+    const hints = mention?.trigger === "@" ? mentionShortcuts(mention.query, zh, sessionKind) : [];
     if (!hints.length) return results;
     return orderMentionCandidates([...hints, ...results.filter(row =>
       !row.namespaceShortcut || !hints.some(hint => hint.category === row.category))]);
@@ -501,7 +494,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
 
   const emit = (notifyChange = true, typing = false): ComposerSnapshot => {
     dictationEditorRef.current?.noteEdit();
-    invalidatePrediction();
     const editor = editorRef.current;
     if (!editor) return emptySnapshot();
     // Renumbering labels and measuring truncation are the only forced-layout
@@ -1055,8 +1047,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     savedCaret.current = null;
     composingRef.current = false;
     plainPasteRef.current = false;
-    predictionBusy.current = false;
-    invalidatePrediction();
     setMention(null);
     setCandidates([]);
     setSelection(undefined);
@@ -1092,7 +1082,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     },
     beginDictation(id) {
       if (disabled) return false;
-      invalidatePrediction();
       const ok = dictationEditorRef.current?.begin(id) ?? false;
       if (ok) setDictationSpanActive(true);
       return ok;
@@ -1336,25 +1325,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     insertChip({ kind: "mode", label: name, name });
   };
 
-  keyboardBlockedRef.current = !!disabled || !!mention || commandOpen || !!legacyPrediction;
-  useEffect(()=>{
-    setPrediction(null);
-    if(!predict||disabled||composingRef.current||mention||commandOpen)return;
-    const editor=editorRef.current;const selection=window.getSelection();
-    if(!editor||document.activeElement!==editor||!selection?.isCollapsed||!selection.rangeCount||selection.anchorNode?.nodeType!==Node.TEXT_NODE||!editor.contains(selection.anchorNode))return;
-    const range=selection.getRangeAt(0);const tail=range.cloneRange();tail.selectNodeContents(editor);tail.setStart(range.endContainer,range.endOffset);
-    if(tail.toString()||tail.cloneContents().querySelector("[contenteditable=false]"))return;
-    const text=snapshotOf(editor,imagesRef.current).text;
-    const prefix=/[\p{L}\p{N}_-]*$/u.exec(text)?.[0]??"";
-    if(prefix.length>256||!text.trim())return;
-    const version=predictionVersion.current;let active=true;
-    const timer=setTimeout(()=>{if(predictionBusy.current)return;predictionBusy.current=true;void predict(text.slice(0,text.length-prefix.length).slice(-8192),prefix,version).then(result=>{
-      if(!active||predictionVersion.current!==version||result.version!==version||!result.suffix||composingRef.current||document.activeElement!==editor)return;
-      const rect=range.getBoundingClientRect();const parent=editor.parentElement!.getBoundingClientRect();
-      setPrediction({suffix:result.suffix,version,left:rect.right-parent.left,top:rect.top-parent.top});
-    }).catch(()=>{}).finally(()=>{predictionBusy.current=false;});},200);
-    return()=>{active=false;clearTimeout(timer);};
-  },[documentVersion,predict,disabled,mention,commandOpen]);
+  keyboardBlockedRef.current = !!disabled || !!mention || commandOpen;
 
   const refreshMention = (typing = false): void => {
     const editor = editorRef.current;
@@ -1954,17 +1925,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         }
       }
     }
-    if(legacyPrediction&&!mention&&!commandOpen&&(event.key==="Tab"||event.key==="Escape")){
-      event.preventDefault();const accepted=legacyPrediction;predictionVersion.current++;setPrediction(null);
-      if(event.key==="Tab"&&!event.shiftKey&&accepted.version===predictionVersion.current-1&&editorRef.current){insertPlainText(editorRef.current,accepted.suffix);emit();}
-      return;
-    }
-    if(event.key.startsWith("Arrow")||event.key==="Home"||event.key==="End")invalidatePrediction();
     if (slashMenu.key(event)) { event.preventDefault(); return; }
-    if (mention?.trigger === "@" && event.key === "Enter" && !event.shiftKey && runtime195.runtime195 && isDeprecatedMentionQuery(mention.query)) {
-      // `@mcp:` was renamed; Enter converts the prefix in place instead of sending.
-      event.preventDefault(); changeMentionScope("int"); return;
-    }
     if (mention?.trigger === "@" && event.key === "Tab" && !mentionSearch(mention.query)) {
       event.preventDefault();
       const scopes = composerMentionScopes(sessionKind);
@@ -2153,7 +2114,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         onDrop={onDrop}
         onDragOver={(event) => event.preventDefault()}
         onKeyDown={onKeyDown}
-        onMouseUp={() => { invalidatePrediction(); dictationEditorRef.current?.rememberSelection(); }}
+        onMouseUp={() => { dictationEditorRef.current?.rememberSelection(); }}
         // The capsule × is a control, not a spot in the text: swallowing the
         // mousedown keeps the caret and the focus where the user left them.
         onMouseDown={(event) => {
@@ -2186,7 +2147,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         onBlur={(event) => {
           dictationEditorRef.current?.rememberSelection();
           dictationKeyboardRef.current?.editorBlur();
-          invalidatePrediction();
           setMention(null);
           const next = event.relatedTarget;
           if (next instanceof Node && (editorRef.current?.contains(next) || (next instanceof Element && next.closest(".cm-mention") !== null))) {
@@ -2204,12 +2164,10 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         onCompositionStart={() => {
           dictationKeyboardRef.current?.compositionStart();
           composingRef.current = true;
-          invalidatePrediction();
         }}
         onCompositionEnd={() => {
           dictationKeyboardRef.current?.compositionEnd();
           composingRef.current = false;
-          invalidatePrediction();
           emit(true, true);
           refreshMention(true);
         }}
@@ -2225,7 +2183,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         </CompletionList>
       </div>}
       {predictionState.error?<span className="cm-prediction-error" role="status">{predictionState.error}</span>:null}
-      {legacyPrediction?<span aria-hidden="true" data-prediction="true" style={{position:"absolute",left:legacyPrediction.left,top:legacyPrediction.top,opacity:0.45,pointerEvents:"none",whiteSpace:"pre"}}>{legacyPrediction.suffix}</span>:null}
       {slashMenu.popup}
       {mention ? (
         <MentionMenu
@@ -2255,7 +2212,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           keyboardActive={selection?.keyboard === true}
           onHover={item => setSelection({ id: item.id, keyboard: false })}
           onScope={changeMentionScope}
-          onConvert={() => changeMentionScope("int")}
         />
       ) : null}
       <input

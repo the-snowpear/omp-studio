@@ -11,15 +11,30 @@ import { cfgSpellingAutocomplete } from "../../modes/settings";
 import type { AgentSession } from "../../session/agent-session";
 import { readForeignPrompts } from "../../predict/foreign-history";
 import { ensureSmolLmWeights, smolLmWeightsReady, SMOLLM_TOTAL_BYTES } from "../../predict/smollm-weights";
-import type { PredictionControlAction, PredictionControlState, PredictionResult } from "../prediction-protocol";
 
+export type PredictionControlAction = "status" | "clear" | "import" | "download" | "cancel";
+export interface PredictionControlState {
+	corpusCount: number;
+	modelReady: boolean;
+	download: {
+		state: "idle" | "running" | "completed" | "cancelled" | "failed";
+		loaded: number;
+		total: number;
+		error?: string;
+	};
+}
 export interface StudioPredictionQuery {
 	sessionId: string;
 	version: number;
 	before: string;
 	prefix: string;
 }
-export type StudioPredictionResult = PredictionResult;
+export interface StudioPredictionResult {
+	version: number;
+	suffix: string | null;
+	engine: "ngram" | "smollm" | "off";
+	unavailable?: string;
+}
 
 /** Drafts only cross complete(); only confirmed submissions enter this private history. */
 export class StudioPredictionEngine {

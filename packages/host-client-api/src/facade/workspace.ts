@@ -19,12 +19,11 @@ import type {
   GitOperationResult,
 } from "@omp-studio/client-contract";
 import { isSystemFilePath } from "@omp-studio/client-contract";
-import {
-  toClientError,
-  type HostWorkspaceFileService,
-  type HostSystemFileService,
-  type HostGitService,
-  type HostGitHubService,
+import type {
+  HostWorkspaceFileService,
+  HostSystemFileService,
+  HostGitService,
+  HostGitHubService,
 } from "../services.js";
 import { clientError, unavailableError, type FacadeContext } from "./shared.js";
 

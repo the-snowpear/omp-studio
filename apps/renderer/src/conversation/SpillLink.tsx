@@ -1,4 +1,4 @@
-import { Children, createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { parseMergeRequestLink } from "../git/mrLink";
@@ -30,10 +30,4 @@ export function SpillLink({ uri, children }: { uri: string; children: ReactNode 
   return open && (internal || isSpillUri(uri)) ? <button type="button" className={`md-spill-link${internal ? " is-internal-resource" : ""}`} data-tip={tip} onClick={() => open(uri)}>
     <Icon name={mr || git ? "branch" : session ? "message" : "file-code"} extra="xs" /><span>{children}</span>
   </button> : <>{children}</>;
-}
-
-export function linkSpillText(children: ReactNode): ReactNode {
-  return Children.map(children, child => typeof child !== "string" || !/(?:local|artifact|git|proc|session|mr):\/\//i.test(child) ? child
-    : child.split(/(local:\/\/\d+\.log\b|artifact:\/\/\d+\b|(?:git|proc|session|mr):\/\/[^<>\s\])"'\\]+)/gi).map((part, index) => isSpillUri(part) || isStudioInternalUri(part)
-      ? <SpillLink uri={part} key={index}>{part}</SpillLink> : part));
 }

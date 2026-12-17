@@ -173,15 +173,6 @@ const REJECTION_CODE_COPY: Readonly<Partial<Record<RuntimeRejectionCode, { detai
   },
 };
 
-/** Exact English fallback for old Hosts; unknown reasons remain visible verbatim. */
-const LEGACY_REJECTION_CODES: Readonly<Record<string, RuntimeRejectionCode>> = {
-  "managed runtime command manifest hash drift": "command-manifest-drift",
-  "managed runtime capability hash drift": "capability-drift",
-  "managed runtime command manifest could not be verified": "command-manifest-unverified",
-  "runtime command manifest contains unclassified builtins": "unclassified-builtins",
-  "installation manifest claims full parity but the runtime evidence does not support it": "overclaimed-parity",
-};
-
 const DISCONNECT_CODES: ReadonlySet<string> = new Set([
   "pipe-closed",
   "process-exit",
@@ -213,10 +204,6 @@ export function formatRuntimeClassification(classification: RuntimeClassificatio
 
 export function formatRuntimeAutoRespawnCopy(status: RuntimeAutoRespawnStatus, t: I18nT = zhT): string {
   return t(AUTO_RESPAWN_LABEL[status]);
-}
-
-export function formatRuntimeDisconnectCode(code: RuntimeDisconnectCode, t: I18nT = zhT): string {
-  return t(DISCONNECT_CODE_LABEL[code]);
 }
 
 /**
@@ -267,9 +254,7 @@ export function formatRuntimeUnavailableCopy(
           : t("diagnostics.unavailableNotInstalledProblem"),
       };
     case "resolution-rejected": {
-      const legacyCode = extra === undefined ? undefined : LEGACY_REJECTION_CODES[extra];
-      const localized = (rejectionCode === undefined ? undefined : REJECTION_CODE_COPY[rejectionCode])
-        ?? (legacyCode === undefined ? undefined : REJECTION_CODE_COPY[legacyCode]);
+      const localized = rejectionCode === undefined ? undefined : REJECTION_CODE_COPY[rejectionCode];
       if (localized !== undefined) {
         return {
           title: t("diagnostics.unavailableNotAcceptedTitle"),

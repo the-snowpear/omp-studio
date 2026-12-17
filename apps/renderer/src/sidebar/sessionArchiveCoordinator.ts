@@ -152,8 +152,8 @@ export class SessionArchiveCoordinator {
       let entry: SessionMutationEntry;
       if (pending.kind === "bound") {
         const { sessionId, workspaceId } = pending;
-        const result = await client.query("history.list", { sessionId, workspaceId, limit: 1 });
-        const found = result.entries.find(row => row.sessionId === sessionId);
+        const matches = await client.query("history.locate", { sessionId, workspaceId });
+        const found = matches.find(row => row.entry.sessionId === sessionId)?.entry;
         if (!found) throw new ArchiveNotice("history.deleteHistoryPending");
         entry = found;
         ids.push(...entryIds(entry));

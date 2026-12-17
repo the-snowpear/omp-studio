@@ -96,5 +96,3 @@ export function getPreviewContentGalleryItems(zh = isZh()): readonly Conversatio
     },
   ];
 }
-
-export const PREVIEW_CONTENT_GALLERY_ITEMS: readonly ConversationItem[] = getPreviewContentGalleryItems();

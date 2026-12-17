@@ -11,7 +11,6 @@ import {
   DEFAULT_DESKTOP_SHELL_PREFS,
   type ChromeNotifyInput,
   type DesktopNotificationKind,
-  type DesktopNotificationTarget,
   type DesktopShellAction,
   type DesktopShellPrefs,
 } from "./chrome-notify-shared.js";

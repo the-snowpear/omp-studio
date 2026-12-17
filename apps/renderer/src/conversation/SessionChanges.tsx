@@ -3,14 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChangesPanel, type ChangesDiffFile, type ChangesTurnOption } from "./ChangesPanel";
 import { useI18n } from "../i18n";
 import type { TimelineRow } from "./conversationViewModel";
-import {
-  listSessionChangeTurns,
-  sessionChangeScope,
-  sessionChangeTurnIdForPath,
-  SESSION_CHANGE_LAST_ID,
-  SESSION_CHANGE_SESSION_ID,
-  type TurnFileChange,
-} from "./toolMeta";
+import { listSessionChangeTurns, sessionChangeScope, sessionChangeTurnIdForPath, SESSION_CHANGE_LAST_ID, SESSION_CHANGE_SESSION_ID, type TurnFileChange } from "./turnChanges";
 import { sessionFileDiffs, type SessionFileDiff } from "./sessionDiff";
 
 function deltaOf(files: readonly { add: number; del: number }[]): { add: number; del: number } {

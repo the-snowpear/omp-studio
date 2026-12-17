@@ -331,32 +331,6 @@ export class StudioLiveAudioService {
 			if (this.#disposed || operation.sessionId !== this.session.sessionId)
 				throw new StudioLiveError("COMMAND_BLOCKED", "Session changed while inspecting dictation");
 			if (operation.kind === "dictation.inspect") return configuration;
-			if (operation.kind === "dictation.status") {
-				const capture = this.#capture?.kind === "dictation" ? this.#capture : undefined;
-				const phase = capture?.dictation?.phase;
-				const legacyPhase: DictationState["phase"] =
-					!phase || phase === "cancelled"
-						? "off"
-						: phase === "preparing"
-							? "starting"
-							: phase === "ready"
-								? "prepared"
-								: phase;
-				return {
-					available: configuration.available,
-					enabled: configuration.enabled,
-					...(capture ? { audioId: capture.id } : {}),
-					phase: legacyPhase,
-					text: "",
-					model: configuration.model,
-					language: configuration.language,
-					cloud: configuration.cloud,
-					localModels: configuration.localModels,
-					transcriptionApi: configuration.transcriptionApi,
-					downloadRequired: configuration.downloadRequired,
-					...(configuration.downloadSize ? { downloadSize: configuration.downloadSize } : {}),
-				};
-			}
 			if (operation.kind === "dictation.cancel") {
 				const capture = this.#capture;
 				if (
@@ -382,11 +356,6 @@ export class StudioLiveAudioService {
 					...(configuration.downloadSize ? { downloadSize: configuration.downloadSize } : {}),
 				};
 			}
-			if (operation.kind !== "dictation.open")
-				throw new StudioLiveError(
-					"CAPABILITY_UNAVAILABLE",
-					"Legacy dictation control is unavailable; use dictation.inspect/open and the version 2 private audio channel",
-				);
 			if (operation.configurationId !== configuration.configurationId)
 				throw new StudioLiveError(
 					"COMMAND_BLOCKED",

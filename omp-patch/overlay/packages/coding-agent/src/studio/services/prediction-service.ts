@@ -12,8 +12,7 @@ import {
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { cfgSpellingAutocomplete } from "../../modes/settings";
 import { resolveTextPredictMethod } from "../../predict/client";
-import { StudioPredictionEngine, type StudioPredictionQuery } from "./prediction-engine";
-import type { PredictionControlAction } from "../prediction-protocol";
+import { StudioPredictionEngine, type PredictionControlAction, type StudioPredictionQuery } from "./prediction-engine";
 import { readForeignPrompts } from "../../predict/foreign-history";
 
 import type { AgentSession } from "../../session/agent-session";

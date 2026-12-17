@@ -1,5 +1,5 @@
 import { AppSelect } from "../AppSelect";
-import { MarkdownInline } from "../conversation/markdown";
+import { ContentInline } from "../content";
 import { useI18n } from "../i18n";
 import { PLATFORM } from "../platform";
 import { useState, useEffect, useRef, useId } from "react";
@@ -108,7 +108,7 @@ export function AskBody({
 
   return (
     <div className="ask-body">
-      <QuestionText><MarkdownInline preset="tool-output" text={question.question} k={`q-${question.id}`} /></QuestionText>
+      <QuestionText><ContentInline preset="tool-output" text={question.question} k={`q-${question.id}`} /></QuestionText>
       <p className="ask-selection-hint">
         {question.toggleList && onChoose
           ? (zh ? "点击切换勾选，每次点击都会立即发送；选完后点结束项" : "Click to toggle a mark; each click is sent right away. Pick the finishing row when done")

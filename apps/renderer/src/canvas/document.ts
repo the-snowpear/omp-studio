@@ -1,11 +1,10 @@
-import type { Edge, Node, Viewport } from "@xyflow/react";
+import type { Edge, Node } from "@xyflow/react";
 import {
   canvasRunActive as activeRun,
   canvasRunResumable as resumable,
   type CanvasDocument,
   type CanvasNode,
   type CanvasNodeKind,
-  type CanvasPort,
   type CanvasProject,
 } from "@omp-studio/studio-protocol";
 import type { CanvasRepository } from "./useCanvasProjects";
@@ -46,25 +45,6 @@ export function toFlow(doc: CanvasDocument): { nodes: FlowNode[]; edges: FlowEdg
         },
       };
     }),
-  };
-}
-export function fromFlow(
-  nodes: FlowNode[],
-  edges: Edge[],
-  viewport: Viewport,
-  revision: number,
-): CanvasDocument {
-  return {
-    schemaVersion: 1,
-    revision,
-    viewport,
-    nodes: nodes.map((n) => ({ ...n.data.item, ...n.position })),
-    edges: edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      targetPort: e.targetHandle as CanvasPort,
-    })),
   };
 }
 

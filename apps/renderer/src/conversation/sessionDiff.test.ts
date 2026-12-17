@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { JsonValue } from "@omp-studio/client-contract";
 import type { AssistantSegment, ToolView } from "./conversationViewModel";
 import { sessionFileDiffs } from "./sessionDiff";
-import { collectTurnFileChanges, commandFileChanges, toolDiffStats } from "./toolMeta";
+import { collectTurnFileChanges } from "./turnChanges";
+import { commandFileChanges, toolDiffStats } from "./tools/extractChanges";
 
 function segments(...tools: ToolView[]): AssistantSegment[] {
   return [{ type: "batch", key: "tools", tools }];

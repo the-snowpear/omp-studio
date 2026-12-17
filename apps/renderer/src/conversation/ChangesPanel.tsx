@@ -3,7 +3,7 @@ import { ChunkedRows } from "./textChunks";
 import { GIT_STATUS_META, gitStatusLabel, type TreeGitStatus } from "../git/treeStatus";
 import { Icon } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
-import { splitDisplayPath } from "./toolMeta";
+import { splitDisplayPath } from "./filePathMeta";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useWideLayout } from "../layout/useWideLayout";

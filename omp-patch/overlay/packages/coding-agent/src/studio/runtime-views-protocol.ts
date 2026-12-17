@@ -28,7 +28,6 @@ import {
 } from "./prompt-history-protocol";
 import type { LiveAudioState } from "./live-audio-protocol";
 import type { ShellVizPreferences, ShellVizPresentation } from "./shell-view-protocol";
-import type { RuntimeFeatureResultMap } from "./runtime-features-protocol";
 import type { InteractionForm } from "./form-protocol";
 import type { AgentPeersResult } from "./agent-subcommands-protocol";
 import {
@@ -149,10 +148,17 @@ export interface RuntimeViewResultMap
 	"composer.mentions.read": ComposerMentionResult;
 	"runtime.close.confirm": { allowed: boolean };
 	"interaction.form.read": { form: InteractionForm };
-	"agent.spawn.options.read": RuntimeFeatureResultMap["agent.spawn.options"];
+	"agent.spawn.options.read": {
+		stepsAdvertised: boolean;
+		autoParallel: "off" | "suggest" | "on";
+		effortSelection: boolean;
+		modelSelection: boolean;
+		maxEffort: string;
+		models: Array<{ selector: string; name: string; thinkingLevels: readonly string[] }>;
+	};
 	"agent.messages.list": StudioAgentMessages;
 	"agent.peers.list": AgentPeersResult;
-	"session.lease.read": RuntimeFeatureResultMap["session.lease.inspect"];
+	"session.lease.read": { held: string[]; unknown: string[] };
 	"extensions.links.list": { schemes: string[] };
 	"browser.webmcp.list": StudioWebMcpCatalog;
 	"loop.draftHold": { holding: boolean };

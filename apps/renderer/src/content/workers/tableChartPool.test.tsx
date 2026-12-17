@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { MarkdownText } from "../../conversation/markdown";
+import { ContentView } from "..";
 import { TableChartPool } from "./tableChartPool";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -16,10 +16,10 @@ class ChartWorker {
 it("leaves status and version tables alone, and never prints chart errors", async () => {
   ChartWorker.all = [];
   vi.stubGlobal("Worker", ChartWorker);
-  const view = render(<MarkdownText text={"| id | state |\n|-|-|\n| v1.1 | offline |\n| v2.3 | ready |"} />);
+  const view = render(<ContentView text={"| id | state |\n|-|-|\n| v1.1 | offline |\n| v2.3 | ready |"} />);
   expect(ChartWorker.all).toHaveLength(0);
   expect(screen.getByRole("table")).toBeTruthy();
-  view.rerender(<MarkdownText text={"| model | time |\n|-|-|\n| A | 35 ms |\n| B | 46 ms |"} />);
+  view.rerender(<ContentView text={"| model | time |\n|-|-|\n| A | 35 ms |\n| B | 46 ms |"} />);
   await waitFor(() => expect(ChartWorker.all).toHaveLength(1));
   expect(ChartWorker.all[0]!.postMessage.mock.calls[0]?.[0].header).toEqual(["model", "time"]);
   ChartWorker.all[0]!.onmessage?.({ data: { ok: false, error: "Chart unavailable" } });

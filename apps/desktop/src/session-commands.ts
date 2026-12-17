@@ -2,7 +2,6 @@ import type { SessionWorktreeResultMap, SessionResumePreparation } from "@omp-st
 import { type PortableExport, type SessionPortabilityStatus } from "@omp-studio/studio-protocol";
 import { type SessionExportResult, type SessionExportStatus } from "@omp-studio/studio-protocol";
 import { type MediaDetail, isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, isUpgradeOperationKind, UPGRADE_OPERATION_KINDS } from "@omp-studio/studio-protocol";
-import { type QueueTakeback } from "@omp-studio/studio-protocol";
 import type { RuntimeMediaFiles } from "./runtime-media-files.js";
 import { isEvaluationOperationKind, isModelServicesKind, MODEL_SERVICES_COMMAND_KINDS, type ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { ProcessCaptureResult, ProcessDiagnosticsStatus } from "@omp-studio/studio-protocol";
@@ -55,7 +54,6 @@ const LIVE_TURN_OPERATION_KINDS = new Set<StudioOperation["kind"]>([
   "core.followUp",
   "queue.enqueue",
   "session.fork",
-  "session.tree.branch",
   "runtime.pause",
   "runtime.resume",
   "session.model.set",
@@ -745,7 +743,7 @@ export function createDesktopSemanticCommands(options: {
       // and can keep streaming. Older Runtimes really change their identity and
       // still need the existing lease/resident hand-off.
       const fork = receipt.result as { sourceSessionId?: string; newSessionId?: string } | undefined;
-      const nonDestructiveFork = (operation.kind === "session.fork" || operation.kind === "session.tree.branch")
+      const nonDestructiveFork = operation.kind === "session.fork"
         && fork?.sourceSessionId === snapshot.sessionId && fork?.newSessionId !== undefined;
       if (nonDestructiveFork) await options.stageForkSecretTransfer?.(session, fork.newSessionId!);
       if (!nonDestructiveFork && session.controller.publication()?.snapshot.sessionId !== snapshot.sessionId) {
@@ -849,17 +847,6 @@ export function createDesktopSemanticCommands(options: {
         }
         return { snapshot: latest, result: { ...detail, outputs } };
       }
-      if (operation.kind === "session.queue.takeback") {
-        const detail = receipt.result as QueueTakeback;
-        if (!detail.images.length) return { snapshot: latest, result: detail };
-        if (!mediaDirectory || !options.mediaFiles) throw missingRuntime("The private desktop media channel is unavailable");
-        const images = [];
-        for (const asset of detail.images) {
-          const record = await options.mediaFiles.promote(mediaDirectory, operation.sessionId, mediaWorkspaceId, operation.id, asset);
-          images.push({ artifactId: record.artifactId, kind: "image" as const, name: record.name, mimeType: record.mimeType, bytes: record.bytes, sha256: record.sha256 });
-        }
-        return { snapshot: latest, result: { ...detail, images } };
-      }
       if (operation.kind === "session.history.rename") {
         options.catalog.notifyMutated?.({ sessionId: operation.targetSessionId, reason: "title" });
       } else if (operation.kind === "session.history.pin") {
@@ -888,9 +875,9 @@ export function createDesktopSemanticCommands(options: {
           result: carried.result ?? { consumed: true },
         };
       }
-      if (operation.kind === "session.tree.navigate" || operation.kind === "session.tree.branch"
+      if (operation.kind === "session.tree.navigate"
         || operation.kind === "session.fork" || operation.kind === "session.rewind.execute" || operation.kind === "session.rewind.undo") {
-        if (operation.kind === "session.fork" || operation.kind === "session.tree.branch") {
+        if (operation.kind === "session.fork") {
           options.catalog.notifyMutated?.({ sessionId: fork?.newSessionId ?? latest.sessionId, reason: "created" });
         }
         // Editor rich text/images and branch/undo identities exist only on the

@@ -5,6 +5,8 @@ export interface ContentPolicy {
   readonly files: boolean;
   readonly terminal: boolean;
   readonly automaticImages?: boolean;
+  readonly omitImages?: true;
+  readonly flattenHeadings?: "h4";
   readonly mergeRequestLinks?: true;
   readonly resources: "open" | "read" | "none";
   readonly repairOrphanFences: boolean;

@@ -33,8 +33,6 @@ import {
   type OperatorCommandManifest,
   type SessionTranscriptRead,
   type SessionTranscriptReadBlockInput, type SessionTranscriptReadBlockResult, type TranscriptContentCursor,
-  type PredictionQuery,
-  type PredictionResult,
 } from "@omp-studio/studio-protocol";
 import { verifyChallengeProof } from "./bridge-auth.js";
 import { StudioHostError } from "./command-arbiter.js";
@@ -530,22 +528,6 @@ export class StudioBridgeClient {
       throw new Error("Studio Bridge did not complete the command manifest request");
     }
     return parseOperatorCommandManifest(receipt.result);
-  }
-
-  async predict(input: PredictionQuery): Promise<PredictionResult> {
-    if (this.#state !== "ready" || this.#runtimeEpoch === undefined) {
-      throw new StudioHostError("OUTCOME_UNKNOWN", "Prediction unavailable");
-    }
-    const receipt = await this.invoke({
-      type: "studio.request",
-      requestId: (this.options.createRequestId ?? randomUUID)() as RequestId,
-      runtimeEpoch: this.#runtimeEpoch,
-      operation: { kind: "prediction.query", ...input },
-    });
-    if (receipt.status !== "completed") {
-      throw new StudioHostError(receipt.error?.code ?? "OUTCOME_UNKNOWN", "Prediction unavailable");
-    }
-    return receipt.result as PredictionResult;
   }
 
   async readBlock(input: SessionTranscriptReadBlockInput, signal?: AbortSignal): Promise<SessionTranscriptReadBlockResult> {

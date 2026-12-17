@@ -234,10 +234,6 @@ function fixture() {
 					serviceCalls.push(`session.tree.navigate:${commandId}`);
 					return {};
 				},
-				branch: async (commandId: string) => {
-					serviceCalls.push(`session.tree.branch:${commandId}`);
-					return { cancelled: false, sessionId: "branched-session", editorText: "hello" };
-				},
 			},
 			rewind: {
 				execute: async () => {
@@ -865,19 +861,6 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 		const accepted = frames.find(frame => (frame.body as StudioReceipt).status === "accepted")?.body as StudioReceipt;
 		expect(serviceCalls).toContain(`session.tree.navigate:${accepted.commandId}`);
 		expect((frames.at(-1)!.body as StudioReceipt).status).toBe("completed");
-	});
-
-	test("tree branch receives the arbiter command id and returns the new session fill-back", async () => {
-		const { dispatcher, frames, request, serviceCalls } = fixture();
-		await dispatcher.dispatch(request("tree-branch", { kind: "session.tree.branch", targetId: "entry-1" }));
-		const accepted = frames.find(frame => (frame.body as StudioReceipt).status === "accepted")?.body as StudioReceipt;
-		expect(serviceCalls).toContain(`session.tree.branch:${accepted.commandId}`);
-		expect((frames.at(-1)!.body as StudioReceipt).status).toBe("completed");
-		expect((frames.at(-1)!.body as StudioReceipt).result).toEqual({
-			cancelled: false,
-			sessionId: "branched-session",
-			editorText: "hello",
-		});
 	});
 
 	test("operator manifest and invocation route through the Runtime command service", async () => {

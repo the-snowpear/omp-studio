@@ -22,7 +22,7 @@ import { RootBranchBanner, type ConversationTreeActionsProps } from "./BranchNav
 import { resetConversation, tagTimelineStructure, tailStreaming, timelineShapeToken, timelineStructureToken, type ConversationState, type TimelineRow, withCompactingRow } from "./conversationViewModel";
 import { isRetryTranscriptNotice } from "./activityStatus";
 import { isTransientStatusNotice } from "./transientStatusNotice";
-import type { SubagentHubTarget } from "./toolMeta";
+import type { SubagentHubTarget } from "./subagentMeta";
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useConversationViewLease } from "./conversationViews";
 import { useConversationView } from "../conversationWorkspace/Context";

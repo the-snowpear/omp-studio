@@ -8,7 +8,6 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 import { isZh } from "../i18n";
-import { cropSourceRect, initialCropView } from "./avatarCrop";
 
 function profileMsg(zh: string, en: string): string {
   return isZh() ? zh : en;
@@ -151,16 +150,8 @@ function diskFromChrome(): AvatarDisk | undefined {
   };
 }
 
-let testDisk: AvatarDisk | undefined;
-
 function avatarDisk(): AvatarDisk | undefined {
-  return testDisk ?? diskFromChrome();
-}
-
-/** 测试辅助：注入头像磁盘，或传 null 清掉。 */
-export function __setAvatarDiskForTests(disk: AvatarDisk | null): void {
-  testDisk = disk ?? undefined;
-  avatarHydrate = undefined;
+  return diskFromChrome();
 }
 
 async function hydrateAvatarFromDisk(): Promise<void> {
@@ -386,16 +377,5 @@ export async function encodeAvatarCrop(
   } finally {
     canvas.width = 0;
     canvas.height = 0;
-  }
-}
-
-/** 把用户选择的图片按居中覆盖裁成方形并压缩（无交互裁切时的路径）。 */
-export async function processAvatarFile(file: File): Promise<ProcessedAvatar> {
-  const loaded = await loadAvatarImageFile(file);
-  try {
-    const view = initialCropView(loaded.width, loaded.height, AVATAR_PIXEL_SIZE, AVATAR_PIXEL_SIZE);
-    return await encodeAvatarCrop(loaded.source, cropSourceRect(view));
-  } finally {
-    loaded.close();
   }
 }

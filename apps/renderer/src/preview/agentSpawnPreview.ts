@@ -6,5 +6,3 @@ export function getPreviewAgentDefinitions(zh = isZh()) {
     { name: "scout", description: zh ? "只读探索并汇报发现" : "Read-only exploration and findings summary" },
   ];
 }
-
-export const PREVIEW_AGENT_DEFINITIONS = getPreviewAgentDefinitions();

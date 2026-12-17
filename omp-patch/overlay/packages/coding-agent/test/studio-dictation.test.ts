@@ -299,9 +299,8 @@ test("first and final PCM precede drain confirmation and temporary text never en
 	expect(state.pushed).toEqual([0.25, -0.5, 0.75]);
 	state.stream().onPartial?.("temporary secret");
 	state.stream().onPartial?.("temporary secret");
-	const metadata = await state.audio.dictation({ kind: "dictation.status", sessionId: "one" });
-	expect(metadata).toMatchObject({ text: "" });
-	expect(JSON.stringify(metadata)).not.toContain("temporary secret");
+	const inspected = await state.audio.dictation({ kind: "dictation.inspect", sessionId: "one" });
+	expect(JSON.stringify(inspected)).not.toContain("temporary secret");
 	capture.socket.write(control({ kind: "snapshot" }));
 	await waitFor(() =>
 		capture.events.some(event => event.kind === "state" && event.state.partialText === "temporary secret"),
@@ -366,7 +365,6 @@ test("Live and concurrent opens are mutually exclusive and legacy startup cannot
 	expect(state.audio.running).toBe(false);
 	await Bun.sleep(20);
 	expect(await Bun.file(path.join(state.directory, "audio", `${opened.audioId}.json`)).exists()).toBe(false);
-	await expect(state.audio.dictation({ kind: "dictation.prepare", sessionId: "one" })).rejects.toThrow("version 2");
 });
 
 test("configuration changes during warmup release native worker capture and stop before recording does not transcribe", async () => {

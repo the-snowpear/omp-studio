@@ -34,16 +34,6 @@ export type DropZoneProvider = {
   collect: (source: Source, box: (element: HTMLElement) => Box) => (sample: Sample) => DropZone | null;
 };
 
-const extensions = new WeakMap<Document, Set<DropZoneProvider>>();
-
-/** Registration affects the next gesture. Return the cleanup from the owning effect. */
-export function registerDropZone(surface: Document, provider: DropZoneProvider) {
-  const all = extensions.get(surface) ?? new Set<DropZoneProvider>();
-  extensions.set(surface, all);
-  all.add(provider);
-  return () => { all.delete(provider); };
-}
-
 const inside = ({ x, y }: DragPoint, r: DOMRect) => r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 const nodes = (root: ParentNode, selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].filter(el => !el.closest("[hidden], [inert], .dock-drag-preview"));
 const ownerOf = (el: HTMLElement) => {
@@ -236,7 +226,7 @@ export class SpatialHitIndex {
       const rank = order?.indexOf(el.dataset.dockWindow ?? "") ?? -1;
       return { ...this.box(el), order: rank >= 0 ? rank : Number(el.dataset.dockOrder ?? 0) };
     }).reverse().sort((a, b) => b.order - a.order);
-    this.providers = [...(extensions.get(surface) ?? []), ...(layout ? [groups, regions] : []), ...(composer ? [editors] : [])]
+    this.providers = [...(layout ? [groups, regions] : []), ...(composer ? [editors] : [])]
       .sort((a, b) => b.priority - a.priority).map(provider => provider.collect(this.source, this.box));
     this.scrolls = nodes(surface, ".dock-card-list, .dock-rail-icon-list, .dock-tabs, .cw-snap-viewport").map(el => ({
       box: this.box(el), x: el.scrollLeft, y: el.scrollTop,

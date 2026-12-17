@@ -12,7 +12,6 @@ import { SELECTIVE_COMMIT_QUERY_KINDS, type SelectiveCommitOperation, type Selec
 import { PROMPT_HISTORY_QUERY_KINDS, type PromptHistoryQueryOperation, type PromptHistoryQueryResultMap } from "./prompt-history.js";
 import type { LiveAudioState } from "./live-audio.js";
 import type { ShellVizPreferences, ShellVizPresentation } from "./shell-view.js";
-import type { RuntimeFeatureResultMap } from "./runtime-features.js";
 import type { InteractionForm } from "./forms.js";
 import type { AgentPeersResult } from "./agents-jobs.js";
 import { MODEL_SERVICES_QUERY_KINDS, type ModelServicesOperation, type ModelServicesQueryInputMap, type ModelServicesQueryResultMap } from "./model-services.js";
@@ -86,6 +85,15 @@ export const WORKBENCH_VIEW_KINDS = [
   "runtime.settings.get", "settings.registry.read", "accounts.status", "accounts.status.details",
   "session.speed.get", "session.warming.get", "models.presets.list", "search.credentials.list",
   "worktrees.session.create.status",
+  "skillshare.status", "skillshare.home", "skillshare.search", "skillshare.package",
+  "skillshare.installed", "skillshare.tokens", "skillshare.action",
+  "templates.list", "templates.get", "mcp.runtime.status",
+  "media.models", "media.list",
+  "services.list", "services.logs", "services.leftovers.list",
+  "runtime.models.list",
+  "session.budget.get", "session.tier.get", "session.skills.list", "session.queue.get",
+  "session.sampling.get", "session.accounts.oauth.list", "skills.managed.list",
+  "advisors.config.get", "benchmarks.accounts.read", "live.audio.status", "preferences.features.get",
 ] as const;
 export type WorkbenchViewKind = typeof WORKBENCH_VIEW_KINDS[number];
 export type WorkbenchView = Extract<WorkbenchOperation | CoreOperation, { kind: WorkbenchViewKind }>;
@@ -148,10 +156,10 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "composer.mentions.read": ComposerMentionResult;
   "runtime.close.confirm": { allowed: boolean };
   "interaction.form.read": { form: InteractionForm };
-  "agent.spawn.options.read": RuntimeFeatureResultMap["agent.spawn.options"];
+  "agent.spawn.options.read": { stepsAdvertised: boolean; autoParallel: "off" | "suggest" | "on"; effortSelection: boolean; modelSelection: boolean; maxEffort: string; models: Array<{ selector: string; name: string; thinkingLevels: readonly string[] }> };
   "agent.messages.list": StudioAgentMessages;
   "agent.peers.list": AgentPeersResult;
-  "session.lease.read": RuntimeFeatureResultMap["session.lease.inspect"];
+  "session.lease.read": { held: string[]; unknown: string[] };
   "extensions.links.list": { schemes: string[] };
   "browser.webmcp.list": StudioWebMcpCatalog;
   "session.cache.get": { cache: PromptCacheStatus | null };

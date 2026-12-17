@@ -1201,6 +1201,34 @@ describe("P1/P2 model-config adapter surfaces", () => {
     });
   });
 
+  test("a disabled native provider survives reload without a models.yml entry or a live roster", async () => {
+    await withAgentDir(async (dir, service) => {
+      const snapshot = {
+        sessionId: "s", version: "before-disable", total: 1, truncated: false,
+        models: [{ id: "demo", provider: "local", selector: "local/demo", name: "Demo", api: "openai-completions",
+          kind: "chat", source: "registry", reasoning: false, image: false } as const],
+      };
+      const yaml = await readFile(join(dir, "models.yml"), "utf8");
+      const initial = withRuntimeModels(await service.get(), snapshot).providers[0]!;
+      assert.equal(initial.enabled, true);
+      await service.setProviderEnabled({ id: initial.id, enabled: false });
+      const restarted = createOmpModelsService({ agentDir: dir });
+      const disabled = await restarted.get();
+      for (const roster of [undefined, { ...snapshot, total: 0, models: [] }, snapshot]) {
+        const page = withRuntimeModels(disabled, roster);
+        assert.deepEqual(page.providers.map(p => [p.id, p.name, p.source, p.enabled, p.status]),
+          [["local", initial.name, initial.source, false, "disabled"]]);
+        assert.deepEqual(page.availableModels, []);
+        assert.equal(page.availability?.total, roster ? 0 : undefined);
+      }
+      await restarted.setProviderEnabled({ id: "local", enabled: true });
+      const enabled = withRuntimeModels(await restarted.get(), snapshot);
+      assert.deepEqual(enabled.providers.map(p => [p.id, p.enabled]), [["local", true]]);
+      assert.equal(enabled.availableModels[0]?.selector, "local/demo");
+      assert.equal(await readFile(join(dir, "models.yml"), "utf8"), yaml);
+    });
+  });
+
   test("setEnabled only touches disabledProviders", async () => {
     await withAgentDir(async (dir, service) => {
       await service.upsertProvider({

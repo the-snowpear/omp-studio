@@ -13,7 +13,7 @@
 .workspace-section-heading h2 { margin: 0; font-size: var(--fs-14); font-weight: var(--fw-semibold); }
 .workspace-section-heading p { margin: var(--sp-8) 0 0; color: var(--text-3); font-size: var(--fs-12); line-height: 1.7; max-width: 64em; }
 .workspace-section-actions { display: flex; align-items: center; gap: var(--sp-8); }
-.workspace-section > .services-content, .workspace-section > .judgments-content { padding: 0; max-height: none; overflow: visible; }
+.workspace-section > .services-content { padding: 0; max-height: none; overflow: visible; }
 .workspace-status { display: inline-flex; align-items: center; gap: var(--sp-6); color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }
 .workspace-status > span { width: 6px; height: 6px; border-radius: var(--r-full); background: currentColor; }
 .workspace-status-active { color: var(--accent); }

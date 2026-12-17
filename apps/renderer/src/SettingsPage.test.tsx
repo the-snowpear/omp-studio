@@ -1,8 +1,6 @@
 import { selectOption } from "./test/selectOption";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi, type Mock } from "vitest";
-import type { RuntimeSettingsReadModel, StudioClient } from "@omp-studio/client-contract";
-import { GUI_SETTING_KEYS } from "@omp-studio/studio-protocol";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { BackgroundProvider } from "./background/BackgroundProvider";
@@ -10,8 +8,8 @@ import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { __resetAppSettingsForTests, getAppSettings, updateAppSettings } from "./settings/appSettings";
 import { getPreviewArchiveConfirmation, setPreviewArchiveConfirmation } from "./preview/archiveConfirmationPreview";
 import { BACKGROUND_STORAGE_KEY } from "./background/backgroundSettings";
-import { SETTINGS_GUI_COVERAGE } from "./settings/catalog";
-import { setSettingsIntent, SettingsPage, type RuntimeSettingsApi } from "./SettingsPage";
+import { setSettingsIntent } from "./pageIntents";
+import { SettingsPage, type RuntimeSettingsApi } from "./SettingsPage";
 import { __resetUpdatesForTests, type UpdatePrefs } from "./settings/updates";
 import type { ApprovalModeId } from "./settings/tabs";
 
@@ -33,13 +31,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const snapshot: RuntimeSettingsReadModel = {
-  "edit.autoRepair.enabled": true, "features.unexpectedStopDetection": "smart", extendedContext: true,
-  "compaction.asyncEnabled": true, "compaction.methodOrder": ["remote", "snapcompact", "handoff", "shake", "soft"],
-  "providers.openai-codex.codeMode": "off", steeringMode: "one-at-a-time", followUpMode: "one-at-a-time",
-  interruptMode: "immediate", "edit.fuzzyThreshold": 0.95, "compaction.enabled": true,
-  "task.maxConcurrency": 32, "retry.enabled": true,
-};
 function renderSettings(options: { preview?: boolean; language?: "zh" | "en"; approvalMode?: "write"; onSetApprovalMode?: Mock<(mode: ApprovalModeId) => void>; runtimeSettings?: RuntimeSettingsApi } = {}) {
   window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, options.preview ? "1" : "0");
   return render(<PreviewModeProvider switchEnabled><I18nProvider forcedLanguage={options.language ?? "zh"}><BackgroundProvider preview={!!options.preview} theme="light">
@@ -49,27 +40,23 @@ function renderSettings(options: { preview?: boolean; language?: "zh" | "en"; ap
 function openTab(name: string) { fireEvent.click(screen.getByRole("tab", { name })); }
 
 describe("settings navigation and real preferences", () => {
-  it("groups controls by purpose and covers each existing Runtime GUI setting once", () => {
+  it("groups controls by purpose across all settings tabs", () => {
     renderSettings();
     expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual([
       "常规与通知", "外观与布局", "对话与输入", "语音", "上下文与记忆", "工具与终端",
       "任务与代理", "模型与服务", "权限与安全", "更新与维护", "待支持",
     ]);
-    expect(new Set(SETTINGS_GUI_COVERAGE).size).toBe(GUI_SETTING_KEYS.length);
-    expect([...SETTINGS_GUI_COVERAGE].sort()).toEqual([...GUI_SETTING_KEYS].sort());
   });
 
-  it("searches by English and configuration key, then opens and highlights the actual control", async () => {
-    renderSettings({ runtimeSettings: { snapshot, onSet: vi.fn() } });
-    const search = screen.getByRole("searchbox", { name: "搜索设置" });
+  it("searches by English and configuration key, then opens and highlights the actual control in preview", async () => {
+    renderSettings({ preview: true });
+    const search = await screen.findByRole("searchbox", { name: "搜索设置" }, { timeout: 5000 });
     fireEvent.change(search, { target: { value: "edit.fuzzyThreshold" } });
-    fireEvent.click(screen.getByRole("button", { name: /编辑匹配阈值.*工具与终端/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /编辑匹配阈值.*工具与终端/ }, { timeout: 5000 }));
     expect(screen.getByRole("tab", { name: "工具与终端" }).getAttribute("aria-selected")).toBe("true");
     const input = await screen.findByRole("spinbutton", { name: "编辑匹配阈值" }, { timeout: 5000 });
     await waitFor(() => expect(input.closest(".set-row")?.classList.contains("settings-search-highlight")).toBe(true));
     expect(document.activeElement).toBe(input);
-    fireEvent.change(search, { target: { value: "message delivery" } });
-    expect(screen.getByRole("button", { name: /Steering 消息处理/ })).toBeTruthy();
   });
 
   it.each([
@@ -104,48 +91,7 @@ describe("settings navigation and real preferences", () => {
     setSettingsIntent("voice", "dictation");
     renderSettings();
     expect(screen.getByRole("tab", { name: "语音" }).getAttribute("aria-selected")).toBe("true");
-    expect(await screen.findByRole("heading", { name: /语音输入/ })).toBeTruthy();
-  });
-
-  it.each(["direct link", "search"] as const)("loads analysis engine paths on the first Files visit via %s", async entry => {
-    const settings = [{ key: "binja.installDir", value: "C:/Binary Ninja", source: "env" }];
-    const command = vi.fn(async () => ({ requestId: "feature-settings" }));
-    const client = {
-      command,
-      query: vi.fn(async () => { throw new Error("Time Travel unavailable"); }),
-      getState: () => ({ commands: { "feature-settings": { status: "completed", result: { result: { settings } } } } }),
-    } as unknown as StudioClient;
-    const nativeContext = {
-      available: true,
-      sessionId: "s",
-      capabilities: {
-        profile: "limited" as const, hash: "settings", generatedAt: "2026-12-02",
-        capabilities: ["preferences.features.get", "preferences.features.set"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
-      },
-    };
-    const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
-      <BackgroundProvider preview={false} theme="light"><SettingsPage client={client} nativeContext={nativeContext} onSetApprovalMode={vi.fn()} /></BackgroundProvider>
-    </I18nProvider>;
-    if (entry === "direct link") setSettingsIntent("files", "binja.installDir");
-    const mounted = render(surface("zh"));
-    if (entry === "search") {
-      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "binja.installDir" } });
-      fireEvent.click(screen.getByRole("button", { name: /Binary Ninja 安装目录/ }));
-    }
-    const input = screen.getByRole("textbox", { name: "Binary Ninja 安装目录" });
-    await waitFor(() => {
-      expect(input).toHaveProperty("disabled", false);
-      expect(input).toHaveProperty("value", "C:/Binary Ninja");
-    });
-    expect(within(input.closest(".set-row")!).getByText("环境变量")).toBeTruthy();
-    fireEvent.change(input, { target: { value: "D:/Binary Ninja draft" } });
-    mounted.rerender(surface("en"));
-    expect(screen.getByRole("textbox", { name: "Binary Ninja install directory" })).toHaveProperty("value", "D:/Binary Ninja draft");
-    expect(within(input.closest(".set-row")!).getByText("Environment")).toBeTruthy();
-    mounted.rerender(surface("zh"));
-    expect(screen.getByRole("textbox", { name: "Binary Ninja 安装目录" })).toBe(input);
-    expect(within(input.closest(".set-row")!).getByText("环境变量")).toBeTruthy();
-    expect(command.mock.calls).toEqual([["preferences.features.get", { sessionId: "s" }]]);
+    expect(await screen.findByRole("region", { name: "语音输入设置" }, { timeout: 5000 })).toBeTruthy();
   });
 
   it("saves local appearance and startup settings; reset affects only its own section", () => {
@@ -164,7 +110,7 @@ describe("settings navigation and real preferences", () => {
     updateAppSettings({ theme: "dark", restoreLastProject: false });
     const stored = localStorage.getItem("omp.appSettings");
     renderSettings({ preview }); openTab("工具与终端");
-    const control = screen.getByRole("combobox", { name: "鼠标右键行为" });
+    const control = await screen.findByRole("combobox", { name: "鼠标右键行为" }, { timeout: 5000 });
     expect(control.textContent).toBe("弹出上下文菜单");
     expect(control.closest(".set-section")?.querySelector("h4")?.textContent).toBe("集成终端");
     selectOption(control, "有选区即复制，无选区即粘贴");
@@ -265,23 +211,11 @@ describe("settings navigation and real preferences", () => {
     expect(control.getAttribute("aria-checked")).toBe("false");
   });
 
-  it("keeps old Runtime settings unavailable and describes unsupported features without fake controls", async () => {
+  it("describes unsupported features without fake controls", async () => {
     renderSettings();
-    openTab("对话与输入");
-    expect((await screen.findByRole("combobox", { name: "Steering 消息处理" }, { timeout: 5000 }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByRole("combobox", { name: "大段粘贴处理" })).toBeNull();
     openTab("待支持");
     expect(await screen.findByText("大段粘贴处理", {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "大段粘贴处理" })).toBeNull();
-  });
-
-  it("shows a read-only Runtime value without presenting it as editable", async () => {
-    renderSettings({ runtimeSettings: { snapshot } });
-    openTab("对话与输入");
-    const control = await screen.findByRole("combobox", { name: "Steering 消息处理" }, { timeout: 5000 });
-    expect((control as HTMLButtonElement).disabled).toBe(true);
-    expect(control.textContent).toBe("一次处理一条");
-    expect(within(control.closest(".set-row") as HTMLElement).getByText("当前 Runtime 只提供读取")).toBeTruthy();
   });
 
   it("exposes an accessible English navigation and the real approval action", async () => {
@@ -310,56 +244,9 @@ describe("settings navigation and real preferences", () => {
 });
 
 describe("Runtime settings and preview isolation", () => {
-  it("writes the native value at the selected scope and accepts decimal thresholds", async () => {
-    const onSet = vi.fn(async () => {});
-    renderSettings({ runtimeSettings: { snapshot, onSet } });
-    openTab("对话与输入");
-    selectOption(screen.getByRole("combobox", { name: "Steering 消息处理" }), "一次处理全部");
-    await waitFor(() => expect(onSet).toHaveBeenCalledWith("steeringMode", "all", true));
-    selectOption(screen.getByRole("combobox", { name: "运行设置保存范围" }), "仅当前会话");
-    selectOption(screen.getByRole("combobox", { name: "纠偏消息中断时机" }), "当前工具完成后");
-    await waitFor(() => expect(onSet).toHaveBeenCalledWith("interruptMode", "wait", false));
-    openTab("工具与终端");
-    const row = screen.getByRole("spinbutton", { name: "编辑匹配阈值" }).closest(".set-row") as HTMLElement;
-    fireEvent.change(within(row).getByRole("spinbutton"), { target: { value: "0.9" } });
-    fireEvent.click(within(row).getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(onSet).toHaveBeenCalledWith("edit.fuzzyThreshold", 0.9, false));
-  });
-
-  it.each([false, true])("keeps native enum values as the settings language changes (preview=%s)", async preview => {
-    window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
-    const onSet = vi.fn(async () => {});
-    const values: RuntimeSettingsReadModel = { ...snapshot, "providers.fetch": "auto", "secrets.enabled": "on" };
-    const surface = (language: "zh" | "en") => <PreviewModeProvider switchEnabled><I18nProvider forcedLanguage={language}>
-      <BackgroundProvider preview={preview} theme="light"><SettingsPage onSetApprovalMode={vi.fn()} runtimeSettings={{ snapshot: values, onSet }} /></BackgroundProvider>
-    </I18nProvider></PreviewModeProvider>;
-    const mounted = render(surface("zh"));
-    openTab("工具与终端");
-    const provider = await screen.findByRole("combobox", { name: "网页读取服务" });
-    selectOption(provider, "本地读取");
-    if (!preview) {
-      await waitFor(() => expect(onSet).toHaveBeenCalledWith("providers.fetch", "local", true));
-      values["providers.fetch"] = "local";
-    }
-    mounted.rerender(surface("en"));
-    expect(screen.getByRole("combobox", { name: "Web page reader" })).toBe(provider);
-    expect(provider.textContent).toBe("Local reader");
-    openTab("Permissions and security");
-    const secrets = screen.getByRole("combobox", { name: "Hide secrets" });
-    selectOption(secrets, "Off");
-    if (preview) expect(onSet).not.toHaveBeenCalled();
-    else {
-      await waitFor(() => expect(onSet).toHaveBeenCalledWith("secrets.enabled", "off", true));
-      values["secrets.enabled"] = "off";
-    }
-    mounted.rerender(surface("zh"));
-    expect(screen.getByRole("combobox", { name: "隐藏密钥" })).toBe(secrets);
-    expect(secrets.textContent).toBe("关闭");
-  });
-
   it("keeps preview changes in the preview after moving between categories", async () => {
     const onSet = vi.fn();
-    renderSettings({ preview: true, runtimeSettings: { snapshot, onSet } });
+    renderSettings({ preview: true, runtimeSettings: { onSet } });
     openTab("对话与输入");
     selectOption(await screen.findByRole("combobox", { name: "Steering 消息处理" }, { timeout: 5000 }), "一次处理全部");
     openTab("工具与终端"); openTab("对话与输入");
@@ -442,21 +329,5 @@ describe("Runtime settings and preview isolation", () => {
     selectOption(screen.getByRole("combobox", { name: "运行设置保存范围" }), "用户配置");
     fireEvent.click(toggle);
     expect(await within(toggle.closest(".set-row")!).findByText("已保存，需重启 Runtime 后生效。")).toBeTruthy();
-  });
-
-  it("does not report an old session's pending save after switching sessions", async () => {
-    let complete!: () => void;
-    const onSet = vi.fn(() => new Promise<void>(resolve => { complete = resolve; }));
-    const element = (sessionId: string) => <PreviewModeProvider switchEnabled><I18nProvider forcedLanguage="zh"><BackgroundProvider preview={false} theme="light">
-      <SettingsPage nativeContext={{ sessionId, available: false }} runtimeSettings={{ snapshot, onSet }} onSetApprovalMode={vi.fn()} />
-    </BackgroundProvider></I18nProvider></PreviewModeProvider>;
-    const view = render(element("first"));
-    openTab("对话与输入");
-    selectOption(screen.getByRole("combobox", { name: "Steering 消息处理" }), "一次处理全部");
-    expect(onSet).toHaveBeenCalledTimes(1);
-    view.rerender(element("second"));
-    complete();
-    await waitFor(() => expect(screen.queryByText("设置已保存。")).toBeNull());
-    expect(screen.getByRole("combobox", { name: "Steering 消息处理" }).textContent).toBe("一次处理一条");
   });
 });

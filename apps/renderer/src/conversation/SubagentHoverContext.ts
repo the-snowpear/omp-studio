@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { SubagentHubTarget, SubagentView, saPill } from "./toolMeta";
+import type { SubagentHubTarget, SubagentView, saPill } from "./subagentMeta";
 
 export type SubagentHoverCard = {
   readonly anchor: HTMLElement;

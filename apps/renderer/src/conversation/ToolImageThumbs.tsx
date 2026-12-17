@@ -5,7 +5,7 @@ import { useComputerLink } from "../computer/links";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { usePreviewMode } from "../preview/PreviewContext";
-import type { ToolImage } from "./toolMeta";
+import type { ToolImage } from "./toolMedia";
 import "./toolImageThumbs.css";
 
 /** 一张缩略图与它的显示名；`activate` 处理没有内联字节的那几类（打开文件、展开所在卡片）。 */

@@ -24,7 +24,7 @@ export interface StoredWorkspace {
   workspaceId: string;
   /** Canonical absolute directory path. Host-only. */
   canonicalPath: string;
-  /** User-facing display name; defaults to the basename of {@link canonicalPath}. */
+  /** User-facing display name; filesystem roots use their full path. */
   name: string;
   /** ISO last-opened timestamp. */
   lastOpenedAt: string;
@@ -39,6 +39,10 @@ interface StoredRegistryFile {
   workspaces: StoredWorkspace[];
 }
 
+function defaultWorkspaceName(path: string): string {
+  return basename(path) || path;
+}
+
 function assertStoredWorkspace(value: unknown): asserts value is StoredWorkspace {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError("Workspace registry entry must be an object");
@@ -47,7 +51,7 @@ function assertStoredWorkspace(value: unknown): asserts value is StoredWorkspace
   if (entry.managed !== undefined && entry.managed !== "canvas" && entry.managed !== "chat") throw new TypeError("Invalid workspace owner");
   if ((entry.workspaceId === CHAT_WORKSPACE_ID) !== (entry.managed === "chat")) throw new TypeError("Invalid Chat workspace id");
   for (const key of ["workspaceId", "canonicalPath", "name", "lastOpenedAt"]) {
-    if (typeof entry[key] !== "string" || (entry[key] as string).length === 0) {
+    if (typeof entry[key] !== "string" || (key !== "name" && !entry[key])) {
       throw new TypeError(`Workspace registry ${key} is invalid`);
     }
   }
@@ -86,17 +90,23 @@ export class WorkspaceRegistry {
     this.#workspaces.clear();
     this.#unavailable.clear();
     this.#activeWorkspaceId = undefined;
+    let repairedNames = false;
     for (const entry of file.workspaces) {
       assertStoredWorkspace(entry);
-      this.#workspaces.set(entry.workspaceId, { ...entry });
+      // Older builds persisted basename(root), which is empty on both Windows and POSIX.
+      if (!entry.name) {
+        entry.name = defaultWorkspaceName(entry.canonicalPath);
+        repairedNames = true;
+      }
+      this.#workspaces.set(entry.workspaceId, entry);
     }
     if (file.activeWorkspaceId !== undefined) {
-      if (typeof file.activeWorkspaceId !== "string" || !this.#workspaces.has(file.activeWorkspaceId)) {
+      if (typeof file.activeWorkspaceId !== "string") {
         throw new TypeError("Workspace registry activeWorkspaceId is invalid");
       }
       this.#activeWorkspaceId = file.activeWorkspaceId;
     }
-    await this.refreshAvailability({ force: true });
+    await this.#write(() => this.#refreshAvailability(repairedNames));
   }
 
   /** Workspaces sorted by `lastOpenedAt` descending. */
@@ -134,7 +144,7 @@ export class WorkspaceRegistry {
     return result;
   }
 
-  async #refreshAvailability(): Promise<void> {
+  async #refreshAvailability(repairedNames = false): Promise<void> {
     const checks = await Promise.all([...this.#workspaces.values()].map(async entry => {
       try {
         const metadata = await lstat(entry.canonicalPath);
@@ -150,9 +160,11 @@ export class WorkspaceRegistry {
       if (unavailable) this.#unavailable.add(entry.workspaceId);
       else this.#unavailable.delete(entry.workspaceId);
     }
-    if (this.#activeWorkspaceId !== undefined && (this.#unavailable.has(this.#activeWorkspaceId) || this.get(this.#activeWorkspaceId)?.managed)) {
+    const active = this.#activeWorkspaceId === undefined ? undefined : this.get(this.#activeWorkspaceId);
+    const reselect = this.#activeWorkspaceId !== undefined && (!active || active.unavailable || active.managed);
+    if (repairedNames || reselect) {
       await this.#saveRecoveryCopy();
-      this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable && !entry.managed)?.workspaceId;
+      if (reselect) this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable && !entry.managed)?.workspaceId;
       await this.#flush();
     }
     this.#lastAvailabilityRefreshAt = this.#now();
@@ -228,7 +240,7 @@ export class WorkspaceRegistry {
         const refreshed: StoredWorkspace = {
           ...existing,
           canonicalPath,
-          ...(displayName === undefined ? {} : { name: displayName }),
+          name: displayName || existing.name,
           lastOpenedAt: nowIso,
         };
         this.#workspaces.set(refreshed.workspaceId, refreshed);
@@ -243,7 +255,7 @@ export class WorkspaceRegistry {
         workspaceId,
         canonicalPath,
         ...(managed ? { managed } : {}),
-        name: displayName ?? basename(canonicalPath),
+        name: displayName || defaultWorkspaceName(canonicalPath),
         lastOpenedAt: nowIso,
       };
       this.#workspaces.set(created.workspaceId, created);
@@ -305,7 +317,8 @@ export class WorkspaceRegistry {
         }
         if (entry.managed) throw conflict();
         const canonicalPath = join(paths.destination, relative);
-        next.set(id, { ...entry, canonicalPath, ...(entry.name === basename(entry.canonicalPath) ? { name: basename(canonicalPath) } : {}) });
+        const name = entry.name === defaultWorkspaceName(entry.canonicalPath) ? defaultWorkspaceName(canonicalPath) : entry.name;
+        next.set(id, { ...entry, canonicalPath, name });
         movedIds.push(id);
       }
       const temporary = await this.#stage([...next.values()]);

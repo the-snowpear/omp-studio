@@ -15,13 +15,14 @@ import { BatchChain, type ChainItem } from "./BatchChain";
 import { TruncationMark } from "./ToolBody";
 import { ContentContinuation, MessagePreset, TruncatedBlockBar } from "../content";
 import { omittedFields as fieldsForBlock } from "./conversationViewModel";
-import { MarkdownText } from "./markdown";
+import { ContentView, UserContentView, type CopyRichMessage } from "../content";
+import type { SubagentHubTarget } from "./subagentMeta";
+import type { ThinkView } from "./tools/registry";
+import type { TurnFileChange } from "./turnChanges";
 import { TurnDiffCard } from "./TurnDiffCard";
 import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
-import type { SubagentHubTarget, ThinkView, TurnFileChange } from "./toolMeta";
 import { SubmissionAction, SubmissionProgress } from "../composer/SubmissionProgress";
-import { UserMessageBody, type CopyRichMessage } from "./UserMessageBody";
 import { AssistantArrival, UserArrival } from "./messageMotion";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
 
@@ -107,7 +108,7 @@ function MessageBody({
 }) {
   const preset = useContext(MessagePreset);
   const preview = (
-    <MarkdownText preset={preset}
+    <ContentView preset={preset}
       text={text}
       historical={historical}
       {...(atomReferences === undefined ? {} : { atomReferences })}
@@ -118,7 +119,7 @@ function MessageBody({
     />
   );
   const body = omittedFields?.length ? <TruncatedBlockBar fields={omittedFields}
-    renderFull={full => <MarkdownText preset={preset} historical text={full} {...(sessionId && { sessionId })} {...(atomReferences && { atomReferences })} />}>
+    renderFull={full => <ContentView preset={preset} historical text={full} {...(sessionId && { sessionId })} {...(atomReferences && { atomReferences })} />}>
     {preview}
   </TruncatedBlockBar> : preview;
   if (restore !== undefined || branch !== undefined) {
@@ -871,7 +872,7 @@ export const ConversationItemView = memo(function ConversationItemView({
             onBranch: () => onBranchUserMessage(row.itemId, row.text),
           }
         : undefined;
-    const body = (text: string, full = false) => <UserMessageBody
+    const body = (text: string, full = false) => <UserContentView
         text={text}
         {...(row.pending === "pending" && row.requestId && {
           status: <SubmissionProgress id={row.requestId} />, cancelAction: <SubmissionAction id={row.requestId} />,

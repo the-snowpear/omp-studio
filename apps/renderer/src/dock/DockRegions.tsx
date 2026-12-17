@@ -33,7 +33,7 @@ import { beforeConversationLayoutChange, afterConversationLayoutChange, CONVERSA
 import { clampFloat, locatePanel, panelTransitionName } from "./model";
 import { contextCardGeometry, usesNaturalHeight } from "./cardDrag";
 import { railTransitionClip } from "./railClip";
-import { isAgentPanelId, isInstancePanelId, panelBaseId, type DockAction, type DockFloat, type DockGroup, type DockRect, type PanelDefinition, type PanelId, type RailMode } from "./types";
+import { isInstancePanelId, type DockAction, type DockFloat, type DockGroup, type DockRect, type PanelDefinition, type PanelId, type RailMode } from "./types";
 import { isDiagramPanelId } from "./types";
 import { PanelGlyph, closePanels, definitionFor, focusInstancePanel } from "./panelChrome";
 import "./dock.css";
@@ -104,7 +104,7 @@ function useAutomaticCardHeights(list: RefObject<HTMLDivElement | null>, panels:
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
     const mutations = new MutationObserver(schedule);
     const releaseAutoHeight = entries.filter(({ preferred }) => preferred === null).map(({ id }) => hosts.autoHeight(id));
-    for (const { id, host } of entries) {
+    for (const { host } of entries) {
       observer?.observe(host);
       mutations.observe(host, { subtree: true, childList: true, characterData: true });
     }
@@ -158,7 +158,7 @@ function resizeCeiling(card: HTMLElement, region: "left" | "rail"): number {
 }
 
 function DockCard({ id, region, lastExpanded = false }: { id: PanelId; region: "left" | "rail"; lastExpanded?: boolean }) {
-  const { document, window } = useConversationDom();
+  const { window } = useConversationDom();
   const drag = useDockDrag();
   const contextMenu = useDockContextMenu();
   const meter = usePanelMeter(id);
@@ -264,7 +264,7 @@ function DockCard({ id, region, lastExpanded = false }: { id: PanelId; region: "
 }
 
 export function DockCardRegion({ region, visible = true }: { region: "left" | "rail"; visible?: boolean }) {
-  const { document, window } = useConversationDom();
+  const { window } = useConversationDom();
   const { store, hosts } = useDockEngine();
   const { preview, cards, order } = useDockSelector(state => ({ preview: state.preview, cards: state.layout.cards, order: state.layout[region].panels }), shallowEqual);
   const { marks } = usePreviewMode();
@@ -545,7 +545,7 @@ export function DockGroupRegion({ region, visible, expanded = true }: { region: 
 
 /** Tools use the whole conversation height, including the space beside the Composer. */
 function useConversationSpace(anchor: RefObject<HTMLElement | null>, active = true) {
-  const { document, window } = useConversationDom();
+  const { window } = useConversationDom();
   const [space, setSpace] = useState({ width: 0, height: 0, bottom: 12, top: 8 });
   useLayoutEffect(() => {
     const conversation = anchor.current?.closest<HTMLElement>(".convo-wrap");

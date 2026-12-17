@@ -8,8 +8,6 @@ export function getPreviewTransferSessions(zh = isZh()) {
   ];
 }
 
-export const PREVIEW_TRANSFER_SESSIONS = getPreviewTransferSessions();
-
 export function previewTransferImport(zh = isZh()): SessionImportPreview {
   return {
     token: "00000000-0000-4000-8000-000000000001",

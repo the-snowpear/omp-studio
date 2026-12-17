@@ -481,7 +481,7 @@ export interface DirectoryActionTarget {
 | `renderer` | `apps/renderer/src/sidebar/directory/ConversationThreadRow.tsx` | `memo` 对话行组件（全生命周期单行演进、pointerdown 预取、拖拽开窗、强绑定 `DirectoryActionTarget`）。 |
 | `renderer` | `apps/renderer/src/sidebar/directory/OfflineBannerRow.tsx` | 离线缓存顶部紧凑重连条与未连过项目的连接入口。 |
 | `renderer` | `apps/renderer/src/sidebar/directory/DirectoryRowMenu.tsx` | 单实例按需 Portal 菜单（按目标主机与能力矩阵动态构建项目/会话/草稿/路径菜单）。 |
-| `renderer` | `apps/renderer/src/sidebar/directory/directory.css` | 扁平连线样式（`data-wire-hot`/`data-wire-active`）、零回流悬停叠层、离线灰显与合规模动效。 |
+| `renderer` | `apps/renderer/src/styles/sidebar.css` | 扁平连线样式（`data-wire-hot`/`data-wire-active`）、零回流悬停叠层、离线灰显与合规模动效（合入 `sidebar.css`，未单独建 `directory.css`）。 |
 | `renderer` | `apps/renderer/src/preview/directoryPreview.ts` | 预览模式专用 `PreviewDirectorySource`（基于 `fixtures.ts` + `usePreviewHistory.ts`，严格隔离真实数据并服从 `marks`）。 |
 | `renderer` | `apps/renderer/src/sidebar/directory/__tests__/directory.test.ts` | 纯逻辑单测：五维身份防跨区碰撞、`AwaitingCatalog` 防空窗、`Outbox` 12 态、四档排序与草稿锚定、`CompletedTracker` 排误报、跨块 `CURSOR_STALE` 与旧端降级、单项目更新隔离。 |
 | `renderer` | `apps/renderer/src/sidebar/directory/__tests__/ConversationDirectory.test.tsx` | 集成测试：可见行全生命周期 0 DOM 重建、虚拟列表滚动锚定与焦点保留、本机/SSH 动作强绑定与离线自动重连、旧客户端不收未知事件、双语 `zh → en → zh` 切换。 |

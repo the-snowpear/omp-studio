@@ -56,7 +56,7 @@ import {
 	truncateUtf8,
 	utf8ByteLength,
 } from "./conversation-sanitizer";
-import { isHarnessInjectedUserMessage, publicConversationRole } from "./conversation-visibility";
+import { isHarnessInjectedUserMessage, publicConversationRole } from "../generated/contracts/transcript-projection";
 import { observeNestedToolCalls } from "../../extensibility/extensions/wrapper";
 
 export const CONVERSATION_LIVE_COALESCE_INTERVAL_MS = 16;

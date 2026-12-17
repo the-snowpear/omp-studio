@@ -3,7 +3,7 @@ import { ChunkedText } from "../../textChunks";
 import { Icon, type IconName } from "../../../icons";
 import { JsonBlock, Kv, ScrollPane, displayValue } from "../primitives";
 import { type JsonValue } from "@omp-studio/client-contract";
-import { MarkdownText } from "../../markdown";
+import { ContentView } from "../../../content";
 import { OmpResourceChip } from "../../../content/inline/OmpResourceChip";
 import { toolActionsView, type ToolBodyProps } from "../envelope";
 import { forgeTone, forgeToneIcon, useForgeStatus } from "../../../git/ForgeCollection";
@@ -117,7 +117,7 @@ export function ForgeBody({ env }: ToolBodyProps) {
       </div>)}
     </section> : null}
     {output ? <div className="tc-forge-output">
-      <MarkdownText preset="forge-content" text={output} streaming={env.isLive} />
+      <ContentView preset="forge-content" text={output} streaming={env.isLive} />
     </div> : data.output !== undefined ? <JsonBlock value={data.output} /> : null}
   </div>;
 }

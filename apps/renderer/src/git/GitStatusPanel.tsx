@@ -19,7 +19,7 @@ import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { useI18n } from "../i18n";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { DiffDisplayMode } from "../conversation/ChangesPanel";
-import { splitDisplayPath } from "../conversation/toolMeta";
+import { splitDisplayPath } from "../conversation/filePathMeta";
 
 import { GitCommitGraph } from "./GitCommitGraph";
 import { GitDiffPlaceholder, GitDiffResizer, useGitDiffHeight } from "./GitDiffResizer";

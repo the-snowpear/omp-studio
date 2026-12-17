@@ -1,5 +1,5 @@
 import type { RichTextPart } from "@omp-studio/studio-protocol";
-import { UserMessageBody } from "./conversation/UserMessageBody";
+import { UserContentView } from "./content";
 import type { ReactNode } from "react";
 import { TraySection } from "./composer/ComposerTray";
 import { Icon } from "./icons";
@@ -59,7 +59,7 @@ export function MessageQueueBar({ messages, running, sendEnabled, demo, editingI
           return (
             <div className="ctray-row" role="listitem" key={entry.id} data-editing={editing || undefined}>
               <span className="ctray-row-mark" aria-hidden="true">{index + 1}</span>
-              <span className="ctray-row-text">{entry.richText || entry.doc ? <UserMessageBody text={entry.text} {...(entry.doc ? { doc: entry.doc } : {})} {...(entry.richText ? { richText: entry.richText } : {})} {...(entry.sessionId ? { sessionId: entry.sessionId } : {})} /> : entry.text}</span>
+              <span className="ctray-row-text">{entry.richText || entry.doc ? <UserContentView text={entry.text} {...(entry.doc ? { doc: entry.doc } : {})} {...(entry.richText ? { richText: entry.richText } : {})} {...(entry.sessionId ? { sessionId: entry.sessionId } : {})} /> : entry.text}</span>
               {editing ? <span className="ctray-row-tag">{zh ? "编辑中" : "Editing"}</span> : null}
               <span className="ctray-row-actions">
                 <button

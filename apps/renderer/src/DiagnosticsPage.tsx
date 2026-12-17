@@ -5,7 +5,7 @@ import { ProcessDiagnosticsPane } from "./diagnostics/ProcessDiagnosticsPane";
 import { PerfDiagnosticsPane } from "./diagnostics/PerfDiagnosticsPane";
 import { WorkspacePanel } from "./workspaces/Workspace";
 import { PageTabBar } from "./PageTabBar";
-import type { NativePreferencesContext } from "./settings/NativePreferencesPane";
+import type { NativePreferencesContext } from "./settings/nativeContext";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import "./styles/diagnostics.css";
 import type {

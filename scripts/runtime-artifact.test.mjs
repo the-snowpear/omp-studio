@@ -177,7 +177,6 @@ test("artifact manifest carries the contract fields derived from real pin/series
     ...RUNTIME_VIEW_KINDS,
     ...MODEL_SERVICES_COMMAND_KINDS,
     "settings.approval",
-    "prediction.query",
     "composer.predictions",
     ...WORKBENCH_OPERATION_KINDS,
     ...UPGRADE_OPERATION_KINDS,

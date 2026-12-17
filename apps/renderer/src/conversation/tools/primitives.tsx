@@ -15,7 +15,7 @@ import { type GrepSearch, renderGrepMatches, useGrepMatches } from "../grepHighl
 import { Icon } from "../../icons";
 import { JsonTree } from "../JsonTree";
 import { type JsonValue } from "@omp-studio/client-contract";
-import { MarkdownText } from "../markdown";
+import { ContentView } from "../../content";
 import { RasterPreview, TerminalGraphicView } from "../../TerminalGraphicView";
 import { TerminalGraphicsDecoder } from "../../terminalGraphics";
 import type { ToolCardScroll } from "../useToolCardFollowScroll";
@@ -141,7 +141,7 @@ export function ToolMarkdown({ text }: { text: string }) {
     return { text: omitted ? rows.join("\n") : text, omitted };
   }, [live, text]);
   return <>
-    <MarkdownText preset="tool-output" text={capped.text} streaming={live} />
+    <ContentView preset="tool-output" text={capped.text} streaming={live} />
     {capped.omitted > 0 ? <OmittedRows count={capped.omitted} /> : null}
   </>;
 }

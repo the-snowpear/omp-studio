@@ -31,9 +31,6 @@ export function getPreviewImportPreviews(zh = isZh()): Record<string, string> {
   };
 }
 
-export const PREVIEW_FOREIGN_SESSIONS: ForeignSessionSummary[] = getPreviewForeignSessions();
-export const PREVIEW_IMPORT_TEXT = getPreviewImportText();
-export const PREVIEW_IMPORT_PREVIEWS: Record<string, string> = getPreviewImportPreviews();
 export const PREVIEW_IMPORT_WORKSPACES: readonly WorkspaceRecord[] = [
   { workspaceId: "demo-import-workspace" as never, name: "omp-studio", lastOpenedAt: "2026-09-18T08:00:00Z", active: true },
   { workspaceId: "demo-import-worktree" as never, name: "omp-studio-session-storage", lastOpenedAt: "2026-09-17T08:00:00Z", active: false },

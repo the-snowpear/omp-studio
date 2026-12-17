@@ -208,12 +208,6 @@ export function providerIconStore(preview: boolean): ProviderIconStore {
   return realStore;
 }
 
-/** Test helper: drop the module stores so the next read starts fresh. */
-export function __resetProviderIconStoresForTests(): void {
-  realStore = undefined;
-  previewStore = undefined;
-}
-
 export function useProviderIcons(): { readonly store: ProviderIconStore; readonly state: ProviderIconState } {
   const { preview } = usePreviewMode();
   const store = providerIconStore(preview);

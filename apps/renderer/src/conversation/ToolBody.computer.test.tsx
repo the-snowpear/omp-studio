@@ -4,7 +4,7 @@ import { I18nProvider } from "../i18n";
 import { ComputerLinkProvider } from "../computer/links";
 import { ToolBody } from "./ToolBody";
 import type { ToolView } from "./conversationViewModel";
-import { computerToolMedia } from "./toolMeta";
+import { computerToolMedia } from "./toolMedia";
 const image = { data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", mimeType: "image/png", computerFrame: { frameId: "frame-one", sessionId: "child", toolCallId: "eval-one" } };
 function tool(name: string): ToolView { return { toolName: name, toolCallId: "eval-one", status: "succeeded", result: { type: "toolResult", toolName: name, toolCallId: "eval-one", isError: false, data: { media: [image, { computerFrame: image.computerFrame }], cells: [{ code: "await computer.screenshot()", stdout: "captured", media: [image] }] } } }; }
 afterEach(cleanup);

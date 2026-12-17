@@ -65,8 +65,6 @@ export function getAgentThinking(zh = isZh()) {
   ] as const;
 }
 
-export const AGENT_THINKING = getAgentThinking();
-
 function agent(partial: AgentDefinitionRecord): AgentDefinitionRecord {
   return partial;
 }

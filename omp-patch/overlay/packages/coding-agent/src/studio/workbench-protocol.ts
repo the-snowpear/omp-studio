@@ -70,13 +70,7 @@ import { SESSION_RESTORE_KINDS } from "./generated/contracts/session-restore";
 import { validateSessionRestoreOperation } from "./session-restore-protocol";
 import { RUNTIME_QUEUE_KINDS } from "./generated/contracts/runtime-queue";
 import { validateRuntimeQueueOperation } from "./runtime-queue-protocol";
-import { NATIVE_PREFERENCE_KINDS } from "./generated/contracts/native-preferences";
-import { validateNativePreferenceOperation } from "./native-preferences-protocol";
-import { RATCHET_OPERATION_KINDS } from "./generated/contracts/ratchet";
-import { validateRatchetOperation } from "./ratchet-protocol";
 import { COMPUTER_WORKSPACE_COMMAND_KINDS } from "./generated/contracts/computer-workspace";
-import { COMPUTER_OBSERVATION_KINDS } from "./generated/contracts/computer-observation";
-import { validateComputerObservationOperation } from "./computer-observation-protocol";
 import { BROWSER_OBSERVATION_KINDS } from "./generated/contracts/browser-observation";
 import { validateBrowserObservationOperation } from "./browser-observation-protocol";
 import { DISASSEMBLER_KINDS } from "./generated/contracts/disassembler";
@@ -95,8 +89,6 @@ import { BENCHMARK_OPERATION_KINDS } from "./generated/contracts/benchmarks";
 import { validateBenchmarkOperation } from "./benchmarks-protocol";
 import { RUNTIME_CATALOG_OPERATION_KINDS } from "./generated/contracts/runtime-catalog";
 import { validateRuntimeCatalogOperation } from "./runtime-catalog-protocol";
-import { JUDGMENT_OPERATION_KINDS } from "./generated/contracts/judgments";
-import { validateJudgmentOperation } from "./judgments-protocol";
 import { RUNTIME_FEATURE_KINDS, RUNTIME_FEATURE_READ_KINDS } from "./generated/contracts/runtime-features";
 import { validateRuntimeFeatureOperation } from "./runtime-features-protocol";
 import { ANNOTATION_OPERATION_KINDS } from "./generated/contracts/annotations";
@@ -146,7 +138,6 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"evaluation.runtime.control",
 	"prediction.status",
 	"dictation.inspect",
-	"dictation.status",
 	"dictation.cancel",
 	"prediction.prepare",
 	"prediction.release",
@@ -159,7 +150,6 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"session.compaction.enqueue",
 	"session.compaction.cancel",
 	"session.compaction.status",
-	"preferences.native.get",
 	...FEATURE_SETTINGS_READ_KINDS,
 	"session.handoff.local.prepare",
 	"session.portability.status",
@@ -170,13 +160,6 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"worktrees.session.startPolicy",
 	"worktrees.session.resume.list",
 	"mode.plan.review.details",
-	"ratchet.list",
-	"ratchet.read",
-	"ratchet.stop",
-	"computer.status",
-	"computer.capture",
-	"computer.stop",
-	"computer.observe.release",
 	"browser.tabs.get",
 	"browser.observe.prepare",
 	"browser.managed.prepare",
@@ -204,16 +187,12 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"media.list",
 	"media.read",
 	"benchmarks.accounts.read",
-	"benchmarks.list",
-	"benchmarks.read",
 	"templates.list",
 	"templates.get",
 	"templates.prepare",
 	"mcp.runtime.status",
 	"mcp.runtime.list",
 	"mcp.runtime.describe",
-	"judgments.list",
-	"judgments.read",
 	...RUNTIME_FEATURE_READ_KINDS,
 	...ANNOTATION_OPERATION_KINDS,
 	"accounts.status",
@@ -293,14 +272,11 @@ export const WORKBENCH_DOMAINS = {
 	agentModels: registerDomain(AGENT_MODEL_KINDS, validateAgentModelOperation),
 	sessionRestore: registerDomain(SESSION_RESTORE_KINDS, validateSessionRestoreOperation),
 	runtimeQueue: registerDomain(RUNTIME_QUEUE_KINDS, validateRuntimeQueueOperation),
-	nativePreferences: registerDomain(NATIVE_PREFERENCE_KINDS, validateNativePreferenceOperation),
 	featureSettings: registerDomain(FEATURE_SETTINGS_KINDS, validateFeatureSettingsOperation),
 	portability: registerDomain(SESSION_PORTABILITY_KINDS, validateSessionPortabilityOperation),
 	compression: registerDomain(SESSION_COMPRESSION_KINDS, validateSessionCompressionOperation),
 	worktrees: registerDomain(SESSION_WORKTREE_KINDS, validateSessionWorktreeOperation),
 	planReview: registerDomain(NATIVE_PLAN_REVIEW_KINDS, validateNativePlanReviewOperation),
-	ratchet: registerDomain(RATCHET_OPERATION_KINDS, validateRatchetOperation),
-	computerObservation: registerDomain(COMPUTER_OBSERVATION_KINDS, validateComputerObservationOperation),
 	computerWorkspace: registerDomain(COMPUTER_WORKSPACE_COMMAND_KINDS, validateComputerWorkspaceCommand),
 	browserObservation: registerDomain(BROWSER_OBSERVATION_KINDS, validateBrowserObservationOperation),
 	disassembler: registerDomain(DISASSEMBLER_KINDS, validateDisassemblerOperation),
@@ -311,7 +287,6 @@ export const WORKBENCH_DOMAINS = {
 	media: registerDomain(MEDIA_OPERATION_KINDS, validateMediaOperation),
 	benchmarks: registerDomain(BENCHMARK_OPERATION_KINDS, validateBenchmarkOperation),
 	catalog: registerDomain(RUNTIME_CATALOG_OPERATION_KINDS, validateRuntimeCatalogOperation),
-	judgments: registerDomain(JUDGMENT_OPERATION_KINDS, validateJudgmentOperation),
 	runtimeFeatures: registerDomain(RUNTIME_FEATURE_KINDS, validateRuntimeFeatureOperation),
 	annotations: registerDomain(ANNOTATION_OPERATION_KINDS, validateAnnotationOperation),
 };

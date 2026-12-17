@@ -5,6 +5,7 @@ import { AppSelect } from "../AppSelect";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { hostErrorMessage, waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 import { useHasSettingsScope, useSettingsScope } from "../settings/SettingsScope";
 
 const DEMO_BUDGET: SessionBudgetState = { treeSpent: 2.48, warnCost: 5, maxCost: 10, limitReached: false, warnSource: "global", maxSource: "global" };
@@ -22,9 +23,10 @@ export function SessionBudgetPane({ client, sessionId, available, visible = true
   const applyState = (next: SessionBudgetState) => { setBudget(next); setWarn(next.warnCost === null ? "" : String(next.warnCost)); setCap(next.maxCost === null ? "" : String(next.maxCost)); };
   const invoke = useCallback(async <K extends "session.budget.get" | "session.budget.set" | "session.budget.clearOverride">(kind: K, fields: Record<string, unknown> = {}): Promise<SessionOptionsResultMap[K]> => {
     if (!client || !sessionId) throw Error("Runtime unavailable");
+    if (kind === "session.budget.get") return await readWorkbench(client, "session.budget.get", { sessionId }, capabilities) as SessionOptionsResultMap[K];
     const handle = await client.command(kind, { sessionId, ...fields } as never);
     return (await waitReceipt<{ result: SessionOptionsResultMap[K] }>(client, handle.requestId)).result;
-  }, [client, sessionId]);
+  }, [client, sessionId, capabilities]);
   useEffect(() => {
     const epoch = ++generation.current; locked.current = false; setBusy(false); setError(""); setBudget(undefined);
     if (!visible) return;

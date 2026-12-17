@@ -63,27 +63,23 @@ it("searches only the selected Host and project for @, but keeps candidates from
   expect(await actions.current!.locate(prefix, { targetId: "disconnected" })).toEqual([]);
 });
 
-it("still uses exact hits from a legacy history list and reads and opens the selected canonical ID", async () => {
+it("locates an archived session through history.locate and reads and opens the selected canonical ID", async () => {
   const client = new StudioClientImpl(createContractFixtureApi());
   const archived = entry(full, "archived");
-  const query = vi.spyOn(client, "query").mockImplementation(async name => {
-    if (name === "history.locate") throw new Error("Unknown query");
+  const query = vi.spyOn(client, "query").mockImplementation(async (name, input) => {
+    if (name === "history.locate") return [{ workspaceId, workspaceName: "Project", entry: archived }] as never;
     if (name === "projects.list") return { activeWorkspaceId: workspaceId, workspaces: [
       { workspaceId, name: "Project", active: true }, { workspaceId: other, name: "Other" },
     ] } as never;
-    if (name === "history.list") return { entries: [archived] } as never;
     if (name === "session.transcript.readPage") return { items: [] } as never;
-    throw new Error(name);
+    throw new Error(`${name}:${JSON.stringify(input)}`);
   });
   const open = vi.fn();
   const actions = mountReferences(client, open);
   const scope = { targetId: null, workspaceId };
-  expect(await actions.current!.locate(prefix, scope)).toEqual([]); // One list row cannot confirm a unique prefix.
   const [source] = await actions.current!.locate(full, scope);
   expect(source).toMatchObject({ sessionId: full, workspaceId, archived: true });
-  expect(query.mock.calls.filter(([name]) => name === "history.list").map(([, input]) => input)).toEqual([
-    { workspaceId, sessionId: prefix, limit: 1 }, { workspaceId, sessionId: full, limit: 1 },
-  ]);
+  expect(query).toHaveBeenCalledWith("history.locate", { sessionId: full, workspaceId });
   await actions.current!.read(prefix, source!, false, new AbortController().signal);
   expect(query).toHaveBeenCalledWith("session.transcript.readPage", { sessionId: full });
   await actions.current!.open(prefix, source!);

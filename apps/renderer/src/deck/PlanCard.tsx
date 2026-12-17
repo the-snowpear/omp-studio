@@ -4,7 +4,7 @@ import { getPreviewPlanExecution } from "../preview/planExecutionPreview";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { PlanWorkspace } from "./PlanWorkspace";
@@ -324,7 +324,7 @@ function PlanReviewDialog({
         {viewOnly === true ? <div className="plan-review-dialog-body">
           {body.trim().length > 0 ? (
               <div className="plan-view-doc">
-                <MarkdownText preset="plan-review" text={body} />
+                <ContentView preset="plan-review" text={body} />
               </div>
             ) : (
               <p className="dk-sub">{zh ? "当前会话里没有找到计划正文。" : "No plan content found in the current session."}</p>
@@ -550,7 +550,7 @@ export function PlanCard({
         <div className="plan-preview-content">
           <p className="dk-sub">{title}</p>
           <div className="plan-md-preview">
-            <MarkdownText preset="plan-review" text={expanded ? savedMarkdown : displayedBody} />
+            <ContentView preset="plan-review" text={expanded ? savedMarkdown : displayedBody} />
           </div>
         </div>
       </div>

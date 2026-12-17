@@ -1,4 +1,4 @@
-import { isHarnessInjectedUserMessage } from "./conversation-visibility";
+import { isHarnessInjectedUserMessage } from "../generated/contracts/transcript-projection";
 import { runtimeText } from "../locale";
 import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
 import * as path from "node:path";

@@ -81,5 +81,3 @@ export function getContentGalleryVariants(zh = isZh()): readonly Card[] {
     { name: "read", path: "xd://powershell", xdev: { tool: "powershell", args: { cmd: "Get-Location" }, inner: { cwd: demoPath("omp-web"), output: demoPath("omp-web"), exit: 0 } } },
   ];
 }
-
-export const CONTENT_GALLERY_VARIANTS: readonly Card[] = getContentGalleryVariants();

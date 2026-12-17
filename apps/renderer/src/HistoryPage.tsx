@@ -219,8 +219,7 @@ function PreviewHistRow({
   selection?: RowSelection | undefined;
 }) {
   const status = PREVIEW_STATUS[row.status];
-  const { t, resolvedLanguage } = useI18n();
-  const zh = resolvedLanguage === "zh";
+  const { t } = useI18n();
   const branches = row.branches && row.branches.length > 1 ? row.branches : undefined;
   const fold = useBranchFold(historyMatch(branches, query) ? query : "");
   return (<>
@@ -590,7 +589,7 @@ export function HistoryPage({
     setTimeTravelSession(historySessionIds.find(id => id === nativeContext?.sessionId) ?? historySessionIds[0]);
   }, [historySessionIds, nativeContext?.sessionId, timeTravelSession]);
   const timeTravelEntry = history?.entries.find(row => row.sessionId === timeTravelSession);
-  const leaseAvailable = !!nativeContext?.available && !!nativeContext.capabilities?.capabilities.some(row => row.id === "session.lease.inspect" && row.grade !== "unavailable");
+  const leaseAvailable = !!nativeContext?.available && !!nativeContext.capabilities?.capabilities.some(row => row.id === "session.lease.read" && row.grade !== "unavailable");
 
   const leaseRead = useMemo(() => {
     const sessionId = nativeContext?.sessionId;

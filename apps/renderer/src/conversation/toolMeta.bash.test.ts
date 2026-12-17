@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ToolView } from "./conversationViewModel";
-import { chainItemDetail, toolTarget } from "./toolMeta";
+import { chainItemDetail, toolTarget } from "./tools/batchMeta";
 
 function bash(programs: string[]): ToolView {
   const script = programs.join(" | ");

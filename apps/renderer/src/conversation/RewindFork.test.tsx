@@ -136,22 +136,6 @@ describe("fork confirmation and transcript controls", () => {
     expect(localStorage.getItem("omp.fork.open.real")).toBe("current"); mounted.unmount();
     render(view("en", true)); expect((screen.getAllByRole("radio")[0] as HTMLInputElement).checked).toBe(true);
   });
-  it("offers only the current window on legacy Runtime without changing the saved modern choice", async () => {
-    localStorage.setItem("omp.fork.open.real", "new-window");
-    const confirm = vi.fn(async () => {});
-    const view = (language: "en" | "zh") => <I18nProvider forcedLanguage={language}><ForkDialog source="user-before" mdi streaming capability={{ status: "legacy" }} onConfirm={confirm} onCancel={() => {}} /></I18nProvider>;
-    const mounted = render(view("zh"));
-    const current = screen.getByRole("radio", { name: /在当前窗口切换/ }) as HTMLInputElement;
-    expect(current.checked).toBe(true);
-    mounted.rerender(view("en"));
-    expect(screen.getAllByRole("radio")).toEqual([current]);
-    expect(screen.getByRole("radio", { name: /Switch in current window/ })).toBe(current);
-    expect(current.checked).toBe(true);
-    expect(screen.getByText(/may stop the original turn/)).toBeTruthy(); expect(screen.queryByText(/will continue without interruption/)).toBeNull();
-    mounted.rerender(view("zh")); fireEvent.click(screen.getByRole("button", { name: "确认分叉" }));
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith("current"));
-    expect(localStorage.getItem("omp.fork.open.real")).toBe("new-window");
-  });
   it("uses one-based sibling leaves and root navigation; live replies cannot fork but saved historical replies can", () => {
     const navigate = vi.fn(), fork = vi.fn();
     const nav = { index: 2, total: 3, siblingLeaves: ["leaf-a", "leaf-b", "leaf-c"] };
@@ -360,7 +344,7 @@ describe("full application fork routing", () => {
     fireEvent.click(within(document.querySelector('[data-item-id="user-first"]') as HTMLElement).getByRole("button", { name: "Fork before this message" }));
     fireEvent.click(await screen.findByRole("button", { name: "Confirm fork" }));
     await waitFor(() => expect(host.calls.some(call => call.name === "session.resume" && (call.input as { threadId?: string }).threadId === "thread:fork-1")).toBe(true));
-    expect(host.calls.filter(call => call.name === "history.list").some(call => (call.input as { sessionId?: string }).sessionId === "fork-1")).toBe(true);
+    expect(host.calls.filter(call => call.name === "history.locate").some(call => (call.input as { sessionId?: string }).sessionId === "fork-1")).toBe(true);
     expect(sessionComposerDraftBook(null, false).get("fork-1")?.images).toEqual([REWIND_SVG]);
   });
   it("legacy rewind uses only tree navigation and does not request an unsupported file preview", async () => {
@@ -376,15 +360,6 @@ describe("full application fork routing", () => {
     ]);
     expect(host.calls.some(call => call.name === "session.rewind.preview")).toBe(false);
     expect(sessionComposerDraftBook(null, false).get(REWIND_SOURCE_ID)?.doc.nodes.some(node => node.type === "chip" && node.chip.kind === "secret")).toBe(true);
-  });
-  it("legacy user fork sends only old fields and never promises uninterrupted streaming", async () => {
-    const host = await mountApp({ legacy: true, streaming: true });
-    fireEvent.click(screen.getAllByRole("button", { name: "Fork before this message" })[0]!);
-    expect(await screen.findByText(/may stop the original turn/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm fork" }));
-    await waitFor(() => expect(host.calls.some(call => call.name === "session.tree.branch")).toBe(true));
-    expect(host.calls.find(call => call.name === "session.tree.branch")?.input).toEqual({ targetId: "user-first" });
-    expect(host.calls.filter(call => call.name === "session.fork")).toHaveLength(0);
   });
   it.each([
     { itemId: "assistant-first", label: "Fork from this reply", mode: "after-entry" },
@@ -405,27 +380,12 @@ describe("full application fork routing", () => {
     const probe = host.calls.slice(initialCalls);
     expect(probe.find(call => call.name === "session.resume")).toEqual({ kind: "command", name: "session.resume", input: { threadId: `thread:${REWIND_SOURCE_ID}` }, sessionId: REWIND_SOURCE_ID });
     expect(probe.findIndex(call => call.name === "capabilities.get" && call.sessionId === REWIND_SOURCE_ID)).toBeGreaterThan(probe.findIndex(call => call.name === "session.resume"));
-    expect(probe.some(call => call.name === "session.fork" || call.name === "session.tree.branch")).toBe(false);
+    expect(probe.some(call => call.name === "session.fork")).toBe(false);
     fireEvent.click(confirm);
     await screen.findByText("Forked and opened the new session");
-    expect(host.calls.filter(call => call.name === "session.fork" || call.name === "session.tree.branch")).toEqual([
+    expect(host.calls.filter(call => call.name === "session.fork")).toEqual([
       { kind: "command", name: "session.fork", sessionId: REWIND_SOURCE_ID, input: { mode, targetId: itemId } },
     ]);
-  });
-  it("blocks a saved assistant fork only after the cold target negotiates legacy support", async () => {
-    const host = await mountApp({ cold: true, mdi: true, legacy: true });
-    const opener = screen.getAllByRole("button", { name: "Fork from this reply" })[0] as HTMLButtonElement;
-    expect(opener.disabled).toBe(false);
-    fireEvent.click(opener);
-    const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByRole("status").textContent).toBe("Checking fork support for this session…");
-    await dialog.findByText(/requires a newer Runtime/);
-    const confirm = dialog.getByRole("button", { name: "Confirm fork" }) as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
-    expect(dialog.queryByRole("radio")).toBeNull();
-    fireEvent.click(confirm);
-    expect(host.calls.filter(call => call.name === "session.resume").map(call => call.input)).toEqual([{ threadId: `thread:${REWIND_SOURCE_ID}` }]);
-    expect(host.calls.some(call => call.name === "session.fork" || call.name === "session.tree.branch")).toBe(false);
   });
   it("fails closed when the resumed Runtime does not return a fork manifest", async () => {
     const host = await mountApp({ cold: true, unknownForkSupport: true });
@@ -437,7 +397,7 @@ describe("full application fork routing", () => {
     expect(confirm.disabled).toBe(true);
     fireEvent.click(confirm);
     expect(host.calls.some(call => call.name === "session.resume")).toBe(true);
-    expect(host.calls.some(call => call.name === "session.fork" || call.name === "session.tree.branch")).toBe(false);
+    expect(host.calls.some(call => call.name === "session.fork")).toBe(false);
   });
   it("preview actions with marks off keep product confirmations but issue no Host commands", async () => {
     const host = await mountApp({ previewMode: true });

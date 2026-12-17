@@ -8,11 +8,12 @@ import type {
   MediaModelChoice,
   MediaRequest,
 } from "@omp-studio/studio-protocol";
-import type { SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { ClientBootstrap, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { invoke } from "./commands";
 import { previewMediaSession } from "../preview/canvasMediaPreview";
 import { prepareCanvasRequest } from "./mediaInputs";
+import { readWorkbench } from "../workbenchRead";
 
 export interface CanvasMedia {
   sessionId: string;
@@ -32,11 +33,11 @@ class CanvasSessionError extends Error {
   }
 }
 
-async function readModels(client: StudioClient, sessionId: string) {
+async function readModels(client: StudioClient, sessionId: string, manifest?: ClientBootstrap["capabilityManifest"]) {
   const models: MediaModelChoice[] = [];
   let cursor: string | undefined;
   do {
-    const page = (await invoke(client, "media.models", { sessionId, ...(cursor ? { cursor } : {}) })).result;
+    const page = await readWorkbench(client, "media.models", { sessionId, ...(cursor ? { cursor } : {}) }, manifest);
     models.push(...page.models);
     cursor = page.nextCursor;
   } while (cursor);
@@ -67,10 +68,10 @@ async function connect(root: StudioClient, project: CanvasProject) {
       sessionId,
       models() {
         // Share concurrent reads, but do not retain a potentially stale catalog.
-        modelLoad ??= readModels(client, sessionId).finally(() => { modelLoad = undefined; });
+        modelLoad ??= readModels(client, sessionId, boot.capabilityManifest).finally(() => { modelLoad = undefined; });
         return modelLoad;
       },
-      list: async () => (await invoke(client, "media.list", scope)).result.jobs,
+      list: async () => (await readWorkbench(client, "media.list", scope, boot.capabilityManifest)).jobs,
       runs: async () => (await root.query("canvas.project.runs", { projectId: project.projectId })).runs,
       read: async (id) => (await invoke(client, "media.read", { ...scope, id })).result,
       start(request, zh, owner) {

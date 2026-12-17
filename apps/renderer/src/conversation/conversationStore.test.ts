@@ -5,7 +5,8 @@ import { ConversationStore } from "./conversationStore";
 import { turnChangeBinds } from "./ConvoTranscript";
 import { subagentTurnRunning } from "./subagentComposerGate";
 import { timelineStructureToken, tailInterrupted } from "./conversationViewModel";
-import { sessionChangeScope, sessionTaskProgress } from "./toolMeta";
+import { sessionChangeScope } from "./turnChanges";
+import { sessionTaskProgress } from "./todoState";
 import { extractChanges } from "./tools/extractChanges";
 import { normalizeToolEnvelope } from "./tools/envelope";
 

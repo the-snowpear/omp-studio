@@ -11,8 +11,6 @@ import type { ContextViewOperation } from "./context-view";
 
 import type { WorkbenchOperation } from "./workbench";
 
-import type { PredictionOperation } from "./prediction";
-
 import type { UpgradeOperation } from "./runtime-upgrade";
 
 import type { AgentOperation, JobOperation } from "./agents-jobs";
@@ -227,10 +225,6 @@ export type SessionOperation =
 			restoreRoot?: boolean;
 	  }
 	| {
-			kind: "session.tree.branch";
-			targetId: string;
-	  }
-	| {
 			kind: "turn.retry";
 	  }
 	/**
@@ -412,7 +406,6 @@ export type StudioOperation =
 	| ContextViewOperation
 	| RuntimeViewOperation
 	| ModelServicesOperation
-	| PredictionOperation
 	| WorkbenchOperation
 	| UpgradeOperation
 	| CoreOperation

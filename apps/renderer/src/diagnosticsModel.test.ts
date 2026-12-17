@@ -69,14 +69,12 @@ describe("diagnostics hero copy", () => {
     }
   });
 
-  it("localizes a known resolver rejection instead of printing the host sentence", () => {
+  it("localizes a known resolver rejection code instead of printing the host sentence", () => {
     for (const locale of ["zh", "en"] as const) {
-      const copy = formatRuntimeUnavailableCopy("resolution-rejected", COMMAND_MANIFEST_DRIFT, localized(locale));
+      const copy = formatRuntimeUnavailableCopy("resolution-rejected", COMMAND_MANIFEST_DRIFT, localized(locale), "command-manifest-drift");
       expect(copy.detail).not.toContain(COMMAND_MANIFEST_DRIFT);
       expect(copy.problem).not.toContain(COMMAND_MANIFEST_DRIFT);
       expect(copy.detail).toBe(translate(locale, "diagnostics.rejectedCommandManifestDriftDetail"));
-      const legacyHost = formatRuntimeUnavailableCopy("resolution-rejected", COMMAND_MANIFEST_DRIFT, localized(locale), "other");
-      expect(legacyHost.detail).toBe(copy.detail);
     }
   });
 

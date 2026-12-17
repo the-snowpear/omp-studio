@@ -45,7 +45,7 @@ it("keeps lease status while filtering the catalog without repeated lease reads 
   window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const query = vi.fn(async (_kind: string, _input?: unknown) => ({ held: ["session-a"], unknown: [] })), command = vi.fn();
   const nativeContext: NativeHistoryContext = { sessionId: "live", available: true, capabilities: {
-    profile: "limited", generatedAt: "2026-11-08T00:00:00.000Z", hash: "test", capabilities: [{ id: "session.lease.inspect", grade: "stable", version: 1, evidence: "test" }],
+    profile: "limited", generatedAt: "2026-11-08T00:00:00.000Z", hash: "test", capabilities: [{ id: "session.lease.read", grade: "stable", version: 1, evidence: "test" }],
   } };
   render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled><HistoryPage
     history={{ entries: [ACTIVE_ENTRY], total: 1 }} nativeContext={nativeContext} client={{ query, command, subscribe: () => () => {} } as unknown as StudioClient}
@@ -56,7 +56,7 @@ it("keeps lease status while filtering the catalog without repeated lease reads 
   expect(screen.getByText("使用中")).toBeTruthy();
   expect(query.mock.calls.filter(([kind]) => kind === "session.lease.read")).toHaveLength(1);
   expect(query).toHaveBeenCalledWith("session.lease.read", { sessionId: "live", targetSessionIds: ["session-a"] });
-  expect(command).not.toHaveBeenCalledWith("session.lease.inspect", expect.anything());
+  expect(command).not.toHaveBeenCalled();
 });
 
 describe("HistoryPage session pins", () => {

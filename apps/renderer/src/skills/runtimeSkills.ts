@@ -1,8 +1,8 @@
 import { skillFileId, type ExtensibilityReadModel, type SkillRecord, type StudioClient } from "@omp-studio/client-contract";
 import { useEffect } from "react";
-import type { ManagedSkillRecord, RuntimeSkillIdentity } from "@omp-studio/studio-protocol";
+import type { RuntimeSkillIdentity } from "@omp-studio/studio-protocol";
 import { skillToPreview } from "../extensibilityMap";
-import { waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 import type { SkillPreview } from "../skillsPreview";
 const cache = new WeakMap<StudioClient, Map<string, { at: number; value: Promise<RuntimeSkillIdentity[]> }>>();
 const listeners = new WeakMap<StudioClient, Set<() => void>>();
@@ -36,11 +36,7 @@ export function loadRuntimeSkills(client: StudioClient, sessionId: string): Prom
   }
   const found = entries.get(sessionId);
   if (found && Date.now() - found.at < 15000) return found.value;
-  const value = (async () => {
-    const handle = await client.command("session.skills.list", { sessionId });
-    const { result } = await waitReceipt<{ result: { skills: RuntimeSkillIdentity[] } }>(client, handle.requestId);
-    return result.skills;
-  })();
+  const value = readWorkbench(client, "session.skills.list", { sessionId }).then(result => result.skills);
   entries.delete(sessionId);
   if (entries.size >= 20) {
     const oldest = entries.keys().next().value;
@@ -80,15 +76,13 @@ export function runtimeSkillToPreview(skill: RuntimeSkillIdentity, model?: Exten
   };
 }
 
-/** Overlay loaded facts by file, or by unambiguous name/scope on older Hosts without file IDs. */
+/** Overlay loaded facts by file identity. */
 export function mergeRuntimeSkills(
   model: ExtensibilityReadModel,
   identities: readonly RuntimeSkillIdentity[],
 ): SkillPreview[] {
   const configured = model.skills.map(skillToPreview);
   const byFile = new Map(configured.flatMap(row => row.fileId ? [[row.fileId, row] as const] : []));
-  const legacyHost = configured.length > 0 && byFile.size === 0;
-  const matchedLegacy = new Set<SkillPreview>();
   const runtimeOnly: SkillPreview[] = [];
   for (const identity of identities) {
     let row: SkillPreview | undefined;
@@ -96,14 +90,6 @@ export function mergeRuntimeSkills(
       const fileId = skillFileId(identity.path);
       row = byFile.get(fileId);
       if (row) byFile.delete(fileId);
-    } else if (legacyHost && !identity.conflict && !identity.namespace) {
-      const matches = configured.filter(
-        candidate => !matchedLegacy.has(candidate) && candidate.name === identity.name && (!identity.scope || candidate.scope === identity.scope),
-      );
-      if (matches.length === 1) {
-        row = matches[0];
-        matchedLegacy.add(row!);
-      }
     }
     if (row) {
       if (identity.path) row.path = identity.path;
@@ -121,8 +107,7 @@ export function mergeRuntimeSkills(
 export async function loadLearnedSkills(client: StudioClient, model: ExtensibilityReadModel, sessionId?: string): Promise<SkillPreview[]> {
   const configured = (model.managedSkills ?? model.skills.filter(skill => skill.sourceKind === "managed")).map(skillToPreview);
   if (!sessionId) return configured;
-  const handle = await client.command("skills.managed.list", { sessionId });
-  const { result } = await waitReceipt<{ result: { skills: ManagedSkillRecord[] } }>(client, handle.requestId);
+  const result = await readWorkbench(client, "skills.managed.list", { sessionId });
   const byName = new Map(configured.map(skill => [skill.name, skill]));
   return result.skills.map(skill => {
     const host = byName.get(skill.name);

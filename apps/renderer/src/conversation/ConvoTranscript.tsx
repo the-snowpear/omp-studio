@@ -5,13 +5,8 @@ import { matchesPlanReview, planSteps, type PlanBody, type PlanSource } from "./
 import { useI18n } from "../i18n";
 import { AssistantRunView, ConversationItemView, type AssistantRunEntry, type RowPlanBind } from "./ConversationItemView";
 import { timelineRowKey, timelineShapeToken, timelineStructureToken, type AssistantSegment, type TimelineRow } from "./conversationViewModel";
-import {
-  collectTurnFileChanges,
-  sessionChangeTurnIdForRange,
-  sessionChangeTurnRanges,
-  type SubagentHubTarget,
-  type TurnFileChange,
-} from "./toolMeta";
+import { collectTurnFileChanges, sessionChangeTurnIdForRange, sessionChangeTurnRanges, type TurnFileChange } from "./turnChanges";
+import type { SubagentHubTarget } from "./subagentMeta";
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REVEAL, revealMountedConversationItem, type ConversationRevealRequest } from "./conversationReveal";

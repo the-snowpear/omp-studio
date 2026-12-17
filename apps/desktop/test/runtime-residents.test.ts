@@ -58,7 +58,6 @@ type FakePublication = {
 function createHarness(options: {
   onCatalogMutated?: DesktopRuntimeSessionPortOptions["onCatalogMutated"];
   maxResidentSessions?: number;
-  idleWorkerTtlMs?: number;
   requiresModelFor?: string;
   unavailableWorkspace?: string;
   continuation?: { requested: string; actual: string; confirmed: boolean };
@@ -151,7 +150,6 @@ function createHarness(options: {
     ...(options.onCatalogMutated && { onCatalogMutated: options.onCatalogMutated }),
     sessionLeaseStore: leases,
     ...(options.maxResidentSessions === undefined ? {} : { maxResidentSessions: options.maxResidentSessions }),
-    ...(options.idleWorkerTtlMs === undefined ? {} : { idleWorkerTtlMs: options.idleWorkerTtlMs }),
     workerPortFactory,
   });
   const publish = (
@@ -368,8 +366,8 @@ test("resident changes expose terminal outcomes without copying background publi
   await port.stop();
 });
 
-test("pending interaction resident is neither idle nor eligible for capacity/TTL eviction", async () => {
-  const harness = createHarness({ maxResidentSessions: 2, idleWorkerTtlMs: 20 });
+test("pending interaction resident is neither idle nor eligible for capacity eviction", async () => {
+  const harness = createHarness({ maxResidentSessions: 2 });
   const port = harness.port;
   await port.start(context);
   harness.publish("fresh-1", { pendingInteraction: { owner: "gui", request: { kind: "ask" } } as never });

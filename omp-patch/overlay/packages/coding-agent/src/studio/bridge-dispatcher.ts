@@ -102,7 +102,6 @@ const SESSION_CONTROL_OPERATION_KINDS = new Set<string>([
 	"job.subscribe",
 	"session.tree.get",
 	"session.tree.navigate",
-	"session.tree.branch",
 	"session.fork",
 	"session.rewind.execute",
 	"session.rewind.undo",
@@ -232,7 +231,6 @@ export class StudioBridgeDispatcher {
 			operation.kind !== "runtime.shutdown" &&
 			operation.kind !== "runtime.close.confirm" &&
 			operation.kind !== "tokens.count" &&
-			operation.kind !== "prediction.query" &&
 			operation.kind !== "session.owner.update"
 		) {
 			try {
@@ -269,32 +267,6 @@ export class StudioBridgeDispatcher {
 		}
 		if (operation.kind === "runtime.snapshot") {
 			send(`snapshot-result:${request.requestId}`, this.projector.response(request.requestId));
-			return;
-		}
-		if (operation.kind === "prediction.query") {
-			void (async () => {
-				try {
-					if (request.runtimeEpoch !== this.runtime.runtimeEpoch || !this.runtime.services.prediction)
-						throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "Prediction unavailable");
-					const result = await this.runtime.services.prediction.query(operation);
-					send(`prediction:${request.requestId}`, {
-						type: "studio.receipt",
-						requestId: request.requestId,
-						commandId: crypto.randomUUID(),
-						runtimeEpoch: this.runtime.runtimeEpoch,
-						stateVersion: this.projector.stateVersion,
-						status: "completed",
-						result,
-					});
-				} catch {
-					this.#reject(
-						request,
-						{ code: "COMMAND_BLOCKED", message: "Prediction unavailable", retryable: false },
-						send,
-						false,
-					);
-				}
-			})();
 			return;
 		}
 		if (operation.kind === "diagnostics.perf.read" || isRuntimeViewKind(operation.kind)) {
@@ -981,8 +953,6 @@ export class StudioBridgeDispatcher {
 				return this.runtime.services.tree.getTree();
 			case "session.tree.navigate":
 				return await this.runtime.services.tree.navigate(commandId, operation);
-			case "session.tree.branch":
-				return await this.runtime.services.tree.branch(commandId, operation);
 			default:
 				throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "Tree operation is not registered");
 		}

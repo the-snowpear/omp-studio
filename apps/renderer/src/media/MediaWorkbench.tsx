@@ -32,7 +32,6 @@ import { artifactUrl } from "./artifactUrl";
 import "./mediaWorkbench.css";
 
 import { takeMediaIntent } from "../pageIntents";
-export { MEDIA_INTENT_KEY, setMediaIntent, takeMediaIntent } from "../pageIntents";
 const active = (job: MediaJob) =>
   ["queued", "running", "waiting"].includes(job.state);
 export function MediaWorkbench({

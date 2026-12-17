@@ -497,7 +497,7 @@ flowchart TD
 | **新增** | `apps/renderer/src/content/plugins/micromarkOmpMath.ts` | **词法层扩展**：正确处理单/双反斜杠与 `\(`/`\[`/`$`/`$$` 优先级，保护公式内 `*`/`_`/`^`（如 `$a*b*c$`）。 |
 | **新增** | `apps/renderer/src/content/plugins/remarkGfmAlerts.ts` | GFM 5 态 Callout 提示块插件。 |
 | **新增** | `apps/renderer/src/content/plugins/rehypeSafeHtml.ts` | 白名单安全 HTML 结构化净化插件（保护非白名单尖括号与泛型 `<T>` 还原为纯文本）。 |
-| **新增** | `apps/renderer/src/content/plugins/rehypeOmpInline.ts` | 单遍 HAST 行内展示增强：绑定 Atom/胶囊、识别全量 OMP 内部协议 URI 与策略允许时的魔法词。 |
+| **新增** | `apps/renderer/src/content/plugins/rehypeOmpInline.tsx` | 单遍 HAST 行内展示增强：绑定 Atom/胶囊、识别全量 OMP 内部协议 URI 与策略允许时的魔法词。 |
 | **新增** | `apps/renderer/src/content/hastRenderer.tsx` | HAST → React 渲染器：映射块/行内组件并按策略注入 `data-source-start`/`data-source-end`。 |
 | **新增** | `apps/renderer/src/content/{ContentView,ContentInline,UserContentView}.tsx` | 块级内容主组件、行内轻量组件与统一用户消息混排组件（含选区复制协同与三态 `TruncatedBlockBar`）。 |
 | **新增** | `apps/renderer/src/content/blocks/{CodeBlockView,MathBlockView,TableBlockView,CalloutBlockView,MediaBlockView,TruncatedBlockBar}.tsx` | 6 类专用内容块组件（含吸顶代码块/`diff` 块/96 KiB 护栏、KaTeX `trust:false` + `copy-tex`、自动图表、SVG 画布底色切换、字段级三态展开栏）。 |

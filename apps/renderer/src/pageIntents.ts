@@ -1,5 +1,5 @@
 import type { MediaKind } from "@omp-studio/studio-protocol";
-import { isRealSubagentId } from "./conversation/toolMeta";
+import { isRealSubagentId } from "./conversation/subagentMeta";
 
 // Navigation callers must not load the destination page just to leave an intent.
 export const MC_INTENT_KEY = "omp.modelConfigIntent";

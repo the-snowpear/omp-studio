@@ -33,7 +33,7 @@ import { lazyPanel } from "./DeferredPanel";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { getModelAuthTypes } from "./models/config/modelOptions";
 import { MODEL_PURPOSES, PROVIDER_STARTERS, PURPOSE_ICON, PURPOSE_KIND, apiTypesFor, baseUrlLacksVersion, defaultApiFor, effectiveModelApi, kindFor, modelProtocolIssue, modelPurpose, providerPurpose, providerRequestLines, purposeCounts, type ModelPurpose, type ProviderStarter } from "./models/config/modelPurpose";
-import { PurposeChip, PurposeSeg, usePurposeLabel } from "./models/config/PurposeControls";
+import { PurposeChip, usePurposeLabel } from "./models/config/PurposeControls";
 import { motionReduced } from "./motion";
 import { draftProviderYamlNode, nestedProviderYamlNode, serializeModelsYmlNode } from "./models/providerYaml";
 import { takeModelConfigIntent as takeIntent, type McTab } from "./pageIntents";
@@ -48,8 +48,6 @@ import { AuthTypeSelect, DiscoveryResultBlock, ModelCaps, ProviderTestRow, useDi
 import { FetchedModelsPanel } from "./models/config/FetchedModelsPanel";
 import { RoleAssignControl, RoleModelPicker, RoleThinkingSeg } from "./models/config/RoleControls";
 import { ProviderEngineFields, ProviderEngineStatus, RuntimeProviderIcon } from "./models/config/ProviderEngineFields";
-
-export { MC_INTENT_KEY, setModelConfigIntent, type McTab } from "./pageIntents";
 
 export { modelConfigHasUnsavedChanges } from "./models/modelConfigState";
 
@@ -862,9 +860,12 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const applyEnabledLocal = (id: string, enabled: boolean) => {
     mutateLocal((current) => ({
       ...current,
-      providers: current.providers.map((item) => item.id === id
-        ? { ...item, enabled, status: enabled ? (item.status === "disabled" ? "available" : item.status) : "disabled" }
-        : item),
+      providers: current.providers.map((item) => {
+        if (item.id !== id) return item;
+        if (!enabled) return { ...item, enabled, status: "disabled" };
+        const available = item.models.some(model => model.status === "available");
+        return { ...item, enabled, status: available ? "available" : "offline", statusDetail: "" };
+      }),
     }));
   };
 
@@ -2231,7 +2232,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                 const cardCls = status === "disabled" ? "is-disabled"
                   : st.chip === "red" ? "is-error" : st.chip === "amber" ? "is-warn" : "";
                 const custom = SOURCE_GROUP(provider.source) !== "native";
-                const subline = provider.endpointUrl || formatProviderStatusDetail(provider.statusDetail, t, marks, resolvedLanguage === "zh");
+                const subline = provider.endpointUrl || (provider.enabled && formatProviderStatusDetail(provider.statusDetail, t, marks, resolvedLanguage === "zh"));
                 const dragging = draggingId === provider.id;
                 const dragClass = dragging ? (dragPhase === "settling" ? " is-settling" : " is-dragging") : "";
                 return (
@@ -2252,7 +2253,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                         <div className="pv-name">
                           <span className="pv-name-text">{provider.name}</span>
                           {custom ? <span className="chip gray xs">{t("modelConfig.customProviderBadge")}</span> : null}
-                          {status !== "available" && status !== "disabled" ? <span className={`chip ${st.chip} xs`}>{t(`modelConfig.providerStatus.${status}`)}</span> : null}
+                          {status !== "available" ? <span className={`chip ${st.chip} xs`}>{t(status === "disabled" ? "modelConfig.disabled" : `modelConfig.providerStatus.${status}`)}</span> : null}
                           {(providerPurposes.get(provider.id) ?? []).filter(([purpose]) => purpose !== "chat").map(([purpose, count]) => <PurposeChip key={purpose} purpose={purpose} count={count || undefined} />)}
                           {inFlightCap ? <span className="chip gray xs" data-tip={t("modelConfig.inFlightCapTooltip", { count: inFlightCap })}>{t("modelConfig.inFlightCapBadge", { count: inFlightCap })}</span> : null}
                         </div>
@@ -2470,6 +2471,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                       <RoleModelPicker
                         value={roleDraft.primary}
                         allowClear
+                        catalogComplete={catalogComplete}
                         unavailableReason={roleDraft.issue?.detail}
                         groups={roleGroups(roleDraft.id)}
                         onChange={(primary) => setRoleDraft(withRoleModel(roleDraft, primary, availableBySelector.get(primary)))}
@@ -2607,6 +2609,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                         <RoleModelPicker
                           value={role.primary}
                           allowClear
+                          catalogComplete={catalogComplete}
                           unavailableReason={role.issue?.detail}
                           disabled={busy}
                           groups={roleGroups(role.id)}

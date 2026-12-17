@@ -555,5 +555,3 @@ export function getPreviewThreadItems(zh = isZh()): Readonly<Record<string, read
     t14: buildRecovery(zh),
   };
 }
-
-export const PREVIEW_THREAD_ITEMS: Readonly<Record<string, readonly ConversationItem[]>> = getPreviewThreadItems();

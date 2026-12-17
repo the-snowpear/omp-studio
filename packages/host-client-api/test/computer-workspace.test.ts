@@ -110,11 +110,6 @@ for (const options of [{ supported: false }, { channel: false }]) {
       if (options.supported === false) {
         await assert.rejects(() => h.facade.command({ commandName: "computer.control.stop", requestId: "unsupported" as CommandRequestId, idempotencyKey: "unsupported" as IdempotencyKey, input: { sessionId: "session-1" } }), error => (error as ClientError).code === "CAPABILITY_UNAVAILABLE");
       }
-      // Existing runtimes retain the old ComputerObservation API.
-      await h.facade.command({ commandName: "computer.stop", requestId: "legacy" as CommandRequestId, idempotencyKey: "legacy" as IdempotencyKey, input: { sessionId: "session-1" } });
-      await new Promise(resolve => setImmediate(resolve));
-      assert.equal(h.writes.at(-1)?.kind, "computer.stop");
-      assert.ok(events.some(event => event.kind === "command.receipt" && event.receipt.status === "completed"));
     } finally { await h.facade.close(); }
   });
 }

@@ -207,8 +207,6 @@ test("renderer sources use the browser primitive boundary for vendor TypeScript"
   assert.deepEqual(violations, [], "use the Vite browser primitives and their separate declarations");
 });
 
-const LEGACY_VERSIONED_SETTINGS = new Set([]);
-
 test("production files are organized by feature, not runtime version", () => {
   const directories = [
     join(root, "apps/renderer/src/settings"),
@@ -216,8 +214,7 @@ test("production files are organized by feature, not runtime version", () => {
   ];
   const violations = directories.flatMap(sourceFiles)
     .filter(file => /runtime\d+/i.test(basename(file)))
-    .map(name)
-    .filter(file => !LEGACY_VERSIONED_SETTINGS.has(file));
+    .map(name);
   assert.deepEqual(violations, [], "name new production files for the feature they implement");
 });
 
@@ -239,9 +236,6 @@ const COMPOSITION_ROOT_STUDIO_IMPORTS = {
   ],
   "sdk.ts": ["studio/antigravity-mcp-command"],
 };
-
-// All legacy deep upstream-to-Studio reverse imports were inverted to Seam Ports in M3.
-const LEGACY_UPSTREAM_STUDIO_IMPORTS = {};
 
 // A hunk can begin midway through an import, so match its `from` clause directly.
 const PATCH_STUDIO_IMPORT = /(?:\bfrom\s*|\b(?:import|require)\s*\(\s*|^\s*import\s*)(["'])(?:\.\/|(?:\.\.\/)+|@oh-my-pi\/pi-coding-agent\/)(studio(?:\/[^"'\r\n]+)?)\1/dgm;
@@ -320,13 +314,13 @@ ${[
   assert.deepEqual(compareStudioImports(actual, registered), { unregistered: [added], stale: [forgotten] });
 });
 
-test("upstream patch imports of Studio match the frozen entry points and legacy pairs", () => {
+test("upstream patch imports of Studio match the frozen entry points", () => {
   const directory = join(root, "omp-patch/patches");
   const actual = new Set(readdirSync(directory).filter(file => file.endsWith(".patch"))
     .flatMap(file => [...studioImportsInPatch(sourceText(join(directory, file)))]));
-  const registered = new Set([COMPOSITION_ROOT_STUDIO_IMPORTS, LEGACY_UPSTREAM_STUDIO_IMPORTS]
-    .flatMap(table => Object.entries(table).flatMap(([file, modules]) => modules.map(module =>
-      studioImportPair(`packages/coding-agent/src/${file}`, module)))));
+  const registered = new Set(Object.entries(COMPOSITION_ROOT_STUDIO_IMPORTS)
+    .flatMap(([file, modules]) => modules.map(module =>
+      studioImportPair(`packages/coding-agent/src/${file}`, module))));
   assert.deepEqual(compareStudioImports(actual, registered), { unregistered: [], stale: [] },
     "Keep upstream-to-Studio imports frozen and remove entries when their imports go away");
 });

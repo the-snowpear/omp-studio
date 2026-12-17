@@ -11,7 +11,7 @@ import { SubagentHoverProvider } from "./SubagentHoverPreview";
 import { activeSubagentConversationEngineCount, type SubagentConversationClient } from "./subagentConversationEngine";
 import { conversationViewLeases } from "./conversationViews";
 import type { ToolView } from "./conversationViewModel";
-import type { SubagentHubTarget } from "./toolMeta";
+import type { SubagentHubTarget } from "./subagentMeta";
 
 const parent = "parent" as SessionId;
 const epoch = 7 as RuntimeEpoch;

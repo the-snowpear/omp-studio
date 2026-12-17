@@ -19,7 +19,7 @@ import { useSubagentComposer, type SubagentComposerClient } from "./useSubagentC
 import { conversationFollowKey, useConversationScroll } from "./useConversationScroll";
 import { useSubagentConversation } from "./useSubagentConversation";
 import type { SubagentConversationClient } from "./subagentConversationEngine";
-import type { SubagentHubTarget } from "./toolMeta";
+import type { SubagentHubTarget } from "./subagentMeta";
 import { useConversationViewLease } from "./conversationViews";
 import { createSubagentViewBook, subagentViewKey, type SubagentViewState } from "./subagentViewState";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";

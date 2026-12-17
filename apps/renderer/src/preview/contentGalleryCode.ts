@@ -46,5 +46,3 @@ export function getContentGalleryCode(zh = isZh()): readonly (readonly [string, 
     ["", zh ? "没有语言标签的围栏\n  保留缩进和换行" : "Fenced block without language tag\n  preserves indentation and line breaks"],
   ];
 }
-
-export const CONTENT_GALLERY_CODE: readonly (readonly [string, string])[] = getContentGalleryCode();

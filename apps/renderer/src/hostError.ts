@@ -74,6 +74,11 @@ export function hostErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+/** Context-open errors cross Electron as text. Never infer removal from a transport failure. */
+export function isUnknownWorkspaceError(error: unknown): boolean {
+  return /^(?:Error: )?Unknown workspace id$/.test(hostErrorMessage(error, ""));
+}
+
 /**
  * True when a command was rejected because the Host has no live Runtime
  * snapshot (`<command> requires a Runtime snapshot`). The Runtime is (re)

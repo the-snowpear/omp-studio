@@ -44,20 +44,6 @@ export function formatTestDuration(durationMs: number): string {
   return `${(durationMs / 1000).toFixed(2).replace(/\.?0+$/, "")}s`;
 }
 
-export function agentTestRunSummary(runs: readonly AgentTestRun[]): AgentTestRunSummary {
-  let running = 0;
-  let passed = 0;
-  let failed = 0;
-  let aborted = 0;
-  for (const run of runs) {
-    if (run.status === "running") running += 1;
-    else if (run.status === "pass") passed += 1;
-    else if (run.status === "fail") failed += 1;
-    else aborted += 1;
-  }
-  return { total: runs.length, running, passed, failed, aborted };
-}
-
 export function projectAgentTestRuns(rows: readonly TimelineRow[]): readonly AgentTestRun[] {
   const seen = new Map<string, AgentTestRun>();
   for (const row of rows) {

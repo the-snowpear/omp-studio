@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { GraphicPreview } from "./graphics/GraphicPreview";
-import { MarkdownText } from "./conversation/markdown";
+import { ContentView } from "./content";
 import { PREVIEW_GRAPHICS } from "./preview/mediaPreview";
 import { I18nProvider } from "./i18n";
 import "./styles/tokens.css";
@@ -98,9 +98,9 @@ function Harness() {
         ) : null}
         {shown ? (
           name === "numeric-table" ? (
-            <MarkdownText preset="demo-preview" text={table} />
+            <ContentView preset="demo-preview" text={table} />
           ) : name === "streaming-svg" ? (
-            <MarkdownText preset="demo-preview" streaming text={"\x60\x60\x60svg\n" + partial} />
+            <ContentView preset="demo-preview" streaming text={"\x60\x60\x60svg\n" + partial} />
           ) : (
             <GraphicPreview
               key={name}

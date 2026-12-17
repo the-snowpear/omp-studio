@@ -62,7 +62,7 @@ import { deleteYamlRecordEntry, patchYamlRoot, replaceYamlRecordStrings, upsertY
 import { readProviderIconPreview } from "./provider-icon-preview.js";
 import { toClientError } from "./services.js";
 
-export { deleteYamlRecordEntry, replaceYamlRecordStrings, upsertNestedRecordList, upsertYamlRecordEntry, upsertYamlScalar, upsertYamlStringList } from "./model-config-yaml.js";
+export { deleteYamlRecordEntry, upsertNestedRecordList, upsertYamlRecordEntry, upsertYamlStringList } from "./model-config-yaml.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -1272,50 +1272,40 @@ function providerFromYaml(
   };
 }
 
-function providersFromAvailable(
-  available: AvailableModelRecord[],
-  existing: Set<string>,
-  disabled: Set<string>,
-  authenticated: Set<string>,
-): ModelProviderRecord[] {
-  const byProvider = new Map<string, AvailableModelRecord[]>();
-  for (const model of available) {
-    if (existing.has(model.provider)) continue;
-    // The current Runtime already applied auth, keyless, disabled-provider and namespace policy.
-    const list = byProvider.get(model.provider) ?? [];
-    list.push(model);
-    byProvider.set(model.provider, list);
-  }
-  return [...byProvider.entries()].map(([id, models]) => {
-    const preset = presetById(id);
-    const authType = preset?.auth[0] ?? (authenticated.has(id) ? "oauth" : "api-key");
-    const oauthOk = authType === "oauth" && authenticated.has(id);
-    return {
-      id,
-      name: preset?.name ?? catalogProviders.get(id)?.name ?? id,
-      deprecation: providerDeprecation(id),
-      source: (preset ? "builtin" : "runtime") as ModelProviderRecord["source"],
-      status: disabled.has(id) ? "disabled" : "available",
-      statusDetail: disabled.has(id) ? hostText("已禁用", "Disabled") : hostText("OMP 已解析到可用模型", "Available models resolved by OMP"),
-      api: models[0]?.api ?? mapApi(preset?.api),
-      configurationMode: preset?.configurationMode === "managed" || models[0]?.api === "antigravity-acp" ? "managed" : "http",
-      ...(models[0]?.api === "antigravity-acp" || preset?.endpoint === undefined ? {} : { endpointUrl: preset.endpoint }),
-      local: Boolean(preset?.local),
-      enabled: !disabled.has(id),
-      auth: {
-        type: authType,
-        hasSecret: authType === "none" || authType === "env" ? envHasSecret(id) || authType === "none" : oauthOk || authType !== "oauth",
-        ...(authType === "env" ? { envName: envNameForProvider(id) } : {}),
-      },
-      ...(preset?.discovery ? { discovery: { type: preset.discovery } } : {}),
-      models: models.map((model) => catalogEntryFromAvailable(model)),
-    };
-  });
+/** Native providers without a models.yml entry come from discovery or an explicit opt-out. */
+function nativeProvider(id: string, authenticated: ReadonlySet<string>, discovery: readonly AvailableModelRecord[] | "disabled"): ModelProviderRecord {
+  const enabled = discovery !== "disabled";
+  const models = enabled ? discovery : [];
+  const preset = presetById(id);
+  const authType = preset?.auth[0] ?? (authenticated.has(id) ? "oauth" : "api-key");
+  return {
+    id,
+    name: preset?.name ?? catalogProviders.get(id)?.name ?? id,
+    deprecation: providerDeprecation(id),
+    source: preset ? "builtin" : "runtime",
+    status: enabled ? "available" : "disabled",
+    statusDetail: enabled ? hostText("OMP 已解析到可用模型", "Available models resolved by OMP") : hostText("已禁用", "Disabled"),
+    api: models[0]?.api ?? mapApi(preset?.api),
+    configurationMode: preset?.configurationMode === "managed" || models[0]?.api === "antigravity-acp" ? "managed" : "http",
+    ...(models[0]?.api === "antigravity-acp" || preset?.endpoint === undefined ? {} : { endpointUrl: preset.endpoint }),
+    local: Boolean(preset?.local),
+    enabled,
+    auth: {
+      type: authType,
+      hasSecret: authType === "none" || (authType === "env" ? envHasSecret(id) : authenticated.has(id) || (enabled && authType !== "oauth")),
+      ...(authType === "env" ? { envName: envNameForProvider(id) } : {}),
+    },
+    ...(preset?.discovery ? { discovery: { type: preset.discovery } } : {}),
+    models: models.map((model) => catalogEntryFromAvailable(model)),
+  };
 }
 
 /** Combine configuration with one current, complete Runtime generation. Recommendations never authorize selectors. */
 export function withRuntimeModels(config: ModelConfigReadModel, snapshot?: Pick<ModelAvailablePage, "sessionId" | "version" | "total" | "truncated" | "models" | "providerEngines">, reason?: string): ModelConfigReadModel {
-  const available = (snapshot?.models ?? []) as ReadonlyArray<AvailableModelRecord>;
+  // A running session may still report the generation from before the switch.
+  const disabled = new Set(config.providers.filter(provider => !provider.enabled).map(provider => provider.id));
+  const reported = (snapshot?.models ?? []) as ReadonlyArray<AvailableModelRecord>;
+  const available = disabled.size ? reported.filter(model => !disabled.has(model.provider)) : reported;
   const bySelector = new Map(available.map(model => [model.selector, model]));
   const byProvider = new Map<string, AvailableModelRecord[]>();
   for (const model of available) {
@@ -1325,6 +1315,7 @@ export function withRuntimeModels(config: ModelConfigReadModel, snapshot?: Pick<
   }
   const providers: ModelProviderRecord[] = config.providers.map(provider => {
     const selected = byProvider.get(provider.id) ?? [];
+    byProvider.delete(provider.id);
     const known = new Set(provider.models.map(model => model.selector));
     const models: ModelCatalogEntry[] = provider.models.map(model => {
       const native = bySelector.get(model.selector);
@@ -1338,13 +1329,14 @@ export function withRuntimeModels(config: ModelConfigReadModel, snapshot?: Pick<
       ...provider, api, models,
       configurationMode: provider.configurationMode === "managed" || api === "antigravity-acp" ? "managed" as const : "http" as const,
       status: selected.length ? "available" as const : provider.status === "available" ? "offline" as const : provider.status,
-      statusDetail: selected.length
+      statusDetail: !provider.enabled ? provider.statusDetail : selected.length
         ? hostText("当前 Runtime 已解析到可用模型", "Available models resolved by the current Runtime")
         : snapshot ? hostText("当前 Runtime 未返回该供应商的可用模型", "The current Runtime returned no available models for this provider")
           : hostText("已读取配置；当前 Runtime 可用性未验证", "Configuration loaded; current Runtime availability is unverified"),
     };
   });
-  providers.push(...providersFromAvailable([...available], new Set(providers.map(provider => provider.id)), new Set(), new Set(config.loginProviders.filter(provider => provider.authenticated).map(provider => provider.id))));
+  const authenticated = new Set(config.loginProviders.filter(provider => provider.authenticated).map(provider => provider.id));
+  for (const [id, models] of byProvider) providers.push(nativeProvider(id, authenticated, models));
   const roles = config.roles.map(({ issue: _issue, ...role }) => {
     if (!snapshot || snapshot.truncated || !role.primary || bySelector.has(role.primary)) return role;
     return { ...role, issue: { kind: "model-missing" as const, detail: hostText(`${role.primary} 当前不在可用模型列表中`, `${role.primary} is not currently in the available models list`) } };
@@ -1356,7 +1348,7 @@ export function withRuntimeModels(config: ModelConfigReadModel, snapshot?: Pick<
       return { ...provider, ...(engine && { engine }), ...(icon && { icon }) };
     }), roles, availableModels: available,
     availability: snapshot
-      ? { status: "verified", source: "runtime", sessionId: snapshot.sessionId, version: snapshot.version, total: snapshot.total, truncated: snapshot.truncated }
+      ? { status: "verified", source: "runtime", sessionId: snapshot.sessionId, version: snapshot.version, total: snapshot.total - (reported.length - available.length), truncated: snapshot.truncated }
       : { status: "unverified", source: "none", reason: reason ?? hostText("尚未从当前 Runtime 验证模型可用性", "Model availability has not been verified by the current Runtime") },
   };
 }
@@ -2032,8 +2024,14 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       // This is configuration, not a second model registry. Only the facade's
       // live Runtime snapshot may populate availableModels or diagnose a role.
       const providerIcons = stringMapOf(file.root.providerIcons);
-      const providers = Object.keys(providersMap).map((id) => {
-        const record = providerFromYaml(id, asRecord(providersMap[id]) ?? {}, [], disabled, authenticated);
+      const ids = Object.keys(providersMap);
+      for (const id of disabled) {
+        if (!Object.hasOwn(providersMap, id) && (catalogProviders.has(id) || presetById(id))) ids.push(id);
+      }
+      const providers = ids.map((id) => {
+        const record = Object.hasOwn(providersMap, id)
+          ? providerFromYaml(id, asRecord(providersMap[id]) ?? {}, [], disabled, authenticated)
+          : nativeProvider(id, authenticated, "disabled");
         const icon = providerIcons?.[id];
         return icon ? { ...record, icon } : record;
       });

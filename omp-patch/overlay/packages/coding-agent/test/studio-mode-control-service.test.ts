@@ -666,12 +666,6 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		expect(
 			parseStudioRequest({
 				...base,
-				operation: { kind: "session.tree.branch", targetId: "entry-1" },
-			}).operation.kind,
-		).toBe("session.tree.branch");
-		expect(
-			parseStudioRequest({
-				...base,
 				operation: { kind: "mode.plan.review.respond", decision: "compact" },
 			}).operation,
 		).toMatchObject({ kind: "mode.plan.review.respond", decision: "compact" });

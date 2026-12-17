@@ -14,7 +14,7 @@ import { useOpenFile } from "../files/fileLinks";
 import { FileCloseDialog } from "../files/FileCloseDialog";
 import type { FileViewerActions } from "../files/fileActions";
 import { FileViewerSettings, OfficeComponentSettings } from "../files/FileViewerSettings";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import "../styles/tokens.css";
 import "../styles/base.css";
 import "../styles/components.css";
@@ -35,7 +35,7 @@ function Harness({ onToggleLanguage }: { onToggleLanguage: () => void }) {
   return <div data-dock-workbench style={{ minHeight: "100vh", background: "var(--bg)", color: "var(--text)", padding: 20 }}>
     <header style={{ display: "flex", gap: 12, alignItems: "center" }}><strong>{zh ? "文件窗口验收" : "File viewer acceptance"}</strong><button className="btn outline" onClick={() => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; }}>{zh ? "切换主题" : "Toggle theme"}</button><button className="btn outline" onClick={onToggleLanguage}>{zh ? "English" : "中文"}</button><button className="btn outline" onClick={() => setSettings(value => !value)}>{zh ? "设置" : "Settings"}</button></header>
     <nav style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "18px 0" }}>{["README.md", "src/main.ts", "package.json", "report.pdf", "image.svg", "usage.csv", "report.xlsx", "sound.wav", "clip.webm", "report.docx", "slides.pptx"].map(path => <button className="btn small outline" key={path} onClick={() => open({ path, workspaceId: "files-qa" })}>{path}</button>)}</nav>
-    <MarkdownText preset="file-preview" text={'[打开代码](src/main.ts:2) 和行内文件路径 `README.md`。'} />
+    <ContentView preset="file-preview" text={'[打开代码](src/main.ts:2) 和行内文件路径 `README.md`。'} />
     <p data-testid="composer-context">Composer: {context || (zh ? "（空）" : "(empty)")}</p>
     {settings ? <div style={{ maxWidth: 900 }}><FileViewerSettings /><OfficeComponentSettings /></div> : null}
     <aside style={{ position: "absolute", right: 0, top: 150, width: 440, height: "calc(100vh - 150px)" }}><DockGroupRegion region="right" visible /></aside>

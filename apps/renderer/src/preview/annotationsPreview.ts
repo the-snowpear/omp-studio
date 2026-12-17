@@ -69,6 +69,4 @@ export function getPreviewAnnotationBundle(zh = isZh()): AnnotationBundle {
   };
 }
 
-export const PREVIEW_ANNOTATION_FILE = getPreviewAnnotationFile();
-export const PREVIEW_ANNOTATION_DIFF = getPreviewAnnotationDiff();
 export const PREVIEW_ANNOTATION_BUNDLE: AnnotationBundle = getPreviewAnnotationBundle();

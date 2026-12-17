@@ -167,24 +167,6 @@ export type DictationOperation =
 			configurationId: string;
 	  }
 	| {
-			kind: "dictation.status";
-			sessionId: string;
-	  }
-	| {
-			kind: "dictation.prepare";
-			sessionId: string;
-	  }
-	| {
-			kind: "dictation.start";
-			sessionId: string;
-			audioId: string;
-	  }
-	| {
-			kind: "dictation.stop";
-			sessionId: string;
-			audioId: string;
-	  }
-	| {
 			kind: "dictation.cancel";
 			sessionId: string;
 			audioId: string;
@@ -193,22 +175,10 @@ export type DictationOperation =
 export interface DictationResultMap {
 	"dictation.inspect": DictationConfiguration;
 	"dictation.open": DictationChannel;
-	"dictation.status": DictationState;
-	"dictation.prepare": DictationState;
-	"dictation.start": DictationState;
-	"dictation.stop": DictationState;
 	"dictation.cancel": DictationState;
 }
 
-export const DICTATION_KINDS = [
-	"dictation.inspect",
-	"dictation.open",
-	"dictation.status",
-	"dictation.prepare",
-	"dictation.start",
-	"dictation.stop",
-	"dictation.cancel",
-] as const;
+export const DICTATION_KINDS = ["dictation.inspect", "dictation.open", "dictation.cancel"] as const;
 
 export function isDictationKind(kind: string): kind is DictationOperation["kind"] {
 	return (DICTATION_KINDS as readonly string[]).includes(kind);

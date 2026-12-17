@@ -20,9 +20,6 @@ import type { StudioSessionTelemetry } from "./bridge-protocol";
 import type { GenerationSpeedTelemetry, ReportedCredits, SessionCopilotCredits } from "./generated/contracts/telemetry";
 import { buildGenerationSpeedTelemetry } from "./generation-speed";
 
-/** Hidden CLI argument handled by `cli.ts` before command dispatch. */
-export const STUDIO_SESSION_TELEMETRY_PROBE_ARG = "--studio-session-telemetry-probe";
-
 /**
  * Minimal read-only session surface consumed by the telemetry builder. The
  * live projector satisfies it with its `AgentSession`; the offline probe

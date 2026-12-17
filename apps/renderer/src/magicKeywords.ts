@@ -236,14 +236,6 @@ export function containsMagicKeyword(text: string, keyword: MagicKeywordId): boo
   return keywordInProse(text, magicKeywordRegex(keyword));
 }
 
-/** Cheap gate: substring probe then prose-aware check. */
-export function hasMagicKeyword(text: string): boolean {
-  if (!MAGIC_KEYWORDS.some(keyword => text.includes(keyword))) {
-    return false;
-  }
-  return MAGIC_KEYWORDS.some((keyword) => containsMagicKeyword(text, keyword));
-}
-
 /** All prose matches, sorted by start; overlapping later keywords skipped. */
 export function findMagicKeywordMatches(text: string): MagicKeywordMatch[] {
   if (!MAGIC_KEYWORDS.some(keyword => text.includes(keyword))) {

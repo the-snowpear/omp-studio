@@ -93,7 +93,3 @@ export const BACKGROUND_PRESETS: readonly BackgroundPreset[] = [
     luma: 0.6,
   },
 ];
-
-export function findBackgroundPreset(id: string): BackgroundPreset | undefined {
-  return BACKGROUND_PRESETS.find((preset) => preset.id === id);
-}

@@ -20,10 +20,6 @@ const LIGHT_LAYERS: Readonly<Record<LightLevel, string>> = {
   vivid: "vivid std soft",
 };
 
-export function lightAttributeValue(level: LightLevel): string {
-  return LIGHT_LAYERS[level];
-}
-
 export function applyLightLevel(root: Element, level: LightLevel): void {
   const value = LIGHT_LAYERS[level];
   if (root.getAttribute(LIGHT_ATTRIBUTE) !== value) root.setAttribute(LIGHT_ATTRIBUTE, value);

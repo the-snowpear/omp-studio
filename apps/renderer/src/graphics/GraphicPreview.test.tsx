@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GraphicResult } from "./graphic-types";
 import { GraphicPreview } from "./GraphicPreview";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 
 vi.mock("./GraphicScene", async () => {
   const { useEffect } = await import("react");
@@ -81,7 +81,7 @@ it("waits for the conversation scroll to settle before mounting a completed 3D r
 });
 
 it("keeps a generated numeric chart across scrolling and hide/show", async () => {
-  render(<MarkdownText text={"| Model | Latency |\n| --- | ---: |\n| A | 10 ms |\n| B | 20 ms |"} />);
+  render(<ContentView text={"| Model | Latency |\n| --- | ---: |\n| A | 10 ms |\n| B | 20 ms |"} />);
   act(() => Observer.all[0]!.show(true));
   await settle();
   act(() => ParserWorker.all[0]!.finish({ ok: true, figure: { svg: "<svg/>", alt: "Latency" } }));

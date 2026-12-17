@@ -34,8 +34,6 @@ import type { LiveAudioState } from "./live-audio";
 
 import type { ShellVizPreferences, ShellVizPresentation } from "./shell-view";
 
-import type { RuntimeFeatureResultMap } from "./runtime-features";
-
 import type { InteractionForm } from "./forms";
 
 import type { AgentPeersResult } from "./agents-jobs";
@@ -135,6 +133,33 @@ export const WORKBENCH_VIEW_KINDS = [
 	"models.presets.list",
 	"search.credentials.list",
 	"worktrees.session.create.status",
+	"skillshare.status",
+	"skillshare.home",
+	"skillshare.search",
+	"skillshare.package",
+	"skillshare.installed",
+	"skillshare.tokens",
+	"skillshare.action",
+	"templates.list",
+	"templates.get",
+	"mcp.runtime.status",
+	"media.models",
+	"media.list",
+	"services.list",
+	"services.logs",
+	"services.leftovers.list",
+	"runtime.models.list",
+	"session.budget.get",
+	"session.tier.get",
+	"session.skills.list",
+	"session.queue.get",
+	"session.sampling.get",
+	"session.accounts.oauth.list",
+	"skills.managed.list",
+	"advisors.config.get",
+	"benchmarks.accounts.read",
+	"live.audio.status",
+	"preferences.features.get",
 ] as const;
 
 export type WorkbenchViewKind = (typeof WORKBENCH_VIEW_KINDS)[number];
@@ -348,10 +373,24 @@ export interface RuntimeViewResultMap
 	"interaction.form.read": {
 		form: InteractionForm;
 	};
-	"agent.spawn.options.read": RuntimeFeatureResultMap["agent.spawn.options"];
+	"agent.spawn.options.read": {
+		stepsAdvertised: boolean;
+		autoParallel: "off" | "suggest" | "on";
+		effortSelection: boolean;
+		modelSelection: boolean;
+		maxEffort: string;
+		models: Array<{
+			selector: string;
+			name: string;
+			thinkingLevels: readonly string[];
+		}>;
+	};
 	"agent.messages.list": StudioAgentMessages;
 	"agent.peers.list": AgentPeersResult;
-	"session.lease.read": RuntimeFeatureResultMap["session.lease.inspect"];
+	"session.lease.read": {
+		held: string[];
+		unknown: string[];
+	};
 	"extensions.links.list": {
 		schemes: string[];
 	};

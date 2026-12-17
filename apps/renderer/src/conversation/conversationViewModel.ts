@@ -167,7 +167,6 @@ export function resetConversation(generation: number, identity: ConversationIden
 export function messageText(item: ConversationMessageItem): string { return item.content.filter((block): block is Extract<ConversationContentBlock, { type: "text" }> => block.type === "text").map((block) => block.text).join("\n"); }
 export function jsonRecord(value: JsonValue | undefined): { readonly [key: string]: JsonValue } | undefined { return value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value) ? value as { readonly [key: string]: JsonValue } : undefined; }
 export function jsonString(value: JsonValue | undefined): string | undefined { return typeof value === "string" ? value : undefined; }
-export function formatJson(value: JsonValue): string { return JSON.stringify(value, null, 2); }
 
 function containsMcp(value: JsonValue | undefined): boolean {
   const data = jsonRecord(value);

@@ -88,17 +88,8 @@ import type { SessionRestoreOperation, SessionRestoreResultMap } from "./session
 import { RUNTIME_QUEUE_KINDS } from "./runtime-queue";
 import type { RuntimeQueueOperation, RuntimeQueueResultMap } from "./runtime-queue";
 
-import { NATIVE_PREFERENCE_KINDS } from "./native-preferences";
-import type { NativePreferenceOperation, NativePreferenceResultMap } from "./native-preferences";
-
-import { RATCHET_OPERATION_KINDS } from "./ratchet";
-import type { RatchetOperation, RatchetResultMap } from "./ratchet";
-
 import { COMPUTER_WORKSPACE_COMMAND_KINDS } from "./computer-workspace";
 import type { ComputerWorkspaceCommand, ComputerWorkspaceResultMap } from "./computer-workspace";
-
-import { COMPUTER_OBSERVATION_KINDS } from "./computer-observation";
-import type { ComputerObservationOperation, ComputerObservationResultMap } from "./computer-observation";
 
 import { BROWSER_OBSERVATION_KINDS } from "./browser-observation";
 import type { BrowserObservationOperation, BrowserObservationResultMap } from "./browser-observation";
@@ -126,9 +117,6 @@ import type { BenchmarkOperation, BenchmarkResultMap } from "./benchmarks";
 
 import { RUNTIME_CATALOG_OPERATION_KINDS } from "./runtime-catalog";
 import type { RuntimeCatalogOperation, RuntimeCatalogResultMap } from "./runtime-catalog";
-
-import { JUDGMENT_OPERATION_KINDS } from "./judgments";
-import type { JudgmentOperation, JudgmentResultMap } from "./judgments";
 
 import { RUNTIME_FEATURE_KINDS, RUNTIME_FEATURE_READ_KINDS } from "./runtime-features";
 import type { RuntimeFeatureOperation, RuntimeFeatureResultMap } from "./runtime-features";
@@ -300,14 +288,11 @@ export type WorkbenchOperation =
 	| AgentModelOperation
 	| SessionRestoreOperation
 	| RuntimeQueueOperation
-	| NativePreferenceOperation
 	| FeatureSettingsOperation
 	| SessionPortabilityOperation
 	| SessionCompressionOperation
 	| SessionWorktreeOperation
 	| NativePlanReviewOperation
-	| RatchetOperation
-	| ComputerObservationOperation
 	| ComputerWorkspaceCommand
 	| BrowserObservationOperation
 	| DisassemblerOperation
@@ -318,7 +303,6 @@ export type WorkbenchOperation =
 	| MediaOperation
 	| BenchmarkOperation
 	| RuntimeCatalogOperation
-	| JudgmentOperation
 	| AnnotationOperation
 	| RuntimeFeatureOperation
 	| {
@@ -429,14 +413,11 @@ export interface WorkbenchResultMap
 		AgentModelResultMap,
 		SessionRestoreResultMap,
 		RuntimeQueueResultMap,
-		NativePreferenceResultMap,
 		FeatureSettingsResultMap,
 		SessionPortabilityResultMap,
 		SessionCompressionResultMap,
 		SessionWorktreeResultMap,
 		NativePlanReviewResultMap,
-		RatchetResultMap,
-		ComputerObservationResultMap,
 		Pick<ComputerWorkspaceResultMap, ComputerWorkspaceCommand["kind"]>,
 		BrowserObservationResultMap,
 		DisassemblerResultMap,
@@ -444,7 +425,6 @@ export interface WorkbenchResultMap
 		SkillshareResultMap,
 		LiveAudioResultMap,
 		AnnotationResultMap,
-		JudgmentResultMap,
 		RuntimeCatalogResultMap,
 		BenchmarkResultMap,
 		MediaResultMap,
@@ -543,14 +523,11 @@ export const WORKBENCH_OPERATION_KINDS = [
 	...AGENT_MODEL_KINDS,
 	...SESSION_RESTORE_KINDS,
 	...RUNTIME_QUEUE_KINDS,
-	...NATIVE_PREFERENCE_KINDS,
 	...FEATURE_SETTINGS_KINDS,
 	...SESSION_PORTABILITY_KINDS,
 	...SESSION_COMPRESSION_KINDS,
 	...SESSION_WORKTREE_KINDS,
 	...NATIVE_PLAN_REVIEW_KINDS,
-	...RATCHET_OPERATION_KINDS,
-	...COMPUTER_OBSERVATION_KINDS,
 	...COMPUTER_WORKSPACE_COMMAND_KINDS,
 	...BROWSER_OBSERVATION_KINDS,
 	...DISASSEMBLER_KINDS,
@@ -560,7 +537,6 @@ export const WORKBENCH_OPERATION_KINDS = [
 	...MEDIA_OPERATION_KINDS,
 	...BENCHMARK_OPERATION_KINDS,
 	...RUNTIME_CATALOG_OPERATION_KINDS,
-	...JUDGMENT_OPERATION_KINDS,
 	...ANNOTATION_OPERATION_KINDS,
 	...RUNTIME_FEATURE_KINDS,
 	"accounts.status",
@@ -615,7 +591,6 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"session.compaction.status",
 	"worktrees.session.create.status",
 	"worktrees.session.create.cancel",
-	"preferences.native.get",
 	...FEATURE_SETTINGS_READ_KINDS,
 	"session.portability.status",
 	"maintenance.compression.status",
@@ -623,13 +598,6 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"worktrees.session.startPolicy",
 	"worktrees.session.resume.list",
 	"mode.plan.review.details",
-	"ratchet.list",
-	"ratchet.read",
-	"ratchet.stop",
-	"computer.status",
-	"computer.capture",
-	"computer.stop",
-	"computer.observe.release",
 	"browser.tabs.get",
 	"browser.observe.prepare",
 	"browser.managed.prepare",
@@ -656,16 +624,12 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"media.list",
 	"media.read",
 	"benchmarks.accounts.read",
-	"benchmarks.list",
-	"benchmarks.read",
 	"templates.list",
 	"templates.get",
 	"templates.prepare",
 	"mcp.runtime.status",
 	"mcp.runtime.list",
 	"mcp.runtime.describe",
-	"judgments.list",
-	"judgments.read",
 	...ANNOTATION_OPERATION_KINDS,
 	...RUNTIME_FEATURE_READ_KINDS,
 	"accounts.status",

@@ -1,6 +1,6 @@
 import type { AgentSessionEvent } from "../../session/agent-session-events";
 import type { SessionManager } from "../../session/session-manager";
-import { isHarnessInjectedUserMessage, publicConversationRole } from "./conversation-visibility";
+import { isHarnessInjectedUserMessage, publicConversationRole } from "../generated/contracts/transcript-projection";
 
 import { registerSessionEntryIdentityFactory, type StudioAgentSessionEvent } from "../../thread/session-publisher";
 

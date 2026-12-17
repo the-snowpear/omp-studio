@@ -113,8 +113,6 @@ export function getPreviewMediaDetail(zh = isZh()): MediaDetail {
   };
 }
 
-export const PREVIEW_MEDIA_DETAIL: MediaDetail = getPreviewMediaDetail();
-
 export function getPreviewMediaDetails(zh = isZh()): MediaDetail[] {
   return [
     getPreviewMediaDetail(zh),
@@ -223,5 +221,3 @@ const PREVIEW_MEDIA_DETAILS_REST: MediaDetail[] = [
     ],
   },
 ];
-
-export const PREVIEW_MEDIA_DETAILS: MediaDetail[] = getPreviewMediaDetails();

@@ -9,4 +9,3 @@
 .browser-download-warnings { display: flex; flex-basis: 100%; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; color: var(--text-3); font-size: var(--fs-11); overflow-wrap: anywhere; }
 .browser-download-warnings:empty { display: none; }
 .browser-download-warnings .chip { max-width: 100%; white-space: normal; }
-.browser-legacy-inspection { padding: 12px; border: 1px solid var(--border); border-radius: var(--r-6); }

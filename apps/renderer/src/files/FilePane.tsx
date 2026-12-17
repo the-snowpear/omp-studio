@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import type { WorkspaceId } from "@omp-studio/client-contract";
 import type { FilePanelDescriptor, FileViewMode } from "../dock/types";
 import type { FileResource } from "../../../desktop/src/file-viewer-shared";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import { GitPatch } from "../git/GitPatch";
 import { repositoryPathForWorkspaceFile } from "../git/workspacePaths";
 import { DiffDisplayMode } from "../conversation/ChangesPanel";
@@ -178,7 +178,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     ...(showsEditor ? [{ kind: "sep", id: "s3" }, { kind: "zoom", id: "zoom", value: prefs.fontSize, onChange: setFont }] as FileMenuEntry[] : []),
   ];
 
-  const markdown = useMemo(() => <FileDocumentContext.Provider value={{ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, basePath: descriptor.path, preview, ...(descriptor.source ? { source: descriptor.source } : {}) }}><MarkdownText preset="file-preview" text={state.text} /></FileDocumentContext.Provider>,
+  const markdown = useMemo(() => <FileDocumentContext.Provider value={{ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, basePath: descriptor.path, preview, ...(descriptor.source ? { source: descriptor.source } : {}) }}><ContentView preset="file-preview" text={state.text} /></FileDocumentContext.Provider>,
     [state.text, descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, preview]);
   const editor = (onScrollRatio?: (ratio: number) => void) => state.loaded
     ? <TextEditor viewId={id} session={session} descriptor={descriptor} onViewState={onViewState} readOnly={!state.file.writable} wrap={prefs.wrap} fontSize={prefs.fontSize} gitMarks={gitMarks} commands={commands} onScrollRatio={onScrollRatio} />

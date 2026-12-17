@@ -76,9 +76,8 @@ export function AccountStatusPane({
     let active = true;
     const current = pinEpoch.current;
     void (async () => {
-      const accepted = await client.command("session.accounts.oauth.list", { sessionId: sessionId! });
-      const response = await waitReceipt<{ result: SessionOAuthAccountsReadModel }>(client, accepted.requestId);
-      if (active && current === pinEpoch.current) setOauth(response.result);
+      const result = await readWorkbench(client, "session.accounts.oauth.list", { sessionId: sessionId! }, capabilities);
+      if (active && current === pinEpoch.current) setOauth(result);
     })().catch(cause => { if (active && current === pinEpoch.current) setPinError(cause); });
     const unsubscribe = client.subscribe?.({ scope: "runtime" }, event => {
       if (event.kind !== "snapshot" || event.snapshot.sessionId !== sessionId) return;

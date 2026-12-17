@@ -10,7 +10,14 @@ import { LiveElapsed } from "./tools/LiveElapsed";
 import { CardActions } from "./tools/CardActions";
 import { ToolViewport, toolDuration } from "./tools/ToolCardFrame";
 import { normalizeToolEnvelope } from "./tools/envelope";
-import { MarkdownText } from "./markdown";
+import { ContentView } from "../content";
+import { batchSummary, chainItemDetail, stripMarkdownForSummary } from "./tools/batchMeta";
+import { collectAgents, resolveSubagentHubTarget, subagentCardKey, saPill, type SubagentHubTarget, type SubagentView } from "./subagentMeta";
+import { isAskPending } from "./askMeta";
+import { toolHeaderFileTarget } from "./filePathMeta";
+import { statusLabel, toolIcon, toolKind, toolLabel, type ThinkView } from "./tools/registry";
+import { toolDiffStats } from "./tools/extractChanges";
+import { toolImages } from "./toolMedia";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewAgentDisplay } from "../preview/agentDockPreview";
 import { useI18n } from "../i18n";
@@ -20,26 +27,6 @@ import { useSubagentHoverPreview } from "./SubagentHoverContext";
 import { MOTION_MS, MOTION_SLACK_MS } from "../motion";
 import { useToolFileLink } from "../files/fileLinks";
 import { ToolImageThumbs, type ToolImageEntry } from "./ToolImageThumbs";
-import {
-  batchSummary,
-  chainItemDetail,
-  collectAgents,
-  resolveSubagentHubTarget,
-  subagentCardKey,
-  isAskPending,
-  toolHeaderFileTarget,
-  saPill,
-  statusLabel,
-  stripMarkdownForSummary,
-  toolDiffStats,
-  toolIcon,
-  toolImages,
-  toolKind,
-  toolLabel,
-  type SubagentHubTarget,
-  type SubagentView,
-  type ThinkView,
-} from "./toolMeta";
 
 function SubagentStrip({
   tools,
@@ -248,7 +235,7 @@ function ThinkText({ text, duration, streaming, follow, mounted, truncated }: {
     <ToolViewport className={raised ? "think-scroll is-raised" : "think-scroll"} follow={follow && mounted}>
       {mounted && <>
         {truncated && <TruncationMark />}
-        <MarkdownText preset="tool-output" text={text} streaming={streaming} historical={!streaming} />
+        <ContentView preset="tool-output" text={text} streaming={streaming} historical={!streaming} />
       </>}
     </ToolViewport>
     {window}

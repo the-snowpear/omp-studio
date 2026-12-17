@@ -257,12 +257,6 @@ export class RuntimeFacade {
         const result = await session.readContext({ kind: request.queryName, ...request.input } as ContextViewOperation);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
-      case "prediction.query": {
-        const input = (request as ClientQueryRequest<"prediction.query">).input;
-        const session = this.runtimeSession();
-        if (!session) throw unavailableError("Prediction requires a connected Runtime");
-        return { ok: true, queryName: request.queryName, result: await session.predict(input) } as ClientQueryResponse;
-      }
       case "environment.get": {
         const result = await this.#queryEnvironment();
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;

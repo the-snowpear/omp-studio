@@ -11,6 +11,3 @@ export function getPreviewWebMcp(zh = isZh()): StudioWebMcpCatalog {
 export function getPreviewWebMcpResult(zh = isZh()): WebMcpInvokeResult {
   return { ok: true, untrusted: true, result: { title: zh ? "浏览器 · 使用说明" : "Browser · User guide", section: zh ? "网页工具与控制权" : "Web tools and control", matches: 3 } };
 }
-
-export const PREVIEW_WEBMCP: StudioWebMcpCatalog = getPreviewWebMcp();
-export const PREVIEW_WEBMCP_RESULT: WebMcpInvokeResult = getPreviewWebMcpResult();

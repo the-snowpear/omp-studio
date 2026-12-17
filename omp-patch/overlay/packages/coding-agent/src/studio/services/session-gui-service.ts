@@ -1,29 +1,14 @@
-import { randomUUID } from "node:crypto";
 import { realizesPriorityServiceTier, serviceTierFamily, shouldSendServiceTier } from "@oh-my-pi/pi-ai";
 import { MANAGED_SKILLS_PROVIDER_ID } from "../../autolearn/managed-skills";
 import { cfgProvidersAnthropicSlowMode } from "../../session/settings";
 import type { AgentSession } from "../../session/agent-session";
-import type {
-	QueueTakeback,
-	SessionQueueItem,
-	QueueImageAsset,
-	SessionGuiOperation,
-	SessionTierState,
-} from "../session-gui-protocol";
-import { StudioMediaFiles } from "./media-files";
+import type { SessionGuiOperation, SessionTierState } from "../session-gui-protocol";
 import { SessionControlError } from "./session-control-service";
 import { runtimeText } from "../locale";
 
 /** Live reads and identity-fenced mutations of the current Runtime session. */
 export class StudioSessionGuiService {
-	#recoveries = new Map<string, { sessionId: string; item: SessionQueueItem; result: QueueTakeback }>();
-
-	constructor(
-		readonly session: AgentSession,
-		readonly files = process.env.OMP_STUDIO_MEDIA_ROOT
-			? new StudioMediaFiles(process.env.OMP_STUDIO_MEDIA_ROOT)
-			: undefined,
-	) {}
+	constructor(readonly session: AgentSession) {}
 	tier(): SessionTierState {
 		const model = this.session.model;
 		const family = model ? serviceTierFamily(model) : undefined;
@@ -58,76 +43,6 @@ export class StudioSessionGuiService {
 		if (operation.sessionId !== this.session.sessionId)
 			throw new SessionControlError("INVALID_ARGUMENT", "Session changed; refresh before retrying");
 		switch (operation.kind) {
-			case "session.queue.list": {
-				const items = [
-					...this.session.getStudioQueueSnapshot(),
-					...Array.from(this.#recoveries.values())
-						.filter(row => row.sessionId === operation.sessionId)
-						.map(row => row.item),
-				];
-				return {
-					sessionId: operation.sessionId,
-					items: items.slice(operation.offset ?? 0, (operation.offset ?? 0) + 100),
-					total: items.length,
-					followUpMode: this.session.followUpMode,
-					steeringMode: this.session.steeringMode,
-				};
-			}
-			case "session.queue.ack":
-			case "session.queue.remove": {
-				const recovery = this.#recoveries.get(operation.id);
-				if (recovery?.sessionId === operation.sessionId) {
-					await this.files?.removeJob(operation.sessionId, randomUUID(), recovery.result.images);
-					this.#recoveries.delete(operation.id);
-					return { removed: true };
-				}
-				return {
-					removed:
-						operation.kind === "session.queue.remove" && this.session.removeStudioQueuedMessage(operation.id),
-				};
-			}
-			case "session.queue.steer":
-				return { removed: this.session.steerStudioQueuedMessage(operation.id) };
-			case "session.queue.takeback": {
-				const recovery = this.#recoveries.get(operation.id);
-				if (recovery?.sessionId === operation.sessionId) return structuredClone(recovery.result);
-				if (this.#recoveries.size >= 100)
-					throw new SessionControlError("COMMAND_BLOCKED", "Restore or discard pending recovered drafts first");
-				const item = this.session.getStudioQueueSnapshot().find(item => item.id === operation.id);
-				const draft = this.session.getStudioQueueDraft(operation.id);
-				if (!draft || !item) return { removed: false, images: [] };
-				if (draft.images?.length && !this.files)
-					throw new SessionControlError("COMMAND_BLOCKED", "Private attachment channel unavailable");
-				const images: QueueImageAsset[] = [];
-				try {
-					for (const [index, image] of (draft.images ?? []).entries())
-						images.push({
-							...(await this.files!.outputBytes(
-								{ name: `image-${index + 1}`, kind: "image", mimeType: image.mimeType },
-								Buffer.from(image.data, "base64"),
-								operation.sessionId,
-							)),
-							kind: "image",
-						});
-					if (
-						operation.sessionId !== this.session.sessionId ||
-						!this.session.removeStudioQueuedMessage(operation.id)
-					) {
-						await this.files?.removeJob(operation.sessionId, randomUUID(), images);
-						return { removed: false, images: [] };
-					}
-					const result: QueueTakeback = { removed: true, recoveryId: operation.id, text: draft.text, images };
-					this.#recoveries.set(operation.id, {
-						sessionId: operation.sessionId,
-						item: { ...item, state: "recovering" },
-						result,
-					});
-					return structuredClone(result);
-				} catch (error) {
-					await this.files?.removeJob(operation.sessionId, randomUUID(), images);
-					throw error;
-				}
-			}
 			case "session.tier.get":
 				return this.tier();
 			case "session.tier.set": {

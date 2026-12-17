@@ -6,7 +6,7 @@ import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_PROCESS_DIAGNOSTICS, previewDebugCapture } from "../preview/diagnosticsPreview";
-import type { NativePreferencesContext } from "../settings/NativePreferencesPane";
+import type { NativePreferencesContext } from "../settings/nativeContext";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 
 const CAPTURES: readonly ProcessCaptureKind[] = ["profile", "report", "memory"];

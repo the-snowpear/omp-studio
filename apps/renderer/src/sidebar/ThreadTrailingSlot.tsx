@@ -1,6 +1,6 @@
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
-import { resolveThreadTrailingState, trailingHoverMode, type ThreadTrailingState } from "./threadTrailing";
+import type { ThreadTrailingState } from "./threadTrailing";
 import { THREAD_WAIT_TONE } from "./threadWait";
 
 const CHIP_VISUAL = {
@@ -32,20 +32,5 @@ export function ThreadTrailingSlot({ state }: ThreadTrailingSlotProps) {
     <span className={`t-wait chip ${visual.tone} xs`} role="status" aria-label={label}>
       {label}
     </span>
-  );
-}
-
-/** Keep the row in its tree slot without live menus, drag or resume handlers. */
-export function ArchivingThreadRow({ title, leaving }: { title: string; leaving: boolean }) {
-  const state = resolveThreadTrailingState({ archiving: true });
-  return (
-    <div className={`thread-row is-archiving${leaving ? " is-leaving" : ""}`} data-trailing-hover={trailingHoverMode(state)}
-      onContextMenu={event => event.preventDefault()}>
-      <button type="button" className="thread" disabled aria-busy="true">
-        <span className="t-gutter" />
-        <span className="t-title"><span className="t-scroll">{title}</span></span>
-        <ThreadTrailingSlot state={state} />
-      </button>
-    </div>
   );
 }

@@ -134,7 +134,3 @@ export function getContentGalleryShell(zh = isZh()): string {
     galleryFence("shell", "$ git status --short\n M README.md"), galleryFence("text", "PASS renderer\n0 errors · exit 0"),
   ].join("\n\n");
 }
-
-export const CONTENT_GALLERY_REFERENCES = getContentGalleryReferences();
-export const CONTENT_GALLERY_MARKDOWN = getContentGalleryMarkdown();
-export const CONTENT_GALLERY_SHELL = getContentGalleryShell();

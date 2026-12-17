@@ -132,7 +132,6 @@ function fakeWorkerFactory(state: {
 
 function createHarness(
   maxResidentSessions?: number,
-  idleWorkerTtlMs = 10 * 60_000,
   beforeStart?: (sessionId: string, signal: AbortSignal) => Promise<void>,
   workspaces?: DesktopRuntimeSessionPortOptions["workspaces"],
 ) {
@@ -153,7 +152,6 @@ function createHarness(
   };
   const port = createDesktopRuntimeSessionPort({
     ...(maxResidentSessions === undefined ? {} : { maxResidentSessions }),
-    idleWorkerTtlMs,
     ownerId: "broker-test",
     sessionLeaseStore: new InMemorySessionLeaseStore(),
     workerPortFactory: fakeWorkerFactory(state, beforeStart),
@@ -167,7 +165,7 @@ function createHarness(
 
 test("scoped context launches overlap and read-only resident lookups stay unblocked", async () => {
   const started = deferred<void>(), release = deferred<void>();
-  const h = createHarness(3, 10 * 60_000, async sessionId => {
+  const h = createHarness(3, async sessionId => {
     if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
   });
   try {
@@ -221,7 +219,7 @@ test("a slow start renews its lease, stops on ownership loss and cannot publish 
 
 test("blocked foreground startup lets another context and stricter approvals through", async () => {
   const entered = deferred(), release = deferred();
-  const { port, state } = createHarness(4, undefined, async id => {
+  const { port, state } = createHarness(4, async id => {
     if (id === "fresh-2") { entered.resolve(); await release.promise; }
   });
   try {
@@ -250,7 +248,7 @@ test("blocked foreground startup lets another context and stricter approvals thr
 
 test("a late foreground launch is retired when a different project wins selection", async () => {
   const entered = deferred(), release = deferred();
-  const { port, state } = createHarness(4, undefined, async id => {
+  const { port, state } = createHarness(4, async id => {
     if (id === "fresh-2") { entered.resolve(); await release.promise; }
   });
   try {
@@ -267,7 +265,7 @@ test("a late foreground launch is retired when a different project wins selectio
 
 test("a single cancelled startup cannot take the foreground or retire a sibling", async () => {
   const entered = deferred(), release = deferred();
-  const { port, state } = createHarness(3, undefined, async id => {
+  const { port, state } = createHarness(3, async id => {
     if (id === "cold") { entered.resolve(); await release.promise; }
   });
   try {
@@ -286,7 +284,7 @@ test("a single cancelled startup cannot take the foreground or retire a sibling"
 
 test("pending Worker launches reserve resident capacity before their startup completes", async () => {
   const started = deferred<void>(), release = deferred<void>();
-  const h = createHarness(2, 10 * 60_000, async sessionId => {
+  const h = createHarness(2, async sessionId => {
     if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
   });
   try {
@@ -305,7 +303,7 @@ test("pending Worker launches reserve resident capacity before their startup com
 
 test("stop cancels a pending context startup without waiting for its Worker start promise", async () => {
   const started = deferred<void>();
-  const h = createHarness(3, 10 * 60_000, async (sessionId, signal) => {
+  const h = createHarness(3, async (sessionId, signal) => {
     if (sessionId === "fresh-2") {
       started.resolve();
       await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
@@ -748,7 +746,7 @@ test("a same-directory context adopts the current registry identity without repl
 test("Windows case-only directory rename and project re-registration preserve the resident session", { skip: process.platform !== "win32" }, async () => {
   const profileDirectory = await mkdtemp(join(tmpdir(), "omp-project-reregister-"));
   const registry = new WorkspaceRegistry(join(profileDirectory, "workspaces.json"));
-  const { port, state } = createHarness(undefined, undefined, undefined, registry);
+  const { port, state } = createHarness(undefined, undefined, registry);
   const originalPath = join(profileDirectory, "ProjectCase"), currentPath = join(profileDirectory, "projectcase");
   try {
     await mkdir(originalPath);
@@ -773,7 +771,7 @@ test("Windows case-only directory rename and project re-registration preserve th
 for (const removed of [false, true]) test(`restart restoration ${removed ? "does not resurrect a removed project" : "resolves a re-registered project instead of its saved id"}`, async () => {
   const profileDirectory = await mkdtemp(join(tmpdir(), "omp-restore-workspace-"));
   const registry = new WorkspaceRegistry(join(profileDirectory, "workspaces.json"));
-  const { port, state } = createHarness(undefined, undefined, undefined, registry);
+  const { port, state } = createHarness(undefined, undefined, registry);
   try {
     const projectPath = join(profileDirectory, "project"), fallbackPath = join(profileDirectory, "fallback");
     await mkdir(projectPath); await mkdir(fallbackPath);
@@ -1555,7 +1553,7 @@ test("default Worker residency has no application-level count cap", async () => 
 });
 
 test("completed idle background Workers remain attached while Runtime owns parking", async () => {
-  const { port, state } = createHarness(undefined, 20);
+  const { port, state } = createHarness();
   await port.start(context);
   await port.switchSession?.({ kind: "resume", sessionId: "session-b" });
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -1565,7 +1563,7 @@ test("completed idle background Workers remain attached while Runtime owns parki
 });
 
 test("the active idle Runtime stays resident while OMP workers own memory parking", async () => {
-  const { port, state } = createHarness(undefined, 20);
+  const { port, state } = createHarness();
   await port.start(context);
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.deepEqual(state.stopped, []);
@@ -1576,7 +1574,7 @@ test("the active idle Runtime stays resident while OMP workers own memory parkin
 });
 
 test("background Runtime stays resident while its Worker is streaming or idle", async () => {
-  const { port, state } = createHarness(undefined, 20);
+  const { port, state } = createHarness();
   state.streaming.add("fresh-1");
   await port.start(context);
   await port.switchSession?.({ kind: "resume", sessionId: "session-b" });
@@ -1590,7 +1588,7 @@ test("background Runtime stays resident while its Worker is streaming or idle", 
 
 test("desktop idle TTL does not stop a Runtime after its Worker becomes idle", async () => {
   const ttl = 80;
-  const { port, state } = createHarness(undefined, ttl);
+  const { port, state } = createHarness();
   state.streaming.add("fresh-1");
   await port.start(context);
   await port.switchSession?.({ kind: "resume", sessionId: "session-b" });

@@ -129,12 +129,10 @@ function StandaloneSection({ source, label, report, keepWhileOpen, openSignal, h
 }
 
 /** 托盘本体：WorkbenchCanvas 把各块放进 children。 */
-export function ComposerTray({ children, demo, legacy }: {
+export function ComposerTray({ children, demo }: {
   children: ReactNode;
   /** 预览模式且显示演示标记：常驻条末尾放一个「演示」。 */
   demo?: boolean;
-  /** 旧 Runtime 的兼容队列条：自带卡片，原样放在托盘上方。 */
-  legacy?: ReactNode;
 }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -208,7 +206,6 @@ export function ComposerTray({ children, demo, legacy }: {
 
   return (
     <TrayContext.Provider value={api}>
-      {legacy}
       <div className="ctray" data-open={any || undefined} data-settled={settled || undefined} onKeyDown={onKeyDown}>
         <div className="ctray-fold">
           <div className="ctray-card" inert={any ? undefined : true}>

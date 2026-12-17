@@ -6,8 +6,6 @@
 
 import { pickLocale } from "./i18n";
 
-export const MANUAL_COMPACT_KEEP_RECENT_TOKENS = 20_000;
-
 export function compactNoticeFromOutput(
   output: readonly string[],
   opts?: { readonly successText?: string },

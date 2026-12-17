@@ -45,8 +45,6 @@ import { StudioAgentModelService } from "./agent-model-service";
 import type { Model } from "@oh-my-pi/pi-ai";
 import { StudioSessionRestoreService } from "./session-restore-service";
 import { StudioRuntimeQueueService } from "./runtime-queue-service";
-import { StudioNativePreferencesService } from "./native-preferences-service";
-import { StudioRatchetService } from "./ratchet-service";
 import { cfgLaunchEnabled } from "../../tools/settings";
 import { StudioSessionGuiService } from "./session-gui-service";
 import { StudioAgentBtwService } from "./agent-btw-service";
@@ -56,13 +54,11 @@ import { StudioLiveAudioService } from "./live-audio-service";
 import { StudioMediaService } from "./media-service";
 import { StudioBenchmarkService } from "./benchmark-service";
 import { StudioRuntimeCatalogService } from "./runtime-catalog-service";
-import { StudioJudgmentService } from "./judgment-service";
 import { StudioRuntimeFeatureService } from "./runtime-feature-service";
 import { StudioSessionOptionsService } from "./session-options-service";
 import { StudioBrowserObservationService } from "./browser-observation-service";
 import { StudioManagedBrowserService } from "./managed-browser-service";
 import { activateStudioExtensionLink } from "./extension-links-service";
-import { StudioComputerObservationService } from "./computer-observation-service";
 import { StudioComputerWorkspaceService } from "./computer-workspace-service";
 import { StudioAnnotationService } from "./annotation-service";
 import { StudioAccountStatusService } from "./account-status-service";
@@ -131,7 +127,6 @@ export class StudioWorkbenchService {
 	readonly sessionRestore: StudioSessionRestoreService;
 	readonly runtimeQueue: StudioRuntimeQueueService;
 	readonly queuedCompaction: StudioQueuedCompactionService;
-	readonly nativePreferences: StudioNativePreferencesService;
 	readonly featureSettings: StudioFeatureSettingsService;
 	readonly extensionLayers: StudioExtensionLayers;
 	readonly settingsRegistry: StudioSettingsRegistryService;
@@ -140,7 +135,6 @@ export class StudioWorkbenchService {
 	readonly worktrees: StudioSessionWorktreesService;
 	planControl: StudioModeControlService | undefined;
 	readonly evaluations: StudioEvaluationWorkspaceService;
-	readonly ratchet: StudioRatchetService;
 	readonly resources: StudioResourceService;
 	readonly agentBtw: StudioAgentBtwService;
 	readonly sessionGui: StudioSessionGuiService;
@@ -154,7 +148,6 @@ export class StudioWorkbenchService {
 	#commit: StudioCommitService | undefined;
 	readonly views: StudioRuntimeViews;
 	readonly catalog: StudioRuntimeCatalogService;
-	readonly judgments: StudioJudgmentService;
 	readonly runtimeFeatures: StudioRuntimeFeatureService;
 	readonly accounts: StudioAccountStatusService;
 	readonly annotations: StudioAnnotationService;
@@ -164,7 +157,6 @@ export class StudioWorkbenchService {
 	readonly managedBrowser: StudioManagedBrowserService;
 	readonly relayHost: StudioChromeRelayHostService;
 	readonly todoBackend: StudioTodoBackendService;
-	readonly computerObservation: StudioComputerObservationService;
 	readonly computerWorkspace: StudioComputerWorkspaceService;
 	constructor(
 		readonly session: AgentSession,
@@ -190,26 +182,18 @@ export class StudioWorkbenchService {
 		this.sessionRestore = new StudioSessionRestoreService(session);
 		this.queuedCompaction = new StudioQueuedCompactionService(session);
 		this.runtimeQueue = new StudioRuntimeQueueService(session, this.queuedCompaction);
-		this.nativePreferences = new StudioNativePreferencesService(session);
 		this.computerWorkspace = new StudioComputerWorkspaceService(session);
 		this.featureSettings = new StudioFeatureSettingsService(session, this.computerWorkspace);
 		this.accounts = new StudioAccountStatusService(session);
-		this.settingsRegistry = new StudioSettingsRegistryService(
-			session,
-			this.accounts,
-			this.featureSettings,
-			this.nativePreferences,
-		);
+		this.settingsRegistry = new StudioSettingsRegistryService(session, this.accounts, this.featureSettings);
 		this.portability = new StudioSessionPortabilityService(session);
 		this.compression = new StudioSessionCompressionService(session);
 		this.worktrees = new StudioSessionWorktreesService(session);
-		this.ratchet = new StudioRatchetService(session);
 		this.evaluations = new StudioEvaluationWorkspaceService(session);
 		this.skillshare = new StudioSkillshareService(session);
 		this.sessionGui = new StudioSessionGuiService(session);
 		this.agentBtw = new StudioAgentBtwService(session);
 		this.resources = new StudioResourceService(session);
-		this.judgments = new StudioJudgmentService(session);
 		this.runtimeFeatures = new StudioRuntimeFeatureService(session, mcpManager);
 		this.catalog = new StudioRuntimeCatalogService(session, mcpManager, this.runtimeFeatures.mcpAuth);
 		this.modelSystemTemplates = new StudioModelSystemTemplatesService(session);
@@ -230,7 +214,6 @@ export class StudioWorkbenchService {
 		this.relayHost = new StudioChromeRelayHostService(session);
 		this.todoBackend = new StudioTodoBackendService(session);
 		this.views.relayHostReader = operation => this.relayHost.execute(operation);
-		this.computerObservation = new StudioComputerObservationService(session, undefined, this.computerWorkspace);
 	}
 	get commit(): StudioCommitService {
 		return (this.#commit ??= new StudioCommitService(this.session, this.runtimeEpoch));
@@ -243,7 +226,6 @@ export class StudioWorkbenchService {
 			this.modelAuth.isBusy() ||
 			this.disassembler.running ||
 			this.agentBtw.running ||
-			this.benchmarks.running ||
 			this.evaluations.running ||
 			this.media.running ||
 			this.prediction.running ||
@@ -251,13 +233,10 @@ export class StudioWorkbenchService {
 			this.compression.running ||
 			this.worktrees.running ||
 			this.queuedCompaction.running ||
-			this.ratchet.running ||
 			this.maintenance.running ||
 			this.runtimeFeatures.mcpAuth.running ||
-			this.judgments.running ||
 			this.managedBrowser.running ||
 			this.browserObservation.running ||
-			this.computerObservation.running ||
 			this.computerWorkspace.running
 		);
 	}
@@ -273,9 +252,7 @@ export class StudioWorkbenchService {
 		this.compression.dispose();
 		this.worktrees.dispose();
 		this.maintenance.dispose();
-		this.ratchet.dispose();
 		this.evaluations.dispose();
-		this.computerObservation.dispose();
 		void this.computerWorkspace.dispose().catch(() => {});
 		this.browserObservation.dispose();
 		this.managedBrowser.dispose();
@@ -362,7 +339,6 @@ export class StudioWorkbenchService {
 		agentModels: operation => this.agentModels.execute(operation),
 		sessionRestore: operation => this.sessionRestore.execute(operation),
 		runtimeQueue: operation => this.runtimeQueue.execute(operation),
-		nativePreferences: operation => this.nativePreferences.execute(operation),
 		featureSettings: operation => this.featureSettings.execute(operation),
 		portability: operation => this.portability.execute(operation),
 		compression: operation => this.compression.execute(operation),
@@ -375,8 +351,6 @@ export class StudioWorkbenchService {
 				);
 			return this.planControl.executeReview(operation);
 		},
-		ratchet: operation => this.ratchet.execute(operation),
-		computerObservation: operation => this.computerObservation.execute(operation),
 		computerWorkspace: operation => this.computerWorkspace.execute(operation),
 		browserObservation: operation =>
 			operation.kind === "browser.managed.prepare"
@@ -392,11 +366,6 @@ export class StudioWorkbenchService {
 				operation.kind === "agent.btw.abort"
 			)
 				return this.agentBtw.execute(operation);
-			if (operation.kind === "prediction.control") {
-				if (operation.sessionId !== this.session.sessionId)
-					throw new SessionControlError("COMMAND_BLOCKED", "Prediction session changed");
-				return this.prediction.control(operation.action);
-			}
 			return this.sessionGui.execute(operation);
 		},
 		skillshare: operation => this.skillshare.execute(operation),
@@ -404,7 +373,6 @@ export class StudioWorkbenchService {
 		media: operation => this.media.execute(operation),
 		benchmarks: operation => this.benchmarks.execute(operation),
 		catalog: operation => this.catalog.execute(operation),
-		judgments: operation => this.judgments.execute(operation),
 		runtimeFeatures: operation => this.runtimeFeatures.execute(operation),
 		annotations: operation => this.annotations.execute(operation),
 	});

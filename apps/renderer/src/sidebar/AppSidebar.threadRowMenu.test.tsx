@@ -29,17 +29,17 @@ function baseChrome() {
 }
 
 describe("AppSidebar thread row more menu", () => {
-  it("resolves a full legacy document only when opening an indexed session", async () => {
+  it("resolves a full history entry via history.locate only when opening an indexed session", async () => {
     const onSelectThread = vi.fn();
     const view = await mountSidebar({ chrome: { onSelectThread },
       entries: [{ ...historyEntry, sessionId: historyEntry.sessionId!, pinned: false, localBranchCount: 0 }],
     });
-    const read = view.server.reads["history.list"];
-    read.mockReturnValue({ entries: [historyEntry], total: 1 });
+    const read = view.server.reads["history.locate"];
+    read.mockReturnValue([{ workspaceId, workspaceName: "omp-studio", entry: historyEntry }]);
     expect(read).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("已有会话"));
     await waitFor(() => expect(onSelectThread).toHaveBeenCalledWith(historyEntry, workspaceId));
-    expect(read).toHaveBeenCalledExactlyOnceWith({ workspaceId, sessionId: historyEntry.sessionId, limit: 1 });
+    expect(read).toHaveBeenCalledExactlyOnceWith({ workspaceId, sessionId: historyEntry.sessionId });
   });
 
   it("opens project actions from the project row more button", async () => {

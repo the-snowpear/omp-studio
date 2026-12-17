@@ -4,8 +4,6 @@ import type { AgentBtwOperation, AgentBtwResultMap } from "./agent-btw";
 
 import type { ResourceOperation, ResourcePage } from "./resources";
 
-import type { PredictionControlAction, PredictionControlState } from "./prediction";
-
 export type SessionTier = "standard" | "slow" | "priority" | "ultrafast";
 
 export interface SessionTierState {
@@ -18,38 +16,6 @@ export interface SessionTierState {
 		reason?: string;
 	}>;
 	usageStatus?: string;
-}
-
-export interface SessionQueueItem {
-	id: string;
-	queue: "steering" | "followUp";
-	state: "pending" | "delivering" | "recovering";
-	text: string;
-	imageCount: number;
-}
-
-export interface SessionQueueSnapshot {
-	sessionId: string;
-	items: SessionQueueItem[];
-	total: number;
-	followUpMode: "all" | "one-at-a-time";
-	steeringMode: "all" | "one-at-a-time";
-}
-
-export interface QueueImageAsset {
-	artifactId: string;
-	kind: "image";
-	name: string;
-	mimeType: string;
-	bytes: number;
-	sha256: string;
-}
-
-export interface QueueTakeback {
-	recoveryId?: string;
-	removed: boolean;
-	text?: string;
-	images: QueueImageAsset[];
 }
 
 export interface RuntimeSkillIdentity {
@@ -68,36 +34,6 @@ export type SessionGuiOperation =
 	| ResourceOperation
 	| AgentBtwOperation
 	| {
-			kind: "prediction.control";
-			sessionId: string;
-			action: PredictionControlAction;
-	  }
-	| {
-			kind: "session.queue.list";
-			sessionId: string;
-			offset?: number;
-	  }
-	| {
-			kind: "session.queue.steer";
-			sessionId: string;
-			id: string;
-	  }
-	| {
-			kind: "session.queue.remove";
-			sessionId: string;
-			id: string;
-	  }
-	| {
-			kind: "session.queue.ack";
-			sessionId: string;
-			id: string;
-	  }
-	| {
-			kind: "session.queue.takeback";
-			sessionId: string;
-			id: string;
-	  }
-	| {
 			kind: "session.tier.get";
 			sessionId: string;
 	  }
@@ -114,18 +50,6 @@ export type SessionGuiOperation =
 
 export interface SessionGuiResultMap extends AgentBtwResultMap {
 	"resource.read": ResourcePage;
-	"prediction.control": PredictionControlState;
-	"session.queue.list": SessionQueueSnapshot;
-	"session.queue.remove": {
-		removed: boolean;
-	};
-	"session.queue.steer": {
-		removed: boolean;
-	};
-	"session.queue.ack": {
-		removed: boolean;
-	};
-	"session.queue.takeback": QueueTakeback;
 	"session.tier.get": SessionTierState;
 	"session.tier.set": SessionTierState;
 	"session.skills.list": {
@@ -137,12 +61,6 @@ export interface SessionGuiResultMap extends AgentBtwResultMap {
 export const SESSION_GUI_KINDS = [
 	"resource.read",
 	...AGENT_BTW_KINDS,
-	"prediction.control",
-	"session.queue.list",
-	"session.queue.ack",
-	"session.queue.remove",
-	"session.queue.steer",
-	"session.queue.takeback",
 	"session.tier.get",
 	"session.tier.set",
 	"session.skills.list",
@@ -151,7 +69,6 @@ export const SESSION_GUI_KINDS = [
 export const SESSION_GUI_READ_KINDS = [
 	"resource.read",
 	"agent.btw.read",
-	"session.queue.list",
 	"session.tier.get",
 	"session.skills.list",
 ] as const;

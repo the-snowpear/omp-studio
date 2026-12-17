@@ -91,5 +91,3 @@ export function getPreviewFileDiffs(zh = isZh()): Readonly<Record<string, Previe
     ] },
   };
 }
-
-export const PREVIEW_FILE_DIFFS: Readonly<Record<string, PreviewFileDiff>> = getPreviewFileDiffs();

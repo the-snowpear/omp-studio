@@ -3,6 +3,7 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import type { SamplingParameter, SamplingReadModel } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 import { Icon } from "../icons";
 import { PREVIEW_SAMPLING } from "../preview/sessionOptionsPreview";
 import "./advancedSampling.css";
@@ -38,9 +39,8 @@ export function AdvancedSampling({ open, client, sessionId, modelSelector, previ
     let active = true;
     const current = epoch.current;
     void (async () => {
-      const accepted = await client.command("session.sampling.get", { sessionId: sessionId! });
-      const response = await waitReceipt<{ result: SamplingReadModel }>(client, accepted.requestId);
-      if (active && current === epoch.current) { setModel(response.result); setError(undefined); }
+      const result = await readWorkbench(client, "session.sampling.get", { sessionId: sessionId! });
+      if (active && current === epoch.current) { setModel(result); setError(undefined); }
     })().catch(cause => { if (active && current === epoch.current) setError(cause); });
     return () => { active = false; };
   }, [client, sessionId, modelSelector, open, readable, preview]);

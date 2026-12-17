@@ -1,6 +1,7 @@
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
-import type { WorkbenchResultMap } from "@omp-studio/studio-protocol";
+import { isWorkbenchViewKind, type WorkbenchResultMap } from "@omp-studio/studio-protocol";
 import { waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 
 export type ServiceCommandKind = Extract<keyof WorkbenchResultMap, `services.${string}`>;
 
@@ -11,6 +12,9 @@ export async function invokeServiceCommand<K extends ServiceCommandKind>(
   payload: CommandInput<K>,
 ): Promise<WorkbenchResultMap[K]> {
   if (!client) throw new Error("Runtime is unavailable");
+  if (isWorkbenchViewKind(kind)) {
+    return await readWorkbench(client, kind, payload as never, undefined, 120000) as WorkbenchResultMap[K];
+  }
   const handle = await client.command(kind, payload);
   const value = await waitReceipt<{ result: WorkbenchResultMap[K] }>(
     client,

@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { FeatureSettingRow } from "@omp-studio/studio-protocol";
 import { PreviewSurface } from "../preview/PreviewContext";
-import type { NativePreferencesContext } from "./NativePreferencesPane";
+import type { NativePreferencesContext } from "./nativeContext";
 import { FeatureSettingsProvider, useFeatureSettings, type FeatureSettingsProps } from "./useFeatureSettings";
 
 const capabilities: NativePreferencesContext["capabilities"] = {
@@ -88,6 +88,7 @@ it.each(["provider", "standalone"] as const)("keeps %s settings fenced across ta
   expect(value()).toBe("");
   await act(async () => second.pending[2]!.complete({ settings: [row("late real settings")] }));
   expect(value()).toBe("");
+  await waitFor(() => expect(status()).toBe("ready"));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
   expect(value()).toBe("saved");

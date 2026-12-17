@@ -11,7 +11,7 @@ import type {
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
 import { waitReceipt, hostErrorMessage } from "../hostError";
-import type { NativePreferencesContext } from "./NativePreferencesPane";
+import type { NativePreferencesContext } from "./nativeContext";
 import { SettingSection, SettingRow } from "./SettingRow";
 import { PLATFORM } from "../platform";
 export function PredictionSettingsPane({

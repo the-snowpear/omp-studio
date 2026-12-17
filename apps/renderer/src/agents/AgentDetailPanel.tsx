@@ -8,7 +8,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { getPreviewDockAgents, previewAgentDisplay } from "../preview/agentDockPreview";
 import { SubagentConversationPane } from "../conversation/SubagentConversationPane";
 import { formatAgentCost, formatSubagentDuration, subagentDurationMs } from "../conversation/SubagentMetrics";
-import type { SubagentHubTarget } from "../conversation/toolMeta";
+import type { SubagentHubTarget } from "../conversation/subagentMeta";
 import type { SubagentConversationClient } from "../conversation/subagentConversationEngine";
 import type { SubagentViewState } from "../conversation/subagentViewState";
 import { AgentBtwPane } from "../btw/AgentBtwPane";

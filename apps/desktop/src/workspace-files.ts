@@ -17,7 +17,6 @@ import { desktopText } from "./desktop-language-shared.js";
 
 const MAX_DIRECTORY_ENTRIES = 5_000;
 const IGNORED = new Set([".git", "node_modules"]);
-export { FILE_CHUNK_BYTES, EDITABLE_FILE_BYTES, fileMime as workspaceFileMime } from "./file-io.js";
 import { inspectFile, readFileText, readFileChunk, writeFileText } from "./file-io.js";
 
 function normalizeRelativePath(value: string): string {

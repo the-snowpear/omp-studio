@@ -9,7 +9,7 @@ import { getPreviewMobileApproval, getPreviewMobileChats } from "../preview/fixt
 import { approvalFromInteraction } from "../deck/approvalContent";
 import { createConversationEngine } from "../conversation/conversationEngine";
 import { previewConversationItems } from "../preview/conversationFixtures";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import { timelineRowKey, type ToolView } from "../conversation/conversationViewModel";
 import { waitReceipt } from "../hostError";
 import "../styles/tokens.css";
@@ -614,7 +614,7 @@ function Transcript({ client, sessionId, runtimeEpoch, connected, keyboard }: {
           })}
         </div>
         : row.type === "assistant" ? <article key={timelineRowKey(row)} className="m-ai">
-          {row.segments.map(segment => segment.type === "text" ? <MarkdownText preset="main-conversation" key={segment.key} text={segment.text} streaming={segment.streaming ?? false} />
+          {row.segments.map(segment => segment.type === "text" ? <ContentView preset="main-conversation" key={segment.key} text={segment.text} streaming={segment.streaming ?? false} />
             : segment.type === "batch" ? <ToolBatch key={segment.key} tools={segment.tools} /> : null)}
         </article> : null)}
     </div>

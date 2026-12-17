@@ -108,7 +108,6 @@ const GROUP_ORDER: readonly SlashGroup[] = ["mode", "model", "session", "context
 
 export const MODE_MUTEX = ["plan", "vibe", "goal"] as const;
 export const MODE_SOLO = ["fast", "prewalk", "loop"] as const;
-export const MODE_CHIP_NAMES: ReadonlySet<string> = new Set([...MODE_MUTEX, ...MODE_SOLO]);
 
 function cmd(
   name: string,

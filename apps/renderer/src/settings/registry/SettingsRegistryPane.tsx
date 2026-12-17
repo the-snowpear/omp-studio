@@ -10,7 +10,7 @@ import { hostErrorMessage, waitReceipt } from "../../hostError";
 import { useI18n } from "../../i18n";
 import { usePreviewMode } from "../../preview/PreviewContext";
 import type { ActiveSettingsGroup } from "../catalog";
-import type { NativePreferencesContext } from "../NativePreferencesPane";
+import type { NativePreferencesContext } from "../nativeContext";
 import { SettingRow, Switch, settingSourceBadge } from "../SettingRow";
 import { useHasSettingsScope, useSettingsScope } from "../SettingsScope";
 import { settingsRegistryGroup, registryCustomSettingIds } from "./domainMapping";

@@ -5,6 +5,7 @@ import type { SessionTier, SessionTierState } from "@omp-studio/studio-protocol"
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 import { getPreviewServiceTier } from "../preview/sessionGuiPreview";
 import { Icon } from "../icons";
 import { useComposerPopover } from "./useComposerPopover";
@@ -20,7 +21,7 @@ export function ServiceTierPicker({ client, sessionId, available, modelKey }: { 
  const [error, setError] = useOwnerState(scope, "");
  const epoch = useOwnerRef(scope, 0);
  useEffect(()=>{const generation=++epoch.current;setState(preview?getPreviewServiceTier(zh):undefined);setError("");setBusy(false);
-  if(!preview&&available&&sessionId){setBusy(true);void (async()=>{try{const handle=await client.command("session.tier.get",{sessionId});const value=await waitReceipt<{result:SessionTierState}>(client,handle.requestId);if(epoch.current===generation)setState(value.result);}catch(cause){if(epoch.current===generation)setError(hostErrorMessage(cause,zh?"档位不可用":"Service tiers unavailable"));}finally{if(epoch.current===generation)setBusy(false);}})();}
+  if(!preview&&available&&sessionId){setBusy(true);void (async()=>{try{const result=await readWorkbench(client,"session.tier.get",{sessionId});if(epoch.current===generation)setState(result);}catch(cause){if(epoch.current===generation)setError(hostErrorMessage(cause,zh?"档位不可用":"Service tiers unavailable"));}finally{if(epoch.current===generation)setBusy(false);}})();}
   return ()=>{epoch.current++;};
  },[scope,client,sessionId,modelKey,available,preview,zh]);
  const labels={standard:zh?"标准":"Standard",slow:"Slow",priority:"Priority",ultrafast:"Ultrafast"};

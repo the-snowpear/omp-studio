@@ -6,11 +6,11 @@ import type { RuntimeSettingsApi } from "../SettingsPage";
 import { type ArchivePending } from "./types";
 
 /** A prepared native session may still be catalogued under its old, missing cwd. */
-export async function resumePreparedHistoryEntry(client: StudioClient, threadId: ThreadId, workspaceId: WorkspaceId, limit: number, missingMessage: string): Promise<SessionHistoryEntry> {
+export async function resumePreparedHistoryEntry(client: StudioClient, threadId: ThreadId, workspaceId: WorkspaceId, missingMessage: string): Promise<SessionHistoryEntry> {
   const handle = await client.command("session.resume", { threadId });
   const resumed = await waitReceipt<OperatorStateSnapshot>(client, handle.requestId);
-  const history = await client.query("history.list", { workspaceId, limit });
-  const entry = history.entries.find(item => item.sessionId === resumed.sessionId);
+  const matches = await client.query("history.locate", { workspaceId, sessionId: resumed.sessionId });
+  const entry = matches.find(item => item.entry.sessionId === resumed.sessionId)?.entry;
   if (!entry) throw new Error(missingMessage);
   return entry;
 }

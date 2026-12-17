@@ -19,6 +19,7 @@ export const contentPolicies = {
   "forge-content": { ...restricted, mergeRequestLinks: true, automaticImages: false },
   "mcp-content": { ...restricted, automaticImages: false },
   "static-preview": { ...restricted, interactive: false },
+  "release-notes": { ...restricted, interactive: false, omitImages: true, flattenHeadings: "h4" },
   "demo-preview": model,
 } as const satisfies Record<string, ContentPolicy>;
 

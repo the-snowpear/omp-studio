@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent } from "react";
 import type {
@@ -25,7 +25,7 @@ import { createPreviewModelConfig } from "./preview/modelConfigFixtures";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { AgentAccountRules, AgentPoolSummary } from "./models/AgentAccountRules";
 import { useAgentAccountPools } from "./models/useAgentAccountPools";
-import type { NativePreferencesContext } from "./settings/NativePreferencesPane";
+import type { NativePreferencesContext } from "./settings/nativeContext";
 import {
   getAgentThinking,
   createPreviewAgentDefinitions,

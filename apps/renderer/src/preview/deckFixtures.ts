@@ -139,5 +139,3 @@ export function getPreviewDeckItems(zh = isZh()): readonly PreviewDeckItem[] {
     },
   ];
 }
-
-export const PREVIEW_DECK_ITEMS: readonly PreviewDeckItem[] = getPreviewDeckItems();

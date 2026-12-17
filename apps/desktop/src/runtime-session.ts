@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { RuntimeInstaller, writeJsonAtomic } from "@omp-studio/runtime-installer";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { redactText, type HostRuntimeDisconnect, type HostRuntimeUnavailable } from "@omp-studio/host-client-api";
 import { FileSessionLeaseStore, StudioHostError, relativeWorkspacePath, sameWorkspacePath, sweepStaleSockets, type SessionLease, type SessionLeaseStore } from "@omp-studio/studio-host";
 import type { DeliveryConfirmation } from "./conversation-coordinator.js";
@@ -20,7 +20,7 @@ import { prepareWithLease, RuntimePoolCoordinator, type PoolPermit } from "./run
 import { createSingleDesktopRuntimeSessionPort } from "./single-runtime-worker.js";
 
 export type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
-export { checkRuntimeSessionLaunchOptions, isUsableWorkspaceDirectory, selectVerifiedCommandManifest, runtimeSocketDirectory, classifyLaunchFailure } from "./runtime-session-shared.js";
+export { isUsableWorkspaceDirectory, selectVerifiedCommandManifest, runtimeSocketDirectory, classifyLaunchFailure } from "./runtime-session-shared.js";
 
 interface ResidentRuntime {
   sessionId: string;
@@ -85,7 +85,7 @@ export function createDesktopRuntimeSessionPort(
   }
   // Runtime 进程不由桌面空闲计时器回收。Runtime 内部的 Worker 由 OMP
   // AgentLifecycleManager 负责停驻/唤醒，避免把 Worker 的内存维护误变成
-  // Bridge/Runtime 断开。`idleWorkerTtlMs` 仅保留为兼容字段，不再驱动进程。
+  // Bridge/Runtime 断开。
   const leaseHeartbeatIntervalMs = options.leaseHeartbeatIntervalMs ?? 10_000;
   if (!Number.isSafeInteger(leaseHeartbeatIntervalMs) || leaseHeartbeatIntervalMs <= 0) {
     throw new TypeError("leaseHeartbeatIntervalMs must be a positive integer");

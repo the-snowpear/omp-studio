@@ -24,7 +24,6 @@ const CONCURRENT_WITH_LEASE_OPERATION_KINDS = new Set<string>([
 	"core.abort",
 	"session.fork",
 	"session.handoff",
-	"session.tree.branch",
 	"core.steer",
 	"core.followUp",
 	"queue.enqueue",
@@ -235,8 +234,7 @@ export class StudioRuntimeCommandArbiter {
 			state.isCompacting &&
 			!DEFERRED_SESSION_PREFERENCE_KINDS.has(request.operation.kind) &&
 			!COMPACTION_CANCEL_KINDS.has(request.operation.kind) &&
-			request.operation.kind !== "session.fork" &&
-			request.operation.kind !== "session.tree.branch"
+			request.operation.kind !== "session.fork"
 		) {
 			throw new StudioRuntimeCommandError("BUSY_COMPACTING", "Runtime is compacting");
 		}
@@ -246,8 +244,7 @@ export class StudioRuntimeCommandArbiter {
 		if (
 			this.#interaction !== undefined &&
 			!DEFERRED_SESSION_PREFERENCE_KINDS.has(request.operation.kind) &&
-			request.operation.kind !== "session.fork" &&
-			request.operation.kind !== "session.tree.branch"
+			request.operation.kind !== "session.fork"
 		) {
 			throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "An interaction is active");
 		}

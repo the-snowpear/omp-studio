@@ -30,10 +30,8 @@ import {
   type PreviewFileNode,
 } from "./fixtures";
 import { ChangesPanel, DiffDisplayMode, DiffLine, FileStat, type ChangesDiffFile } from "../conversation/ChangesPanel";
-import { splitDisplayPath } from "../conversation/toolMeta";
-import { ConvoTranscript } from "../conversation/ConvoTranscript";
+import { splitDisplayPath } from "../conversation/filePathMeta";
 import { GIT_STATUS_META } from "../git/treeStatus";
-import { previewConversationRows } from "./conversationFixtures";
 import { getPreviewFileDiffs } from "./changeDiffsPreview";
 import { usePreviewMode } from "./PreviewContext";
 
@@ -238,10 +236,6 @@ function filterPreviewNodes(nodes: PreviewFileNode[], query: string): PreviewFil
       ? [{ ...node, ...(node.type === "dir" ? { children } : {}) }]
       : [];
   });
-}
-
-export function PreviewTranscript() {
-  return <ConvoTranscript rows={previewConversationRows()} demo />;
 }
 
 export function PreviewTokenTrigger() {

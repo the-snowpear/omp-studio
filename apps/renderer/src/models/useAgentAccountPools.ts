@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import type { AgentAccountPoolState, FeatureSettingsResultMap, PoolAccountOption, ProviderAccountPools } from "@omp-studio/studio-protocol";
-import type { NativePreferencesContext } from "../settings/NativePreferencesPane";
+import type { NativePreferencesContext } from "../settings/nativeContext";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { createPreviewAccountPools, createPreviewPoolAccounts } from "../preview/agentAccountPoolsPreview";
 

@@ -9,8 +9,7 @@ import { emptySnapshot, IMAGE_MIME_TYPES } from "../composer/types";
 import { snapshotIsEmpty, snapshotFromTextAndImages } from "../composer/serialize";
 import type { BtwHistoryTurn, PromptImageInput } from "@omp-studio/client-contract";
 import { Icon } from "../icons";
-import { MarkdownText } from "../conversation/markdown";
-import { UserMessageBody } from "../conversation/UserMessageBody";
+import { ContentView, UserContentView } from "../content";
 import { MessageCopyButton } from "../conversation/ConversationItemView";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
@@ -145,15 +144,15 @@ export function BtwPanel({ session, demo, onDemoNext, onClose, visible = true }:
 
 function BtwAnswer({ text, injection, session, streaming }: { text: string; injection?: BtwInjection | undefined; session: BtwSessionApi; streaming?: boolean }) {
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
-  if (!injection) return <MarkdownText preset="subagent" text={text} {...(streaming ? { streaming: true } : {})} />;
-  return <><MarkdownText preset="subagent" text={injection.before} /><div className={`btw-injection ${injection.state}`}><MarkdownText preset="subagent" text={injection.text} /><button type="button" className="btn small outline" disabled={!session.inject || injection.state !== "ready"} onClick={() => void session.inject?.(injection.id)}>{injection.state === "sent" ? zh ? "已注入主会话" : "Injected into main session" : injection.state === "sending" ? zh ? "正在发送…" : "Sending…" : zh ? "注入主会话 · Alt+I" : "Inject into main · Alt+I"}</button></div><MarkdownText preset="subagent" text={injection.after} /></>;
+  if (!injection) return <ContentView preset="subagent" text={text} {...(streaming ? { streaming: true } : {})} />;
+  return <><ContentView preset="subagent" text={injection.before} /><div className={`btw-injection ${injection.state}`}><ContentView preset="subagent" text={injection.text} /><button type="button" className="btn small outline" disabled={!session.inject || injection.state !== "ready"} onClick={() => void session.inject?.(injection.id)}>{injection.state === "sent" ? zh ? "已注入主会话" : "Injected into main session" : injection.state === "sending" ? zh ? "正在发送…" : "Sending…" : zh ? "注入主会话 · Alt+I" : "Inject into main · Alt+I"}</button></div><ContentView preset="subagent" text={injection.after} /></>;
 }
 
 function BtwQuestion({ question, images, createdAt }: { question: string; images?: readonly PromptImageInput[] | undefined; createdAt?: number | undefined }) {
   const { resolvedLanguage } = useI18n();
   return <div className="ev ev-user">
     <div className="ev-head"><span className="who"><span className="role-badge u">S</span>{resolvedLanguage === "zh" ? "你" : "You"}</span>{createdAt !== undefined ? <time className="btw-turn-time" dateTime={new Date(createdAt).toISOString()}>{new Date(createdAt).toLocaleString(resolvedLanguage, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time> : null}</div>
-    <UserMessageBody text={question} {...(images?.length ? { doc: snapshotFromTextAndImages(question, images).doc } : {})} magicKeywords copyText={question} actions={<div className="ev-msg-actions"><MessageCopyButton text={question} /></div>} />
+    <UserContentView text={question} {...(images?.length ? { doc: snapshotFromTextAndImages(question, images).doc } : {})} magicKeywords copyText={question} actions={<div className="ev-msg-actions"><MessageCopyButton text={question} /></div>} />
   </div>;
 }
 

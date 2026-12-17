@@ -5,7 +5,6 @@ import type {
 	SessionRewindUndoInput,
 } from "./generated/contracts/commands";
 import { isEvaluationOperationKind, validateEvaluationOperation } from "./evaluation-validation";
-import { type PredictionOperation, validatePredictionQuery } from "./prediction-protocol";
 import { validateChromeRelayHostOperation } from "./chrome-relay-host-protocol";
 import { isArchiveQueryKind, validateArchiveQuery } from "./archive-protocol";
 import {
@@ -97,7 +96,6 @@ export type StudioOperation =
 	| ContextViewOperation
 	| RuntimeViewOperation
 	| ModelServicesOperation
-	| PredictionOperation
 	| WorkbenchOperation
 	| UpgradeOperation
 	| EvaluationOperation
@@ -153,7 +151,6 @@ export type StudioOperation =
 			exactLeaf?: boolean;
 			restoreRoot?: boolean;
 	  }
-	| { kind: "session.tree.branch"; targetId: string }
 	| { kind: "turn.retry" }
 	| { kind: "core.continue" }
 	| {
@@ -785,15 +782,6 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		return input as unknown as StudioRequest;
 	}
 	switch (operation.kind) {
-		case "prediction.query": {
-			const { kind: _kind, ...query } = operation;
-			try {
-				validatePredictionQuery(query);
-			} catch (error) {
-				throw new StudioFrameError(error instanceof Error ? error.message : "Invalid prediction query");
-			}
-			break;
-		}
 		case "runtime.snapshot":
 			exactKeys(operation, ["kind", "timeTravelCapture"]);
 			break;
@@ -1331,10 +1319,6 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			if (operation.restoreRoot !== undefined && typeof operation.restoreRoot !== "boolean")
 				throw new StudioFrameError("Invalid root option");
 			break;
-		case "session.tree.branch":
-			exactKeys(operation, ["kind", "targetId"]);
-			if (!nonEmptyString(operation.targetId)) throw new StudioFrameError("Invalid tree target");
-			break;
 		case "operator.invoke":
 			exactKeys(operation, ["kind", "commandId", "arguments"]);
 			if (!nonEmptyString(operation.commandId)) throw new StudioFrameError("Invalid operator command id");
@@ -1449,8 +1433,6 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 	}
 	return input as unknown as StudioRequest;
 }
-
-export const parseStudioSnapshotRequest = parseStudioRequest;
 
 export function createChallengeProof(token: string, challenge: string, runtimeInstanceId: string): string {
 	return crypto

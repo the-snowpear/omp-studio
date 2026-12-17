@@ -78,8 +78,7 @@ function FontGroupSettings({ group, app, families, update, reset }: {
 }
 
 export function FontSettings({ ctl }: { ctl: SettingsCtl }) {
-  const { t, resolvedLanguage } = useI18n();
-  const zh = resolvedLanguage === "zh";
+  const { t } = useI18n();
   const { marks } = usePreviewMode();
   const [families, setFamilies] = useState<readonly string[]>(() => ctl.preview ? PREVIEW_FONT_FAMILIES : cachedFontFamilies() ?? []);
   const [loading, setLoading] = useState(false);

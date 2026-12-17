@@ -187,7 +187,7 @@ export class RemoteInteractionAdapter {
     if (this.#inFlight) {
       throw new StudioHostError("COMMAND_BLOCKED", "An interaction operation is already in flight");
     }
-    const ownership = this.arbiter.assertInteraction(
+    this.arbiter.assertInteraction(
       pending.interactionId,
       pending.commandId,
       "gui",

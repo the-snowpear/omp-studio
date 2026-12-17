@@ -13,8 +13,7 @@ import { I18nProvider } from "../i18n";
 import { NamedSecretsPane } from "../settings/NamedSecretsPane";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { previewNamedSecrets, previewSecretAtoms } from "../preview/secretsPreview";
-import { MarkdownText } from "../conversation/markdown";
-import { UserMessageBody } from "../conversation/UserMessageBody";
+import { ContentView, UserContentView } from "../content";
 import { SubagentConversationPane } from "../conversation/SubagentConversationPane";
 import { createSubagentViewState } from "../conversation/subagentViewState";
 import { sessionReferenceChip } from "./sessionReference";
@@ -339,7 +338,7 @@ it("preview metadata and marks=off never contain secret values", async () => {
 
 it("body references render chips only for the owning session, leaving naked SEC references literal", () => {
   const references = { "$$ATT1$$": { token: "$$ATT1$$", sessionId: "session-a", atom: { type: "paste" as const, n: 1, content: "source body", wrapped: true } } };
-  const view = (sessionId: string) => <I18nProvider forcedLanguage="en"><MarkdownText text="See $$ATT1$$ and $$SEC1$$" atomReferences={references} sessionId={sessionId} /></I18nProvider>;
+  const view = (sessionId: string) => <I18nProvider forcedLanguage="en"><ContentView text="See $$ATT1$$ and $$SEC1$$" atomReferences={references} sessionId={sessionId} /></I18nProvider>;
   const { container, rerender } = render(view("session-a"));
   expect(container.querySelector(".cm-chip-paste")).not.toBeNull();
   expect(container.textContent).toContain("$$SEC1$$");
@@ -351,7 +350,7 @@ it("body references render chips only for the owning session, leaving naked SEC 
 
 it("user-body selection copies a session secret as empty plain text, with a value-free rich atom", () => {
   const doc = richTextToComposerDoc({ type: "secret", id: "e-unit", ephemeral: true }, { sessionId: "session-a", zh: false });
-  const { container } = render(<I18nProvider forcedLanguage="en"><UserMessageBody text="" doc={doc} sessionId="session-a" /></I18nProvider>);
+  const { container } = render(<I18nProvider forcedLanguage="en"><UserContentView text="" doc={doc} sessionId="session-a" /></I18nProvider>);
   const body = container.querySelector<HTMLElement>(".ev-user-rich")!;
   const range = document.createRange(); range.selectNodeContents(body); window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
   const copied = makeClipboard(); fireEvent.copy(body, { clipboardData: copied });

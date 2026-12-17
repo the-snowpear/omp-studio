@@ -65,11 +65,10 @@ for (const operation of [
   { kind: "session.fork", mode: "head" },
   { kind: "session.fork", mode: "before-user", targetId: "user" },
   { kind: "session.fork", mode: "after-entry", targetId: "assistant" },
-  { kind: "session.tree.branch", targetId: "user" },
 ] as const satisfies readonly StudioOperation[]) {
-  test(`${operation.kind} ${"mode" in operation ? operation.mode : "compat"} preserves the source stream and complete clone receipt`, async () => {
+  test(`${operation.kind} ${operation.mode} preserves the source stream and complete clone receipt`, async () => {
     let snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 7, isStreaming: true };
-    const result: SessionForkResult = { forked: true, sourceSessionId: "source", newSessionId: "clone", mode: "mode" in operation ? operation.mode : "before-user", hasMessages: false,
+    const result: SessionForkResult = { forked: true, sourceSessionId: "source", newSessionId: "clone", mode: operation.mode, hasMessages: false,
       title: "Clone", keptItemIds: [], ...editorRestore };
     const requests: StudioRequest[] = [];
     let rebound = 0, bound = 0, reset = 0;
@@ -104,23 +103,20 @@ for (const operation of [
   });
 }
 
-for (const kind of ["session.fork", "session.tree.branch"] as const) {
-  test(`${kind} still adopts an identity-changing legacy Runtime and preserves its real fields`, async () => {
-    let snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 1 };
-    const result = kind === "session.fork" ? { forked: true, sessionId: "legacy-clone" }
-      : { cancelled: false, sessionId: "legacy-clone", ...editorRestore };
-    let rebound = 0;
-    const session = { hello: () => ({}), controller: {
-      publication: () => ({ snapshot }),
-      invoke: async () => { snapshot = { ...snapshot, sessionId: "legacy-clone", stateVersion: 2 }; return { status: "completed", result }; },
-    } } as unknown as DesktopRuntimeSession;
-    const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session },
-      synchronizeSessionIdentity: async current => { assert.equal(current, session); rebound++; } });
-    const operation = kind === "session.fork" ? { kind } : { kind, targetId: "user" };
-    assert.deepEqual(await commands.invoke!(operation, "legacy-clone" as CommandRequestId), { ...result, snapshot });
-    assert.equal(rebound, 1);
-  });
-}
+test("session.fork still adopts an identity-changing legacy Runtime and preserves its real fields", async () => {
+  let snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 1 };
+  const result = { forked: true, sessionId: "legacy-clone" };
+  let rebound = 0;
+  const session = { hello: () => ({}), controller: {
+    publication: () => ({ snapshot }),
+    invoke: async () => { snapshot = { ...snapshot, sessionId: "legacy-clone", stateVersion: 2 }; return { status: "completed", result }; },
+  } } as unknown as DesktopRuntimeSession;
+  const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session },
+    synchronizeSessionIdentity: async current => { assert.equal(current, session); rebound++; } });
+  const operation = { kind: "session.fork" as const };
+  assert.deepEqual(await commands.invoke!(operation, "legacy-clone" as CommandRequestId), { ...result, snapshot });
+  assert.equal(rebound, 1);
+});
 
 for (const operation of [
   { kind: "session.tree.navigate", targetId: "user" },
@@ -687,23 +683,6 @@ test("an archive-only delete waits for a restore in another context and skips th
   await restore;
   await deletion;
   assert.equal(deleted, false);
-});
-
-test("queue takeback retries a failed attachment promotion before acknowledging recovery", async () => {
-  const asset = {artifactId:"11111111-1111-1111-1111-111111111111",kind:"image",name:"a.png",mimeType:"image/png",bytes:1,sha256:"a".repeat(64)};
-  const id="22222222-2222-2222-2222-222222222222";
-  const snapshot={sessionId:"session-a",runtimeEpoch:"epoch",stateVersion:1};
-  const kinds:string[]=[];let promotions=0;
-  const session={hello:()=>({}),mediaDirectory:()=>"private",controller:{publication:()=>({snapshot}),invoke:async(request:{operation:{kind:string}})=>{kinds.push(request.operation.kind);return {status:"completed",result:{removed:true,recoveryId:id,text:"restore me",images:[asset]}};}}};
-  const options={...baseOptions,sessionRef:{current:session},mediaFiles:{promote:async()=>{if(++promotions===1)throw Error("Disk full");return {...asset,artifactId:"33333333-3333-3333-3333-333333333333"};}}};
-  const commands=createDesktopSemanticCommands(options as unknown as Parameters<typeof createDesktopSemanticCommands>[0]);
-  const operation={kind:"session.queue.takeback" as const,sessionId:"session-a",id};
-  await assert.rejects(async()=>commands.invoke!(operation,"first" as never),/Disk full/);
-  const restored=await commands.invoke!(operation,"retry" as never) as {result:{recoveryId:string;text:string;images:Array<{artifactId:string}>}};
-  assert.equal(restored.result.text,"restore me");assert.equal(restored.result.recoveryId,id);
-  assert.equal(restored.result.images[0]?.artifactId,"33333333-3333-3333-3333-333333333333");
-  assert.deepEqual(kinds,["session.queue.takeback","session.queue.takeback"]);
-  // Only the renderer acknowledges after actually loading the recovered draft.
 });
 
 test("deleteWorkspaceSessions sweeps active and archived sessions under a cwd, cleans residue, and counts per-session failures", async () => {

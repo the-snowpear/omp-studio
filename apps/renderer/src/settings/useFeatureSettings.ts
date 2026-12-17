@@ -1,9 +1,10 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import type { FeatureSettingKey, FeatureSettingRow, FeatureSettingsResultMap, FeatureSettingValue } from "@omp-studio/studio-protocol";
-import type { NativePreferencesContext } from "./NativePreferencesPane";
+import type { NativePreferencesContext } from "./nativeContext";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { hostErrorMessage, waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 
 export interface FeatureSettingsProps {
   client?: StudioClient | undefined;
@@ -76,9 +77,12 @@ function useFeatureSettingsOwner({ client, target, enabled, preview }: {
 
   const invoke = useCallback(async <K extends keyof FeatureSettingsResultMap>(kind: K, input: CommandInput<K>): Promise<FeatureSettingsResultMap[K]> => {
     if (!client) throw Error("Runtime unavailable");
+    if (kind === "preferences.features.get") {
+      return await readWorkbench(client, kind, input as CommandInput<"preferences.features.get">, target?.capabilities) as FeatureSettingsResultMap[K];
+    }
     const handle = await client.command(kind, input);
     return (await waitReceipt<{ result: FeatureSettingsResultMap[K] }>(client, handle.requestId)).result;
-  }, [client]);
+  }, [client, target?.capabilities]);
 
   useEffect(() => {
     const sameOwner = ownerRef.current.client === client

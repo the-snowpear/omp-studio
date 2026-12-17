@@ -30,18 +30,6 @@ export function toShellEventLogEntry(event: ClientEvent): ShellEventLogEntry {
   return { cursor: event.cursor, kind: event.kind, occurredAt: event.occurredAt };
 }
 
-/** Restore saved chrome when leaving preview even if the layout scope is unchanged. */
-export function layoutRestoreNeeded(input: {
-  readonly preview: boolean;
-  readonly rememberLayout: boolean;
-  readonly leavingPreview: boolean;
-  readonly appliedScope: string | null;
-  readonly layoutScope: string;
-}): boolean {
-  if (input.preview || !input.rememberLayout) return false;
-  return input.leavingPreview || input.appliedScope !== input.layoutScope;
-}
-
 /**
  * Conversation deltas only advance transport identity in ClientState. The
  * target-scoped conversation store owns their payload and rendering cadence.

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { normalizeHighlightLanguage } from "./languages";
 export { normalizeHighlightLanguage } from "./languages";
-import { fileBase, stripFileSelector } from "../conversation/toolMeta";
+import { fileBase, stripFileSelector } from "../conversation/filePathMeta";
 import { performanceOptions } from "../performanceOptions";
 import type { HighlightResult } from "./pool";
 import { HIGHLIGHT_MAX_UNITS, type HighlightToken } from "./protocol";

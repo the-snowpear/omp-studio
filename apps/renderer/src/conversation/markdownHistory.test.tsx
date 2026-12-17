@@ -6,7 +6,7 @@ import { PreviewSurface } from "../preview/PreviewContext";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { getAppSettings, updateAppSettings } from "../settings/appSettings";
 import { AssistantRunView, type AssistantRunEntry } from "./ConversationItemView";
-import { MarkdownText } from "./markdown";
+import { ContentView } from "../content";
 import { parseDocument } from "../content/blockParser";
 
 afterEach(cleanup);
@@ -17,7 +17,7 @@ it("renders cached syntax with the current session's atoms and language", () => 
   const text = "Reference $$IMG1$$.";
   const show = (language: "zh" | "en", sessionId: string, n: number, preview: boolean) => (
     <PreviewSurface preview={preview}><I18nProvider forcedLanguage={language}>
-      <MarkdownText historical text={text} sessionId={sessionId}
+      <ContentView historical text={text} sessionId={sessionId}
         atomReferences={{ "$$IMG1$$": { token: "$$IMG1$$", sessionId, atom: { type: "image", n } } }} />
     </I18nProvider></PreviewSurface>
   );
@@ -35,7 +35,7 @@ it("renders cached syntax with the current session's atoms and language", () => 
 it("preserves GFM, code, source offsets and literal HTML in historical and static previews", () => {
   const text = "ultrathink [docs](https://example.com) [bad](javascript:alert(1)) ![invalid](javascript:alert(1))\n\n<img src=x onerror=bad>\n\n- [x] done\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```ts\nconst x = 1\n```";
   const show = (historical: boolean, staticPreview: boolean, sourceOffset: number, magicKeywords: boolean) => (
-    <MarkdownText text={text} {...{ historical, staticPreview, sourceOffset, magicKeywords }} />
+    <ContentView text={text} {...{ historical, staticPreview, sourceOffset, magicKeywords }} />
   );
   const view = render(show(false, false, 20, true));
   const ordinary = view.container.innerHTML;
@@ -54,12 +54,12 @@ it("preserves GFM, code, source offsets and literal HTML in historical and stati
 it("caches sealed streaming paragraphs without retaining the growing tail or mutable editor documents", () => {
   const text = "Closed paragraph.\n\nMore pending.\n\nLive tail";
   const before = counters();
-  const view = render(<MarkdownText historical streaming text={text} />);
-  view.rerender(<MarkdownText historical streaming text={text + "!"} />);
-  view.rerender(<MarkdownText text="Draft editor contents." />);
+  const view = render(<ContentView historical streaming text={text} />);
+  view.rerender(<ContentView historical streaming text={text + "!"} />);
+  view.rerender(<ContentView text="Draft editor contents." />);
   expect(counters().markdownHastMisses).toBe(before.markdownHastMisses! + 2);
   expect(counters().markdownHastHits).toBe(before.markdownHastHits);
-  view.rerender(<MarkdownText historical text={text} />);
+  view.rerender(<ContentView historical text={text} />);
   expect(counters().markdownHastMisses).toBe(before.markdownHastMisses! + 3);
   expect(counters().markdownHastHits).toBe(before.markdownHastHits! + 2);
 });

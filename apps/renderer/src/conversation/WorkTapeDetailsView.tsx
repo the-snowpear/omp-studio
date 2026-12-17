@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { ShellProgramStep, WorkTapeDetails } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
-import { durationText } from "./toolMeta";
+import { durationText } from "./tools/values";
 import "../client/runtime195.css";
 import "./workTape.css";
 

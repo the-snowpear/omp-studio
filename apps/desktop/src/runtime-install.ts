@@ -162,10 +162,6 @@ export interface DesktopManagedInstallOptions {
   readonly prepareStaging?: (directory: string) => Promise<void>;
 }
 
-export const PACKAGED_RUNTIME_ARTIFACT_DIR = "runtime";
-export const PACKAGED_RUNTIME_VERSIONS_DIR = "versions";
-export const PACKAGED_RUNTIME_KEYS_DIR = "runtime-keys";
-
 /**
  * Bundled seed (next to `OMP Studio.exe`, or in the `.app`'s Contents/Resources)
  * plus the writable per-user Runtime store. Undefined when unpackaged.

@@ -7,7 +7,7 @@ import { useI18n } from "../i18n";
 import { useWideLayout } from "../layout/useWideLayout";
 import { fileTypeOf, iconNameFor } from "../explorer-types";
 import { DiffDisplayMode } from "../conversation/ChangesPanel";
-import { splitDisplayPath } from "../conversation/toolMeta";
+import { splitDisplayPath } from "../conversation/filePathMeta";
 import { GitPatch } from "./GitPatch";
 
 import { buildGitGraphRows, GRAPH_COLORS, renderGraphRow, renderGraphThroughLanes, SWIMLANE_HEIGHT, SWIMLANE_WIDTH, type GraphRow } from "./gitGraphLayout";

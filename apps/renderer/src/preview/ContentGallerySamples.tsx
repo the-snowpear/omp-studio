@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { GraphicPreview } from "../graphics/GraphicPreview";
 import { useI18n } from "../i18n";
-import { MarkdownText } from "../conversation/markdown";
+import { ContentView } from "../content";
 import type { ConversationSourceClient } from "../conversation/conversationSource";
 import { TranscriptContentProvider, TruncatedBlockBar, UserContentView } from "../content";
 import { CONTENT_GALLERY_GRAPHICS, contentGalleryGlb } from "./contentGalleryGraphics";
@@ -115,7 +115,7 @@ const galleryClient: ConversationSourceClient = {
 };
 function OmissionSamples({ zh }: { zh: boolean }) {
   return <TranscriptContentProvider client={galleryClient} sessionId="t15-log" live={false} visible loadContent={async () => {}}>
-    <MarkdownText preset="demo-preview" text={zh ? "## 工具输出与全文回读" : "## Tool output and full text"} />
+    <ContentView preset="demo-preview" text={zh ? "## 工具输出与全文回读" : "## Tool output and full text"} />
     <TruncatedBlockBar fields={[{ location: { itemId: "build", part: "output" }, omission: { state: "deferred", ref: galleryRef } }]}>
       <pre className="md-expanded-field">{galleryLog.split("\n", 2).join("\n") + "\n…"}</pre>
     </TruncatedBlockBar>
@@ -140,24 +140,24 @@ export function ContentGallerySamples() {
   return <>
     <div className="ev ev-assistant" data-item-id="content-gallery-prose">
       {marks && <span className="chip gray xs">{zh ? "演示" : "Demo"}</span>}
-      <MarkdownText preset="demo-preview" text={getDocumentSamples(zh)} />
-      <MarkdownText preset="demo-preview" text={getTableSample(zh)} />
-      <MarkdownText preset="demo-preview" text={getDetailsSample(zh)} />
+      <ContentView preset="demo-preview" text={getDocumentSamples(zh)} />
+      <ContentView preset="demo-preview" text={getTableSample(zh)} />
+      <ContentView preset="demo-preview" text={getDetailsSample(zh)} />
     </div>
     <UserSample zh={zh} />
     <div className="ev ev-assistant" data-item-id="content-gallery-resources">
-      <MarkdownText preset="demo-preview" text={getResourceSamples(zh)} />
-      <MarkdownText preset="demo-preview" text={galleryDiff} />
+      <ContentView preset="demo-preview" text={getResourceSamples(zh)} />
+      <ContentView preset="demo-preview" text={galleryDiff} />
       <OmissionSamples zh={zh} />
     </div>
     <div className="ev ev-assistant" data-item-id="content-gallery-mermaid">
-      <MarkdownText preset="demo-preview" text={zh ? "## 大型 Mermaid 图表\n\n打开图表浮窗，以原尺寸阅读，再用滚轮缩放、拖动平移。" : "## Large Mermaid diagrams\n\nOpen the diagram window to read at actual size, then scroll to zoom and drag to pan."} />
+      <ContentView preset="demo-preview" text={zh ? "## 大型 Mermaid 图表\n\n打开图表浮窗，以原尺寸阅读，再用滚轮缩放、拖动平移。" : "## Large Mermaid diagrams\n\nOpen the diagram window to read at actual size, then scroll to zoom and drag to pan."} />
       {marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
-      <MarkdownText preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_LARGE + "\n```"} />
-      <MarkdownText preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_WIDE + "\n```"} />
+      <ContentView preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_LARGE + "\n```"} />
+      <ContentView preset="demo-preview" text={"```mermaid\n" + PREVIEW_MERMAID_WIDE + "\n```"} />
     </div>
     <div className="ev ev-assistant" data-item-id="content-gallery-glb">
-      <MarkdownText preset="demo-preview"
+      <ContentView preset="demo-preview"
         text={
           zh
             ? "## 二进制图形 · GLB\n\n与 glTF 样例相同的三角形，使用完整二进制数据进入图形解析器。"
@@ -168,7 +168,7 @@ export function ContentGallerySamples() {
       {glbUrl ? <GraphicPreview name="triangle.glb" src={glbUrl} /> : null}
     </div>
     <div className="ev ev-assistant" data-item-id="content-gallery-streaming">
-      <MarkdownText preset="demo-preview"
+      <ContentView preset="demo-preview"
         text={
           zh
             ? "## 流式格式图鉴\n\n下方保留未完成输出，用于检查正文切块、未闭合围栏及流式图形。"
@@ -177,8 +177,8 @@ export function ContentGallerySamples() {
       />
       {marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
       {streamingSamples.map(([title, source], index) => <div key={index}>
-        <MarkdownText preset="demo-preview" text={`### ${title}`} />
-        <MarkdownText preset="demo-preview" text={source} streaming />
+        <ContentView preset="demo-preview" text={`### ${title}`} />
+        <ContentView preset="demo-preview" text={source} streaming />
       </div>)}
     </div>
   </>;

@@ -40,8 +40,6 @@ export function getPreviewEnvironmentRepository(zh = isZh()): GitRepositoryReadM
   };
 }
 
-export const PREVIEW_ENVIRONMENT_REPOSITORY: GitRepositoryReadModel = getPreviewEnvironmentRepository();
-
 export function previewEnvironmentCard(project?: { readonly name: string; readonly root?: string } | undefined, zh = isZh()): EnvironmentCardInput {
   return {
     target: { name: "build-box", remote: false },

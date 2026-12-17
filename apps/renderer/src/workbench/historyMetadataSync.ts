@@ -1,8 +1,6 @@
 import type { SessionHistoryEntry, SessionHistoryReadModel, SessionId } from "@omp-studio/client-contract";
 import { isPlaceholderSessionTitle } from "../sidebar/sessionTitle";
 
-type ProjectHistoryCache = Readonly<Record<string, { readonly model?: SessionHistoryReadModel }>>;
-
 export type SessionHistoryMetadataPatch = Partial<Pick<SessionHistoryEntry, "title" | "pinned" | "status">>;
 
 export function sessionHistoryEntryWithPatch(
@@ -18,21 +16,6 @@ export function sessionHistoryEntryWithPatch(
     return { ...entry, ...patch };
   });
   return changed ? { ...model, entries } : model;
-}
-
-export function sessionHistoryCacheWithPatch(
-  cache: ProjectHistoryCache,
-  sessionId: SessionId,
-  patch: SessionHistoryMetadataPatch,
-): ProjectHistoryCache {
-  let next: Record<string, ProjectHistoryCache[string]> | undefined;
-  for (const [workspaceId, state] of Object.entries(cache)) {
-    const model = sessionHistoryEntryWithPatch(state.model, sessionId, patch);
-    if (model === undefined || model === state.model) continue;
-    next ??= { ...cache };
-    next[workspaceId] = { ...state, model };
-  }
-  return next ?? cache;
 }
 
 /** Prefer a non-placeholder title while read models converge across scopes. */

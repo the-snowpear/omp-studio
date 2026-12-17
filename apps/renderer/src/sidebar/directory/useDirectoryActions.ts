@@ -160,8 +160,8 @@ export function useDirectoryActions(options: Options): DirectoryActions {
           // The single-document shell still consumes a full history DTO.
           // Only an explicit selection on an indexed Host needs this read.
           if (sessionId) return real.route("open", row, async (client, current) => {
-            const page = await client.query("history.list", { workspaceId, sessionId, limit: 1 });
-            const selected = page.entries.find(item => item.historyId === historyId && item.threadId === threadId);
+            const matches = await client.query("history.locate", { workspaceId, sessionId });
+            const selected = matches.find(item => item.entry.historyId === historyId && item.entry.threadId === threadId)?.entry;
             if (!current() || !selected) return false;
             legacyAction(chrome, selected, row, action);
             return true;

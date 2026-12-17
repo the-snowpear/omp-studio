@@ -10,6 +10,7 @@ import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { getPreviewLiveAudio } from "../preview/liveAudioPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 import { openLiveCapture } from "./liveCapture";
 import { MicrophoneDeniedError, MicrophoneSettingsButton, ensureMicrophoneAccess } from "./microphoneAccess";
 
@@ -53,6 +54,9 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
       if (operation.kind === "live.audio.status") return client.query("live.webrtc.status", { sessionId: operation.sessionId, ...(audioId.current ? { audioId: audioId.current } : {}) });
       if (operation.kind === "live.audio.mute") return client.query("live.webrtc.mute", { sessionId: operation.sessionId, audioId: operation.audioId, muted: operation.muted });
       if (operation.kind === "live.audio.release") return client.query("live.webrtc.release", { sessionId: operation.sessionId, audioId: operation.audioId });
+    }
+    if (kind === "live.audio.status") {
+      return readWorkbench(client, "live.audio.status", input as CommandInput<"live.audio.status">, undefined, 30000);
     }
     const handle = await client.command(kind, input); return (await waitReceipt<{ result: LiveAudioState }>(client, handle.requestId, 30000)).result;
   }, [client, useWebRtc]);

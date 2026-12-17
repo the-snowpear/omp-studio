@@ -50,7 +50,6 @@ export type ScrollPlan<T extends ScrollBox = ScrollContainer> = {
 };
 
 /** Wheel `deltaMode` values, named locally so the math reads as intent. */
-export const PIXEL = 0;
 export const LINE = 1;
 export const PAGE = 2;
 /** Chromium/Firefox report DOM_DELTA_LINE for classic wheels; one line is 16px. */

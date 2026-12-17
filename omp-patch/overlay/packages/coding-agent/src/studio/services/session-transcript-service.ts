@@ -77,7 +77,7 @@ import {
 	sanitizeToolArguments,
 	shortenHomePath,
 } from "./conversation-sanitizer";
-import { isHarnessInjectedUserMessage, publicConversationRole } from "./conversation-visibility";
+import { isHarnessInjectedUserMessage, publicConversationRole } from "../generated/contracts/transcript-projection";
 
 export type StudioSessionTranscriptSessionManager = {
 	getSessionId(): string;

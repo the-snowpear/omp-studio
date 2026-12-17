@@ -1,4 +1,4 @@
-import type { RuntimeFeatureResultMap } from "@omp-studio/studio-protocol";
+import type { RuntimeViewResultMap } from "@omp-studio/studio-protocol";
 import { PREVIEW_TASK_SPAWN_OPTIONS } from "./preview/taskSpawnPreview";
 import { SlidingTabs } from "./SlidingTabs";
 import { AppSelect } from "./AppSelect";
@@ -122,7 +122,7 @@ export function AgentHubPage({
   const [spawnModel, setSpawnModel] = useState("");
   const [spawnMode, setSpawnMode] = useState<TaskAssignmentMode>("single");
   const [spawnSteps, setSpawnSteps] = useState<TaskStepDraft[]>(() => [createTaskStep()]);
-  const [spawnOptions, setSpawnOptions] = useState<RuntimeFeatureResultMap["agent.spawn.options"]>();
+  const [spawnOptions, setSpawnOptions] = useState<RuntimeViewResultMap["agent.spawn.options.read"]>();
   const [spawnOptionsError, setSpawnOptionsError] = useState("");
   const spawnLock = useRef(false);
   const spawnEpoch = useRef(0);
@@ -289,7 +289,7 @@ export function AgentHubPage({
     setSpawnOptions(undefined); setSpawnOptionsError(""); setSpawnModel(""); setSpawnEffort("");
     if (modal?.kind !== "spawn" || !spawnDefinition) return;
     if (preview) { setSpawnOptions(PREVIEW_TASK_SPAWN_OPTIONS); return; }
-    if (!client || !snapshot?.sessionId || missingCap(capabilities, "agent.spawn.options")) return;
+    if (!client || !snapshot?.sessionId || missingCap(capabilities, "agent.spawn.options.read")) return;
     void client.query("agent.spawn.options.read", { sessionId: snapshot.sessionId, definition: spawnDefinition }).then(result => { if (alive) setSpawnOptions(result); }).catch(error => { if (alive) setSpawnOptionsError(error instanceof Error ? error.message : String(error)); });
     return () => { alive = false; };
   }, [modal?.kind, spawnDefinition, client, snapshot?.sessionId, capabilities, preview]);

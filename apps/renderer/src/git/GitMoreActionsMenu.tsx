@@ -132,13 +132,6 @@ export const RAW_GIT_MORE_ACTION_GROUPS = [
   },
 ] as const;
 
-export const GIT_MORE_ACTION_GROUPS: readonly GitMoreActionGroup[] = RAW_GIT_MORE_ACTION_GROUPS.map((g) => ({
-  id: g.id,
-  label: g.id === "branch" ? "Branch" : g.id === "history" ? "History" : g.id === "remote" ? "Remote" : g.id === "worktree" ? "Worktree" : "GitHub",
-  icon: g.icon,
-  items: g.items.map((i) => ({ value: i.value, label: i.defaultLabel })),
-}));
-
 function flatten(groups: readonly GitMoreActionGroup[]): GitMoreActionItem[] {
   return groups.flatMap((group) => (group.disabled ? [] : [...group.items]));
 }

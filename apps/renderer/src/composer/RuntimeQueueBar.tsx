@@ -1,7 +1,7 @@
 import { useSessionLifetime, useOwnerState, useOwnerRef } from "../conversationWorkspace/SessionSurface";
 import { useEffect, useRef } from "react";
 import type { RichTextPart } from "@omp-studio/studio-protocol";
-import { UserMessageBody } from "../conversation/UserMessageBody";
+import { UserContentView } from "../content";
 type RichQueueEntry = RuntimeQueueEntry & { richText?: readonly RichTextPart[]; sessionId?: string };
 import type {
   ClientBootstrap,
@@ -16,6 +16,7 @@ import type {
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { hostErrorMessage, waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { runtimeQueuePreview } from "../preview/runtimeQueuePreview";
 import { TraySection } from "./ComposerTray";
@@ -85,6 +86,9 @@ export function RuntimeQueueBar({
     kind: K,
     input: CommandInput<K>,
   ): Promise<RuntimeQueueResult> {
+    if (kind === "session.queue.get") {
+      return readWorkbench(client, "session.queue.get", input as CommandInput<"session.queue.get">, capabilities);
+    }
     const handle = await client.command(kind, input);
     return (
       await waitReceipt<{ result: RuntimeQueueResult }>(
@@ -362,7 +366,7 @@ export function RuntimeQueueBar({
             <div className="runtime-queue-row" key={entry.id} data-queue-id={entry.id}>
               <div className="ctray-row">
                 <span className="ctray-row-mark"><span className="ctray-dot" data-tone={dotTone(entry)} data-live={entry.state === "inFlight" || undefined} /></span>
-                <span className="ctray-row-text">{(entry as RichQueueEntry).richText ? <UserMessageBody text={entry.text} richText={(entry as RichQueueEntry).richText!} {...(sessionId ? { sessionId } : {})} /> : entry.text}</span>
+                <span className="ctray-row-text">{(entry as RichQueueEntry).richText ? <UserContentView text={entry.text} richText={(entry as RichQueueEntry).richText!} {...(sessionId ? { sessionId } : {})} /> : entry.text}</span>
                 <span className="ctray-row-meta">
                   {entry.imageCount ? <span>{entry.imageCount} {zh ? "张图片" : "images"}</span> : null}
                   <span>{statusLabel(entry)}</span>

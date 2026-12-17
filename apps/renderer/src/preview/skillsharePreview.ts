@@ -143,7 +143,4 @@ export function getPreviewSkillshareTokens(): SkillshareResultMap["skillshare.to
 }
 
 export const PREVIEW_SKILLSHARE_STATUS = getPreviewSkillshareStatus();
-export const PREVIEW_SKILLSHARE_SEARCH = getPreviewSkillshareSearch();
-export const PREVIEW_SKILLSHARE_PACKAGE = getPreviewSkillsharePackage();
 export const PREVIEW_SKILLSHARE_INSTALLED = getPreviewSkillshareInstalled();
-export const PREVIEW_SKILLSHARE_TOKENS = getPreviewSkillshareTokens();

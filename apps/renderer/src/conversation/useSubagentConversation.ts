@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { SessionId } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { createSubagentConversationEngine, subagentEngineInput, type SubagentConversationClient, type SubagentConversationEngine, type SubagentConversationSnapshot } from "./subagentConversationEngine";
-import type { SubagentHubTarget } from "./toolMeta";
+import type { SubagentHubTarget } from "./subagentMeta";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 
 export type UseSubagentConversationResult = SubagentConversationSnapshot & { loadOlder: () => void; loadContent: SubagentConversationEngine["loadContent"] };

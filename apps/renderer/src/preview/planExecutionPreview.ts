@@ -12,5 +12,3 @@ export function getPreviewPlanExecution(_zh = isZh()): NativePlanReview {
     ],
   };
 }
-
-export const PREVIEW_PLAN_EXECUTION: NativePlanReview = getPreviewPlanExecution();

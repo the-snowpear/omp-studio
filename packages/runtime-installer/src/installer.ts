@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { access, chmod, lstat, mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
+import { access, chmod, lstat, readFile, readdir, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { RuntimeInstallationManifest } from "@omp-studio/studio-protocol";
 import { notifyProgress } from "./file-digests.js";

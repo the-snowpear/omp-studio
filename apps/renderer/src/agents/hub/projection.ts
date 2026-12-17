@@ -1,7 +1,7 @@
 import type { StudioAgentSnapshot, StudioJobSnapshot } from "@omp-studio/studio-protocol";
 import type { PreviewAgent, PreviewJob, PreviewMetrics } from "../../hubPreview";
 import type { SubagentComposerAgent } from "../../conversation/subagentComposerGate";
-import { type SubagentHubTarget } from "../../conversation/toolMeta";
+import type { SubagentHubTarget } from "../../conversation/subagentMeta";
 import { isTickingAgentStatus } from "../../conversation/SubagentMetrics";
 import { type HubTab } from "../../pageIntents";
 import { type HubAgent, type HubJob, type HubStatus, type HubTreeGroup, type HubTreeNode, type HubView } from "./types";
@@ -137,11 +137,6 @@ export function fmtCost(cost: number): string {
 export function fmtNum(value: number): string {
   if (value >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
   return String(value);
-}
-
-export function fmtMetrics(metrics?: PreviewMetrics): string {
-  if (!metrics) return "usage —";
-  return `${fmtCost(metrics.cost)} · ${fmtDur(metrics.durationMs)} · ${metrics.requests} req · ${metrics.tools} tools · ${fmtNum(metrics.tokens)} tok`;
 }
 
 export function sparkLevel(tokens: number): number {

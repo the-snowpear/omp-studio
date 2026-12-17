@@ -53,7 +53,6 @@ import { usePreviewMode } from "./preview/PreviewContext";
 import { ExtensionLayersPane } from "./capabilities/ExtensionLayersPane";
 
 import { takeCapIntent as takeIntent, type CapTab } from "./pageIntents";
-export { CAP_INTENT_KEY, setCapIntent, type CapTab } from "./pageIntents";
 
 /** Translation function signature shared by module-scope display builders. */
 type TFunc = (key: string, params?: TranslationParams) => string;

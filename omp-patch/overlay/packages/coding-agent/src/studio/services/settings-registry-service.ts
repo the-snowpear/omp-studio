@@ -12,7 +12,6 @@ import type {
 import type { FeatureSettingKey, FeatureSettingValue } from "../feature-settings-protocol";
 import type { AccountResetPolicyKey, AccountResetPolicy } from "../generated/contracts/accounts";
 import { StudioFeatureSettingsService } from "./feature-settings-service";
-import { StudioNativePreferencesService } from "./native-preferences-service";
 import type { StudioAccountStatusService } from "./account-status-service";
 import { SessionControlError } from "./session-control-service";
 
@@ -51,7 +50,6 @@ function inferredTab(id: string): string {
 /** Projects the native registry without duplicating its schema, defaults or setting handles. */
 export class StudioSettingsRegistryService {
 	readonly #atLaunch = new Map<string, SettingsRegistryValue>();
-	readonly #native: StudioNativePreferencesService;
 	readonly #features: StudioFeatureSettingsService;
 	readonly #deferred = new Set<string>();
 	readonly #accounts: StudioAccountStatusService;
@@ -59,10 +57,8 @@ export class StudioSettingsRegistryService {
 		readonly session: AgentSession,
 		accounts: StudioAccountStatusService,
 		features?: StudioFeatureSettingsService,
-		native?: StudioNativePreferencesService,
 	) {
 		this.#features = features ?? new StudioFeatureSettingsService(session);
-		this.#native = native ?? new StudioNativePreferencesService(session);
 		this.#accounts = accounts;
 		for (const id of ["telemetry.otlpExportEnabled", "compaction.experimentalContextManagement"]) {
 			const setting = orderedSettings().find(item => item.id === id);
@@ -193,14 +189,15 @@ export class StudioSettingsRegistryService {
 			if (operation.kind === "settings.override.clear") {
 				setting.unset(this.session.settings);
 				await this.session.settings.flush();
-			} else
-				await this.#native.execute({
-					kind: "preferences.native.set",
-					sessionId: operation.sessionId,
-					key: "telemetry.otlpExportEnabled",
-					value: operation.value as boolean,
-					scope,
-				});
+			} else {
+				if (scope !== "global")
+					throw new SessionControlError(
+						"COMMAND_BLOCKED",
+						"OTLP changes must be saved and take effect on the next launch",
+					);
+				setting.set(this.session.settings, operation.value);
+				await this.session.settings.flush();
+			}
 		} else if (setting.id === "compaction.experimentalContextManagement") {
 			setting.override(this.session.settings, this.#atLaunch.get(setting.id));
 			if (operation.kind === "settings.value.set") setting.set(this.session.settings, operation.value);

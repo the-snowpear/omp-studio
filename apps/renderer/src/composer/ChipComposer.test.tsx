@@ -1657,17 +1657,17 @@ it("attaches a local Chat PDF and video as absolute file mentions", async () => 
   expect(resolveDroppedPaths).toHaveBeenCalledWith(CHAT_WORKSPACE_ID, ["D:/Notes/a report.pdf", "D:/Notes/clip.mp4"]);
 });
 
-it.each([true, false])("completes partial mention categories without a catalog (modern %s)", async modern => {
+it("completes partial mention categories without a catalog", async () => {
   const ref = createRef<ChipComposerHandle>();
   const onSubmit = vi.fn();
-  render(<Runtime195Provider value={resolveRuntimeCapabilities({ version: modern ? "19.5.0" : "19.4.3" })}>
+  render(<Runtime195Provider value={resolveRuntimeCapabilities({ version: "19.5.0" })}>
     <ChipComposer ref={ref} secrets={false} onSubmit={onSubmit} loadMentions={async () => []} />
   </Runtime195Provider>);
   const editor = screen.getByRole("textbox");
-  typeText(editor, "notes @mc");
-  expect(await screen.findByRole("option", { name: /@mcp:/i })).toBeTruthy();
+  typeText(editor, "notes @in");
+  expect(await screen.findByRole("option", { name: /@int:/i })).toBeTruthy();
   fireEvent.keyDown(editor, { key: "Tab" });
-  expect(ref.current!.getSnapshot().text).toBe(modern ? "notes @int:" : "notes @mcp:");
+  expect(ref.current!.getSnapshot().text).toBe("notes @int:");
   expect(onSubmit).not.toHaveBeenCalled();
 });
 

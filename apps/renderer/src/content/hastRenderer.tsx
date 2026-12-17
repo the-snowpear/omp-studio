@@ -121,6 +121,7 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
       case "a":
         return <MarkdownLink key={key} href={String(props.href ?? "").trim()} policy={policy}>{children()}</MarkdownLink>;
       case "img": {
+        if (policy.omitImages) return null;
         if (policy.automaticImages === false) return <span key={key}>{String(props.alt ?? "")}</span>;
         const width = size(props.width), height = size(props.height);
         return atomic(<ImageView src={String(props.src ?? "")} alt={String(props.alt ?? "")} local={policy.files} resources={policy.resources !== "none"}
@@ -140,13 +141,15 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
       case "details":
         return policy.interactive ? <details key={key} open={props.open === true || undefined} {...location}>{children()}</details>
           : <div key={key}>{children()}</div>;
-      default:
-        return createElement(tag, {
+      default: {
+        const elementTag = policy.flattenHeadings && /^h[1-6]$/.test(tag) ? policy.flattenHeadings : tag;
+        return createElement(elementTag, {
           key, ...location,
           ...(Array.isArray(props.className) && { className: props.className.join(" ") }),
           ...(tag === "ol" && props.start !== undefined && { start: props.start }),
           ...(props.align && { style: { textAlign: props.align } }),
         }, children());
+      }
     }
   };
   return <>{tree.children.map((node, index) => render(node, index, false))}</>;

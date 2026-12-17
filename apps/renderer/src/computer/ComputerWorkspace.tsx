@@ -31,7 +31,7 @@ export function ComputerWorkspace(props: ComputerPaneProps) {
   useEffect(() => { const change = () => setDocumentVisible(!doc.hidden); change(); doc.addEventListener("visibilitychange", change); return () => doc.removeEventListener("visibilitychange", change); }, [doc]);
   const isVisible = visible && documentVisible;
   const source = useMemo(() => computerWorkspaceSource(client, sessionId, scopeKey), [client, sessionId, scopeKey]);
-  const live = isVisible && available && !!props.sessionId && !preview;
+  const live = isVisible && available && !!props.sessionId && !preview && hasComputerCapability(capabilities, "computer.workspace.get");
   const state = useSyncExternalStore(live ? source.subscribe : noSubscribe, preview ? emptySnapshot : source.getSnapshot);
   const mediaRevision = source.mediaRevision;
   const [demo, setDemo] = useState(() => buildComputerPreview(sessionId, props.previewScenario, zh));

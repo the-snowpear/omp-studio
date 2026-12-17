@@ -1,6 +1,6 @@
 import type { StudioAgentSnapshot, StudioAgentUsage } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
-import { isRealSubagentId, type SubagentHubTarget, type SubagentView } from "./toolMeta";
+import { isRealSubagentId, type SubagentHubTarget, type SubagentView } from "./subagentMeta";
 
 const REDACTED_METRIC = "[redacted]";
 

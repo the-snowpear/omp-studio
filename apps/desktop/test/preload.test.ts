@@ -518,7 +518,7 @@ describe("createOmpStudioChromeApi: fixed named surface, frozen object", () => {
       "prepareFloatWindow", "controlFloatWindow", "onFloatWindow",
       "memoryCredentialStatus", "setMemoryCredential", "removeMemoryCredential",
       "attachPrediction", "predictionInput", "detachPrediction", "importPredictionHistory", "onPrediction",
-      "readComputerCapture", "readComputerFrame", "saveComputerFrame",
+      "readComputerFrame", "saveComputerFrame",
       "listServiceDefinitions", "saveServiceDefinition", "removeServiceDefinition",
       "checkAppUpdate",
       "checkUpdates",

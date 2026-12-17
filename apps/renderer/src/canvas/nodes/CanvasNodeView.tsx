@@ -1,7 +1,7 @@
 import { memo, useContext, useRef, useState, type CSSProperties } from "react";
 import { Handle, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
 import type { CanvasNode, CanvasNodeKind } from "@omp-studio/studio-protocol";
-import { Icon, type IconName } from "../../icons";
+import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { usePreviewMode } from "../../preview/PreviewContext";
 import { hostErrorMessage } from "../../hostError";
@@ -12,13 +12,6 @@ import { KIND, consumers, isGen, waveform } from "../kinds";
 import { useWireSource } from "../CanvasEdge";
 import { GenNodeFrame } from "./GenNodeFrame";
 import { ActionsContext, BufferContext, DraftText } from "./NodeFields";
-
-export const nodeLabels: Record<CanvasNodeKind, string> = Object.fromEntries(
-  Object.entries(KIND).map(([k, v]) => [k, v.label]),
-) as Record<CanvasNodeKind, string>;
-export const nodeIcons: Record<CanvasNodeKind, IconName> = Object.fromEntries(
-  Object.entries(KIND).map(([k, v]) => [k, v.icon]),
-) as Record<CanvasNodeKind, IconName>;
 
 /** The coloured square that names a node's kind, on cards, menus and the palette. */
 export function KindTile({ kind, size = "md" }: { kind: CanvasNodeKind; size?: "sm" | "md" | "lg" }) {

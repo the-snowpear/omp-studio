@@ -15,7 +15,7 @@ const request = (operation: StudioRequest["operation"], requestId: string): Stud
 test("nondestructive fork ignores stream versions and does not take the prompt's lease", async () => {
 	const arbiter = new StudioRuntimeCommandArbiter(
 		() => ({ runtimeEpoch: 7, stateVersion: 99, isStreaming: true, isCompacting: false }),
-		["core.prompt", "session.fork", "session.tree.branch"],
+		["core.prompt", "session.fork"],
 	);
 	const held = Promise.withResolvers<void>();
 	const prompt = arbiter.run(

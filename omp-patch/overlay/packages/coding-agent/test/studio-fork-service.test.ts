@@ -18,7 +18,6 @@ import { StudioForkGrantsService } from "../src/studio/services/fork-grants-serv
 import { SessionControlService } from "../src/studio/services/session-control-service";
 import type { StudioForkGrantBinding, StudioForkGrantPackage } from "../src/studio/generated/contracts/protocol";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
-import { StudioTreeService } from "../src/studio/services/tree-service";
 import { SessionSecrets } from "../src/secrets/session-secrets";
 import { cfgSecretsEnabled } from "../src/secrets/settings";
 import { StudioSecretsService } from "../src/studio/services/secrets-service";
@@ -90,8 +89,8 @@ async function fixture(persist = true) {
 	};
 }
 
-for (const kind of ["fork", "branch"] as const)
-	test(`streaming ${kind} preserves source identity, stream and queued input`, async () => {
+for (const mode of ["head", "before-user"] as const)
+	test(`streaming ${mode} fork preserves source identity, stream and queued input`, async () => {
 		const f = await fixture();
 		const abort = spyOn(f.session, "abort");
 		try {
@@ -102,12 +101,9 @@ for (const kind of ["fork", "branch"] as const)
 			const target = f.manager
 				.getEntries()
 				.find(entry => entry.type === "message" && entry.message.role === "user")!;
-			const result =
-				kind === "fork"
-					? await new StudioForkService(f.session).fork()
-					: ((await new StudioTreeService(f.session).branch("branch", { targetId: target.id })) as {
-							newSessionId: string;
-						});
+			const result = await new StudioForkService(f.session).fork(
+				mode === "head" ? { mode: "head" } : { mode: "before-user", targetId: target.id },
+			);
 			expect(abort).not.toHaveBeenCalled();
 			expect(f.session.sessionId).toBe(sourceId);
 			expect(f.session.isStreaming).toBe(true);

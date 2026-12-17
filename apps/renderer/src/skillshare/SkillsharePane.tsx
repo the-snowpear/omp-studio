@@ -14,6 +14,7 @@ import { motionReduced } from "../motion";
 import { WorkspaceDialog } from "../workspaces/Workspace";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import {
+  isWorkbenchViewKind,
   type SkillshareAction,
   type SkillshareActionState,
   type SkillshareResultMap,
@@ -22,6 +23,7 @@ import {
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { hostErrorMessage, waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
 import {
   getPreviewSkillsharePackage,
   getPreviewSkillshareSearch,
@@ -205,6 +207,9 @@ export function SkillsharePane({
       kind: K,
       input: CommandInput<K>,
     ): Promise<SkillshareResultMap[K]> => {
+      if (isWorkbenchViewKind(kind)) {
+        return await readWorkbench(client, kind, input as never, undefined, 90000) as SkillshareResultMap[K];
+      }
       const handle = await client.command(kind, input);
       return (
         await waitReceipt<{ result: SkillshareResultMap[K] }>(
@@ -254,7 +259,7 @@ export function SkillsharePane({
     }
   }, [preview, available, sessionId, invoke, visible, zh]);
   useEffect(() => {
-    const generation = ++epoch.current;
+    ++epoch.current;
     lock.current = false;
     setBusy(false);
     setStatus(undefined);

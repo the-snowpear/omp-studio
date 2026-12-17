@@ -216,7 +216,7 @@ export function createStudioRuntimeServices({
 		workerLifecycle.generation,
 	);
 	const fork = new StudioForkService(session, forkGrants);
-	const tree = new StudioTreeService(session, interaction, fork);
+	const tree = new StudioTreeService(session, interaction);
 	const rewind = new StudioRewindService(session, tree);
 	workbench.views.draftHold = holding => loop.setDraftHold(holding);
 	workbench.views.rewindReader = operation => rewind.preview(operation);
