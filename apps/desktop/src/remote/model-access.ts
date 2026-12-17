@@ -21,18 +21,25 @@ export class RemoteModelAccess {
 
   async launch(sessionId: string | undefined, patchsetVersion: string) {
     // Older binaries cannot enforce a withdrawn direct address in a retained model.
-    if (this.managed && Number(/^studio\.(\d+)$/u.exec(patchsetVersion)?.[1] ?? 0) < 36)
-      throw new Error(desktopText("请更新远端 Runtime 以启用模型授权隔离", "Update the remote Runtime to enforce model permissions."));
-    const owner = sessionId ? await readFile(this.#file(sessionId), "utf8").catch(error => {
-      if (error.code === "ENOENT") return "unowned";
-      throw error;
-    }) : this.owner || "unowned";
+    if (this.managed && Number(/^studio\.(\d+)$/u.exec(patchsetVersion)?.[1] ?? 0) < 39)
+      throw new Error(
+        desktopText("请更新远端 Runtime 以启用模型授权隔离", "Update the remote Runtime to enforce model permissions."),
+      );
+    const owner = sessionId
+      ? await readFile(this.#file(sessionId), "utf8").catch(error => {
+          if (error.code === "ENOENT") return "unowned";
+          throw error;
+        })
+      : this.owner || "unowned";
     return { OMP_STUDIO_MODEL_ACCESS: this.path, OMP_STUDIO_MODEL_OWNER: owner };
   }
 
   async remember(sessionId: string, owner: string): Promise<void> {
     await mkdir(this.#owners, { recursive: true, mode: 0o700 });
-    try { await writeFile(this.#file(sessionId), owner, { flag: "wx", mode: 0o600 }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    try {
+      await writeFile(this.#file(sessionId), owner, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
   }
 }

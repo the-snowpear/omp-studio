@@ -181,6 +181,98 @@ index a9163014f6..9a8bae4b1c 100644
  			this.#restoreUndeliveredQueuedMessages(loopAbortController);
  			resolveRun?.();
  			if (this.#detachController === detachController) this.#detachController = undefined;
+diff --git a/packages/agent/src/compaction/openai.ts b/packages/agent/src/compaction/openai.ts
+index 0243532315..85da58d89a 100644
+--- a/packages/agent/src/compaction/openai.ts
++++ b/packages/agent/src/compaction/openai.ts
+@@ -57,6 +57,7 @@ import {
+ } from "@oh-my-pi/pi-ai/utils";
+ import { captureOpenAIHttpError } from "@oh-my-pi/pi-ai/utils/openai-http";
+ import { withResolvedHeaders } from "@oh-my-pi/pi-ai/utils/model-headers";
++import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
+ import { isBedrockOpenAIUrl } from "@oh-my-pi/pi-catalog/hosts";
+ import {
+ 	applyCodexResidencyHeader,
+@@ -1065,6 +1066,9 @@ export async function requestOpenAiRemoteCompaction(
+ 		}
+ 	}
+ 
++	// Compact V1 bypasses the streaming transport. A retained model still has to
++	// pass the same live permission check, even with an explicit fetch.
++	if (Bun.env.OMP_STUDIO_MODEL_ACCESS) fetchImpl = transportFetch(model, fetchImpl);
+ 	const response = await fetchImpl(endpoint, {
+ 		method: "POST",
+ 		headers,
+@@ -1074,12 +1078,17 @@ export async function requestOpenAiRemoteCompaction(
+ 
+ 	if (!response.ok) {
+ 		const cause = await captureOpenAIHttpError(response);
+-		logger.warn("OpenAI remote compaction failed", {
+-			endpoint,
+-			status: response.status,
+-			statusText: response.statusText,
+-			errorText: cause.captured.bodyText ?? "",
+-		});
++		logger.warn(
++			"OpenAI remote compaction failed",
++			Bun.env.OMP_STUDIO_MODEL_ACCESS
++				? { status: response.status }
++				: {
++						endpoint,
++						status: response.status,
++						statusText: response.statusText,
++						errorText: cause.captured.bodyText ?? "",
++					},
++		);
+ 		throw new ProviderHttpError(
+ 			`Remote compaction failed (${response.status} ${response.statusText})`,
+ 			response.status,
+@@ -1106,7 +1115,7 @@ export async function requestOpenAiRemoteCompaction(
+ 			typeof item === "object" && item !== null ? (item as Record<string, unknown>).type : typeof item,
+ 		);
+ 		logger.warn("Remote compaction response missing compaction item", {
+-			endpoint,
++			endpoint: Bun.env.OMP_STUDIO_MODEL_ACCESS ? undefined : endpoint,
+ 			model: model.id,
+ 			provider: model.provider,
+ 			rawOutputLength: rawOutput.length,
+@@ -1180,7 +1189,11 @@ export async function requestRemoteCompaction(
+ 	const replacement = await opts?.onPayload?.(body, opts.model, signal);
+ 	if (replacement !== undefined) body = replacement;
+ 
+-	const response = await (opts?.fetch ?? fetch)(endpoint, {
++	const fetchImpl =
++		isChatCompletions && opts?.model && Bun.env.OMP_STUDIO_MODEL_ACCESS
++			? transportFetch(opts.model, opts.fetch)
++			: (opts?.fetch ?? fetch);
++	const response = await fetchImpl(endpoint, {
+ 		method: "POST",
+ 		headers,
+ 		body: stringifyJson(body),
+@@ -1189,12 +1202,17 @@ export async function requestRemoteCompaction(
+ 
+ 	if (!response.ok) {
+ 		const errorText = await response.text().catch(() => "");
+-		logger.warn("Remote compaction failed", {
+-			endpoint,
+-			status: response.status,
+-			statusText: response.statusText,
+-			errorText,
+-		});
++		logger.warn(
++			"Remote compaction failed",
++			Bun.env.OMP_STUDIO_MODEL_ACCESS
++				? { status: response.status }
++				: {
++						endpoint,
++						status: response.status,
++						statusText: response.statusText,
++						errorText,
++					},
++		);
+ 		throw new ProviderHttpError(
+ 			`Remote compaction failed (${response.status} ${response.statusText})`,
+ 			response.status,
 diff --git a/packages/agent/src/types.ts b/packages/agent/src/types.ts
 index 0e257a4105..ba7db4494f 100644
 --- a/packages/agent/src/types.ts
@@ -720,7 +812,7 @@ index 51100a4dd1..8caa27e2d0 100644
  		pruneHttpRequestDumps(dumpDir, { keep: fileName }).catch(err => {
  			logger.warn("Failed to prune HTTP request dumps", { dir: dumpDir, err });
 diff --git a/packages/ai/src/utils/proxy.ts b/packages/ai/src/utils/proxy.ts
-index 944c6e3f11..1c3d9f082c 100644
+index 944c6e3f11..488a668c0a 100644
 --- a/packages/ai/src/utils/proxy.ts
 +++ b/packages/ai/src/utils/proxy.ts
 @@ -1,3 +1,4 @@
@@ -728,7 +820,7 @@ index 944c6e3f11..1c3d9f082c 100644
  import * as net from "node:net";
  import * as tls from "node:tls";
  import * as logger from "@oh-my-pi/pi-utils/logger";
-@@ -5,6 +6,85 @@ import { AbortError } from "../error/abort";
+@@ -5,6 +6,96 @@ import { AbortError } from "../error/abort";
  import { StreamTimeoutError, ValidationError } from "../error/validation";
  import type { FetchImpl } from "../types";
  
@@ -791,7 +883,11 @@ index 944c6e3f11..1c3d9f082c 100644
 +}
 +
 +/** Checked per attempt, after dispatch-time URL rewrites, including in retained child agents. */
-+export function studioModelDispatch(provider: string, baseUrl: string, input: string | URL | Request): boolean {
++export function studioModelDispatch(
++	provider: string,
++	baseUrl: string,
++	input: string | URL | Request,
++): boolean | Response {
 +	const access = studioModelAccess();
 +	if (!access) return false;
 +	const hosted = access.hosted.has(provider);
@@ -801,20 +897,27 @@ index 944c6e3f11..1c3d9f082c 100644
 +	const gateway = studioGateway(url);
 +	const loopback = origin && /^(?:localhost\.?|127\.[0-9.]+|\[::1\]|0\.0\.0\.0|\[::\])$/i.test(origin.hostname);
 +	if (
-+		access.updating ||
++		(access.updating && (gateway || loopback)) ||
 +		access.disabled.has(provider) ||
 +		hosted !== gateway ||
++		(gateway && !Bun.env.PI_PROXY) ||
 +		((hosted || direct) && origin?.origin !== url.origin) ||
 +		(loopback && (access.retired.has(provider) || (direct && !direct.includes(origin.href.replace(/\/$/, "")))))
-+	)
-+		throw studioAccessError();
++	) {
++		// fetchWithRetry resends every rejected fetch as a network error. Return
++		// a terminal local refusal, so the adapter can report it immediately.
++		return Response.json(
++			{ error: { code: "MODEL_ACCESS_REVOKED", message: studioAccessError().message } },
++			{ status: 403, statusText: "MODEL_ACCESS_REVOKED", headers: { "x-should-retry": "false" } },
++		);
++	}
 +	return hosted;
 +}
 +
  /**
   * Host:port of a proxy URL for logging. Proxy URLs can carry basic-auth
   * credentials, so never log the raw value.
-@@ -178,6 +258,20 @@ export function withProxyInit(
+@@ -178,6 +269,20 @@ export function withProxyInit(
  	proxyUrl: string | undefined,
  	fallback?: "standard",
  ): RequestInit | undefined {
@@ -836,7 +939,7 @@ index 944c6e3f11..1c3d9f082c 100644
  	if (init && (("unix" in init && init.unix) || ("proxy" in init && init.proxy))) return init;
  	let urlObj: URL;
 diff --git a/packages/ai/src/utils/transport-fetch.ts b/packages/ai/src/utils/transport-fetch.ts
-index ee64736ec4..2da647a862 100644
+index ee64736ec4..5c35760f20 100644
 --- a/packages/ai/src/utils/transport-fetch.ts
 +++ b/packages/ai/src/utils/transport-fetch.ts
 @@ -11,7 +11,7 @@ const lazyCoworkFetch: FetchImpl = async (input, init) => {
@@ -848,12 +951,14 @@ index ee64736ec4..2da647a862 100644
  import { createFetchRequestDebugSession, isRequestDebugEnabled } from "./request-debug";
  
  /** Stamped on a fetch already built by {@link transportFetch}. */
-@@ -61,6 +61,10 @@ export function transportFetch(
+@@ -61,6 +61,12 @@ export function transportFetch(
  		init = withInferenceUserAgent(input, init);
  		const extraCa = resolveExtraCa();
  		if (extraCa) init = withExtraCaInit(init, extraCa);
 +		// A custom fetch cannot supersede an authenticated Studio route or log its prompt.
-+		if (studioModelDispatch(model.provider, model.baseUrl, input)) {
++		const route = studioModelDispatch(model.provider, model.baseUrl, input);
++		if (route instanceof Response) return route;
++		if (route) {
 +			return globalThis.fetch(input, withProxyInit(input, init, proxyUrl));
 +		}
  		if (proxyUrl || proxyFallback) init = withProxyInit(input, init, proxyUrl, proxyFallback);

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { requestOpenAiRemoteCompaction, requestRemoteCompaction } from "@oh-my-pi/pi-agent-core/compaction/openai";
 import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
 import { kNoAuth, ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
@@ -103,11 +104,37 @@ test("a retained fetch and same-selector lookups lose access on takeover or dire
 	await policy("issuer-B", true);
 	expect(registry.find("magpie", "probe")).toBeUndefined();
 	expect(await registry.getApiKey(model)).toBeUndefined();
-	await expect(retained(endpoint + "/responses")).rejects.toThrow("MODEL_ACCESS_REVOKED");
+	const refusal = await retained(endpoint + "/responses");
+	expect(refusal.status).toBe(403);
+	expect(refusal.headers.get("x-should-retry")).toBe("false");
+	expect(await refusal.text()).toContain("MODEL_ACCESS_REVOKED");
 	await policy("issuer-A", true, direct);
 	const sendDirect = transportFetch({ ...model, baseUrl: direct }, async () => new Response("direct"));
 	expect(await (await sendDirect(direct + "/models")).text()).toBe("direct");
 	await policy("issuer-A", false);
-	await expect(sendDirect(direct + "/models")).rejects.toThrow("MODEL_ACCESS_REVOKED");
+	expect((await sendDirect(direct + "/models")).status).toBe(403);
 	expect(registry.getAvailable().some(item => item.provider === "magpie")).toBe(false);
+});
+
+test("remote compaction never sends history using a revoked direct model", async () => {
+	const model = { ...registry.find("magpie", "probe")!, baseUrl: direct };
+	await policy("issuer-A", true, direct);
+	let attempts = 0;
+	const fetch = async () => {
+		attempts++;
+		return Response.json({ output: [{ type: "compaction", encrypted_content: "synthetic" }] });
+	};
+	const compact = () => requestOpenAiRemoteCompaction(model, "key", [], "summarize", undefined, { fetch });
+	await compact();
+	await policy("issuer-A", false);
+	await expect(compact()).rejects.toThrow("MODEL_ACCESS_REVOKED");
+	await expect(
+		requestRemoteCompaction(
+			direct + "/chat/completions",
+			{ systemPrompt: "summarize", prompt: "history" },
+			undefined,
+			{ model, fetch },
+		),
+	).rejects.toThrow("MODEL_ACCESS_REVOKED");
+	expect(attempts).toBe(1);
 });

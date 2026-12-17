@@ -91,6 +91,7 @@ export const SEAM_GROUPS = Object.freeze([
 			"packages/coding-agent/src/perf/aggregate.ts",
 			"packages/coding-agent/src/slash-commands/subagent-commands.ts",
 			"packages/agent/src/agent.ts",
+			"packages/agent/src/compaction/openai.ts",
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/types.ts",
 			"packages/coding-agent/src/thread/session-publisher.ts",
