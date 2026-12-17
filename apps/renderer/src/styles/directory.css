@@ -62,6 +62,7 @@
   visibility: visible;
   transform: translateX(0);
 }
+.directory-item .t-actions { z-index: 2; }
 .directory-item :is(.p-actions, .t-actions) .icon-btn { width: var(--tap-min); height: var(--tap-min); }
 .directory-item .load-more { width: calc(100% - var(--sp-8)); height: 28px; }
 .directory-empty {
@@ -80,14 +81,97 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+.directory-item[data-preview-expanded] .directory-path-body {
+  display: flow-root;
+  padding-block-end: var(--sp-6);
+}
 .directory-item .fork-path-preview {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  height: 124px;
+  gap: var(--sp-6);
+  margin: var(--sp-4) 0 0 calc(var(--sp-8) + 14px + var(--sp-6));
+  padding: var(--sp-8) var(--sp-10);
+  min-inline-size: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 4%, transparent);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+  animation: var(--motion-reveal);
 }
-.directory-item .fork-path-preview p { min-height: 0; overflow: auto; flex: 1; width: 100%; }
-.directory-item .fork-path-preview .btn { flex: none; }
+.directory-item .fork-path-preview[data-active] {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  background: color-mix(in srgb, var(--surface) 94%, var(--accent-soft));
+}
+.directory-item .fork-path-preview .path-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-6);
+  min-inline-size: 0;
+  font-size: calc(10.5px * var(--text-font-scale));
+  line-height: 1.3;
+}
+.directory-item .fork-path-preview .path-preview-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  color: var(--text-3);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+.directory-item .fork-path-preview .path-preview-label .icon {
+  width: 11px;
+  height: 11px;
+  color: var(--accent);
+}
+.directory-item .fork-path-preview .path-time {
+  color: var(--text-faint);
+  font-size: calc(10.5px * var(--text-font-scale));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.directory-item .fork-path-preview p {
+  margin: 0;
+  min-block-size: 0;
+  max-block-size: 132px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  font-size: var(--fs-12);
+  line-height: 1.48;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.directory-item .fork-path-preview .path-preview-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-block-start: var(--sp-2);
+}
+.directory-item .fork-path-preview .path-preview-action {
+  flex: none;
+  max-inline-size: 100%;
+  height: auto;
+  min-block-size: 24px;
+  padding: var(--sp-2) var(--sp-8);
+  gap: var(--sp-4);
+  white-space: normal;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.directory-item .fork-path-preview .path-preview-action > .icon {
+  color: currentColor;
+}
+.directory-item .fork-path-preview .path-preview-action:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.directory-item .fork-path-preview .path-preview-action:disabled {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-3);
+}
 
 /* The time, status and actions share a fixed overlay. The title owns the full
    remaining width, with a mask that follows the active slot. Blocked rows
@@ -110,12 +194,60 @@
 .directory-item .thread-row:is([data-status="none"], [data-status="running"]) .thread .t-title { --clear: 0px; }
 .directory-item .thread-row[data-status="time"] .thread .t-title { --clear: 7ch; }
 .directory-item .thread-row:is([data-status="completed"], [data-status="new-draft"]) .thread .t-title { --clear: 11ch; }
-.directory-item .thread-row[data-trailing-hover="reveal"]:not([data-cached]):is(:hover, :has(:focus-visible), :has(.t-actions :focus-within), [data-menu-open]) .thread .t-title {
+.directory-item .thread-row[data-trailing-hover="reveal"] > .t-forks {
+  position: absolute;
+  right: var(--sp-6);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  max-height: 22px;
+  padding: 2px var(--sp-6);
+  background: transparent;
+  color: var(--text-3);
+  transition: opacity var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
+}
+.directory-item .thread-row[data-trailing-hover="reveal"]:has(> :is(.thread, .t-path).active) > .t-forks {
+  color: var(--accent);
+}
+.directory-item .thread-row[data-trailing-hover="reveal"] > .t-forks:is(:hover, :focus-visible) {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.directory-item .thread-row[data-trailing-hover="reveal"]:has(> .t-forks) .t-title { --clear: 42px; }
+.directory-item .thread-row[data-trailing-hover="reveal"][data-status="time"]:has(> .t-forks) .directory-trailing {
+  opacity: 0;
+}
+.directory-item .thread-row[data-trailing-hover="reveal"]:is([data-status="completed"], [data-status="new-draft"], [data-status="draft-icon"]):has(> .t-forks) .directory-trailing {
+  right: calc(var(--sp-6) + 42px);
+}
+.directory-item .thread-row[data-trailing-hover="reveal"]:is([data-status="completed"], [data-status="new-draft"]):has(> .t-forks) .t-title {
+  --clear: calc(11ch + 40px);
+}
+.directory-item .thread-row[data-trailing-hover="reveal"][data-status="draft-icon"]:has(> .t-forks) .t-title {
+  --clear: calc(4ch + 40px);
+}
+.directory-item .fork-path[data-trailing-hover="reveal"]:has(> .t-forks) .t-path-current {
+  margin-inline-end: 38px;
+}
+.directory-item .thread-row[data-trailing-hover="reveal"]:not([data-cached]):not(:has(> .t-forks:focus-visible)):is(:hover, :has(:focus-visible), :has(.t-actions :focus-within), [data-menu-open]) .thread .t-title {
   --clear: 48px;
 }
-.directory-item .thread-row[data-trailing-hover="reveal"]:not([data-cached]):is(:hover, :has(:focus-visible), :has(.t-actions :focus-within), [data-menu-open]) :is(.directory-trailing, .t-path-current) {
+.directory-item .thread-row[data-trailing-hover="reveal"]:not([data-cached]):not(:has(> .t-forks:focus-visible)):is(:hover, :has(:focus-visible), :has(.t-actions :focus-within), [data-menu-open]) :is(.directory-trailing, .t-path-current) {
   opacity: 0;
   transform: translateX(var(--shift-xs));
+}
+.directory-item .thread-row[data-trailing-hover="reveal"]:not([data-cached]):not(:has(> .t-forks:focus-visible)):is(:hover, :has(:focus-visible), :has(.t-actions :focus-within), [data-menu-open]) > .t-forks {
+  opacity: 0;
+  transform: translateY(-50%) translateX(var(--shift-xs));
+  pointer-events: none;
+}
+.directory-item .thread-row[data-trailing-hover="reveal"]:has(> .t-forks:focus-visible):not([data-menu-open]) .t-actions {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 .directory-item .thread-row[data-menu-open][data-trailing-hover="reveal"] .t-actions { visibility: visible; opacity: 1; pointer-events: auto; }
 .directory-item .t-title .t-scroll { display: inline-block; white-space: nowrap; }
@@ -125,14 +257,15 @@
   mask-image: linear-gradient(to right, black calc(100% - var(--title-fade)), transparent calc(100% - var(--title-clear)));
   transition: --title-fade var(--dur-fast) var(--ease-out), --title-clear var(--dur-fast) var(--ease-out);
 }
-.directory-item .fork-path:not([data-cached]):is(:hover, :focus-within, [data-menu-open]) .t-title { --clear: var(--tap-min); }
+.directory-item .fork-path:has(> .t-forks) .t-path .t-title { --clear: 42px; }
+.directory-item .fork-path:not([data-cached]):not(:has(> .t-forks:focus-visible)):is(:hover, :focus-within, [data-menu-open]) .t-title { --clear: var(--tap-min); }
 .directory-item .thread-row[data-read-motion]:is(:hover, :has(:focus-visible)) .t-scroll {
   transform: translateX(min(0px, 100cqw - 100% - var(--clear) - 16px));
   transition: transform var(--dur-marquee) var(--ease-out) calc(var(--tip-delay) + var(--dur-slower));
 }
 .directory-item .thread .t-pin { margin: 0; flex: none; }
 .directory-item .thread .session-title-card { margin: 0; }
-.directory-item .thread-row > .t-forks { max-height: 26px; }
+.directory-item .thread-row[data-trailing-hover="keep"] > .t-forks { max-height: 26px; }
 .directory-item .thread-row[data-cached] { opacity: .67; }
 .directory-item .thread-row[data-cached]:is(:hover, :focus-within) { opacity: .92; }
 .directory-item .thread-row[data-cached] .thread { cursor: pointer; }
@@ -159,7 +292,10 @@
 .thread-row-popover[role="menu"] { max-height: calc(100dvh - 16px); overflow-y: auto; }
 
 /* Each visible slot owns its own segments. No family wrappers or sibling
-   searches are necessary to color the path to a hovered/selected row. */
+   searches are necessary to color the path to a hovered/selected row.
+   Every vertical stroke shares the exact same left: 0 origin inside the
+   borderless rail span so fractional DPI never shifts or double-paints an
+   elbow's vertical stroke over a continuing line. */
 .directory-wires {
   pointer-events: none;
   position: absolute;
@@ -171,21 +307,29 @@
   left: calc(var(--fork-rail) + var(--wire-x));
   top: 0;
   bottom: 0;
+  width: 0;
   color: var(--fork-line);
   transition: color var(--dur-fast) var(--ease);
 }
 .directory-wires [data-wire-hot] { color: var(--fork-line-hot); }
 .directory-wires [data-wire-active] { color: var(--fork-line-active); }
-.directory-wires [data-continues], .directory-wires [data-stem] { border-left: 1px solid; }
-.directory-wires [data-stem] { top: 21px; }
+.directory-wires [data-continues]::after,
+.directory-wires [data-stem]::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-left: 1px solid currentColor;
+}
+.directory-wires [data-stem]::after { top: 21px; }
+.directory-wires [data-continues][data-elbow]::after { top: calc(16px - var(--r-4)); }
 .directory-wires [data-elbow]::before {
   content: "";
   position: absolute;
   inset: 0 auto auto 0;
+  box-sizing: border-box;
   width: var(--wire-span);
   height: 16px;
   border: solid currentColor;
   border-width: 0 0 1px 1px;
   border-bottom-left-radius: var(--r-4);
 }
-.directory-wires [data-continues][data-elbow]::before { left: -1px; }

@@ -9,22 +9,24 @@ const PROJECTS = { kind: "section", rowKey: "projects" } as const;
 const EMPTY = { kind: "no-projects", rowKey: "no-projects" } as const;
 export const DIRECTORY_OVERSCAN = 5;
 export const DIRECTORY_ROW_HEIGHT = 32;
+const DEFAULT_PREVIEW_PATH_HEIGHT = 116;
 type Item = FlatDirectoryItem | typeof PROJECTS | typeof EMPTY;
 
-function rowHeight(item: Item, previewPath?: string) {
+function rowHeight(item: Item, previewPath?: string, previewHeight?: number) {
   switch (item.kind) {
     case "no-projects": return 88;
     case "offline": return item.connection === "offline-cached" ? 36 : 60;
-    case "path": return item.rowKey === previewPath ? 164 : DIRECTORY_ROW_HEIGHT;
+    case "path": return item.rowKey === previewPath ? (previewHeight ?? DEFAULT_PREVIEW_PATH_HEIGHT) : DIRECTORY_ROW_HEIGHT;
     case "status": return 44;
     case "project-head": case "section": return 34;
     default: return DIRECTORY_ROW_HEIGHT;
   }
 }
 
-/** Exact, single-line slots. Inline path previews and retry messages reserve
- * their own space, so measuring an offscreen DOM node is never necessary. */
-function layoutOf(rows: readonly FlatDirectoryItem[], previewPath?: string, errorKey?: string) {
+/** Single-line rows keep deterministic heights; the at-most-one expanded inline
+ * path preview reports its measured intrinsic height so rows below never clip
+ * or leave dead whitespace. */
+function layoutOf(rows: readonly FlatDirectoryItem[], previewPath?: string, previewHeight?: number, errorKey?: string) {
   const items: Item[] = [...rows];
   const firstProject = rows.findIndex(row => row.workspaceId !== CHAT_WORKSPACE_ID);
   if (firstProject < 0) items.push(PROJECTS, EMPTY);
@@ -40,7 +42,8 @@ function layoutOf(rows: readonly FlatDirectoryItem[], previewPath?: string, erro
     }
     if (item.kind === "section") projectHeadKey = "";
     if (item.kind === "thread" && item.lifecycle === "Archiving") leaving.push(index);
-    const size = rowHeight(item, previewPath) + (item.rowKey === errorKey ? 56 : 0);
+    const measuredPreview = item.kind === "path" && item.rowKey === previewPath ? previewHeight : undefined;
+    const size = measuredPreview ?? (rowHeight(item, previewPath) + (item.rowKey === errorKey ? 56 : 0));
     const position = { rowKey: item.rowKey, projectHeadKey, start, size };
     indices.set(item.rowKey, index);
     start += size;
@@ -52,12 +55,13 @@ function layoutOf(rows: readonly FlatDirectoryItem[], previewPath?: string, erro
 type Layout = ReturnType<typeof layoutOf>;
 type Interaction = {
   focused?: string | undefined; menu?: string | undefined; dragging?: string | undefined;
-  error?: string | undefined; previewPath?: string | undefined; arrived?: string | undefined;
+  error?: string | undefined; previewPath?: string | undefined; previewHeight?: number | undefined;
+  arrived?: string | undefined;
 };
 
 export function useDirectoryRows(list: RefObject<HTMLDivElement | null>, rows: readonly FlatDirectoryItem[],
-  { focused, menu, dragging, error, previewPath, arrived }: Interaction, initialOffset: number) {
-  const layout = useMemo(() => layoutOf(rows, previewPath, error), [rows, previewPath, error]);
+  { focused, menu, dragging, error, previewPath, previewHeight, arrived }: Interaction, initialOffset: number) {
+  const layout = useMemo(() => layoutOf(rows, previewPath, previewHeight, error), [rows, previewPath, previewHeight, error]);
   const last = useRef<Layout | undefined>(undefined);
   const offset = useRef(initialOffset);
   const viewportHeight = useRef(0);

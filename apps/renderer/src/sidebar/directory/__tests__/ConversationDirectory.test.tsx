@@ -239,6 +239,51 @@ describe("one virtualized conversation directory", () => {
     expect(list().querySelectorAll("[data-directory-enter]")).toHaveLength(0);
     expect(button("Root").closest(".thread-row")?.hasAttribute("data-read-motion")).toBe(false);
   });
+
+  it("adapts an expanded path preview row height dynamically as its content resizes", async () => {
+    let observedHeight = 96;
+    let triggerResize: (() => void) | undefined;
+    class FakeResizeObserver {
+      constructor(private readonly callback: () => void) { triggerResize = callback; }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const h = this.classList.contains("directory-path-body") ? observedHeight : 32;
+      return { x: 0, y: 0, top: 0, left: 0, bottom: h, right: 240, width: 240, height: h, toJSON() { return {}; } };
+    });
+    const preview = track(new PreviewDirectorySource("zh", false));
+    const actions: DirectoryActions = { createProject: noop, pickProject: noop, run: vi.fn() };
+    render(shell(preview, actions, "zh"));
+    const pathButton = screen.getByRole("button", { name: /预览历史路径.*先跑一遍测试再合并/ });
+    const pathSlot = slot(pathButton);
+    const nextIndex = Number(pathSlot.dataset.dirIndex) + 1;
+    const nextSlot = () => list().querySelector<HTMLElement>(`[data-dir-index="${nextIndex}"]`)!;
+    const startBefore = parseFloat(nextSlot().style.transform.split("(")[1]!);
+
+    fireEvent.click(pathButton);
+    expect(screen.getByRole("button", { name: /预览历史路径.*先跑一遍测试再合并/ })).toBe(pathButton);
+    expect(pathSlot.hasAttribute("data-preview-expanded")).toBe(true);
+    expect(pathSlot.style.height).toBe("96px");
+    expect(parseFloat(nextSlot().style.transform.split("(")[1]!)).toBe(startBefore + 96 - 32);
+
+    observedHeight = 148;
+    act(() => triggerResize?.());
+    expect(pathSlot.style.height).toBe("148px");
+    expect(parseFloat(nextSlot().style.transform.split("(")[1]!)).toBe(startBefore + 148 - 32);
+
+    observedHeight = 104;
+    act(() => triggerResize?.());
+    expect(pathSlot.style.height).toBe("104px");
+    expect(parseFloat(nextSlot().style.transform.split("(")[1]!)).toBe(startBefore + 104 - 32);
+
+    fireEvent.click(pathButton);
+    expect(pathSlot.hasAttribute("data-preview-expanded")).toBe(false);
+    expect(parseFloat(nextSlot().style.transform.split("(")[1]!)).toBe(startBefore);
+    rectSpy.mockRestore();
+  });
 });
 
 async function remoteDirectory() {

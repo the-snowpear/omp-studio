@@ -30,12 +30,25 @@ export const SessionPathRow = memo(function SessionPathRow({ row, events, expand
       </button>
       {!cached && <span className="t-actions"><MoreButton row={row} events={events} open={menuOpen} /></span>}
     </div>
-    {expanded && <div className="fork-path-preview">
-      <div className="path-time">{t("sidebar.pathPreview")} · {new Date(branch.lastActiveAt).toLocaleString(
-        resolvedLanguage === "zh" ? "zh-CN" : "en-US", { dateStyle: "short", timeStyle: "short" })}</div>
+    {expanded && <article className="fork-path-preview" data-active={branch.isActive || undefined}>
+      <header className="path-preview-head">
+        <span className="path-preview-label">
+          <Icon name="history" extra="xs" />
+          {t("sidebar.pathPreview")}
+        </span>
+        <time className="path-time" dateTime={branch.lastActiveAt}>
+          {new Date(branch.lastActiveAt).toLocaleString(
+            resolvedLanguage === "zh" ? "zh-CN" : "en-US", { dateStyle: "short", timeStyle: "short" })}
+        </time>
+      </header>
       <p>{title}</p>
-      <button type="button" className="btn small" disabled={blocked} data-tip={blocked ? t("conversationTree.busy") : undefined}
-        onClick={navigate}>{t(branch.isActive ? "sidebar.openPath" : "sidebar.switchPath")}</button>
-    </div>}
+      <footer className="path-preview-foot">
+        <button type="button" className="btn small path-preview-action" disabled={blocked}
+          data-tip={blocked ? t("conversationTree.busy") : undefined} onClick={navigate}>
+          <span>{t(branch.isActive ? "sidebar.openPath" : "sidebar.switchPath")}</span>
+          <Icon name="arrow-r" extra="xs" />
+        </button>
+      </footer>
+    </article>}
   </>;
 });

@@ -17,7 +17,7 @@ import { DirectoryTitles } from "./DirectoryTitles";
 import { OfflineBannerRow } from "./OfflineBannerRow";
 import { ProjectHeaderRow } from "./ProjectHeaderRow";
 import { BranchLines, indent } from "./RowControls";
-import { useDirectoryRows } from "./useDirectoryRows";
+import { DIRECTORY_ROW_HEIGHT, useDirectoryRows } from "./useDirectoryRows";
 import type { ProjectDirectoryStore } from "./projectStore";
 import type { DirectoryBodyRow, ProjectHeaderRow as Header, UnifiedConversationRow } from "./types";
 import type { DirectoryActions, DirectoryEvents, MenuAnchor } from "./view";
@@ -47,6 +47,8 @@ export const ConversationDirectory = memo(function ConversationDirectory({ direc
   const [menu, setMenu] = useState<MenuAnchor>();
   const close = useCallback(() => setMenu(undefined), []);
   const [previewPath, setPreviewPath] = useState<string>();
+  const [previewSize, setPreviewSize] = useState<{ key: string; height: number }>();
+  const previewNode = useRef<HTMLDivElement | null>(null);
   const [focused, setFocused] = useState<string>();
   const [dragging, setDragging] = useState<string>();
   const [pending, setPending] = useState<string>();
@@ -55,7 +57,9 @@ export const ConversationDirectory = memo(function ConversationDirectory({ direc
   const cancelPress = useRef<(() => void) | undefined>(undefined);
   const hovered = useRef<string | undefined>(undefined);
   const { layout, visible, virtual, beginToggle, markScrolling, offset } = useDirectoryRows(list, rows, {
-    focused, menu: menu?.target.rowKey, dragging, previewPath, error: error?.key, arrived,
+    focused, menu: menu?.target.rowKey, dragging, previewPath,
+    previewHeight: previewPath !== undefined && previewSize?.key === previewPath ? previewSize.height : undefined,
+    error: error?.key, arrived,
   }, actions.workspace?.sidebarScrollTop ?? 0);
 
   useEffect(() => () => {
@@ -74,6 +78,27 @@ export const ConversationDirectory = memo(function ConversationDirectory({ direc
     hovered.current = key;
     highlight(list.current!, "data-wire-hot", wireKeys(row?.kind === "thread" || row?.kind === "path" ? row : undefined));
   };
+  useLayoutEffect(() => {
+    if (!previewPath) {
+      setPreviewSize(undefined);
+      return;
+    }
+    const node = previewNode.current;
+    if (!node) return;
+    const measure = () => {
+      const height = Math.ceil(node.getBoundingClientRect().height);
+      if (height > DIRECTORY_ROW_HEIGHT) {
+        setPreviewSize(current =>
+          current?.key === previewPath && current.height === height ? current : { key: previewPath, height },
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [previewPath, resolvedLanguage, rows, visible, error?.key]);
   useLayoutEffect(() => {
     const keys = new Set<string>();
     for (const project of directory.getSnapshot()) for (const key of project.activeWireKeys) keys.add(key);
@@ -233,12 +258,23 @@ export const ConversationDirectory = memo(function ConversationDirectory({ direc
             : row.status === "unavailable" ? "sidebar.projectUnavailable" : "home.noRecentSessions")}</div>;
       }
     }
+    const expandedPreview = row.kind === "path" && row.rowKey === previewPath;
     return <div key={key} data-dir-index={index} data-dir-key={key} data-kind={row.kind}
+      data-preview-expanded={expandedPreview ? "" : undefined}
       data-workspace={header?.workspaceId} data-host={header?.targetId ?? undefined} data-chat={chat || undefined}
-      className="directory-item" style={{ transform: `translateY(${start}px)`, height: size, paddingInlineStart: body ? indent(body.depth) : undefined }}>
+      className="directory-item" style={{
+        transform: `translateY(${start}px)`,
+        height: size,
+        paddingInlineStart: body ? indent(body.depth) : undefined,
+      }}>
       {body && <BranchLines row={body} />}
-      {renderItem()}
-      {failed && <p className="sb-history-feedback" role="alert">{t(`sidebar.${error.message}`, { host: header?.project.badge?.name ?? "" })}</p>}
+      {row.kind === "path" ? <div className="directory-path-body" ref={expandedPreview ? previewNode : undefined}>
+        {renderItem()}
+        {failed && <p className="sb-history-feedback" role="alert">{t(`sidebar.${error.message}`, { host: header?.project.badge?.name ?? "" })}</p>}
+      </div> : <>
+        {renderItem()}
+        {failed && <p className="sb-history-feedback" role="alert">{t(`sidebar.${error.message}`, { host: header?.project.badge?.name ?? "" })}</p>}
+      </>}
     </div>;
   });
 
