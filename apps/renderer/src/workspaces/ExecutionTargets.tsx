@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { StudioClientImpl } from "@omp-studio/client";
 import type { StudioClient, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import type { RemoteApi, RemoteTargetKind, WslInventory, RemoteInventory, RemoteConnectionProfile, RemoteCredentials } from "../../../desktop/src/remote/shared";
+import { ModelGatewayProvider } from "./ModelGateway";
 import { SshPasswordDialog } from "./SshPasswordDialog";
 import { SshPreparationDialog } from "./SshPreparationDialog";
 import { createRemoteTransport, type RemoteTransportState } from "./remoteTransport";
@@ -410,8 +411,11 @@ export function ExecutionTargets({ client, children }: { client: StudioClient; c
     },
   };
   return <Registry.Provider value={registry}><Context.Provider value={value}>
+    <ModelGatewayProvider api={api} statuses={rawInventory.statuses} client={key => clients.current.get(key)}
+      prompt={preparing?.gatewayPrompt && !passwordProfile ? preparingProfile : undefined}>
     {ready ? children(activeClient, `${id ?? "local"}:${generation}`) : <div className="empty" role="status"><p>{inventoryError || (zh ? "正在恢复工作位置…" : "Restoring workspace location…")}</p>{inventoryError ? <button className="btn outline" onClick={() => globalThis.location.reload()}>{zh ? "重新加载" : "Reload"}</button> : null}</div>}
     {passwordProfile ? <SshPasswordDialog profile={passwordProfile} onSubmit={finishPassword} onCancel={() => finishPassword(null)} /> : null}
-    {preparing && preparingProfile && !passwordProfile ? <SshPreparationDialog profile={preparingProfile} status={preparing} onApprove={() => { void api?.approveDeployment(preparing.id).catch(() => {}); }} onCancel={() => { void cancelConnection(preparing.id).catch(() => {}); }} /> : null}
+    {preparing && !preparing.gatewayPrompt && preparingProfile && !passwordProfile ? <SshPreparationDialog profile={preparingProfile} status={preparing} onApprove={() => { void api?.approveDeployment(preparing.id).catch(() => {}); }} onCancel={() => { void cancelConnection(preparing.id).catch(() => {}); }} /> : null}
+    </ModelGatewayProvider>
   </Context.Provider></Registry.Provider>;
 }

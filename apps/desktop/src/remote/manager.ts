@@ -14,6 +14,9 @@ import { createPasswordAuthentication, type SshAuthentication } from "./authenti
 import { connectionCancelled, connectionFailure, RemoteConnectionError } from "./errors.js";
 import { RemoteRequestTimeout, type RemoteAttachment } from "./wire.js";
 import type { PreparationProgress } from "./environment-installer.js";
+import { GatewayDecisions } from "./gateway-decisions.js";
+import type { GatewayReview, GatewaySelection } from "./shared.js";
+import type { GatewayAttachment } from "./gateway-attachment.js";
 import { desktopText } from "../desktop-language-shared.js";
 
 interface StoredRemoteConnectionProfile extends RemoteConnectionProfile {
@@ -75,9 +78,10 @@ function wslDisconnected(): string {
   return desktopText("WSL 已断开。发行版空闲后可能停止，未完成的任务会中断。", "WSL disconnected. The distribution may stop when idle and interrupt unfinished tasks.");
 }
 interface PreparedRemote extends RemoteInstallation { environment: RemoteEnvironment; attachment: RemoteAttachment; instanceId?: string; }
-export interface LiveRemote extends RemoteInstallation { transport: SshRemoteTransport; environment: RemoteEnvironment; generation: number; connectedAt: number; healthVersion: number; hostRestarted: boolean; }
+export interface LiveRemote extends RemoteInstallation { interactive?: boolean; attachment?: RemoteAttachment; transport: SshRemoteTransport; environment: RemoteEnvironment; generation: number; connectedAt: number; healthVersion: number; hostRestarted: boolean; }
 export interface RemoteManagerOptions {
   requireApproval?: boolean;
+  readModels?: () => Promise<import("./gateway-catalog.js").ModelSource>;
   prepare?: (profile: RemoteConnectionProfile, environment: RemoteEnvironment, authentication: SshAuthentication | undefined, signal: AbortSignal, progress: PreparationProgress) => Promise<RemoteInstallation>;
   connected?: (id: string, remote: LiveRemote, signal: AbortSignal, report: (patch: Partial<RemoteConnectionStatus>) => void) => Promise<() => void>;
 }
@@ -93,6 +97,7 @@ export interface RemoteMaintenance {
 const backend = { probeRemote, deployRemote, attachRemote, createPasswordAuthentication };
 
 export class RemoteConnectionManager {
+  readonly #existingProfiles = new Set<string>();
   readonly #profiles = new Map<string, StoredRemoteConnectionProfile>();
   readonly #status = new Map<string, RemoteConnectionStatus>();
   readonly #prepared = new Map<string, PreparedRemote>();
@@ -107,13 +112,44 @@ export class RemoteConnectionManager {
   readonly #authentication = new Map<string, SshAuthentication>();
   readonly #approvals = new Map<string, () => void>();
   readonly #resources = new Map<string, () => void>();
+  readonly #gateways = new Map<string, GatewayAttachment>();
+  readonly gatewayDecisions: GatewayDecisions;
   #loaded: Promise<void> | undefined;
   #writes: Promise<void> = Promise.resolve();
   #closed = false;
   #generation = 0;
   activeId: string | null = null;
 
-  constructor(readonly path: string, readonly bundleDirectory: string, readonly services = backend, readonly helperDirectory = join(dirname(bundleDirectory), "ssh-askpass"), readonly recovery = REMOTE_RECOVERY_POLICY, readonly options: RemoteManagerOptions = {}) {}
+  constructor(readonly path: string, readonly bundleDirectory: string, readonly services = backend, readonly helperDirectory = join(dirname(bundleDirectory), "ssh-askpass"), readonly recovery = REMOTE_RECOVERY_POLICY, readonly options: RemoteManagerOptions = {}) {
+    this.gatewayDecisions = new GatewayDecisions(join(dirname(path), "model-gateway.json"));
+  }
+
+  bindGateway(id: string, connection: GatewayAttachment): () => void {
+    this.#gateways.set(id, connection);
+    return () => { if (this.#gateways.get(id) === connection) this.#gateways.delete(id); };
+  }
+
+  existingProfile(id: string): boolean { return this.#existingProfiles.has(id); }
+
+  gatewayCandidates(id: string): Promise<GatewayReview> {
+    return this.#gateways.get(id)?.candidates() ?? this.#offlineGateway(id);
+  }
+
+  gatewayDecide(id: string, input: GatewaySelection): Promise<GatewayReview> {
+    return this.#gateways.get(id)?.decide(input) ?? this.#offlineGateway(id, input);
+  }
+
+  async #offlineGateway(id: string, selection?: GatewaySelection): Promise<GatewayReview> {
+    await this.#load();
+    const profile = this.profile(id);
+    const remoteTargetId = await this.gatewayDecisions.savedInstallation(profile);
+    if (!remoteTargetId || remoteTargetId === "legacy" || !this.options.readModels)
+      throw new Error(desktopText("请先连接目标以核对模型授权", "Connect to this target to review model access."));
+    const source = await this.options.readModels();
+    if (this.#profiles.get(id) !== profile || this.#connecting.has(id) || this.#live.has(id))
+      throw new Error(desktopText("连接状态已变化，请重新核对", "Connection changed. Review the current selection."));
+    return (await this.gatewayDecisions.resolve(profile, remoteTargetId, source, selection)).review;
+  }
   onChanged(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
   onEvent(listener: (value: { id: string; generation: number; event: ClientEvent }) => void): () => void { this.#events.add(listener); return () => { this.#events.delete(listener); }; }
   async list(): Promise<RemoteInventory> {
@@ -175,6 +211,10 @@ export class RemoteConnectionManager {
       ...(sameTarget && old?.platform ? { platform: old.platform, ...(old.arch ? { arch: old.arch } : {}) } : {}),
       workspaces: sameTarget ? old?.workspaces ?? [] : [],
     };
+    if (old && !sameTarget) {
+      await this.gatewayDecisions.forget(id);
+      this.#existingProfiles.delete(id);
+    }
     this.#profiles.set(id, profile);
     this.#prepared.delete(id);
     this.#budgets.delete(id);
@@ -188,6 +228,8 @@ export class RemoteConnectionManager {
     await this.#load();
     this.assertWritable(id);
     if (this.#live.has(id) || this.#connecting.has(id) || this.#disconnecting.has(id) || this.#wanted.has(id) || this.activeId === id) throw new Error("Switch away and disconnect before removing this connection");
+    await this.gatewayDecisions.forget(id);
+    this.#existingProfiles.delete(id);
     this.#profiles.delete(id);
     this.#status.delete(id);
     this.#prepared.delete(id);
@@ -196,12 +238,12 @@ export class RemoteConnectionManager {
     this.#changed();
   }
 
-  async connect(id: string, credentials?: RemoteCredentials, signal?: AbortSignal): Promise<void> {
-    try { this.assertWritable(id); await this.#connect(id, credentials, signal); }
+  async connect(id: string, credentials?: RemoteCredentials, signal?: AbortSignal, interactive = false): Promise<void> {
+    try { this.assertWritable(id); await this.#connect(id, credentials, signal, false, false, interactive); }
     finally { if (credentials) credentials.password = ""; }
   }
 
-  async #connect(id: string, credentials?: RemoteCredentials, signal?: AbortSignal, automatic = false, redeploy = false): Promise<void> {
+  async #connect(id: string, credentials?: RemoteCredentials, signal?: AbortSignal, automatic = false, redeploy = false, interactive = false): Promise<void> {
     await this.#load();
     await this.#disconnecting.get(id);
     signal?.throwIfAborted();
@@ -263,7 +305,7 @@ export class RemoteConnectionManager {
         this.#setStatus({ id, state: "connecting", message: desktopText(`正在连接 ${targetNoun(profile)}`, `Connecting via ${targetNoun(profile)}`) });
         const prepared = this.#prepared.get(id);
         if (prepared && !redeploy) {
-          try { await this.#attach(id, profile, prepared, controller.signal, authentication); return; }
+          try { await this.#attach(id, profile, prepared, controller.signal, authentication, interactive); return; }
           catch (error) {
             controller.signal.throwIfAborted();
             if (!["host-unavailable", "protocol"].includes(connectionFailure(error, this.#profiles.get(id)?.kind).connectionCode)) throw error;
@@ -293,7 +335,7 @@ export class RemoteConnectionManager {
         controller.signal.throwIfAborted();
         const next: PreparedRemote = { ...installation, environment, attachment: prepared?.attachment ?? { key: randomBytes(32).toString("base64url"), sequence: 0 }, ...(prepared?.instanceId ? { instanceId: prepared.instanceId } : {}) };
         this.#prepared.set(id, next);
-        await this.#attach(id, profile, next, controller.signal, authentication);
+        await this.#attach(id, profile, next, controller.signal, authentication, interactive);
       } catch (error) {
         this.#wanted.delete(id);
         await this.#clearAuthentication(id);
@@ -312,7 +354,7 @@ export class RemoteConnectionManager {
     }
   }
 
-  async #attach(id: string, profile: RemoteConnectionProfile, prepared: PreparedRemote, signal: AbortSignal, authentication?: SshAuthentication): Promise<void> {
+  async #attach(id: string, profile: RemoteConnectionProfile, prepared: PreparedRemote, signal: AbortSignal, authentication?: SshAuthentication, interactive = false): Promise<void> {
     let transport: SshRemoteTransport | undefined;
     let disposeResources: (() => void) | undefined;
     try {
@@ -323,17 +365,19 @@ export class RemoteConnectionManager {
         throw new RemoteConnectionError("environment", desktopText(`目标系统是 ${transport.hello.platform}/${transport.hello.arch}，与体检结果 ${prepared.environment.platform}/${prepared.environment.arch} 不符`, `Target OS is ${transport.hello.platform}/${transport.hello.arch}, which does not match preflight result ${prepared.environment.platform}/${prepared.environment.arch}`));
       }
       this.#setStatus({ id, state: "synchronizing", arch: prepared.environment.arch, message: desktopText(`${targetNoun(profile)} 已连通，正在核对远端快照`, `${targetNoun(profile)} connected; verifying remote snapshot`) });
-      await transport.bootstrap();
       signal.throwIfAborted();
       if (this.#closed || !this.#wanted.has(id)) throw connectionCancelled(targetNoun(profile));
       const hostRestarted = Boolean(prepared.instanceId && transport.hello?.instanceId !== prepared.instanceId);
-      const live: LiveRemote = { ...prepared, transport, generation: ++this.#generation, connectedAt: Date.now(), healthVersion: 0, hostRestarted };
+      const live: LiveRemote = { ...prepared, attachment, interactive, transport, generation: ++this.#generation, connectedAt: Date.now(), healthVersion: 0, hostRestarted };
       if (this.options.connected) {
         disposeResources = await this.options.connected(id, live, signal, patch => {
           if (!signal.aborted) this.#setStatus({ ...this.#status.get(id)!, ...patch, id });
         });
         signal.throwIfAborted();
       }
+      await transport.bootstrap();
+      signal.throwIfAborted();
+      if (this.#closed || !this.#wanted.has(id)) throw connectionCancelled(targetNoun(profile));
       this.#live.set(id, live);
       transport.subscribe({ scope: "all" }, event => {
         if (this.#live.get(id) !== live || this.#status.get(id)?.state !== "connected") return;
@@ -360,13 +404,23 @@ export class RemoteConnectionManager {
 
   #connected(id: string, live: LiveRemote): void {
     const previous = this.#status.get(id);
-    this.#setStatus({ id, state: "connected", generation: live.generation, platform: live.environment.platform, arch: live.environment.arch, installRoot: live.environment.root, ...(previous?.networkRoute ? { networkRoute: previous.networkRoute } : {}), ...(previous?.networkMessage ? { networkMessage: previous.networkMessage } : {}), hostRestarted: live.hostRestarted, ...(live.hostRestarted ? { message: desktopText("远端 Host 已更换实例；已重新读取状态，不能保证原任务仍在运行", "Remote Host restarted with a new instance; state was reloaded, and prior tasks cannot be guaranteed to still be running") } : {}) });
+    this.#setStatus({
+      id, state: "connected", generation: live.generation, platform: live.environment.platform,
+      arch: live.environment.arch, installRoot: live.environment.root, hostRestarted: live.hostRestarted,
+      ...(previous?.gateway && { gateway: previous.gateway }),
+      ...(previous?.gatewayRefresh && { gatewayRefresh: previous.gatewayRefresh }),
+      ...(previous?.timeTravelSync && { timeTravelSync: previous.timeTravelSync }),
+      ...(previous?.networkRoute && { networkRoute: previous.networkRoute }),
+      ...(previous?.networkMessage && { networkMessage: previous.networkMessage }),
+      ...(live.hostRestarted && { message: desktopText("远端 Host 已更换实例，已重新读取状态，不能保证原任务仍在运行",
+        "Remote Host restarted with a new instance. State was reloaded and prior tasks may no longer be running.") }),
+    });
   }
   async #healthChanged(id: string, live: LiveRemote, healthy: boolean): Promise<void> {
     if (this.#live.get(id) !== live || this.#closed) return;
     const version = ++live.healthVersion;
-    if (!healthy) { this.#setStatus({ id, state: "degraded", generation: live.generation, arch: live.environment.arch, message: desktopText("远端响应迟缓，暂停新的写操作并检查通道；不重启 Host", "Remote host is responding slowly; pausing new write operations and checking channel without restarting the Host") }); return; }
-    this.#setStatus({ id, state: "synchronizing", generation: live.generation, arch: live.environment.arch, message: desktopText("通道已恢复响应，正在同步远端状态", "Channel recovered; synchronizing remote state") });
+    if (!healthy) { this.#setStatus({ ...this.#status.get(id), id, state: "degraded", generation: live.generation, arch: live.environment.arch, message: desktopText("远端响应迟缓，暂停新的写操作并检查通道；不重启 Host", "Remote host is responding slowly; pausing new write operations and checking channel without restarting the Host") }); return; }
+    this.#setStatus({ ...this.#status.get(id), id, state: "synchronizing", generation: live.generation, arch: live.environment.arch, message: desktopText("通道已恢复响应，正在同步远端状态", "Channel recovered; synchronizing remote state") });
     try {
       await live.transport.bootstrap();
       if (this.#live.get(id) !== live || version !== live.healthVersion || this.#closed) return;
@@ -539,6 +593,7 @@ export class RemoteConnectionManager {
           delete profile.localProxyUrl;
           profile.localProxyNeedsUpdate = true;
         }
+        this.#existingProfiles.add(profile.id);
         this.#profiles.set(profile.id, profile);
         this.#status.set(profile.id, { id: profile.id, state: profile.localProxyNeedsUpdate ? "failed" : "disconnected" });
       }

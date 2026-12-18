@@ -524,6 +524,7 @@ export async function main(): Promise<void> {
   });
   const remoteConnections: RemoteConnectionManager = new RemoteConnectionManager(join(desktopPaths().stateRoot, "ssh-connections.json"), remoteBundle, undefined, remoteHelpers, undefined, {
     requireApproval: true,
+    readModels: () => remoteVault.readSource(),
     prepare: async (profile, environment, authentication, signal, progress) => (await remoteInstaller).prepare(profile, environment, authentication, signal, progress),
     connected: (id, remote, signal, report) => connectRemoteServices(remoteConnections, id, remote, signal, report, remoteVault, url => session.defaultSession.resolveProxy(url), memoryCredentials, timeTravelService(activeProfileDirectory())),
   });

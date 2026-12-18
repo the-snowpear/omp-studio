@@ -33,6 +33,7 @@ export interface DesktopRuntimeSessionPortOptions {
   readonly chatWorkspace?: DesktopChatWorkspace;
   readonly managedBrowser?: boolean;
   readonly memoryCredentials?: MemoryCredentialProvider;
+  readonly remoteModels?: import("./remote/model-access.js").RemoteModelAccess;
   /** Current registry truth for saved restore identities and diagnostic project names. */
   readonly workspaces?: Pick<WorkspaceRegistry, "get" | "list">;
   /** Bridge token state lives under `<profile>/<bridgeDirectoryName>`; defaults to `bridge`. */

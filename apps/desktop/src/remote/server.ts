@@ -24,6 +24,7 @@ export interface RemoteHello {
   readonly arch: string;
   readonly bundleVersion: string;
   readonly instanceId: string;
+  readonly remoteTargetId?: string;
   readonly capabilities?: readonly string[];
 }
 
@@ -36,6 +37,13 @@ const ENDPOINT_FILE = "remote-endpoint.json";
 
 export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, onShutdown?: () => void, bundleVersion = "development"): Promise<{ close(): Promise<void> }> {
   await secureRemoteDirectory(stateDirectory);
+  const identityFile = join(stateDirectory, "target-id");
+  const remoteTargetId = await readFile(identityFile, "utf8").catch(async error => {
+    if (error.code !== "ENOENT") throw error;
+    const id = randomUUID();
+    await writeFile(identityFile, id, { flag: "wx", mode: 0o600 });
+    return id;
+  });
   const name = randomBytes(12).toString("hex");
   const endpoint = process.platform === "win32"
     ? `\\\\.\\pipe\\omp-studio-remote-${name}`
@@ -62,7 +70,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
     }).catch(() => { idleSince = Date.now(); }).finally(() => { checkingIdle = false; });
   }, 60_000);
   idleTimer.unref();
-  const hello: RemoteHello = { protocolVersion: REMOTE_PROTOCOL_VERSION, platform: remotePlatform(process.platform), arch: process.arch, bundleVersion, instanceId: name, capabilities: ["desktop.language", ...(host.replaceMemoryCredentials ? ["memory.credentials"] : []), ...(host.composition.transport.openContext ? ["session.contexts"] : []), ...(host.updateTimeTravelSettings ? ["timeTravel.settings"] : [])] };
+  const hello: RemoteHello = { protocolVersion: REMOTE_PROTOCOL_VERSION, platform: remotePlatform(process.platform), arch: process.arch, bundleVersion, instanceId: name, remoteTargetId, capabilities: ["desktop.language", ...(host.network && host.provision ? ["modelGateway.v1"] : []), ...(host.replaceMemoryCredentials ? ["memory.credentials"] : []), ...(host.composition.transport.openContext ? ["session.contexts"] : []), ...(host.updateTimeTravelSettings ? ["timeTravel.settings"] : [])] };
   const server = createServer(socket => {
     const peer = new RemotePeer(socket, socket);
     peers.add(peer);
@@ -80,6 +88,8 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
       if (attached === peer) {
         host.composition.transport.pauseOutbox?.();
         attached = undefined;
+        host.network?.detach();
+        host.detachModels?.();
         host.replaceMemoryCredentials?.([]);
       }
     });
@@ -152,7 +162,8 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
         }
         case "provisioning.apply": {
           if (!host.provision) throw new Error("Remote provisioning is unavailable");
-          await host.provision(input as RemoteProvisioning); return { applied: true };
+          if (peer !== attached) throw new Error(desktopText("远端控制连接已失效", "Remote control attachment expired"));
+          return host.provision(input as RemoteProvisioning);
         }
         case "memory.credentials.replace": {
           if (!host.replaceMemoryCredentials || !Array.isArray(input)) throw new Error("Memory credential channel is unavailable");

@@ -4,6 +4,8 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { useConversationDom } from "../conversationWorkspace/Context";
 import { registerRemoteWorkspaceDirectory, useExecutionTarget, useTargetMemory } from "./ExecutionTargets";
+import { GatewayNetworkFacts, useGatewayMenu } from "./ModelGateway";
+import { previewGatewayProfile } from "../preview/modelGatewayPreview";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_SSH_TARGETS, PREVIEW_WSL_DIRECTORY } from "../preview/fixtures";
 import { RemoteDirectoryPickerDialog } from "./RemoteDirectoryPickerDialog";
@@ -29,7 +31,8 @@ export function RemoteHostPill({ interactive, ...props }: RemoteHostPillProps) {
 
 function RemoteHostControl({ badge, size, onOpenPopover, className }: Omit<RemoteHostPillProps, "interactive">) {
   const { document, window } = useConversationDom();
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
+  const gateway = useGatewayMenu();
   const zh = resolvedLanguage === "zh";
   const target = useExecutionTarget();
   const { preview, marks } = usePreviewMode();
@@ -54,6 +57,8 @@ function RemoteHostControl({ badge, size, onOpenPopover, className }: Omit<Remot
   const pending = preview ? effectiveBadge.tone === "pulsing" : remoteConnectionPending(status);
   const connected = preview ? effectiveBadge.tone === "connected" : status?.state === "connected" && (target.id !== badge.targetId || !target.syncError);
   const isWsl = badge.kind === "wsl";
+  const gatewayProfile = preview ? previewGatewayProfile(badge.targetId, badge.name, badge.kind)
+    : target.inventory.profiles.find(item => item.id === badge.targetId);
   const directoryPath = preview
     ? previewDirectory ?? (isWsl ? PREVIEW_WSL_DIRECTORY : PREVIEW_SSH_TARGETS.find(item => item.id === badge.targetId)?.lastDirectory)
     : target.inventory.profiles.find(item => item.id === badge.targetId)?.lastDirectory;
@@ -169,12 +174,7 @@ function RemoteHostControl({ badge, size, onOpenPopover, className }: Omit<Remot
                 <dd>{effectiveBadge.platformLabel}</dd>
               </>
             ) : null}
-            {effectiveBadge.networkMessage ? (
-              <>
-                <dt>{zh ? "网络" : "Network"}</dt>
-                <dd>{effectiveBadge.networkMessage}</dd>
-              </>
-            ) : null}
+            {gatewayProfile && <GatewayNetworkFacts profile={gatewayProfile} status={status} />}
           </dl>
 
           {effectiveBadge.detailMessage && effectiveBadge.tone !== "connected" ? (
@@ -188,6 +188,10 @@ function RemoteHostControl({ badge, size, onOpenPopover, className }: Omit<Remot
           ) : null}
 
           <div className="rhp-pop-actions">
+            {gatewayProfile && !pending && <button className="rhp-pop-menu-item" type="button" disabled={busy || installing}
+              onClick={() => { setOpen(false); gateway.open(gatewayProfile); }}>
+              <Icon name="server" extra="sm" /><span>{t("modelGateway.title")}</span>
+            </button>}
             {!connected && !pending && !installing ? (
               <button
                 type="button"

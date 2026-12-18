@@ -205,7 +205,7 @@ export interface ModelServicesQueryResultMap {
 	"models.auth.deviceCode.read": ModelAuthDeviceCodeResult;
 }
 export interface ModelServicesCommandInputMap {
-	"models.available.refresh": { sessionId: string };
+	"models.available.refresh": { sessionId: string; provisioning?: true };
 	"models.systemTemplates.binding.set": {
 		sessionId: string;
 		version: string;

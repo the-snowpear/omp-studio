@@ -109,6 +109,7 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"remoteUi.standard",
 	"remoteUi.leaseGeneration",
 	"studio.locale",
+	"studio.modelGateway",
 	"studio.forkGrants",
 	"tui.manualCompatibility",
 ] as const;

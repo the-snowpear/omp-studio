@@ -491,9 +491,11 @@ export function createSingleDesktopRuntimeSessionPort({
         commandManifestHash: installed.manifest.commandManifestHash,
       };
 
+      const modelAccess = await options.remoteModels?.launch(resumeSessionId, installed.manifest.patchsetVersion);
       const port = new NodeRuntimeProcessPort({
         env: {
           ...process.env,
+          ...modelAccess,
           // The approval names this prepared session only. Never inherit a stale
           // relocation grant into a fresh launch or an unrelated resume.
           OMP_STUDIO_RESUME_RELOCATION: allowResumeRelocation ? resumeSessionId ?? "" : "",
@@ -568,6 +570,10 @@ export function createSingleDesktopRuntimeSessionPort({
       sessionController = controller;
       await waitForStartup(controller.refresh(), signal);
       stage("snapshot");
+      if (modelAccess) {
+        const id = controller.publication()?.snapshot.sessionId;
+        if (id) await options.remoteModels!.remember(id, modelAccess.OMP_STUDIO_MODEL_OWNER);
+      }
       if (hello === undefined) {
         throw new Error("Runtime Bridge handshake completed without a hello response");
       }

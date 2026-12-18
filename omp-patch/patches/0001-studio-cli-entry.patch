@@ -258,7 +258,7 @@ index af3a5e17cd..bf91ba0dfa 100644
  		config: Flags.string({
  			description: "Load an extra config.yml-style overlay for this run (repeatable)",
 diff --git a/packages/coding-agent/src/config/models-config-schema-bundle.ts b/packages/coding-agent/src/config/models-config-schema-bundle.ts
-index b54c444874..343a49730c 100644
+index b54c444874..a7693aac03 100644
 --- a/packages/coding-agent/src/config/models-config-schema-bundle.ts
 +++ b/packages/coding-agent/src/config/models-config-schema-bundle.ts
 @@ -143,6 +143,7 @@ export const getModelsConfigSchemaBundle = once(() => {
@@ -269,6 +269,14 @@ index b54c444874..343a49730c 100644
  	} as const;
  
  	const OpenAICompatFieldsSchema = type(OpenAICompatFields);
+@@ -336,6 +337,7 @@ export const getModelsConfigSchemaBundle = once(() => {
+ 	});
+ 
+ 	const ModelOverrideSchema = type({
++		"baseUrl?": "string",
+ 		"name?": "string",
+ 		"api?": ModelApiSchema,
+ 		"kind?": ModelKindSchema,
 diff --git a/packages/coding-agent/src/config/registry.ts b/packages/coding-agent/src/config/registry.ts
 index 91ec91aae0..e4dd45db60 100644
 --- a/packages/coding-agent/src/config/registry.ts

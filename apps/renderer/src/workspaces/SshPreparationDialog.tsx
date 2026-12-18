@@ -17,7 +17,7 @@ const RUN_STAGES = STAGES.slice(2);
 const megabytes = (bytes: number) => (bytes / 1048576).toFixed(1);
 
 export function SshPreparationDialog({ profile, kind = profile.kind, status, demo = false, onApprove, onCancel }: { profile: RemoteConnectionProfile; kind?: RemoteConnectionProfile["kind"]; status: RemoteConnectionStatus; demo?: boolean; onApprove(): void; onCancel(): void }) {
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const labels = zh ? LABELS_ZH : LABELS_EN;
   const { marks } = usePreviewMode();
@@ -61,8 +61,8 @@ export function SshPreparationDialog({ profile, kind = profile.kind, status, dem
         <dl className="ssh-facts">
           <div><Icon name="package" extra="sm" /><dt>{zh ? "安装内容" : "Installs"}</dt><dd><span className="ssh-pills"><span>{zh ? "私有 Node" : "Private Node"}</span><span>Studio Host</span><span>{zh ? "签名 Runtime" : "Signed Runtime"}</span></span></dd></div>
           <div><Icon name="folder-open" extra="sm" /><dt>{zh ? "安装位置" : "Location"}</dt><dd><code>{status.installRoot}</code></dd></div>
-          <div><Icon name="key" extra="sm" /><dt>{zh ? "模型配置" : "Models"}</dt><dd>{zh ? "从本机同步模型与 API Key" : "Models and API keys sync from this computer"}<small>{zh ? "OAuth 刷新令牌保留在本机" : "OAuth refresh tokens stay on this computer"}</small></dd></div>
-          <div><Icon name="globe" extra="sm" /><dt>{zh ? "联网" : "Network"}</dt><dd>{networkText}</dd></div>
+          <div><Icon name="key" extra="sm" /><dt>{zh ? "模型配置" : "Models"}</dt><dd>{t("modelGateway.separate")}<small>{zh ? "其他模型可能同步 API 密钥。OAuth 刷新令牌保留在本机。" : "Other models may sync API keys. OAuth refresh tokens stay on this computer."}</small></dd></div>
+          <div><Icon name="globe" extra="sm" /><dt>{t("modelGateway.policy")}</dt><dd>{networkText}</dd></div>
         </dl>
       </div>
     </div> : <div className="ssh-dialog-body">

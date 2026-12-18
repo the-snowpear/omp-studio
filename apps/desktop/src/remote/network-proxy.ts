@@ -2,7 +2,8 @@ import { Agent, createServer, request, type IncomingMessage, type ServerResponse
 import { connect, isIP, type Socket, type TcpNetConnectOpts } from "node:net";
 import { randomBytes } from "node:crypto";
 import type { Duplex } from "node:stream";
-import type { NetworkStreams, NetworkDestination } from "./network-stream.js";
+import type { GatewayBinding } from "./provisioning.js";
+import type { NetworkStreams, NetworkDestination, ModelDestination } from "./network-stream.js";
 import type { RemoteNetworkMode } from "./shared.js";
 import { desktopText } from "../desktop-language-shared.js";
 
@@ -19,7 +20,7 @@ export function remotePrivateHost(host: string): boolean {
   const zone = bracketless.indexOf("%");
   const name = (zone >= 0 ? bracketless.slice(0, zone) : bracketless).replace(/\.$/u, "");
   if (
-    !name ||
+    !name || gatewayHost(name) ||
     name === "localhost" ||
     name.endsWith(".localhost") ||
     name.endsWith(".local") ||
@@ -43,6 +44,12 @@ export function remotePrivateHost(host: string): boolean {
   }
   return false;
 }
+function gatewayHost(host: string): boolean {
+  return /(?:^|\.)gateway\.omp\.invalid\.?$/iu.test(host);
+}
+function proxyAuth(password: string) {
+  return "Basic " + Buffer.from("omp-studio:" + password).toString("base64");
+}
 export class RemoteNetworkProxy {
   private channel: NetworkStreams | undefined;
   private mode: RemoteNetworkMode = "remote-first";
@@ -51,7 +58,12 @@ export class RemoteNetworkProxy {
   private readonly server: Server;
   private readonly broker: Server;
   private readonly proxyPassword = randomBytes(32).toString("base64url");
-  private readonly proxyAuthorization = `Basic ${Buffer.from(`omp-studio:${this.proxyPassword}`).toString("base64")}`;
+  private readonly proxyAuthorization = proxyAuth(this.proxyPassword);
+  private readonly modelPassword = randomBytes(32).toString("base64url");
+  private readonly modelAuthorization = proxyAuth(this.modelPassword);
+  private readonly gateways = new Map<string, ModelDestination>();
+  private readonly activeModels = new Map<ServerResponse, string>();
+  modelProxyUrl = "";
   proxyUrl = "";
   brokerUrl = "";
   report: (route: "remote" | "local") => void = () => {};
@@ -71,6 +83,7 @@ export class RemoteNetworkProxy {
       }
       void (async () => {
         const url = new URL(`http://${req.url}`);
+        if (gatewayHost(url.hostname)) { socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); return; }
         const upstream = await this.open({ host: url.hostname.replace(/^\[|\]$/gu, ""), port: Number(url.port || 443) });
         if (socketClosed || socket.destroyed) { upstream.destroy(); return; }
         socket.off("error", onEarlyError);
@@ -84,14 +97,41 @@ export class RemoteNetworkProxy {
     const listen = (server: Server) => new Promise<string>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(`http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`); }); });
     const proxy = new URL(await listen(this.server));
     proxy.username = "omp-studio"; proxy.password = this.proxyPassword;
-    this.proxyUrl = proxy.href.replace(/\/$/u, ""); this.brokerUrl = await listen(this.broker);
+    this.proxyUrl = proxy.href.replace(/\/$/u, "");
+    proxy.password = this.modelPassword;
+    this.modelProxyUrl = proxy.href.replace(/\/$/u, "");
+    this.brokerUrl = await listen(this.broker);
   }
-  private authorized(req: IncomingMessage): boolean { return req.headers["proxy-authorization"] === this.proxyAuthorization; }
-  attach(channel: NetworkStreams): void { this.channel?.close(); this.channel = channel; }
+  private authorized(req: IncomingMessage): boolean {
+    const auth = req.headers["proxy-authorization"];
+    return auth === this.proxyAuthorization || auth === this.modelAuthorization;
+  }
+
+  attach(channel: NetworkStreams): void {
+    this.detach();
+    this.channel = channel;
+    channel.peer.onClose(() => { if (this.channel === channel) this.detach(); });
+  }
+
+  detach(): void {
+    this.replaceGateways([], 0);
+    const previous = this.channel;
+    this.channel = undefined;
+    previous?.peer.close();
+    this.report = () => {};
+  }
+
+  replaceGateways(bindings: readonly GatewayBinding[], revision: number): void {
+    this.gateways.clear();
+    for (const { gatewayHost, routeId } of bindings)
+      this.gateways.set(gatewayHost, { service: "model-gateway", routeId, revision });
+    for (const [response, host] of this.activeModels) if (!this.gateways.has(host)) response.destroy();
+  }
   configure(mode: RemoteNetworkMode): void { this.mode = mode; this.localHosts.clear(); }
   reset(): void { this.localHosts.clear(); }
   async open(destination: NetworkDestination): Promise<Duplex> {
-    if (destination.service === "broker") return this.local(destination);
+    if (destination.service) return this.local(destination);
+    if (gatewayHost(destination.host)) throw new Error("Reserved model gateway destination");
     const privateHost = remotePrivateHost(destination.host);
     const key = `${destination.host}:${destination.port}`;
     if (!privateHost && (this.mode === "local-only" || this.localHosts.has(key))) return this.local(destination);
@@ -103,9 +143,9 @@ export class RemoteNetworkProxy {
       const stream = await this.local(destination); this.localHosts.add(key); return stream;
     }
   }
-  private async local(destination: NetworkDestination): Promise<Duplex> {
+  private async local(destination: NetworkDestination, signal?: AbortSignal): Promise<Duplex> {
     if (!this.channel) throw new Error(desktopText("远端无法联网，本机联网通道尚未连接", "Remote host has no network access and the local network channel is not connected"));
-    const stream = await this.channel.open(destination); if (!destination.service) this.report("local"); return stream;
+    const stream = await this.channel.open(destination, signal); if (!destination.service) this.report("local"); return stream;
   }
   private pipe(a: Duplex, b: Duplex): void {
     this.sockets.add(a); this.sockets.add(b);
@@ -116,33 +156,69 @@ export class RemoteNetworkProxy {
   private async http(req: IncomingMessage, res: ServerResponse, broker = false): Promise<void> {
     let stream: Duplex | undefined;
     let upstream: ReturnType<typeof request> | undefined;
-    req.on("error", () => { upstream?.destroy(); stream?.destroy(); });
+    const controller = new AbortController();
+    const release = () => {
+      this.activeModels.delete(res);
+      controller.abort();
+      upstream?.destroy();
+      stream?.destroy();
+    };
+    req.once("error", release);
+    res.once("close", release);
+    let model = false;
     try {
       const url = new URL(req.url!, broker ? "http://broker" : undefined);
-      stream = await this.open({ host: url.hostname, port: Number(url.port || 80), ...(broker ? { service: "broker" as const } : {}) });
-      const headers = { ...req.headers }; delete headers["proxy-authorization"]; delete headers["proxy-connection"];
+      const headers = { ...req.headers };
+      delete headers["proxy-authorization"];
+      delete headers["proxy-connection"];
+      model = !broker && gatewayHost(url.hostname);
+      if (model) {
+        const route = this.gateways.get(url.hostname);
+        const raw = req.url!.slice(req.url!.indexOf("/", req.url!.indexOf("://") + 3));
+        if (!route || req.headers["proxy-authorization"] !== this.modelAuthorization ||
+            url.protocol !== "http:" || url.port || url.username || url.password || raw !== url.pathname) {
+          res.writeHead(403).end();
+          return;
+        }
+        headers.host = url.hostname;
+        this.activeModels.set(res, url.hostname);
+        stream = await this.local(route, controller.signal);
+      } else {
+        stream = await this.open(broker ? { host: "broker", port: 80, service: "broker" }
+          : { host: url.hostname, port: Number(url.port || 80) });
+      }
+      if (controller.signal.aborted) { stream.destroy(); return; }
       // A dedicated Agent is required here: `agent: false` bypasses `createConnection`
       // and would let Node resolve/connect to the model host on the remote machine.
       const agent = new Agent({ keepAlive: false });
-      agent.createConnection = (_options, callback) => {
+      agent.createConnection = () => {
         const socket = stream as Socket & { setNoDelay(): Socket; setKeepAlive(): Socket; ref(): Socket; unref(): Socket };
         socket.setNoDelay ??= () => socket;
         socket.setKeepAlive ??= () => socket;
         socket.ref ??= () => socket;
         socket.unref ??= () => socket;
-        process.nextTick(() => callback?.(null, socket));
         return socket;
       };
       upstream = request({ host: url.hostname, port: Number(url.port || 80), method: req.method, path: url.pathname + url.search, headers, agent }, response => {
-        res.writeHead(response.statusCode ?? 502, response.headers); response.pipe(res);
+        response.once("error", () => res.destroy());
+        res.writeHead(response.statusCode ?? 502, response.headers);
+        response.pipe(res);
       });
       upstream.once("close", () => agent.destroy());
-      upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(desktopText("联网请求失败；未自动重放", "Network request failed; it was not automatically replayed")); });
-      res.on("close", () => { upstream?.destroy(); stream?.destroy(); }); req.pipe(upstream);
-    } catch { stream?.destroy(); if (!res.headersSent) res.writeHead(502); res.end(desktopText("远端及本机网络出口均不可用", "Neither remote nor local network egress is available")); }
+      upstream.once("error", () => {
+        if (res.headersSent) { res.destroy(); return; }
+        res.writeHead(502).end(desktopText("联网请求失败，未自动重发", "Network request failed. No retry was attempted."));
+      });
+      req.pipe(upstream);
+    } catch {
+      stream?.destroy();
+      if (res.headersSent) { res.destroy(); return; }
+      res.writeHead(502).end(model ? desktopText("本机模型网关不可用", "Local model gateway unavailable")
+        : desktopText("远端及本机网络出口均不可用", "Neither remote nor local network egress is available"));
+    }
   }
   async close(): Promise<void> {
-    this.channel?.close(); for (const socket of this.sockets) socket.destroy();
+    this.detach(); for (const socket of this.sockets) socket.destroy();
     await Promise.all([this.server, this.broker].map(server => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); })));
   }
 }

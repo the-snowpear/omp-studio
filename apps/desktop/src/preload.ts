@@ -72,6 +72,8 @@ contextBridge.exposeInMainWorld(DESKTOP_BRIDGE_GLOBAL, api);
 const remoteApi: RemoteApi = {
   wslDistributions: () => ipcRenderer.invoke(REMOTE_CHANNELS.wslDistributions),
   ensureWsl: distro => ipcRenderer.invoke(REMOTE_CHANNELS.ensureWsl, distro),
+  gatewayCandidates: id => ipcRenderer.invoke(REMOTE_CHANNELS.gatewayCandidates, id),
+  gatewayDecide: (id, selection) => ipcRenderer.invoke(REMOTE_CHANNELS.gatewayDecide, id, selection),
   list: () => ipcRenderer.invoke(REMOTE_CHANNELS.list),
   save: profile => ipcRenderer.invoke(REMOTE_CHANNELS.save, profile),
   remove: id => ipcRenderer.invoke(REMOTE_CHANNELS.remove, id),

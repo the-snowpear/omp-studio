@@ -181,6 +181,98 @@ index a9163014f6..9a8bae4b1c 100644
  			this.#restoreUndeliveredQueuedMessages(loopAbortController);
  			resolveRun?.();
  			if (this.#detachController === detachController) this.#detachController = undefined;
+diff --git a/packages/agent/src/compaction/openai.ts b/packages/agent/src/compaction/openai.ts
+index 0243532315..85da58d89a 100644
+--- a/packages/agent/src/compaction/openai.ts
++++ b/packages/agent/src/compaction/openai.ts
+@@ -57,6 +57,7 @@ import {
+ } from "@oh-my-pi/pi-ai/utils";
+ import { captureOpenAIHttpError } from "@oh-my-pi/pi-ai/utils/openai-http";
+ import { withResolvedHeaders } from "@oh-my-pi/pi-ai/utils/model-headers";
++import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
+ import { isBedrockOpenAIUrl } from "@oh-my-pi/pi-catalog/hosts";
+ import {
+ 	applyCodexResidencyHeader,
+@@ -1065,6 +1066,9 @@ export async function requestOpenAiRemoteCompaction(
+ 		}
+ 	}
+ 
++	// Compact V1 bypasses the streaming transport. A retained model still has to
++	// pass the same live permission check, even with an explicit fetch.
++	if (Bun.env.OMP_STUDIO_MODEL_ACCESS) fetchImpl = transportFetch(model, fetchImpl);
+ 	const response = await fetchImpl(endpoint, {
+ 		method: "POST",
+ 		headers,
+@@ -1074,12 +1078,17 @@ export async function requestOpenAiRemoteCompaction(
+ 
+ 	if (!response.ok) {
+ 		const cause = await captureOpenAIHttpError(response);
+-		logger.warn("OpenAI remote compaction failed", {
+-			endpoint,
+-			status: response.status,
+-			statusText: response.statusText,
+-			errorText: cause.captured.bodyText ?? "",
+-		});
++		logger.warn(
++			"OpenAI remote compaction failed",
++			Bun.env.OMP_STUDIO_MODEL_ACCESS
++				? { status: response.status }
++				: {
++						endpoint,
++						status: response.status,
++						statusText: response.statusText,
++						errorText: cause.captured.bodyText ?? "",
++					},
++		);
+ 		throw new ProviderHttpError(
+ 			`Remote compaction failed (${response.status} ${response.statusText})`,
+ 			response.status,
+@@ -1106,7 +1115,7 @@ export async function requestOpenAiRemoteCompaction(
+ 			typeof item === "object" && item !== null ? (item as Record<string, unknown>).type : typeof item,
+ 		);
+ 		logger.warn("Remote compaction response missing compaction item", {
+-			endpoint,
++			endpoint: Bun.env.OMP_STUDIO_MODEL_ACCESS ? undefined : endpoint,
+ 			model: model.id,
+ 			provider: model.provider,
+ 			rawOutputLength: rawOutput.length,
+@@ -1180,7 +1189,11 @@ export async function requestRemoteCompaction(
+ 	const replacement = await opts?.onPayload?.(body, opts.model, signal);
+ 	if (replacement !== undefined) body = replacement;
+ 
+-	const response = await (opts?.fetch ?? fetch)(endpoint, {
++	const fetchImpl =
++		isChatCompletions && opts?.model && Bun.env.OMP_STUDIO_MODEL_ACCESS
++			? transportFetch(opts.model, opts.fetch)
++			: (opts?.fetch ?? fetch);
++	const response = await fetchImpl(endpoint, {
+ 		method: "POST",
+ 		headers,
+ 		body: stringifyJson(body),
+@@ -1189,12 +1202,17 @@ export async function requestRemoteCompaction(
+ 
+ 	if (!response.ok) {
+ 		const errorText = await response.text().catch(() => "");
+-		logger.warn("Remote compaction failed", {
+-			endpoint,
+-			status: response.status,
+-			statusText: response.statusText,
+-			errorText,
+-		});
++		logger.warn(
++			"Remote compaction failed",
++			Bun.env.OMP_STUDIO_MODEL_ACCESS
++				? { status: response.status }
++				: {
++						endpoint,
++						status: response.status,
++						statusText: response.statusText,
++						errorText,
++					},
++		);
+ 		throw new ProviderHttpError(
+ 			`Remote compaction failed (${response.status} ${response.statusText})`,
+ 			response.status,
 diff --git a/packages/agent/src/types.ts b/packages/agent/src/types.ts
 index 0e257a4105..ba7db4494f 100644
 --- a/packages/agent/src/types.ts
@@ -719,6 +811,159 @@ index 51100a4dd1..8caa27e2d0 100644
  		// Dumps are rare; bound the directory right after adding to it.
  		pruneHttpRequestDumps(dumpDir, { keep: fileName }).catch(err => {
  			logger.warn("Failed to prune HTTP request dumps", { dir: dumpDir, err });
+diff --git a/packages/ai/src/utils/proxy.ts b/packages/ai/src/utils/proxy.ts
+index 944c6e3f11..488a668c0a 100644
+--- a/packages/ai/src/utils/proxy.ts
++++ b/packages/ai/src/utils/proxy.ts
+@@ -1,3 +1,4 @@
++import { readFileSync, statSync } from "node:fs";
+ import * as net from "node:net";
+ import * as tls from "node:tls";
+ import * as logger from "@oh-my-pi/pi-utils/logger";
+@@ -5,6 +6,96 @@ import { AbortError } from "../error/abort";
+ import { StreamTimeoutError, ValidationError } from "../error/validation";
+ import type { FetchImpl } from "../types";
+ 
++// A remote Studio worker (and its task children) belongs to the issuer at
++// launch. The catalog can be replaced while an old task still holds a model.
++// The private file contains only effective permissions, never proxy secrets.
++interface StudioAccess {
++	hosted: Set<string>;
++	disabled: Set<string>;
++	direct: Record<string, string[]>;
++	updating: boolean;
++	owned: boolean;
++	retired: Set<string>;
++}
++
++let lastPolicy: { path: string; version: string; value: StudioAccess } | undefined;
++export function studioModelAccess(): StudioAccess | undefined {
++	const path = Bun.env.OMP_STUDIO_MODEL_ACCESS;
++	if (!path) return undefined;
++	try {
++		const stat = statSync(path, { bigint: true });
++		const version = stat.ino + ":" + stat.mtimeNs;
++		if (lastPolicy?.path === path && lastPolicy.version === version) return lastPolicy.value;
++		const data = JSON.parse(readFileSync(path, "utf8"));
++		const hosted = new Set<string>(data.hosted);
++		const direct = data.direct ?? {};
++		const disabled = new Set<string>(data.disabled);
++		const owned = data.owner === Bun.env.OMP_STUDIO_MODEL_OWNER;
++		if (!owned) {
++			for (const provider of hosted) disabled.add(provider);
++			for (const provider of Object.keys(direct)) disabled.add(provider);
++		}
++		const value = {
++			hosted,
++			direct,
++			disabled,
++			owned,
++			retired: new Set<string>(data.retired),
++			updating: data.updating === true,
++		};
++		lastPolicy = { path, version, value };
++		return value;
++	} catch {
++		return { hosted: new Set(), disabled: new Set(), direct: {}, updating: true, owned: false, retired: new Set() };
++	}
++}
++
++function studioAccessError(): Error {
++	const message =
++		Bun.env.OMP_STUDIO_LOCALE === "zh"
++			? "该模型授权已失效，请在工作位置重新核对。"
++			: "Model access expired. Review permissions in the work location menu.";
++	return new Error("MODEL_ACCESS_REVOKED: " + message);
++}
++
++function studioGateway(input: string | URL | Request): boolean {
++	if (!Bun.env.OMP_STUDIO_MODEL_ACCESS) return false;
++	const url = input instanceof URL ? input : URL.parse(input instanceof Request ? input.url : input);
++	return !!url?.hostname.endsWith(".gateway.omp.invalid");
++}
++
++/** Checked per attempt, after dispatch-time URL rewrites, including in retained child agents. */
++export function studioModelDispatch(
++	provider: string,
++	baseUrl: string,
++	input: string | URL | Request,
++): boolean | Response {
++	const access = studioModelAccess();
++	if (!access) return false;
++	const hosted = access.hosted.has(provider);
++	const direct = Object.hasOwn(access.direct, provider) ? access.direct[provider] : undefined;
++	const url = new URL(input instanceof Request ? input.url : input);
++	const origin = URL.parse(baseUrl);
++	const gateway = studioGateway(url);
++	const loopback = origin && /^(?:localhost\.?|127\.[0-9.]+|\[::1\]|0\.0\.0\.0|\[::\])$/i.test(origin.hostname);
++	if (
++		(access.updating && (gateway || loopback)) ||
++		access.disabled.has(provider) ||
++		hosted !== gateway ||
++		(gateway && !Bun.env.PI_PROXY) ||
++		((hosted || direct) && origin?.origin !== url.origin) ||
++		(loopback && (access.retired.has(provider) || (direct && !direct.includes(origin.href.replace(/\/$/, "")))))
++	) {
++		// fetchWithRetry resends every rejected fetch as a network error. Return
++		// a terminal local refusal, so the adapter can report it immediately.
++		return Response.json(
++			{ error: { code: "MODEL_ACCESS_REVOKED", message: studioAccessError().message } },
++			{ status: 403, statusText: "MODEL_ACCESS_REVOKED", headers: { "x-should-retry": "false" } },
++		);
++	}
++	return hosted;
++}
++
+ /**
+  * Host:port of a proxy URL for logging. Proxy URLs can carry basic-auth
+  * credentials, so never log the raw value.
+@@ -178,6 +269,20 @@ export function withProxyInit(
+ 	proxyUrl: string | undefined,
+ 	fallback?: "standard",
+ ): RequestInit | undefined {
++	if (studioGateway(input)) {
++		const proxy = Bun.env.PI_PROXY;
++		const access = studioModelAccess();
++		if (!proxy || !access?.owned || access.updating) throw studioAccessError();
++		// Bun honors NO_PROXY even when init.proxy is explicit. Reassert the
++		// remote Host's private bypass list after agent and child dotenv loading.
++		if (Bun.env.NO_PROXY !== "localhost,127.0.0.1,::1" || Bun.env.no_proxy) {
++			delete Bun.env.no_proxy;
++			Bun.env.NO_PROXY = "localhost,127.0.0.1,::1";
++		}
++		const pinned = { ...init, proxy };
++		if ("unix" in pinned) delete pinned.unix;
++		return pinned;
++	}
+ 	if (!proxyUrl && !fallback) return init;
+ 	if (init && (("unix" in init && init.unix) || ("proxy" in init && init.proxy))) return init;
+ 	let urlObj: URL;
+diff --git a/packages/ai/src/utils/transport-fetch.ts b/packages/ai/src/utils/transport-fetch.ts
+index ee64736ec4..5c35760f20 100644
+--- a/packages/ai/src/utils/transport-fetch.ts
++++ b/packages/ai/src/utils/transport-fetch.ts
+@@ -11,7 +11,7 @@ const lazyCoworkFetch: FetchImpl = async (input, init) => {
+ 	return fn(input, init);
+ };
+ import type { Api, FetchImpl, Model } from "../types";
+-import { getProxyForProvider, withProxyInit } from "./proxy";
++import { getProxyForProvider, studioModelDispatch, withProxyInit } from "./proxy";
+ import { createFetchRequestDebugSession, isRequestDebugEnabled } from "./request-debug";
+ 
+ /** Stamped on a fetch already built by {@link transportFetch}. */
+@@ -61,6 +61,12 @@ export function transportFetch(
+ 		init = withInferenceUserAgent(input, init);
+ 		const extraCa = resolveExtraCa();
+ 		if (extraCa) init = withExtraCaInit(init, extraCa);
++		// A custom fetch cannot supersede an authenticated Studio route or log its prompt.
++		const route = studioModelDispatch(model.provider, model.baseUrl, input);
++		if (route instanceof Response) return route;
++		if (route) {
++			return globalThis.fetch(input, withProxyInit(input, init, proxyUrl));
++		}
+ 		if (proxyUrl || proxyFallback) init = withProxyInit(input, init, proxyUrl, proxyFallback);
+ 		if (!isRequestDebugEnabled()) return base(input, init);
+ 		const session = await createFetchRequestDebugSession(input, init);
 diff --git a/packages/ai/test/anthropic-fable-request-shaping.test.ts b/packages/ai/test/anthropic-fable-request-shaping.test.ts
 index 2911926da0..01c5a542d2 100644
 --- a/packages/ai/test/anthropic-fable-request-shaping.test.ts
@@ -1340,10 +1585,10 @@ index 72d04acd19..5e14d4eca1 100644
  	identity: OAuthAccountIdentity,
  	limits: UsageLimit[] | undefined,
 diff --git a/packages/coding-agent/src/config/model-registry.ts b/packages/coding-agent/src/config/model-registry.ts
-index 5d13aa4c90..16428d0fff 100644
+index 5d13aa4c90..8a85d63b68 100644
 --- a/packages/coding-agent/src/config/model-registry.ts
 +++ b/packages/coding-agent/src/config/model-registry.ts
-@@ -188,7 +188,12 @@ import {
+@@ -188,11 +188,17 @@ import {
  	validateProviderConfiguration,
  } from "./models-config";
  import { probeEndpointType } from "./endpoint-type-probe";
@@ -1357,7 +1602,23 @@ index 5d13aa4c90..16428d0fff 100644
  import type { ModelOverride, ModelsConfig, ProviderAuthMode } from "./models-config-schema";
  import { setConfiguredProviderIcons } from "./provider-icons";
  import { type Settings, settings } from "./settings";
-@@ -1324,6 +1329,33 @@ export class ModelRegistry {
+ 
++import { studioModelAccess } from "@oh-my-pi/pi-ai/utils/proxy";
+ import { cfgDisabledProviders } from "./model-settings";
+ import {
+ 	cfgCompactionModelThresholds,
+@@ -484,7 +490,9 @@ type ModifyModelsHook = (models: Model<Api>[], credentials: OAuthCredentials) =>
+ 
+ function getDisabledProviderIdsFromSettings(settingsInstance?: Settings): Set<string> {
+ 	try {
+-		return new Set(cfgDisabledProviders.get(settingsInstance ?? settings));
++		const disabled = new Set(cfgDisabledProviders.get(settingsInstance ?? settings));
++		for (const id of studioModelAccess()?.disabled ?? []) disabled.add(id);
++		return disabled;
+ 	} catch {
+ 		return new Set();
+ 	}
+@@ -1324,6 +1332,33 @@ export class ModelRegistry {
  		);
  	}
  
@@ -1391,7 +1652,7 @@ index 5d13aa4c90..16428d0fff 100644
  	#withDetectedEndpointTypes(
  		overlays: CustomModelOverlay[],
  		targets: ReadonlyMap<string, EndpointProbeTarget>,
-@@ -1557,8 +1589,13 @@ export class ModelRegistry {
+@@ -1557,8 +1592,13 @@ export class ModelRegistry {
  	 * when the in-memory catalog is already current. Rejects when the offline
  	 * rebuild fails.
  	 */
@@ -1407,7 +1668,43 @@ index 5d13aa4c90..16428d0fff 100644
  		let changed = false;
  		if (this.#backgroundRefresh) {
  			await this.#backgroundRefresh;
-@@ -6292,7 +6329,7 @@ export interface ModelRegistryOwner {
+@@ -2436,7 +2476,10 @@ export class ModelRegistry {
+ 		);
+ 		const withModelOverrides = this.#applyModelOverrides(collapseBuiltVariants(combined), this.#modelOverrides);
+ 		const withProviderBedrock = this.#applyProviderBedrockOverrides(withModelOverrides);
+-		return this.#applyDiscoveryPolicies(this.#applyRuntimeProviderOverrides(withProviderBedrock));
++		const rows = this.#applyDiscoveryPolicies(this.#applyRuntimeProviderOverrides(withProviderBedrock));
++		const access = studioModelAccess();
++		if (!access) return rows;
++		return rows.map(row => (access.hosted.has(row.provider) ? { ...row, preferWebsockets: false } : row));
+ 	}
+ 
+ 	#staticProjectionFor(providers: Set<string> | undefined): Model<Api>[] {
+@@ -4770,6 +4813,7 @@ export class ModelRegistry {
+ 	#applyModelOverrideWithClamp(model: Model<Api>, override: ModelOverride): Model<Api> {
+ 		this.#warnUnservedOverrideKind(model, override);
+ 		const overridden = applyModelOverride(model, override);
++		if (override.baseUrl && studioModelAccess()?.hosted.has(model.provider)) overridden.baseUrl = override.baseUrl;
+ 		if (
+ 			override.contextWindow === undefined ||
+ 			overridden.contextWindow === null ||
+@@ -5627,6 +5671,7 @@ export class ModelRegistry {
+ 	}
+ 
+ 	#isKeylessProvider(provider: string): boolean {
++		if (studioModelAccess()?.hosted.has(provider)) return true;
+ 		return (
+ 			(this.#keylessProviders.has(provider) || this.authStorage.keys.keyless(provider)) &&
+ 			this.authStorage.keys.source(provider) === undefined
+@@ -5744,6 +5789,7 @@ export class ModelRegistry {
+ 	}
+ 
+ 	async #peekApiKeyForProvider(provider: string, options?: AuthPeekOptions): Promise<string | undefined> {
++		if (studioModelAccess()?.hosted.has(provider)) return kNoAuth;
+ 		if (this.#keylessProviders.has(provider) && this.authStorage.keys.source(provider) === undefined) {
+ 			return kNoAuth;
+ 		}
+@@ -6292,7 +6338,7 @@ export interface ModelRegistryOwner {
  	/** {@link ModelRegistry.awaitBackgroundRefresh} on the owner. */
  	awaitBackgroundRefresh(): Promise<void>;
  	/** {@link ModelRegistry.refreshIfStale} on the owner. */
