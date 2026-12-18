@@ -58,6 +58,7 @@ Public documentation for OMP Studio.
 | [releases/v0.1.11.md](releases/v0.1.11.md) | 0.1.11 发布页文案、三平台下载与升级说明 |
 | [releases/v0.1.10.md](releases/v0.1.10.md) | 0.1.10 发布页文案、三平台下载与升级说明 |
 | [migrations/omp-19.8.2.md](migrations/omp-19.8.2.md) | OMP 19.5.0 → 19.8.2 的功能、兼容边界和本地验收 |
+| [reviews/omp-19.8.2-feature-review.md](reviews/omp-19.8.2-feature-review.md) | 19.8.2-studio.1 功能对照、可复现的缺口与验收建议 |
 | [migrations/omp-18.13.2.md](migrations/omp-18.13.2.md) | 18.12.6 → 18.13.2 正式版本变化、完整 Runtime / GUI 迁移与无付费验收 |
 | [migrations/omp-19.0.1.md](migrations/omp-19.0.1.md) | OMP 19.0.1 Runtime、协议、工作台交互与验证记录 |
 | [migrations/omp-18.20.2.md](migrations/omp-18.20.2.md) | 18.19.0 → 18.20.2 分阶段迁移、同源 Runtime 与隔离验证范围 |

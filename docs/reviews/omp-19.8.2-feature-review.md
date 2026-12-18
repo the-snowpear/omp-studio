@@ -1,0 +1,92 @@
+# OMP 19.8.2 功能对照审查
+
+2026-12-19（北京时间） · Windows x64 · Studio `0.2.19` · Runtime `19.8.2-studio.1`
+
+**建议优先修正输入框对控制命令的分发。** `/prewalk off` 会准备开启 Prewalk 并把 `off` 当成下一条消息。`/fast ultra` 也会把参数当作消息。两个问题都可能让用户发出非预期请求。本轮改动仅涉及 Runtime 版本和文档，下面列出复现结果及建议的验收条件。
+
+## 审查口径
+
+从 Studio `v0.2.19` 固定的 [OMP v19.5.0](https://github.com/can1357/oh-my-pi/releases/tag/v19.5.0) 到 [v19.8.2](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.2)（`e3b95344b3f24c7bbe42c9e482b05419cd337a00`）。以 Studio `5b82bc30` 的功能代码为准，核对上游 Git 差异、[编码代理变更记录](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/CHANGELOG.md#L5-L382)、原生实现、Bridge 和 Renderer 入口。下方“复现”指本地实际执行，“代码核对”指沿调用链确认，二者分开记录。
+
+- 8 个版本、14 个包共有 484 条变更记录，含 114 条新增。一个功能可能分布在多个包，条目数不能换算为功能覆盖率。下文也列出升级前已存在的差距。
+- 将实际 `commands.getManifest` 与原生内置命令表、主会话输入框的 `composerSlashCatalog` 对照。96 个原生命令中，82 个有可用入口，14 个被禁用。此处只统计命令入口，未计入 Studio 私有命令、项目动态命令或扩展。切换到子代理视图后，Studio 的 31 个命令名与上游完全一致。
+- 对比真实 `settings.registry.read` 和预览元数据，578 个 ID 及顺序一致。相对旧版新增 17 项、移除 2 项。对本次新增的设置另行抽查了运行时和界面中的效果。
+
+## 优先处理命令分发和服务档位
+
+### 1. 控制参数可能被当作提示词发送 · 复现
+
+用真实清单构造已连接的项目会话命令目录，向 [planComposerSend](../../apps/renderer/src/composer/commands.ts#L992) 传入纯文本草稿，再解析各步骤。以下只检查发送计划，未将这些命令交给付费模型。
+
+| 输入 | 上游行为 | Studio 生成的计划 |
+|---|---|---|
+| `/fast ultra` | 选择 Ultrafast，必要时回落 Fast | `session.fast.set({enabled:true})`，随后发送 `ultra` |
+| `/prewalk off` | 取消本会话的交接 | `session.prewalk.arm`，随后发送 `off` |
+| `/prewalk restart` | 重新准备交接 | `session.prewalk.arm`，随后发送 `restart` |
+| `/prewalk qa-loopback/qa-small` | 指定交接目标 | 准备默认交接，随后把目标选择器作为正文 |
+
+[上游速度控制](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/slash-commands/builtin-modes.ts#L166-L211) 和 [Prewalk](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/slash-commands/builtin-modes.ts#L651-L683) 在 `v19.5.0` 已支持这些控制形式。[模式参数识别](../../apps/renderer/src/composer/commands.ts#L915) 只处理部分动词，[发送流程](../../apps/renderer/src/workbench/WorkbenchCanvas.tsx#L2059) 在前置操作成功后继续提交剩余文本。
+
+建议由命令描述明确区分控制参数与正文，调用现有类型化操作或 `operator.invoke`。回归测试应断言控制命令不产生用户消息、不发模型请求，带任务正文的模式仍可正常发送。
+
+### 2. Ultrafast 回落后的有效档位不一致 · 复现
+
+按[上游用例](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/test/fast-mode-scope.test.ts#L290-L305) 构造只声明 `priority` 的 GPT-6.3 Astra 会话，使用内存凭据，不发请求。开启 Ultrafast 后，原生 `effectiveServiceTier` 为 `priority`。Studio 的 [session.tier.get](../../omp-patch/overlay/packages/coding-agent/src/studio/services/session-gui-service.ts#L13) 返回 `effective=standard`，[session.speed.get](../../omp-patch/overlay/packages/coding-agent/src/studio/services/session-options-service.ts#L48) 返回 `selected=ultrafast`、`effectiveTier=priority`，候选列表却没有 Ultrafast。[工具栏](../../apps/renderer/src/composer/ComposerSpeedControl.tsx#L224) 取 `selected` 展示。
+
+建议两条读路径都采用 Runtime 的实际档位，分开显示偏好和当前生效值。验收应覆盖回落、切回支持 Ultrafast 的模型和不允许回落的 Stencil 模型。
+
+## 尚未接全的桌面功能
+
+| 场景 | 实测或代码证据 | 建议验收 |
+|---|---|---|
+| 命令带参数 | **复现**。`/ultrafast on`、`/slow on`、`/skillful status`、`/extended-context off`、`/dump anon`、`/jobs full`、`/usage show`、`/changelog last 3` 都在发送前被拒。无参命令有入口。[清单](../../omp-patch/overlay/packages/coding-agent/src/studio/services/command-manifest-service.ts#L348) 只从 `inlineHint` 推断参数结构，[输入框](../../apps/renderer/src/composer/slashDraft.ts#L35) 据此拒绝没有提示的参数。这是既有缺口。 | 清单保留原生 `allowArgs`，提示文本单独处理。动态与静态目录共用语义，Runtime 负责参数校验。逐项验证参数原样到达对应处理器。 |
+| 带附件的动态命令 | **复现**。带图片的 `/review`、`/annotate code-review` 会被[输入框](../../apps/renderer/src/composer/commands.ts#L1031) 拦截，带图片的 `/btw` 可以执行。上游 [19.7.1](https://github.com/can1357/oh-my-pi/releases/tag/v19.7.1) 在命令改写后保留富文本。[动态分发](../../omp-patch/overlay/packages/coding-agent/src/studio/services/command-manifest-service.ts#L268) 目前只给文件命令和模板传文本参数。 | 让能改写提示的命令沿用原生富文本和附件身份。覆盖自定义命令、文件命令、模板、排队与引导消息。纯控制命令仍应拒绝无意义的附件。 |
+| Ask 未选项附注 | **复现**。选择 A 写两行附注，改选 B 并写附注，提交只有 B 的备注。上游 [表单模型](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/ui/forms/html-form/model.ts#L720-L741) 用 `unchosen: true` 区分。Studio [显示](../../apps/renderer/src/deck/FormFields.tsx#L208)、[组装](../../apps/renderer/src/deck/FormSession.ts#L199)、[契约](../../packages/studio-protocol/src/contracts/forms.ts#L12) 和 [Runtime](../../omp-patch/overlay/packages/coding-agent/src/studio/services/interaction-port.ts#L289) 仍要求选中。[原测试](../../apps/renderer/src/deck/FormSession.test.ts#L66) 固定了旧语义。 | 未选项的附注须可见、可删并显式标为未选。仅 B 出现在答案中，A、B 的多行附注与图片归属保持正确。避免自动发送用户看不见的旧草稿。 |
+| 模型切换与冷恢复的待压缩提示 | **代码核对及回环测试**。上游 [待压缩查询和取消](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/session/session-maintenance.ts#L3600-L3611) 没有接入 Studio。大窗口切换到小窗口能立即完成，实测队列为空、`compactionSpeculation=idle`。这两个字段无法描述下轮的待压缩方法、原因或目标。现有[手动压缩和交接队列](../../apps/renderer/src/composer/RuntimeQueueBar.tsx#L301) 另有取消语义。 | 在下一次发送前显示原生 `getPendingColdCompaction()` 的结果。取消走 `cancelPendingColdCompaction()`，不撤销模型切换、不停止其他工作。 |
+| Live 历史和计费时长 | **复现**。两条普通消息之间插入两条 `live-transcript` 和含 64 秒用量的 `live-call` 记录。上游以 `transcript`、`includeLiveTranscript` 重放出四条消息。Studio [在线投影](../../omp-patch/overlay/packages/coding-agent/src/studio/services/session-transcript-service.ts#L241) 和 [归档](../../packages/studio-host/src/session-archive-reader.ts#L1748) 都只返回两条普通消息。原生[通话时长和估算](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/live/controller.ts#L544-L556) 也未进入 [Live 面板状态](../../packages/studio-protocol/src/contracts/live-audio.ts#L1)。 | 在会话恢复和归档中显示讲话人、转写和可用的计费时长。沿用原生只读语义，不把语音文本变成新提示词或可重试回合。 |
+| BTW 整段转交和复制 | **代码核对**。上游 [Steer with this](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/controllers/btw-controller.ts#L763-L805) 能把普通多轮问答整段交给主会话。[Studio](../../apps/renderer/src/btw/useBtwSession.ts#L464) 可追问、复制当前回答或转交模型明确提供的 `<inject>` 内容，缺少整段话题的主动转交和复制。自动 Aside 回送已经可用。 | 两轮普通问答、无注入标记时可复制全段，用户确认后只转交一次。失败可重试，不与自动回送重复。 |
+| 预设的未保存修改 | **代码核对**。上游 [unsavedModelPresetWarning](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/config/model-presets.ts#L427-L437) 用于恢复、分叉、回退。Studio [预设清单](../../omp-patch/overlay/packages/coding-agent/src/studio/services/session-options-service.ts#L184) 只展示已保存定义、激活项和可否停用。切换时有通用确认，三个路径缺针对当前未保存编辑的提示。 | 区分仅会话内生效与已保存的角色和思考档位。恢复、分叉、回退时可知哪些修改尚未写回预设，未编辑时不提示。 |
+| 套餐并发限制 | **复现**。`coralbricks-subscription` 的原生套餐上限为 1。在隔离会话中设置 3，`runtime.settings.set` 返回 `effectiveValue=3`，再次读取仍为 3。清空时[表单](../../apps/renderer/src/models/config/ProviderLimitField.tsx#L76) 会写“不限”。[真正请求层](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/ai/src/stream.ts#L191-L202) 仍取设置和套餐的较小值。 | 由 Runtime 返回套餐值与实际限制，表单如实显示。清空仅移除个人限制，超限输入提供明确反馈。 |
+| Stencil 评判模型统计 | **复现**。按[原生目录](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/catalog/src/types.ts#L74-L83) 的八种 Judge API，各向隔离统计库写入一条 100 token 的记录。`usage.get` 汇总为 8 次、800 tokens，但 `decisionModels` 仅 7 条，[Host 列表](../../packages/host-client-api/src/omp-usage-adapter.ts#L25) 漏掉 `stencil-systemone`。[运行中会话统计](../../omp-patch/overlay/packages/coding-agent/src/studio/session-telemetry.ts#L181) 已用原生判断。 | 让离线明细与会话统计共用从上游生成的 API 分类。八条明细应与汇总一致，避免维护第二份手写名单。 |
+
+## 需要单独定夺的体验差异
+
+- **首个输出前撤回**。用本地模型保持请求未输出，执行 `core.abort` 后，消息数从 2 变为 3。新问题留在历史中，未收到回答，待恢复队列为空。[上游 Esc](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/interactive-mode.ts#L3810-L3848) 可以撤回并还原草稿。[Studio 停止](../../apps/renderer/src/workbench/WorkbenchCanvas.tsx#L2749) 保留已派发消息。若提供撤回，需分别处理已经出现思考、工具调用、图片，以及用户已经开始写新草稿的情况。
+- **回退和分支**。上游 [19.7.0](https://github.com/can1357/oh-my-pi/releases/tag/v19.7.0) 将旧路径保留在树中。Studio 的[显式回退](../../omp-patch/overlay/packages/coding-agent/src/studio/services/rewind-service.ts#L247) 会移除当前路径的后续轮次并保留撤销记录，另有非破坏性分叉和可选的工作区恢复。切换策略会改变历史保留方式，应独立评估。
+- **界面细节**。上游 [行内提交哈希](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/tui/src/text/markdown/inline.ts#L90-L98) 在 [Studio](../../apps/renderer/src/content/inline/InlineCodeView.tsx#L9) 仍按普通行内代码处理。上游[连续等待卡片](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/ui/tools/wait.tsx#L20-L26) 未见等价的跨调用合计。[会话变更清单](../../apps/renderer/src/conversation/sessionDiff.ts#L84) 把移动归为更新。上游关闭用量显示时会隐藏明细选项，[Studio 设置行](../../apps/renderer/src/settings/registry/SettingsRegistryPane.tsx#L144) 未按此开关过滤。以上为代码核对。
+- **年度回顾**。首页和 `/wrapped [year]` 可打开回顾。未接入上游[每年 12 月 1 日至次年 1 月 15 日仅主动提示一次](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/wrapped/offer.ts#L13-L67)的启动行为。主动弹出涉及桌面打扰策略。
+- **只在配置文件中提供的控制项**。上游注册了 `mnemopi.denseMinCosine` 和 `providers.antigravity-cli.conversationSweep`，两端都未提供图形设置入口。可考虑在记忆页解释向量阈值，在 Antigravity 设置中说明空闲会话清理。`wait.watchdog` 在该标签只见于 [19.6.1 变更记录](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/CHANGELOG.md#L228)，未找到对应设置或实现，暂不添加空开关。
+
+### 14 个禁用的主输入框命令
+
+| 类别 | 命令 | 判断 |
+|---|---|---|
+| 桌面有其他入口 | `/live`、`/git`、`/hub`、`/skills`、`/copy`、`/open` | 分别有实时语音、Git、Agent Hub、Skills、消息复制和链接打开操作。命令快捷入口未对齐，例如输入 `/live` 仍提示需要终端。 |
+| 既有功能差距 | `/collab`、`/join`、`/leave`、`/cleanse` | 实时协作的创建、加入与离开以及专用项目诊断清理流程，未见等价桌面入口。分享链接无法代替实时协作。 |
+| 进程和终端行为 | `/exit`、`/quit`、`/restart`、`/record` | 涉及 CLI 生命周期或终端会话录制。桌面有独立窗口和进程管理，不建议直接透传。 |
+
+另外，`/setup`、`/fork`、`/plugins`、`/marketplace` 按桌面面板处理，无参可以打开，输入框不接受上游所有参数。`/fork pane` 一类复用终端窗格的行为只适用于对应宿主。
+
+## 已接入或随 Runtime 继承的变化
+
+| 上游版本 | 条目 | 主要核对结果 |
+|---|---:|---|
+| [19.5.1](https://github.com/can1357/oh-my-pi/releases/tag/v19.5.1) | 66 | 原生 Git 资源读取、Eval 取消、按凭据限流及 Snapcompact 由 Runtime 执行。`omp -p --output-schema` 属于无界面调用。 |
+| [19.6.0](https://github.com/can1357/oh-my-pi/releases/tag/v19.6.0) | 104 | Precise 模式、`persistent`、`git://show`、代理兼容选项和回复用量已接入。档位回落与待压缩提示见上。 |
+| [19.6.1](https://github.com/can1357/oh-my-pi/releases/tag/v19.6.1) | 39 | 可保存和停用模型预设，角色恢复。Markdown 指令和扩展分页选择已接入。移除 `out.enabled`，旧记录仍能读取。 |
+| [19.7.0](https://github.com/can1357/oh-my-pi/releases/tag/v19.7.0) | 140 | 客户端设备选择、WebRTC 音频处理、对话框文件补全、粘贴编辑、图片标注已接入。Computer 工具的窗口采样、画布、光标和系统声音走原生权限及执行路径。移除 `provider.appendOnlyContext`。 |
+| [19.7.1](https://github.com/can1357/oh-my-pi/releases/tag/v19.7.1) | 59 | `/reload tree keep`、`/refresh keep`、MiMo TTS、年度回顾已接入。嵌套审批保留调用标识。后台任务 `wake: "all"` 由 Runtime 处理。 |
+| [19.8.0](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.0) | 30 | 会话音频附件、回顾 GIF 和增量传输设置已接入。Stencil 搜索和增量请求走原生提供商逻辑。 |
+| [19.8.1](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.1) | 28 | 模型目录同步套餐内价格信息，原生预测引擎关闭和搜索路由修正随 Runtime 生效。 |
+| [19.8.2](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.2) | 18 | Aside 和 BTW 只读查证、消息来源、Live 服务选择、`tools.textToolCalls` 与 `mcp.namespaceThreshold` 已接入。工具调用恢复、MCP 命名空间和 Spotlight 授权探测由上游实现。 |
+
+## 复测和边界
+
+- 首次对外发布前将开发修订重置为 `studio.1`。[版本清单](../../omp-patch/patches/series.json) 与 [Runtime 握手](../../omp-patch/overlay/packages/coding-agent/src/studio/bridge-server.ts#L43) 一致。补丁内容摘要保持 `sha256:19940113c70ee9f6cfc9e2673f4381b2ccade24cdbc541dfdd7eff2569a1f839`。桌面版本、锁文件、上游固定提交及四份接缝未变。
+- 用[安装器的版本比较函数](../../apps/desktop/src/runtime-install.ts#L83)确认，`19.8.2-studio.1` 高于已发布桌面版内置的 `19.5.0-studio.39`，低于本地旧开发构建。若同一配置已安装更高的开发修订，安装器不会自动降级。本轮使用独立数据目录和测试签名密钥，没有替换已安装版本或发布工件。
+- `npm run omp:build:host -- --skip-build` 的 Windows x64 冒烟、身份探测、清单签名和 SHA-256 校验通过。`npm run check -- --production` 通过。`npm run test:tooling` 通过 177 项，Windows 跳过 1 项 Linux AppImage 测试。
+- `npm run omp:verify:patches` 从干净子模块重放 482 个 Studio 文件和四组接缝，合计 1,753 项通过、6 项跳过、0 失败，15 条 lint 警告与调整版本前相同。冒烟测试通过，结束后子模块已还原。`runtime:verify-source`、`protocol:sync:check` 和 `models:catalog:check` 分别确认了固定提交、84 个协议文件的 1,067 个声明与 6,639 个模型条目。
+- `node scripts/full-gui-e2e.mjs` 使用本地签名产物，原脚本重跑通过 30 项，含真实和预览各 8 个页面、会话归档、工作树、附件与交互表单。首次运行在模型配置页截图超过 20 秒，未改超时或放宽断言。另用隔离 Electron 会话完成 15 项回环集成检查和 9 项专项检查，其中合成记录生成 11 张年度卡片，分两段读取 GIF。各组有重复场景。
+- 原生 `agent-session-remote-compaction-switch.test.ts` 与 `idle-compaction-prefix-routing.test.ts` 合计通过 19 项。另以合成数据对照表单提交、命令分发、语音重放、限流与统计。未使用真实云端计费、麦克风或系统声音录制。未实测 macOS、Linux、Windows ARM64、WSL、SSH、物理输入法及真实服务商回落。
+
+构建、隔离运行和补丁回放入口见[迁移与开发说明](../migrations/omp-19.8.2.md)。
