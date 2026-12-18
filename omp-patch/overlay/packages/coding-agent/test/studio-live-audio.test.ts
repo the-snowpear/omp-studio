@@ -1,4 +1,5 @@
 import { Settings } from "../src/config/settings";
+import { SessionManager } from "../src/session/session-manager";
 import { expect, it, mock } from "bun:test";
 import type { AgentSession } from "../src/session/agent-session";
 import { liveAudioSocketName, StudioLiveAudioService } from "../src/studio/services/live-audio-service";
@@ -9,8 +10,10 @@ it("keeps Live on the caller's peer, bounds transcripts and rejects legacy PCM w
 	const session = {
 		sessionId: "one",
 		settings: Settings.isolated({ "live.provider": "stencil", "live.autoGain": false }),
+		sessionManager: SessionManager.inMemory(),
 	} as AgentSession;
 	const start = mock(() => {});
+	session.sessionManager.appendCustomEntry("live-call", { event: "usage", usage: { seconds: 83 } });
 	const audio = new StudioLiveAudioService(session, {
 		createController: options => {
 			expect(options.session).toBe(session);
@@ -25,10 +28,18 @@ it("keeps Live on the caller's peer, bounds transcripts and rejects legacy PCM w
 				async start() {
 					start();
 					options.callbacks.onPhase("listening");
+					session.sessionManager.appendCustomEntry("live-call", { event: "start" });
 					for (let turn = 1; turn <= 45; turn++)
 						options.callbacks.onTranscript({ role: "assistant", turn, text: "x".repeat(2100), final: true });
 				},
 				async stop() {
+					session.sessionManager.appendCustomEntry("live-transcript", { role: "user", text: "After reconnect" });
+					session.sessionManager.appendCustomEntry("live-call", {
+						event: "usage",
+						usage: { seconds: 64 },
+						final: true,
+					});
+					session.sessionManager.appendCustomEntry("live-call", { event: "end" });
 					options.callbacks.onTerminal();
 				},
 				toggleMute() {
@@ -60,12 +71,19 @@ it("keeps Live on the caller's peer, bounds transcripts and rejects legacy PCM w
 		await expect(
 			audio.execute({ kind: "live.audio.release", sessionId: "wrong", audioId: "peer" }),
 		).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
-		await audio.execute({ kind: "live.audio.release", sessionId: "one", audioId: "peer" });
-		expect((await audio.webRtcStatus("one")).phase).toBe("off");
+		expect(state.lastUsage).toBeUndefined();
+		const closed = await audio.execute({ kind: "live.audio.release", sessionId: "one", audioId: "peer" });
+		expect(closed).toMatchObject({
+			phase: "off",
+			lastUsage: { seconds: 64, final: true },
+			transcripts: [{ role: "user", text: "After reconnect" }],
+		});
+		expect((await audio.webRtcStatus("one")).lastUsage).toEqual(closed.lastUsage);
 		expect(start).toHaveBeenCalledTimes(1);
 	} finally {
 		control.dispose();
 		audio.dispose();
+		await session.sessionManager.close();
 	}
 });
 

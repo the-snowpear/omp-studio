@@ -680,7 +680,7 @@ describe("ChipComposer", () => {
       ref.current?.openCommandMenu();
     });
     expect(screen.getByRole("listbox", { name: "指令" })).toBeDefined();
-    const modelOption = screen.getByRole("option", { name: /\/model/ });
+    const modelOption = screen.getByRole("option", { name: /\/model\b/ });
     expect(modelOption.textContent?.startsWith("/model")).toBe(true);
     expect(modelOption.textContent?.startsWith("//")).toBe(false);
     fireEvent.mouseDown(modelOption);
@@ -698,7 +698,7 @@ describe("ChipComposer", () => {
     act(() => {
       ref.current?.openCommandMenu();
     });
-    fireEvent.mouseDown(screen.getByRole("option", { name: /\/model/ }));
+    fireEvent.mouseDown(screen.getByRole("option", { name: /\/model\b/ }));
     expect(onRunCommand).toHaveBeenCalledWith(expect.objectContaining({ name: "model" }), "");
     expect(ref.current?.getSnapshot().text).toBe("keep this draft");
   });
@@ -720,6 +720,22 @@ describe("ChipComposer", () => {
     expect(snapshot?.doc.nodes.some((node) => node.type === "chip" && node.chip.kind === "mode" && node.chip.name === "fast")).toBe(true);
     expect(editorOf().querySelector(".cm-chip-mode .cm-chip-clip")?.textContent).toBe("fast");
     expect(editorOf().querySelector(".cm-chip-mode > .icon")).toBeNull();
+  });
+
+  it("shows a rejected mode chip without offering to send its arguments as a plain prompt", () => {
+    const ref = createRef<ChipComposerHandle>();
+    const editor = (issue?: string) => <I18nProvider forcedLanguage="en">
+      <ChipComposer ref={ref} slashIssue={issue} onSubmitAsText={vi.fn()} />
+    </I18nProvider>;
+    const view = render(editor());
+    act(() => {
+      ref.current!.insertChip({ kind: "mode", label: "fast", name: "fast" });
+      ref.current!.insertText("ultra");
+    });
+    view.rerender(editor("Remove other modes or attachments first."));
+    expect(screen.getByRole("alert").textContent).toContain("Remove other modes");
+    expect(screen.queryByRole("button", { name: "Send as text" })).toBeNull();
+    expect(ref.current!.getSnapshot().text.trim()).toBe("ultra");
   });
 
   it("replaces a conflicting plan capsule with vibe", () => {
@@ -870,7 +886,7 @@ describe("ChipComposer", () => {
     const editor = editorOf();
     editor.focus();
     typeText(editor, "/model");
-    fireEvent.mouseDown(screen.getByRole("option", { name: /\/model/ }));
+    fireEvent.mouseDown(screen.getByRole("option", { name: /\/model\b/ }));
     expect(onRunCommand).toHaveBeenCalledWith(expect.objectContaining({ name: "model" }), "");
     expect(ref.current?.getSnapshot().text).toBe("");
   });

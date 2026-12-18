@@ -181,6 +181,17 @@ test("GUI settings expose binja in disassembler.backend", async () => {
 	expect(service.activation().sources?.["disassembler.backend"]).toBe("runtime");
 });
 
+test("clearing a provider limit never lifts a subscription ceiling", async () => {
+	const service = new StudioRuntimeSettingsService({ settings: Settings.isolated() } as AgentSession);
+	const key = "providers.maxInFlightRequests";
+	const id = "coralbricks-subscription";
+	expect(service.activation().providerPlanLimits?.[id]).toBe(1);
+	await expect(service.set(key, { [id]: 3 }, false, id)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+	await service.set(key, { [id]: 1 }, false, id);
+	expect((await service.set(key, {}, false, id)).value).toEqual({});
+	expect(service.activation().providerPlanLimits?.[id]).toBe(1);
+});
+
 test("editing one global provider limit preserves other providers and session overrides", async () => {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "studio-provider-limits-"));
 	try {

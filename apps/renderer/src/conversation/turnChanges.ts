@@ -7,6 +7,7 @@ export type FileEditKind = "write" | "edit" | "ast_edit";
 
 export type TurnFileChange = {
   readonly path: string;
+  readonly sourcePath?: string;
   readonly name: string;
   readonly dir: string;
   readonly add: number;
@@ -39,7 +40,7 @@ function changeNote(kinds: readonly FileEditKind[]): string | undefined {
 
 type FileChangeAcc = {
   add: number; del: number; kinds: FileEditKind[]; partial?: boolean;
-  status?: TreeGitStatus; replacements?: number; linesUnknown?: true;
+  status?: TreeGitStatus; sourcePath?: string; replacements?: number; linesUnknown?: true;
 };
 
 export function collectTurnFileChanges(segments: readonly AssistantSegment[]): TurnFileChange[] {
@@ -55,7 +56,9 @@ export function collectTurnFileChanges(segments: readonly AssistantSegment[]): T
     if (file.partial) current.partial = true;
     if (file.replacements !== undefined) current.replacements = (current.replacements ?? 0) + file.replacements;
     if (file.add === undefined || file.del === undefined) current.linesUnknown = true;
-    current.status = op === "create" ? "added" : op === "delete" ? "deleted" : "modified";
+    if (op === "move" && file.sourcePath) current.sourcePath = file.sourcePath;
+    current.status = op === "create" ? "added" : op === "delete" ? "deleted"
+      : op === "move" || current.status === "renamed" ? "renamed" : "modified";
     files.set(path, current);
   }
   const changes: TurnFileChange[] = [];
@@ -65,6 +68,7 @@ export function collectTurnFileChanges(segments: readonly AssistantSegment[]): T
     changes.push({
       path,
       name: display.name,
+      ...(stats.sourcePath && stats.status === "renamed" && { sourcePath: stats.sourcePath }),
       dir: display.dir,
       add: stats.add,
       del: stats.del,

@@ -470,6 +470,26 @@ describe("Studio native form interaction port", () => {
 		});
 	});
 
+	test("an unchosen option can carry a note and an image without changing the submitted answer", async () => {
+		const form = await presentHtmlForm(
+			parseHtmlForm(
+				`<form><fieldset><legend>Pick</legend><label><input type="radio" name="pick" value="a">Alpha</label><label><input type="radio" name="pick" value="b">Beta</label></fieldset></form>`,
+			),
+			{ cwd: process.cwd(), acceptImages: true },
+		);
+		const note = {
+			name: "pick",
+			option: "Alpha",
+			text: "Consider\nthis",
+			unchosen: true,
+			images: [{ type: "image" as const, mimeType: "image/png", data: "YWJj" }],
+		};
+		expect(formResultFromValue({ data: { pick: "b" }, notes: [note] }, form)).toEqual({
+			data: { pick: "b" },
+			notes: [{ ...note, question: "Pick" }],
+		});
+	});
+
 	test("rejects an old GUI lease after transfer to TUI and back without closing the current form", async () => {
 		const { port, resolved } = fixture();
 		const form = await presentHtmlForm(

@@ -310,6 +310,9 @@ export function SessionOptionsPane({
               : "This account's Slow policy is saved globally and applies to sessions sharing that configuration."}
           </p>
         ) : null}
+        {speed?.preferred === "ultrafast" && speed.selected === "fast" && (
+          <p role="status" className="muted">{zh ? "当前模型使用 Fast。切换到支持 Ultrafast 的模型时会恢复该偏好。" : "This model uses Fast. Your Ultrafast preference resumes on a supported model."}</p>
+        )}
         {speed?.usageLimit ? (
           <div className="session-options-note" role="status">
             <b>
@@ -336,7 +339,7 @@ export function SessionOptionsPane({
           </div>
         ) : null}
         {speed?.fastAccounts ? <p className="session-options-fast-accounts"><Icon name="zap" extra="sm" /><span>{zh ? `当前模型：${speed.fastAccounts.eligible} / ${speed.fastAccounts.total} 个凭据声明支持加速` : `This model: ${speed.fastAccounts.eligible} / ${speed.fastAccounts.total} credentials advertise fast service`}</span><span className="session-options-meter" aria-hidden><i style={{ width: `${speed.fastAccounts.total ? speed.fastAccounts.eligible / speed.fastAccounts.total * 100 : 0}%` }} /></span></p> : null}
-        {speed && (speed.fastStatus === "credential-unavailable" || speed.fastStatus === "provider-fallback") ? <p role="status" className="session-options-fallback"><Icon name="alert" extra="sm" />{speed.fastStatus === "provider-fallback" ? (zh ? "供应商拒绝加速后已回退普通速度。资格恢复后可重新启用 Fast。" : "The provider declined fast service, so requests use normal speed. Re-enable Fast after eligibility is restored.") : (zh ? "当前凭据未提供加速，已按普通速度执行。Runtime 会在可用凭据恢复后自动使用加速。" : "The current credential is not offering fast service. Requests use normal speed; the Runtime resumes fast service when eligible credentials return.")} <button className="btn small outline" disabled={busy || !supports("session.speed.set") || !speed.model} onClick={() => setConfirm({ speed: speed.selected === "ultrafast" ? "ultrafast" : "fast", expectedModel: speed.model! })}>{zh ? "重新启用加速" : "Re-enable fast service"}</button></p> : null}
+        {speed && (speed.fastStatus === "credential-unavailable" || speed.fastStatus === "provider-fallback") ? <p role="status" className="session-options-fallback"><Icon name="alert" extra="sm" />{speed.fastStatus === "provider-fallback" ? (zh ? "供应商拒绝加速后已回退普通速度。资格恢复后可重新启用 Fast。" : "The provider declined fast service, so requests use normal speed. Re-enable Fast after eligibility is restored.") : (zh ? "当前凭据未提供加速，已按普通速度执行。Runtime 会在可用凭据恢复后自动使用加速。" : "The current credential is not offering fast service. Requests use normal speed; the Runtime resumes fast service when eligible credentials return.")} <button className="btn small outline" disabled={busy || !supports("session.speed.set") || !speed.model} onClick={() => setConfirm({ speed: (speed.preferred ?? speed.selected) === "ultrafast" && speed.supported.includes("ultrafast") ? "ultrafast" : "fast", expectedModel: speed.model! })}>{zh ? "重新启用加速" : "Re-enable fast service"}</button></p> : null}
       </section>
       <section className="session-options-card">
         <h3>{zh ? "缓存保温" : "Cache warming"}</h3>

@@ -54,6 +54,7 @@ function TurnDiffFileRow({ file, zh }: { file: TurnFileChange; zh: boolean }) {
       <span className="turn-diff-icon" aria-hidden="true">
         <Icon name={iconNameFor(ftype, file.name)} extra="sm" />
       </span>
+      {file.sourcePath && <span className="turn-diff-dir" data-tip={file.sourcePath}>{file.sourcePath} →</span>}
       <span className="turn-diff-name" data-tip={fileLink.openable ? undefined : file.path}>{file.name}</span>
       {file.dir ? <span className="turn-diff-dir" data-tip={fileLink.openable ? undefined : file.dir}>{file.dir}</span> : null}
       <FileStat status={file.status} />

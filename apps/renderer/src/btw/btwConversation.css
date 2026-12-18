@@ -1,0 +1,22 @@
+.btw-topic-actions,
+.btw-topic-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+.btw-topic-actions {
+  margin: var(--sp-8) 0;
+  padding-top: var(--sp-8);
+  border-top: 1px solid var(--border);
+}
+.btw-topic-confirm {
+  flex: 1 1 300px;
+  padding: var(--sp-8) var(--sp-10);
+  border-radius: var(--r-8);
+  background: var(--purple-soft);
+}
+.btw-topic-confirm > span { flex: 1 1 190px; line-height: 1.5; }
+.btw-topic-actions [role="alert"] { color: var(--red); }

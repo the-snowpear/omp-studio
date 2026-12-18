@@ -15,11 +15,18 @@
   font-size: var(--fs-12);
 }
 .cm-slash-hint {
-  justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: var(--sp-4);
   padding: var(--sp-4) var(--sp-12) 0;
 }
 .cm-slash-hint > span, .cm-arguments-actions > span { min-width: 0; overflow-wrap: anywhere; }
-.cm-slash-hint button { flex-shrink: 0; color: var(--accent); }
+.cm-slash-hint > span { flex: 1 1 14em; }
+.cm-slash-hint button {
+  max-width: 100%;
+  margin-inline-start: auto;
+  white-space: normal;
+  color: var(--accent);
+}
 .cm-slash-hint.composer-error { margin: 0; color: var(--red); }
 .cm-arguments.cm-command { padding: var(--sp-12); }
 .cm-arguments .cm-mention-head { gap: var(--sp-8); padding: 0; }

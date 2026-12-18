@@ -63,7 +63,7 @@ it("counts a selected empty option value as filled without changing its native s
   expect(session.getView().focusField).toBe("text");
 });
 
-it("keeps native Other text private after a radio pick and emits notes only for checked options in form order", async () => {
+it("keeps the checked-only note behavior for older Runtime forms while preserving Other text", async () => {
   const { session } = await opened(form([choices("single", "single"), choices("multi", "multi", true)]));
   session.choose("single", 0);
   session.setNote("single", 0, "Only Alpha");

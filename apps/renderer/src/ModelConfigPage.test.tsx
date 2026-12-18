@@ -388,13 +388,15 @@ it("saves only the edited global provider limit from the main form while a sessi
   const client = fakeClient();
   const capabilities = { capabilities: ["runtime.settings.get", "runtime.settings.set"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
   Object.assign(client, { getState: () => ({ commands: {
-    "req-runtime.settings.get": { status: "completed", result: { values: { [key]: { gateway: 1 } }, activation: { configured: { [key]: { gateway: 4, other: 2 } } } } },
+    "req-runtime.settings.get": { status: "completed", result: { values: { [key]: { gateway: 1 } }, activation: { configured: { [key]: { gateway: 4, other: 2 } }, providerPlanLimits: { gateway: 8 } } } },
     "req-runtime.settings.set": { status: "completed", result: { value: { gateway: 7, other: 2 }, effectiveValue: { gateway: 1 } } },
   } }) });
   render(<ModelConfigPage client={client} sessionId="owner" runtimeAvailable capabilities={capabilities} />);
   const edit = () => screen.findByRole("button", { name: "编辑供应商" });
   fireEvent.click(await edit());
   const input = await screen.findByLabelText<HTMLInputElement>("全局并发上限");
+  expect(input.placeholder).toBe("套餐上限 8");
+  expect(screen.getByText(/清空后仍使用套餐上限/)).toBeTruthy();
   await waitFor(() => expect(input.value).toBe("4"));
   fireEvent.change(input, { target: { value: "7" } });
   fireEvent.click(screen.getByRole("button", { name: /保存修改/ }));

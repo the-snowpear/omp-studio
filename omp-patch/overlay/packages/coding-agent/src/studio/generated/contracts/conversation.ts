@@ -126,6 +126,7 @@ export interface ToolChangeSummary {
 	readonly files: readonly {
 		readonly path: string;
 		readonly op: "create" | "update" | "delete" | "move";
+		readonly sourcePath?: string;
 		readonly add?: number;
 		readonly del?: number;
 		readonly replacements?: number;
@@ -356,6 +357,24 @@ export interface StreamingAskPreview {
 	}>;
 }
 
+/** A provider's duration report for one Live media leg. Equivalents are estimates, not charges. */
+export interface LiveCallUsage {
+	seconds: number;
+	final: boolean;
+	usdBudgetEquivalent?: number;
+	paidCreditsEquivalent?: number;
+}
+
+export type LiveNotice =
+	| {
+			kind: "speech";
+			speaker: "user" | "assistant";
+	  }
+	| {
+			kind: "usage";
+			usage: LiveCallUsage;
+	  };
+
 export type ConversationMessageItem = {
 	/** Durable, source-session scoped identity of the submitted user row (turn.submit v3). */
 	clientSubmissionId?: string;
@@ -372,6 +391,7 @@ export type ConversationMessageItem = {
 	asyncNotify?: boolean;
 	/** A request routed into this session by a side conversation. */
 	forwardedBy?: "btw" | "live";
+	liveNotice?: LiveNotice;
 	stepSummary?: string;
 	requestUsage?: RequestUsage;
 	turnLatency?: TurnLatencyMeta;

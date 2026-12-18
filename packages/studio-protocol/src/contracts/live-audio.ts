@@ -1,3 +1,5 @@
+import type { LiveCallUsage } from "./conversation.js";
+
 export interface LiveAudioState {
   available: boolean; audioId?: string; attached: boolean; voice: string;
   /** Runtime-provided Codex voice IDs. A custom endpoint may accept other IDs. */
@@ -9,6 +11,7 @@ export interface LiveAudioState {
   phase: "off" | "prepared" | "connecting" | "listening" | "speaking" | "working" | "muted" | "error";
   muted: boolean; inputLevel: number; outputLevel: number;
   transcripts: Array<{ role: "user" | "assistant"; turn: number; text: string; final: boolean }>;
+  lastUsage?: LiveCallUsage;
   error?: string;
 }
 export type LiveAudioOperation =

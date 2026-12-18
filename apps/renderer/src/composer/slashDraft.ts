@@ -29,7 +29,11 @@ export function parseSlashDraft(text: string, catalog?: readonly StudioSlashComm
   }
   const start = match[1]!.length;
   const end = start + name.length + 1;
-  return { name, text, start, end, args: text.slice(end).replace(/^:/u, "").trim(), completing: end === text.length };
+  return { name, text, start, end, args: slashArguments(text, end), completing: end === text.length };
+}
+
+export function slashArguments(text: string, end: number): string {
+  return text.slice(end).replace(/^:/u, "").trim();
 }
 
 export function argumentProblem(command: StudioSlashCommand, args: string, zh: boolean): string | undefined {

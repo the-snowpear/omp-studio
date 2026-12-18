@@ -22,7 +22,7 @@ import type {
   StudioBridgeEvent,
   StudioEventEnvelope,
 } from "@omp-studio/studio-protocol";
-import { isSensitiveOperationKind, isWorkbenchQueryKind } from "@omp-studio/studio-protocol";
+import { changedSessionBranch, isSensitiveOperationKind, isWorkbenchQueryKind } from "@omp-studio/studio-protocol";
 import { StudioBridgeClient } from "./bridge-client.js";
 import { BtwEventFanout, type StudioBtwForward } from "./btw-events.js";
 import { COMMAND_LEDGER_TERMINAL_CAP, CommandLedger } from "./command-ledger.js";
@@ -216,17 +216,13 @@ export class StudioRuntimeSessionController {
     try {
       const result = this.bridge.invoke(request, (receipt) => {
         const kind = request.operation.kind;
-        if (receipt.status === "completed" && (kind === "session.tree.navigate" || kind === "session.rewind.execute" || kind === "session.rewind.undo")) {
-          const outcome = receipt.result as { cancelled?: boolean; aborted?: boolean; askReanswerCommitted?: boolean } | undefined;
-          if (outcome?.cancelled !== true && outcome?.aborted !== true) {
-            // New Runtime resumes Ask AFTER this receipt; fence before the next
-            // socket frame, not Desktop's Promise continuation. Legacy Runtime
-            // resumed BEFORE the receipt: preserve only a proven distinct turn.
-            const currentTurnId = this.#conversation.currentTurnId(snapshot.sessionId);
-            const resumedTurnId = kind === "session.tree.navigate" && outcome?.askReanswerCommitted === true
-              && currentTurnId !== previousTurnId ? currentTurnId : undefined;
-            this.resetConversationReplay(snapshot.sessionId, request.requestId, resumedTurnId);
-          }
+        if (receipt.status === "completed" && changedSessionBranch(kind, receipt.result)) {
+          // New Runtime resumes Ask AFTER this receipt. Preserve only a proven distinct turn from a legacy Runtime.
+          const outcome = receipt.result as { askReanswerCommitted?: boolean } | undefined;
+          const currentTurnId = this.#conversation.currentTurnId(snapshot.sessionId);
+          const resumedTurnId = kind === "session.tree.navigate" && outcome?.askReanswerCommitted === true
+            && currentTurnId !== previousTurnId ? currentTurnId : undefined;
+          this.resetConversationReplay(snapshot.sessionId, request.requestId, resumedTurnId);
         }
         this.ledger.reconcileReceipt(receipt);
         const current = this.bridge.projectionSnapshot();

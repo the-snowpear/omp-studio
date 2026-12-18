@@ -6,6 +6,8 @@ export type StudioSettingScope = "default" | "env" | "global" | "project" | "ove
 export interface SessionSpeedState {
 	model: string | null;
 	selected: StudioSpeed;
+	/** Requested family setting when the current model must use a different speed. */
+	preferred?: StudioSpeed;
 	supported: StudioSpeed[];
 	effectiveTier?: string;
 	fastActive: boolean;
@@ -42,6 +44,12 @@ export interface SessionWarmingState {
 		compactCost?: number;
 		spentCost?: number;
 	};
+}
+
+export interface ModelPresetEdits {
+	readonly name: string;
+	readonly roles: readonly string[];
+	readonly thinking?: string;
 }
 
 export interface ModelPresetRow {
@@ -155,6 +163,7 @@ export interface SessionOptionsResultMap {
 	"models.presets.list": {
 		presets: ModelPresetRow[];
 		canClear?: boolean;
+		unsavedPreset?: ModelPresetEdits;
 	};
 	"models.presets.save": ModelPresetResult;
 	"models.presets.apply": ModelPresetResult;

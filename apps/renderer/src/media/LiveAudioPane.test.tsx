@@ -31,13 +31,16 @@ it("loads the Runtime voice catalog without a microphone and keeps raw IDs and d
   const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled={false}><LiveAudioPane client={client} available sessionId="s" /></PreviewModeProvider></I18nProvider>;
   const view = render(page("zh"));
   const voices = await screen.findByRole("combobox", { name: "音色" });
+  expect(screen.getByText(/计费时长 1 分 4 秒/)).toBeTruthy();
   fireEvent.click(voices);
   expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["服务默认音色", ...state.voices!]);
   expect(state.voices).toHaveLength(26);
   fireEvent.click(screen.getByRole("option", { name: "haetsal" }));
   view.rerender(page("en"));
+  expect(screen.getByText(/Billable duration 1m 4s/)).toBeTruthy();
   expect(screen.getByRole("combobox", { name: "Voice" }).textContent).toContain("haetsal");
   view.rerender(page("zh"));
+  expect(screen.getByText(/预算估算/)).toBeTruthy();
   expect(screen.getByRole("combobox", { name: "音色" }).textContent).toContain("haetsal");
   expect(client.query).toHaveBeenCalledTimes(1);
 });

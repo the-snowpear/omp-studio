@@ -1,7 +1,8 @@
 import { invokeUpgrade, useUpgradeAvailable } from "../runtimeUpgrade";
+import type { BtwConversation } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { createBtwPreviewHistory, getPreviewBtwTopics, getPreviewBtwTurns } from "../preview/btwPreview";
+import { createBtwPreviewHistory, getPreviewBtwTopics, getPreviewBtwTurns, previewBtwConversation } from "../preview/btwPreview";
 import type { BtwTopicSummary, BtwHistoryTurn } from "@omp-studio/client-contract";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -38,6 +39,8 @@ export interface BtwSessionApi {
   readonly running?: boolean;
   readonly canAsk?: boolean;
   readonly canCopy?: boolean;
+  readonly conversation?: BtwConversation;
+  steer?(): Promise<void>;
   readonly branchAvailable?: boolean;
   readonly activeTopicId?: string;
   readonly historyLoading?: boolean;
@@ -107,6 +110,9 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   const [branchedId, setBranchedId] = useState<string | null>(null);
   const [injectionStates, setInjectionStates] = useState<Record<string, "ready" | "sending" | "sent">>({});
   const injectionAvailable = useUpgradeAvailable(input.client, input.preview, "btw.inject");
+  const steerAvailable = useUpgradeAvailable(input.client, input.preview, "btw.history.steer");
+  const [historyConversation, setHistoryConversation] = useState<{ topicId: string; turn: number; value: BtwConversation }>();
+  const [transfers, setTransfers] = useState<Record<string, "sending" | "sent">>({});
 
   const clientRef = useRef(input.client);
   clientRef.current = input.client;
@@ -145,12 +151,17 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   }, [input.client, input.preview, input.sessionId, input.targetActive, input.canCommand, input.prepareTarget, historyAvailable]);
   const selectTopic = useCallback(async (topicId: string) => {
     const generation = ++selectionGeneration.current;
+    setHistoryConversation(undefined);
     setSelectedTopicId(topicId); setNewTopicDraft(false); setDraft(""); setTurns([]); setHistorySnapshot(null); setHistoryLoading(true); setQuestionImages([]); setError(undefined);
     try {
       if (!input.preview) await input.prepareTarget?.();
       if (generation !== selectionGeneration.current) return;
       const result = input.preview ? { turns: demoHistory.current.get(topicId) ?? [] } : input.client ? await invokeUpgrade(input.client, "btw.history.read", { topicId }) : null;
       if (generation !== selectionGeneration.current || !result) return;
+      if ("sessionId" in result && input.sessionId && input.sessionId !== result.sessionId) return;
+      if ("conversation" in result && result.conversation) {
+        setHistoryConversation({ topicId, turn: result.turns.length - 1, value: result.conversation });
+      }
       setTurns(result.turns);
       const last = result.turns[result.turns.length - 1];
       if (last) {
@@ -161,18 +172,19 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
       }
     } catch (cause) { if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, tRef.current("runtimeUpgrade.btwHistoryUnavailable"))); }
     finally { if (generation === selectionGeneration.current) setHistoryLoading(false); }
-  }, [input.client, input.preview, input.prepareTarget]);
+  }, [input.client, input.preview, input.prepareTarget, input.sessionId]);
   const newTopic = useCallback(() => {
     selectionGeneration.current++;
     expectedRoundRef.current = null;
     seenRoundRef.current = null;
     setSelectedTopicId(null); setHistorySnapshot(null); setTurns([]); setNewTopicDraft(true);
+    setHistoryConversation(undefined);
     setQuestion(""); setDraft(""); setQuestionImages([]); setHistoryLoading(false);
     setStartedAt(null); setBranchedId(null); setError(undefined); setNotice(undefined);
   }, []);
   useEffect(() => {
     pendingRef.current = false; setPending(false);
-    newTopic(); setTopics([]); setInjectionStates({}); setBranchToken(null); setTokenEphemeralId(null);
+    newTopic(); setTopics([]); setInjectionStates({}); setTransfers({}); setBranchToken(null); setTokenEphemeralId(null);
     setDemoSnapshot(undefined); demoHistory.current = createBtwPreviewHistory(zhRef.current); setNewTopicDraft(false);
     return () => { selectionGeneration.current++; };
   }, [input.client, input.sessionId, input.preview]);
@@ -265,12 +277,15 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   useEffect(() => {
     if (input.preview || !input.client || !historyAvailable || !selectedTopicId || live?.topicId !== selectedTopicId || live.status === "running") return;
     const generation = selectionGeneration.current;
+    let active = true;
     void invokeUpgrade(input.client, "btw.history.read", { topicId: selectedTopicId }).then(result => {
-      if (generation !== selectionGeneration.current) return;
+      if (!active || generation !== selectionGeneration.current || (input.sessionId && result.sessionId !== input.sessionId)) return;
+      setHistoryConversation(result.conversation ? { topicId: selectedTopicId, turn: result.turns.length - 1, value: result.conversation } : undefined);
       setTurns(result.turns);
       setQuestionImages(result.turns.at(-1)?.images ?? []);
-    }).catch(cause => { if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, tRef.current("runtimeUpgrade.btwHistoryUnavailable"))); });
-  }, [input.client, input.preview, historyAvailable, selectedTopicId, live?.ephemeralId, live?.status]);
+    }).catch(cause => { if (active && generation === selectionGeneration.current) setError(hostErrorMessage(cause, tRef.current("runtimeUpgrade.btwHistoryUnavailable"))); });
+    return () => { active = false; };
+  }, [input.client, input.preview, input.sessionId, historyAvailable, selectedTopicId, live?.ephemeralId, live?.status]);
 
   // A new ephemeralId is a new round: drop the previous token, restart the
   // clock, and clear the stale branch/error banners from the old answer.
@@ -495,6 +510,44 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     }
   };
 
+  const conversation = useMemo(() => {
+    if (!snapshot?.topicId || snapshot.status === "running" || historyLoading) return;
+    if (input.preview) {
+      const rows = turns.length && snapshot.turnIndex === turns.length - 1 ? turns
+        : [{ question: snapshot.title ?? snapshot.question ?? question, answer: snapshot.text }];
+      return previewBtwConversation(snapshot.topicId, rows, !snapshot.working);
+    }
+    if (historyConversation?.topicId === snapshot.topicId && historyConversation.turn === (snapshot.turnIndex ?? 0)) {
+      return historyConversation.value;
+    }
+  }, [historyConversation, historyLoading, input.preview, snapshot, turns, question]);
+  const transfer = conversation && (transfers[conversation.revision] ?? conversation.transfer);
+  const steer = async () => {
+    if (!conversation || !snapshot?.topicId || transfer !== "ready" || pending || running) return;
+    const { revision } = conversation;
+    const generation = selectionGeneration.current;
+    setError(undefined);
+    setTransfers(previous => ({ ...previous, [revision]: "sending" }));
+    try {
+      if (!input.preview) {
+        await input.prepareTarget?.();
+        if (generation !== selectionGeneration.current || !input.client || !input.sessionId) return;
+        await invokeUpgrade(input.client, "btw.history.steer", { sessionId: input.sessionId, topicId: snapshot.topicId, revision });
+      }
+      setTransfers(previous => ({ ...previous, [revision]: "sent" }));
+    } catch (cause) {
+      if (generation === selectionGeneration.current) {
+        setError(hostErrorMessage(cause, zhRef.current ? "转交失败，请重试" : "Could not send the conversation. Try again."));
+      }
+    } finally {
+      setTransfers(previous => {
+        if (previous[revision] !== "sending") return previous;
+        const { [revision]: _pending, ...rest } = previous;
+        return rest;
+      });
+    }
+  };
+
   const dismissNotice = useCallback(() => setNotice(undefined), []);
 
   return {
@@ -524,6 +577,8 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     abort,
     branch,
     ...(injectionAvailable ? { inject } : {}),
+    ...(conversation && { conversation: { ...conversation, ...(transfer && { transfer }) } }),
+    ...(steerAvailable && (input.preview || (input.canCommand && input.sessionId)) ? { steer } : {}),
     copy,
     dismissNotice,
   };

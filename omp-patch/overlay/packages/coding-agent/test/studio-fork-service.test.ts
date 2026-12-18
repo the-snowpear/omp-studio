@@ -14,6 +14,8 @@ import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
 import { StudioForkService } from "../src/studio/services/fork-service";
+import { StudioTreeService } from "../src/studio/services/tree-service";
+import { readSessionCapabilities } from "../src/studio/services/composer-mentions-service";
 import { StudioForkGrantsService } from "../src/studio/services/fork-grants-service";
 import { SessionControlService } from "../src/studio/services/session-control-service";
 import type { StudioForkGrantBinding, StudioForkGrantPackage } from "../src/studio/generated/contracts/protocol";
@@ -88,6 +90,35 @@ async function fixture(persist = true) {
 		},
 	};
 }
+
+test("Esc before the first output restores the prompt and images, keeping later queued input", async () => {
+	const f = await fixture();
+	try {
+		const { session, manager } = f;
+		const service = new StudioTreeService(session);
+		const control = new SessionControlService(session);
+		const image = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgo=" };
+		const turn = session.prompt("Edit this", { images: [image] });
+		while (!f.mock.calls.length) await Bun.sleep(5);
+		const promptId = readSessionCapabilities(session).withdrawablePromptId;
+		expect(promptId).toBeTruthy();
+		await session.followUp("Keep this");
+		const outcome = await service.interrupt("escape", { sessionId: session.sessionId, promptId: promptId! }, () =>
+			control.abort(),
+		);
+		await turn;
+		expect(outcome).toMatchObject({
+			withdrawn: { editorText: expect.stringContaining("Edit this"), editorImages: [image] },
+		});
+		expect(manager.getBranch().some(entry => entry.id === promptId)).toBe(false);
+		expect(manager.getEntry(promptId!)).toBeDefined();
+		expect(session.getQueuedMessageEntries()).toContainEqual(
+			expect.objectContaining({ text: "Keep this", state: "held" }),
+		);
+	} finally {
+		await f.close();
+	}
+});
 
 for (const mode of ["head", "before-user"] as const)
 	test(`streaming ${mode} fork preserves source identity, stream and queued input`, async () => {
@@ -168,6 +199,8 @@ test("before first user produces a reloadable empty clone and preserves SVG and 
 			richText,
 			timestamp: Date.now(),
 		});
+		const preset = { preset: "review", roles: { judge: null }, defaultThinkingLevel: "auto" as const };
+		f.session.setModelPreset(preset);
 		const originalLeaf = f.manager.getLeafId();
 		const result = await new StudioForkService(f.session).fork({ mode: "before-user", targetId: id });
 		expect(result).toMatchObject({
@@ -180,6 +213,7 @@ test("before first user produces a reloadable empty clone and preserves SVG and 
 		const clone = await f.open(result.newSessionId);
 		try {
 			expect(clone.getBranch().filter(entry => entry.type === "message")).toEqual([]);
+			expect(clone.getModelPreset()).toEqual(preset);
 		} finally {
 			await clone.close();
 		}

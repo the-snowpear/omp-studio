@@ -205,13 +205,29 @@ function ChoiceFormField({ field, session, disabled, inputId, errorId }: {
     host.current?.querySelector<HTMLButtonElement>(`[data-form-option="${index}"]`)?.focus();
   };
   const [pasteError, setPasteError] = useState("");
+  const anyOption = session.form?.acceptUnchosenNotes;
+  const showNote = (index: number) => {
+    session.openNote(field.id, index);
+    queueMicrotask(() => host.current?.querySelector<HTMLTextAreaElement>(`[data-form-note="${index}"]`)?.focus());
+  };
+  const optionLabel = (index: number) => spansText(field.options[index]!.label) || field.options[index]!.value;
   const noteFor = (index: number): ReactNode => {
-    if (!picked.includes(index) || field.options[index]?.disabled) return null;
-    const option = field.options[index]!;
-    const label = spansText(option.label) || option.value;
-    return <div className="form-option-note">
-      {draft.noteOpen[index] || draft.notes[index] ? <label>
-        <span className="form-note-label">{zh ? `附注 · ${label}` : `Note · ${label}`}<span>{zh ? "可选，不替代选项" : "optional, does not replace selection"}</span></span>
+    const selected = picked.includes(index);
+    if (field.options[index]?.disabled || (!selected && !anyOption)) return null;
+    const label = optionLabel(index);
+    if (!draft.noteOpen[index]) {
+      const add = zh ? `添加附注：${label}` : `Add note: ${label}`;
+      return <button type="button" className="icon-btn small form-add-note" aria-label={add} data-tip={add} disabled={disabled}
+        onClick={() => showNote(index)}><Icon name="message" extra="sm" /></button>;
+    }
+    const remove = zh ? `移除附注：${label}` : `Remove note: ${label}`;
+    return <div className="form-option-note" key={index} data-unchosen={!selected || undefined}>
+        <div className="form-note-label">
+          <span>{zh ? `附注 · ${label}` : `Note · ${label}`}</span>
+          {!selected && <small>{zh ? "未选中，仍会提交附注" : "Not selected · note will be sent"}</small>}
+          <button type="button" className="icon-btn small" disabled={disabled} aria-label={remove} data-tip={remove}
+            onClick={() => session.removeNote(field.id, index)}><Icon name="x" extra="sm" /></button>
+        </div>
         <DialogText as="textarea" {...videoTextDrop(value => session.setNote(field.id, index, value))} className="input form-textarea form-note-input" rows={2} value={draft.notes[index] ?? ""} data-form-note={index} aria-label={zh ? `附注：${label}` : `Note: ${label}`} disabled={disabled} placeholder={zh ? "补充这个选项的细节…" : "Add details for this option…"} onText={value => session.setNote(field.id, index, value)} onPaste={async event => {
           const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith("image/"));
           if (!files.length) return;
@@ -219,16 +235,13 @@ function ChoiceFormField({ field, session, disabled, inputId, errorId }: {
           if (!session.form?.acceptImages) { setPasteError("unsupported"); return; }
           try {
             const images = await Promise.all(files.map(file => askImage(file, zh)));
-            session.setNoteImages(field.id, index, [...(session.getDraft(field.id).noteImages[index] ?? []), ...images]);
+            const current = session.getDraft(field.id);
+            if (current.noteOpen[index]) session.setNoteImages(field.id, index, [...(current.noteImages[index] ?? []), ...images]);
             setPasteError("");
           } catch (cause) { setPasteError(String(cause)); }
         }} />
         {pasteError && <small className={`form-note-paste${pasteError === "unsupported" ? "" : " is-error"}`} role="status"><Icon name={pasteError === "unsupported" ? "info" : "alert-c"} extra="xs" />{pasteError === "unsupported" ? zh ? "此提问不接受图片，附注只保留文字" : "This question does not accept images. Notes keep text only." : pasteError}</small>}
         {draft.noteImages[index]?.length ? <span className="form-note-images">{draft.noteImages[index]!.map((image, at) => <button key={at} type="button" className="form-note-thumbnail" aria-label={zh ? `移除图片 ${at + 1}` : `Remove image ${at + 1}`} data-tip={zh ? "移除图片" : "Remove image"} disabled={disabled} onClick={() => session.setNoteImages(field.id, index, draft.noteImages[index]!.filter((_, n) => n !== at))}><img alt="" width="44" height="44" src={`data:${image.mimeType};base64,${image.data}`} /><span className="form-note-thumbnail-x" aria-hidden><Icon name="x" extra="xs" /></span></button>)}</span> : null}
-      </label> : <button type="button" className="btn small ghost" aria-label={zh ? `添加附注：${label}` : `Add note: ${label}`} disabled={disabled} onClick={() => {
-        session.openNote(field.id, index);
-        queueMicrotask(() => host.current?.querySelector<HTMLTextAreaElement>(`[data-form-note="${index}"]`)?.focus());
-      }}>{zh ? "添加附注" : "Add note"}</button>}
     </div>;
   };
   return <>
@@ -238,7 +251,15 @@ function ChoiceFormField({ field, session, disabled, inputId, errorId }: {
         {picked.length === 0 ? <option value="" disabled>{zh ? "选择一项…" : "Select an option…"}</option> : null}
         {field.options.map((option, index) => <option key={index} value={String(index)} disabled={option.disabled}>{spansText(option.label) || option.value}</option>)}
       </AppSelect>
-      {picked[0] === undefined ? null : noteFor(picked[0])}
+      {anyOption ? <>
+        {enabled.some(index => !draft.noteOpen[index]) && <AppSelect className="select form-note-picker" value="" disabled={disabled}
+          aria-label={zh ? "为选项添加附注" : "Add a note to an option"} onChange={event => showNote(Number(event.target.value))}>
+          <option value="" disabled>{zh ? "添加选项附注…" : "Add an option note…"}</option>
+          {enabled.filter(index => !draft.noteOpen[index]).map(index =>
+            <option key={index} value={String(index)}>{optionLabel(index)}</option>)}
+        </AppSelect>}
+        {enabled.filter(index => draft.noteOpen[index]).map(noteFor)}
+      </> : picked[0] !== undefined && noteFor(picked[0])}
     </div> : <div ref={host} className="dk-opts form-choices" role={field.multi ? "group" : "radiogroup"} aria-label={field.question} aria-describedby={errorId} aria-invalid={Boolean(errorId)}>
       {field.options.map((option, index) => {
         const checked = picked.includes(index);

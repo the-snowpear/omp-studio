@@ -16,6 +16,7 @@ it.each([false, true])("leaves the preset without deleting it and keeps confirma
   } as ClientBootstrap["capabilityManifest"];
   const query = vi.fn(async () => ({
     presets: [{ name: "everyday", active, source: "global", roles: { default: "a/b", review: null } }], canClear: active,
+    ...(active && { unsavedPreset: { name: "everyday", roles: ["review"], thinking: "high" } }),
   }));
   const command = vi.fn(async () => { active = false; return { requestId: "switch" }; });
   const client = {
@@ -31,11 +32,13 @@ it.each([false, true])("leaves the preset without deleting it and keeps confirma
   const view = render(page("zh"));
   fireEvent.click(await screen.findByRole("button", { name: "停用预设" }));
   view.rerender(page("en"));
+  expect(screen.getByText(/Default thinking High/).textContent).toContain(preview ? "task" : "review");
   expect(screen.getByRole("dialog", { name: "Confirm preset action" }).textContent).toContain("Saved presets remain available");
   view.rerender(page("zh"));
   fireEvent.click(screen.getByRole("button", { name: "确认" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "停用预设" })).toBeNull());
   expect(screen.getByRole("heading", { name: "everyday" })).toBeTruthy();
+  expect(screen.queryByText(/有未保存的修改/)).toBeNull();
   if (preview) {
     expect(query).not.toHaveBeenCalled();
     expect(command).not.toHaveBeenCalled();

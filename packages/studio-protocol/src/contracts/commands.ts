@@ -28,7 +28,7 @@ export type CoreOperation =
   | { kind: "core.prompt"; clientSubmissionId?: string; text: string; images?: unknown[] }
   | { kind: "core.steer"; clientSubmissionId?: string; text: string; images?: unknown[] }
   | { kind: "core.followUp"; text: string; images?: unknown[] }
-  | { kind: "core.abort" }
+  | { kind: "core.abort"; withdraw?: { sessionId: string; promptId: string } }
   | { kind: "runtime.snapshot"; timeTravelCapture?: boolean }
   | { kind: "runtime.pause" }
   | { kind: "runtime.resume"; expectedPauseEpoch: number }
@@ -190,7 +190,9 @@ export type CompositeOperation =
 
 export type OperatorOperation =
   | { kind: "operator.manifest.get" }
-  | { kind: "operator.invoke"; commandId: string; arguments?: unknown };
+  | { kind: "operator.invoke"; commandId: string; arguments?: unknown; prompt?: {
+      sessionId: string; richText: readonly RichTextPart[]; images?: unknown[]; streamingBehavior: "steer" | "followUp";
+    } };
 
 export type ApprovalMode = "always-ask" | "always-ask-cached" | "write" | "yolo";
 

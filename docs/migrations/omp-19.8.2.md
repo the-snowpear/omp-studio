@@ -2,7 +2,7 @@
 
 在 Windows x64 上把上游从 `v19.5.0` 更新到 [正式标签 v19.8.2](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.2)，固定提交 `e3b95344b3f24c7bbe42c9e482b05419cd337a00`。集成时桌面版本保持 `0.2.19`，发布预览开关关闭。当前 Runtime 为 `19.8.2-studio.1`，已在 Windows x64 上重新构建并验证。当前 Studio 修订与摘要见 [series.json](../../omp-patch/patches/series.json)。本记录只涉及源码集成和隔离验收。
 
-开发阶段的集成验收记录保留在下方。当前版本的复测、仍缺失的桌面能力与建议处理顺序见 [19.8.2 功能对照审查](../reviews/omp-19.8.2-feature-review.md)。
+开发阶段的集成验收记录保留在下方。本轮补齐的桌面功能、验证结果和保留差异见 [19.8.2 功能对照审查](../reviews/omp-19.8.2-feature-review.md)。
 
 ## 工作台变化
 
@@ -13,7 +13,10 @@
 | 音频和粘贴内容 | 选择支持音频输入的模型后添加 WAV、MP3 等文件。模型请求在 Runtime 组装。音视频附件按需回放，草稿标题显示原文件名。点击草稿里的粘贴胶囊可以编辑纯文本，保存时再次检查秘密。带资源引用的内容可展开编辑。 |
 | 回复阅读 | 标签页、卡片、分栏、步骤、统计、树、提示和折叠块使用上游指令语法。`display.usage.enabled` 与 `display.usage.items` 控制回合汇总和请求明细。主对话区分 BTW、Live 转交的消息。 |
 | 模型与预设 | 模型选择器显示音频输入与套餐内定价。支持的模型可选 `persistent`。预设使用上游的会话角色语义，停用预设可恢复默认角色并保留已保存项。代理兼容项支持 `compat.uncachedInstructions`。 |
-| 语音 | Live 可选自动、Codex 或 Stencil，采集和播放使用客户端的设备。MiMo 语音合成使用 `xiaomi-tts`，参数和格式由 Runtime 的媒体模型列表决定。 |
+| 语音 | Live 可选自动、Codex 或 Stencil，采集和播放使用客户端的设备。转写和可用的计费时长随会话及归档展示。MiMo 语音合成使用 `xiaomi-tts`，参数和格式由 Runtime 的媒体模型列表决定。 |
+| 上下文 | 冷恢复或切换模型后若上游安排压缩，会话托盘显示方法、原因和可用的目标大小。选择“跳过本次压缩”会保留已选模型。未写入模型预设的角色和默认推理档位也在这里显示。 |
+| 早停与恢复 | 在主输入框按 Esc，若本轮尚无正文、思考、图片或工具调用，原问题和图片会回到新草稿之前。停止按钮继续保留已提交消息。显式回退、撤销和分叉沿用 Studio 的历史策略。 |
+| 交接与附件 | `/fast ultra`、`/prewalk off`、`/prewalk restart` 和交接模型参数按控制指令处理。支持改写提示词的命令保留附件。内置 `/annotate code-review` 打开工作区标注，保留图片和评审重点，准备的反馈会插入草稿。 |
 | 年度回顾 | 在首页打开，或使用 `/wrapped [year]`。至少 50 条提问且分布在至少 3 天时可查看。支持播放、配乐、收藏和导出所选卡片 GIF。导出前按上游分享规则去除私密信息。 |
 | 对话框内引用文件 | 回答、表单备注、编辑器和 BTW 输入 `@` 后，可用方向键选择文件，按 Tab 插入路径。密码、风险确认与结构化输入不查询文件。 |
 | 命令与扩展 | `/reload` 和 `/refresh` 支持 `tree`、`keep`。扩展可以在选择列表提供图标，也可以用 `searchSelect` 按输入检索、翻页和取消。 |
@@ -23,13 +26,20 @@
 - 上游的会话、排队、压缩、工具、扩展与权限处理仍由原生实现负责。重放 [四组接缝](../../omp-patch/patches/)，移除被上游吸收的 Live 控制器改动。Studio 独有的服务及测试保留在 [overlay](../../omp-patch/overlay/)。
 - 工作台控制经类型化 Bridge 发送。Host、Runtime 和 Renderer 共享协议类型、思考档位、设置键和历史消息投影。认证与初始就绪使用独立时限，避免 Windows 冷启动时首个快照提前超时。批量退出时按进程启动代次从新到旧关闭，让后启动的会话在共享守护进程退出前完成工作树清理。
 - 当前目录版本 `1ec7d0af87968ef6`，共 6,639 个模型条目。模型发现和配置保存保留 `input` 中的音频能力，目录刷新只补缺失字段。模型实际可用性由当前 Runtime 和登录状态决定。
-- 设置目录包含 578 项。移除已废弃的 `out.enabled` 与 `provider.appendOnlyContext`，旧会话中的 `out://` 记录仍按历史内容展示。保留旧版连接支持的命令回执和语音入口，新能力按协商结果显示。
+- 设置目录包含 580 项。Mnemopi 可设置向量匹配阈值，Antigravity CLI 可控制空闲会话清理。移除已废弃的 `out.enabled` 与 `provider.appendOnlyContext`，旧会话中的 `out://` 记录仍按历史内容展示。保留旧版连接支持的命令回执和语音入口，新能力按协商结果显示。
 - 音视频回放只接受本会话导入的 `local://attachment-…` 文件。媒体和 GIF 分块读取。附件原始字节、扩展搜索值与分页游标不会进入普通对话快照。
 - 桌面保留原有的停止、队列恢复和显式回退操作。TTY 专属按键、终端图像刷新及终端窗口控制继续由上游终端处理。
 
+## 桌面快捷入口
+
+- `/live` 打开语音控制页，仍由用户启动采集。`/hub`、`/skills` 和 `/git` 分别打开 Agent Hub、技能和 Git 工作台。Git 修订和技能安装操作在对应面板内完成。小窗口中 Git 面板会按可用空间收窄，放大窗口后恢复偏好宽度。
+- `/copy` 可从已加载的对话中选取公开回答、代码、命令或链接。`/copy code`、`/copy cmd`、`/copy link` 复制最近一项，`/copy local` 复制会话本地目录。`/open` 打开最近的网页链接。预览模式不会打开外部链接。
+- `/annotate last` 捕获最近的回答。`/annotate session` 从已加载的回答、代码、命令或链接中选择内容，直接进入标注。标注文字时用一对单引号或双引号括住原文，标注文件时输入不加引号的路径。
+- Ask 表单允许给未选项添加多行附注和图片。未选项会被明确标记，仍可在提交前移除附注。原生选择值只包含选中的答案。
+
 ## 在开发工作树中使用
 
-子模块提交保持在原始上游，接缝与 Studio 自有源码由仓库单独管理。在干净工作树安装依赖后，先运行 `npm run omp:overlay:apply` 再运行 Renderer 或开发预览。执行 `npm run omp:verify:patches` 会在验证完成后还原子模块，继续开发前需重新应用。具体流程见 [Runtime 开发说明](../../omp-patch/README.md)。
+子模块提交保持在原始上游，接缝与 Studio 自有源码由仓库单独管理。在干净工作树安装依赖后，运行 `npm run omp:overlay:apply` 后再做生产检查、开发预览或全量测试。Renderer 和托管浏览器中继集成测试需要接缝生效后的源码。执行 `npm run omp:verify:patches` 会在验证完成后还原子模块，继续开发前需重新应用。具体流程见 [Runtime 开发说明](../../omp-patch/README.md)。
 
 ## 验收
 
@@ -40,11 +50,11 @@
 | `npm run runtime:verify-source`、`npm run protocol:sync:check`、`npm run models:catalog:check` | 核对上游提交、协议镜像和内置目录 |
 | `npm run test:tooling` | 核对能力清单、签名、安装与打包工具。177 项通过，Windows 上跳过 1 项 Linux AppImage 测试 |
 | `npm run check -- --production` | 架构、选择器、动效、编译和核心测试，构建 Renderer、preload、Web Host 和远端 Host |
-| `npm run omp:verify:patches` | 从干净子模块开始，重放 482 个 Studio 文件和四组接缝，检查源码、测试并还原子模块 |
+| `npm run omp:verify:patches` | 从干净子模块开始，重放 485 个 Studio 文件和四组接缝，检查源码、测试并还原子模块 |
 | `npm run omp:build:host` | 编译本机原生模块和可执行文件，验证 Runtime 身份并生成签名元数据 |
 | `node scripts/full-gui-e2e.mjs` | 使用本地签名产物、隔离目录和 Electron。可以通过 `OMP_ARTIFACT_DIR` 指定产物位置 |
 
-### Windows x64 实测
+### Windows x64 初次集成实测
 
 - 协议镜像核对了 84 个文件、1,067 个声明。模型目录和 Runtime 提交与固定版本一致。生产检查与产物构建通过。
 - 补丁验证合计 1,753 项通过、6 项跳过、0 项失败。跳过项涉及扩展与本地解释器集成、浏览器观察、父进程监控与可执行文件权限。15 条 lint 警告对应的语句均已存在于升级前的 Studio 代码或固定的上游原文件。

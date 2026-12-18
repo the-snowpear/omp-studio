@@ -4,10 +4,17 @@ import { StudioDomainError } from "../domain-error";
 import type { BtwInjection, BtwStatus, BtwSnapshot } from "../btw-protocol";
 import { randomUUID } from "node:crypto";
 import { BtwHistoryStore, type BtwHistoryRecord, type BtwHistoryTurn, getBtwTurns } from "../../session/btw-history";
-import { formatBtwInjectText } from "../../session/btw-history-model";
+import {
+	formatBtwConversation,
+	formatBtwInjectText,
+	getBtwLatestTurn,
+	getBtwTurnKey,
+} from "../../session/btw-history-model";
 import { splitBtwInject } from "../../session/btw-inject";
-import { beginBtwTurn, btwPromptMessage, runBtwTurn } from "../../session/btw-turn";
+import { beginBtwTurn, btwPromptMessage, renderBtwSteerPrompt, runBtwTurn } from "../../session/btw-turn";
 import type { AgentSession } from "../../session/agent-session";
+import type { BtwConversation } from "../generated/contracts/runtime-upgrade";
+import { btwQuestionText } from "../../ui/overlays/panels/btw-question";
 import type { BtwTopicSummary } from "../runtime-upgrade-protocol";
 import type { AssistantMessage, ImageContent, Message } from "@oh-my-pi/pi-ai";
 import { CONVERSATION_LIVE_COALESCE_INTERVAL_MS } from "./conversation-live-projector";
@@ -103,6 +110,8 @@ export interface StudioBtwServiceOptions {
  * and cancels the pending frame.
  */
 export class StudioBtwService {
+	readonly #steers = new Map<string, "sent" | Promise<void>>();
+	readonly #asideTopics = new Set<string>();
 	readonly #injections = new Map<
 		string,
 		{
@@ -202,14 +211,73 @@ export class StudioBtwService {
 		};
 	}
 
-	async historyRead(topicId: string) {
+	async #readTopic(topicId: string) {
+		const sessionId = this.session.sessionManager.getSessionId();
 		const store = await this.#historyStore(true);
 		await this.flush();
 		const record = store.getRecords().find(record => record.id === topicId);
-		if (!record) throw new StudioBtwError("INTERACTION_STALE", "BTW topic is unavailable");
+		if (!record || this.session.sessionManager.getSessionId() !== sessionId)
+			throw new StudioBtwError(
+				"INTERACTION_STALE",
+				runtimeText("该旁路话题已不可用。", "This BTW topic is no longer available."),
+			);
+		return { sessionId, record };
+	}
+
+	#conversation(record: BtwHistoryRecord, sessionId: string): BtwConversation | undefined {
+		if (getBtwLatestTurn(record).status === "running") return undefined;
+		const text = formatBtwConversation(record, (turn, index) =>
+			index === 0 && record.title ? record.title : btwQuestionText(turn),
+		);
+		if (!text) return undefined;
+		const revision = Bun.hash(JSON.stringify([sessionId, getBtwTurnKey(record), text])).toString(36);
+		const current = this.#steers.get(revision);
+		if (!this.#injectionOptions.sendInjection || this.#asideTopics.has(record.id)) return { text, revision };
+		return { text, revision, transfer: current === "sent" ? "sent" : current ? "sending" : "ready" };
+	}
+
+	/** Re-read the exact text the user confirmed. A follow-up invalidates the previous confirmation. */
+	async steer(sessionId: string, topicId: string, revision: string): Promise<{ sent: true }> {
+		const topic = await this.#readTopic(topicId);
+		const conversation = this.#conversation(topic.record, topic.sessionId);
+		const send = this.#injectionOptions.sendInjection;
+		if (topic.sessionId !== sessionId || !conversation?.transfer || conversation.revision !== revision || !send)
+			throw new StudioBtwError(
+				"INTERACTION_STALE",
+				runtimeText(
+					"话题已变化，请重新打开后确认。",
+					"The topic changed. Reopen it to confirm the new conversation.",
+				),
+			);
+		const existing = this.#steers.get(revision);
+		if (existing) {
+			if (existing !== "sent") await existing;
+			return { sent: true };
+		}
+		if (this.#isRunning())
+			throw new StudioBtwError(
+				"COMMAND_BLOCKED",
+				runtimeText("请等旁路回答完成。", "Wait for the BTW answer to finish."),
+			);
+		const pending = send(renderBtwSteerPrompt(conversation.text), sessionId);
+		this.#steers.set(revision, pending);
+		try {
+			await pending;
+			this.#steers.set(revision, "sent");
+			return { sent: true };
+		} catch (error) {
+			this.#steers.delete(revision);
+			throw error;
+		}
+	}
+
+	async historyRead(topicId: string) {
+		const { sessionId, record } = await this.#readTopic(topicId);
+		const conversation = this.#conversation(record, sessionId);
 		return {
-			sessionId: this.session.sessionManager.getSessionId(),
+			sessionId,
 			topicId,
+			...(conversation && { conversation }),
 			turns: getBtwTurns(record).map((turn, index, turns) => ({
 				...(this.#injections.get(`${topicId}:${index}`) &&
 				(index === turns.length - 1 || this.#injections.get(`${topicId}:${index}`)?.value.state === "sent")
@@ -229,13 +297,8 @@ export class StudioBtwService {
 	async followUp(topicId: string, question: string, images?: ImageContent[]) {
 		if (this.#isRunning()) throw new StudioBtwError("BUSY_STREAMING", "A BTW answer is running");
 		if (!question.trim()) throw new StudioBtwError("INVALID_ARGUMENT", "Invalid BTW question");
-		const store = await this.#historyStore(true);
-		await this.flush();
-		if (this.#isRunning()) throw new StudioBtwError("BUSY_STREAMING", "A BTW answer is running");
-		const prior = store.getRecords().find(record => record.id === topicId);
-		if (!prior) throw new StudioBtwError("INTERACTION_STALE", "BTW topic is unavailable");
-		const turns = getBtwTurns(prior);
-		if (turns.at(-1)?.status === "running")
+		const { record: prior } = await this.#readTopic(topicId);
+		if (this.#isRunning() || getBtwLatestTurn(prior).status === "running")
 			throw new StudioBtwError("BUSY_STREAMING", "This BTW topic is still running");
 		const { ephemeralId, status } = this.#start({ question: question.trim(), images }, prior);
 		return { ephemeralId, status };
@@ -442,7 +505,10 @@ export class StudioBtwService {
 			originalLeafId,
 		};
 		this.#current = record;
-		if (span) span.active = record;
+		if (span) {
+			this.#asideTopics.add(topicId);
+			span.active = record;
+		}
 		this.#emit(record);
 		this.#track(this.#run(record));
 		return { ephemeralId: record.ephemeralId, branchToken: record.branchToken, status: "running" as const };

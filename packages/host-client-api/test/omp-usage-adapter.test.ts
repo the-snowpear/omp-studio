@@ -45,6 +45,20 @@ async function withDb(
 }
 
 describe("createOmpUsageService", () => {
+  test("the Stencil judge appears in both auxiliary totals and the per-model breakdown", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    await withDb(() => {}, async statsDbPath => {
+      const db = new DatabaseSync(statsDbPath);
+      try {
+        db.exec("ALTER TABLE messages ADD COLUMN api TEXT; ALTER TABLE messages ADD COLUMN provider TEXT; ALTER TABLE messages ADD COLUMN purpose TEXT");
+        db.prepare("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)").run(NOW, "fixture-judge", 100, "stencil-systemone", "stencil", "judge");
+      } finally { db.close(); }
+      const result = await createOmpUsageService({ statsDbPath, now: () => NOW }).get();
+      assert.deepEqual(result.offTranscript, [{ kind: "judge", requests: 1, tokens: 100 }]);
+      assert.deepEqual(result.decisionModels, [{ purpose: "judge", model: "fixture-judge", provider: "stencil", requests: 1, tokens: 100 }]);
+    });
+  });
+
   test("returns a path-free empty model when omp and stats.db are missing", async () => {
     const service = createOmpUsageService({
       locateOmp: async () => undefined,

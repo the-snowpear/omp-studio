@@ -30,7 +30,7 @@ import { SecondaryInteractionDeck } from "../deck/SecondaryInteractionDeck";
 import { useFormInteractionLifecycle } from "../deck/FormSession";
 import { AnnotationsProvider } from "../annotations/Annotations";
 import { BrowserRevealProvider, useLiveBrowserReopen } from "../browser/browserRevealContext";
-import { setCanvasIntent, setCapIntent, setModelConfigIntent, setSettingsIntent, setDiagnosticsIntent } from "../pageIntents";
+import { setCanvasIntent, setCapIntent, setMediaIntent, setModelConfigIntent, setSettingsIntent, setDiagnosticsIntent } from "../pageIntents";
 import { modelConfigHasUnsavedChanges } from "../models/modelConfigState";
 import { WorkbenchHealth } from "../WorkbenchHealth";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
@@ -2157,11 +2157,13 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     if (ui === "capabilities-plugins") { setCapIntent("plugins"); go("capabilities"); return; }
     if (ui === "capabilities-slash") { setCapIntent("slash"); go("capabilities"); return; }
     if (ui === "agent-hub") { go("agent-hub"); return; }
+    if (ui === "git-panel") { go("workbench"); setSideTab("git"); return; }
+    if (ui === "live-audio") { setMediaIntent("live"); go("media"); return; }
     if (ui === "history") { go("history"); return; }
     if (ui === "new-chat") { startNewChat(); return; }
     if (ui === "command-palette") { openPalette(); return; }
     if (ui === "skills-drawer") { setSkillsOpen(true); return; }
-    if (ui === "scheduled-prompts") {
+    if (ui === "scheduled-prompts" || ui === "conversation-copy" || ui === "conversation-open" || ui === "annotations") {
       setSlashUiIntent({ ui, args: args ?? "" }, window);
       go("workbench");
       return;

@@ -66,6 +66,7 @@ export function ComposerSpeedControl({
     let revision = 0;
     let currentModel = modelSelector;
     let currentTier: StudioSpeed | undefined;
+    let preferred: StudioSpeed | undefined;
     const refresh = async () => {
       const read = ++revision;
       try {
@@ -77,9 +78,10 @@ export function ComposerSpeedControl({
     const unsubscribe = !preview && available && sessionId && client.subscribe ? client.subscribe({ scope: "runtime" }, event => {
       if (event.kind !== "snapshot" || event.snapshot.sessionId !== sessionId || !event.snapshot.model) return;
       const model = event.snapshot.model;
-      if (model.selector === currentModel && model.speed === currentTier) return;
+      if (model.selector === currentModel && model.speed === currentTier && model.preferredSpeed === preferred) return;
       currentModel = model.selector;
       currentTier = model.speed;
+      preferred = model.preferredSpeed;
       // Invalidate in-flight reads before another model's tier can land.
       revision++;
       writes.current++;
@@ -174,6 +176,9 @@ export function ComposerSpeedControl({
           ? "仅列出当前模型支持的档位；高优先级请求可能增加用量费用。"
           : "Only supported tiers are shown. Higher-priority requests may cost more."}
       </p>
+      {speed?.preferred === "ultrafast" && speed.selected === "fast" && (
+        <p role="status" className="muted">{zh ? "当前模型使用 Fast。切换到支持 Ultrafast 的模型时会恢复该偏好。" : "This model uses Fast. Your Ultrafast preference resumes on a supported model."}</p>
+      )}
       {speed?.usageLimit ? (
         <p role="status" className="am-desc">
           {speed.usageLimit.stage === "wrap_up"

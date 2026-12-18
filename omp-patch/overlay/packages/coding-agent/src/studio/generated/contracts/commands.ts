@@ -68,6 +68,10 @@ export type CoreOperation =
 	  }
 	| {
 			kind: "core.abort";
+			withdraw?: {
+				sessionId: string;
+				promptId: string;
+			};
 	  }
 	| {
 			kind: "runtime.snapshot";
@@ -392,6 +396,12 @@ export type OperatorOperation =
 			kind: "operator.invoke";
 			commandId: string;
 			arguments?: unknown;
+			prompt?: {
+				sessionId: string;
+				richText: readonly RichTextPart[];
+				images?: unknown[];
+				streamingBehavior: "steer" | "followUp";
+			};
 	  };
 
 export type ApprovalMode = "always-ask" | "always-ask-cached" | "write" | "yolo";

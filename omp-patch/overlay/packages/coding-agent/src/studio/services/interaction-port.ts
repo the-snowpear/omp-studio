@@ -286,13 +286,14 @@ export function formResultFromValue(value: unknown, form: InteractionForm, aband
 					});
 				continue;
 			}
-			if (typeof note.value !== "string") continue;
+			const unchosen = note.unchosen === true && form.acceptUnchosenNotes;
+			if (unchosen ? typeof note.option !== "string" : typeof note.value !== "string") continue;
 			const fields = byName.get(note.name) ?? [];
+			const label = (option: ChoiceOption) => spansText(option.label).replace(/\s+/g, " ").trim() || option.value;
 			const matchesOption = (option: ChoiceOption) =>
 				!option.disabled &&
-				option.value === note.value &&
-				(note.option === undefined ||
-					(spansText(option.label).replace(/\s+/g, " ").trim() || option.value) === note.option);
+				(unchosen || option.value === note.value) &&
+				(note.option === undefined || label(option) === note.option);
 			const field = fields.find(
 				candidate =>
 					candidate.kind === "choice" &&
@@ -302,15 +303,19 @@ export function formResultFromValue(value: unknown, form: InteractionForm, aband
 			if (field?.kind !== "choice") continue;
 			const option = field.options.find(matchesOption)!;
 			const picked = data[field.name];
-			if (fields.length === 1 && !(Array.isArray(picked) ? picked.includes(note.value) : picked === note.value))
+			if (
+				!unchosen &&
+				fields.length === 1 &&
+				!(Array.isArray(picked) ? picked.includes(option.value) : picked === option.value)
+			)
 				continue;
 			const attachments = readImages(note.images);
 			if (text || attachments?.length)
 				notes.push({
 					name: field.name,
 					question: field.question,
-					option: spansText(option.label).replace(/\s+/g, " ").trim() || option.value,
-					value: option.value,
+					option: label(option),
+					...(unchosen ? { unchosen: true } : { value: option.value }),
 					text,
 					...(attachments?.length ? { images: attachments } : {}),
 				});

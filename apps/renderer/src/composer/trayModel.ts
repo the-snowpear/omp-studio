@@ -1,8 +1,9 @@
 // Groups define the visual order. Handoff and tool hints share a panel.
-export const GROUPS = ["recovery", "activity", "submitted", "scheduled", "drafts"] as const;
+export const GROUPS = ["recovery", "session", "activity", "submitted", "scheduled", "drafts"] as const;
 export type TrayGroup = typeof GROUPS[number];
 export const GROUP_OF = {
   recovery: "recovery",
+  session: "session",
   outbox: "drafts",
   handoff: "activity",
   hints: "activity",
@@ -34,7 +35,7 @@ export const urgent = (tone: TrayTone | undefined) => tone === "error" || tone =
 
 // An unconfirmed send always leads. Other errors precede background work
 // and queued drafts, independently of the order of buttons in the bar.
-const priority: readonly TraySource[] = ["recovery", "outbox", "handoff", "hints", "drafts", "submitted", "scheduled"];
+const priority: readonly TraySource[] = ["recovery", "outbox", "session", "handoff", "hints", "drafts", "submitted", "scheduled"];
 
 export function trayModel(reports: TrayReports) {
   const active = priority.filter(source => reports[source]?.present);

@@ -11,14 +11,21 @@ import type {
 	ComposerMentionResult,
 } from "../generated/contracts/composer-mentions";
 import type { SessionEnabledCapabilities } from "../generated/contracts/state";
+import { pendingCompaction, unansweredPromptId, unsavedPresetEdits } from "./session-notices";
 
-export function readSessionCapabilities(session: AgentSession): SessionEnabledCapabilities {
+export function readSessionCapabilities(session: AgentSession, activePromptId?: string): SessionEnabledCapabilities {
 	const tools = session.studioToolSession;
 	const preludes = session.getEvalPreludes?.() ?? [];
 	const servers = tools?.mcpServers;
 	const integrations = tools?.mcpManager?.listServers().filter(row => !servers || servers.includes(row.name));
+	const pending = pendingCompaction(session);
+	const withdrawablePromptId = session.isStreaming ? (activePromptId ?? unansweredPromptId(session)) : undefined;
+	const unsavedPreset = unsavedPresetEdits(session.settings?.sessionModelPreset);
 	return {
+		...(pending && { pendingCompaction: pending }),
+		...(withdrawablePromptId && { withdrawablePromptId }),
 		...(session.settings && {
+			...(unsavedPreset && { unsavedPreset }),
 			steeringTarget: cfgSteeringTarget.get(session.settings),
 			usageItems: [...usageItems(session.settings)],
 		}),

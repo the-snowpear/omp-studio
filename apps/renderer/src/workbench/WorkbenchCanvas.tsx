@@ -31,6 +31,9 @@ import { Runtime195Provider } from "../client/Runtime195Context";
 import { BranchMapDialog } from "../conversation/rewind/BranchMapDialog";
 import { PerfDiagnosticsPane } from "../diagnostics/PerfDiagnosticsPane";
 import { R195Dialog } from "../client/R195Dialog";
+import { conversationTargets, useConversationPicker } from "../conversation/ConversationPicker";
+import { useAnnotationActions } from "../annotations/Annotations";
+import { annotationCommand } from "../annotations/annotationCommand";
 import { ConversationRequestStall, ConversationTans, usePreviewTans, useRuntime195Value, useTanActions } from "./Runtime195Surfaces";
 import { PREVIEW_195_THREAD } from "../preview/runtime195Preview";
 import { MoveSessionDialog } from "../conversation/MoveSessionDialog";
@@ -82,7 +85,7 @@ import { conversationViewLeases } from "../conversation/conversationViews";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConversationWidth } from "../settings/ConversationWidthContext";
 import { useReadingColumn } from "../layout/useReadingColumn";
-import type { ClientInteraction, TurnPreferences, CommandName, CommandState, CommandInput, InteractionResponseValue, OutboxEntry, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
+import type { ClientInteraction, TurnPreferences, CommandName, CommandState, CommandInput, CommandResultMap, InteractionResponseValue, OutboxEntry, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
 import { CHAT_WORKSPACE_ID, isSystemFilePath } from "@omp-studio/client-contract";
 import { sameDraft, useOutbox, type Delivery, type OutboxPrompt } from "../composer/outbox";
 import { SubmissionContext } from "../composer/SubmissionProgress";
@@ -124,6 +127,7 @@ import type { StudioSpeed } from "@omp-studio/studio-protocol";
 import { ComposerSpeedControl } from "../composer/ComposerSpeedControl";
 import { SessionModelRecovery } from "../models/SessionModelRecovery";
 import { RuntimeQueueBar } from "../composer/RuntimeQueueBar";
+import { SessionNotices } from "../composer/SessionNotices";
 import { ComposerTray } from "../composer/ComposerTray";
 import { HintProgressSection } from "../composer/HintProgressSection";
 import { ScheduledPromptsBar, type ScheduledPromptAction, type ScheduledPromptsHandle } from "../composer/ScheduledPromptsBar";
@@ -170,8 +174,8 @@ import { revealConversationTarget } from "../conversation/conversationReveal";
 import { useConversation } from "../conversation/useConversation";
 import type { PendingUser } from "../conversation/conversationViewModel";
 import { tailInterrupted, timelineStructureToken } from "../conversation/conversationViewModel";
-import { snapshotFromEditorFill, userMessageRestoreDisabledReason, type UserMessageEditorFill } from "../conversation/userMessageRestore";
-import { forkSupportFromManifest, useConversationTreeActions, type ForkDestination } from "../conversation/useConversationTreeActions";
+import { mergeWithdrawnPrompt, snapshotFromEditorFill, userMessageRestoreDisabledReason, type UserMessageEditorFill } from "../conversation/userMessageRestore";
+import { editorFillFromOutcome, forkSupportFromManifest, useConversationTreeActions, type ForkDestination } from "../conversation/useConversationTreeActions";
 import type { ForkOpenMode } from "../conversation/ForkDialog";
 import { claimTransientToast, isTransientStatusNotice, transientStatusFamily } from "../conversation/transientStatusNotice";
 import { usePreviewMode } from "../preview/PreviewContext";
@@ -1294,6 +1298,16 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   }, [composerInsertion, composerOwner, onComposerInsertionApplied, workbenchVisible]);
   const snapshotIsViewedSession = preview || composerOwnsLiveSnapshot(composerTarget);
   const executionMatches = snapshotIsViewedSession;
+  const voiceStatus = snapshot?.live?.status;
+  const voiceWasActive = useOwnerRef(scope, false);
+  useEffect(() => {
+    if (preview || !executionMatches || !voiceStatus) return;
+    if (voiceStatus === "active" || voiceStatus === "stopping") voiceWasActive.current = true;
+    if (voiceWasActive.current && (voiceStatus === "off" || voiceStatus === "failed") && !snapshot?.isStreaming) {
+      voiceWasActive.current = false;
+      void sessionAction(() => reloadConversation.current());
+    }
+  }, [scope, preview, executionMatches, voiceStatus, snapshot?.isStreaming]);
   const [worktreePending, setWorktreeGated] = useOwnerState(scope, false);
   const worktreeGated = !pureChat && (worktreePending || !!preparationCard && preparationCard.state.phase !== "ready");
   const worktreeWait = useOwnerRef<{ promise: Promise<void>; resolve(): void } | undefined>(scope, undefined);
@@ -2050,9 +2064,15 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (plan.kind === "blocked") { setRejectedSlash(payload); return false; }
     if (plan.kind === "execute") {
       if (plan.command.availability === "disabled") return unavailableSlash(plan.command);
+      if (plan.command.ui === "annotations" && plan.prompt) {
+        const intent = openAnnotations(plan.prompt);
+        if (!intent) return false;
+        if (options?.clearComposer && revision === draftLive.current) replaceDraft(intent.draft);
+        return true;
+      }
       if (isSessionModeCommand(plan.command) && !plan.args.trim()) {
         chooseIntent(plan.command.name as TurnPreferences["mode"]);
-      } else if (!await runSlashCommand(plan.command, plan.args, payload.images)) return false;
+      } else if (!await runSlashCommand(plan.command, plan.args, payload.images, plan.prompt, options?.asFollowUp)) return false;
       clearSubmitted();
       return true;
     }
@@ -2517,7 +2537,26 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     }
     onOpenChanges();
   }
+  const annotations = useAnnotationActions();
+  function openAnnotations(prompt: ComposerSnapshot) {
+    if (!annotations) return false;
+    const intent = annotationCommand(prompt, () => conversationTargets(convo.rows, "answer")[0]?.value, zh);
+    if ("error" in intent) { setComposerError(intent.error); return false; }
+    if (intent.pickSession) conversationPicker.annotate();
+    else if (intent.source) annotations.capture(intent.source);
+    else annotations.open();
+    return intent;
+  }
+  const conversationPicker = useConversationPicker({
+    client, sessionId: resourceSessionId, canEnsureLocal: resourceAvailable && can("resource.local.ensureDir"),
+    rows: convo.rows, onStatus: setStatusToast, onAnnotate: source => annotations?.capture(source),
+  });
   function openSlashUi(ui: SlashNativeUi, args?: string): void {
+    if (ui === "annotations") { openAnnotations(snapshotFromText(args ?? "")); return; }
+    if (ui === "conversation-copy" || ui === "conversation-open") {
+      void conversationPicker.run(ui, args);
+      return;
+    }
     if (ui === "context-viewer") { openContextInspector(); return; }
     if (ui === "local-files") { openLocalFiles(args); return; }
     if (ui === "scheduled-prompts") {
@@ -2573,7 +2612,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const openSlashIntent = (intent: SlashUiIntent) => {
     if (typeof intent === "string") openSlashUi(intent);
     else if (intent.ui === "local-files") openLocalFiles(intent.name);
-    else if (intent.ui === "scheduled-prompts") openSlashUi(intent.ui, intent.args);
+    else if ("args" in intent) openSlashUi(intent.ui, intent.args);
     else openSelectiveCommit(intent.intent);
   };
   const openSlashUiRef = useRef(openSlashIntent);
@@ -2594,7 +2633,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     setComposerError(command.disabledReason ?? (zhRef.current ? `/${command.name} 暂不可用` : `/${command.name} is unavailable`));
     return false;
   }
-  async function runSlashCommand(command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[], prepare = () => prepareComposerSession(new AbortController().signal)): Promise<boolean> {
+  async function runSlashCommand(command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[], prompt?: ComposerSnapshot, followUp = false): Promise<boolean> {
     if (isSessionModeCommand(command) && !args.trim()) {
       chooseIntent(command.name as TurnPreferences["mode"]);
       return true;
@@ -2614,8 +2653,13 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         zh: zhRef.current,
         ...(selectedThreadId === undefined ? {} : { threadId: selectedThreadId }),
         ...(images === undefined ? {} : { images }),
+        ...(prompt && { commandPrompt: {
+          input: promptInputFromSnapshot(prompt),
+          streamingBehavior: followUp ? "followUp" as const : "steer" as const,
+          session: () => uploadSession(preparedSessionId ?? composerOwner),
+        } }),
         fromUnboundDraft: unboundDraft,
-        prepareSession: async () => preparedSessionId = await prepare(),
+        prepareSession: async () => preparedSessionId = await prepareComposerSession(new AbortController().signal),
         onConfirmDestructive: (row, value) => window.confirm(zhRef.current ? `确定执行 /${row.name}${value ? ` ${value}` : ""}？此操作会改会话状态。` : `Run /${row.name}${value ? ` ${value}` : ""}? This modifies session state.`),
         onUnavailable: unavailableSlash,
         onNativeUi: openSlashUi,
@@ -2746,13 +2790,37 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const secrets = useMemo(() => !preview && runtimeConnected && executionMatches && secretsSessionId
     ? { client, sessionId: secretsSessionId } : null, [preview, runtimeConnected, executionMatches, secretsSessionId, client]);
   const addressee = !pureChat && composerAgentAddress(draft, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
-  const stopTurn = async () => {
-    if (preview || !abortAllowed) return;
+  const stopTurn = async (withdrawIfUnanswered = false) => {
+    if (preview || busy || !abortAllowed || !snapshot) return;
     const assistant = convo.engine.getSnapshot().rows.findLast(row => row.type === "assistant");
     const stoppedTurnId = assistant?.turnOpen === true ? assistant.turnId : undefined;
-    if (await sessionWait(() => run("core.abort", {}))) {
-      if (stoppedTurnId !== undefined) convo.engine.settleOpenTurns(stoppedTurnId);
-      setAbortGeneration(generation => generation + 1);
+    const promptId = withdrawIfUnanswered && snapshot.sessionCapabilities?.withdrawablePromptId;
+    const sessionId = snapshot.sessionId;
+    setBusy(true);
+    try {
+      const handle = await client.command("core.abort", promptId ? { withdraw: { sessionId, promptId } } : {});
+      const outcome = await waitReceipt<CommandResultMap["core.abort"]>(client, handle.requestId);
+      const active = sessionCurrent() && persistenceOwnerRef.current === persistenceOwner;
+      if (active) {
+        if (stoppedTurnId !== undefined) convo.engine.settleOpenTurns(stoppedTurnId);
+        setAbortGeneration(generation => generation + 1);
+        setComposerError(undefined);
+      }
+      if (!outcome || !("withdrawn" in outcome)) return;
+      const restored = snapshotFromEditorFill(editorFillFromOutcome(outcome.withdrawn), sessionId, zhRef.current);
+      if (!active) {
+        // The reply can arrive after the operator switched documents. Never replace the new document's draft.
+        if (persistenceOwner) draftBook.set(persistenceOwner, mergeWithdrawnPrompt(restored, draftBook.get(persistenceOwner) ?? emptySnapshot()));
+        return;
+      }
+      replaceDraft(mergeWithdrawnPrompt(restored, takeComposerSnapshot()));
+      composerInputRef.current?.focus();
+      await sessionWait(() => convo.engine.reload());
+      onTreeChanged?.();
+    } catch (cause) {
+      if (sessionCurrent()) setComposerError(hostErrorMessage(cause, zhRef.current ? "停止失败" : "Could not stop the turn"));
+    } finally {
+      if (sessionCurrent()) setBusy(false);
     }
   };
   const controlDelivery = async (id: string, action: Parameters<typeof outbox.control>[1] | "stop") => {
@@ -2783,7 +2851,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (queueEdit !== undefined) { cancelQueuedEdit(); return; }
     if (addressee) { replaceDraft(addressee.body); return; }
     if (pendingInteraction?.kind === "approval") { await sessionWait(() => respond("cancel")); return; }
-    if (abortAllowed && await sessionWait(() => inputConfirmation.request("interrupt", inputPreferences["input.confirmInterrupt"] ? "confirm" : "off"))) await sessionWait(() => stopTurn());
+    if (abortAllowed && await sessionWait(() => inputConfirmation.request("interrupt", inputPreferences["input.confirmInterrupt"] ? "confirm" : "off"))) await sessionWait(() => stopTurn(true));
   };
   const clearComposer = async () => {
     const allowed = await inputConfirmation.request("clear", inputPreferences["input.confirmClear"]);
@@ -2806,6 +2874,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       runtimeConnected={runtimeConnected && !connection?.resyncRequired}
       {...(agentParentSessionId === undefined ? {} : { parentSessionId: agentParentSessionId as SessionId })}
       {...(snapshot?.sessionId === undefined ? {} : { liveSessionId: snapshot.sessionId })}>
+      {conversationPicker.dialog}
       {remotePlanSave ? <div className="modal-backdrop" onKeyDown={event => { if (event.key === "Escape") { remotePlanSave.resolve(null); setRemotePlanSave(undefined); } }}>
         <section className="modal" role="dialog" aria-modal="true" aria-label={zh ? "保存远端计划" : "Save remote plan"}>
           <form onSubmit={event => { event.preventDefault(); remotePlanSave.resolve(remotePlanPath.trim()); setRemotePlanSave(undefined); }}>
@@ -3083,6 +3152,12 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 return true;
               }} />}
             {!pureChat && hintCompression ? <HintProgressSection skills={hintCompression.skills} mcp={hintCompression.mcp} /> : null}
+            <SessionNotices
+              key={preview ? `notices:${previewThreadId}` : `notices:${snapshot?.sessionId}/${snapshot?.sessionCapabilities?.pendingCompaction?.id}`}
+              client={client} sessionId={snapshot?.sessionId} state={executionMatches ? snapshot?.sessionCapabilities : undefined}
+              canCancel={runtimeConnected && executionMatches && can("session.compaction.cancel")} showDemo={previewThreadId === "t8"}
+              onPresets={() => { setModelConfigIntent({ tab: "presets" }); onRoute("model-config"); }}
+            />
             {(preview || can("session.queue.get")) ? (<RuntimeQueueBar client={client} sessionId={snapshot?.sessionId} capabilities={capabilities} available={runtimeConnected && executionMatches && !connection?.resyncRequired} pending={snapshot?.pendingMessages ?? 0} running={Boolean(snapshot?.isStreaming || snapshot?.isCompacting || snapshot?.compactionMode === "handoff")} showDemo={previewThreadId === "t1"} />) : null}
             {!pureChat && (preview || can("session.schedule.list") || scheduleOpen) ? <ScheduledPromptsBar
               ref={scheduleRef}

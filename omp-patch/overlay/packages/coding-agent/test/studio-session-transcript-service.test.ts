@@ -73,6 +73,33 @@ function serviceFor(manager: SessionManager, runtimeEpoch = 3) {
 }
 
 describe("StudioSessionTranscriptService", () => {
+	test("voice turns and reported call duration replay as display-only notices", async () => {
+		const manager = SessionManager.inMemory();
+		try {
+			manager.appendCustomEntry("live-call", { event: "start", callId: "private" });
+			manager.appendCustomEntry("live-transcript", { role: "user", text: "Check this file" });
+			manager.appendCustomEntry("live-transcript", { role: "assistant", text: "Done", delegationId: "private" });
+			manager.appendCustomEntry("live-call", {
+				event: "usage",
+				usage: { seconds: 64 },
+				final: true,
+				estimate: { usdBudgetEquivalent: 0.1 },
+			});
+			const items = projectConversationBranch(manager.getBranch());
+			expect(items).toMatchObject([
+				{ role: "extension", excludeFromContext: true, liveNotice: { kind: "speech", speaker: "user" } },
+				{ role: "extension", excludeFromContext: true, liveNotice: { kind: "speech", speaker: "assistant" } },
+				{
+					role: "extension",
+					excludeFromContext: true,
+					liveNotice: { kind: "usage", usage: { seconds: 64, final: true, usdBudgetEquivalent: 0.1 } },
+				},
+			]);
+			expect(JSON.stringify(items)).not.toContain("private");
+		} finally {
+			await manager.close();
+		}
+	});
 	test("restores durable latency and retry annotations when replaying a completed reply", async () => {
 		const manager = SessionManager.inMemory();
 		try {

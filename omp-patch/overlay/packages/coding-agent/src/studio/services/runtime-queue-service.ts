@@ -5,6 +5,8 @@ import type { RuntimeQueueEntry } from "../runtime-queue-protocol";
 import type { AgentSession } from "../../session/agent-session";
 import type { RuntimeQueueOperation, RuntimeQueueResult } from "../runtime-queue-protocol";
 import { SessionControlError } from "./session-control-service";
+import { pendingCompaction } from "./session-notices";
+
 export class StudioRuntimeQueueService {
 	constructor(
 		readonly session: AgentSession,
@@ -53,8 +55,16 @@ export class StudioRuntimeQueueService {
 			operation.kind === "session.compaction.cancel" ||
 			(operation.kind === "session.queue.entry.remove" && operation.id === this.compaction?.entry()?.id)
 		) {
-			if (operation.id && operation.id !== this.compaction?.entry()?.id)
-				throw new SessionControlError("COMMAND_BLOCKED", "The queued compaction changed");
+			if (operation.id !== undefined && operation.id !== this.compaction?.entry()?.id) {
+				if (
+					operation.kind !== "session.compaction.cancel" ||
+					operation.id !== pendingCompaction(this.session)?.id ||
+					!this.session.cancelPendingColdCompaction()
+				) {
+					throw new SessionControlError("COMMAND_BLOCKED", "The queued compaction changed");
+				}
+				return this.get();
+			}
 			if (StudioHandoffService.running(this.session)) this.session.abortCompaction();
 			else this.compaction?.cancel();
 			return this.get();

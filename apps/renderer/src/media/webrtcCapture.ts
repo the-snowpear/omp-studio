@@ -5,7 +5,7 @@ export interface WebRtcCapture {
   audioId: string;
   state: LiveAudioState;
   setMuted(muted: boolean): void;
-  stop(): void;
+  stop(): Promise<LiveAudioState | undefined> | undefined;
 }
 
 const DISCONNECT_GRACE_MS = 6000;
@@ -44,14 +44,16 @@ export async function openWebRtcCapture(options: {
       disconnectTimer = undefined;
     }
   };
+  let released: Promise<LiveAudioState | undefined> | undefined;
   const stop = () => {
-    if (closed) return;
+    if (closed) return released;
     closed = true;
     clearDisconnectTimer();
     input?.getTracks().forEach(track => track.stop());
     peer.close(); speaker.pause(); speaker.srcObject = null;
     options.signal.removeEventListener("abort", stop);
-    if (signaled) void options.client.query("live.webrtc.release", { sessionId: options.sessionId, audioId: options.audioId }).catch(() => {});
+    if (signaled) released = options.client.query("live.webrtc.release", { sessionId: options.sessionId, audioId: options.audioId }).catch(() => undefined);
+    return released;
   };
   options.signal.addEventListener("abort", stop, { once: true });
   peer.ontrack = event => {

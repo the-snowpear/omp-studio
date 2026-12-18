@@ -136,18 +136,19 @@ export function setHubIntent(agentId: string, tab?: HubIntentTab): void {
   }
 }
 
-export function setMediaIntent(type: MediaKind): void {
+type MediaIntent = MediaKind | "live";
+export function setMediaIntent(type: MediaIntent): void {
   try {
     sessionStorage.setItem(MEDIA_INTENT_KEY, type);
   } catch {}
 }
 
-export function takeMediaIntent(): MediaKind {
+export function takeMediaIntent(): MediaIntent {
   try {
     const value = sessionStorage.getItem(MEDIA_INTENT_KEY);
     sessionStorage.removeItem(MEDIA_INTENT_KEY);
-    if (["image", "video", "speech", "transcription"].includes(value ?? ""))
-      return value as MediaKind;
+    if (["image", "video", "speech", "transcription", "live"].includes(value ?? ""))
+      return value as MediaIntent;
   } catch {}
   return "image";
 }

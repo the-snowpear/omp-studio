@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import type { BtwSessionApi } from "./useBtwSession";
+import { BtwConversationActions } from "./BtwConversationActions";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { ContentView } from "../content";
@@ -60,6 +61,8 @@ function InlineNote({ anchor, session, openPanel }: { anchor: BtwAnchor; session
             : injection.state === "sending" ? (zh ? "正在发送" : "Sending") : (zh ? "可发送到主会话" : "Ready for main")}</strong>
           <ContentView preset="subagent" text={injection.text} />
         </div> : null}
+        <BtwConversationActions key={session.conversation?.revision} session={session} />
+        {session.error && <p role="alert" className="btw-error small">{session.error}</p>}
         <form className="btw-inline-follow" onSubmit={event => { event.preventDefault(); void session.ask(followUp).then(ok => { if (ok) setFollowUp(""); }); }}>
           <input aria-label={zh ? "追问" : "Follow-up"} placeholder={zh ? "继续追问，不打断主对话…" : "Ask a follow-up without interrupting…"} value={followUp} onChange={event => setFollowUp(event.target.value)} />
           <button type="submit" className="btw-inline-send" aria-label={zh ? "追问" : "Follow-up"} data-tip={zh ? "追问" : "Follow-up"} disabled={!followUp.trim() || !session.canAsk}><Icon name="arrow-u" extra="sm" /></button>

@@ -1,3 +1,5 @@
+import { liveCallUsage, projectLiveNotice } from "../generated/contracts/transcript-projection";
+import { sanitizePublicText } from "./conversation-sanitizer";
 import { runtimeText } from "../locale";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type Server, type Socket } from "node:net";
@@ -365,6 +367,33 @@ export class StudioLiveAudioService {
 		return work;
 	}
 
+	/** An idle panel follows the selected branch and never reuses another session's audio state. */
+	#recentCall(): LiveAudioState {
+		const state = blank(true);
+		const branch = this.session.sessionManager?.getBranchView?.() ?? [];
+		for (let i = branch.length - 1; i >= 0 && state.transcripts.length < 40; --i) {
+			const entry = branch[i]!;
+			if (entry.type !== "custom") continue;
+			if (entry.customType === "live-call") {
+				if (typeof entry.data === "object" && entry.data && "event" in entry.data && entry.data.event === "start")
+					break;
+				state.lastUsage ??= liveCallUsage(entry.data);
+			}
+			if (entry.customType !== "live-transcript") continue;
+			const message = projectLiveNotice(entry, sanitizePublicText);
+			const block = message?.content[0];
+			if (message?.liveNotice?.kind === "speech" && block?.type === "text")
+				state.transcripts.push({
+					role: message.liveNotice.speaker,
+					turn: i,
+					text: block.text.slice(-2000),
+					final: true,
+				});
+		}
+		state.transcripts.reverse();
+		return state;
+	}
+
 	execute(operation: LiveAudioOperation): Promise<LiveAudioState> {
 		const work = this.#operations.then(async () => {
 			if (this.#disposed || operation.sessionId !== this.session.sessionId)
@@ -386,7 +415,10 @@ export class StudioLiveAudioService {
 					this.#state.muted = capture.controller.muted;
 				}
 			}
-			const state = this.#webrtc?.sessionId === operation.sessionId ? this.#state : blank(true);
+			const state =
+				this.#webrtc?.sessionId === operation.sessionId && this.#state.phase !== "off"
+					? this.#state
+					: this.#recentCall();
 			const endpoint = cfgLiveEndpoint.get(this.session.settings)?.trim() || undefined;
 			return {
 				...structuredClone(state),

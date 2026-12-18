@@ -3,6 +3,7 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import type { LocalResourceResultMap, LocalResourceRow } from "@omp-studio/studio-protocol";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { createPreviewLocalFiles, PREVIEW_LOCAL_ROOT } from "../preview/resourcesPreview";
+import { ensureSessionLocalRoot } from "./sessionLocalRoot";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
@@ -245,11 +246,7 @@ export function LocalFilesPane({ client, sessionId, available, initialName, requ
   async function directoryAction(action: "copy" | "open") {
     const generation = epoch.current;
     try {
-      let path = PREVIEW_LOCAL_ROOT;
-      if (!preview) {
-        const handle = await client.command("resource.local.ensureDir", { sessionId: sessionId! });
-        path = (await waitReceipt<{ result: { localRootPath: string } }>(client, handle.requestId)).result.localRootPath;
-      }
+      const path = await ensureSessionLocalRoot(client, sessionId!, preview);
       if (generation !== epoch.current) return;
       setLocalRoot(path);
       if (action === "copy") {

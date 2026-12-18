@@ -8,7 +8,7 @@ import type { CommandName, ThreadId } from "@omp-studio/client-contract";
 import type { CommandSource, OperatorCommandManifest, OperatorCommandManifestEntry } from "@omp-studio/studio-protocol";
 
 import { snapshotFromDoc, snapshotIsEmpty } from "./serialize";
-import { argumentProblem, parseSlashDraft } from "./slashDraft";
+import { argumentProblem, parseSlashDraft, slashArguments } from "./slashDraft";
 export { parseSlashDraft, type SlashDraft } from "./slashDraft";
 import { frecencyScore, readFrecency, sortByFrecency, type FrecencyTable } from "./commandFrecency";
 import type { ComposerDoc, ComposerSnapshot } from "./types";
@@ -25,6 +25,11 @@ export type SlashNativeUi =
   | "capabilities-plugins"
   | "capabilities-slash"
   | "agent-hub"
+  | "git-panel"
+  | "live-audio"
+  | "conversation-copy"
+  | "conversation-open"
+  | "annotations"
   | "history"
   | "new-chat"
   | "command-palette"
@@ -57,6 +62,7 @@ export type SlashSubcommand = {
 };
 
 export type StudioSlashCommand = {
+  readonly acceptsPrompt?: boolean;
   readonly side?: boolean;
   readonly name: string;
   readonly aliases: readonly string[];
@@ -193,9 +199,11 @@ export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest 
   if (manifest === undefined) return visibleSlashCatalog(zh);
 
   return manifest.commands.map((entry) => {
-    const rawMetadata = BUILTIN_SLASH_CATALOG.find((command) => manifestMatchesStatic(entry, command));
+    const rawMetadata = entry.argumentSchema?.editor === "annotations" ? ANNOTATE_COMMAND
+      : BUILTIN_SLASH_CATALOG.find((command) => manifestMatchesStatic(entry, command));
     const metadata = rawMetadata ? localizeSlashCommand(rawMetadata, zh) : undefined;
-    const schemaAllowsArgs = manifestAllowsArgs(entry);
+    // A desktop panel only accepts the arguments it can route. Terminal-only options cannot be invoked headlessly.
+    const schemaAllowsArgs = manifestAllowsArgs(entry) && !(entry.presentation === "terminal" && metadata?.ui);
     const allowArgs = metadata?.allowArgs === true || schemaAllowsArgs;
     const localSelect = metadata?.select === "native-ui" || metadata?.typed !== undefined
       ? metadata.select
@@ -204,7 +212,7 @@ export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest 
     const aliases = [...new Set(entry.aliases.map(bareSlashName).filter((alias) => alias.length > 0))];
     const name = bareSlashName(entry.name);
     const disabledReason = manifestDisabledReason(entry, metadata, zh);
-    const schemaHint = typeof entry.argumentSchema?.hint === "string" ? entry.argumentSchema.hint.trim() : "";
+    const schemaHint = allowArgs && typeof entry.argumentSchema?.hint === "string" ? entry.argumentSchema.hint.trim() : "";
     const hint = metadata?.hint ?? (schemaHint || undefined) ?? (allowArgs ? "<arguments>" : undefined);
     return {
       name,
@@ -222,6 +230,7 @@ export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest 
       ...(metadata?.typed === undefined ? {} : { typed: metadata.typed }),
       invokeId: entry.id,
       source: entry.source,
+      ...(entry.argumentSchema?.richText === true && !entry.side && { acceptsPrompt: true }),
       ...(entry.side ? { side: true } : {}),
     } satisfies StudioSlashCommand;
   });
@@ -249,6 +258,10 @@ function onOffStatus(extra: string): readonly SlashSubcommand[] {
 const LOCAL_FILES_COMMAND = cmd("local", "Edit native session files", "context", { ui: "local-files", allowArgs: true, hint: "[file]" });
 
 /** Full OMP builtin catalog for the composer `/` menu. Hidden entries stay resolvable by alias. */
+const ANNOTATE_COMMAND = cmd("annotate", "Annotate a diff, reply or file", "session", {
+  allowArgs: true, hint: "[code-review|last|file]", ui: "annotations",
+});
+
 export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   cmd("help", "List available slash commands", "help", { select: "native-ui", ui: "command-palette" }),
   cmd("model", "Switch model for this session", "model", {
@@ -260,8 +273,8 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   cmd("switch", "Open model picker (temporary)", "model", { select: "native-ui", ui: "model-picker" }),
   cmd("fast", "Toggle service priority tier", "mode", {
     allowArgs: true,
-    hint: "[on|off|status]",
-    subcommands: onOffStatus("fast mode"),
+    hint: "[on|off|ultra|status]",
+    subcommands: [...onOffStatus("fast mode"), { name: "ultra", description: "Request Ultrafast service" }],
     select: "chip",
     typed: {
       name: "session.fast.set",
@@ -269,8 +282,18 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
     },
     invokeId: "builtin.fast",
   }),
-  cmd("prewalk", "Use cheaper model for next edit step", "mode", {
-    select: "chip",
+  cmd("ultrafast", "Toggle Ultrafast service", "mode", { allowArgs: true, hint: "[on|off]", invokeId: "builtin.ultrafast" }),
+  cmd("slow", "Toggle low-priority service", "mode", { allowArgs: true, hint: "[on|off]", invokeId: "builtin.slow" }),
+  cmd("skillful", "List skills in the system prompt", "capability", { allowArgs: true, hint: "[on|off|status]", invokeId: "builtin.skillful" }),
+  cmd("extended-context", "Toggle extended context", "context", { allowArgs: true, hint: "[on|off|status]", invokeId: "builtin.extended-context" }),
+  cmd("effort", "Choose reasoning effort", "model", { allowArgs: true, hint: "[level]", invokeId: "builtin.effort" }),
+  cmd("modelpreset", "Manage model presets", "model", { allowArgs: true, hint: "[list|save|switch|delete|clear]", invokeId: "builtin.modelpreset" }),
+  cmd("prewalk", "Manage the next model handoff", "mode", {
+    allowArgs: true, hint: "[model] | restart [from] [into] | off",
+    subcommands: [
+      { name: "off", description: "Cancel the pending handoff" },
+      { name: "restart", description: "Restart the handoff", usage: "[from] [into]" },
+    ],
     typed: { name: "session.prewalk.arm" },
     invokeId: "builtin.prewalk",
   }),
@@ -459,13 +482,16 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   }),
   cmd("extensions", "Extensions console", "capability", { aliases: ["status"], select: "native-ui", ui: "capabilities-slash" }),
   cmd("agents", "Open Agent Hub", "capability", { select: "native-ui", ui: "agent-hub" }),
+  cmd("hub", "Open the live Agent Hub", "capability", { aliases: ["subagents"], ui: "agent-hub" }),
+  cmd("skills", "Browse and manage skills", "capability", { ui: "skills-drawer" }),
+  cmd("git", "Open the Git workbench", "session", { ui: "git-panel" }),
   cmd("tools", "List active tools", "capability", { select: "run-now", invokeId: "builtin.tools" }),
-  cmd("jobs", "Background jobs", "capability", { select: "run-now", invokeId: "builtin.jobs" }),
-  cmd("usage", "Provider usage", "help", { select: "run-now", invokeId: "builtin.usage" }),
+  cmd("jobs", "Background jobs", "capability", { allowArgs: true, hint: "[full|kill <id>|kill all]", invokeId: "builtin.jobs" }),
+  cmd("usage", "Provider usage", "help", { allowArgs: true, hint: "[show|reset]", invokeId: "builtin.usage" }),
   cmd("stats", "Open usage dashboard", "help", { select: "run-now", invokeId: "builtin.stats" }),
   LOCAL_FILES_COMMAND,
   cmd("context", "Inspect context body and token estimate", "context", { ui: "context-viewer" }),
-  cmd("changelog", "Changelog", "help", { select: "run-now", invokeId: "builtin.changelog" }),
+  cmd("changelog", "Changelog", "help", { allowArgs: true, hint: "[full|last [N]]", invokeId: "builtin.changelog" }),
   cmd("hotkeys", "Open command palette", "help", { select: "native-ui", ui: "command-palette" }),
   cmd("todo", "Todo list", "session", { allowArgs: true, hint: "<subcommand>", select: "complete-args", invokeId: "builtin.todo" }),
   cmd("memory", "Memory backend", "context", {
@@ -485,8 +511,10 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
     risk: "sensitive",
   }),
   cmd("export", "Export session HTML", "session", { select: "run-now", invokeId: "builtin.export" }),
-  cmd("dump", "Export full session transcript", "session", { select: "run-now", invokeId: "builtin.dump" }),
-  cmd("copy", "Copy from conversation", "session", { allowArgs: true, hint: "[code|cmd]", availability: "disabled", disabledReason: "Copy (not implemented yet)", select: "run-now" }),
+  cmd("dump", "Export full session transcript", "session", { allowArgs: true, hint: "[all|anon]", invokeId: "builtin.dump" }),
+  ANNOTATE_COMMAND,
+  cmd("copy", "Copy from the conversation", "session", { allowArgs: true, hint: "[code|cmd|link|local]", ui: "conversation-copy" }),
+  cmd("open", "Open the last link in the conversation", "session", { allowArgs: true, hint: "[link]", ui: "conversation-open" }),
   cmd("wrapped", "Review your year in OMP", "help", { allowArgs: true, hint: "[year]", ui: "wrapped" }),
   cmd("perf", "Show recent performance samples", "help", { allowArgs: true, hint: "[days]", select: "native-ui", ui: "perf-diagnostics" }),
   cmd("debug", "Inspect the live model request", "help", { allowArgs: true, hint: "request", select: "native-ui", ui: "request-debug" }),
@@ -503,7 +531,7 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   cmd("join", "Join collaboration", "collab", { allowArgs: true, hint: "<link>", availability: "disabled", disabledReason: "Collaboration (not implemented yet)", select: "complete-args" }),
   cmd("leave", "Leave collaboration", "collab", { availability: "disabled", disabledReason: "Collaboration (not implemented yet)", select: "run-now" }),
   cmd("browser", "Browser visibility", "capability", { allowArgs: true, hint: "[headless|visible]", select: "complete-args", invokeId: "builtin.browser" }),
-  cmd("live", "Realtime voice", "collab", { availability: "hidden", select: "run-now" }),
+  cmd("live", "Open realtime voice", "collab", { ui: "live-audio" }),
   cmd("quit", "Quit application", "help", { aliases: ["q"], availability: "hidden", select: "run-now" }),
   cmd("exit", "Exit application", "help", { availability: "hidden", select: "run-now" }),
 ];
@@ -519,8 +547,14 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   help: { description: "列出可用指令" },
   model: { description: "切换本会话模型" },
   switch: { description: "打开模型选择（临时）" },
-  fast: { description: "切换优先服务档位" },
-  prewalk: { description: "下一步编辑改用便宜模型" },
+  fast: { description: "切换优先服务档位", subcommands: { on: "开启加速", off: "关闭加速", ultra: "请求 Ultrafast 档位", status: "查看加速状态" } },
+  ultrafast: { description: "切换 Ultrafast 加速" },
+  slow: { description: "切换低优先级服务" },
+  skillful: { description: "在系统提示中列出技能" },
+  "extended-context": { description: "切换扩展上下文" },
+  effort: { description: "选择推理强度", hint: "[档位]" },
+  modelpreset: { description: "管理模型预设" },
+  prewalk: { description: "管理下一次模型交接", hint: "[模型] | restart [来源] [目标] | off", subcommands: { off: "取消待执行的交接", restart: "重新准备交接" } },
   "prewalk-restart": { description: "返回默认模型并重新准备 Prewalk" },
   plan: { description: "切换 Plan 模式" },
   "plan-review": { description: "重新打开计划评审" },
@@ -613,6 +647,9 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   reload: { description: "重新加载技能、命令和上下文", subcommands: { tree: "包括活动子代理", keep: "保留已有提示缓存" } },
   extensions: { description: "扩展控制台" },
   agents: { description: "打开 Agent Hub" },
+  hub: { description: "打开实时 Agent Hub" },
+  git: { description: "打开 Git 工作台" },
+  skills: { description: "浏览和管理技能" },
   tools: { description: "列出活动工具" },
   jobs: { description: "后台任务" },
   usage: { description: "供应商用量" },
@@ -636,7 +673,9 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   },
   export: { description: "导出会话 HTML" },
   dump: { description: "导出完整记录" },
-  copy: { description: "从对话复制", disabledReason: "复制（暂未实现）" },
+  annotate: { description: "标注差异、回复或文件" },
+  copy: { description: "从对话复制" },
+  open: { description: "打开对话中的最后一个链接" },
   debug: { description: "查看实时模型请求" },
   secrets: { description: "移除当前会话中的编号秘密" },
   security: { description: "安全扫描" },
@@ -810,7 +849,21 @@ export function resolveSlashExecute(command: StudioSlashCommand, args: string, z
     return match ? { kind: "typed", name: command.typed.name, input: { ref: Number(match[1]) } }
       : { kind: "error", error: zh ? "用法 /secrets rm #编号" : "Usage /secrets rm #number" };
   }
-  if (command.ui === "wrapped") return { kind: "native-ui", ui: command.ui };
+  if (command.ui === "conversation-copy" || command.ui === "conversation-open") {
+    const copy = command.ui === "conversation-copy";
+    const allowed = copy ? ["code", "cmd", "command", "link", "url", "local"] : ["link", "url"];
+    if (trimmed && !allowed.includes(trimmed.toLowerCase())) {
+      return { kind: "error", error: `${zh ? "用法" : "Usage"} /${command.name} ${command.hint}` };
+    }
+    return { kind: "native-ui", ui: command.ui };
+  }
+  if (command.ui === "wrapped" || command.ui === "annotations") return { kind: "native-ui", ui: command.ui };
+  if (command.typed?.name === "session.prewalk.arm") {
+    if (trimmed.toLowerCase() === "off") return { kind: "typed", name: "session.prewalk.disarm", input: {} };
+    if (trimmed.toLowerCase() === "restart") return { kind: "typed", name: "session.prewalk.restart", input: {} };
+    // Argument-bearing forms use the native selector and restart parser.
+    if (trimmed && command.invokeId) return { kind: "invoke", commandId: command.invokeId, arguments: trimmed };
+  }
   if (command.name === "schedule" && command.typed?.name === "session.schedule.list") {
     const [verb = "", ...rest] = trimmed.split(/\s+/u);
     if (!verb || verb === "list") return { kind: "native-ui", ui: "scheduled-prompts" };
@@ -915,7 +968,7 @@ export function modeChipConflictsWith(name: string, existing: string): boolean {
 export function isModeControlArgs(command: StudioSlashCommand, args: string): boolean {
   const verb = args.trim().split(/\s+/u)[0]?.toLowerCase() ?? "";
   if (verb.length === 0) return false;
-  if (command.name === "fast") return verb === "on" || verb === "off" || verb === "status";
+  if (command.name === "fast") return ["on", "off", "ultra", "status"].includes(verb);
   if (command.name === "goal") {
     return verb === "set" || verb === "show" || verb === "pause" || verb === "resume" || verb === "drop" || verb === "budget";
   }
@@ -931,7 +984,7 @@ export type SlashSendPlan =
   | { readonly kind: "blocked"; readonly reason: string }
   | { readonly kind: "prompt"; readonly snapshot: ComposerSnapshot }
   | { readonly kind: "follow-up"; readonly snapshot: ComposerSnapshot }
-  | { readonly kind: "execute"; readonly command: StudioSlashCommand; readonly args: string }
+  | { readonly kind: "execute"; readonly command: StudioSlashCommand; readonly args: string; readonly prompt?: ComposerSnapshot }
   | {
       readonly kind: "apply-then-prompt";
       readonly apply: readonly SlashApply[];
@@ -994,8 +1047,8 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
   const peeled = splitModeChips(snapshot);
   const trimmed = peeled.snapshot.text.trim();
   // Only authored text can introduce a command. A serialized attachment is opaque.
-  const prefix = parseSlashDraft(typedSlashSource(peeled.snapshot.doc), catalog ?? BUILTIN_SLASH_CATALOG);
-  const draft = prefix && parseSlashDraft(peeled.snapshot.text, catalog ?? BUILTIN_SLASH_CATALOG);
+  const authored = typedSlashSource(peeled.snapshot.doc);
+  const draft = parseSlashDraft(authored, catalog ?? BUILTIN_SLASH_CATALOG);
   if (draft && !draft.name) return { kind: "blocked", reason: zh ? "请选择指令。" : "Choose a command." };
   const resolve = (name: string) => {
     const row = lookupSlashCommand(name, catalog, zh);
@@ -1011,6 +1064,14 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
     const chip = resolve(name);
     if (!chip) continue;
     if (chip.availability === "disabled") return { kind: "execute", command: chip, args: "" };
+    if (!draft && (chip.name === "prewalk" || isModeControlArgs(chip, authored))) {
+      if (peeled.names.length > 1 || peeled.snapshot.doc.nodes.some(node => node.type === "chip")) {
+        return { kind: "blocked", reason: zh
+          ? "请单独发送控制指令，先移除其他模式或附件。"
+          : "Run this control separately. Remove other modes or attachments first." };
+      }
+      return { kind: "execute", command: chip, args: trimmed };
+    }
     chipApplies.push(modeApply(chip, draft ? "" : trimmed));
   }
   const command = draft?.name ? resolve(draft.name) : undefined;
@@ -1026,18 +1087,23 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
       kind: "blocked",
       reason: command.disabledReason ?? (zh ? `/${draft.name} 在当前会话中不可用。` : `/${draft.name} is unavailable in this session.`),
     };
-    const problem = argumentProblem(command, draft.args, zh);
+    const args = slashArguments(peeled.snapshot.text, draft.end);
+    const problem = argumentProblem(command, args, zh);
     if (problem) return { kind: "blocked", reason: problem };
     const references = peeled.snapshot.doc.nodes.filter(node => node.type === "chip");
-    const consumesPrompt = command.select === "chip" && !isModeControlArgs(command, draft.args);
+    if (command.ui === "annotations" || (command.acceptsPrompt && references.length)) {
+      return { kind: "execute", command, args, prompt: stripLeadingSlashCommand(peeled.snapshot, draft.name) };
+    }
+    const control = isModeControlArgs(command, draft.args);
+    const consumesPrompt = command.select === "chip" && !control;
     const acceptsImages = command.name === "btw" || command.side;
     if (references.length && !consumesPrompt && command.name !== "queue" &&
         !(acceptsImages && references.every(node => node.chip.kind === "image" && node.chip.image))) {
-      return { kind: "blocked", reason: zh ? "此指令不支持这些附件，请先移除附件或作为正文发送。" : "Remove these attachments or send as text. This command cannot use them." };
+      return { kind: "blocked", reason: zh ? "请先移除附件，再执行此指令。" : "Remove attachments to run this command." };
     }
     if (command.select === "chip") {
-      if (isModeControlArgs(command, draft.args)) {
-        return { kind: "execute", command, args: draft.args };
+      if (control) {
+        return { kind: "execute", command, args };
       }
       const next = stripLeadingSlashCommand(peeled.snapshot, draft.name);
       const apply = [...chipApplies.filter(item => item.command.name !== command.name), modeApply(command, next.text.trim())];
@@ -1048,7 +1114,7 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
     if (command.name === "queue" && references.length) {
       return { kind: "follow-up", snapshot: stripLeadingSlashCommand(peeled.snapshot, draft.name) };
     }
-    return { kind: "execute", command, args: draft.args };
+    return { kind: "execute", command, args };
   }
 
   if (chipApplies.length > 0) {

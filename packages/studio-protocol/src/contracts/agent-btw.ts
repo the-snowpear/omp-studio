@@ -1,5 +1,5 @@
 import type { BtwSnapshot } from "./btw.js";
-import type { BtwHistoryTurn, BtwImage, BtwTopicSummary } from "./runtime-upgrade.js";
+import type { BtwConversation, BtwHistoryTurn, BtwImage, BtwTopicSummary } from "./runtime-upgrade.js";
 
 /** Child BTW is bound to its target incarnation and never uses the main BTW slot. */
 export type AgentBtwOperation =
@@ -11,6 +11,7 @@ export interface AgentBtwState {
  snapshot: BtwSnapshot | null;
  topics: BtwTopicSummary[];
  turns: BtwHistoryTurn[];
+ conversation?: BtwConversation;
 }
 export interface AgentBtwResultMap { "agent.btw.read": AgentBtwState; "agent.btw.ask": AgentBtwState; "agent.btw.abort": AgentBtwState }
 export const AGENT_BTW_KINDS = ["agent.btw.read", "agent.btw.ask", "agent.btw.abort"] as const;

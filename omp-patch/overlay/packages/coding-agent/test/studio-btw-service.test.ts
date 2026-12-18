@@ -64,6 +64,62 @@ function fixture() {
 	};
 }
 
+test("ordinary BTW history copies the displayed questions and steers one confirmed revision only once", async () => {
+	const { session } = fixture();
+	const answers = ["First answer", "Second answer", "Third answer"];
+	session.runEphemeralTurn = async () => {
+		const replyText = answers.shift()!;
+		return { replyText, assistantMessage: assistant(replyText), messages: [assistant(replyText)] };
+	};
+	const delivered: string[] = [];
+	let refuse = true;
+	const service = new StudioBtwService(session, {
+		sendInjection: async text => {
+			if (refuse) {
+				refuse = false;
+				throw new Error("busy");
+			}
+			delivered.push(text);
+		},
+	});
+	const wait = () =>
+		new Promise<void>(resolve => {
+			const off = service.onChange(state => {
+				if (state.status === "completed") {
+					off();
+					resolve();
+				}
+			});
+		});
+	let finished = wait();
+	const { ephemeralId: topic } = service.ask("expanded question", undefined, "Visible title");
+	await finished;
+	const first = await service.historyRead(topic);
+	finished = wait();
+	await service.followUp(topic, "Next question");
+	await finished;
+	const current = await service.historyRead(topic);
+	expect(current.conversation?.text).toBe(
+		"Q: Visible title\n\nA: First answer\n\nQ: Next question\n\nA: Second answer",
+	);
+	const steer = () => service.steer(current.sessionId, topic, current.conversation!.revision);
+	await expect(service.steer(first.sessionId, topic, first.conversation!.revision)).rejects.toMatchObject({
+		code: "INTERACTION_STALE",
+	});
+	await expect(steer()).rejects.toThrow("busy");
+	expect((await service.historyRead(topic)).conversation?.transfer).toBe("ready");
+	await Promise.all([steer(), steer()]);
+	await steer();
+	expect(delivered).toHaveLength(1);
+	expect(delivered[0]).toContain(current.conversation!.text);
+	expect((await service.historyRead(topic)).conversation?.transfer).toBe("sent");
+	finished = wait();
+	await service.followUp(topic, "Another question");
+	await finished;
+	expect((await service.historyRead(topic)).conversation?.transfer).toBe("ready");
+	service.dispose();
+});
+
 describe("Aside while main works", () => {
 	test("streams a request to main once, then reuses read results in the next question of this run", async () => {
 		const { session, modelStarted, run, runArgs } = fixture();
@@ -107,6 +163,9 @@ describe("Aside while main works", () => {
 		});
 		expect(await answered.promise).toMatchObject({ topicId: first.topicId, text: "Second", working: true });
 		expect(messages[1]).toContain("Read result");
+		const history = await service.historyRead(first.topicId);
+		expect(history.conversation?.text).toContain("Second");
+		expect(history.conversation?.transfer).toBeUndefined();
 		expect(delivered).toHaveLength(1);
 		expect(calls).toBe(2);
 		service.endWorkingSpan(false);

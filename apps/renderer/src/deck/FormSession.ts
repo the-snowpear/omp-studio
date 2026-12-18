@@ -166,6 +166,14 @@ export class FormSession {
     this.#edit(id, { other, otherEditing: true, ...(!field.multi && changed && other.trim() ? { checked: [] } : {}) });
   }
   openNote(id: string, index: number): void { this.#edit(id, { noteOpen: { ...this.getDraft(id).noteOpen, [index]: true } }); }
+  removeNote(id: string, index: number): void {
+    const draft = this.getDraft(id);
+    this.#edit(id, {
+      notes: { ...draft.notes, [index]: "" },
+      noteOpen: { ...draft.noteOpen, [index]: false },
+      noteImages: { ...draft.noteImages, [index]: [] },
+    });
+  }
   setNoteImages(id: string, index: number, images: AskImage[]): void {
     this.#edit(id, { noteImages: { ...this.getDraft(id).noteImages, [index]: images } });
   }
@@ -185,6 +193,23 @@ export class FormSession {
     return field.kind === "text" ? textValue(field, draft.text)
       : choiceValue(field, new Set(draft.checked), this.otherChosen(field) ? draft.other : undefined);
   }
+  optionNotes(field: FormChoiceField): FormOptionNote[] {
+    const notes: FormOptionNote[] = [];
+    const draft = this.getDraft(field.id);
+    field.options.forEach((option, index) => {
+      const images = draft.noteImages[index] ?? [];
+      const text = [draft.notes[index]?.trim(), ...images.map((_, i) => `[Image #${i + 1}]`)].filter(Boolean).join(" ");
+      const selected = draft.checked.includes(index);
+      if (option.disabled || !text || (!selected && !this.form?.acceptUnchosenNotes)) return;
+      notes.push({
+        name: field.name, question: field.question, option: spansText(option.label).replace(/\s+/g, " ").trim() || option.value,
+        ...(selected ? { value: option.value } : { unchosen: true }), text,
+        ...(images.length ? { images } : {}),
+      });
+    });
+    return notes;
+  }
+
   payload(timedOut = false): FormSubmitValue {
     // Native HtmlFormDialog starts with hidden controls, then applies only contributing fields in order.
     // Starting with defaultFormData and deleting unchecked names would lose hidden/earlier duplicate values.
@@ -194,14 +219,7 @@ export class FormSession {
       if (!field.name) continue;
       const value = this.value(field);
       if (value !== undefined) Object.defineProperty(data, field.name, { value, enumerable: true, configurable: true, writable: true });
-      if (field.kind !== "choice") continue;
-      const draft = this.getDraft(field.id);
-      field.options.forEach((option, index) => {
-        const images = draft.noteImages[index] ?? [];
-        const text = [draft.notes[index]?.trim(), ...images.map((_, i) => `[Image #${i + 1}]`)].filter(Boolean).join(" ");
-        if (!draft.checked.includes(index) || option.disabled || !text) return;
-        notes.push({ name: field.name, question: field.question, option: spansText(option.label).replace(/\s+/g, " ").trim() || option.value, value: option.value, text, ...(images.length ? { images } : {}) });
-      });
+      if (field.kind === "choice") notes.push(...this.optionNotes(field));
     }
     for (const { id, name, question, yes, no } of this.form?.cards ?? []) {
       if (!name) continue;

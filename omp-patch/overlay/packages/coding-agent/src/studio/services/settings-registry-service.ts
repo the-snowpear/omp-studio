@@ -1,3 +1,4 @@
+import { checkProviderLimits, effectiveProviderLimits } from "./provider-limits";
 import { orderedSettings } from "../../config/all-settings";
 import type { AnySetting } from "../../config/registry";
 import type { AgentSession } from "../../session/agent-session";
@@ -81,7 +82,10 @@ export class StudioSettingsRegistryService {
 						? (this.session.settings.underlyingValue(setting) ?? setting.default ?? null)
 						: (setting.get(this.session.settings) ?? null),
 				);
-		const effective = this.#atLaunch.get(id) ?? configured;
+		const effective =
+			id === "providers.maxInFlightRequests"
+				? effectiveProviderLimits(configured as Record<string, number>)
+				: (this.#atLaunch.get(id) ?? configured);
 		const options = ui?.options;
 		const warning =
 			id === "providers.anthropic.dumpRefusals"
@@ -173,6 +177,8 @@ export class StudioSettingsRegistryService {
 				);
 			try {
 				setting.assertWritable(operation.value);
+				if (setting.id === "providers.maxInFlightRequests")
+					checkProviderLimits(operation.value as Record<string, number>);
 			} catch (error) {
 				throw new SessionControlError("INVALID_ARGUMENT", error instanceof Error ? error.message : String(error));
 			}

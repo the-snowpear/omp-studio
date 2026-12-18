@@ -1,4 +1,5 @@
-import type { CommandName, OperatorInvokeOutcome, PromptImageInput, StudioClient, ThreadId } from "@omp-studio/client-contract";
+import type { CommandName, OperatorInvokeOutcome, PromptImageInput, PromptTextInput, StudioClient, ThreadId } from "@omp-studio/client-contract";
+import { submitPromptWithImages } from "./promptImages";
 import { recordCommandUse } from "./commandFrecency";
 import { bindSlashTypedCommand, hasAvailableBuiltin, isDestructiveMemoryClear, isSessionModeCommand, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "./commands";
 import { selectiveCommitHandoff, type SelectiveCommitIntent } from "../commit/commitIntent";
@@ -13,6 +14,11 @@ export type SlashExecution = {
   readonly zh: boolean;
   readonly threadId?: ThreadId | undefined;
   readonly images?: readonly PromptImageInput[] | undefined;
+  readonly commandPrompt?: {
+    input: PromptTextInput;
+    streamingBehavior: "steer" | "followUp";
+    session: () => string | undefined;
+  };
   readonly onConfirmDestructive: (command: StudioSlashCommand, args: string) => boolean;
   readonly onUnavailable: (command: StudioSlashCommand) => void;
   readonly onNativeUi: (ui: SlashNativeUi, args?: string) => void;
@@ -57,7 +63,8 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     return false;
   }
   if (execute.kind === "native-ui") {
-    context.onNativeUi(execute.ui, execute.ui === "scheduled-prompts" || execute.ui === "wrapped" ? args.trim() : undefined);
+    const forward = ["scheduled-prompts", "wrapped", "conversation-copy", "conversation-open", "annotations"].includes(execute.ui);
+    context.onNativeUi(execute.ui, forward ? args.trim() : undefined);
     return true;
   }
   if (command.side && execute.kind === "invoke") {
@@ -103,15 +110,28 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     }
     return context.onTyped(bound);
   }
-  await context.prepareSession?.();
+  const sessionId = await context.prepareSession?.() ?? context.sessionId;
   const compacting = execute.commandId === "builtin.compact";
   const compactToken = compacting ? context.onCompactPending(true) : undefined;
   const token = typeof compactToken === "number" ? compactToken : undefined;
   try {
-    const handle = await context.client.command("operator.invoke", {
-      commandId: execute.commandId,
-      ...(execute.arguments ? { arguments: execute.arguments } : {}),
-    });
+    const prompt = context.commandPrompt;
+    const handle = prompt
+      ? await submitPromptWithImages(context.client, prompt.input, prompt.session, context.zh, input => {
+          if (!sessionId || prompt.session() !== sessionId)
+            throw new Error(context.zh ? "输入准备期间已切换会话" : "The session changed while preparing input");
+          return context.client.command("operator.invoke", {
+            commandId: execute.commandId,
+            prompt: {
+              sessionId, richText: input.richText ?? [input.text], streamingBehavior: prompt.streamingBehavior,
+              ...(input.images && { images: input.images }),
+            },
+          });
+        })
+      : await context.client.command("operator.invoke", {
+          commandId: execute.commandId,
+          ...(execute.arguments ? { arguments: execute.arguments } : {}),
+        });
     const outcome = await waitReceipt<OperatorInvokeOutcome>(context.client, handle.requestId);
     if (compacting) {
       if (context.isCompactCancelled(token)) context.onCompactCancelled();

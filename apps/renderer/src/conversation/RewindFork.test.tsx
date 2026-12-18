@@ -9,7 +9,7 @@ import { BranchNavPill, RootBranchBanner } from "./BranchNavPill";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { ConversationStore } from "./conversationStore";
 import { buildTimeline, emptyConversationState } from "./conversationViewModel";
-import { snapshotFromEditorFill, userMessageRestoreDisabledReason } from "./userMessageRestore";
+import { mergeWithdrawnPrompt, snapshotFromEditorFill, userMessageRestoreDisabledReason } from "./userMessageRestore";
 import { createMemoryThumbStore } from "./userMessageThumbs";
 import { createRewindForkHost, REWIND_RICH, REWIND_SOURCE_ID, REWIND_SVG, REWIND_WORKSPACE_ID } from "../test/rewindForkHost";
 import { App } from "../App";
@@ -168,6 +168,16 @@ describe("fork confirmation and transcript controls", () => {
     expect(chips.find(chip => chip.kind === "secret")?.secretAtom).toMatchObject({ id: "e-locked", ref: "secret-ref" });
     expect(chips.find(chip => chip.kind === "secret")?.sessionRef?.sessionId).toBe("fork-1");
     expect(draft.images).toEqual([REWIND_SVG]);
+  });
+  it("restores an unanswered prompt before newer typing and keeps both attachment identities", () => {
+    const original = snapshotFromEditorFill({ richText: REWIND_RICH, images: [REWIND_SVG] }, "one", false);
+    const second = { type: "image" as const, mimeType: "image/png" as const, data: "new" };
+    const next = snapshotFromEditorFill({ text: "typed since Enter [Img1]", images: [second] }, "one", false);
+    const merged = mergeWithdrawnPrompt(original, next);
+    expect(merged.images).toEqual([REWIND_SVG, second]);
+    expect(merged.text).toContain("typed since Enter [图2]");
+    expect(merged.richText).toContainEqual(expect.objectContaining({ type: "secret", ref: "secret-ref" }));
+    expect(merged.richText).toContainEqual(expect.objectContaining({ type: "image", n: 2 }));
   });
   it("copies thumbnails only for retained item ids", async () => {
     const store = createMemoryThumbStore();

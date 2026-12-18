@@ -26,8 +26,8 @@ type ContractType_GUI_SETTING_DEFINITIONS = {
 		readonly default: {};
 		readonly zh: "服务商并发请求上限";
 		readonly en: "Max in-flight requests per provider";
-		readonly note: "键为服务商 ID（如 openai），值为 ≥1 的正整数；未列出的服务商不限。同一配置根下的本地 OMP 进程共享计数。";
-		readonly noteEn: "Keyed by provider id (e.g. openai) with positive integers >= 1; omitted providers are unlimited. Counted across local OMP processes sharing this config root.";
+		readonly note: "按服务商 ID 设置正整数上限。清空后仍受套餐上限约束。同一配置目录的本地 OMP 进程共享计数。";
+		readonly noteEn: "Set a positive integer per provider. Plan limits still apply after clearing. Local OMP processes sharing the config directory share this limit.";
 	};
 	readonly "telemetry.otlpExportEnabled": {
 		readonly type: "boolean";

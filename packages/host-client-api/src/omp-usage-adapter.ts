@@ -14,6 +14,7 @@ import { delimiter, join } from "node:path";
 
 import type { ConfigWriteResult, StatsDashboardReadModel, TokenUsageReadModel } from "@omp-studio/client-contract";
 
+import { JUDGMENT_APIS } from "./judgment-apis.generated.js";
 import { hostText } from "./locale.js";
 import { getStatsDbPath } from "./omp-discovery/paths.js";
 import { sanitizeDisplayText } from "./read-models.js";
@@ -22,10 +23,6 @@ import { localDate, readUsageDbRows } from "./usage-db.js";
 
 const OTHER_MODEL_ID = "其他";
 const TOP_MODEL_COUNT = 5;
-const DECISION_APIS = new Set([
-  "typesafe", "openrouter-decisions", "workers-ai-systemone", "openai-decisions",
-  "google-decisions", "liquid-systemone", "nace-systemone",
-]);
 const MODEL_ID_MAX = 64;
 const SYNC_THROTTLE_MS = 30_000;
 const SYNC_TIMEOUT_MS = 60_000;
@@ -280,7 +277,7 @@ async function readUsageDb(dbPath: string, nowMs: number): Promise<TokenUsageRea
       const previous = totals.get(kind);
       totals.set(kind, { kind, requests: requests + (previous?.requests ?? 0), tokens: tokens + (previous?.tokens ?? 0) });
     }
-    if (typeof row.api === "string" && DECISION_APIS.has(row.api)) {
+    if (typeof row.api === "string" && JUDGMENT_APIS.has(row.api)) {
       decisions.push({ purpose: labelModel(purpose), provider: labelModel(String(row.provider)), model: labelModel(String(row.model)), requests, tokens });
     }
   }

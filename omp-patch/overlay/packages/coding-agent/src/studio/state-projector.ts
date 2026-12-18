@@ -150,6 +150,8 @@ export class StudioStateProjector {
 	#stateCommitTimer: ReturnType<typeof setTimeout> | undefined;
 	#stateCommitQueued = false;
 	#lastCoalescedCommitAt = 0;
+	#watchedSpotlightProbe?: Promise<void>;
+	#activePromptId: string | undefined;
 	#disposed = false;
 	#telemetryTimer: ReturnType<typeof setTimeout> | undefined;
 	#telemetryInFlight = false;
@@ -322,6 +324,7 @@ export class StudioStateProjector {
 		this.#unsubscribeSessionChange =
 			typeof runtime.session.registerSessionChangeCallback === "function"
 				? runtime.session.registerSessionChangeCallback(() => {
+						this.#activePromptId = undefined;
 						this.#generationSpeed = undefined;
 						this.#lastRateAt = 0;
 						this.refreshTelemetry();
@@ -418,6 +421,13 @@ export class StudioStateProjector {
 		const lastTurnOutcome = lastTurn?.outcome;
 		const lastTurnError = retryActive ? undefined : lastTurn?.error;
 		const scheduled = this.#runtime.session.scheduledPrompts?.prompts ?? [];
+		const sessionCapabilities = readSessionCapabilities(this.#runtime.session, this.#activePromptId);
+		// The idle preview can start an access check. Its result may change the proposed method.
+		const probe = this.#runtime.session.spotlightAccessProbe?.();
+		if (probe && probe !== this.#watchedSpotlightProbe) {
+			this.#watchedSpotlightProbe = probe;
+			void probe.then(() => this.#scheduleStateCommit());
+		}
 		const snapshot: StudioOperatorStateSnapshot = {
 			runtimeId: this.#runtime.runtimeId,
 			runtimeEpoch: this.#runtime.runtimeEpoch,
@@ -434,7 +444,7 @@ export class StudioStateProjector {
 			...(sessionManager?.titleSource === undefined ? {} : { sessionTitleSource: sessionManager.titleSource }),
 			isStreaming: this.#runtime.session.isStreaming,
 			requestStall: requestStall(this.#runtime.session.requests?.live, rootAgentId),
-			sessionCapabilities: readSessionCapabilities(this.#runtime.session),
+			sessionCapabilities,
 			isCompacting: this.#runtime.session.isCompacting,
 			...(this.#hintJobs.size
 				? {
@@ -666,6 +676,15 @@ export class StudioStateProjector {
 
 	#emitConversation(event: ConversationRuntimeEvent): void {
 		const isMain = event.sessionId === this.#runtime.sessionId;
+		// Untagged user turns publish their reserved id before the journal write resolves.
+		if (isMain && event.kind === "conversation.message.completed" && event.item.role === "user") {
+			this.#activePromptId = event.messageId;
+		} else if (
+			isMain &&
+			(event.kind === "conversation.turn.completed" || event.kind === "conversation.turn.aborted")
+		) {
+			this.#activePromptId = undefined;
+		}
 		const advances = isMain && conversationAdvancesStateVersion(event.kind);
 		if (advances) {
 			this.#stateVersion += 1;

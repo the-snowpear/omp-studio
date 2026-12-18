@@ -1,3 +1,4 @@
+import { changedSessionBranch } from "./generated/contracts/transcript-projection";
 import { preparePromptAudio } from "./services/prompt-audio";
 import { isRuntimeViewKind, type RuntimeViewOperation } from "./runtime-views-protocol";
 import {
@@ -414,8 +415,9 @@ export class StudioBridgeDispatcher {
 				// recompute telemetry. Refresh it now or the GUI context meter
 				// keeps showing pre-mutation numbers until the next turn.
 				if (
-					this.#mutatesContextInPlace(operation) &&
-					!(isRecord(result) && (result.cancelled === true || result.aborted === true))
+					changedSessionBranch(operation.kind, result) ||
+					(this.#mutatesContextInPlace(operation) &&
+						!(isRecord(result) && (result.cancelled === true || result.aborted === true)))
 				) {
 					this.projector.refreshTelemetry();
 					this.runtime.services.conversation?.resetBranch(this.runtime.sessionManager.getLeafId());
@@ -863,6 +865,11 @@ export class StudioBridgeDispatcher {
 			case "core.abort":
 				this.runtime.services.tree.cancelReanswer("Tree re-answer aborted");
 				if (this.runtime.services.loop.state() !== undefined) this.runtime.services.loop.pause();
+				if (operation.withdraw) {
+					return this.runtime.services.tree.interrupt(commandId, operation.withdraw, () =>
+						this.#sessionControl.abort(),
+					);
+				}
 				return await this.#sessionControl.abort();
 			default:
 				throw new StudioRuntimeCommandError(
@@ -970,8 +977,31 @@ export class StudioBridgeDispatcher {
 		switch (operation.kind) {
 			case "operator.manifest.get":
 				return this.runtime.services.commands.manifest();
-			case "operator.invoke":
-				return await this.runtime.services.commands.invoke(operation.commandId, operation.arguments);
+			case "operator.invoke": {
+				const { commandId, arguments: args, prompt } = operation;
+				const { session, services } = this.runtime;
+				if (!prompt) return services.commands.invoke(commandId, args);
+				if (prompt.sessionId !== session.sessionId || !services.commands.acceptsPrompt(commandId))
+					throw new StudioRuntimeCommandError(
+						"COMMAND_BLOCKED",
+						runtimeText(
+							"命令或会话已变更，请刷新后重试。",
+							"The command or session changed. Refresh and try again.",
+						),
+					);
+				const checkOwner = captureStudioSessionInput(session);
+				await services.workbench.secrets.authorizePrompt(prompt.richText);
+				checkOwner();
+				const images = prompt.images?.some(image => isRecord(image) && image.type === "stagedImage")
+					? services.workbench.views.promptImages.take(prompt.sessionId, prompt.images)
+					: prompt.images;
+				const document = await this.#sessionControl.prepareCommandInput(prompt.richText, images);
+				checkOwner();
+				return services.commands.invoke(commandId, args, {
+					...document,
+					streamingBehavior: prompt.streamingBehavior,
+				});
+			}
 			default:
 				throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "Operator operation is not registered");
 		}
@@ -981,15 +1011,9 @@ export class StudioBridgeDispatcher {
 	 *  without a conversation turn whose events would refresh telemetry. */
 	#mutatesContextInPlace(operation: StudioRequest["operation"]): boolean {
 		if (
-			[
-				"session.clearContext",
-				"session.execute",
-				"session.handoff",
-				"session.handoff.local.commit",
-				"session.tree.navigate",
-				"session.rewind.execute",
-				"session.rewind.undo",
-			].includes(operation.kind)
+			["session.clearContext", "session.execute", "session.handoff", "session.handoff.local.commit"].includes(
+				operation.kind,
+			)
 		)
 			return true;
 		return (

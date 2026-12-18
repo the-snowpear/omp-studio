@@ -4,6 +4,7 @@ import type { AgentBtwOperation, AgentBtwState } from "@omp-studio/studio-protoc
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { agentBtwPreview, getPreviewChildBtwTurns } from "../preview/agentBtwPreview";
+import { previewBtwConversation } from "../preview/btwPreview";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { emptySnapshot, type ComposerSnapshot } from "../composer/types";
@@ -88,7 +89,9 @@ export function AgentBtwPane({ client, sessionId, agentId, available, visible = 
         nextRunning = result.snapshot?.status === "running";
         if (requestedTopic === topicRef.current) {
           if (includeHistory) { historyTopic.current = requestedTopic; historyVersion.current = result.snapshot ? result.snapshot.ephemeralId + ":" + result.snapshot.status : "idle"; }
-          setState(previous => ({ ...result, turns: includeHistory ? result.turns : previous?.turns ?? [] }));
+          setState(previous => includeHistory ? result : {
+            ...result, turns: previous?.turns ?? [], ...(previous?.conversation && { conversation: previous.conversation }),
+          });
           setLoading(false);
         } else {
           pendingRead.current = true;
@@ -192,7 +195,11 @@ export function AgentBtwPane({ client, sessionId, agentId, available, visible = 
   const choose = (next: string) => {
     topicRef.current = next; setTopic(next); setDraft(emptySnapshot()); setNotice(undefined);
     setLoading(!!next && !preview);
-    setState(current => current ? { ...current, turns: preview ? demoHistory.current[next] ?? [] : [] } : current);
+    setState(current => {
+      if (!current) return current;
+      const { conversation, ...rest } = current;
+      return { ...rest, turns: preview ? demoHistory.current[next] ?? [] : [] };
+    });
     if (next && !preview) void readOnce();
   };
   const running = state?.snapshot?.status === "running";
@@ -255,7 +262,10 @@ export function AgentBtwPane({ client, sessionId, agentId, available, visible = 
     ...(last.error ? { error: { code: "INTERNAL_ERROR", message: last.error } } : {}),
   } : null;
   const copyText = snapshot?.text.trim() ? snapshot.text : [...turns].reverse().find(turn => turn.answer.trim())?.answer ?? "";
+  const conversation = snapshot?.status === "running" || loading || !turns.length ? undefined
+    : preview ? previewBtwConversation(topic, turns, false) : state?.conversation;
   const session: BtwSessionApi = {
+    ...(conversation && { conversation }),
     historyAvailable: preview || available, topics: state?.topics ?? [], turns, selectedTopicId: topic || null,
     historyLoading: loading, selectTopic: async id => choose(id), newTopic: () => choose(""),
     refreshHistory,

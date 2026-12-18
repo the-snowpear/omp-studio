@@ -10,7 +10,7 @@ import {
   readSessionCompactionThreshold,
   type SessionCompactionRead,
   archiveAtomResolver, projectArchiveBodyAtoms, type RichText, projectUserMessageBlocks, unavailableBinaryImageBlock,
-  projectConversationJson, isExecutionMessageRole, isReplyWriteCall, isHarnessInjectedUserMessage, noticeOrigin, projectRequestUsage, publicConversationRole,
+  projectConversationJson, isExecutionMessageRole, isReplyWriteCall, isHarnessInjectedUserMessage, noticeOrigin, projectLiveNotice, projectRequestUsage, publicConversationRole,
   projectAdvisorContent, shortenHomePath as shorten,
   publicConversationToolCallId, indexToolHistory, mcpName, toolOwnerKey, nativeJobId, normalizePendingAsyncJob, type NativeToolOwner,
   type ConversationContentBlock,
@@ -1749,7 +1749,7 @@ async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[
     if (projected === undefined) continue;
     if (projected.kind === "message" && projected.content.length === 0) continue;
     const index = items.length;
-    if (projected.kind !== "message") {
+    if (projected.kind !== "message" || projected.liveNotice) {
       items.push(projected);
       continue;
     }
@@ -1778,6 +1778,7 @@ function archiveCompactionMetadata(method: unknown, cold?: boolean): Pick<Extrac
 }
 
 function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem | undefined {
+  if (entry.type === "custom" && (entry.customType === "live-transcript" || entry.customType === "live-call")) return projectLiveNotice(entry, sanitizeText);
   const createdAt = typeof entry.timestamp === "string" ? entry.timestamp : new Date(0).toISOString();
   if (entry.type === "custom_message") {
     const role = publicConversationRole("custom", { ...entry, role: "custom" });

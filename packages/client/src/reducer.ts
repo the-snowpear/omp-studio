@@ -508,6 +508,7 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "btw.history.list": false,
   "btw.images.resolve": false,
   "btw.history.read": false,
+  "btw.history.steer": true,
   "btw.followUp": true,
   "session.models.mentions": false,
   "session.import.list": false,

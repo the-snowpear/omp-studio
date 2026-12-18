@@ -1,4 +1,5 @@
-import { realizesPriorityServiceTier, serviceTierFamily, shouldSendServiceTier } from "@oh-my-pi/pi-ai";
+import { serviceTierFamily } from "@oh-my-pi/pi-ai";
+import { readSessionSpeed } from "./session-speed";
 import { MANAGED_SKILLS_PROVIDER_ID } from "../../autolearn/managed-skills";
 import { cfgProvidersAnthropicSlowMode } from "../../session/settings";
 import type { AgentSession } from "../../session/agent-session";
@@ -13,20 +14,14 @@ export class StudioSessionGuiService {
 		const model = this.session.model;
 		const family = model ? serviceTierFamily(model) : undefined;
 		const configured = family ? (this.session.serviceTierByFamily[family] ?? "none") : "none";
+		const { selected, supported } = readSessionSpeed(this.session);
 		const available = {
 			standard: !!model,
-			slow: !!model && (model.provider === "anthropic" || (!!family && shouldSendServiceTier("flex", model))),
-			priority: !!model && realizesPriorityServiceTier("priority", model),
-			ultrafast: !!model && family === "openai" && shouldSendServiceTier("ultrafast", model),
+			slow: supported.includes("slow"),
+			priority: supported.includes("fast"),
+			ultrafast: supported.includes("ultrafast"),
 		};
-		const effective =
-			this.session.isSlowModeEnabled() && available.slow
-				? "slow"
-				: configured === "ultrafast" && available.ultrafast
-					? "ultrafast"
-					: configured === "priority" && available.priority && this.session.isFastModeActive()
-						? "priority"
-						: "standard";
+		const effective = selected === "normal" ? "standard" : selected === "fast" ? "priority" : selected;
 		return {
 			selector: model ? model.provider + "/" + model.id : "",
 			configured,

@@ -37,9 +37,10 @@ function CommandChanges({ tool }: { tool: ToolView }) {
     {changes.some(change => change.partial) ? <p className="tc-note" role="note">{zh ? "命令未完整完成；以下文件变更已落盘。" : "The command did not finish successfully; these file changes were applied."}</p> : null}
     {changes.map((change, index) => {
       const rows = capRows(change.rows);
-      const label = change.operation === "create" ? (zh ? "新建" : "Created") : change.operation === "delete" ? (zh ? "删除" : "Deleted") : (zh ? "修改" : "Modified");
+      const label = change.operation === "move" ? (zh ? "已移动" : "Moved") : change.operation === "create" ? (zh ? "新建" : "Created") : change.operation === "delete" ? (zh ? "删除" : "Deleted") : (zh ? "修改" : "Modified");
       const code = contentLines(change.args.content);
       return <div className="tc-edit-file" key={`${change.path}:${index}`} data-tool-call-id={change.toolCallId} data-parent-tool-call-id={change.parentToolCallId}>
+        {change.sourcePath && <code className="tc-note">{change.sourcePath} →</code>}
         <ToolFileRow path={change.path} suffix={label} probe={change.operation !== "delete"} />
         {change.kind === "write" && code ? <CodeLines lines={code} language={languageFromFilePath(change.path)} /> : null}
         {rows.rows.length > 0 ? <DiffRowsView rows={rows.rows} omitted={rows.omitted} skipInline={skipInline} singleGutter language={languageFromFilePath(change.path)} /> : null}

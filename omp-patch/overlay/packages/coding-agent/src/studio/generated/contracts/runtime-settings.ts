@@ -207,6 +207,7 @@ export interface StudioRuntimeSettingsSnapshot extends GuiSettingsSnapshot, Part
 export type StudioRuntimeSettingValue = Exclude<StudioRuntimeSettingsSnapshot[StudioRuntimeSettingKey], undefined>;
 
 export interface StudioRuntimeSettingsActivation {
+	providerPlanLimits?: Record<string, number>;
 	sources?: Partial<Record<StudioRuntimeSettingKey, "env" | "runtime" | "overlay" | "project" | "global" | "default">>;
 	configured: Partial<StudioRuntimeSettingsSnapshot>;
 	restartRequired: StudioRuntimeSettingKey[];

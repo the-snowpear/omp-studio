@@ -42,11 +42,11 @@ export function MediaPage({
   const zh = resolvedLanguage === "zh";
   const [intent] = useState(takeMediaIntent);
   const [view, setView] = useState<MediaView>(() =>
-    VOICE_KINDS.includes(intent) ? "voice" : "generate",
+    intent === "live" || VOICE_KINDS.includes(intent) ? "voice" : "generate",
   );
   const [voiceView, setVoiceView] = useState<
     "transcription" | "speech" | "live"
-  >(intent === "speech" ? "speech" : "transcription");
+  >(intent === "live" || intent === "speech" ? intent : "transcription");
   const [refresh, setRefresh] = useState(0);
   // Which way the last tab switch went; unset until the first switch so the
   // page's own entrance is not played twice.
@@ -94,7 +94,7 @@ export function MediaPage({
           {...common}
           kinds={GENERATION_KINDS}
           onOpenCanvas={onRoute ? seedArtifactIds => { setCanvasIntent({ newProject: true, seedArtifactIds }); onRoute("canvas"); } : undefined}
-          initialType={GENERATION_KINDS.includes(intent) ? intent : "image"}
+          initialType={intent === "video" ? "video" : "image"}
           visible={view === "generate"}
           onOpenLibrary={() => switchView("library")}
         />

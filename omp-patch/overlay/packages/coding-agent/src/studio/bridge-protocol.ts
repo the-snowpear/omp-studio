@@ -171,7 +171,7 @@ export type StudioOperation =
 	| { kind: "core.prompt"; clientSubmissionId?: string; text: string; images?: unknown[] }
 	| { kind: "core.steer"; clientSubmissionId?: string; text: string; images?: unknown[] }
 	| { kind: "core.followUp"; text: string; images?: unknown[] }
-	| { kind: "core.abort" }
+	| { kind: "core.abort"; withdraw?: { sessionId: string; promptId: string } }
 	| {
 			kind: "loop.enable";
 			prompt?: string;
@@ -254,7 +254,17 @@ export type StudioOperation =
 	| { kind: "job.cancel"; jobId: string; expectedGeneration: number }
 	| { kind: "job.subscribe" }
 	| { kind: "operator.manifest.get" }
-	| { kind: "operator.invoke"; commandId: string; arguments?: unknown }
+	| {
+			kind: "operator.invoke";
+			commandId: string;
+			arguments?: unknown;
+			prompt?: {
+				sessionId: string;
+				richText: readonly StudioRichTextPart[];
+				images?: unknown[];
+				streamingBehavior: "steer" | "followUp";
+			};
+	  }
 	| { kind: "permissions.mode.set"; mode: "always-ask" | "always-ask-cached" | "write" | "yolo"; persist: boolean }
 	| { kind: "tui.transfer"; commandId: string; interactionId?: string }
 	| {
@@ -857,12 +867,20 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			exactKeys(operation, ["kind", "text"]);
 			if (!nonEmptyString(operation.text)) throw new StudioFrameError("Invalid queue text");
 			break;
+		case "core.abort": {
+			exactKeys(operation, ["kind", "withdraw"]);
+			if (operation.withdraw !== undefined) {
+				const withdraw = record(operation.withdraw);
+				if (!nonEmptyString(withdraw.sessionId) || !nonEmptyString(withdraw.promptId))
+					throw new StudioFrameError("Invalid prompt withdrawal target");
+			}
+			break;
+		}
 		case "session.clearContext":
 		case "session.drop":
 		case "session.tree.get":
 		case "turn.retry":
 		case "core.continue":
-		case "core.abort":
 		case "loop.pause":
 		case "loop.disable":
 		case "mode.plan.review.open":
@@ -1335,9 +1353,20 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				throw new StudioFrameError("Invalid root option");
 			break;
 		case "operator.invoke":
-			exactKeys(operation, ["kind", "commandId", "arguments"]);
+			exactKeys(operation, ["kind", "commandId", "arguments", "prompt"]);
 			if (!nonEmptyString(operation.commandId)) throw new StudioFrameError("Invalid operator command id");
 			if ("arguments" in operation) assertJsonValue(operation.arguments);
+			if (operation.prompt !== undefined) {
+				const prompt = record(operation.prompt);
+				if (
+					!nonEmptyString(prompt.sessionId) ||
+					!Array.isArray(prompt.richText) ||
+					(prompt.images !== undefined && !Array.isArray(prompt.images)) ||
+					(prompt.streamingBehavior !== "steer" && prompt.streamingBehavior !== "followUp")
+				)
+					throw new StudioFrameError("Invalid command prompt");
+				checkRichText(prompt.richText);
+			}
 			break;
 		case "interaction.respond":
 			exactKeys(operation, ["kind", "interactionId", "commandId", "leaseGeneration", "decision", "value"]);

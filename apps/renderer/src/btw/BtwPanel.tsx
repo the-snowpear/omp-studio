@@ -14,6 +14,7 @@ import { MessageCopyButton } from "../conversation/ConversationItemView";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { BtwSessionApi } from "./useBtwSession";
+import { BtwConversationActions } from "./BtwConversationActions";
 import { BtwStatusLine } from "./BtwStatusLine";
 import { useWideLayout } from "../layout/useWideLayout";
 
@@ -42,7 +43,7 @@ export function BtwPanel({ session, demo, onDemoNext, onClose, visible = true }:
   const question = snapshot?.title && (snapshot.turnIndex ?? 0) === 0 ? snapshot.title : session.question;
   const historyTurns = session.turns?.filter((turn, index, turns) => snapshot?.turnIndex !== undefined ? index < snapshot.turnIndex : index !== turns.length - 1 || turn.answer !== snapshot?.text || turn.question !== session.question) ?? [];
   useEffect(() => { followRef.current = !roundId?.startsWith("history:"); if (!followRef.current && bodyRef.current) bodyRef.current.scrollTop = 0; }, [roundId]);
-  useEffect(() => { const node = bodyRef.current; if (node && followRef.current) node.scrollTop = node.scrollHeight; }, [text]);
+  useEffect(() => { const node = bodyRef.current; if (node && followRef.current) node.scrollTop = node.scrollHeight; }, [text, session.conversation?.revision]);
   const onScroll = () => { const node = bodyRef.current; if (node) followRef.current = node.scrollHeight - node.scrollTop - node.clientHeight <= FOLLOW_SLACK_PX; };
   const shortcuts = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey && event.key.toLowerCase() === "i" && snapshot?.injection?.state === "ready" && session.inject) { event.preventDefault(); void session.inject(snapshot.injection.id); return; }
@@ -104,6 +105,7 @@ export function BtwPanel({ session, demo, onDemoNext, onClose, visible = true }:
               {session.branchAvailable !== false ? <button type="button" className="ev-msg-copy" aria-label={t("btw.branchToNewSession")} disabled={!session.canBranch || session.pending} data-tip={session.branchBlockedReason ?? t("btw.branchHint")} onClick={() => void session.branch()}><Icon name="branch" extra="sm" /></button> : null}
             </div> : null}
           </div>
+          <BtwConversationActions key={session.conversation?.revision} session={session} />
           {snapshot.error ? <div role="alert" className="ev-provider-error"><p className="ev-provider-error-text">{snapshot.error.message}</p></div> : null}
         </div>
       </article>}

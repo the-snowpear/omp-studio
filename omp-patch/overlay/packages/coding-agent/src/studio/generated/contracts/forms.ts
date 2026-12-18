@@ -15,8 +15,9 @@ export interface FormOptionNote {
 	name: string;
 	question: string;
 	option: string;
-	/** Choice value or card verdict; omitted for a skipped card. */
+	/** Choice value or card verdict; omitted for a skipped card or an unchosen option. */
 	value?: string | boolean;
+	unchosen?: boolean;
 	text: string;
 	images?: Array<{
 		type: "image";
@@ -130,6 +131,7 @@ export interface InteractionFormCard {
 }
 
 export interface InteractionForm {
+	acceptUnchosenNotes?: boolean;
 	/** MCP elicitation requires an explicit accept; timeout and dismissal cancel. */
 	declinable?: boolean;
 	acceptImages?: boolean;

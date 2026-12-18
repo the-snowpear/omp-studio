@@ -6,6 +6,16 @@ const pairs = (rows: Record<string, [string, string]>): Readonly<Record<string, 
 export const RUNTIME_SETTING_LOCALES: Readonly<Record<string, RegistryLocaleCopy>> = {
   "composer.bar": { zh: "原生输入栏项目", en: "Native composer bar", descriptionZh: "选择 Tern 输入栏中显示的项目和顺序。空间不足时会先隐藏靠后的项目。", descriptionEn: "Choose and order items on the Tern composer bar. The last items hide first when space is limited.", options: pairs({"mode":["模式","Mode"],"path":["文件夹","Folder"],"git":["分支","Branch"],"pr":["拉取请求","Pull request"],"cost":["费用","Cost"],"usage":["套餐用量","Plan usage"],"tree":["会话树","Session tree"],"cache":["提示缓存","Prompt cache"],"cache_hit":["缓存命中率","Cache hit rate"],"cache_read":["缓存读取","Cache reads"],"cache_write":["缓存写入","Cache writes"],"token_total":["总 Token","Tokens"],"token_in":["输入 Token","Input tokens"],"token_out":["输出 Token","Output tokens"],"time_spent":["耗时","Time spent"],"time":["时钟","Clock"],"status":["扩展状态","Extension status"],"collab":["协作","Collab"],"stream":["流式状态","Stream"],"hostname":["主机名","Host"],"session":["会话","Session ID"]}) },
   "images.evictionStep": { zh: "图片移除步长", en: "Image eviction step", descriptionZh: "图片数量或大小超限时，按上限的百分比移除最早的图片。设为 0 仅移除超出部分，但会更频繁地重建缓存。", descriptionEn: "Remove the oldest images in batches when a provider limit is exceeded. Zero drops only the excess and rebuilds the cache more often." },
+  "mnemopi.denseMinCosine": {
+    zh: "Mnemopi 向量匹配阈值", en: "Mnemopi similarity threshold",
+    descriptionZh: "记忆检索的最低余弦相似度。取值大于 0 且不超过 1，越高越严格。清除后沿用环境变量或模型默认值。",
+    descriptionEn: "Minimum cosine similarity for memory matches. Use a value above 0 and up to 1. Higher values are stricter. Clear to use the environment or model default.",
+  },
+  "providers.antigravity-cli.conversationSweep": {
+    zh: "清理 Antigravity CLI 空闲会话", en: "Clean up idle Antigravity CLI conversations",
+    descriptionZh: "使用 Antigravity CLI 时每天最多检查一次，删除已闲置 14 天的本地提供商会话缓存。再次打开时会重放 Studio 历史。",
+    descriptionEn: "When using Antigravity CLI, check at most once a day and remove local provider conversation caches idle for 14 days. Reopening replays Studio history.",
+  },
   "display.usage.enabled": { zh: "显示回复用量", en: "Show usage below replies", descriptionZh: "在回复下方显示每轮对话和每次请求的用量。", descriptionEn: "Show turn and request usage below replies." },
   "display.usage.items": { zh: "用量明细", en: "Usage details", descriptionZh: "选择要在每轮回复或每次模型请求后显示的指标。", descriptionEn: "Choose the metrics shown after a turn or a model request.", options: pairs({"turn.time":["整轮耗时","Turn time"],"turn.tokens":["整轮 Token","Turn tokens"],"turn.cost":["整轮费用","Turn cost"],"request.stamp":["请求时间","Request time"],"request.delta":["请求间隔","Request delta"],"request.duration":["请求耗时","Request duration"],"request.input":["输入 Token","Request input"],"request.output":["输出 Token","Request output"],"request.cache":["请求缓存","Request cache"],"request.ttft":["首个 Token 延迟","Request TTFT"],"request.rate":["生成速度","Request speed"],"request.cost":["请求费用","Request cost"]}) },
   "steeringTarget": { zh: "运行中发送消息", en: "Messages during a run", descriptionZh: "直接发送会引导当前任务。旁路问答会先回答问题，只把需要执行的请求交给主任务。", descriptionEn: "Steer sends the message to the running agent. Aside answers questions separately and forwards requests that need action.", options: pairs({"steer":["直接引导","Steer"],"aside":["旁路问答","Aside"]}) },

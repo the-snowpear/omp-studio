@@ -39,6 +39,23 @@ function surface(client: StudioClient, group: ActiveSettingsGroup, language: "zh
   return <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><SettingsRegistryProvider client={client} context={target}><SettingsRegistryPane group={group} fallback={<p>older-runtime</p>} /></SettingsRegistryProvider></PreviewModeProvider></I18nProvider>;
 }
 
+it("keeps usage details configured but hides the editor while reply usage is off", async () => {
+  const { client } = clientFor([
+    item("display.usage.enabled", { tab: "appearance", type: "boolean", effectiveValue: false, configuredValue: false }),
+    item("display.usage.items", { tab: "appearance", type: "array", effectiveValue: ["turn.cost"], configuredValue: ["turn.cost"] }),
+  ]);
+  const view = render(surface(client, "appearance", "zh"));
+  const toggle = await screen.findByRole("switch", { name: /显示回复用量/ });
+  expect(screen.queryByText("用量明细")).toBeNull();
+  fireEvent.click(toggle);
+  await screen.findByText("用量明细");
+  view.rerender(surface(client, "appearance", "en"));
+  expect(await screen.findByText("Usage details")).toBeTruthy();
+  view.rerender(surface(client, "appearance", "zh"));
+  fireEvent.click(await screen.findByRole("switch", { name: /显示回复用量/ }));
+  await waitFor(() => expect(screen.queryByText("用量明细")).toBeNull());
+});
+
 it.each([true, false])("reads settings through the negotiated channel (workbench views: %s)", async modern => {
   const rows = [item("eval.envPassthrough.names", { type: "array", effectiveValue: ["CI"], configuredValue: ["CI"] })];
   const { client, command } = clientFor(rows);

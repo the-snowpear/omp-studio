@@ -126,7 +126,14 @@ function FormReview({ session }: { session: FormSession }) {
   return <dl className="form-review">{answers.map(({ answer }, index) => {
     const field = named[index]!;
     const shown = field.kind === "text" && field.type === "password" ? "•".repeat(answer.length) : answer;
-    return <div key={field.id}><dt>{field.question}</dt><dd>{shown || "—"}</dd></div>;
+    const notes = field.kind === "choice" ? session.optionNotes(field) : [];
+    return <div key={field.id}>
+      <dt>{field.question}</dt>
+      <dd>{shown || "—"}</dd>
+      {notes.map((note, i) => <dd key={i} className="small muted">
+        <strong>{note.option}</strong>{note.unchosen ? (resolvedLanguage === "zh" ? "（未选中）" : " (not selected)") : ""} · {note.text}
+      </dd>)}
+    </div>;
   })}{form.cards?.filter(card => card.name).map(card => {
     const { verdict, text } = session.getDraft(card.id);
     const answer = verdict === "skip" ? (resolvedLanguage === "zh" ? "已跳过" : "Skipped")

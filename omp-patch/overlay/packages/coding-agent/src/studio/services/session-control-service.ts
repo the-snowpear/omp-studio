@@ -140,6 +140,11 @@ export class SessionControlService {
 		this.#prepareAudio = hooks.prepareAudio;
 	}
 
+	async prepareCommandInput(richText: readonly RichTextPart[], images?: readonly unknown[]) {
+		const document = await this.#prepareDocument(richText);
+		return { ...document, images: await this.#prepareImages(images) };
+	}
+
 	async #prepareDocument(richText: readonly RichTextPart[] | undefined) {
 		if (!richText) return {};
 		if (!richText.some(part => typeof part !== "string" && part.type === "audio")) return { richText };

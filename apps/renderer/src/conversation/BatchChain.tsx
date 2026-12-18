@@ -8,8 +8,9 @@ import { ToolBody, TruncationMark } from "./ToolBody";
 import { useInlineDocument } from "../content/TranscriptContent";
 import { LiveElapsed } from "./tools/LiveElapsed";
 import { CardActions } from "./tools/CardActions";
-import { ToolViewport, toolDuration } from "./tools/ToolCardFrame";
+import { ToolViewport, toolDuration, toolDurationMs } from "./tools/ToolCardFrame";
 import { normalizeToolEnvelope } from "./tools/envelope";
+import { durationText } from "./tools/values";
 import { ContentView } from "../content";
 import { batchSummary, chainItemDetail, stripMarkdownForSummary } from "./tools/batchMeta";
 import { collectAgents, resolveSubagentHubTarget, subagentCardKey, saPill, type SubagentHubTarget, type SubagentView } from "./subagentMeta";
@@ -21,7 +22,7 @@ import { toolImages } from "./toolMedia";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewAgentDisplay } from "../preview/agentDockPreview";
 import { useI18n } from "../i18n";
-import { jsonString, type ToolView } from "./conversationViewModel";
+import { jsonRecord, jsonString, type ToolView } from "./conversationViewModel";
 import { applyLiveSubagentRoster, resolveSubagentMetrics, SubagentMetrics } from "./SubagentMetrics";
 import { useSubagentHoverPreview } from "./SubagentHoverContext";
 import { MOTION_MS, MOTION_SLACK_MS } from "../motion";
@@ -304,6 +305,7 @@ const ThinkCard = memo(function ThinkCard({ preview, full, duration, tool, trunc
 type ToolItemProps = {
   tool: ToolView; open: boolean; onToggle: (slot: string) => void;
   slot: string; showDetail?: boolean; band?: RailBand;
+  earlierWaits?: readonly ToolView[] | undefined;
 };
 
 const ToolItem = memo(function ToolItem(props: ToolItemProps) {
@@ -320,13 +322,13 @@ const ToolItem = memo(function ToolItem(props: ToolItemProps) {
     instant={running} onToggle={onToggle} band={band ?? 0} />;
 });
 
-function ActionItem({ tool, open, onToggle, slot, showDetail = true, band = 0 }: ToolItemProps) {
+function ActionItem({ tool, open, onToggle, slot, earlierWaits, showDetail = true, band = 0 }: ToolItemProps) {
   const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { mounted, expanded } = useLazyExpand(open, tool.status === "running");
   const env = normalizeToolEnvelope(tool);
   const { kind, workTape } = env;
-  const label = toolLabel(tool);
+  const label = earlierWaits ? `${toolLabel(tool)} ×${earlierWaits.length + 1}` : toolLabel(tool);
   const detail = showDetail ? chainItemDetail(tool, zh) : undefined;
   const fileTarget = showDetail ? toolHeaderFileTarget(tool) : undefined;
   const fileMeta = fileTarget?.meta;
@@ -342,7 +344,11 @@ function ActionItem({ tool, open, onToggle, slot, showDetail = true, band = 0 }:
     .filter(agent => ["starting", "running", "pending"].includes(agent.status)).length : 0;
   const phase = env.argsPreview && !open ? t("toolCard.generatingArgs") : workTape?.waitingPhase ?? workTape?.activeStep?.program ?? tool.progress?.message ??
     (active ? t("toolCard.activeAgents", { count: active }) : undefined);
-  const duration = !running && !queued && toolDuration(env);
+  const previousMs = earlierWaits && totalWaitTime(earlierWaits);
+  const currentMs = toolDurationMs(env);
+  const duration = !running && !queued && (earlierWaits
+    ? previousMs !== undefined && currentMs !== undefined && durationText(previousMs + currentMs)
+    : toolDuration(env));
   const diff = toolDiffStats(tool);
   const diffLabel = [
     diff.add ? (zh ? `新增 ${diff.add} 行` : `added ${diff.add} ${diff.add === 1 ? "line" : "lines"}`) : "",
@@ -407,8 +413,8 @@ function ActionItem({ tool, open, onToggle, slot, showDetail = true, band = 0 }:
       {tool.parentToolCallId ? <span className="chip gray xs" data-tip={`${zh ? "由工具调用" : "Called by tool"} ${tool.parentToolCallId}`}>{zh ? "嵌套" : "Nested"}</span> : null}
       {detailNode}
       {running && phase && <span className="tl-phase" data-tip={phase}>{phase}</span>}
-      {running && tool.startedAt && <LiveElapsed startedAt={tool.startedAt} />}
-      {duration && !open && <span className="tl-elapsed">{duration}</span>}
+      {running && tool.startedAt && <LiveElapsed startedAt={tool.startedAt} previousMs={previousMs ?? 0} />}
+      {duration && (!open || earlierWaits) && <span className="tl-elapsed">{duration}</span>}
       {diff.add || diff.del ? (
         <span className="tl-diff" aria-hidden="true">
           {diff.add ? <span className="add">+{diff.add}</span> : null}
@@ -460,6 +466,7 @@ function ActionItem({ tool, open, onToggle, slot, showDetail = true, band = 0 }:
       <div className="tl-card">
         <div className="tl-card-motion-inner">
           <div className="tc-body">
+            {mounted && earlierWaits && <EarlierWaits waits={earlierWaits} />}
             {mounted ? <ToolBody tool={tool} follow={open && running} /> : null}
           </div>
         </div>
@@ -472,6 +479,36 @@ function ActionItem({ tool, open, onToggle, slot, showDetail = true, band = 0 }:
  * 一条工具链里的单个条目，顺序即模型产出顺序。`round` 是工具所属的模型响应（一轮）
  * 序号，只用于比较相邻条目是否同轮；缺省视为同一轮。
  */
+// A settled poll gives way only to the very next native wait. A visible message, another tool,
+// a failure, or a poll that returned new output ends the run.
+function openWait(tool: ToolView): boolean {
+  if (tool.status !== "succeeded" || toolKind(tool) !== "wait") return false;
+  const { result, restricted, isError } = normalizeToolEnvelope(tool);
+  if (restricted || isError) return false;
+  if (result.interrupted === true || result.expired === true) return true;
+  if (result.hasNewOutput || (Array.isArray(result.cancelled) && result.cancelled.length)) return false;
+  return Array.isArray(result.jobs) && result.jobs.length > 0 && result.jobs.every(job => jsonRecord(job)?.status === "running");
+}
+
+function totalWaitTime(waits: readonly ToolView[]): number | undefined {
+  let total = 0;
+  for (const wait of waits) {
+    const ms = toolDurationMs(normalizeToolEnvelope(wait));
+    if (ms === undefined) return undefined;
+    total += ms;
+  }
+  return total;
+}
+
+function EarlierWaits({ waits }: { waits: readonly ToolView[] }) {
+  const zh = useI18n().resolvedLanguage === "zh";
+  const [open, setOpen] = useState(false);
+  return <details className="tl-earlier-waits" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{zh ? `查看之前的 ${waits.length} 次等待` : `Earlier waits (${waits.length})`}</summary>
+    {open && waits.map(wait => <div key={toolSlot(wait)} data-tool-call-id={wait.toolCallId}><ToolBody tool={wait} /></div>)}
+  </details>;
+}
+
 export type ChainItem =
   | { readonly kind: "think"; readonly think: ThinkView }
   | { readonly kind: "tool"; readonly tool: ToolView; readonly round?: number };
@@ -535,7 +572,7 @@ export function BatchChain({
   const zh = resolvedLanguage === "zh";
   // 展开状态按「槽位」寻址而不是按 segment key：同一条链在 live → 落盘之间会换 key
   // （`m1:thinking:0` → `thinking-0`），按槽位寻址才不会在落盘那一刻丢掉展开状态。
-  const chain: { readonly slot: string; readonly item: ChainItem }[] = [];
+  const chain: { slot: string; item: ChainItem; earlierWaits?: ToolView[] }[] = [];
   const visible: ToolView[] = [];
   const thinking: ThinkView[] = [];
   for (const item of items) {
@@ -545,7 +582,15 @@ export function BatchChain({
       continue;
     }
     if (isAskPending(item.tool)) continue;
-    chain.push({ slot: toolSlot(item.tool), item });
+    const previous = chain.at(-1);
+    if (previous?.item.kind === "tool" && toolKind(item.tool) === "wait" && !normalizeToolEnvelope(item.tool).restricted
+      && openWait(previous.item.tool) && previous.item.tool.parentToolCallId === item.tool.parentToolCallId) {
+      (previous.earlierWaits ??= []).push(previous.item.tool);
+      previous.item = item;
+      previous.slot = toolSlot(item.tool);
+    } else {
+      chain.push({ slot: toolSlot(item.tool), item });
+    }
     visible.push(item.tool);
   }
   const running = visible.some((tool) => tool.status === "running" || tool.status === "queued");
@@ -597,7 +642,7 @@ export function BatchChain({
   }, []);
   if (chain.length === 0) return null;
   const bands = railBands(chain);
-  const cards: ReactNode[] = chain.map(({ slot, item }, index) =>
+  const cards: ReactNode[] = chain.map(({ slot, item, earlierWaits }, index) =>
     item.kind === "think" ? (
       <ThinkCard
         key={slot}
@@ -619,6 +664,7 @@ export function BatchChain({
         band={bands[index] ?? 0}
         tool={item.tool}
         open={itemOpen(slot)}
+        earlierWaits={earlierWaits}
         onToggle={toggleItem}
         showDetail={showDetail}
       />

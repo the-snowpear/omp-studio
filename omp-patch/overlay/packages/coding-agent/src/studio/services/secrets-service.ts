@@ -49,6 +49,42 @@ export class StudioSecretsService {
 		return this.#atom(id)!;
 	}
 
+	async authorizePrompt(richText: readonly RichTextPart[]): Promise<void> {
+		const checkOwner = captureStudioSessionInput(this.session);
+		try {
+			// Explicit atoms are the grant; raw $$SECn$$ strings are never resolved.
+			const parts = [...flattenRichText(richText)];
+			for (const part of parts) {
+				if (typeof part !== "string" && part.type === "paste") parts.push(...flattenRichText(part.content));
+				if (typeof part === "string" || part.type !== "secret") continue;
+				if (part.ephemeral) {
+					if (!this.#atom(part.id)?.ephemeral)
+						throw new SessionControlError(
+							"COMMAND_BLOCKED",
+							runtimeText("会话临时秘密不可用。", "Session-only secret unavailable"),
+						);
+				} else if (!this.#atom(part.id)) {
+					// An already registered value is explicit session authorization, including
+					// private fork imports. Only new vault reads require session opt-in.
+					if (!(await this.#vault()))
+						throw new SessionControlError(
+							"COMMAND_BLOCKED",
+							runtimeText("请先允许此会话使用秘密库。", "Vault opt-in required"),
+						);
+					checkOwner();
+					await this.session.activateNamedSecret(part.id);
+				}
+			}
+			checkOwner();
+		} catch (error) {
+			if (error instanceof SessionControlError) throw error;
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("无法授权会话秘密。", "Could not authorize session secrets."),
+			);
+		}
+	}
+
 	async execute(operation: SecretsOperation, submission?: UserMessageSubmission): Promise<unknown> {
 		const sensitive = takeSensitiveInput(operation);
 		const checkOwner = captureStudioSessionInput(this.session);
@@ -151,28 +187,7 @@ export class StudioSecretsService {
 					return { removed: store?.delete(operation.id) ?? false };
 				}
 				case "richText.submit": {
-					// Explicit atoms are the grant; raw $$SECn$$ strings are never resolved.
-					const parts = [...flattenRichText(operation.richText)];
-					for (const part of parts) {
-						if (typeof part !== "string" && part.type === "paste") parts.push(...flattenRichText(part.content));
-						if (typeof part === "string" || part.type !== "secret") continue;
-						if (part.ephemeral) {
-							if (!this.#atom(part.id)?.ephemeral)
-								throw new SessionControlError(
-									"COMMAND_BLOCKED",
-									runtimeText("会话临时秘密不可用。", "Session-only secret unavailable"),
-								);
-						} else if (!this.#atom(part.id)) {
-							// An already registered value is explicit session authorization, including
-							// private fork imports. Only new vault reads require session opt-in.
-							if (!(await this.#vault()))
-								throw new SessionControlError(
-									"COMMAND_BLOCKED",
-									runtimeText("请先允许此会话使用秘密库。", "Vault opt-in required"),
-								);
-							await this.session.activateNamedSecret(part.id);
-						}
-					}
+					await this.authorizePrompt(operation.richText);
 					checkOwner();
 					const control = this.sessionControl;
 					if (!control)

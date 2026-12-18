@@ -69,7 +69,8 @@ export type CommandFileChange = {
   readonly path: string;
   readonly args: { readonly [key: string]: JsonValue };
   readonly fields: { readonly [key: string]: JsonValue };
-  readonly operation: "create" | "update" | "delete";
+  readonly operation: FileChange["file"]["op"];
+  readonly sourcePath?: string;
   readonly toolCallId: string;
   readonly parentToolCallId?: string;
   readonly partial: boolean;
@@ -178,7 +179,7 @@ export function commandFileChanges(tool: ToolView): readonly CommandFileChange[]
     if (!change.source || change.kind === "ast_edit") return [];
     return [{
       kind: change.kind, path: change.file.path, args: change.args, fields: change.fields,
-      operation: change.file.op === "move" ? "update" : change.file.op,
+      operation: change.file.op, ...(change.file.sourcePath && { sourcePath: change.file.sourcePath }),
       toolCallId: tool.toolCallId, partial: !!change.file.partial,
       ...(tool.parentToolCallId && { parentToolCallId: tool.parentToolCallId }),
     }];

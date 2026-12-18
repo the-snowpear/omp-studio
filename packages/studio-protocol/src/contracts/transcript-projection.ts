@@ -1,5 +1,5 @@
 import {
-  CONVERSATION_LIMITS, type ConversationContentBlock, type ConversationRole, type RequestUsage, type JsonValue,
+  CONVERSATION_LIMITS, type ConversationContentBlock, type ConversationRole, type RequestUsage, type JsonValue, type LiveCallUsage, type ConversationMessageItem,
   type ContentOmission, type FieldSanitizationNote, type ConversationToolImage, type RichText, type RichTextAtom,
   type RichTextPart, type ConversationAtomReferences, type ToolProjection, type ToolChangeSummary, type ToolOutputGap,
 } from "./conversation.js";
@@ -103,6 +103,42 @@ export function projectRequestUsage(value: unknown): RequestUsage | undefined {
     ...(typeof message?.completedAt === "number" && { completedAt: message.completedAt }),
     final: message?.stopReason !== "toolUse",
   };
+}
+
+/** Only the human-readable transcript and reported duration cross the Live history boundary. */
+export function liveCallUsage(data: unknown): LiveCallUsage | undefined {
+  const row = record(data);
+  if (row?.event !== "usage") return undefined;
+  const seconds = record(row.usage)?.seconds;
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return undefined;
+  const estimate = record(row.estimate);
+  const usd = estimate?.usdBudgetEquivalent, credits = estimate?.paidCreditsEquivalent;
+  return {
+    seconds, final: row.final === true,
+    ...(typeof usd === "number" && Number.isFinite(usd) && { usdBudgetEquivalent: usd }),
+    ...(typeof credits === "number" && Number.isFinite(credits) && { paidCreditsEquivalent: credits }),
+  };
+}
+
+export function projectLiveNotice(
+  entry: { id: string; parentId: string | null; customType?: unknown; timestamp?: unknown; data?: unknown },
+  clean: (source: string, bytes: number) => { text: string },
+): ConversationMessageItem | undefined {
+  const data = record(entry.data);
+  if (!data) return undefined;
+  const base = {
+    kind: "message" as const, role: "extension" as const, excludeFromContext: true,
+    itemId: entry.id, parentId: entry.parentId,
+    createdAt: typeof entry.timestamp === "string" ? entry.timestamp : new Date(0).toISOString(),
+  };
+  if (entry.customType === "live-transcript" && (data.role === "user" || data.role === "assistant")
+    && typeof data.text === "string" && data.text.trim()) {
+    return { ...base, liveNotice: { kind: "speech", speaker: data.role },
+      content: [{ type: "text", text: clean(data.text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES).text }] };
+  }
+  const usage = entry.customType === "live-call" && liveCallUsage(data);
+  if (usage) return { ...base, liveNotice: { kind: "usage", usage }, content: [{ type: "text", text: `${usage.seconds}s` }] };
+  return undefined;
 }
 
 export function noticeOrigin(customType: unknown) {
@@ -1037,7 +1073,8 @@ function netDispatchChange(list: AppliedToolChange[]): AppliedToolChange | undef
   if (list.length === 1) return first;
   const { path } = last.file;
   const structural = list.some(({ file }) => file.op === "move" || file.op === "delete");
-  const op = structural ? last.file.op : first.file.op === "create" ? "create" : "update";
+  const move = list.find(({ file }) => file.op === "move")?.file;
+  const op = move && last.file.op === "update" ? "move" : structural ? last.file.op : first.file.op === "create" ? "create" : "update";
   const oldText = first.fields.oldText, newText = last.fields.newText;
   const combined = { ...last, args: {}, fields: { diffOmitted: true } };
   if (!structural && typeof oldText === "string" && typeof newText === "string") {
@@ -1059,7 +1096,7 @@ function netDispatchChange(list: AppliedToolChange[]): AppliedToolChange | undef
     };
   }
   // No reliable endpoints: never report the last intermediate hunk as a net diff.
-  return { ...combined, file: { path, op, partial: true } };
+  return { ...combined, file: { path, op, ...(op === "move" && move?.sourcePath && { sourcePath: move.sourcePath }), partial: true } };
 }
 
 /** Keep the observed net change ahead of synthetic cards from the same shell.
@@ -1136,7 +1173,10 @@ export function appliedToolChanges(
     const lines = typeof fields.lines === "number" ? fields.lines :
       typeof text === "string" ? (text.length ? text.split("\n").length : 0) : undefined;
     const counts = fields.diffOmitted ? {} : kind === "write" && lines !== undefined ? { add: lines, del: 0 } : diffCounts(fields.diff);
-    changes.push({ kind, args, fields, file: { path, op, ...counts, ...(partial && { partial: true }) } });
+    const sourcePath = op === "move" ? changePath(fields.sourcePath ?? fields.path) : undefined;
+    changes.push({ kind, args, fields, file: {
+      path, op, ...(sourcePath && sourcePath !== path && { sourcePath }), ...counts, ...(partial && { partial: true }),
+    } });
   }
   return changes;
 }
@@ -1186,4 +1226,12 @@ export function projectToolResultCore(
     ...(changesSummary && { changesSummary }),
     ...((id.truncated || media.truncated || (name && name !== toolName)) && { truncated: true }),
   };
+}
+
+/** Invalidate replay only after a committed leaf change. A normal stop keeps the existing transcript. */
+export function changedSessionBranch(kind: string, result: unknown): boolean {
+  const outcome = result as { withdrawn?: unknown; cancelled?: boolean; aborted?: boolean } | undefined;
+  if (kind === "core.abort") return !!outcome?.withdrawn;
+  return (kind === "session.tree.navigate" || kind === "session.rewind.execute" || kind === "session.rewind.undo")
+    && !outcome?.cancelled && !outcome?.aborted;
 }

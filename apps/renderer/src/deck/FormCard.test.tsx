@@ -157,6 +157,29 @@ it("makes Other reachable from radio keys, keeps option notes attached and sends
   ] }));
 });
 
+it("keeps visible notes on unselected choices and lets the user remove them without changing the vote", async () => {
+  const interaction = pending(PREVIEW_FORM_SHORT);
+  const respond = vi.fn(() => Promise.resolve(true));
+  render(<InteractionDeck interaction={interaction} readForm={() => Promise.resolve(PREVIEW_FORM_SHORT)} onRespond={respond} disabled={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加附注：默认开" }));
+  const note = screen.getByRole("textbox", { name: "附注：默认开" });
+  fireEvent.change(note, { target: { value: "仅供讨论\n保留默认关" } });
+  expect(screen.getByRole("radio", { name: "默认关" }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(screen.getByRole("radio", { name: "默认开" }));
+  fireEvent.click(screen.getByRole("radio", { name: "默认关" }));
+  expect(screen.getByText("未选中，仍会提交附注")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "添加附注：默认关" }));
+  fireEvent.click(screen.getByRole("button", { name: "移除附注：默认关" }));
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  expect(document.querySelector(".form-review")?.textContent).toContain("默认开（未选中） · 仅供讨论\n保留默认关");
+  fireEvent.click(screen.getByRole("button", { name: "提交" }));
+  await waitFor(() => expect(respond).toHaveBeenCalledWith("submit", expect.objectContaining({
+    data: { inertia: "setting", default: "off" },
+    notes: [expect.objectContaining({ option: "默认开", unchosen: true, text: "仅供讨论\n保留默认关" })],
+  })));
+});
+
 it("inserts a browser video filename into native Other and option notes without replacing surrounding text", async () => {
   const interaction = pending(PREVIEW_FORM_SHORT);
   render(<InteractionDeck interaction={interaction} readForm={() => Promise.resolve(PREVIEW_FORM_SHORT)} onRespond={vi.fn()} disabled={false} />);

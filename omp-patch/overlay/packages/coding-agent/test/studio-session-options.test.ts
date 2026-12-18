@@ -9,6 +9,7 @@ import { Settings } from "../src/config/settings";
 import { cfgModelRoles } from "../src/config/model-settings";
 import type { AgentSession } from "../src/session/agent-session";
 import { cfgProvidersCacheWarming } from "../src/session/settings";
+import { StudioSessionGuiService } from "../src/studio/services/session-gui-service";
 import { StudioSessionOptionsService } from "../src/studio/services/session-options-service";
 import { applyStudioDefaults } from "../src/studio/settings-defaults";
 import { validateWorkbenchOperation } from "../src/studio/workbench-protocol";
@@ -94,10 +95,20 @@ test("unavailable preset leaves roles and current model intact and preset writes
 	expect(await service.execute({ kind: "models.presets.list", sessionId: "s" })).toMatchObject({
 		presets: expect.arrayContaining([expect.objectContaining({ name: "current", active: true })]),
 	});
+	settings.setSessionModelPreset({
+		preset: "current",
+		roles: { judge: null, task: "openai/gpt-4o-mini" },
+		defaultThinkingLevel: "auto",
+	});
+	expect(await service.execute({ kind: "models.presets.list", sessionId: "s" })).toMatchObject({
+		unsavedPreset: { name: "current", roles: ["judge", "task"], thinking: "auto" },
+		presets: expect.arrayContaining([expect.objectContaining({ name: "current", active: false })]),
+	});
 	expect(await service.execute({ kind: "models.presets.clear", sessionId: "s" })).toMatchObject({
 		outcome: "switched",
 		model: "openai/gpt-4o-mini",
 	});
+	expect(await service.execute({ kind: "models.presets.list", sessionId: "s" })).not.toHaveProperty("unsavedPreset");
 	expect(await service.execute({ kind: "models.presets.list", sessionId: "s" })).toMatchObject({
 		canClear: false,
 		presets: expect.arrayContaining([expect.objectContaining({ name: "current", active: false })]),
@@ -108,6 +119,36 @@ test("unavailable preset leaves roles and current model intact and preset writes
 		presets: [{ name: "missing" }],
 	});
 	validateWorkbenchOperation({ kind: "models.presets.apply", sessionId: "s", name: "missing" });
+});
+
+test("a priority-only model reports the same fallback in the picker and toolbar without losing the family preference", () => {
+	const model = {
+		...getBundledModel("openai", "gpt-4o-mini")!,
+		provider: "openai-codex",
+		api: "openai-codex-responses",
+		id: "gpt-6.3-astra",
+		serviceTiers: ["priority"],
+	};
+	const session = {
+		model,
+		serviceTierByFamily: { openai: "ultrafast" },
+		isSlowModeSupported: () => true,
+		isSlowModeEnabled: () => false,
+		getSlowModeScope: () => "session",
+		getUsageLimitState: () => undefined,
+		getAnthropicSlowModeLabel: () => undefined,
+		isFastModeEnabled: () => true,
+		isFastModeActive: () => true,
+		isUltrafastModeEnabled: () => true,
+		effectiveServiceTier: () => (model.serviceTiers.includes("ultrafast") ? "ultrafast" : "priority"),
+	} as unknown as AgentSession;
+	const settings = new StudioSessionOptionsService(session);
+	const gui = new StudioSessionGuiService(session);
+	expect(settings.speed()).toMatchObject({ selected: "fast", preferred: "ultrafast", effectiveTier: "priority" });
+	expect(gui.tier()).toMatchObject({ configured: "ultrafast", effective: "priority" });
+	model.serviceTiers.push("ultrafast");
+	expect(settings.speed().selected).toBe("ultrafast");
+	expect(gui.tier().effective).toBe("ultrafast");
 });
 
 test("speed status distinguishes provider fallback from credential unavailability and updates on recovery", () => {

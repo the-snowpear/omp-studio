@@ -1,3 +1,4 @@
+import { LiveUsage } from "./LiveUsage";
 import { openWebRtcCapture } from "./webrtcCapture";
 import { AppSelect } from "../AppSelect";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -47,7 +48,7 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
   const changeVoice = (id: string) => { setVoice(id); setSettingsSaved(false); };
   const [review, setReview] = useState(false); const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | { cause: unknown; kind: LiveAudioErrorKind }>(""); const [micDenied, setMicDenied] = useState(false);
-  const generation = useRef(0); const lock = useRef(false); const capture = useRef<{ stop(): void; setMuted?(muted: boolean): void } | undefined>(undefined); const abort = useRef<AbortController | undefined>(undefined); const audioId = useRef<string | undefined>(undefined); const confirm = useRef<HTMLButtonElement>(null);
+  const generation = useRef(0); const lock = useRef(false); const capture = useRef<{ stop(): void | Promise<LiveAudioState | undefined>; setMuted?(muted: boolean): void } | undefined>(undefined); const abort = useRef<AbortController | undefined>(undefined); const audioId = useRef<string | undefined>(undefined); const confirm = useRef<HTMLButtonElement>(null);
   const zhRef = useRef(zh); zhRef.current = zh;
   const errorMessage = typeof error === "string" ? error : hostErrorMessage(error.cause, t(...LIVE_AUDIO_ERRORS[error.kind]));
   const desktop = !remote && !!globalThis.ompStudioChrome?.attachLiveAudio && !!navigator.mediaDevices?.getUserMedia;
@@ -67,9 +68,12 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
     const handle = await client.command(kind, input); return (await waitReceipt<{ result: LiveAudioState }>(client, handle.requestId, 30000)).result;
   }, [client, useWebRtc]);
   const release = useCallback(() => {
-    abort.current?.abort(); capture.current?.stop(); capture.current = undefined;
+    abort.current?.abort();
+    const closed = capture.current?.stop();
+    capture.current = undefined;
     const id = audioId.current; audioId.current = undefined;
-    if (id && sessionId && !useWebRtc) void invoke("live.audio.release", { sessionId, audioId: id }).catch(() => {});
+    if (id && sessionId && !useWebRtc) return invoke("live.audio.release", { sessionId, audioId: id }).catch(() => undefined);
+    return closed;
   }, [invoke, sessionId, useWebRtc]);
   useEffect(() => {
     if (!preview) return;
@@ -164,7 +168,15 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
     }
     finally { if (epoch === generation.current) { setBusy(false); lock.current = false; } }
   };
-  const stop = () => { generation.current++; lock.current = false; setBusy(false); release(); setReview(false); setState(previous => previous ? { ...previous, phase: "off", attached: false, muted: false, inputLevel: 0, outputLevel: 0 } : previous); };
+  const stop = () => {
+    const epoch = ++generation.current;
+    lock.current = false; setBusy(false); setReview(false);
+    const closed = release();
+    setState(previous => previous ? { ...previous, phase: "off", attached: false, muted: false, inputLevel: 0, outputLevel: 0 } : previous);
+    if (closed) void closed.then(next => {
+      if (next && epoch === generation.current) setState(next);
+    });
+  };
   const level = Math.max(state?.inputLevel ?? 0, state?.outputLevel ?? 0);
   const phase = state?.phase ?? "off";
   const unsavedConnection = (endpointDraft ?? state?.endpoint ?? "") !== (state?.endpoint ?? "") ||
@@ -223,6 +235,7 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
         </div>
         {state ? <div className="la-transcript-card">
           <div className="la-card-head"><Icon name="message" extra="sm" /><strong>{t("实时转写", "Live transcripts")}</strong><span className="mw-rail-count">{state.transcripts.length}</span></div>
+          {!active && state.lastUsage && <LiveUsage usage={state.lastUsage} />}
           <div className="live-audio-transcripts" aria-label={t("实时转写", "Live transcripts")}>
             {state.transcripts.map((item, index) => <p key={item.role + ":" + item.turn} className="la-line" data-role={item.role} style={{ "--i": Math.min(index, 8) } as CSSProperties}>
               <span className="la-avatar" aria-hidden="true"><Icon name={item.role === "user" ? "user" : "bot"} /></span>
