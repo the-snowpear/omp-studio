@@ -154,6 +154,14 @@ verification is for Runtime/overlay/seam changes and upstream upgrades.
 Performance benchmarks and `scripts/full-gui-e2e.mjs` are manual diagnostics for
 affected behaviour.
 
+For a focused Electron check, set `OMP_E2E_PACKAGED_EXE` to the packaged executable
+and run `node scripts/full-gui-e2e.mjs --startup-only`. On a fresh profile this
+waits for startup verification, opens a project, creates a session, checks
+the managed Runtime and exercises the native terminal. Add `--early-session`
+to request the session as soon as the UI permits. Check `sessionStartStage`
+and `sessionReceiptMs` in the report to see whether the request overlapped
+verification. Use separate `OMP_E2E_OUTPUT_DIR` values to keep both reports.
+
 Release jobs build and package artifacts, audit the package, and verify the
 signed update assets. They do not repeat source tests. The duplicate P5
 readiness gate and the unused v1 asset generator have been removed; the

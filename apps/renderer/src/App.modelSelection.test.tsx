@@ -56,8 +56,11 @@ async function openColdComposer(h: ReturnType<typeof host>) {
   workspace.flush();
   await mount(h.client);
   fireEvent.click(document.querySelector(".new-convo-btn")!);
-  await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
-  return document.querySelector<HTMLElement>('.cw-main-conversation [contenteditable="true"]')!;
+  return waitFor(() => {
+    const editor = document.querySelector<HTMLElement>('.cw-main-conversation:not([hidden]) #appRoot[aria-busy="false"] [contenteditable="true"]');
+    expect(editor).not.toBeNull();
+    return editor!;
+  });
 }
 
 it.each([false, true])("keeps the role search open across language changes (preview %s)", async preview => {
@@ -212,17 +215,15 @@ it("submits the Goal objective once with the first prompt", async () => {
 describe("model selection in a cold conversation", () => {
   it("keeps ordinary paste process-free and prepares the draft with its preset for a secret paste", async () => {
     const h = host();
-    const workspace = new ConversationWorkspaceStore(localStorage);
-    workspace.open({ targetId: null, workspaceId: h.workspaceId, sessionId: "saved-session" as never, threadId: "thread:saved-session" as never });
-    workspace.flush();
-    await mount(h.client);
-    fireEvent.click(document.querySelector(".new-convo-btn")!);
-    await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
-    const editor = document.querySelector<HTMLElement>('.cw-main-conversation [contenteditable="true"]')!;
+    const editor = await openColdComposer(h);
     const paste = (text: string) => fireEvent.paste(editor, {
       clipboardData: { getData: (type: string) => type === "text/plain" ? text : "", files: [] },
     });
-    paste("ordinary draft paste");
+    // Cold paste imports the same secret scanner as production before inserting text.
+    await act(async () => {
+      paste("ordinary draft paste");
+      await vi.dynamicImportSettled();
+    });
     await waitFor(() => expect(editor.textContent).toContain("ordinary draft paste"));
     expect(h.calls.some(call => call.name === "session.create" || call.name === "runtime.ensure")).toBe(false);
     await chooseModel();

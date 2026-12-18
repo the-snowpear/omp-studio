@@ -19,7 +19,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
+import { auditDesktopEntries } from "./audit-desktop.mjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,7 +43,6 @@ import {
 import { REPOSITORY_ROOT, SERIES_JSON_PATH, VENDOR_CODING_AGENT_PACKAGE_JSON, deriveRuntimeVersion } from "./runtime-artifact.mjs";
 import { assertExecutableTarget, assertRuntimeManifestPlatform, machOArchitecture, resolveTargetPlatform } from "./target-platform.mjs";
 
-const require = createRequire(import.meta.url);
 
 export const MAC_CONTENTS_ENTRIES = Object.freeze(["Info.plist", "PkgInfo", "MacOS", "Resources", "Frameworks", "_CodeSignature"]);
 export const MAC_MAX_ARTIFACT_BYTES = 600 * 1024 * 1024;
@@ -171,22 +170,9 @@ export async function auditMacOutput(outputDir = defaultMacOutputDirectory(), op
 
   const rendererHtml = readFileSync(requireFile(join(resources, "renderer", "dist", "index.html"), "Renderer extraResources"), "utf8");
   if (!rendererHtml.includes("Content-Security-Policy")) throw new Error("Packaged renderer index.html has no Content-Security-Policy meta tag.");
-  const asarPath = requireFile(join(resources, "app.asar"), "app.asar");
-  const asar = require("@electron/asar");
-  const pkg = JSON.parse(asar.extractFile(asarPath, "package.json").toString("utf8"));
-  if (pkg.main !== "./dist/src/main.js") throw new Error("Packaged app package.json main entrypoint must be './dist/src/main.js'.");
-  const preloadUnpacked = join(resources, "app.asar.unpacked", "dist", "preload.cjs");
-  const asarFilePacked = (...segments) => {
-    try {
-      return asar.extractFile(asarPath, join(...segments)).length > 0;
-    } catch {
-      return false;
-    }
-  };
-  if (!asarFilePacked("dist", "preload.cjs") && !existsSync(preloadUnpacked)) throw new Error("Sandboxed preload dist/preload.cjs is not in the packaged app.");
-  if (!asarFilePacked("dist", "web-host", "host.mjs")) throw new Error("Shared Host dist/web-host/host.mjs is not in the packaged app (desktop ipc: host unavailable); run a full build instead of --skip-build.");
+  auditDesktopEntries(resources);
   for (const name of ["trayTemplate.png", "trayTemplate@2x.png"]) requireFile(join(resources, "darwin", name), "Menu bar template image");
-  notes.push("renderer + CSP, main entry, preload, web-host, tray templates");
+  notes.push("renderer + CSP, main, preload, Web and remote Hosts, archive Workers, PTY service, tray templates");
 
   const leakedArtifacts = join(resources, "app.asar.unpacked", "node_modules", "@omp-studio", "runtime-installer", "dist", "artifacts");
   if (existsSync(leakedArtifacts)) throw new Error(`Runtime artifact cache leaked into asar.unpacked: ${leakedArtifacts}`);

@@ -90,10 +90,11 @@ may fall back within the same OS/CPU; `npm ci` still installs the full lockfile.
 Workspace cache paths are relative so Windows runners using different workspace
 drives share the same cache version.
 
-Desktop jobs restore `node-pty/build/Release` after `npm ci`, including
-electron-rebuild's architecture/ABI metadata. This native cache uses an exact
-OS/CPU, Node major, external dependency and packaging-policy key, without a
-fallback. Electron or dependency changes therefore rebuild the module. Normal
+Desktop jobs restore `node-pty/build/Release` and `apps/desktop/dist/native`
+after `npm ci`, including electron-rebuild's architecture/ABI metadata.
+Cache warming and restoration use the same fingerprint for external dependencies,
+packaging scripts and the Windows native sources. Keys also include OS, CPU
+and Node major. There is no fallback to older native builds. Normal
 packaging keeps native rebuilding enabled; electron-rebuild decides whether
 the restored output matches its target.
 
@@ -196,8 +197,12 @@ remain automatic when compatible. The Linux job uses a native Ubuntu 24.04 x64
 runner and a glibc 2.39 baseline. All selected desktop candidate directories must
 be present, so a missing Linux candidate cannot silently publish a partial release.
 
-Desktop notes use `docs/releases/v<version>.md` when present. Download links
-must name assets actually built for that tag. Runtime notes are generated.
+Desktop notes use `docs/releases/v<version>.md` when present. In the
+`## 下载 / Downloads` section, link to both Windows installers, macOS DMG
+and ZIP, Linux deb and AppImage, and all six Web/SSH archives for the tag.
+Keep references to previous downloads outside that section. Preparation checks
+the download list against the build matrix. Publication checks the actual files
+and requires all six remote candidates. Runtime notes are generated.
 The publisher rejects missing files, inconsistent digests and attempts to
 replace a published release.
 

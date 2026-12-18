@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assertReleaseNoteAssets, firstInstallAssetName, legacyIndexName, platformOfReleaseCandidate } from "./release-assets.mjs";
+import { assertReleaseNoteAssets, firstInstallAssetName, legacyIndexName, platformOfReleaseCandidate, remoteArchiveAssetName } from "./release-assets.mjs";
+import { RUNTIME_PLATFORMS } from "./target-platform.mjs";
 const repo = process.env.GITHUB_REPOSITORY;
 if (!repo) throw new Error("GITHUB_REPOSITORY is required");
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
@@ -14,18 +15,20 @@ const publishedPlatforms = new Set();
 for (const dir of await readdir("outputs/publish")) {
   if (dir.startsWith("release-candidate-remote-")) {
     const platform = dir.slice("release-candidate-remote-".length);
-    if (!["win32-x64", "win32-arm64", "linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].includes(platform)) throw new Error("Unexpected remote environment platform");
+    if (!RUNTIME_PLATFORMS.includes(platform)) throw new Error("Unexpected remote environment platform");
     const root = join("outputs/publish", dir), name = `remote-environment-${platform}.json`;
     const { manifest: m, signature: s } = JSON.parse(await readFile(join(root, name), "utf8"));
     const keyName = table.keys[s.keyId];
     if (!keyName || s.algorithm !== "ed25519" || !verify(null, Buffer.from(`omp-studio-remote-environment-v1\n${canonical(m)}`), createPublicKey(await readFile(join("packaging/keys", keyName))), Buffer.from(s.value, "base64url"))) throw new Error("Invalid remote environment signature");
     if (process.env.OMP_RELEASE_KIND === "runtime" || m.repo !== repo || m.platform !== platform || m.schema !== 1) throw new Error("Remote environment candidate identity mismatch");
     const tag = `v${m.appVersion}`, file = m.archive;
-    if (!/^[A-Za-z0-9._-]+$/u.test(file.asset) || file.url !== `https://github.com/${repo}/releases/download/${tag}/${file.asset}`) throw new Error("Invalid remote environment asset URL");
+    if (!/^[A-Za-z0-9._-]+$/u.test(file.asset) || file.asset !== remoteArchiveAssetName(m.appVersion, platform) ||
+      file.url !== `https://github.com/${repo}/releases/download/${tag}/${file.asset}`) throw new Error("Invalid remote environment asset URL");
     const bytes = await readFile(join(root, file.asset));
     if (bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.sha256 || (await readdir(root)).length !== 2) throw new Error("Remote environment asset verification failed");
     identities.push({ tag, title: `OMP Studio ${m.appVersion}`, prerelease: false, latest: true });
     artifacts.push(join(root, name), join(root, file.asset));
+    publishedPlatforms.add(`remote-${platform}`);
     continue;
   }
   const platform = platformOfReleaseCandidate(dir);
@@ -84,6 +87,9 @@ for (const platform of (process.env.OMP_RELEASE_PLATFORMS ?? "").split(",").filt
   if (!publishedPlatforms.has(platform)) throw new Error(`Missing release candidate for ${platform}`);
 }
 if (!identity || identities.some(i => JSON.stringify(i) !== JSON.stringify(identity))) throw new Error("Architecture releases disagree");
+if (identity.latest) for (const platform of RUNTIME_PLATFORMS) {
+  if (!publishedPlatforms.has(`remote-${platform}`)) throw new Error(`Missing remote environment for ${platform}`);
+}
 const releases = JSON.parse(gh("api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`)).flat();
 if (releases.some(r => r.tag_name === identity.tag && !r.draft)) throw new Error("Refusing to overwrite a published release");
 // Latest is a desktop release. A one-architecture release must keep the other

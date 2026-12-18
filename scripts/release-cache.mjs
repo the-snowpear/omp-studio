@@ -52,7 +52,7 @@ export function nativeBuildFingerprint(root = repositoryRoot, ref = "HEAD") {
 
 function desktopBuildFingerprint(root, ref) {
   const lockfile = JSON.parse(gitOutput(root, ["show", `${ref}:package-lock.json`]));
-  return dependencyFingerprint(lockfile) + treeEntries(root, ref, desktopInputs);
+  return createHash("sha256").update(dependencyFingerprint(lockfile)).update(treeEntries(root, ref, desktopInputs)).digest("hex");
 }
 
 export function releaseWarmPlan(before, root = repositoryRoot, after = "HEAD") {
@@ -126,6 +126,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === process.
     const plan = releaseWarmPlan(before);
     writeCacheOutputs({ ...plan, warm_matrix: JSON.stringify(releaseWarmMatrix(plan)) });
     console.log(`Warm native compilation: ${plan.native}; desktop tools: ${plan.desktop}`);
+  } else if (process.argv.includes("--desktop")) {
+    writeCacheOutputs({ node: process.versions.node.split(".")[0], desktop: desktopBuildFingerprint(repositoryRoot, "HEAD") });
   } else {
     writeReleaseCacheOutputs();
   }

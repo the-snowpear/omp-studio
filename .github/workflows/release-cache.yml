@@ -15,6 +15,9 @@ on:
       - packages/studio-protocol/src/**
       - packages/runtime-installer/src/**
       - package-lock.json
+      - apps/desktop/native/win32-snap-layout/**
+      - scripts/build-win32-snap-layout.mjs
+      - scripts/linux-bundle.mjs
       - scripts/*omp*.mjs
       - scripts/runtime-*.mjs
       - scripts/pack-*.mjs

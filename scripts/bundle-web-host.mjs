@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pruneArchiveWorkers } from "./host-bundle.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 export async function bundleWebHost(
@@ -51,6 +52,7 @@ export async function bundleWebHost(
       files: [name],
     }),
   );
+  await pruneArchiveWorkers(output, name);
   return output;
 }
 if (

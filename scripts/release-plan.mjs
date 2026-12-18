@@ -58,7 +58,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       catch (error) { if (error.code !== "ENOENT") throw error; }
       if (notes !== undefined) {
         const platforms = plan.desktop_platforms.split(",");
-        assertReleaseNotePlatforms(notes, process.env.GITHUB_REPOSITORY, `v${version}`, version, platforms);
+        assertReleaseNotePlatforms(notes, process.env.GITHUB_REPOSITORY, `v${version}`, version, platforms, plan.runtime_platforms.split(","));
       }
     }
   }

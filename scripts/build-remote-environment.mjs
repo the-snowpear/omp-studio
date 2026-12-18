@@ -12,6 +12,8 @@ import { assertExecutableTarget, assertNativeTargetBuild, resolveTargetPlatform 
 import { readRuntimeSigningKeys } from "./runtime-signing-keys.mjs";
 import { defaultArtifactDirectory, deriveRuntimeVersion, readPatchSeries, readUpstreamVersion } from "./runtime-artifact.mjs";
 import { stageWebEnvironment } from "./stage-web-environment.mjs";
+import { remoteArchiveAssetName } from "./release-assets.mjs";
+import { copyHostBundle } from "./host-bundle.mjs";
 
 export const PRIVATE_NODE_VERSION = "24.17.0";
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -63,12 +65,12 @@ export async function buildRemoteEnvironment(options = {}) {
     assertExecutableTarget(nodePath, platform);
     const identity = execFileSync(nodePath, ["-p", "JSON.stringify({platform:process.platform,arch:process.arch,version:process.versions.node})"], { encoding: "utf8", windowsHide: true });
     if (JSON.parse(identity).version !== PRIVATE_NODE_VERSION) throw new Error("Private Node version mismatch");
-    await copyRemoteHostBundle(join(root, "apps/desktop/dist/remote-host"), payload);
+    await copyHostBundle(join(root, "apps/desktop/dist/remote-host"), payload);
     await mkdir(join(payload, "runtime"));
     for (const name of ["runtime-manifest.json", "runtime-signature.json", "checksums.json", verified.manifest.entrypoint]) await cp(join(runtime, name), join(payload, "runtime", name));
     if (os !== "win32") await chmod(join(payload, "runtime", verified.manifest.entrypoint), 0o755);
     await stageWebEnvironment(payload, nodePath, platform);
-    const asset = `omp-studio-remote-${appVersion}-${platform}.${os === "win32" ? "zip" : "tar.gz"}`;
+    const asset = remoteArchiveAssetName(appVersion, platform);
     const file = join(output, asset);
     if (os === "win32") {
       const { zipSync } = createRequire(import.meta.url)("fflate");
@@ -86,4 +88,3 @@ export async function buildRemoteEnvironment(options = {}) {
   } finally { await rm(stage, { recursive: true, force: true }); }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await buildRemoteEnvironment();
-import { copyRemoteHostBundle } from "./bundle-remote-host.mjs";

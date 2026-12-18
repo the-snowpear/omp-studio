@@ -17,6 +17,8 @@ const { _electron }=require(process.env.PLAYWRIGHT_MODULE??'playwright');
 // macOS sun_path is 104 bytes; the native prediction broker appends its socket name.
 const temp=await mkdtemp(join(process.platform==='darwin'?'/tmp':tmpdir(),process.platform==='darwin'?'osg-':'omp-full-gui-'));
 const output=process.env.OMP_E2E_OUTPUT_DIR??join(root,'outputs','full-gui-e2e');
+const startupOnly=process.argv.includes('--startup-only');
+const earlySession=process.argv.includes('--early-session');
 const report={status:'running',modelCalls:0,checks:[],profile:temp};
 let app,page;
 const query=async(name,input={})=>{const r=await page.evaluate(async({name,input})=>{
@@ -25,16 +27,37 @@ const query=async(name,input={})=>{const r=await page.evaluate(async({name,input
  finally{clearTimeout(timer);}
 },{name,input});if(!r.ok)throw Error(JSON.stringify(r.error));return r.result;};
 async function until(read,accept,label,timeoutMs=90000){const end=Date.now()+timeoutMs;let last;while(Date.now()<end){try{const value=await read();if(accept(value))return value;}catch(e){last=e;}await new Promise(r=>setTimeout(r,300));}throw Error(label+': '+last);}
-const command=async(name,input={})=>page.evaluate(({name,input})=>{
+const command=async(name,input={},timeoutMs=45000)=>page.evaluate(({name,input,timeoutMs})=>{
  const requestId=crypto.randomUUID();return new Promise((resolve,reject)=>{
-  const timer=setTimeout(()=>{off();reject(Error('Receipt timeout: '+name));},45000);
+  const timer=setTimeout(()=>{off();reject(Error('Receipt timeout: '+name));},timeoutMs);
   const off=window.ompStudio.subscribe({scope:'command',requestId},event=>{
    if(event.kind!=='command.receipt'||!['completed','failed','rejected','outcome_unknown'].includes(event.receipt.status))return;
    clearTimeout(timer);off();if(event.receipt.status==='completed')resolve(event.receipt.result);else reject(Error(JSON.stringify(event.receipt)));
   });
   window.ompStudio.command({commandName:name,input,requestId,idempotencyKey:requestId}).catch(error=>{clearTimeout(timer);off();reject(error);});
  });
-},{name,input});
+},{name,input,timeoutMs});
+async function waitForStartup() {
+ const snapshot=await page.evaluate(async()=>{
+  const startup=window.ompStudioStartup;
+  let off,timer;
+  try {
+   return await new Promise((resolve,reject)=>{
+    const receive=state=>{
+     if(state?.stage==='settled'||state?.stage==='failed')resolve(state);
+    };
+    timer=setTimeout(()=>reject(Error('Desktop startup did not settle')),150000);
+    off=startup.onChanged(receive);
+    startup.getSnapshot().then(receive,reject);
+   });
+  } finally {
+   clearTimeout(timer);
+   off?.();
+  }
+ });
+ report.startup={stage:snapshot.stage,history:snapshot.history,observedAfterMs:Date.now()-snapshot.startedAt};
+ if(snapshot.stage==='failed')throw Error('Desktop startup failed after '+snapshot.history.at(-1));
+}
 async function capture(name){await page.screenshot({path:join(output,name+'.png')});}
 async function predictionDiagnostics(directory,depth=0){
  if(depth>6)return [];
@@ -50,7 +73,7 @@ async function predictionDiagnostics(directory,depth=0){
  return lines.slice(-20);
 }
 
-try{
+async function run(){
  await Promise.all(['workspace','user-data','isolated-home'].map(p=>mkdir(join(temp,p),{recursive:true})));
  // Match Desktop's canonical workspace identity before calling the low-level
  // SessionManager fixture API (Bun sync realpath retains Windows 8.3 names).
@@ -102,8 +125,8 @@ try{
   'm.appendMessage({role:"assistant",content:[{type:"text",text:"Acceptance fixture reply"}],api:"openai-completions",provider:"test",model:"fixture",usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}},stopReason:"stop",timestamp:Date.now()});',
   'await m.flush();await m.setSessionName("Session transfer acceptance","user");await m.flush();const id=m.getSessionId();await m.close();process.stdout.write(id);',
  ].join('\n');
- const transferSessionId=execFileSync(findBun(),['-e',seedSource],{cwd:join(root,'omp-patch/vendor/oh-my-pi'),env,encoding:'utf8',windowsHide:true}).trim();
- if(!/^[a-zA-Z0-9_-]+$/.test(transferSessionId))throw Error('Invalid acceptance session identity');
+ const transferSessionId=startupOnly?undefined:execFileSync(findBun(),['-e',seedSource],{cwd:join(root,'omp-patch/vendor/oh-my-pi'),env,encoding:'utf8',windowsHide:true}).trim();
+ if(!startupOnly&&!/^[a-zA-Z0-9_-]+$/.test(transferSessionId))throw Error('Invalid acceptance session identity');
  const packaged=process.env.OMP_E2E_PACKAGED_EXE;
  if(packaged)delete env.OMP_ARTIFACT_DIR;
  console.log('Launching Electron for '+platform);
@@ -120,13 +143,19 @@ try{
  await page.waitForFunction(()=>!!window.ompStudio);
  await page.evaluate(()=>{localStorage.setItem('omp.appSettings',JSON.stringify({language:'zh',startupPage:'home'}));localStorage.setItem('omp.previewMode','0');localStorage.setItem('omp.startupNotice.dismissed','incomplete-v1');localStorage.setItem('omp.onboarding.completed','workbench-0.2.0');});
  await page.reload();
- // A first boot verifies the bundled Runtime before the workbench is interactive.
+ // The workbench can be interactive while the bundled Runtime is still being verified.
+ if(!earlySession)await waitForStartup();
  await page.getByRole('button',{name:/打开本地文件夹|Open local folder/i}).first().click({timeout:120000});
  const projects=await until(()=>query('projects.list'),r=>r.workspaces.some(w=>w.active),'workspace');
  // The picker belongs to the mounted conversation. The acceptance commands
  // below use their own root view, which also needs an explicit selection.
  await command('workspace.open',{workspaceId:projects.activeWorkspaceId});
- await command('session.create');
+ report.sessionStartStage=await page.evaluate(async()=>(await window.ompStudioStartup.getSnapshot())?.stage);
+ const requested=Date.now();
+ // Only the deliberate cold-start race uses the application's normal 120s receipt budget.
+ await command('session.create',{},earlySession?120000:undefined);
+ report.sessionReceiptMs=Date.now()-requested;
+ if(earlySession)await waitForStartup();
  const environment=await until(()=>query('environment.get'),r=>r.runtime.status==='connected','Runtime');
  if(environment.runtime.runtimeVersion!==runtime||environment.runtime.classification!=='managed')throw Error('Wrong Runtime');
  report.runtime=environment.runtime.runtimeVersion;
@@ -135,6 +164,11 @@ try{
   const terminal=await page.evaluate(()=>window.ompStudioTerminal.create({cols:80,rows:24}));
   await page.evaluate(id=>window.ompStudioTerminal.dispose(id),terminal.id);
   report.checks.push('packaged application and native PTY creation/disposal');
+ }
+ if(startupOnly){
+  report.checks.push('project, session and managed Runtime handshake');
+  await capture('startup');
+  return;
  }
  const session=await query('session.state');
  const invoke=(name,input={})=>command(name,{sessionId:session.sessionId,...input});
@@ -319,6 +353,9 @@ try{
  await capture('real-worktree-session');
  report.checks.push('fresh-session worktree prompt, continue-here choice, create/open flow and recursion guard');
  if(process.env.OMP_E2E_WORKTREE_ONLY!=='1')report.imeScope='CDP composition integration; physical OS IME not manually tested';
+}
+try{
+ await run();
  report.status='passed';
 }catch(error){report.status='failed';report.error=String(error);process.exitCode=1;if(page)await capture('failure').catch(()=>{});}
 finally{

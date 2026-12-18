@@ -5,7 +5,7 @@ runs:
   steps:
     - id: identity
       shell: bash
-      run: node scripts/release-cache.mjs
+      run: node scripts/release-cache.mjs --desktop
     - name: Cache desktop native modules for Electron on main
       if: github.ref == 'refs/heads/main'
       uses: actions/cache@v4
@@ -15,7 +15,7 @@ runs:
         path: |
           node_modules/node-pty/build/Release
           apps/desktop/dist/native
-        key: electron-native-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.identity.outputs.node }}-${{ steps.identity.outputs.dependencies }}-${{ hashFiles('scripts/pack-win.mjs', 'scripts/pack-mac.mjs', 'scripts/mac-bundle.mjs', 'scripts/pack-linux.mjs', 'scripts/linux-bundle.mjs', 'scripts/build-win32-snap-layout.mjs', 'packaging/electron-builder.yml', 'apps/desktop/native/win32-snap-layout/binding.gyp', 'apps/desktop/native/win32-snap-layout/snap_layout.cc') }}
+        key: electron-native-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.identity.outputs.node }}-${{ steps.identity.outputs.desktop }}
     - name: Restore desktop native modules for Electron
       if: github.ref != 'refs/heads/main'
       uses: actions/cache/restore@v4
@@ -23,4 +23,4 @@ runs:
         path: |
           node_modules/node-pty/build/Release
           apps/desktop/dist/native
-        key: electron-native-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.identity.outputs.node }}-${{ steps.identity.outputs.dependencies }}-${{ hashFiles('scripts/pack-win.mjs', 'scripts/pack-mac.mjs', 'scripts/mac-bundle.mjs', 'scripts/pack-linux.mjs', 'scripts/linux-bundle.mjs', 'scripts/build-win32-snap-layout.mjs', 'packaging/electron-builder.yml', 'apps/desktop/native/win32-snap-layout/binding.gyp', 'apps/desktop/native/win32-snap-layout/snap_layout.cc') }}
+        key: electron-native-v1-${{ runner.os }}-${{ runner.arch }}-node${{ steps.identity.outputs.node }}-${{ steps.identity.outputs.desktop }}

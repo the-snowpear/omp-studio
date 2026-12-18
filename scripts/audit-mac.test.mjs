@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { auditMacOutput } from "./audit-mac.mjs";
+import { writeDesktopApp } from "./fixtures/desktop-app.mjs";
 import { MAC_USAGE_DESCRIPTIONS, MAC_USAGE_DESCRIPTIONS_ZH, buildPlist, infoPlistStrings } from "./mac-bundle.mjs";
 
 const require = createRequire(import.meta.url);
@@ -52,9 +53,8 @@ async function bundle(arch = "arm64", { omitWebHost = false } = {}) {
   write(join(contents, "_CodeSignature", "CodeResources"), "<plist/>");
 
   const appSource = join(out, "app-source");
-  write(join(appSource, "package.json"), JSON.stringify({ main: "./dist/src/main.js" }));
-  write(join(appSource, "dist", "preload.cjs"), "module.exports = {};");
-  if (!omitWebHost) write(join(appSource, "dist", "web-host", "host.mjs"), "// shared host");
+  writeDesktopApp(appSource);
+  if (omitWebHost) rmSync(join(appSource, "dist", "web-host", "host.mjs"));
   // asar 3.4.1 resolves with an ended WriteStream before its buffered bytes
   // finish writing. Reading immediately can yield a zero-filled package.json.
   const archive = await require("@electron/asar").createPackage(appSource, join(resources, "app.asar"));

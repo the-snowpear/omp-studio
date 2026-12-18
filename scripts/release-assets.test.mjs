@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { UPDATE_PLATFORMS } from "./target-platform.mjs";
 
 import {
   appUpdateAssetName,
@@ -24,16 +26,16 @@ test("curated release notes cannot advertise an unbuilt platform", () => {
   assert.doesNotThrow(() => assertReleaseNoteAssets(note, "owner/repo", "v0.1.11", []));
 });
 
-test("release preparation rejects incomplete platforms advertised by curated notes", () => {
-  const repo = "owner/repo", tag = "v0.2.0", version = "0.2.0";
-  const notes = [
-    "https://github.com/owner/repo/releases/download/v0.2.0/OMP-Studio-Setup-0.2.0-windows-x64.exe",
-    "https://github.com/owner/repo/releases/download/v0.2.0/OMP-Studio-Setup-0.2.0-windows-arm64.exe",
-    "https://github.com/owner/repo/releases/download/v0.2.0/OMP-Studio-0.2.0-macos-arm64.dmg",
-  ].join("\n");
-  assert.throws(() => assertReleaseNotePlatforms(notes, repo, tag, version, ["win32-x64"]), /unselected desktop asset: .*windows-arm64\.exe/u);
-  assert.throws(() => assertReleaseNotePlatforms(notes, repo, tag, version, ["win32-x64", "win32-arm64"]), /unselected desktop asset: .*macos-arm64\.dmg/u);
-  assert.doesNotThrow(() => assertReleaseNotePlatforms(notes, repo, tag, version, ["win32-x64", "win32-arm64", "darwin-arm64"]));
+test("release preparation checks desktop and remote downloads without blocking historical references", () => {
+  const notes = readFileSync(new URL("../docs/releases/v0.2.18.md", import.meta.url), "utf8");
+  const check = text => assertReleaseNotePlatforms(text, "the-snowpear/omp-studio", "v0.2.18", "0.2.18", UPDATE_PLATFORMS);
+  const historical = "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.17/OMP-Studio-Setup-0.2.17-windows-x64.exe";
+  check(notes + "\n## History\n" + historical);
+  assert.throws(() => check(notes.split("| Windows ARM64")[0]), /Missing release downloads.*windows-arm64/u);
+  assert.throws(() => check(notes.replace(/\[ZIP\]\([^)]+\)/u, "")), /Missing release downloads.*macos-arm64\.zip/u);
+  assert.throws(() => check(notes.replace(/\[tar\.gz\]\([^)]+linux-arm64\.tar\.gz\)/u, "")), /Missing release downloads.*linux-arm64/u);
+  assert.throws(() => check(notes.replace("windows-arm64.exe", "windows-other.exe")), /Unexpected release download/u);
+  assert.throws(() => check(notes.replace("download/v0.2.18", "download/v0.2.17")), /points to v0\.2\.17/u);
 });
 
 test("Windows release names and layout stay exactly as published before", () => {

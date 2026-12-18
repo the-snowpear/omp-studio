@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { assertLockedElectronVersion, dependencyFingerprint, releaseWarmPlan, releaseWarmMatrix } from "./release-cache.mjs";
+
+test("npm 11 sees the renderer's Mermaid at the root so its KaTeX override applies", async () => {
+  const pkg = async path => JSON.parse(await readFile(new URL(path, import.meta.url), "utf8"));
+  const root = await pkg("../package.json");
+  const renderer = await pkg("../apps/renderer/package.json");
+  assert.equal(root.devDependencies.mermaid, renderer.dependencies.mermaid);
+});
 
 test("packaging rejects a stale installed Electron instead of shipping the older dependency", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-locked-electron-"));
@@ -92,9 +99,16 @@ test("warming follows native and desktop inputs instead of every Studio change",
   const electronChange = commit();
   assert.deepEqual(releaseWarmPlan(studioOnly, root), { native: false, desktop: true });
 
+  await put("apps/desktop/native/win32-snap-layout/process_handles.cc", "// job handles");
+  const handles = commit();
+  assert.deepEqual(releaseWarmPlan(electronChange, root), { native: false, desktop: true });
+  await put("apps/desktop/native/win32-snap-layout/private_memory.cc", "// private memory");
+  const memory = commit();
+  assert.deepEqual(releaseWarmPlan(handles, root), { native: false, desktop: true });
+
   await put("omp-patch/vendor/oh-my-pi/Cargo.toml", "[workspace]\nmembers = []\n");
   const nativeChange = commit();
-  assert.deepEqual(releaseWarmPlan(electronChange, root), { native: true, desktop: false });
+  assert.deepEqual(releaseWarmPlan(memory, root), { native: true, desktop: false });
 
   await put("omp-patch/patches/0001-studio-cli-entry.patch", "diff --git a/packages/coding-agent/src/cli.ts b/packages/coding-agent/src/cli.ts\n+TS change\n");
   const tsSeam = commit();

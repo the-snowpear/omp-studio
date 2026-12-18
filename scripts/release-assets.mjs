@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import { MAC_TARGET_PLATFORM, macDmgFileName, macUpdateZipFileName } from "./mac-bundle.mjs";
 import { LINUX_TARGET_PLATFORM, linuxAppImageName, linuxDebName } from "./linux-bundle.mjs";
-import { runtimeOsOf, UPDATE_PLATFORMS } from "./target-platform.mjs";
+import { runtimeOsOf, RUNTIME_PLATFORMS, UPDATE_PLATFORMS } from "./target-platform.mjs";
 
 export { MAC_TARGET_PLATFORM };
 
@@ -39,6 +39,10 @@ export function assetPlatformLabel(platform) {
 
 export function runtimeArchiveAssetName(runtimeVersion, platform) {
   return `OMP-Studio-Runtime-${runtimeVersion}-${assetPlatformLabel(platform)}.zip`;
+}
+
+export function remoteArchiveAssetName(appVersion, platform) {
+  return `omp-studio-remote-${appVersion}-${platform}.${runtimeOsOf(platform) === "win32" ? "zip" : "tar.gz"}`;
 }
 
 /** The desktop artifact the update catalog points at: the NSIS Setup, or the macOS update zip. */
@@ -96,22 +100,29 @@ export function platformOfReleaseCandidate(directoryName) {
   return match[1].includes("-") ? match[1] : `win32-${match[1]}`;
 }
 
-function* releaseNoteAssetNames(notes, repo, tag) {
+function* releaseNoteAssetNames(notes, repo, tag, downloadsOnly = false) {
   for (const match of notes.matchAll(/https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/releases\/download\/([^/\s]+)\/([^\s)<>]+)/gu)) {
-    if (match[1] === repo && match[2] === tag) yield match[3];
+    if (match[1] !== repo) continue;
+    if (match[2] === tag) yield match[3];
+    else if (downloadsOnly) throw new Error(`Release download points to ${match[2]}, expected ${tag}: ${match[3]}`);
   }
 }
 
-/** Reject unselected desktop downloads before any expensive native builds. */
-export function assertReleaseNotePlatforms(notes, repo, tag, appVersion, platforms) {
-  const selected = new Set(platforms);
-  const unavailable = new Set(UPDATE_PLATFORMS.filter(platform => !selected.has(platform)).flatMap(platform => {
-    const update = appUpdateAssetName(appVersion, platform);
-    return [update, `${update}.blockmap`, firstInstallAssetName(appVersion, platform)].filter(Boolean);
-  }));
-  for (const name of releaseNoteAssetNames(notes, repo, tag)) {
-    if (unavailable.has(name)) throw new Error(`Release notes advertise an unselected desktop asset: ${name}. Select every documented platform before starting the release.`);
+/** The download table is for this release. The changelog may also reference older releases. */
+export function assertReleaseNotePlatforms(notes, repo, tag, appVersion, platforms, remotePlatforms = RUNTIME_PLATFORMS) {
+  const section = notes.split(/^##[ \t]+/mu).slice(1).find(text => /^(?:下载|Downloads?\b)/iu.test(text)) ?? notes;
+  const expected = new Set(remotePlatforms.map(platform => remoteArchiveAssetName(appVersion, platform)));
+  for (const platform of platforms) {
+    expected.add(appUpdateAssetName(appVersion, platform));
+    const installer = firstInstallAssetName(appVersion, platform);
+    if (installer) expected.add(installer);
   }
+  const advertised = new Set(releaseNoteAssetNames(section, repo, tag, true));
+  for (const name of advertised) {
+    if (!expected.has(name)) throw new Error(`Unexpected release download: ${name}`);
+  }
+  const missing = [...expected].filter(name => !advertised.has(name));
+  if (missing.length) throw new Error(`Missing release downloads for ${tag}: ${missing.join(", ")}`);
 }
 
 /** Curated download links may only advertise files present in this release. */

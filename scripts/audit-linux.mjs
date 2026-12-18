@@ -1,7 +1,7 @@
 /** Audit executable architecture, signed resources and both distributed Linux containers. */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
+import { auditDesktopEntries } from "./audit-desktop.mjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,6 @@ import { LINUX_APPIMAGE_LAUNCHER, LINUX_DESKTOP_FILE, LINUX_EXECUTABLE, LINUX_IN
 import { REPOSITORY_ROOT, SERIES_JSON_PATH, VENDOR_CODING_AGENT_PACKAGE_JSON, deriveRuntimeVersion } from "./runtime-artifact.mjs";
 import { assertExecutableTarget, assertRuntimeManifestPlatform } from "./target-platform.mjs";
 
-const require = createRequire(import.meta.url);
 const exec = (file, args, options = {}) => execFileSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024, ...options });
 
 export function defaultLinuxOutputDirectory() {
@@ -52,10 +51,8 @@ async function auditAppDirectory(appPath, version, runtimeVersion) {
   executable(main);
   executable(join(appPath, "chrome-sandbox"));
   const resources = join(appPath, "resources");
-  const asar = require("@electron/asar"), archive = requireFile(join(resources, "app.asar"));
-  const pkg = JSON.parse(asar.extractFile(archive, "package.json").toString("utf8"));
-  if (pkg.version !== version || pkg.main !== "./dist/src/main.js" || pkg.desktopName !== LINUX_DESKTOP_FILE) throw new Error("Packaged app identity/entrypoint mismatch");
-  if (!asar.extractFile(archive, "dist/preload.cjs").length) throw new Error("Missing sandboxed preload");
+  const pkg = auditDesktopEntries(resources);
+  if (pkg.version !== version || pkg.desktopName !== LINUX_DESKTOP_FILE) throw new Error("Packaged app identity mismatch");
   const renderer = readFileSync(requireFile(join(resources, "renderer/dist/index.html")), "utf8");
   if (!renderer.includes("Content-Security-Policy")) throw new Error("Packaged renderer has no CSP");
   requireFile(join(resources, "icon.png"));

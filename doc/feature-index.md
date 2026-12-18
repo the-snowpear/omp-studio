@@ -100,7 +100,8 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 | 发布 Runtime 复用 / 远程构建 | `.github/scripts/find-runtime.sh`、`.github/workflows/{runtime-artifacts,runtime-platform,release,release-platform,remote-environments}.yml`、`scripts/release-plan.mjs`；`package.json` 的 `build:remote` | 各平台独立准备签名 Runtime，桌面与 SSH 共用并立即打包；完整 Runtime 命中后在 Linux 搬运，不占目标平台 runner |
 | 发布下载 / 原生编译缓存 | `.github/actions/cache-{release-downloads,desktop-native,runtime-build}/action.yml`、`.github/actions/setup-native-build/action.yml`；`scripts/{native-artifact,find-native-artifact,release-cache,prune-build-cache,prune-release-caches,warm-release-tools,warm-desktop-native}.mjs`；`.github/workflows/release-cache.yml` | Linux 交叉编译 Studio 补丁后的 Rust 并按输入复用 `.node`；仅 main 写共享缓存，四桌面目标预热 Electron/node-pty；见 `docs/releasing.md` |
 | 沙箱 preload 构建回归 | `scripts/preload-bundle.mjs`、`scripts/preload-bundle.test.mjs`；`apps/desktop/src/ipc-validation.ts` | 禁止 bundle 外部加载 Node / Host 模块；production 检查执行 bundle 并验证桌面桥接挂载 |
-| 无付费调用 Electron E2E | `scripts/full-gui-e2e.mjs` | 隔离配置与工作区；签名握手、真实读取、预览操作、CDP 中文组合输入；证据输出 `outputs/full-gui-e2e/` |
+| 无付费调用 Electron E2E | `scripts/full-gui-e2e.mjs` | 隔离配置与工作区，覆盖签名握手、真实读取、预览操作、CDP 中文组合输入。`--startup-only` 检查首启，可加 `--early-session` 验证启动期间创建会话 |
+| 桌面安装包与 Host 完整性 | `scripts/audit-{installer,mac,linux,desktop}.mjs`、`scripts/host-bundle.mjs` | 各平台共用主入口、preload、PTY 服务和两个 Host 的检查。远端环境打包复用同一份 Host 与归档 Worker 摘要检查 |
 | 发布前审查 / 历史防坑 | `docs/release-review.md`、`docs/releasing.md`；记录 `docs/reviews/*-release-review.md` | 发布审查必读：workspace 锁文件升版、Runtime 能力哈希与 `studio.N` 同步、沙箱 preload 与 `0755` 执行位、预热错峰推 Tag 与原位重试 |
 
 > 命令与用法以 [`AGENTS.md`](../AGENTS.md) 的「验证」一节为准，这里只放文件落点。

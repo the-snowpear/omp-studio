@@ -62,8 +62,8 @@ async function mount(width: number) {
   const client = new StudioClientImpl(transport);
   clients.push(client);
   render(<App client={client} />);
-  await waitFor(() => expect(document.querySelector("#workbench")).not.toBeNull());
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+  await waitFor(() => expect(document.querySelector('#appRoot[aria-busy="false"] #workbench')).not.toBeNull());
+  await act(async () => { await vi.dynamicImportSettled(); });
 }
 
 function overlay(): string | null {
@@ -77,29 +77,35 @@ function sidebarPresented(): boolean {
   return document.querySelector<HTMLElement>('[aria-controls="sidebar"]')?.getAttribute("aria-expanded") === "true";
 }
 
-/** Open the titlebar View menu and click one region toggle. */
-async function toggleRegion(label: string) {
+async function openRegionMenu(label: string) {
   fireEvent.click(screen.getByRole("button", { name: "View" }));
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'))
-    .find((node) => node.textContent?.trim().startsWith(label));
-  expect(item, `View menu item "${label}"`).toBeTruthy();
-  fireEvent.click(item!);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  return screen.findByRole("menuitemcheckbox", { name: new RegExp("^" + label) });
 }
 
-function regionChecked(label: string): boolean {
-  return Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'))
-    .find((node) => node.textContent?.trim().startsWith(label))?.getAttribute("aria-checked") === "true";
+async function toggleRegion(label: string) {
+  const item = await openRegionMenu(label);
+  const show = item.getAttribute("aria-checked") !== "true";
+  fireEvent.click(item);
+  if (label === "Right sidebar") await waitFor(() => expect(sideShown()).toBe(show));
+  if (label === "Left sidebar") await waitFor(() => expect(sidebarPresented()).toBe(show));
 }
 
 async function checkRegionState(label: string): Promise<boolean> {
+  const item = await openRegionMenu(label);
+  const checked = item.getAttribute("aria-checked") === "true";
   fireEvent.click(screen.getByRole("button", { name: "View" }));
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  const checked = regionChecked(label);
-  fireEvent.click(screen.getByRole("button", { name: "View" }));
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await waitFor(() => expect(item.isConnected).toBe(false));
   return checked;
+}
+
+async function openGitTab() {
+  const panel = within(document.querySelector<HTMLElement>("#sidePanel")!);
+  fireEvent.click(await panel.findByRole("button", { name: /^Git Branches/ }));
+  return waitFor(() => {
+    const tab = document.querySelector<HTMLElement>('#sidePanel [data-dock-tab="git"]');
+    expect(tab).not.toBeNull();
+    return tab!;
+  });
 }
 
 it("shows the right sidebar from the View menu in a 640px window", async () => {
@@ -204,8 +210,7 @@ it("keeps left card headers grip-free, including tools moved into the sidebar", 
   expect(files.querySelector("[data-dock-drag]")).not.toBeNull();
 
   await toggleRegion("Right sidebar");
-  fireEvent.click(within(document.querySelector<HTMLElement>("#sidePanel")!).getByRole("button", { name: /^Git Branches/ }));
-  fireEvent.contextMenu(document.querySelector<HTMLElement>('#sidePanel [data-dock-tab="git"]')!);
+  fireEvent.contextMenu(await openGitTab());
   fireEvent.click(screen.getByRole("menuitem", { name: "Move to" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Left sidebar" }));
   const git = document.querySelector<HTMLElement>('#sidebar [data-dock-card="git"]')!;
@@ -218,7 +223,7 @@ it("keeps the right sidebar to one tab row and puts add next to the last tab", a
   await mount(1440);
   await toggleRegion("Right sidebar");
   expect(sideShown()).toBe(true);
-  fireEvent.click(within(document.querySelector<HTMLElement>("#sidePanel")!).getByRole("button", { name: /^Git Branches/ }));
+  await openGitTab();
   const right = document.querySelector<HTMLElement>("#sidePanel .dock-group-region-right")!;
   // The region label row is gone; the tab row is the panel header.
   expect(right.querySelector(":scope > .dock-region-toolbar")).toBeNull();
@@ -229,15 +234,10 @@ it("keeps the right sidebar to one tab row and puts add next to the last tab", a
   expect(add.closest('[role="tablist"]')).toBeNull();
   expect(add.previousElementSibling).toBe(strip.querySelector('[role="tablist"]'));
 
-  const menuItems = () => Array.from(document.querySelectorAll<HTMLElement>('[data-dock-menu="popup"] button[role="menuitem"]'));
   expect(strip.querySelector('.dock-menu-button:not(.dock-tab-add)'), "no separate More button").toBeNull();
   fireEvent.contextMenu(strip);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-  fireEvent.click(menuItems().find(node => node.textContent?.trim() === "Add tool")!);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-  expect(menuItems().some(node => node.textContent?.trim().startsWith("Terminal")), "Add tool lists the tools").toBe(true);
-
-  fireEvent.click(menuItems().find(node => node.textContent?.trim() === "Hide right sidebar")!);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-  expect(sideShown()).toBe(false);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Add tool" }));
+  expect(await screen.findByRole("menuitem", { name: /^Terminal/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Hide right sidebar" }));
+  await waitFor(() => expect(sideShown()).toBe(false));
 });
