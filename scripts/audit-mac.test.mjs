@@ -148,6 +148,34 @@ test("an Intel audit checks the architecture inside both the DMG and ZIP", async
   await assert.rejects(() => auditMacOutput(intel.out, { ...zip.options, arch: "x64" }), /Runtime platform darwin-arm64 does not match target darwin-x64/u);
 });
 
+test("the DMG and ZIP copies keep the node-pty target and the Runtime signature", async (t) => {
+  const intel = await bundle("x64");
+  t.after(() => rmSync(intel.out, { recursive: true, force: true }));
+
+  // DMG copy carries an arm64 pty.node while the unpacked app is x64.
+  const foreignRoot = mkdtempSync(join(tmpdir(), "omp-mac-foreign-pty-"));
+  t.after(() => rmSync(foreignRoot, { recursive: true, force: true }));
+  const foreignPtyApp = join(foreignRoot, "OMP Studio.app");
+  cpSync(intel.app, foreignPtyApp, { recursive: true });
+  write(join(foreignPtyApp, "Contents", "Resources", "app.asar.unpacked", "node_modules", "node-pty", "prebuilds", "darwin-x64", "pty.node"), machO("arm64"));
+  const dmg = harness(intel.app, { dmgApp: foreignPtyApp });
+  await assert.rejects(() => auditMacOutput(intel.out, { ...dmg.options, arch: "x64" }), /pty\.node is not x64/u);
+
+  // ZIP copy's spawn-helper loses its execute bit (the restore scratch dir is omp-mac-zip-*).
+  const zip = harness(intel.app);
+  const zipOptions = {
+    ...zip.options,
+    modeOf: (path) => (path.includes("omp-mac-zip-") && path.endsWith("spawn-helper") ? 0o100644 : zip.options.modeOf(path)),
+  };
+  await assert.rejects(() => auditMacOutput(intel.out, { ...zipOptions, arch: "x64" }), /spawn-helper is not executable/u);
+
+  // ZIP copy's Runtime omp fails its own codesign check.
+  const omp = harness(intel.app, {
+    fail: (file, args) => file === "/usr/bin/codesign" && args[0] === "--verify" && args[1] === "--strict" && String(args[2]).includes("omp-mac-zip-"),
+  });
+  await assert.rejects(() => auditMacOutput(intel.out, { ...omp.options, arch: "x64" }), /--verify --strict .*omp failed/u);
+});
+
 test("standalone audit normalizes explicit architecture values and rejects an empty override", (t) => {
   const out = mkdtempSync(join(tmpdir(), "omp-audit-cli-"));
   t.after(() => rmSync(out, { recursive: true, force: true }));
