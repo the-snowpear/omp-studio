@@ -131,6 +131,20 @@ describe("mergeSlashCatalogWithManifest", () => {
     });
   });
 
+  it("passes disk and clipboard images in order to BTW instead of a path the side turn cannot expand", () => {
+    const image = (id: string, path?: string) => ({
+      type: "chip" as const, chip: { id, kind: "image" as const, label: id, ...(path && { path }),
+        image: { type: "image" as const, mimeType: "image/png" as const, data: id } },
+    });
+    const question = snapshotFromDoc({ nodes: [
+      { type: "text", value: "/btw compare " }, image("YQ==", "photos/first.png"), { type: "text", value: " " }, image("Yg=="),
+    ] });
+    expect(planComposerSend(question, undefined, false)).toMatchObject({
+      kind: "execute", args: "compare [图1] [图2]", images: [{ data: "YQ==" }, { data: "Yg==" }],
+    });
+    expect(question.text).toBe("/btw compare @photos/first.png [图1]");
+  });
+
   it("keeps dynamic command attachments as a typed document only on a supporting Runtime", () => {
     const draft = snapshotFromDoc({ nodes: [
       { type: "text", value: "/review explain " },

@@ -53,6 +53,57 @@ it("keeps a receipt-ahead BTW running and cancellable while browsing another top
  await act(async () => { await result.current.abort(); });
  expect(client.command).toHaveBeenCalledWith("btw.abort", { ephemeralId: "new-running-round" });
 });
+it("keeps an inline topic selected and releases the busy state after an earlier question is accepted", async () => {
+  let finish!: (value: unknown) => void;
+  vi.mocked(waitReceipt).mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  vi.mocked(invokeUpgrade).mockImplementation(async (_client, kind) => {
+    if (kind === "btw.history.list") return { sessionId: "parent", topics: [] };
+    if (kind === "btw.history.read") return { sessionId: "parent", topicId: "other", turns: [
+      { question: "second", answer: "other answer", status: "complete", createdAt: 1, updatedAt: 2 },
+    ] };
+    throw Error(kind);
+  });
+  const client = { command: vi.fn().mockResolvedValue({ requestId: "ask" }) } as unknown as StudioClient;
+  const { result } = renderHook(() => useBtwSession({ snapshot: null, client, preview: false, sessionId: "parent", canCommand: true }));
+  let accepted!: Promise<boolean>;
+  await act(async () => { accepted = result.current.ask("first", true); });
+  expect(result.current.pending).toBe(true);
+  await act(async () => { await result.current.selectTopic?.("other"); });
+  await act(async () => {
+    finish({ topicId: "first", ephemeralId: "sent", status: "running" });
+    await accepted;
+  });
+  expect(result.current.pending).toBe(false);
+  expect(result.current.snapshot?.text).toBe("other answer");
+  expect(result.current.selectedTopicId).toBe("other");
+  expect(await accepted).toBe(true);
+});
+
+it("updates the original injection after visiting another topic while the receipt was pending", async () => {
+  const injection = { id: "live:0", before: "", after: "", text: "note", state: "ready" as const };
+  const snapshot = { ephemeralId: "now", topicId: "live", status: "completed" as const, text: "reply", injection };
+  let finish!: (value: unknown) => void;
+  vi.mocked(waitReceipt).mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  vi.mocked(invokeUpgrade).mockImplementation(async (_client, kind, payload) => {
+    if (kind === "btw.history.list") return { sessionId: "parent", topics: [] };
+    if (kind === "btw.history.read" && "topicId" in payload) return { sessionId: "parent", topicId: payload.topicId, turns: [
+      { question: "question", answer: "reply", status: "complete", createdAt: 1, updatedAt: 2 },
+    ] };
+    throw Error(kind);
+  });
+  const client = { command: vi.fn().mockResolvedValue({ requestId: "send" }) } as unknown as StudioClient;
+  const { result } = renderHook(() => useBtwSession({ snapshot, client, preview: false, sessionId: "parent", canCommand: true }));
+  await waitFor(() => expect(result.current.selectedTopicId).toBe("live"));
+  let sent!: Promise<void>;
+  await act(async () => { sent = result.current.inject!("live:0"); });
+  expect(result.current.snapshot?.injection?.state).toBe("sending");
+  await act(async () => { await result.current.selectTopic?.("other"); });
+  await act(async () => { finish({ sent: true }); await sent; });
+  expect(result.current.selectedTopicId).toBe("other");
+  await act(async () => { await result.current.selectTopic?.("live"); });
+  expect(result.current.snapshot?.injection?.state).toBe("sent");
+});
+
 for (const status of ["cancelled", "error", "interrupted"] as const) {
  it(`continues ${status} BTW history with its images without replacing it with a new topic`, async () => {
   const image = { type: "image" as const, mimeType: "image/png" as const, data: "aW1hZ2U=" };

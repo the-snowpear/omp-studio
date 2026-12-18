@@ -116,7 +116,7 @@ import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerRunningForTarget, promptTargetChanged } from "../composer/dispatch";
 import { beginQueueEdit, cancelQueueEdit, commitQueueEdit, parkQueueEdit, switchQueueEdit, type QueueEditState } from "../composer/queueEdit";
 import { createLocalSessionMentionSearch, createWorkspaceFileIndex, followWorkspaceFileIndex, loadAbsoluteFileMentions, loadDraftModelMentions, loadMentions, loadSkillCandidates, previewAbsoluteFileMentions, previewMentions, previewSessionMentions, previewSkillCandidates, workspaceDirectoryLister } from "../composer/mentions";
-import { snapshotFromDoc, snapshotFromText, snapshotIsEmpty } from "../composer/serialize";
+import { sideQuestionInput, snapshotFromDoc, snapshotFromText, snapshotIsEmpty } from "../composer/serialize";
 import { useComposerDraft } from "../composer/useComposerDraft";
 import { flushSync } from "react-dom";
 import { emptySnapshot, fileLabel, type ComposerNode, type ComposerSnapshot } from "../composer/types";
@@ -2072,7 +2072,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       }
       if (isSessionModeCommand(plan.command) && !plan.args.trim()) {
         chooseIntent(plan.command.name as TurnPreferences["mode"]);
-      } else if (!await runSlashCommand(plan.command, plan.args, payload.images, plan.prompt, options?.asFollowUp)) return false;
+      } else if (!await runSlashCommand(plan.command, plan.args, plan.images ?? payload.images, plan.prompt, options?.asFollowUp)) return false;
       clearSubmitted();
       return true;
     }
@@ -2233,7 +2233,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return;
     }
     if (input?.kind === "btw") {
-      const question = input.body;
+      const side = sideQuestionInput(payload.doc, zh);
+      if ("error" in side) { setComposerError(side.error); return; }
+      const question = side.text.slice(input.prefix.length).trim();
       if (!question) return;
       if (!preview && selectedSessionId === undefined && (snapshot === undefined || draftPresetEditable)) {
         ensureNewSession?.(draftPreset);
@@ -2252,16 +2254,18 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       }
       const anchorItemId = convoRef.current.state.items.at(-1)?.itemId ?? "";
       const scope = runWindowKey;
-      const ok = await sessionWait(() => btwSession.ask(question, true, [...payload.images], undefined, topicId => {
+      const ok = await sessionWait(() => btwSession.ask(question, true, side.images, undefined, topicId => {
         setBtwAnchors(old => [...old, { topicId, question, anchorItemId, scope }]);
       }));
-      if (ok && draftLive.current.text === payload.text) replaceDraft(emptySnapshot());
+      if (ok && sameDraft(draftLive.current, payload)) replaceDraft(emptySnapshot());
       return;
     }
     if (asideEligible(payload) && plan.kind === "prompt" && payload.text.trim() && btwSession.askAside) {
       const anchorItemId = convoRef.current.state.items.at(-1)?.itemId ?? "";
       const scope = runWindowKey;
-      const ok = await sessionWait(() => btwSession.askAside!(payload.text, [...payload.images], topicId => {
+      const side = sideQuestionInput(payload.doc, zh);
+      if ("error" in side) { setComposerError(side.error); return; }
+      const ok = await sessionWait(() => btwSession.askAside!(side.text, side.images, topicId => {
         setBtwAnchors(old => old.some(note => note.topicId === topicId) ? old
           : [...old, { topicId, working: true, question: payload.text, anchorItemId, scope }]);
       }));

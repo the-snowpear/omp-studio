@@ -7,7 +7,7 @@
 import type { CommandName, ThreadId } from "@omp-studio/client-contract";
 import type { CommandSource, OperatorCommandManifest, OperatorCommandManifestEntry } from "@omp-studio/studio-protocol";
 
-import { snapshotFromDoc, snapshotIsEmpty } from "./serialize";
+import { sideQuestionInput, snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import { argumentProblem, parseSlashDraft, slashArguments } from "./slashDraft";
 export { parseSlashDraft, type SlashDraft } from "./slashDraft";
 import { frecencyScore, readFrecency, sortByFrecency, type FrecencyTable } from "./commandFrecency";
@@ -984,7 +984,7 @@ export type SlashSendPlan =
   | { readonly kind: "blocked"; readonly reason: string }
   | { readonly kind: "prompt"; readonly snapshot: ComposerSnapshot }
   | { readonly kind: "follow-up"; readonly snapshot: ComposerSnapshot }
-  | { readonly kind: "execute"; readonly command: StudioSlashCommand; readonly args: string; readonly prompt?: ComposerSnapshot }
+  | { readonly kind: "execute"; readonly command: StudioSlashCommand; readonly args: string; readonly prompt?: ComposerSnapshot; readonly images?: ComposerSnapshot["images"] }
   | {
       readonly kind: "apply-then-prompt";
       readonly apply: readonly SlashApply[];
@@ -1096,9 +1096,15 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
     }
     const control = isModeControlArgs(command, draft.args);
     const consumesPrompt = command.select === "chip" && !control;
-    const acceptsImages = command.name === "btw" || command.side;
-    if (references.length && !consumesPrompt && command.name !== "queue" &&
-        !(acceptsImages && references.every(node => node.chip.kind === "image" && node.chip.image))) {
+    if (references.length && (command.typed?.name === "btw.ask" || command.side)) {
+      const question = sideQuestionInput(peeled.snapshot.doc, zh);
+      if ("error" in question) return { kind: "blocked", reason: question.error };
+      return { kind: "execute", command, args: slashArguments(question.text, draft.end), images: question.images };
+    }
+    if (references.length && command.typed?.name === "queue.enqueue") {
+      return { kind: "follow-up", snapshot: stripLeadingSlashCommand(peeled.snapshot, draft.name) };
+    }
+    if (references.length && !consumesPrompt) {
       return { kind: "blocked", reason: zh ? "请先移除附件，再执行此指令。" : "Remove attachments to run this command." };
     }
     if (command.select === "chip") {
@@ -1111,9 +1117,6 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
       return { kind: "apply-then-prompt", apply, snapshot: next };
     }
 
-    if (command.name === "queue" && references.length) {
-      return { kind: "follow-up", snapshot: stripLeadingSlashCommand(peeled.snapshot, draft.name) };
-    }
     return { kind: "execute", command, args };
   }
 

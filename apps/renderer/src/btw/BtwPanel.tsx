@@ -6,7 +6,7 @@ import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer"
 import { DictationControl } from "../composer/DictationControl";
 import type { ComposerSnapshot } from "../composer/types";
 import { emptySnapshot, IMAGE_MIME_TYPES } from "../composer/types";
-import { snapshotIsEmpty, snapshotFromTextAndImages } from "../composer/serialize";
+import { sideQuestionInput, snapshotIsEmpty, snapshotFromTextAndImages } from "../composer/serialize";
 import type { BtwHistoryTurn, PromptImageInput } from "@omp-studio/client-contract";
 import { Icon } from "../icons";
 import { ContentView, UserContentView } from "../content";
@@ -168,7 +168,7 @@ function HistoryStatus({ status }: { status: BtwHistoryTurn["status"] }) {
 }
 
 function BtwComposer({ session, visible, composer, onCancel }: { session: BtwSessionApi; visible: boolean; composer: RefObject<ChipComposerHandle | null>; onCancel: () => void }) {
-  const { t } = useI18n(); const inputId = useId();
+  const { t, resolvedLanguage } = useI18n(); const inputId = useId();
   const [fallbackDraft, setFallbackDraft] = useState<ComposerSnapshot>(emptySnapshot);
   const [inputError, setInputError] = useState<string>();
   const [preparing, setPreparing] = useState(false);
@@ -195,7 +195,13 @@ function BtwComposer({ session, visible, composer, onCancel }: { session: BtwSes
       const api = latestSession.current;
       const current = composer.current?.getSnapshot() ?? draft;
       if (snapshotIsEmpty(current) || api.pending || api.running || api.canAsk === false) return;
-      if (await api.ask(current.text, false, [...current.images])) { composer.current?.clear(); api.setDraft(""); }
+      const input = sideQuestionInput(current.doc, resolvedLanguage === "zh");
+      if ("error" in input) { setInputError(input.error); return; }
+      const submitted = localDraft.current;
+      if (await api.ask(input.text, false, input.images) && localDraft.current === submitted) {
+        composer.current?.clear();
+        api.setDraft("");
+      }
     } finally { submitting.current = false; setPreparing(false); }
   };
   const onSubmit = (event: FormEvent) => { event.preventDefault(); void submit(); };

@@ -63,7 +63,7 @@ function InlineNote({ anchor, session, openPanel }: { anchor: BtwAnchor; session
         </div> : null}
         <BtwConversationActions key={session.conversation?.revision} session={session} />
         {session.error && <p role="alert" className="btw-error small">{session.error}</p>}
-        <form className="btw-inline-follow" onSubmit={event => { event.preventDefault(); void session.ask(followUp).then(ok => { if (ok) setFollowUp(""); }); }}>
+        <form className="btw-inline-follow" onSubmit={event => { event.preventDefault(); void session.ask(followUp).then(ok => { if (ok) setFollowUp(current => current === followUp ? "" : current); }); }}>
           <input aria-label={zh ? "追问" : "Follow-up"} placeholder={zh ? "继续追问，不打断主对话…" : "Ask a follow-up without interrupting…"} value={followUp} onChange={event => setFollowUp(event.target.value)} />
           <button type="submit" className="btw-inline-send" aria-label={zh ? "追问" : "Follow-up"} data-tip={zh ? "追问" : "Follow-up"} disabled={!followUp.trim() || !session.canAsk}><Icon name="arrow-u" extra="sm" /></button>
         </form>

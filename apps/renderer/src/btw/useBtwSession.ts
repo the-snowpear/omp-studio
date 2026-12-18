@@ -135,6 +135,8 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   const demoSequence = useRef(0);
   const [newTopicDraft, setNewTopicDraft] = useState(false);
   const selectionGeneration = useRef(0);
+  // Browsing another topic only invalidates the view. A command receipt still belongs to this session.
+  const sessionGeneration = useRef(0);
   const seenRoundRef = useRef<string | null>(null);
   const expectedRoundRef = useRef<string | null>(null);
   const refreshHistory = useCallback(async (activate = true) => {
@@ -186,7 +188,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     pendingRef.current = false; setPending(false);
     newTopic(); setTopics([]); setInjectionStates({}); setTransfers({}); setBranchToken(null); setTokenEphemeralId(null);
     setDemoSnapshot(undefined); demoHistory.current = createBtwPreviewHistory(zhRef.current); setNewTopicDraft(false);
-    return () => { selectionGeneration.current++; };
+    return () => { selectionGeneration.current++; sessionGeneration.current++; };
   }, [input.client, input.sessionId, input.preview]);
   useEffect(() => {
     if (prevZhRef.current === zh) return;
@@ -363,6 +365,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
       }
       if (pendingRef.current) return false;
       const generation = selectionGeneration.current;
+      const owner = sessionGeneration.current;
       pendingRef.current = true;
       setPending(true);
       setError(undefined);
@@ -376,7 +379,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
           const previous = snapshot;
           if (!previous || previous.status === "running") throw new Error(tRef.current("runtimeUpgrade.btwWait"));
           const outcome = await invokeUpgrade(input.client, "btw.followUp", { topicId: selectedTopicId, question: trimmed, ...(images?.length ? { images } : {}) });
-          if (generation !== selectionGeneration.current) return false;
+          if (generation !== selectionGeneration.current) return owner === sessionGeneration.current;
           const previousIndex = previous.turnIndex ?? Math.max(0, turns.length - (turns.at(-1)?.answer === previous.text ? 1 : 0));
           const previousTurns = [...turns.slice(0, previousIndex), { question: previous.question ?? question, images: questionImages, answer: previous.text, status: (previous.ephemeralId.startsWith("history:") ? turns[previousIndex]?.status : undefined) ?? (previous.status === "completed" ? "complete" as const : previous.status === "failed" ? "error" as const : "cancelled" as const), createdAt: turns[previousIndex]?.createdAt ?? startedAt ?? Date.now(), updatedAt: turns[previousIndex]?.updatedAt ?? Date.now(), ...(previous.error ? { error: previous.error.message } : {}) }];
           setTurns(previousTurns); setQuestionImages(images ?? []);
@@ -385,9 +388,10 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
           return true;
         }
         const outcome = await dispatch<BtwAskOutcome>("btw.ask", { question: working ? text : trimmed, ...(working && {working: true as const}), ...(images?.length ? { images } : {}), ...(command ? { command } : {}) });
-        if (generation !== selectionGeneration.current) return false;
+        if (owner !== sessionGeneration.current) return false;
         const topicId = outcome.topicId ?? outcome.ephemeralId;
         onTopic?.(topicId);
+        if (generation !== selectionGeneration.current) return true;
         setSelectedTopicId(historyAvailable ? topicId : null);
         if (outcome.queued) return true;
         if (selectedTopicId !== topicId) setTurns([]);
@@ -407,7 +411,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, zhRef.current ? "BTW 提问失败" : "Failed to ask BTW"));
         return false;
       } finally {
-        if (generation === selectionGeneration.current) { pendingRef.current = false; setPending(false); }
+        if (owner === sessionGeneration.current) { pendingRef.current = false; setPending(false); }
       }
     },
     [dispatch, input.canCommand, input.preview, input.client, input.prepareTarget, input.sessionId, input.targetActive, selectedTopicId, historyAvailable, snapshot, turns, question, questionImages, startedAt, marks],
@@ -431,6 +435,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     const id = expectedRoundRef.current ?? live?.ephemeralId;
     if (id === undefined) return;
     const generation = selectionGeneration.current;
+    const owner = sessionGeneration.current;
     pendingRef.current = true; setPending(true);
     try {
       await dispatch("btw.abort", { ephemeralId: id });
@@ -438,7 +443,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
       setError(undefined);
     } catch (cause) {
       if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, zhRef.current ? "中止失败" : "Failed to abort"));
-    } finally { if (generation === selectionGeneration.current) { pendingRef.current = false; setPending(false); } }
+    } finally { if (owner === sessionGeneration.current) { pendingRef.current = false; setPending(false); } }
   }, [dispatch, input.preview, live, question, questionImages, selectedTopicId, marks]);
 
   const branch = useCallback(async () => {
@@ -449,6 +454,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     if (activeToken === null || pendingRef.current) return;
     const generation = selectionGeneration.current;
     const onBranched = input.onBranched;
+    const owner = sessionGeneration.current;
     pendingRef.current = true;
     setPending(true);
     try {
@@ -472,7 +478,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     } catch (cause) {
       if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, zhRef.current ? "分支失败" : "Failed to branch"));
     } finally {
-      if (generation === selectionGeneration.current) { pendingRef.current = false; setPending(false); }
+      if (owner === sessionGeneration.current) { pendingRef.current = false; setPending(false); }
     }
   }, [activeToken, dispatch, input.preview, input.onBranched, roundId, marks]);
 
@@ -492,21 +498,26 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   const inject = async (id = snapshot?.injection?.id) => {
     if (!id || !injectionAvailable || injectionStates[id] === "sending" || injectionStates[id] === "sent") return;
     const generation = selectionGeneration.current;
-    setError(undefined); setInjectionStates(current => ({ ...current, [id]: "sending" }));
+    const owner = sessionGeneration.current;
+    setError(undefined);
+    setInjectionStates(current => ({ ...current, [id]: "sending" }));
+    let sent = false;
     try {
       if (!input.preview) {
         await input.prepareTarget?.();
         if (generation !== selectionGeneration.current) return;
-        if (!input.client || !input.sessionId) throw new Error("BTW target unavailable");
+        if (!input.client || !input.sessionId) throw new Error(tRef.current("btw.unavailable"));
         const handle = await input.client.command("btw.inject", { sessionId: input.sessionId, injectId: id });
         await waitReceipt(input.client, handle.requestId);
       }
-      if (generation === selectionGeneration.current) {
-        setInjectionStates(current => ({ ...current, [id]: "sent" }));
-        setTurns(current => current.map(turn => turn.injection?.id === id ? { ...turn, injection: { ...turn.injection, state: "sent" } } : turn));
-      }
+      sent = true;
     } catch (cause) {
-      if (generation === selectionGeneration.current) { setInjectionStates(current => ({ ...current, [id]: "ready" })); setError(hostErrorMessage(cause, zhRef.current ? "注入失败，请重试" : "Injection failed; retry")); }
+      if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, zhRef.current ? "注入失败，请重试" : "Injection failed; retry"));
+    } finally {
+      if (owner === sessionGeneration.current) {
+        setInjectionStates(current => ({ ...current, [id]: sent ? "sent" : "ready" }));
+        if (sent) setTurns(current => current.map(turn => turn.injection?.id === id ? { ...turn, injection: { ...turn.injection, state: "sent" } } : turn));
+      }
     }
   };
 
@@ -525,6 +536,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   const steer = async () => {
     if (!conversation || !snapshot?.topicId || transfer !== "ready" || pending || running) return;
     const { revision } = conversation;
+    const owner = sessionGeneration.current;
     const generation = selectionGeneration.current;
     setError(undefined);
     setTransfers(previous => ({ ...previous, [revision]: "sending" }));
@@ -534,13 +546,13 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         if (generation !== selectionGeneration.current || !input.client || !input.sessionId) return;
         await invokeUpgrade(input.client, "btw.history.steer", { sessionId: input.sessionId, topicId: snapshot.topicId, revision });
       }
-      setTransfers(previous => ({ ...previous, [revision]: "sent" }));
+      if (owner === sessionGeneration.current) setTransfers(previous => ({ ...previous, [revision]: "sent" }));
     } catch (cause) {
       if (generation === selectionGeneration.current) {
         setError(hostErrorMessage(cause, zhRef.current ? "转交失败，请重试" : "Could not send the conversation. Try again."));
       }
     } finally {
-      setTransfers(previous => {
+      if (owner === sessionGeneration.current) setTransfers(previous => {
         if (previous[revision] !== "sending") return previous;
         const { [revision]: _pending, ...rest } = previous;
         return rest;
