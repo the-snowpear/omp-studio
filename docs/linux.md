@@ -59,7 +59,7 @@ AppImage 退出后删除该文件即可。两种方式都保留用户配置、�
 
 在有图形会话的 Linux 桌面上准备：
 
-- Node.js 22+ 和 npm（CI 使用 Node 24）、Git。
+- Node.js、npm 和 Git。建议与 CI 一样使用 Node.js 24（至少 24.15.0），也支持 22.22.2 及以上的 22.x 和 Node.js 26 及以上版本。
 - Python 3、make、C/C++ 编译器，供 `node-pty` 构建原生终端模块。
 - Electron 所需的 GTK、NSS、GBM、ALSA 等系统库；具体包名以发行版为准。
 - `xdg-utils`，用于在系统浏览器、文件管理器中打开链接和文件位置。

@@ -17,10 +17,8 @@ test("Electron can launch the production archive Worker from an asar package", {
   const temporary = await mkdtemp(join(tmpdir(), "studio-worker-asar-")), source = join(temporary, "app"), sessionsRoot = join(temporary, "sessions");
   const packages = join(source, "node_modules", "@omp-studio");
   const host = join(packages, "studio-host");
-  await mkdir(join(host, "dist", "src"), { recursive: true }); await mkdir(sessionsRoot);
-  for (const name of ["session-archive-pool", "session-archive-worker", "session-archive-reader", "session-catalog", "gzip-file", "workspace-path", "shared-read"]) {
-    await cp(join(root, "packages/studio-host/dist/src", `${name}.js`), join(host, "dist/src", `${name}.js`));
-  }
+  await mkdir(sessionsRoot);
+  await cp(join(root, "packages/studio-host/dist/src"), join(host, "dist/src"), { recursive: true });
   await writeFile(join(host, "package.json"), JSON.stringify({ type: "module" }));
   await cp(join(root, "packages/studio-protocol"), join(packages, "studio-protocol"), { recursive: true, filter: path => !/[\\/]node_modules(?:[\\/]|$)/.test(path) && !/[\\/]test(?:[\\/]|$)/.test(path) });
   await writeFile(join(sessionsRoot, "session.jsonl"), JSON.stringify({ type: "session", version: 3, id: "asar", cwd: temporary }) + "\n" + JSON.stringify({ type: "message", id: "m1", parentId: null, message: { role: "user", content: "Packaged archive" } }) + "\n");

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createPackage } from "@electron/asar";
-import { finished } from "node:stream/promises";
 import { writeDesktopApp } from "./fixtures/desktop-app.mjs";
 import { auditDesktopEntries } from "./audit-desktop.mjs";
 
@@ -79,7 +78,7 @@ test("Windows rejects a packaged desktop with no shared Host even when the prelo
   const app = join(output, "source");
   writeDesktopApp(app);
   await rename(join(app, "dist/web-host"), join(output, "excluded"));
-  await finished(await createPackage(app, join(resources, "app.asar")));
+  await createPackage(app, join(resources, "app.asar"));
   assert.throws(() => auditInstallerOutput(output), /dist\/web-host\/host\.mjs/u);
 });
 

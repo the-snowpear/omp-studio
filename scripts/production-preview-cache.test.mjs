@@ -171,13 +171,21 @@ test("the production launcher builds once, reuses it, and rebuilds when source c
   await put(root, "apps/renderer/src/App.tsx", "source");
   await put(root, "apps/desktop/package.json", JSON.stringify({ main: "launch.cjs" }));
   await put(root, "apps/desktop/launch.cjs", `require('node:fs').appendFileSync('launch-count.txt','1');`);
-  await put(root, "node_modules/electron/package.json", "{}");
+  // The npm package materializes dist on first import, before cache inspection.
+  await put(root, "node_modules/electron/package.json", JSON.stringify({ main: "index.cjs" }));
+  await put(root, "node_modules/electron/index.cjs", `
+const fs = require("node:fs"), path = require("node:path");
+const exe = path.join(__dirname, "dist", "electron.exe");
+if (!fs.existsSync(exe)) {
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  fs.copyFileSync(process.execPath, exe);
+}
+module.exports = exe;
+`);
   await put(root, "node_modules/.bin/tsc.cmd", "");
   await put(root, "node_modules/.bin/vite.cmd", "");
-  await mkdir(join(root, "node_modules/electron/dist"), { recursive: true });
   await mkdir(join(root, "node_modules/electron-winstaller/vendor"), { recursive: true });
   await mkdir(join(root, "apps/desktop/resources"), { recursive: true });
-  await copyFile(process.execPath, join(root, "node_modules/electron/dist/electron.exe"));
   await copyFile(join(repo, "node_modules/electron-winstaller/vendor/rcedit.exe"), join(root, "node_modules/electron-winstaller/vendor/rcedit.exe"));
   await copyFile(join(repo, "apps/desktop/resources/icon.ico"), join(root, "apps/desktop/resources/icon.ico"));
   await mkdir(join(root, "scripts"));

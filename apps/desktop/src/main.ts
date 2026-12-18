@@ -40,9 +40,9 @@ import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
  * context is just a transport plus a coarse availability status.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
 import { registerServiceDefinitionsIpc } from "./chrome-services.js";
-import { ServiceDefinitionStore } from "./service-definitions.js";
+import { ServiceDefinitionStore, type SecretCodec } from "./service-definitions.js";
 import { localMemoryCredentialProvider, MemoryCredentialStore } from "./memory-credentials.js";
 import { registerMemoryCredentialIpc } from "./memory-credentials-ipc.js";
 import { activeArtifactLibrary, activeMediaDirectory, activeProfileDirectory } from "./artifact-library.js";
@@ -306,10 +306,12 @@ export async function main(): Promise<void> {
   let updateCoordinator: UpdateCoordinator | undefined;
   let pushStartup: ((snapshot: StartupSnapshot) => void) | undefined;
   const startupProgress = createStartupProgress(snapshot => pushStartup?.(snapshot));
-  const memoryCredentials = new MemoryCredentialStore(join(app.getPath("userData"), "hindsight-credentials.enc"), {
-    available: () => safeStorage.isEncryptionAvailable(),
-    encrypt: value => safeStorage.encryptString(value), decrypt: value => safeStorage.decryptString(value),
-  });
+  const secretCodec: SecretCodec = {
+    available: () => safeStorage.isAsyncEncryptionAvailable(),
+    encrypt: value => safeStorage.encryptStringAsync(value),
+    decrypt: async value => (await safeStorage.decryptStringAsync(value)).result,
+  };
+  const memoryCredentials = new MemoryCredentialStore(join(app.getPath("userData"), "hindsight-credentials.enc"), secretCodec);
   const hostFactory = createSharedDesktopHostFactory({
     executable: process.execPath,
     entry: join(app.getAppPath(), "dist", "web-host", "host.mjs"),
@@ -1115,10 +1117,7 @@ export async function main(): Promise<void> {
       },
     });
     const disposeServiceDefinitions = registerServiceDefinitionsIpc({ ipcMain, isTrustedSender: isTrustedLocalSender,
-      store: new ServiceDefinitionStore(join(app.getPath("userData"), "service-definitions.enc"), {
-        available: () => safeStorage.isEncryptionAvailable(),
-        encrypt: value => safeStorage.encryptString(value), decrypt: value => safeStorage.decryptString(value),
-      }),
+      store: new ServiceDefinitionStore(join(app.getPath("userData"), "service-definitions.enc"), secretCodec),
     });
     const disposeProfile = registerChromeProfileIpc({ isTrustedSender });
     const disposeArtifacts = registerArtifactIpc({
@@ -1169,11 +1168,16 @@ export async function main(): Promise<void> {
       },
       isTrustedSender,
       actions: {
-        copyImageToClipboard(bytes) {
+        async copyImageToClipboard(bytes) {
           const image = nativeImage.createFromBuffer(Buffer.from(bytes));
           if (image.isEmpty()) return false;
-          clipboard.writeImage(image);
-          return true;
+          const png = new Blob([image.toPNG()], { type: "image/png" });
+          try {
+            await clipboard.write([new ClipboardItem({ "image/png": png })]);
+            return true;
+          } catch {
+            return false;
+          }
         },
         async showSaveDialog(sender, options) {
           const owner = BrowserWindow.fromWebContents(sender as WebContents);

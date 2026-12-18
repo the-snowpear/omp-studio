@@ -12,7 +12,7 @@ development](linux.md) for package requirements, sandbox setup and source builds
 
 ## Requirements
 
-- Node.js 22 or newer, with npm
+- Node.js with npm. We recommend Node.js 24 LTS from 24.15.0. Node.js 22.x from 22.22.2 and Node.js 26 or later also work.
 - Git (clone with submodules)
 - [Bun](https://bun.sh) (OMP vendor workspace)
 - For a real Runtime: MSVC Build Tools + Rust, via `npm run omp:install-deps`

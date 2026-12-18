@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { finished } from "node:stream/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createPackage } from "@electron/asar";
 
 import { auditMacOutput } from "./audit-mac.mjs";
 import { writeDesktopApp } from "./fixtures/desktop-app.mjs";
 import { MAC_USAGE_DESCRIPTIONS, MAC_USAGE_DESCRIPTIONS_ZH, buildPlist, infoPlistStrings } from "./mac-bundle.mjs";
 
-const require = createRequire(import.meta.url);
 const VERSION = "9.9.9";
 const RUNTIME = "18.2.5-studio.99";
 
@@ -55,10 +53,7 @@ async function bundle(arch = "arm64", { omitWebHost = false } = {}) {
   const appSource = join(out, "app-source");
   writeDesktopApp(appSource);
   if (omitWebHost) rmSync(join(appSource, "dist", "web-host", "host.mjs"));
-  // asar 3.4.1 resolves with an ended WriteStream before its buffered bytes
-  // finish writing. Reading immediately can yield a zero-filled package.json.
-  const archive = await require("@electron/asar").createPackage(appSource, join(resources, "app.asar"));
-  await finished(archive);
+  await createPackage(appSource, join(resources, "app.asar"));
   rmSync(appSource, { recursive: true, force: true });
 
   write(join(resources, "renderer", "dist", "index.html"), '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'">');

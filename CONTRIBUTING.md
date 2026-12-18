@@ -29,13 +29,16 @@ npm run check
 ```
 
 Windows, Apple Silicon macOS and Linux x64 have native desktop packaging
-commands (see [Linux setup](docs/linux.md) for its AppImage / deb build). Node.js 22+ is required for development. Building the
+commands (see [Linux setup](docs/linux.md) for its AppImage / deb build).
+Use Node.js 24 LTS from 24.15.0 for development. See the [build requirements](docs/development.md)
+for other supported Node.js versions. Building the
 managed Runtime also needs Bun, Rust and a native C/C++ toolchain for the target
 platform; the Runtime development documentation records the pinned versions.
 
-The root `mermaid` development dependency mirrors the renderer's version so
-npm 11 applies the root KaTeX override when updating a cached workspace tree.
-Keep the two Mermaid declarations aligned; rendering continues to use Mermaid 11.
+Keep the root development dependencies `mermaid` and `electron-updater` aligned
+with the renderer and desktop declarations respectively. These mirrors let npm 11
+apply the KaTeX and semver overrides when refreshing a workspace lockfile.
+Declare Electron itself only in `apps/desktop`.
 
 ## How to send a change
 
