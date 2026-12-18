@@ -49,18 +49,24 @@ export function loadRuntimeSkills(client: StudioClient, sessionId: string): Prom
   return value;
 }
 
+function uniqueLegacySkill<T extends Pick<SkillPreview, "name" | "scope">>(
+  skill: RuntimeSkillIdentity,
+  rows: readonly T[],
+): T | undefined {
+  if (skill.conflict || skill.learned) return undefined;
+  const matches = rows.filter(row => row.name === skill.name && (!skill.scope || row.scope === skill.scope));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function runtimeSkillToPreview(skill: RuntimeSkillIdentity, model?: ExtensibilityReadModel): SkillPreview {
   const fileId = skill.path ? skillFileId(skill.path) : undefined;
   const byFile = fileId
     ? model?.skills.find(row => row.fileId === fileId) ?? model?.managedSkills?.find(row => row.fileId === fileId)
     : undefined;
   const hasFileIds = model?.skills.some(row => row.fileId !== undefined) ?? false;
-  const matches = !byFile && !hasFileIds
-    ? model?.skills.filter(row => row.name === skill.name && (!skill.scope || row.scope === skill.scope)) ?? []
-    : [];
   const source = byFile ?? (skill.learned
     ? (model?.managedSkills ?? model?.skills)?.find(row => row.name === skill.name && row.sourceKind === "managed")
-    : matches.length === 1 && !skill.conflict ? matches[0] : undefined);
+    : model && !hasFileIds ? uniqueLegacySkill(skill, model.skills) : undefined);
   return {
     kind: "skill", name: skill.name,
     desc: skill.description,
@@ -76,17 +82,21 @@ export function runtimeSkillToPreview(skill: RuntimeSkillIdentity, model?: Exten
   };
 }
 
-/** Overlay loaded facts by file identity. */
+/** Only older Hosts without file identities can fall back to name and scope. */
 export function mergeRuntimeSkills(
   model: ExtensibilityReadModel,
   identities: readonly RuntimeSkillIdentity[],
 ): SkillPreview[] {
   const configured = model.skills.map(skillToPreview);
   const byFile = new Map(configured.flatMap(row => row.fileId ? [[row.fileId, row] as const] : []));
+  const legacy = byFile.size === 0;
   const runtimeOnly: SkillPreview[] = [];
   for (const identity of identities) {
     let row: SkillPreview | undefined;
-    if (identity.path && byFile.size > 0) {
+    if (legacy) {
+      const match = uniqueLegacySkill(identity, configured);
+      if (match && !match.loaded) row = match;
+    } else if (identity.path) {
       const fileId = skillFileId(identity.path);
       row = byFile.get(fileId);
       if (row) byFile.delete(fileId);
