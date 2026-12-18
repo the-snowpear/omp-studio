@@ -88,7 +88,7 @@ function executor(client: StudioClient, onPinCompleted: () => Promise<void> = as
     isCompactCancelled: () => false,
     onCompactCancelled: () => undefined,
     onCompactComplete: () => undefined,
-    onInvokeOutcome: () => true,
+    onStatus: () => undefined,
     onInvokeError: () => undefined,
     onBindError: () => undefined,
   };
@@ -202,7 +202,7 @@ describe("CapabilitiesPage command manifest", () => {
       isCompactCancelled: () => false,
       onCompactCancelled: () => undefined,
       onCompactComplete: () => undefined,
-      onInvokeOutcome: () => true,
+      onStatus: () => undefined,
       onInvokeError: () => undefined,
       onBindError: () => undefined,
     };

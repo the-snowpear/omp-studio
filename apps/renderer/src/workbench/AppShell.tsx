@@ -2180,7 +2180,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     client,
     preview: previewMode.preview,
     sessionId: selectedBoundSessionId ?? viewedSessionId,
-    zh: zhRef.current,
+    get zh() { return zhRef.current; },
     ...(selected?.threadId === undefined ? {} : { threadId: selected.threadId }),
     onConfirmDestructive: (row, value) => window.confirm(zhRef.current ? `确定执行 /${row.name}${value ? ` ${value}` : ""}？此操作会改会话状态。` : `Run /${row.name}${value ? ` ${value}` : ""}? This modifies session state.`),
     onUnavailable: row => setShellNotice({ text: row.disabledReason ?? (zhRef.current ? `/${row.name} 暂不可用` : `/${row.name} is unavailable`), icon: "alert" }),
@@ -2218,11 +2218,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       setShellNotice({ text: notice.text, icon: notice.ok ? "check" : "alert" });
       if (notice.ok) refreshViewedTelemetry();
     },
-    onInvokeOutcome: (row, outcome) => {
-      const line = outcome.output.find(item => item.trim().length > 0);
-      setShellNotice({ text: line ?? (zhRef.current ? `已执行 /${row.name}` : `Executed /${row.name}`), icon: "check" });
-      return true;
-    },
+    onStatus: text => setShellNotice({ text, icon: "check" }),
     onInvokeError: (row, error) => setShellNotice({ text: hostErrorMessage(error, zhRef.current ? `/${row.name} 失败` : `/${row.name} failed`), icon: "alert" }),
     onBindError: message => setShellNotice({ text: message, icon: "alert" }),
   });

@@ -14,6 +14,8 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_SPEED } from "../preview/sessionOptionsPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import "./composerSpeed.css";
+import { speedLabels } from "./commandStatus";
+
 export function ComposerSpeedControl({
   client,
   sessionId,
@@ -139,12 +141,6 @@ export function ComposerSpeedControl({
       }
     }
   }
-  const labels: Record<StudioSpeed, string> = {
-    normal: "Normal",
-    fast: "Fast",
-    ultrafast: "Ultrafast",
-    slow: "Slow",
-  };
   const panel = (
     <div className="composer-speed">
       <label className="composer-speed-row">
@@ -166,7 +162,7 @@ export function ComposerSpeedControl({
         >
           {(speed?.supported ?? ["normal"]).map((value) => (
             <option key={value} value={value}>
-              {labels[value]}
+              {speedLabels[value]}
             </option>
           ))}
         </AppSelect>
@@ -204,7 +200,7 @@ export function ComposerSpeedControl({
             {zh
               ? "此 Slow 策略作用于原生全局配置，确认切换到"
               : "This Slow policy changes native global configuration. Switch to"}{" "}
-            {labels[confirm]}?
+            {speedLabels[confirm]}?
           </p>
           <button
             className="btn small primary"
@@ -234,7 +230,7 @@ export function ComposerSpeedControl({
     event.currentTarget.querySelector("summary")?.focus();
   }}>
     <summary className="icon-btn small" data-marker="none" aria-label={title}
-      data-tip={selected ? title + " · " + labels[selected] : title}>
+      data-tip={selected ? title + " · " + speedLabels[selected] : title}>
       <Icon name={selected === "slow" ? "clock" : "zap"} extra="sm" />
     </summary>
     {/* AppSelect portals into its nearest dialog, keeping option presses inside the tool. */}

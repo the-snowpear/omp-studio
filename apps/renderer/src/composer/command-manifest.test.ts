@@ -114,6 +114,54 @@ describe("mergeSlashCatalogWithManifest", () => {
       .toMatchObject({ kind: "apply-then-prompt", snapshot: { images: [image.chip.image] } });
   });
 
+  it("reads /fast status for this session without running a toggle or calling the model", async () => {
+    const query = vi.fn(async () => ({ selected: "fast", preferred: "ultrafast" }));
+    const command = vi.fn();
+    const onStatus = vi.fn();
+    const plan = composerSlashExecute(snapshotFromText("/fast status"), undefined, false)!;
+    const getState = () => ({ connection: { capabilityManifest: { capabilities: [{ id: "runtime.views.workbenchRead", grade: "native" }] } } });
+    const ok = await executeSlashCommand(plan.command, plan.args, {
+      client: { getState, query, command }, preview: false, zh: false, sessionId: "active", onStatus, onInvokeError: vi.fn(),
+    } as unknown as SlashExecution);
+    expect(ok).toBe(true);
+    expect(command).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledWith("session.speed.get", { sessionId: "active" });
+    expect(onStatus).toHaveBeenCalledWith(expect.stringMatching(/Fast.*Ultrafast/));
+  });
+
+  it.each(["/fast on the next file", "/fast off and rerun", "/goal drop the last step", "/goal budget", "/goal set"])(
+    "does not discard the trailing text or silently change state for %s", text => {
+      const plan = composerSlashExecute(snapshotFromText(text), undefined, false)!;
+      expect(resolveSlashExecute(plan.command, plan.args, false)).toMatchObject({ kind: "error" });
+    },
+  );
+
+  it("requires confirmation to drop a goal and only removes a budget on an explicit off", async () => {
+    const goal = visibleSlashCatalog(false).find(item => item.name === "goal")!;
+    const onTyped = vi.fn(async () => true);
+    const onConfirmDestructive = vi.fn(() => false);
+    const context = { preview: false, zh: false, sessionId: "active", onTyped, onConfirmDestructive } as unknown as SlashExecution;
+    expect(await executeSlashCommand(goal, "drop", context)).toBe(false);
+    expect(onConfirmDestructive).toHaveBeenCalledOnce();
+    expect(onTyped).not.toHaveBeenCalled();
+    expect(await executeSlashCommand(goal, "budget off", context)).toBe(true);
+    expect(onTyped).toHaveBeenCalledWith(expect.objectContaining({ name: "goal.setBudget", input: {} }));
+  });
+
+  it("reports the goal and actual budget usage from the native show receipt", async () => {
+    const command = vi.fn(async () => ({ requestId: "show" }));
+    const onStatus = vi.fn();
+    const goal = visibleSlashCatalog(true).find(item => item.name === "goal")!;
+    const getState = () => ({ commands: { show: {
+      commandName: "goal.show", requestId: "show", status: "completed",
+      result: { goal: { status: "paused", objective: "Release notes", tokensUsed: 50, tokenBudget: 300 } },
+    } } });
+    const context = { client: { command, getState }, preview: false, zh: true, sessionId: "active", onStatus } as unknown as SlashExecution;
+    expect(await executeSlashCommand(goal, "show", context)).toBe(true);
+    expect(command).toHaveBeenCalledWith("goal.show", {});
+    expect(onStatus).toHaveBeenCalledWith(expect.stringMatching(/已暂停.*50.*300.*Release notes/));
+  });
+
   it("does not mistake an ordinary Fast task for a control", () => {
     expect(planComposerSend(snapshotFromText("/fast review this change"), undefined, false)).toMatchObject({
       kind: "apply-then-prompt", snapshot: { text: "review this change" },
@@ -159,6 +207,26 @@ describe("mergeSlashCatalogWithManifest", () => {
       kind: "execute", prompt: { images: [{ data: "YWJj" }], doc: { nodes: [
         { type: "text", value: "explain " }, { type: "chip", chip: { id: "image" } },
       ] } },
+    });
+  });
+
+  it.each(["steer", "followUp"] as const)("delivers typed text-only rewrites with %s behavior", async streamingBehavior => {
+    const catalog = composerSlashCatalog(manifest([entry({
+      id: "file-command.explain", source: "file-command", name: "explain", argumentSchema: { type: "string", richText: true },
+    })]), false);
+    const plan = composerSlashExecute(snapshotFromText("/explain ::aside"), catalog, false)!;
+    expect(plan.prompt?.text).toBe("::aside");
+    const command = vi.fn(async () => ({ requestId: "rewrite" }));
+    const getState = () => ({ commands: { rewrite: {
+      commandName: "operator.invoke", requestId: "rewrite", status: "completed", result: { output: [], result: {} },
+    } } });
+    const context = {
+      client: { getState, command }, sessionId: "active", zh: false, preview: false, onStatus: vi.fn(),
+      commandPrompt: { input: { text: plan.prompt!.text }, session: () => "active", streamingBehavior },
+    } as unknown as SlashExecution;
+    expect(await executeSlashCommand(plan.command, plan.args, context)).toBe(true);
+    expect(command).toHaveBeenCalledWith("operator.invoke", {
+      commandId: "file-command.explain", prompt: { sessionId: "active", richText: ["::aside"], streamingBehavior },
     });
   });
 

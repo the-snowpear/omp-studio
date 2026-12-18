@@ -2,6 +2,7 @@ import type {
   CommandReceipt,
   CommandRequestId,
   CommandState,
+  OperatorInvokeOutcome,
   StudioClient,
   Unsubscribe,
 } from "@omp-studio/client-contract";
@@ -107,6 +108,14 @@ function receiptFromState(client: ReceiptClient, requestId: string): CommandRece
 
 function settleReceipt<T>(receipt: CommandReceipt, resolve: (value: T) => void, reject: (error: unknown) => void): void {
   if (receipt.status === "completed") {
+    // A native command can consume its input and report failure on a successful bridge round trip.
+    if (receipt.commandName === "operator.invoke") {
+      const outcome = receipt.result as OperatorInvokeOutcome;
+      if ((outcome.result as { failed?: boolean } | undefined)?.failed) {
+        reject(new Error(outcome.output.find(line => line.trim())));
+        return;
+      }
+    }
     resolve(receipt.result as T);
     return;
   }

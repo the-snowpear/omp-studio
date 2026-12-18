@@ -2654,7 +2654,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         client,
         preview,
         sessionId: composerOwner,
-        zh: zhRef.current,
+        get zh() { return zhRef.current; },
         ...(selectedThreadId === undefined ? {} : { threadId: selectedThreadId }),
         ...(images === undefined ? {} : { images }),
         ...(prompt && { commandPrompt: {
@@ -2699,11 +2699,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           setStatusToast(notice.text);
           if (notice.ok) onViewedTelemetryRefresh?.();
         },
-        onInvokeOutcome: (row, outcome) => {
-          const line = outcome.output.find(item => item.trim().length > 0);
-          setStatusToast(line ?? (zhRef.current ? `已执行 /${row.name}` : `Executed /${row.name}`));
-          return true;
-        },
+        onStatus: setStatusToast,
         onInvokeError: (row, error) => setComposerError(hostErrorMessage(error, zhRef.current ? `/${row.name} 失败` : `/${row.name} failed`)),
         onBindError: setComposerError,
       }));

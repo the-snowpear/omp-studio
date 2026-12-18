@@ -138,6 +138,18 @@ const cursorlessEvent = (kind: ClientEvent["kind"], payload: Record<string, unkn
   ({ kind, ...payload }) as ClientEvent;
 
 describe("waitReceipt", () => {
+  it("preserves native command failure even when the bridge completed its dispatch", async () => {
+    const client = fakeClient({ [REQ]: accepted() });
+    const pending = waitReceipt(client, REQ);
+    client.emitEvent(cursorlessEvent("command.receipt", {
+      receipt: receipt("completed", {
+        commandName: "operator.invoke",
+        result: { output: ["Usage: /prewalk [into] | restart [from] [into] | off"], result: { consumed: true, failed: true } },
+      }),
+    }));
+    await expect(pending).rejects.toThrow("Usage: /prewalk");
+  });
+
   it("resolves with the result when a terminal command.receipt event arrives", async () => {
     const client = fakeClient({ [REQ]: accepted() });
     const pendingPromise = waitReceipt(client, REQ, 2_000);

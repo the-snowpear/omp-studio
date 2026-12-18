@@ -1,9 +1,11 @@
-import type { CommandName, OperatorInvokeOutcome, PromptImageInput, PromptTextInput, StudioClient, ThreadId } from "@omp-studio/client-contract";
+import type { CommandName, CommandResultMap, OperatorInvokeOutcome, PromptImageInput, PromptTextInput, StudioClient, ThreadId } from "@omp-studio/client-contract";
 import { submitPromptWithImages } from "./promptImages";
 import { recordCommandUse } from "./commandFrecency";
 import { bindSlashTypedCommand, hasAvailableBuiltin, isDestructiveMemoryClear, isSessionModeCommand, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "./commands";
 import { selectiveCommitHandoff, type SelectiveCommitIntent } from "../commit/commitIntent";
 import { waitReceipt } from "../hostError";
+import { readWorkbench } from "../workbenchRead";
+import { goalStatus, serviceSpeedStatus } from "./commandStatus";
 
 type BoundSlashCommand = { readonly name: CommandName; readonly input: Record<string, unknown> };
 
@@ -32,7 +34,7 @@ export type SlashExecution = {
   readonly isCompactCancelled: (token?: number) => boolean;
   readonly onCompactCancelled: () => void;
   readonly onCompactComplete: (output: readonly string[]) => void;
-  readonly onInvokeOutcome: (command: StudioSlashCommand, outcome: OperatorInvokeOutcome) => Promise<boolean> | boolean;
+  readonly onStatus: (text: string) => void;
   readonly onInvokeError: (command: StudioSlashCommand, error: unknown) => void;
   readonly onBindError: (message: string) => void;
   readonly prepareSession?: () => Promise<string | void>;
@@ -52,8 +54,6 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     return false;
   }
   recordCommandUse(command.name);
-  const destructive = command.risk === "destructive" || isDestructiveMemoryClear(command, args);
-  if (destructive && !context.preview && !context.onConfirmDestructive(command, args)) return false;
   const execute = resolveSlashExecute(command, args, context.zh);
   if (execute.kind === "none") return false;
   if (execute.kind === "error") { context.onBindError(execute.error); return false; }
@@ -62,6 +62,9 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     context.onBindError(context.zh ? "此操作需要会话中已有的目标。" : "This action requires an existing goal in a session.");
     return false;
   }
+  const destructive = command.risk === "destructive" || isDestructiveMemoryClear(command, args) ||
+    (execute.kind === "typed" && execute.name === "goal.drop");
+  if (destructive && !context.preview && !context.onConfirmDestructive(command, args)) return false;
   if (execute.kind === "native-ui") {
     const forward = ["scheduled-prompts", "wrapped", "conversation-copy", "conversation-open", "annotations"].includes(execute.ui);
     context.onNativeUi(execute.ui, forward ? args.trim() : undefined);
@@ -105,6 +108,23 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
         return false;
       }
     }
+    if (bound.name === "session.speed.get" || bound.name === "goal.show") {
+      if (!sessionId) { context.onUnavailable(command); return false; }
+      try {
+        if (bound.name === "session.speed.get") {
+          const speed = await readWorkbench(context.client, bound.name, { sessionId });
+          context.onStatus(serviceSpeedStatus(speed, context.zh));
+        } else {
+          const handle = await context.client.command(bound.name, {});
+          const snapshot = await waitReceipt<CommandResultMap["goal.show"]>(context.client, handle.requestId);
+          context.onStatus(goalStatus(snapshot.goal, context.zh));
+        }
+        return true;
+      } catch (error) {
+        context.onInvokeError(command, error);
+        return false;
+      }
+    }
     if (bound.name === "secrets.session.remove" || bound.name.startsWith("session.schedule.") || bound.name.startsWith("session.sampling.")) {
       return context.onTyped({ name: bound.name, input: { ...bound.input, sessionId } });
     }
@@ -115,7 +135,10 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
   const compactToken = compacting ? context.onCompactPending(true) : undefined;
   const token = typeof compactToken === "number" ? compactToken : undefined;
   try {
-    const prompt = context.commandPrompt;
+    // The command palette has no editor document. A plain rewrite still needs a queue policy.
+    const prompt = context.commandPrompt ?? (command.acceptsPrompt && sessionId ? {
+      input: { text: execute.arguments }, session: () => sessionId, streamingBehavior: "steer" as const,
+    } : undefined);
     const handle = prompt
       ? await submitPromptWithImages(context.client, prompt.input, prompt.session, context.zh, input => {
           if (!sessionId || prompt.session() !== sessionId)
@@ -141,7 +164,9 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     const commit = execute.commandId === "builtin.commit" ? selectiveCommitHandoff(outcome.result) : undefined;
     if (commit) { context.onCommit(commit); return true; }
     if (command.name === "pin") await context.onPinCompleted();
-    return await context.onInvokeOutcome(command, outcome);
+    const message = outcome.output.find(line => line.trim());
+    context.onStatus(message ?? (context.zh ? `已执行 /${command.name}` : `Executed /${command.name}`));
+    return true;
   } catch (error) {
     if (compacting && context.isCompactCancelled(token)) {
       context.onCompactCancelled();

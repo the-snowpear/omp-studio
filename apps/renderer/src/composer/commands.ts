@@ -808,16 +808,18 @@ export function filterSlashCommands(query: string, catalog: readonly StudioSlash
     .map((entry) => entry.command);
 }
 
-function resolveModeControl(command: StudioSlashCommand, args: string): SlashExecute {
+function resolveModeControl(command: StudioSlashCommand, args: string, zh: boolean): SlashExecute {
   const trimmed = args.trim();
   const verb = trimmed.split(/\s+/u)[0]?.toLowerCase() ?? "";
   const tail = trimmed.slice(verb.length).trim();
+  if (tail && verb !== "set" && verb !== "budget") {
+    const control = `/${command.name} ${verb}`;
+    return { kind: "error", error: zh ? `${control} 不接受更多参数。请把任务内容单独发送。` : `${control} takes no further arguments. Send the task separately.` };
+  }
   if (command.name === "fast") {
     if (verb === "on") return { kind: "typed", name: "session.fast.set", input: { enabled: true } };
     if (verb === "off") return { kind: "typed", name: "session.fast.set", input: { enabled: false } };
-    if (verb === "status" && command.invokeId) {
-      return { kind: "invoke", commandId: command.invokeId, arguments: "status" };
-    }
+    if (verb === "status") return { kind: "typed", name: "session.speed.get", input: {} };
   }
   if (command.name === "goal") {
     if (verb === "show") return { kind: "typed", name: "goal.show", input: {} };
@@ -825,16 +827,16 @@ function resolveModeControl(command: StudioSlashCommand, args: string): SlashExe
     if (verb === "resume") return { kind: "typed", name: "goal.resume", input: {} };
     if (verb === "drop") return { kind: "typed", name: "goal.drop", input: {} };
     if (verb === "set") {
-      return { kind: "typed", name: "goal.create", input: { objective: tail || "Continue current work" } };
+      if (!tail) return { kind: "error", error: zh ? "用法 /goal set <目标>" : "Usage /goal set <objective>" };
+      return { kind: "typed", name: "goal.create", input: { objective: tail } };
     }
     if (verb === "budget") {
-      if (tail.length === 0 || tail.toLowerCase() === "off") {
-        return { kind: "typed", name: "goal.setBudget", input: {} };
-      }
+      if (tail.toLowerCase() === "off") return { kind: "typed", name: "goal.setBudget", input: {} };
       const tokens = Number(tail);
-      if (Number.isFinite(tokens) && tokens >= 0) {
-        return { kind: "typed", name: "goal.setBudget", input: { tokenBudget: tokens } };
+      if (!tail || !Number.isFinite(tokens)) {
+        return { kind: "error", error: zh ? "用法 /goal budget <数量|off>" : "Usage /goal budget <tokens|off>" };
       }
+      return { kind: "typed", name: "goal.setBudget", input: { tokenBudget: tokens } };
     }
   }
   if (command.invokeId) return { kind: "invoke", commandId: command.invokeId, arguments: trimmed };
@@ -894,7 +896,7 @@ export function resolveSlashExecute(command: StudioSlashCommand, args: string, z
     return { kind: "typed", name: "session.sampling.set", input: { parameter, value: parsed } };
   }
   if (command.select === "chip" && isModeControlArgs(command, trimmed)) {
-    return resolveModeControl(command, trimmed);
+    return resolveModeControl(command, trimmed, zh);
   }
   if (command.select === "chip" && command.typed) {
     return { kind: "typed", name: command.typed.name, input: command.typed.fromArgs?.(trimmed) ?? {} };
@@ -1026,7 +1028,7 @@ export function stripLeadingSlashCommand(snapshot: ComposerSnapshot, commandToke
     if (!stripped && node.type === "text") {
       const index = node.value.indexOf(prefix);
       if (index !== -1) {
-        const rest = node.value.slice(index + prefix.length).replace(/^[ \t:]+/u, "");
+        const rest = node.value.slice(index + prefix.length).replace(/^:?[ \t]*/u, "");
         stripped = true;
         if (rest.length > 0) nodes.push({ type: "text", value: rest });
         continue;
@@ -1091,7 +1093,7 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
     const problem = argumentProblem(command, args, zh);
     if (problem) return { kind: "blocked", reason: problem };
     const references = peeled.snapshot.doc.nodes.filter(node => node.type === "chip");
-    if (command.ui === "annotations" || (command.acceptsPrompt && references.length)) {
+    if (command.ui === "annotations" || command.acceptsPrompt) {
       return { kind: "execute", command, args, prompt: stripLeadingSlashCommand(peeled.snapshot, draft.name) };
     }
     const control = isModeControlArgs(command, draft.args);
