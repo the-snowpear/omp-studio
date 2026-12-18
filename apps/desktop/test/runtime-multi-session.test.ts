@@ -163,7 +163,7 @@ function createHarness(
   return { port, state };
 }
 
-test("scoped context launches overlap and read-only resident lookups stay unblocked", async () => {
+test("scoped launches overlap without blocking reads and shut down in reverse launch order", async () => {
   const started = deferred<void>(), release = deferred<void>();
   const h = createHarness(3, async sessionId => {
     if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
@@ -185,6 +185,9 @@ test("scoped context launches overlap and read-only resident lookups stay unbloc
     release.resolve();
     assert.equal((await launchA)?.controller.publication()?.snapshot.sessionId, "fresh-2");
   } finally { release.resolve(); await h.port.stop(); }
+  // The last Worker to become ready was not the last one launched. Later
+  // sessions still need the earlier process tree's lease daemon on exit.
+  assert.deepEqual(h.state.stopped, ["saved-b", "fresh-2", "fresh-1"]);
 });
 
 test("a slow start renews its lease, stops on ownership loss and cannot publish the stale Worker", async () => {
