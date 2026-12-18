@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.18** Choose a worktree base in the draft, rewind and revise a prompt in the same conversation, or send a slash command as plain text. Large screenshots transfer in chunks. Bundled Runtime `19.5.0-studio.23`. [Release notes](docs/releases/v0.2.18.md)
+> **0.2.19** Grant access to local models per SSH connection or WSL distribution. Browse conversations and branches by project, expand long tool output inline and reopen a pending review from its plan card. Bundled Runtime `19.5.0-studio.39`. [Release notes](docs/releases/v0.2.19.md)
 >
 > Screenshots use this version’s app components with isolated demo data. Accounts, model names and usage figures are examples. Bring your own model accounts; no provider keys are bundled.
 

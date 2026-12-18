@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.19] - 2026-12-18
+
 ### Added
+
+- 可为每个 SSH 连接和 WSL 发行版分别授权使用工作主机上的回环模型服务。新增和变更的供应商默认停用。本机网关支持 OpenAI Responses 和 Chat Completions。
+  Grant access to loopback model services separately for each SSH connection and WSL distribution. New and changed providers start disabled. The local gateway supports OpenAI Responses and Chat Completions.
 
 - 启动时可查看本地运行环境的安装、校验和恢复进度。等待超过 10 秒可展开步骤记录，进入工作台后可在标题栏继续查看。
   Follow local runtime setup, verification and recovery during startup. Expand the step history after 10 seconds or follow unfinished work in the title bar.
@@ -17,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Select a pending plan card to reopen its review. After execution or a request for changes, the card opens the Markdown file or shows the saved plan if the file is unavailable.
 
 ### Changed
+
+- 内置 Runtime 更新至 `19.5.0-studio.39`。使用本机模型网关前请一并更新远端环境。
+  Updated the bundled Runtime to `19.5.0-studio.39`. Update the remote environment as well before using the local model gateway.
 
 - 输入框不再标注模型选择来源。普通档位只显示模型名，其他档位在名称左侧显示图标，悬停可查看档位。
   The composer no longer labels how the model was selected. Normal speed shows just the model name. Other speeds show an icon to its left, with the speed available on hover.
@@ -1002,7 +1010,8 @@ Agent 改代码改嗨了、或者聊到第五轮发现方向歪了，以前想�
 
 - 初始正式版本发布，提供 OMP Studio 桌面工作台、Session 管理、审批模式与工具链集成。
 
-[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.18...HEAD
+[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.19...HEAD
+[0.2.19]: https://github.com/the-snowpear/omp-studio/compare/v0.2.18...v0.2.19
 [0.2.18]: https://github.com/the-snowpear/omp-studio/compare/v0.2.17...v0.2.18
 [0.2.17]: https://github.com/the-snowpear/omp-studio/compare/v0.2.16...v0.2.17
 [0.2.16]: https://github.com/the-snowpear/omp-studio/compare/v0.2.15...v0.2.16
