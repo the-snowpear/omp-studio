@@ -11,6 +11,20 @@ import {
   type ModelThinkingConfig,
 } from "@omp-studio/client-contract";
 
+/** Models.dev, OpenRouter and compatible probes share the same input representations. */
+export function reportedModelInputs(...candidates: unknown[]): Pick<ModelParameterValues, "image" | "audio"> {
+  for (const value of candidates) {
+    const input = Array.isArray(value)
+      ? value.filter((v): v is string => typeof v === "string").join("+")
+      : typeof value === "string" ? value.split("->")[0] : undefined;
+    if (input) {
+      const types = input.toLowerCase();
+      return { image: types.includes("image"), audio: types.includes("audio") };
+    }
+  }
+  return {};
+}
+
 export const STUDIO_CATALOG_GITHUB_URL = "https://raw.githubusercontent.com/the-snowpear/omp-studio/main/catalog/model-catalog-v1.json";
 export const STUDIO_CATALOG_CDN_URL = "https://cdn.jsdelivr.net/gh/the-snowpear/omp-studio@main/catalog/model-catalog-v1.json";
 export const MODELS_DEV_CATALOG_URL = "https://models.dev/api.json";
@@ -305,8 +319,7 @@ export function convertModelsDevPayload(payload: unknown): ModelAdaptationCandid
       const modalities = asRecord(model.modalities);
       const outputModalities = Array.isArray(modalities?.output) ? modalities.output : undefined;
       if (outputModalities && outputModalities.length > 0 && !outputModalities.includes("text")) continue;
-      const inputModalities = Array.isArray(modalities?.input) ? modalities.input : undefined;
-      const image = inputModalities && inputModalities.length > 0 ? inputModalities.includes("image") : undefined;
+      const inputs = reportedModelInputs(modalities?.input);
       const limit = asRecord(model.limit);
       const contextWindow = positiveInt(limit?.context);
       const maxTokens = positiveInt(limit?.output);
@@ -321,7 +334,7 @@ export function convertModelsDevPayload(payload: unknown): ModelAdaptationCandid
           ...(maxTokens === undefined ? {} : { maxTokens }),
           ...(reasoning === undefined ? {} : { reasoning }),
           ...(thinkingConfig ? { thinkingConfig, reasoning: true } : {}),
-          ...(image === undefined ? {} : { image }),
+          ...inputs,
           ...(tools === undefined ? {} : { tools }),
           ...(cost ? { cost } : {}),
         };
@@ -361,13 +374,7 @@ export function convertOpenRouterPayload(payload: unknown): ModelAdaptationCandi
       ? rawMaxTokens
       : undefined;
 
-    const inputModalities = Array.isArray(arch?.input_modalities) ? arch.input_modalities : undefined;
-    const image = inputModalities && inputModalities.length > 0
-      ? inputModalities.some(item => typeof item === "string" && item.toLowerCase().includes("image"))
-      : typeof arch?.modality === "string"
-        ? (arch.modality.split("->")[0] ?? "").toLowerCase().includes("image")
-        : undefined;
-
+    const inputs = reportedModelInputs(arch?.input_modalities, arch?.modality);
     const supportedParams = Array.isArray(row.supported_parameters)
       ? row.supported_parameters.filter((item): item is string => typeof item === "string").map(s => s.toLowerCase())
       : undefined;
@@ -382,7 +389,7 @@ export function convertOpenRouterPayload(payload: unknown): ModelAdaptationCandi
         ...(maxTokens === undefined ? {} : { maxTokens }),
         ...(parsedReasoning.reasoning === undefined ? {} : { reasoning: parsedReasoning.reasoning }),
         ...(parsedReasoning.thinkingConfig ? { thinkingConfig: parsedReasoning.thinkingConfig, reasoning: true } : {}),
-        ...(image === undefined ? {} : { image }),
+        ...inputs,
         ...(tools === undefined ? {} : { tools }),
         ...(cost ? { cost } : {}),
       };

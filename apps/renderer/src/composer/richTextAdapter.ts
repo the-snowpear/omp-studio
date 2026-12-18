@@ -14,6 +14,7 @@ export function flattenRichText(rich: RichText): RichTextPart[] {
 export function localizedAtomChipLabel(chip: ComposerChip, zh: boolean): string {
   if (chip.kind === "secret" && chip.secretAtom?.ephemeral) return zh ? "临时秘密" : "Session secret";
   if (chip.kind === "paste" && chip.atom?.type === "paste") return `${zh ? "粘贴" : "Paste"}${chip.atom.n}`;
+  if (chip.atom?.type === "audio") return `${zh ? "音频" : "Audio"}${chip.atom.n}`;
   if (chip.kind === "video" && chip.atom?.type === "video") return `${zh ? "视频" : "Video"}${chip.atom.n}`;
   return chip.label;
 }
@@ -29,7 +30,7 @@ export function secretChip(atom: SecretAtom, sessionId?: string, zh = true): Com
 }
 
 export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[] {
-  let image = 0, video = 0, paste = 0;
+  let image = 0, video = 0, audio = 0, paste = 0;
   return doc.nodes.flatMap((node): RichTextPart[] => {
     if (node.type === "text") return [node.value];
     const chip = node.chip;
@@ -45,6 +46,7 @@ export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[]
       return [{ type: "image", n: image, ...(atom?.ref === undefined ? {} : { ref: atom.ref }), ...(atom?.dims ? { dims: atom.dims } : {}) }];
     }
     if (chip.atom) {
+      if (chip.atom.type === "audio") return [{ ...chip.atom, n: ++audio }];
       if (chip.atom.type === "video") {
         return [{ ...chip.atom, n: ++video, ...(chip.path && !chip.atom.link ? { link: chip.path } : {}) }];
       }
@@ -53,6 +55,7 @@ export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[]
       }
       return [chip.atom];
     }
+    if (chip.kind === "audio" && chip.path) return [{type: "audio", n: ++audio, link: chip.path}];
     if (chip.kind === "video") return [{ type: "video", n: ++video, ...(chip.path ? { link: chip.path } : {}) }];
     if (chip.kind === "paste") return [{ type: "paste", n: ++paste, content: [], wrapped: true }];
     if (chip.kind === "model") return [{ type: "model", selector: chip.name ?? chip.label, name: chip.label }];
@@ -74,6 +77,10 @@ export function richTextToComposerDoc(
     let chip: ComposerChip;
     const sessionRef = sessionId ? { sessionId, ...("ref" in part && part.ref !== undefined ? { ref: part.ref } : {}) } : undefined;
     switch (part.type) {
+      case "audio":
+        chip = { id: newChipId(), kind: "audio", label: `${zh ? "音频" : "Audio"}${part.n}`,
+          atom: part, ...(sessionRef ? { sessionRef } : {}), ...(part.link ? { path: part.link } : {}) };
+        break;
       case "image": case "video":
         chip = { id: newChipId(), kind: part.type, label: part.type === "image" ? defaultImageChipLabel(part.n, zh) : `${zh ? "视频" : "Video"}${part.n}`,
           atom: part, ...(sessionRef ? { sessionRef } : {}), ...(part.link ? { path: part.link } : {}),
@@ -113,6 +120,7 @@ function plainAtom(atom: RichTextAtom): string {
   switch (atom.type) {
     case "secret": return atom.ephemeral ? "" : atom.id ? `@s:${atom.id}` : "";
     case "image": return `[图${atom.n}]`;
+    case "audio": return `$$AUD${atom.ref ?? atom.n}$$`;
     case "video": return `$$VID${atom.ref ?? atom.n}$$`;
     case "paste": return richTextToPlainCopy(atom.content);
     case "model": return `^${atom.selector}`;
@@ -149,6 +157,9 @@ export function clipboardRichText(rich: RichText): readonly RichTextPart[] {
     switch (part.type) {
       case "secret": return { type: "secret", ...secretFields(part) };
       case "paste": return { type: "paste", n: part.n, ...(part.ref === undefined ? {} : { ref: part.ref }), ...(part.wrapped === undefined ? {} : { wrapped: part.wrapped }), content: clipboardRichText(part.content) };
+      case "audio": return { type: "audio", n: part.n, ...(part.ref === undefined ? {} : { ref: part.ref }),
+        ...(part.duration === undefined ? {} : { duration: part.duration }), ...(part.waveform ? { waveform: part.waveform } : {}),
+        ...(part.link ? { link: part.link } : {}) };
       case "image": case "video": return { type: part.type, n: part.n, ...(part.ref === undefined ? {} : { ref: part.ref }), ...(part.dims ? { dims: part.dims } : {}), ...(part.link ? { link: part.link } : {}) };
       case "model": return { type: "model", selector: part.selector, name: part.name, ...(part.agent ? { agent: part.agent } : {}) };
       case "skill": return { type: "skill", name: part.name, ...(part.path ? { path: part.path } : {}) };

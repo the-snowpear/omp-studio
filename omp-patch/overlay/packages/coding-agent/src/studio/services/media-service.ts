@@ -2,7 +2,13 @@ import { cfgTtsLocalVoice } from "../../tts/settings";
 import { randomUUID } from "node:crypto";
 import { generateImage, isImageGenerationApi, type Model } from "@oh-my-pi/pi-ai";
 import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { synthesizeSpeech } from "@oh-my-pi/pi-ai/speech";
+import {
+	isSpeechApi,
+	SPEECH_FORMAT_MIME_TYPES,
+	speechModelSupportsFormat,
+	synthesizeSpeech,
+	type SpeechFormat,
+} from "@oh-my-pi/pi-ai/speech";
 import { transcribeAudio } from "@oh-my-pi/pi-ai/transcription";
 import { submitVideo, pollVideo, downloadVideo, type VideoGenerationRequest } from "@oh-my-pi/pi-ai/video";
 import { resolveRoleChain } from "../../config/model-resolver";
@@ -135,27 +141,32 @@ export function describeMediaModel(model: Model): MediaModelChoice | undefined {
 			kind: "transcription",
 			parameters: ["audioArtifact", "language", ...(base.local ? [] : ["prompt", "timestamps", "temperature"])],
 		};
-	if (model.kind === "tts" && ["openai-speech", "xai-tts", "local-inference"].includes(model.api))
+	if (model.kind === "tts" && (base.local || isSpeechApi(model.api))) {
+		const xai = model.api === "xai-tts";
+		const formats: SpeechFormat[] = base.local
+			? ["wav"]
+			: xai
+				? ["mp3", "wav", "pcm"]
+				: (Object.keys(SPEECH_FORMAT_MIME_TYPES) as SpeechFormat[]);
+		const options = base.local
+			? []
+			: xai
+				? ["speed", "sampleRate", "bitRate"]
+				: model.api === "xiaomi-tts"
+					? ["instructions"]
+					: ["speed", "instructions"];
 		return {
 			...base,
 			kind: "speech",
-			parameters: [
-				"text",
-				"voice",
-				"format",
-				...(base.local ? [] : model.api === "xai-tts" ? ["sampleRate", "bitRate"] : ["speed", "instructions"]),
-			],
-			formats: base.local
-				? ["wav"]
-				: model.api === "xai-tts"
-					? ["mp3", "wav"]
-					: ["mp3", "wav", "pcm", "opus", "aac", "flac"],
+			parameters: ["text", "voice", "format", ...options],
+			formats: formats.filter(format => speechModelSupportsFormat(model, format)),
 			...(base.local
 				? { voices: [...TTS_LOCAL_VOICES] }
-				: model.api === "xai-tts"
+				: xai
 					? { voices: ["ara", "eve", "leo", "rex", "sal"].map(id => ({ id, label: id })) }
 					: {}),
 		};
+	}
 	return undefined;
 }
 function localWav(bytes: Uint8Array): Float32Array {

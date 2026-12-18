@@ -10,7 +10,7 @@ import {
   readSessionCompactionThreshold,
   type SessionCompactionRead,
   archiveAtomResolver, projectArchiveBodyAtoms, type RichText, projectUserMessageBlocks, unavailableBinaryImageBlock,
-  projectConversationJson, isExecutionMessageRole, isReplyWriteCall, isHarnessInjectedUserMessage, publicConversationRole,
+  projectConversationJson, isExecutionMessageRole, isReplyWriteCall, isHarnessInjectedUserMessage, noticeOrigin, projectRequestUsage, publicConversationRole,
   projectAdvisorContent, shortenHomePath as shorten,
   publicConversationToolCallId, indexToolHistory, mcpName, toolOwnerKey, nativeJobId, normalizePendingAsyncJob, type NativeToolOwner,
   type ConversationContentBlock,
@@ -1790,7 +1790,7 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
       role,
       content: role === "advisor" ? projectAdvisorContent(entry.details, entry.content, homedir()) : projectContent(entry.content, `extension:${entry.id}`),
       ...(entry.excludeFromContext === true ? { excludeFromContext: true } : {}),
-      ...(entry.customType === "async-notify" ? { asyncNotify: true } : {}),
+      ...noticeOrigin(entry.customType),
     };
   }
   if (entry.type === "message") {
@@ -1802,6 +1802,7 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
     const execution = isExecutionMessageRole(message.role);
     const role = execution ? "extension" : publicConversationRole(message.role, message);
     if (role === undefined) return undefined;
+    const requestUsage = role === "assistant" ? projectRequestUsage(message) : undefined;
     const turnLatency = role === "assistant" ? turnLatencyFromMessage(message) : undefined;
     return {
       kind: "message",
@@ -1812,11 +1813,12 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
       ...(role === "user" && sessionId && message.submissionSessionId === sessionId &&
         typeof message.clientSubmissionId === "string" && { clientSubmissionId: message.clientSubmissionId }),
       ...(turnLatency ? { turnLatency } : {}),
+      ...(requestUsage && { requestUsage }),
       content: role === "advisor" ? projectAdvisorContent(message.details, message.content, homedir())
         : role === "user" ? projectUserMessageBlocks(message.content, { homeDir: homedir() })
           : projectContent(execution ? sessionExecutionText(message) : message.content, `tool:${entry.id}`),
       ...((execution || message.role === "custom") && message.excludeFromContext === true ? { excludeFromContext: true } : {}),
-      ...(message.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
+      ...(message.role === "custom" && noticeOrigin(message.customType)),
     };
   }
   if (entry.type === "compaction" && typeof entry.summary === "string" && entry.summary.trim().length > 0) {

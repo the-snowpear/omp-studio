@@ -354,7 +354,9 @@ test("Live and concurrent opens are mutually exclusive and legacy startup cannot
 	]);
 	expect(results.filter(row => row.status === "fulfilled")).toHaveLength(1);
 	expect(results.filter(row => row.status === "rejected")).toHaveLength(1);
-	await expect(state.audio.execute({ kind: "live.audio.prepare", sessionId: "one" })).rejects.toThrow("Stop");
+	await expect(state.audio.connectWebRtc({ sessionId: "one", audioId: "live", sdpOffer: "offer" })).rejects.toThrow(
+		"Stop",
+	);
 	const opened = (results.find(row => row.status === "fulfilled") as PromiseFulfilledResult<DictationChannel>).value;
 	const cancelled = await state.audio.dictation({
 		kind: "dictation.cancel",

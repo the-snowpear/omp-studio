@@ -19,6 +19,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { MediaCapsule } from "../media/AttachmentPlayer";
+import { PasteChipPreview } from "../composer/PasteChipPreview";
 import { ImagePreview, type ImagePreviewSubject } from "../composer/ImagePreview";
 import { chipIconName, imagePreviewUrl } from "../composer/ingest";
 import { chipCopyToken, displayDocForUserMessage, docHasDisplayChips, serializeDoc } from "../composer/serialize";
@@ -86,6 +88,7 @@ function UserCapsule({
   onOpenImage?: (subject: ImagePreviewSubject) => void;
 }) {
   const [referenceOpen, setReferenceOpen] = useState(false);
+  if (chip.atom?.type === "audio" || chip.atom?.type === "video") return <MediaCapsule atom={chip.atom} payload={chipPayload(chip)} />;
   if (chip.sessionReference) return <SessionUserCapsule chip={chip} reference={chip.sessionReference} />;
   const clickable = chip.kind === "image" && chip.image !== undefined && onOpenImage !== undefined;
   return (<>
@@ -93,7 +96,7 @@ function UserCapsule({
       className={`cm-chip cm-chip-${chip.kind}${chip.capability ? ` cm-chip-capability capability-${chip.capability.kind}` : ""} is-static`}
       title={chip.kind === "secret" ? undefined : chip.path ?? chip.name ?? chip.label}
       data-chip={chipPayload(chip)}
-      {...(chip.reference ? { role: "button", tabIndex: 0,
+      {...(chip.reference || chip.atom?.type === "paste" ? { role: "button", tabIndex: 0,
         onClick: () => setReferenceOpen(true), onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setReferenceOpen(true); }
       } } : {})}
@@ -127,6 +130,7 @@ function UserCapsule({
       {chip.kind === "mode" ? null : <Icon name={chipIconName(chip.kind)} extra="sm" />}
       <ChipLabel label={chip.label} />
     </span>
+    {referenceOpen && chip.atom?.type === "paste" && <PasteChipPreview label={chip.label} atom={chip.atom} onClose={() => setReferenceOpen(false)} />}
     {referenceOpen && chip.reference ? <GitHubReferencePreview reference={chip.reference} onClose={() => setReferenceOpen(false)} /> : null}
     </>
   );

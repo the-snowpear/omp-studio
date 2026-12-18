@@ -248,9 +248,14 @@ export function ModelParametersDialog({ context, availableModels, modelEditLeavi
                           <option value="">{t("common.inherit")}</option><option value="true">{t("common.on")}</option><option value="false">{t("common.off")}</option>
                         </AppSelect>
                       </div>
-                      <div className="field"><label>{t("modelConfig.purposeUi.imageInputLabel")}</label>
-                        <AppSelect className="select" value={modelEditView.draft.image} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, image: e.target.value as DraftOverrideForm["image"] } })}>
-                          <option value="">{t("common.inherit")}</option><option value="true">{t("common.on")}</option><option value="false">{t("common.off")}</option>
+                      <div className="field"><label>{t("modelConfig.purposeUi.inputs")}</label>
+                        <AppSelect className="select" aria-label={t("modelConfig.purposeUi.inputs")} value={modelEditView.draft.inputMode}
+                          onChange={e => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, inputMode: e.target.value as DraftOverrideForm["inputMode"] } })}>
+                          <option value="">{t("common.inherit")}</option>
+                          <option value="text">{t("modelConfig.purposeUi.textOnly")}</option>
+                          <option value="image">{t("modelConfig.purposeUi.textImage")}</option>
+                          <option value="audio">{t("modelConfig.purposeUi.textAudio")}</option>
+                          <option value="both">{t("modelConfig.purposeUi.textMedia")}</option>
                         </AppSelect>
                       </div>
                     </div>
@@ -369,6 +374,12 @@ export function ModelParametersDialog({ context, availableModels, modelEditLeavi
                   extra={<>
                     <label className="mcs-check"><input type="checkbox" checked={checkedTools} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, tools: event.target.checked, parameters: setManualModelParameter(modelEditView.draft.parameters, "tools", event.target.checked) } })} /><Icon name="check" extra="sm" />{t("modelConfig.modelSheet.tools")}</label>
                     <label className="mcs-check" data-tip={t("modelConfig.purposeUi.imageInputHint")}><input type="checkbox" checked={checkedImage} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, image: event.target.checked, parameters: setManualModelParameter(modelEditView.draft.parameters, "image", event.target.checked) } })} /><Icon name="check" extra="sm" />{t("modelConfig.purposeUi.imageInputLabel")}</label>
+                    <label className="mcs-check" data-tip={t("modelConfig.purposeUi.audioInputHint")}>
+                      <input type="checkbox" checked={!!effectiveCustom.audio}
+                        onChange={event => setModelEdit(current => updateModelParameterDraft(current,
+                          draft => setManualModelParameter(draft, "audio", event.target.checked)))} />
+                      <Icon name="check" extra="sm" />{t("modelConfig.purposeUi.audioInputLabel")}
+                    </label>
                   </>} />
               );
             })() : null}

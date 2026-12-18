@@ -91,6 +91,7 @@ export const SESSION_THINKING_LEVELS = [
   "high",
   "xhigh",
   "max",
+  "persistent",
 ] as const;
 
 export type SessionThinkingLevel = (typeof SESSION_THINKING_LEVELS)[number];
@@ -148,6 +149,8 @@ export interface SessionBuildProvenance {
 }
 
 export interface SessionEnabledCapabilities {
+  readonly steeringTarget?: "steer" | "aside";
+  readonly usageItems?: readonly string[];
   readonly browser?: { readonly active: boolean; readonly pageCount?: number; readonly mode?: "managed" | "relay" };
   readonly computer?: { readonly active: boolean; readonly observing?: boolean };
   readonly integrations?: readonly {
@@ -205,7 +208,7 @@ export interface OperatorStateSnapshot {
   isCompacting: boolean;
   compactionMode?: "normal" | "handoff";
   hintCompression?: { skills: number; mcp: number };
-  activeMode: "normal" | "plan" | "goal" | "vibe";
+  activeMode: "normal" | "plan" | "goal" | "vibe" | "precise";
   /** Effective tool approval mode of the Runtime (override layer first). */
   approvalMode: ApprovalMode;
   plan?: PlanState;

@@ -12,8 +12,9 @@ import {
 	getModelPreset,
 	getModelPresetNames,
 	modelPresetShadowOwner,
-	saveModelPreset,
+	saveSessionModelPreset,
 } from "../../config/model-presets";
+import { cfgModelPreset } from "../../config/model-settings";
 import type { AgentSession } from "../../session/agent-session";
 import { cfgProvidersCacheWarming, cfgSessionWarnCost, cfgSessionMaxCost } from "../../session/settings";
 import type {
@@ -196,12 +197,12 @@ export class StudioSessionOptionsService {
 						...(lookup.kind === "invalid" ? { error: lookup.reason } : {}),
 					};
 				});
-			return { presets };
+			return { presets, canClear: !!settings.sessionModelPreset || !!cfgModelPreset.get(settings) };
 		}
 		if (session.isStreaming || session.isCompacting)
 			throw new SessionControlError("COMMAND_BLOCKED", "Wait for the current turn before changing model presets");
 		if (operation.kind === "models.presets.save") {
-			saveModelPreset(settings, operation.name);
+			saveSessionModelPreset(settings, session, operation.name);
 			await settings.flush();
 			const shadowOwner = modelPresetShadowOwner(settings, operation.name);
 			return { outcome: "saved", ...(shadowOwner ? { shadowOwner } : {}) } satisfies ModelPresetResult;
@@ -211,20 +212,21 @@ export class StudioSessionOptionsService {
 			await settings.flush();
 			return { outcome } satisfies ModelPresetResult;
 		}
-		const result = await applyModelPreset(settings, session, operation.name);
+		const result = await applyModelPreset(
+			settings,
+			session,
+			operation.kind === "models.presets.apply" ? operation.name : undefined,
+		);
 		await settings.flush();
 		if (result.kind === "switched")
 			return {
 				outcome: result.kind,
 				model: result.model.provider + "/" + result.model.id,
 				...(result.thinkingLevel ? { thinking: result.thinkingLevel } : {}),
-				shadowed: result.shadowed,
-				...(result.shadowedThinking ? { shadowedThinking: result.shadowedThinking } : {}),
 			} satisfies ModelPresetResult;
 		return {
 			outcome: result.kind,
 			...("reason" in result ? { reason: result.reason } : {}),
-			...("shadowed" in result ? { shadowed: result.shadowed } : {}),
 		} satisfies ModelPresetResult;
 	}
 }

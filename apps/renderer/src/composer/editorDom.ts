@@ -96,7 +96,7 @@ export function createChipElement(chip: ComposerChip, document: Document, zh: bo
   span.className = `cm-chip cm-chip-${chip.kind}${chip.capability ? ` cm-chip-capability capability-${chip.capability.kind}` : ""}`;
   span.contentEditable = "false";
   if (chip.capability) span.dataset.capability = chip.capability.kind === "integration" ? `int:${chip.capability.name}` : chip.capability.kind;
-  if (chip.kind === "github" || chip.kind === "git-commit" || chip.kind === "browser" || chip.kind === "session" || chip.kind === "paste") {
+  if (chip.kind === "github" || chip.kind === "git-commit" || chip.kind === "browser" || chip.kind === "session" || chip.kind === "paste" || chip.kind === "audio" || chip.kind === "video") {
     span.setAttribute("role", "button");
     span.tabIndex = 0;
     span.setAttribute("aria-label", chip.label);
@@ -109,7 +109,7 @@ export function createChipElement(chip: ComposerChip, document: Document, zh: bo
 }
 
 export function createLoadingChipElement(
-  kind: "image" | "video" | "file",
+  kind: "image" | "video" | "audio" | "file",
   label: string,
   document: Document,
   zh: boolean,
@@ -144,14 +144,15 @@ export function renumberAtomChips(editor: HTMLElement, zh: boolean): void {
     chip.setAttribute("aria-label", label);
     chip.title = label;
   }
-  let videoIndex = 0;
-  for (const chip of editor.querySelectorAll<HTMLElement>(".cm-chip-video")) {
+  const mediaIndex = { video: 0, audio: 0 };
+  for (const chip of editor.querySelectorAll<HTMLElement>(".cm-chip-video, .cm-chip-audio")) {
     if (chip.hasAttribute("data-loading")) continue;
     const parsed = parseChipPayload(chip.dataset.chip ?? "");
-    if (!parsed || parsed.atom?.type !== "video") continue;
-    videoIndex += 1;
-    const atom = parsed.atom.n === videoIndex ? parsed.atom : { ...parsed.atom, n: videoIndex };
-    const label = `${zh ? "视频" : "Video"}${videoIndex}`;
+    if (!parsed || (parsed.atom?.type !== "video" && parsed.atom?.type !== "audio")) continue;
+    const kind = parsed.atom.type;
+    const n = ++mediaIndex[kind];
+    const atom = parsed.atom.n === n ? parsed.atom : { ...parsed.atom, n };
+    const label = `${kind === "audio" ? (zh ? "音频" : "Audio") : (zh ? "视频" : "Video")}${n}`;
     chip.dataset.chip = chipPayload({ ...parsed, label, atom });
     relabelChipElement(chip, label, zh);
     if (!parsed.path) chip.title = label;
@@ -311,6 +312,13 @@ export function placeCaretAfter(node: Node): void {
  * removal came from inside the editor the caret lands where the capsule was,
  * so typing continues in place instead of jumping to the end of the document.
  */
+export function findPasteChip(editor: HTMLElement, id: string) {
+  for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip-paste")) {
+    const chip = parseChipPayload(element.dataset.chip ?? "");
+    if (chip?.id === id && chip.atom?.type === "paste") return { element, chip, atom: chip.atom };
+  }
+}
+
 export function removeChipById(editor: HTMLElement, id: string): boolean {
   const document = editor.ownerDocument!;
   for (const chip of editor.querySelectorAll<HTMLElement>(".cm-chip")) {
@@ -429,19 +437,17 @@ function inChip(node: Node): boolean {
   return el?.closest(".cm-chip, [data-composer-dictation]") !== null;
 }
 
-function mentionInText(textNode: Text, end: number): MentionQuery | null {
-  if (end < 0 || end > textNode.data.length) return null;
-  const before = textNode.data.slice(0, end);
-  const match = MENTION_TOKEN.exec(before);
-  if (!match || match.index === undefined) return null;
+export function mentionAtOffset(text: string, end: number): Omit<MentionQuery, "textNode"> | null {
+  if (end < 0 || end > text.length) return null;
+  const match = MENTION_TOKEN.exec(text.slice(0, end));
+  if (!match) return null;
   const start = /^[@^]/u.test(match[0]) ? match.index : match.index + 1;
-  return {
-    trigger: match[1] === "^" ? "^" : "@",
-    query: match[2] ?? "",
-    textNode,
-    start,
-    end,
-  };
+  return { trigger: match[1] === "^" ? "^" : "@", query: match[2] ?? "", start, end };
+}
+
+function mentionInText(textNode: Text, end: number): MentionQuery | null {
+  const token = mentionAtOffset(textNode.data, end);
+  return token && { ...token, textNode };
 }
 
 /** Mention in the text that ends at `node` (inclusive). */

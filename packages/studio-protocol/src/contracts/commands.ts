@@ -24,7 +24,7 @@ export interface LoopLimit {
 }
 
 export type CoreOperation =
-  | { kind: "turn.submit"; clientSubmissionId?: string; sessionId: string; text: string; literal?: true; images?: unknown[]; richText?: readonly import("./conversation").RichTextPart[]; mode?: "plan" | "goal" | "vibe"; model?: string; thinking?: string; manual?: boolean }
+  | { kind: "turn.submit"; clientSubmissionId?: string; sessionId: string; text: string; literal?: true; images?: unknown[]; richText?: readonly import("./conversation").RichTextPart[]; mode?: "plan" | "goal" | "vibe" | "precise"; model?: string; thinking?: string; manual?: boolean }
   | { kind: "core.prompt"; clientSubmissionId?: string; text: string; images?: unknown[] }
   | { kind: "core.steer"; clientSubmissionId?: string; text: string; images?: unknown[] }
   | { kind: "core.followUp"; text: string; images?: unknown[] }
@@ -156,7 +156,9 @@ export type ModeOperation =
       feedback?: string;
     }
   | { kind: "mode.plan.review.saveAndQuit"; path: string }
+  | { kind: "mode.precise.enter"; initialPrompt?: string }
   | { kind: "mode.vibe.enter"; initialPrompt?: string }
+  | { kind: "mode.precise.exit" }
   | { kind: "mode.vibe.exit" }
   | { kind: "goal.create"; objective: string; tokenBudget?: number }
   | { kind: "goal.replace"; objective: string; tokenBudget?: number }
@@ -171,7 +173,7 @@ export type ModeOperation =
   | { kind: "loop.disable" };
 
 export type CompositeOperation =
-  | { kind: "btw.ask"; question: string; images?: import("./runtime-upgrade.js").BtwImage[]; command?: { name: string; arguments: string } }
+  | { kind: "btw.ask"; question: string; working?: true; images?: import("./runtime-upgrade.js").BtwImage[]; command?: { name: string; arguments: string } }
   | { kind: "btw.abort"; ephemeralId: string }
   | { kind: "btw.branch"; branchToken: string }
   | { kind: "tan.start"; work: string; name?: string }

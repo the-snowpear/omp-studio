@@ -1,9 +1,9 @@
 diff --git a/packages/coding-agent/src/cli.ts b/packages/coding-agent/src/cli.ts
-index 7bbbd80c1b..6ab3be3277 100755
+index 93fe97b749..a28bc934bc 100755
 --- a/packages/coding-agent/src/cli.ts
 +++ b/packages/coding-agent/src/cli.ts
-@@ -58,6 +58,8 @@ import {
- 	TRANSCRIPT_INDEX_WORKER_ARG,
+@@ -59,6 +59,8 @@ import {
+ 	WRAPPED_GIF_WORKER_ARG,
  } from "./cli/worker-selectors";
  import type * as JsProcessEntry from "./eval/js/process-entry";
 +import type * as StudioProjectMoveEntry from "./studio/project-move-worker";
@@ -11,7 +11,7 @@ index 7bbbd80c1b..6ab3be3277 100755
  import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
  import { DAEMON_WORKER_ARG } from "./daemon/protocol";
  import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
-@@ -66,6 +68,8 @@ import { prepareAcpTerminalAuthArgs } from "./modes/acp/terminal-auth";
+@@ -67,6 +69,8 @@ import { prepareAcpTerminalAuthArgs } from "./modes/acp/terminal-auth";
  import { stopPendingStartupComposer } from "./modes/startup-frame";
  import { startParentWatchdog } from "./subprocess/parent-watchdog";
  import type * as SessionLeaseClient from "./session/lease-client";
@@ -20,7 +20,7 @@ index 7bbbd80c1b..6ab3be3277 100755
  import type * as WorkerClient from "./subprocess/worker-client";
  import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
  
-@@ -168,6 +172,7 @@ async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
+@@ -169,6 +173,7 @@ async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
   * tarball installs all exercise it on every CI run.
   */
  async function runSmokeTest(): Promise<void> {
@@ -28,7 +28,7 @@ index 7bbbd80c1b..6ab3be3277 100755
  	const { smokeTestSpotlightWorker, smokeTestSyncWorker, startServer } = await import("@oh-my-pi/omp-stats");
  	const { smokeTestTinyTitleWorker } = await import("./tiny/title-client");
  	const { smokeTestSttWorker } = await import("./stt/asr-client");
-@@ -220,6 +225,10 @@ async function runSmokeTest(): Promise<void> {
+@@ -223,6 +228,10 @@ async function runSmokeTest(): Promise<void> {
  			leasePeer.close();
  		}
  		await smokeTestSubagentWorker();
@@ -39,7 +39,7 @@ index 7bbbd80c1b..6ab3be3277 100755
  	} finally {
  		await cleanupDaemon();
  	}
-@@ -235,7 +244,20 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
+@@ -238,7 +247,20 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
  const STT_WORKER_ARG = "__omp_worker_stt";
  const TTS_WORKER_ARG = "__omp_worker_tts";
  
@@ -61,7 +61,7 @@ index 7bbbd80c1b..6ab3be3277 100755
  	if (arg === TINY_WORKER_ARG) {
  		await runTinyWorker();
  		return true;
-@@ -277,6 +299,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -280,6 +302,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  	if (arg === COMPUTER_WORKER_ARG) {
  		const parentPort = getWorkerParentPort();
  		if (parentPort) installWorkerInbox(parentPort);
@@ -69,7 +69,7 @@ index 7bbbd80c1b..6ab3be3277 100755
  		const { startComputerWorker } = await import("./tools/computer/worker-entry");
  		startComputerWorker();
  		return true;
-@@ -290,6 +313,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -293,6 +316,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  	if (arg === SUBAGENT_WORKER_ARG) {
  		const parentPort = getWorkerParentPort();
  		if (parentPort) installWorkerInbox(parentPort);
@@ -77,7 +77,7 @@ index 7bbbd80c1b..6ab3be3277 100755
  		await import("./thread/subagent-worker-entry");
  		return true;
  	}
-@@ -375,6 +399,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -384,6 +408,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  		await runAutoUpdateWorker();
  		return true;
  	}
@@ -89,7 +89,7 @@ index 7bbbd80c1b..6ab3be3277 100755
  	return false;
  }
  
-@@ -620,7 +649,10 @@ export async function runCli(argv: string[]): Promise<void> {
+@@ -629,7 +658,10 @@ export async function runCli(argv: string[]): Promise<void> {
  		if (!Bun.isMainThread) listenForPerfWindows(workerSelector);
  		// Invoke dispatch first so its inbox is installed before asynchronous
  		// process-name setup yields; neither dependency belongs in prepaint.
@@ -101,7 +101,7 @@ index 7bbbd80c1b..6ab3be3277 100755
  		if (!dispatched) {
  			process.stderr.write(`Error: unknown worker selector: ${workerSelector}\n`);
  			process.exitCode = 1;
-@@ -672,6 +704,14 @@ export async function runCli(argv: string[]): Promise<void> {
+@@ -681,6 +713,14 @@ export async function runCli(argv: string[]): Promise<void> {
  	// A failed install is reported once the launch has a warning sink (`main.ts`,
  	// `ensureSqliteLockShim`); this module stays free of pi-utils' env snapshot.
  	if (isProcessEntry && !helpOrVersion) installSqliteLockShim();
@@ -117,10 +117,10 @@ index 7bbbd80c1b..6ab3be3277 100755
  	if (
  		!process.env.PI_TIMING &&
 diff --git a/packages/coding-agent/src/cli/args.ts b/packages/coding-agent/src/cli/args.ts
-index e5c98062a1..70562ffb55 100644
+index f0dca3de1c..bcc9c34e5c 100644
 --- a/packages/coding-agent/src/cli/args.ts
 +++ b/packages/coding-agent/src/cli/args.ts
-@@ -23,7 +23,7 @@ import {
+@@ -24,7 +24,7 @@ import {
  } from "./flag-tables";
  import { CliUsageError } from "./usage-error";
  
@@ -129,7 +129,7 @@ index e5c98062a1..70562ffb55 100644
  
  export interface Args extends TableFlagFields {
  	profile?: string;
-@@ -39,6 +39,7 @@ export interface Args extends TableFlagFields {
+@@ -40,6 +40,7 @@ export interface Args extends TableFlagFields {
  	/** `--restore`: resume the session {@link resume} names, then go on with what its last process left unfinished. */
  	restore?: boolean;
  	mode?: Mode;
@@ -138,10 +138,10 @@ index e5c98062a1..70562ffb55 100644
  	join?: string;
  	models?: string[];
 diff --git a/packages/coding-agent/src/cli/flag-tables.ts b/packages/coding-agent/src/cli/flag-tables.ts
-index d26ae78db3..5fddd2b76b 100644
+index 591f348745..d774201688 100644
 --- a/packages/coding-agent/src/cli/flag-tables.ts
 +++ b/packages/coding-agent/src/cli/flag-tables.ts
-@@ -39,6 +39,10 @@ export interface OptionalFlagConfig {
+@@ -40,6 +40,10 @@ export interface OptionalFlagConfig {
  /** Plain string flags and the `Args` field each sets. */
  const STRING_FIELDS = {
  	"--cwd": "cwd",
@@ -152,7 +152,7 @@ index d26ae78db3..5fddd2b76b 100644
  	"--fork": "fork",
  	"--provider": "provider",
  	"--model": "model",
-@@ -91,6 +95,7 @@ const BOOLEAN_FIELDS = {
+@@ -93,6 +97,7 @@ const BOOLEAN_FIELDS = {
  	"--from-agy": "fromAgy",
  	"--no-session": "noSession",
  	"--no-tools": "noTools",
@@ -160,7 +160,7 @@ index d26ae78db3..5fddd2b76b 100644
  	"--no-lsp": "noLsp",
  	"--no-pty": "noPty",
  	"--no-judge": "noJudge",
-@@ -173,7 +178,7 @@ function oneOf<K extends "mode" | "approvalMode">(field: K, values: readonly Non
+@@ -178,7 +183,7 @@ function oneOf<K extends "mode" | "approvalMode" | "outputSchemaMode">(
  	};
  }
  
@@ -169,7 +169,7 @@ index d26ae78db3..5fddd2b76b 100644
  // Mirrors `APPROVAL_MODES` in ../tools/approval, which reaches pi-utils at runtime.
  const APPROVAL_MODES: readonly ApprovalMode[] = ["always-ask", "always-ask-cached", "write", "yolo"];
  
-@@ -198,6 +203,14 @@ function parseCostUsd(value: string, flag: string): number {
+@@ -205,6 +210,14 @@ function parseCostUsd(value: string, flag: string): number {
  	);
  }
  
@@ -184,7 +184,7 @@ index d26ae78db3..5fddd2b76b 100644
  /** Setters for string-valued flags: a flag consumes a value iff it is here or in {@link OPTIONAL_FLAGS}. */
  export const STRING_SETTERS: Record<string, StringSetter> = {
  	...settersFor(STRING_FIELDS, field => assign(field, value => value)),
-@@ -205,6 +218,7 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
+@@ -212,6 +225,7 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
  		(result[field] ??= []).push(value);
  	}),
  	"--mode": oneOf("mode", MODES),
@@ -193,7 +193,7 @@ index d26ae78db3..5fddd2b76b 100644
  		if (!value.trim()) throw new CliUsageError("--goal requires a non-empty objective.");
  		return value.trim();
 diff --git a/packages/coding-agent/src/cli/stats-cli.ts b/packages/coding-agent/src/cli/stats-cli.ts
-index b83bdcfee3..e7e0e248f7 100644
+index b86fa27a16..fa2f2206de 100644
 --- a/packages/coding-agent/src/cli/stats-cli.ts
 +++ b/packages/coding-agent/src/cli/stats-cli.ts
 @@ -65,6 +65,19 @@ export interface StatsCommandArgs {
@@ -234,7 +234,7 @@ index b83bdcfee3..e7e0e248f7 100644
  	}
  
 diff --git a/packages/coding-agent/src/commands/launch-help.ts b/packages/coding-agent/src/commands/launch-help.ts
-index af3a5e17cd..bf91ba0dfa 100644
+index b1bd1f139c..51a15ed109 100644
 --- a/packages/coding-agent/src/commands/launch-help.ts
 +++ b/packages/coding-agent/src/commands/launch-help.ts
 @@ -57,8 +57,17 @@ export const launchHelp = {
@@ -258,10 +258,10 @@ index af3a5e17cd..bf91ba0dfa 100644
  		config: Flags.string({
  			description: "Load an extra config.yml-style overlay for this run (repeatable)",
 diff --git a/packages/coding-agent/src/config/models-config-schema-bundle.ts b/packages/coding-agent/src/config/models-config-schema-bundle.ts
-index b54c444874..a7693aac03 100644
+index 10ccbe73fd..87070aee7d 100644
 --- a/packages/coding-agent/src/config/models-config-schema-bundle.ts
 +++ b/packages/coding-agent/src/config/models-config-schema-bundle.ts
-@@ -143,6 +143,7 @@ export const getModelsConfigSchemaBundle = once(() => {
+@@ -145,6 +145,7 @@ export const getModelsConfigSchemaBundle = once(() => {
  		"replayUnsignedThinking?": "boolean",
  		"bedrockMessagesApi?": "boolean",
  		"requiresThinkingPresence?": "boolean",
@@ -269,7 +269,7 @@ index b54c444874..a7693aac03 100644
  	} as const;
  
  	const OpenAICompatFieldsSchema = type(OpenAICompatFields);
-@@ -336,6 +337,7 @@ export const getModelsConfigSchemaBundle = once(() => {
+@@ -338,6 +339,7 @@ export const getModelsConfigSchemaBundle = once(() => {
  	});
  
  	const ModelOverrideSchema = type({
@@ -303,10 +303,10 @@ index 91ec91aae0..e4dd45db60 100644
  		const warned = settings.warnState.invalid;
  		if (!warned.has(this.id) || !Bun.deepEquals(warned.get(this.id), raw)) {
 diff --git a/packages/coding-agent/src/config/settings.ts b/packages/coding-agent/src/config/settings.ts
-index 9f989167f3..b90558b896 100644
+index ad6cf9f0f8..2331970c3e 100644
 --- a/packages/coding-agent/src/config/settings.ts
 +++ b/packages/coding-agent/src/config/settings.ts
-@@ -367,7 +367,7 @@ export type SettingsMirrorWrite =
+@@ -377,7 +377,7 @@ export type SettingsMirrorWrite =
  	| { readonly op: "unsetGlobalValue"; readonly id: string }
  	| { readonly op: "writeEntry"; readonly id: string; readonly key: string; readonly value: unknown }
  	| { readonly op: "writeMember"; readonly id: string; readonly item: string; readonly member: boolean }
@@ -315,7 +315,7 @@ index 9f989167f3..b90558b896 100644
  	| { readonly op: "clearOverrideValue"; readonly id: string }
  	| { readonly op: "setModelRole"; readonly role: string; readonly modelId: string | undefined }
  	| { readonly op: "setProjectModelRole"; readonly role: string; readonly modelId: string }
-@@ -1465,9 +1465,8 @@ export class Settings {
+@@ -1527,9 +1527,8 @@ export class Settings {
  	 * disk reload or re-scope that makes a persisted layer configure it, drops it, and an explicit
  	 * override/clear ends it.
  	 */
@@ -327,7 +327,7 @@ index 9f989167f3..b90558b896 100644
  		if (value === undefined || this.isConfigured(setting)) return;
  		this.writeValue(setting, value, "override");
  		this.#softPins.add(setting);
-@@ -3867,6 +3866,31 @@ export class Settings {
+@@ -4112,6 +4111,31 @@ export class Settings {
  		}
  		delete raw["tools.discoveryMode"];
  		delete raw["tools.essentialOverride"];
@@ -360,10 +360,17 @@ index 9f989167f3..b90558b896 100644
  		if (mcpObj) {
  			delete mcpObj.discoveryMode;
 diff --git a/packages/coding-agent/src/daemon/client.ts b/packages/coding-agent/src/daemon/client.ts
-index 3e2eac7194..b5fbb8e5ed 100644
+index 049b19f320..d6777408a6 100644
 --- a/packages/coding-agent/src/daemon/client.ts
 +++ b/packages/coding-agent/src/daemon/client.ts
-@@ -24,7 +24,13 @@ import {
+@@ -17,14 +17,19 @@ import {
+ 	isEacces,
+ 	isEexist,
+ 	isEnoent,
+-	isPidAlive,
+ 	logger,
+ 	postmortem,
+ 	toError,
  	withTimeout,
  } from "@oh-my-pi/pi-utils";
  import { getDotenvProjectDir } from "@oh-my-pi/pi-utils/dotenv-pin";
@@ -378,7 +385,7 @@ index 3e2eac7194..b5fbb8e5ed 100644
  import { daemonBuildId } from "./build";
  import { claimDaemonLaunch, liveHandover } from "./launch";
  import { canonicalProjectDir, daemonDir, daemonEndpoint, daemonTcpAddress, daemonTokenPath } from "./paths";
-@@ -57,6 +63,17 @@ import { daemonAddress, readStartFailure, startBackoffError, startRetryAt } from
+@@ -57,6 +62,17 @@ import { daemonAddress, readStartFailure, startBackoffError, startRetryAt } from
  
  export { canonicalProjectDir };
  
@@ -396,8 +403,8 @@ index 3e2eac7194..b5fbb8e5ed 100644
  /** Per-attempt dial timeout. */
  const DIAL_TIMEOUT_MS = 250;
  /** How long a freshly spawned (or re-exec'ing, or exiting) daemon gets to start answering. */
-@@ -139,6 +156,10 @@ interface ConnectOptions {
- 	reconnect: boolean;
+@@ -149,6 +165,10 @@ interface ConnectOptions {
+ 	awaitRestart: boolean;
  	/** Dial even without a token to distinguish an absent daemon from one that cannot authenticate us. */
  	strictProbe?: boolean;
 +	/** Smoke owns one child instead of detached, possibly overlapping spawns. */
@@ -407,9 +414,9 @@ index 3e2eac7194..b5fbb8e5ed 100644
  }
  
  interface Link {
-@@ -221,11 +242,17 @@ function dial(): Promise<IpcConnection> {
-  * daemon breaks away from those jobs where they permit it (issue #20722). It
-  * has no console either way, so its units spawn hidden.
+@@ -232,15 +252,31 @@ function dial(): Promise<IpcConnection> {
+  * it breaks away from this process's job objects where they permit it (issue
+  * #20722), and it has no console, so its units spawn hidden.
   */
 -function spawnDaemon(): void {
 +function spawnDaemon(): void;
@@ -419,31 +426,34 @@ index 3e2eac7194..b5fbb8e5ed 100644
 +	stderr: "inherit";
 +}): Subprocess<"ignore", "ignore", "ignore" | "inherit"> | void {
  	const spawn = resolveWorkerSpawnCmd(DAEMON_WORKER_ARG);
- 	const cwd = spawn.cwd ?? daemonDir();
--	const env = filterChildShellEnv(Bun.env, getDotenvProjectDir());
--	if (process.platform === "win32") {
+-	const [application, ...args] = spawn.cmd;
+-	spawnBreakaway({
+-		application,
+-		args,
+-		env: filterChildShellEnv(Bun.env, getDotenvProjectDir()),
+-		cwd: spawn.cwd ?? daemonDir(),
++	const cwd = spawn.cwd ?? daemonDir();
 +	const env = filterChildShellEnv(workerEnvFromParent(), getDotenvProjectDir());
 +	const detached = options === undefined;
-+	if (detached && process.platform === "win32") {
- 		const [application, ...args] = spawn.cmd;
- 		spawnBreakaway({ application, args, env, cwd });
- 		return;
-@@ -235,10 +262,11 @@ function spawnDaemon(): void {
- 		env,
- 		stdin: "ignore",
- 		stdout: "ignore",
--		stderr: "ignore",
--		detached: true,
++	if (detached) {
++		const [application, ...args] = spawn.cmd;
++		spawnBreakaway({ application, args, env, cwd });
++		return;
++	}
++	const child = Bun.spawn(spawn.cmd, {
++		cwd,
++		env,
++		stdin: "ignore",
++		stdout: "ignore",
 +		stderr: options?.stderr ?? "ignore",
 +		detached,
  	});
--	child.unref();
 +	if (detached) child.unref();
 +	return child;
  }
  
  function abortError(op: DaemonOp["op"]): Error {
-@@ -255,9 +283,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, o
+@@ -257,9 +293,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, o
  	return Promise.race([promise, aborted]).finally(() => signal.removeEventListener("abort", abort));
  }
  
@@ -455,7 +465,7 @@ index 3e2eac7194..b5fbb8e5ed 100644
  			`${lastError?.message ?? "endpoint unavailable"}. Runtime dir: ${daemonDir()}. ` +
  			"Run `omp --smoke-test` to verify daemon startup, or `omp ps` to inspect it.",
  	);
-@@ -750,7 +778,8 @@ class DaemonConnection implements DaemonClient {
+@@ -754,7 +790,8 @@ class DaemonConnection implements DaemonClient {
  	 * exits is waited out, then replaced when `mode` is `start`.
  	 */
  	async #establish(token: string, mode: DialMode): Promise<Link> {
@@ -465,7 +475,7 @@ index 3e2eac7194..b5fbb8e5ed 100644
  		let launchCheckedAt: number | undefined;
  		let lastError: Error | undefined;
  		for (;;) {
-@@ -762,15 +791,19 @@ class DaemonConnection implements DaemonClient {
+@@ -766,15 +803,19 @@ class DaemonConnection implements DaemonClient {
  				// Starting a daemon cannot make a denied endpoint accessible.
  				if (mode === "probe" || isEacces(lastError) || hasFsCode(lastError, "EPERM")) throw lastError;
  				if (mode === "start" && (launchCheckedAt === undefined || Date.now() - launchCheckedAt >= RESPAWN_MS)) {
@@ -493,7 +503,7 @@ index 3e2eac7194..b5fbb8e5ed 100644
  				}
  			}
  			if (conn) {
-@@ -783,7 +816,7 @@ class DaemonConnection implements DaemonClient {
+@@ -787,7 +828,7 @@ class DaemonConnection implements DaemonClient {
  					launchCheckedAt = undefined;
  				}
  			}
@@ -502,7 +512,7 @@ index 3e2eac7194..b5fbb8e5ed 100644
  			await Bun.sleep(DIAL_RETRY_MS);
  		}
  	}
-@@ -1141,6 +1174,8 @@ let cancelExitCleanup: (() => void) | undefined;
+@@ -1146,6 +1187,8 @@ let cancelExitCleanup: (() => void) | undefined;
   * `startup-only` returns a temporary connection that the caller must close.
   */
  export function daemonClient(mode?: "startup-only"): Promise<DaemonClient> {
@@ -510,8 +520,8 @@ index 3e2eac7194..b5fbb8e5ed 100644
 +	if (smoke && process.env[DAEMON_DIR_ENV] === smoke.root) return Promise.resolve(smoke.client);
  	const startupOnly = mode === "startup-only";
  	if (!startupOnly && shared) return shared;
- 	const client = new DaemonConnection({ spawn: true, upgrade: true, reconnect: !startupOnly });
-@@ -1330,14 +1365,16 @@ export async function probeDaemon(options?: {
+ 	const client = new DaemonConnection({ spawn: true, upgrade: true, reconnect: !startupOnly, awaitRestart: true });
+@@ -1345,14 +1388,16 @@ export async function probeDaemon(options?: {
  	}
  }
  
@@ -533,7 +543,7 @@ index 3e2eac7194..b5fbb8e5ed 100644
   */
  export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>> {
  	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-daemon-smoke-"));
-@@ -1346,32 +1383,83 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
+@@ -1361,32 +1406,84 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
  	await closeDaemonClient();
  	process.env[DAEMON_DIR_ENV] = root;
  	delete process.env[DAEMON_TCP_ENV];
@@ -556,6 +566,7 @@ index 3e2eac7194..b5fbb8e5ed 100644
 +		spawn: true,
 +		upgrade: false,
 +		reconnect: false,
++		awaitRestart: true,
 +		startTimeoutMs: SMOKE_TEST_TIMEOUT_MS,
 +		startDaemon: () => {
 +			if (child) {
@@ -639,17 +650,18 @@ index 3e2eac7194..b5fbb8e5ed 100644
  }
  
  /**
-@@ -1379,7 +1467,8 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
+@@ -1394,7 +1491,9 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
   * ping it (distribution smoke test). Run under {@link isolateDaemonForSmokeTest}.
   */
  export async function smokeTestDaemon(): Promise<void> {
--	const client = new DaemonConnection({ spawn: true, upgrade: false, reconnect: false });
+-	const client = new DaemonConnection({ spawn: true, upgrade: false, reconnect: false, awaitRestart: true });
 +	const smoke = smokeDaemon && smokeDaemon.root === process.env[DAEMON_DIR_ENV] ? smokeDaemon : undefined;
-+	const client = smoke?.client ?? new DaemonConnection({ spawn: true, upgrade: false, reconnect: false });
++	const client =
++		smoke?.client ?? new DaemonConnection({ spawn: true, upgrade: false, reconnect: false, awaitRestart: true });
  	try {
  		await client.connect();
  		const ping = await client.request({ op: "ping" });
-@@ -1389,7 +1478,15 @@ export async function smokeTestDaemon(): Promise<void> {
+@@ -1404,7 +1503,15 @@ export async function smokeTestDaemon(): Promise<void> {
  		if (ping.build !== daemonBuildId()) {
  			throw new Error(`daemon build ${ping.build} is not this build ${daemonBuildId()}`);
  		}
@@ -667,16 +679,16 @@ index 3e2eac7194..b5fbb8e5ed 100644
  	}
  }
 diff --git a/packages/coding-agent/src/main.ts b/packages/coding-agent/src/main.ts
-index 4a60b54ff8..7a417f782e 100644
+index 75f056aaf8..c23ff1ea24 100644
 --- a/packages/coding-agent/src/main.ts
 +++ b/packages/coding-agent/src/main.ts
 @@ -1,3 +1,5 @@
 +import { runtimeText } from "./studio/locale";
 +import { applyStudioDefaults } from "./studio/settings-defaults";
  import * as fsSync from "node:fs";
+ import * as path from "node:path";
  import * as os from "node:os";
- import * as tty from "node:tty";
-@@ -123,6 +125,7 @@ import { SessionModelRestoreError } from "./session/model-restore-error";
+@@ -128,6 +130,7 @@ import { SessionModelRestoreError } from "./session/model-restore-error";
  import { resolvePrewalkTarget } from "./session/prewalk-target";
  import type * as ForeignSessionImport from "./session/foreign-session-import";
  import type { ForeignSessionInfo, ForeignSessionSource, ForeignSessionStore } from "./session/foreign-session-store";
@@ -684,10 +696,10 @@ index 4a60b54ff8..7a417f782e 100644
  import {
  	findSessionContinuation,
  	type PickerListing,
-@@ -146,12 +149,15 @@ import {
- 	loadSystemPromptTemplateFile,
- 	resolvePromptInput,
- } from "./system-prompt";
+@@ -146,12 +149,15 @@ import { forkIfMovedAway } from "./session/session-transfer";
+ import { shouldShowStartupSplash } from "./startup-splash";
+ import { startParentWatchdog } from "./subprocess/parent-watchdog";
+ import { discoverTitleSystemPromptFile, resolvePromptInput } from "./system-prompt";
 +import type { StudioHostRuntime, RunStudioHostMode } from "./studio/studio-host-mode";
 +import { bindStudioHindsightCredential } from "./studio/hindsight-credential";
  import type { RestoreOutcome } from "./task/restore";
@@ -700,7 +712,7 @@ index 4a60b54ff8..7a417f782e 100644
  import { getChangelogPath, readLastChangelogVersion, resolveStartupChangelogForDisplay } from "./utils/changelog";
  import { EventBus } from "./utils/event-bus";
  import { resolveFirstLaunchPythonEvalWarning } from "./eval/startup-warning";
-@@ -689,7 +695,7 @@ async function runInteractiveMode(
+@@ -716,7 +722,7 @@ async function runInteractiveMode(
  	notifs: (InteractiveModeNotify | null)[],
  	versionCheckPromise: Promise<string | undefined>,
  	initialMessages: string[],
@@ -709,17 +721,17 @@ index 4a60b54ff8..7a417f782e 100644
  	lspServers: LspStartupServerInfo[] | undefined,
  	mcpManager: MCPManager | undefined,
  	resuming: boolean,
-@@ -706,7 +712,9 @@ async function runInteractiveMode(
- 	startupGoal?: string,
+@@ -734,7 +740,9 @@ async function runInteractiveMode(
  	startupRestore?: () => Promise<RestoreOutcome>,
  	modelFallbackMessage?: string,
+ 	initialAudios?: AudioContent[],
 +	studioRuntime?: StudioHostRuntime,
  ): Promise<void> {
 +	const studioShutdownRequested = studioRuntime?.waitForShutdown();
  	// Captured before setup: the setup wizard may replace the model the fallback warning describes.
  	const modelBeforeSetup = session.model;
  	// Interactive-only graph boundary; login dialogs and overlays load on first real use.
-@@ -724,7 +732,13 @@ async function runInteractiveMode(
+@@ -752,7 +760,13 @@ async function runInteractiveMode(
  			eventBus,
  			startupLease?.frame,
  			subagentEventBus,
@@ -733,7 +745,7 @@ index 4a60b54ff8..7a417f782e 100644
  		startupLease?.adopt();
  	} catch (error) {
  		startupLease?.dispose();
-@@ -808,7 +822,7 @@ async function runInteractiveMode(
+@@ -836,7 +850,7 @@ async function runInteractiveMode(
  		const notifyNewVersion = (newVersion: string): void => {
  			if (cfgStartupCheckUpdate.get(settings)) mode.showNewVersionNotification(newVersion);
  		};
@@ -742,7 +754,7 @@ index 4a60b54ff8..7a417f782e 100644
  			const { runAutoUpdate } = require("./cli/auto-update") as typeof AutoUpdate;
  			void runAutoUpdate(checkedVersionPromise, {
  				show: update => mode.showVersionUpdate(update),
-@@ -910,7 +924,20 @@ async function runInteractiveMode(
+@@ -936,7 +950,20 @@ async function runInteractiveMode(
  	mode.settleStartupRun();
  
  	while (true) {
@@ -764,7 +776,7 @@ index 4a60b54ff8..7a417f782e 100644
  	}
  }
  
-@@ -919,6 +946,24 @@ type SessionPromptResult = "accepted" | "declined" | "unavailable" | "keep";
+@@ -945,6 +972,24 @@ type SessionPromptResult = "accepted" | "declined" | "unavailable" | "keep";
  
  type SessionPrompt = (session: SessionInfo) => Promise<SessionPromptResult>;
  
@@ -786,10 +798,10 @@ index 4a60b54ff8..7a417f782e 100644
 +	};
 +}
 +
- async function promptMoveSession(session: SessionInfo): Promise<SessionPromptResult> {
- 	if (!process.stdin.isTTY) return "unavailable";
- 	const message = `Session's directory no longer exists (${session.cwd}). Move (re-root) it into the current directory? [Y/n] `;
-@@ -1252,6 +1297,16 @@ const cfgScopedModelInputs = combine({
+ async function promptMoveSession(
+ 	session: SessionInfo,
+ 	output: NodeJS.WriteStream = process.stdout,
+@@ -1281,6 +1326,16 @@ const cfgScopedModelInputs = combine({
  	modelRoles: cfgModelRoles,
  });
  
@@ -806,7 +818,7 @@ index 4a60b54ff8..7a417f782e 100644
  /**
   * Keep the scoped model list in step with live settings: scope-input edits re-resolve a settings-derived
   * scope (an explicit `--models` stays pinned), and a `disabledProviders` edit re-resolves after the catalog
-@@ -1302,6 +1357,37 @@ function validateSessionPersistenceArgs(parsed: Pick<Args, "continue" | "noSessi
+@@ -1331,6 +1386,37 @@ function validateSessionPersistenceArgs(parsed: Pick<Args, "continue" | "noSessi
  	if (parsed.continue) throw new SessionResolutionError("--continue requires session persistence");
  }
  
@@ -844,7 +856,7 @@ index 4a60b54ff8..7a417f782e 100644
  /**
   * Resolves CLI session flags into an existing, forked, in-memory, new (named by `--session-id`), or cancelled
   * session manager.
-@@ -1316,10 +1402,13 @@ export async function createSessionManager(
+@@ -1345,10 +1431,13 @@ export async function createSessionManager(
  	options: {
  		nativeFlagOwnership?: "preliminary" | "resolved";
  		onSessionContinuation?: (continuation: SessionContinuation) => void;
@@ -858,7 +870,7 @@ index 4a60b54ff8..7a417f782e 100644
  	if (parsed.fork) {
  		if (parsed.noSession) throw new SessionResolutionError("--fork requires session persistence");
  		const forkSource = parsed.fork;
-@@ -1331,6 +1420,7 @@ export async function createSessionManager(
+@@ -1360,6 +1449,7 @@ export async function createSessionManager(
  				trigger: "fork",
  				repairInterruptedTail: true,
  				sessionId,
@@ -866,7 +878,7 @@ index 4a60b54ff8..7a417f782e 100644
  			});
  		} catch (err) {
  			if (!(err instanceof ForkSourceNotFoundError)) throw err;
-@@ -1341,7 +1431,10 @@ export async function createSessionManager(
+@@ -1370,7 +1460,10 @@ export async function createSessionManager(
  	normalizeContinueSessionArgs(parsed);
  	if (parsed.noSession) {
  		if (options.nativeFlagOwnership !== "preliminary") validateSessionPersistenceArgs(parsed);
@@ -878,7 +890,7 @@ index 4a60b54ff8..7a417f782e 100644
  	}
  
  	if (typeof parsed.resume === "string") {
-@@ -1365,12 +1458,20 @@ export async function createSessionManager(
+@@ -1394,12 +1487,20 @@ export async function createSessionManager(
  		const target = await resolveResumeTarget(sessionArg, cwd, sessionDir);
  		if (!target) throw sessionNotFound(sessionArg);
  		if (target.continuation) options.onSessionContinuation?.(target.continuation);
@@ -900,7 +912,7 @@ index 4a60b54ff8..7a417f782e 100644
  				onSessionContinuation: options.onSessionContinuation,
  			}),
  			sessionDir,
-@@ -1387,17 +1488,20 @@ export async function createSessionManager(
+@@ -1416,17 +1517,20 @@ export async function createSessionManager(
  			cwd,
  			sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd)),
  			undefined,
@@ -924,9 +936,9 @@ index 4a60b54ff8..7a417f782e 100644
  }
  
  /**
-@@ -1510,51 +1614,61 @@ export async function buildSessionOptions(
- 		autoApprove: parsed.autoApprove ?? false,
+@@ -1547,41 +1651,49 @@ export async function buildSessionOptions(
  		scopedModelsFromSettings: parsed.models === undefined,
+ 		modelPreset: parsed.preset,
  	};
 +	const isChat = sessionManager?.getHeader()?.studioSessionKind === "chat";
 +	if (parsed.studioChat && !isChat) {
@@ -946,85 +958,61 @@ index 4a60b54ff8..7a417f782e 100644
  		options.deadline = Date.now() + parsed.maxTime * 1000;
  	}
  
--	// Explicit prompt inputs win over discovered SYSTEM_TEMPLATE.md/SYSTEM.md.
+-	// Explicit prompt inputs win over discovered SYSTEM_TEMPLATE.md/SYSTEM.md/APPEND_SYSTEM.md. Every
+-	// prompt rebuild re-reads both kinds, so file edits apply mid-session (`/reload`).
 -	if (parsed.systemPrompt !== undefined && parsed.systemPromptTemplate !== undefined) {
 -		throw new Error("--system-prompt and --system-prompt-template cannot be combined");
 +	if (!isChat) {
-+		// Explicit prompt inputs win over discovered SYSTEM_TEMPLATE.md/SYSTEM.md.
++		// Explicit prompt inputs win over discovered SYSTEM_TEMPLATE.md/SYSTEM.md/APPEND_SYSTEM.md. Every
++		// prompt rebuild re-reads both kinds, so file edits apply mid-session (`/reload`).
 +		if (parsed.systemPrompt !== undefined && parsed.systemPromptTemplate !== undefined) {
 +			throw new Error("--system-prompt and --system-prompt-template cannot be combined");
 +		}
-+		const cwd = options.cwd ?? getProjectDir();
-+		const discoveredOverride =
-+			parsed.systemPrompt === undefined && parsed.systemPromptTemplate === undefined
-+				? await discoverSystemPromptOverride(cwd)
-+				: undefined;
-+		const systemPromptSource =
-+			parsed.systemPrompt ?? (discoveredOverride?.kind === "text" ? discoveredOverride.path : undefined);
-+		const templatePath =
-+			parsed.systemPromptTemplate ?? (discoveredOverride?.kind === "template" ? discoveredOverride.path : undefined);
-+		const appendPromptSource =
-+			parsed.appendSystemPrompt ??
-+			findConfigFile("APPEND_SYSTEM.md", { user: false }) ??
-+			findConfigFile("APPEND_SYSTEM.md", { user: true });
-+		const titleSystemPromptSource = discoverTitleSystemPromptFile(cwd);
-+		const [resolvedSystemPrompt, resolvedAppendPrompt, titleSystemPrompt, resolvedSystemPromptTemplate] =
-+			await Promise.all([
-+				discoveredOverride?.kind === "text"
-+					? Promise.resolve(discoveredOverride.content)
-+					: resolvePromptInput(systemPromptSource, "system prompt"),
-+				resolvePromptInput(appendPromptSource, "append system prompt", { expandAtImports: true }),
-+				resolvePromptInput(titleSystemPromptSource, "title system prompt"),
-+				// Discovered templates arrive pre-loaded; only explicit CLI paths hit the strict file loader.
-+				discoveredOverride?.kind === "template" && parsed.systemPromptTemplate === undefined
-+					? Promise.resolve(discoveredOverride.content)
-+					: templatePath === undefined
-+						? Promise.resolve(undefined)
-+						: loadSystemPromptTemplateFile(templatePath),
-+			]);
-+		applyResolvedSystemPromptInputs(options, resolvedSystemPrompt, resolvedAppendPrompt);
-+		if (resolvedSystemPromptTemplate !== undefined) options.systemPromptTemplate = resolvedSystemPromptTemplate;
++		const [systemPromptFile, appendSystemPromptFile] = await Promise.all([
++			promptFileArg(parsed.systemPrompt),
++			promptFileArg(parsed.appendSystemPrompt),
++		]);
++		options.promptFiles = {
++			systemPromptFile,
++			systemPromptTemplateFile:
++				parsed.systemPromptTemplate === undefined ? undefined : path.resolve(parsed.systemPromptTemplate),
++			appendSystemPromptFile,
++		};
++		if (parsed.systemPrompt !== undefined && !systemPromptFile) options.customSystemPrompt = parsed.systemPrompt;
++		if (parsed.appendSystemPrompt !== undefined && !appendSystemPromptFile)
++			options.appendSystemPrompt = parsed.appendSystemPrompt;
++		const titleSystemPrompt = await resolvePromptInput(
++			discoverTitleSystemPromptFile(options.cwd),
++			"title system prompt",
++		);
 +		// First-input titling and replan-driven title refresh both read this one field.
 +		if (titleSystemPrompt) options.titleSystemPrompt = titleSystemPrompt;
  	}
--	const cwd = options.cwd;
--	const discoveredOverride =
--		parsed.systemPrompt === undefined && parsed.systemPromptTemplate === undefined
--			? await discoverSystemPromptOverride(cwd)
--			: undefined;
--	const systemPromptSource =
--		parsed.systemPrompt ?? (discoveredOverride?.kind === "text" ? discoveredOverride.path : undefined);
--	const templatePath =
--		parsed.systemPromptTemplate ?? (discoveredOverride?.kind === "template" ? discoveredOverride.path : undefined);
--	const appendPromptSource =
--		parsed.appendSystemPrompt ??
--		findConfigFile("APPEND_SYSTEM.md", { user: false }) ??
--		findConfigFile("APPEND_SYSTEM.md", { user: true });
--	const titleSystemPromptSource = discoverTitleSystemPromptFile(cwd);
--	const [resolvedSystemPrompt, resolvedAppendPrompt, titleSystemPrompt, resolvedSystemPromptTemplate] =
--		await Promise.all([
--			discoveredOverride?.kind === "text"
--				? Promise.resolve(discoveredOverride.content)
--				: resolvePromptInput(systemPromptSource, "system prompt"),
--			resolvePromptInput(appendPromptSource, "append system prompt", { expandAtImports: true }),
--			resolvePromptInput(titleSystemPromptSource, "title system prompt"),
--			// Discovered templates arrive pre-loaded; only explicit CLI paths hit the strict file loader.
--			discoveredOverride?.kind === "template" && parsed.systemPromptTemplate === undefined
--				? Promise.resolve(discoveredOverride.content)
--				: templatePath === undefined
--					? Promise.resolve(undefined)
--					: loadSystemPromptTemplateFile(templatePath),
--		]);
+-	const [systemPromptFile, appendSystemPromptFile] = await Promise.all([
+-		promptFileArg(parsed.systemPrompt),
+-		promptFileArg(parsed.appendSystemPrompt),
+-	]);
+-	options.promptFiles = {
+-		systemPromptFile,
+-		systemPromptTemplateFile:
+-			parsed.systemPromptTemplate === undefined ? undefined : path.resolve(parsed.systemPromptTemplate),
+-		appendSystemPromptFile,
+-	};
+-	if (parsed.systemPrompt !== undefined && !systemPromptFile) options.customSystemPrompt = parsed.systemPrompt;
+-	if (parsed.appendSystemPrompt !== undefined && !appendSystemPromptFile)
+-		options.appendSystemPrompt = parsed.appendSystemPrompt;
+-	const titleSystemPrompt = await resolvePromptInput(
+-		discoverTitleSystemPromptFile(options.cwd),
+-		"title system prompt",
+-	);
  
  	if (sessionManager) options.sessionManager = sessionManager;
  	const agentName = parsed.agentName?.trim();
-@@ -1716,11 +1830,16 @@ export async function buildSessionOptions(
+@@ -1744,9 +1856,16 @@ export async function buildSessionOptions(
  	}
  
  	applyStartupScopedModels(options, parsed, scopedModels, activeSettings, restoringSession);
 -
--	applyResolvedSystemPromptInputs(options, resolvedSystemPrompt, resolvedAppendPrompt);
--	if (resolvedSystemPromptTemplate !== undefined) options.systemPromptTemplate = resolvedSystemPromptTemplate;
 -	// First-input titling and replan-driven title refresh both read this one field.
 -	if (titleSystemPrompt) options.titleSystemPrompt = titleSystemPrompt;
 +	if (isChat) {
@@ -1040,7 +1028,7 @@ index 4a60b54ff8..7a417f782e 100644
  
  	if (parsed.noTools) {
  		// `--tools` is the whole tool surface (no MCP, extensions, custom tools, memory, auto-learn or
-@@ -1758,6 +1877,7 @@ export interface RunRootCommandDependencies {
+@@ -1789,6 +1908,7 @@ export interface RunRootCommandDependencies {
  	discoverAuthStorage?: typeof discoverAuthStorage;
  	selectSession?: SessionPicker;
  	runAcpMode?: RunAcpMode;
@@ -1048,7 +1036,7 @@ index 4a60b54ff8..7a417f782e 100644
  	createForeignSessionStore?: (source: ForeignSessionSource) => ForeignSessionStore;
  	settings?: Settings;
  	forceSetupWizard?: boolean;
-@@ -1820,17 +1940,24 @@ export async function runRootCommand(
+@@ -1851,17 +1971,24 @@ export async function runRootCommand(
  			registerDebugSignal();
  		}
  		const mode = parsedArgs.mode || "text";
@@ -1077,7 +1065,7 @@ index 4a60b54ff8..7a417f782e 100644
  			// CLI extension packages expose their sub-trees to discovery; explicit roots stay
  			// authorized under `--no-extensions`.
  			injectOmpExtensionCliRoots(
-@@ -1847,16 +1974,18 @@ export async function runRootCommand(
+@@ -1878,16 +2005,18 @@ export async function runRootCommand(
  		let cwd = getProjectDir();
  		// Classified before opening storage so database connections pick the right busy timeout.
  		const isProtocolMode = isRpcMode(mode) || mode === "acp";
@@ -1099,7 +1087,7 @@ index 4a60b54ff8..7a417f782e 100644
  		// Before session resolution, so a usage error leaves no forked/imported transcript behind.
  		validateGoalLaunch(parsedArgs, isInteractive);
  		validateRestoreLaunch(parsedArgs, isInteractive);
-@@ -1883,7 +2012,10 @@ export async function runRootCommand(
+@@ -1918,7 +2047,10 @@ export async function runRootCommand(
  				"discoverAuthStorage",
  				deps.discoverAuthStorage ?? discoverAuthStorage,
  				undefined,
@@ -1111,7 +1099,7 @@ index 4a60b54ff8..7a417f782e 100644
  			);
  		} catch (error) {
  			const message = await describeAuthBrokerStartupError(error);
-@@ -1891,6 +2023,17 @@ export async function runRootCommand(
+@@ -1926,6 +2058,17 @@ export async function runRootCommand(
  			exitWithError(`Error: ${message}`);
  		}
  
@@ -1129,7 +1117,7 @@ index 4a60b54ff8..7a417f782e 100644
  		// Runtime overrides (not persisted). `--auto-approve`/`--yolo` without `--approval-mode` sets yolo so
  		// setup-time checks see it too.
  		const approvalMode = parsedArgs.approvalMode || (parsedArgs.autoApprove ? "yolo" : undefined);
-@@ -2052,10 +2195,14 @@ export async function runRootCommand(
+@@ -2091,10 +2234,14 @@ export async function runRootCommand(
  						{
  							nativeFlagOwnership: "preliminary",
  							onSessionContinuation: continuation => resumedContinuations.push(continuation),
@@ -1144,17 +1132,16 @@ index 4a60b54ff8..7a417f782e 100644
  
  		/** Moves startup into a resumed session's recorded project, re-resolving its settings-derived scope. */
  		const adoptResumedProject = async (manager: SessionManager, recordedCwd: string | undefined) => {
-@@ -2185,7 +2332,8 @@ export async function runRootCommand(
+@@ -2231,7 +2378,7 @@ export async function runRootCommand(
  				hasUI: isInteractive || mode === "rpc-ui",
  				allowSessionModelFallback: isInteractive,
  				settingsApproval: isInteractive,
 -				tuiTranscript: isInteractive,
 +				tuiTranscript: isInteractive && !isStudioHost,
-+				replyTranscript: isInteractive || isStudioHost,
  				backgroundLifecycle: isInteractive ? "interactive" : "externalHost",
+ 				waitShellJobs: parsedArgs.waitAsync === true && !isInteractive && !isProtocolMode,
  				printMode: !isInteractive && !isProtocolMode,
- 				autoTitle: isInteractive,
-@@ -2286,7 +2434,7 @@ export async function runRootCommand(
+@@ -2333,7 +2480,7 @@ export async function runRootCommand(
  
  		// Extension flags resolve before the session exists, so a bad `@file` leaves no junk session and
  		// `@file` classification is extension-aware; the result is reused via `preloadedExtensions`.
@@ -1163,7 +1150,7 @@ index 4a60b54ff8..7a417f782e 100644
  			// Top-level only: subagents, `/tan` forks, and worker threads never inherit the bridge.
  			startupTopLevelExtensions = sessionOptions.topLevelExtensions = [
  				...(sessionOptions.topLevelExtensions ?? []),
-@@ -2300,6 +2448,7 @@ export async function runRootCommand(
+@@ -2347,6 +2494,7 @@ export async function runRootCommand(
  		// carry extension flags, `--tools` must validate extension tools, or a restored transcript needs renderers.
  		const deferStartupSafeExtensions =
  			isInteractive &&
@@ -1171,7 +1158,7 @@ index 4a60b54ff8..7a417f782e 100644
  			parsedArgs.unrecognizedFlags.length === 0 &&
  			!parsedArgs.tools?.length &&
  			!(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || parsedArgs.restore || foreignSource);
-@@ -2445,7 +2594,7 @@ export async function runRootCommand(
+@@ -2508,7 +2656,7 @@ export async function runRootCommand(
  			startDeferredInteractiveWork,
  		} = createdSession;
  		// Long-lived hosts join the agent mesh; an RPC client (e.g. a web UI) stands in for the user.
@@ -1180,7 +1167,7 @@ index 4a60b54ff8..7a417f782e 100644
  			session.addDisposer(bindAgentMesh(sessionOptions.cwd ?? getProjectDir(), settingsInstance, session));
  		}
  		if (!isInteractive) session.validateRetryFallbackChains();
-@@ -2522,9 +2671,9 @@ export async function runRootCommand(
+@@ -2581,9 +2729,9 @@ export async function runRootCommand(
  		}
  		// Interactive-only warmup runs after the live composer has had time to handle input; first-turn
  		// dependencies (deferred extensions and MCP) also start on demand.
@@ -1192,7 +1179,7 @@ index 4a60b54ff8..7a417f782e 100644
  				void resolveStartupChangelogForDisplay({
  					mode: cfgStartupChangelogMode.get(settingsInstance),
  					currentVersion: VERSION,
-@@ -2650,40 +2799,94 @@ export async function runRootCommand(
+@@ -2713,41 +2861,95 @@ export async function runRootCommand(
  			try {
  				stopStartupWatchdog();
  				logger.endTiming();
@@ -1225,6 +1212,7 @@ index 4a60b54ff8..7a417f782e 100644
 -							}
 -						: undefined,
 -					modelFallbackMessage,
+-					initialAudios,
 -				);
 +				const runTui = async (runtime?: StudioHostRuntime): Promise<void> => {
 +					if (runtime && !(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -1266,6 +1254,7 @@ index 4a60b54ff8..7a417f782e 100644
 +								}
 +							: undefined,
 +						modelFallbackMessage,
++						initialAudios,
 +						runtime,
 +					);
 +				};
@@ -1319,7 +1308,7 @@ index 4a60b54ff8..7a417f782e 100644
  			// PI_TIMING prints the tree after the run; otherwise stop recording so subagents do not grow it.
  			if (!$env.PI_TIMING) logger.endTiming();
 diff --git a/packages/coding-agent/src/thread/services/settings.ts b/packages/coding-agent/src/thread/services/settings.ts
-index 80ab99758e..a0637acd16 100644
+index 37f83ea2a3..b6f0c9c850 100644
 --- a/packages/coding-agent/src/thread/services/settings.ts
 +++ b/packages/coding-agent/src/thread/services/settings.ts
 @@ -184,7 +184,7 @@ function replayWrite(target: Settings, write: SettingsMirrorWrite): void {

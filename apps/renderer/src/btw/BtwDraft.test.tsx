@@ -63,7 +63,7 @@ it("shows an unsupported attachment error instead of silently dropping the file"
   fireEvent.change(container.querySelector('input[type="file"]')!, {
     target: { files: [new File(["file contents"], "notes.txt", { type: "text/plain" })] },
   });
-  expect((await screen.findByRole("alert")).textContent).toContain("只有图片和视频可以附件");
+  expect((await screen.findByRole("alert")).textContent).toContain("此处只能附加图片");
   expect((screen.getByRole("button", { name: "发送" }) as HTMLButtonElement).disabled).toBe(true);
 });
 

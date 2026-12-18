@@ -14,11 +14,9 @@ import {
 	cfgMnemopiEmbeddingInputType,
 } from "../../mnemopi/settings";
 import { cfgToolsIntentTracing } from "../../tools/settings";
-import { cfgLiveEndpoint, cfgLiveApiKey, cfgLiveVoice } from "../../live/settings";
-import { outRepliesActive } from "../../internal-urls/out-protocol";
+import { cfgLiveEndpoint, cfgLiveApiKey, cfgLiveVoice, cfgLiveProvider } from "../../live/settings";
 import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "../../modes/settings";
 import {
-	cfgOutEnabled,
 	cfgTodoBackend,
 	cfgToolsCommandDocs,
 	cfgToolsCommandInline,
@@ -145,6 +143,7 @@ const HANDLES: Record<FeatureSettingKey, AnySetting> = {
 	"live.endpoint": cfgLiveEndpoint,
 	"live.apiKey": cfgLiveApiKey,
 	"live.voice": cfgLiveVoice,
+	"live.provider": cfgLiveProvider,
 	"models.noJudge": cfgNoJudge,
 	"models.noSpotlight": cfgNoSpotlight,
 	"models.offline": cfgOffline,
@@ -158,7 +157,6 @@ const HANDLES: Record<FeatureSettingKey, AnySetting> = {
 	"ttsr.repeatMode": cfgTtsrRepeatMode,
 	"magicKeywords.enabled": cfgMagicKeywordsEnabled,
 	"magicKeywords.chillax": cfgMagicKeyword.chillax,
-	"out.enabled": cfgOutEnabled,
 	"btw.inject": cfgBtwInject,
 	"composer.predictionAlternatives": cfgComposerPredictionAlternatives,
 	"display.shellVisualization": cfgDisplayShellVisualization,
@@ -250,13 +248,8 @@ export class StudioFeatureSettingsService {
 		};
 	}
 	#row(key: FeatureSettingKey): FeatureSettingRow {
-		const setting = HANDLES[key],
-			value =
-				key === "out.enabled"
-					? outRepliesActive(this.session.settings, this.session.studioToolSession?.replyTranscript === true)
-					: key === "live.apiKey"
-						? ""
-						: structuredClone(setting.get(this.session.settings) ?? null);
+		const setting = HANDLES[key];
+		const value = key === "live.apiKey" ? "" : structuredClone(setting.get(this.session.settings) ?? null);
 		// A merged/path-resolved rule list is not an editable global configuration:
 		// copying it back would promote project grants and erase path restrictions.
 		const globalBash =

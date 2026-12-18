@@ -543,7 +543,9 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
     readonly feedback?: string;
   };
   "mode.plan.review.saveAndQuit": { readonly path: string };
+  "mode.precise.enter": { readonly initialPrompt?: string };
   "mode.vibe.enter": { readonly initialPrompt?: string };
+  "mode.precise.exit": EmptyInput;
   "mode.vibe.exit": EmptyInput;
   "goal.create": { readonly objective: string; readonly tokenBudget?: number };
   "goal.replace": { readonly objective: string; readonly tokenBudget?: number };
@@ -597,7 +599,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
   "session.tree.navigate": { readonly targetId: string; readonly summarize?: boolean; readonly customInstructions?: string; readonly reanswer?: unknown; readonly exactLeaf?: boolean; readonly restoreRoot?: boolean };
   "operator.invoke": { readonly commandId: string; readonly arguments?: unknown };
   /** Side-channel question that does not enter the main transcript. */
-  "btw.ask": { readonly question: string; readonly images?: PromptImageInput[]; readonly command?: { name: string; arguments: string } };
+  "btw.ask": { readonly question: string; readonly working?: true; readonly images?: PromptImageInput[]; readonly command?: { name: string; arguments: string } };
   /** Cancel the in-flight BTW answer. The id fences a stale abort against a newer ask. */
   "btw.abort": { readonly ephemeralId: string };
   /**
@@ -656,7 +658,7 @@ export type InteractionResponseValue =
   | FormSubmitValue;
 
 export interface TurnPreferences {
-  readonly mode?: "plan" | "goal" | "vibe";
+  readonly mode?: "plan" | "goal" | "vibe" | "precise";
   readonly model?: string;
   readonly thinking?: string;
   readonly manual?: boolean;
@@ -1071,6 +1073,8 @@ export interface SessionTreeCommandOutcome {
  * deliberately absent from the `btw.changed` event stream.
  */
 export interface BtwAskOutcome {
+  readonly topicId?: string;
+  readonly queued?: boolean;
   readonly snapshot: OperatorStateSnapshot;
   readonly ephemeralId: string;
   readonly branchToken: string;

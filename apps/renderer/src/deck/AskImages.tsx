@@ -191,8 +191,8 @@ export function AskImages({
         }}
       >
         <ChipComposer
-          ref={composer} ariaLabel={ariaLabel} placeholder={placeholder}
-          disabled={!!locked} fileAccept={IMAGE_ACCEPT} slashCatalog={NO_COMMANDS} secrets={false}
+          dialogFiles ref={composer} ariaLabel={ariaLabel} placeholder={placeholder}
+          disabled={!!locked} imageAccept={IMAGE_ACCEPT} slashCatalog={NO_COMMANDS} secrets={false}
           {...(describedBy ? { describedBy } : {})}
           {...(onSubmit ? { onSubmit, onFollowUp: onSubmit } : {})}
           onChange={changed} onBlur={rememberCaret} onError={setError}

@@ -32,7 +32,7 @@ it("loads the Runtime voice catalog without a microphone and keeps raw IDs and d
   const view = render(page("zh"));
   const voices = await screen.findByRole("combobox", { name: "音色" });
   fireEvent.click(voices);
-  expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(state.voices);
+  expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["服务默认音色", ...state.voices!]);
   expect(state.voices).toHaveLength(26);
   fireEvent.click(screen.getByRole("option", { name: "haetsal" }));
   view.rerender(page("en"));

@@ -183,7 +183,7 @@ export async function probeRuntimeIdentity({
   platform = process.platform,
   arch = process.arch,
   workspaceDirectory,
-  probeTimeoutMs = 30_000,
+  probeTimeoutMs,
 } = {}) {
   if (typeof binaryPath !== "string" || binaryPath.length === 0) {
     throw new Error("A built Runtime binary is required for identity probing");
@@ -195,13 +195,14 @@ export async function probeRuntimeIdentity({
     throw new Error(`Studio Host must be built before Runtime identity probing: ${error.message}`);
   }
   const { tmpdir } = await import("node:os");
+  const { STUDIO_RUNTIME_READY_TIMEOUT_MS } = await import("../packages/studio-protocol/dist/src/index.js");
   const outcome = await createProcessProbe().probe({
     executablePath: resolve(binaryPath),
     platform,
     arch,
     workspaceDirectory: resolve(workspaceDirectory ?? tmpdir()),
     supportedProtocolVersions: [STUDIO_PROTOCOL_RANGE.max],
-    probeTimeoutMs,
+    probeTimeoutMs: probeTimeoutMs ?? STUDIO_RUNTIME_READY_TIMEOUT_MS,
   });
   if (outcome.failure !== undefined) {
     throw new Error(`Runtime identity probe failed (${outcome.failure}): ${outcome.failureDetail ?? "no detail"}`);

@@ -3,6 +3,7 @@ import { CONVERSATION_LIMITS } from "./conversation";
 import type {
 	ConversationContentBlock,
 	ConversationRole,
+	RequestUsage,
 	JsonValue,
 	ContentOmission,
 	FieldSanitizationNote,
@@ -118,6 +119,35 @@ export function isComputerContinueMessage(value: unknown): boolean {
 	);
 }
 
+/** Same token buckets as OMP's usage row, also for archives opened without a Runtime. */
+export function projectRequestUsage(value: unknown): RequestUsage | undefined {
+	const message = record(value);
+	const usage = record(message?.usage);
+	if (!usage || typeof usage.input !== "number" || typeof usage.output !== "number") return undefined;
+	const orchestration = record(usage.orchestration);
+	const cost = record(usage.cost)?.total;
+	const count = (n: unknown) => (typeof n === "number" ? n : 0);
+	const input = usage.input + count(usage.cacheWrite) + count(orchestration?.input);
+	const output = usage.output + count(orchestration?.output);
+	const cacheRead = count(usage.cacheRead) + count(orchestration?.cacheRead);
+	if (!(input || output || cacheRead || cost || message?.duration || message?.ttft)) return undefined;
+	return {
+		input,
+		output,
+		cacheRead,
+		...(typeof cost === "number" && { cost }),
+		...(typeof message?.completedAt === "number" && { completedAt: message.completedAt }),
+		final: message?.stopReason !== "toolUse",
+	};
+}
+
+export function noticeOrigin(customType: unknown) {
+	if (customType === "async-notify") return { asyncNotify: true as const };
+	if (customType === "btw-inject") return { forwardedBy: "btw" as const };
+	if (customType === "live-delegation") return { forwardedBy: "live" as const };
+	return {};
+}
+
 export function publicConversationRole(role: unknown, message?: unknown): ConversationRole | undefined {
 	if (isExecutionMessageRole(role)) return "extension";
 	if (isComputerContinueMessage(message)) return "user";
@@ -166,10 +196,19 @@ export function isExecutionMessageRole(role: unknown): role is "bashExecution" |
 	return role === "bashExecution" || role === "pythonExecution";
 }
 
-export function isReplyWriteCall(toolName: string, args: unknown): boolean {
+/** Older runtimes stream out:// replies as writes. An incomplete path is still undecided. */
+export function replyWriteState(toolName: string, args: unknown): boolean | undefined {
+	if (toolName !== "write") return false;
 	const input = record(args);
 	const target = input?.path ?? input?.file_path;
-	return toolName === "write" && typeof target === "string" && /^out:\/\//iu.test(target.trim());
+	if (typeof target !== "string") return undefined;
+	const path = target.trim().toLowerCase();
+	if (path.startsWith("out://")) return true;
+	return "out://".startsWith(path) ? undefined : false;
+}
+
+export function isReplyWriteCall(toolName: string, args: unknown): boolean {
+	return replyWriteState(toolName, args) === true;
 }
 
 interface HistoryEntry {
@@ -521,6 +560,16 @@ export function publicRichText(rich: RichText, homeDir?: string, depth = 0): Ric
 					...(part.link && { link: shortenHomePath(part.link, homeDir) }),
 				});
 				break;
+			case "audio":
+				parts.push({
+					type,
+					n: part.n,
+					...(part.ref !== undefined && { ref: part.ref }),
+					...(part.duration !== undefined && { duration: part.duration }),
+					...(part.waveform && { waveform: part.waveform.slice(0, 32) }),
+					...(part.link && { link: shortenHomePath(part.link, homeDir) }),
+				});
+				break;
 			case "paste":
 				parts.push({
 					type,
@@ -555,14 +604,14 @@ export function publicRichText(rich: RichText, homeDir?: string, depth = 0): Ric
 	return parts;
 }
 
-type WireKind = "IMG" | "VID" | "ATT" | "MDL";
+type WireKind = "IMG" | "VID" | "AUD" | "ATT" | "MDL";
 
 interface AtomLookup {
 	resolveAtom(kind: WireKind, n: number): RichTextAtom | undefined;
 }
 
 export function* scanWireReferenceTokens(text: string) {
-	for (const match of text.matchAll(/\$\$(IMG|VID|ATT|MDL)([1-9]\d*)\$\$/gu)) {
+	for (const match of text.matchAll(/\$\$(IMG|VID|AUD|ATT|MDL)([1-9]\d*)\$\$/gu)) {
 		const n = Number(match[2]);
 		if (Number.isSafeInteger(n)) yield { kind: match[1] as WireKind, n, token: match[0], index: match.index };
 	}
@@ -609,6 +658,7 @@ export function projectArchiveBodyAtoms(
 export function archiveAtomResolver(entries: readonly HistoryEntry[], homeDir?: string): AtomLookup {
 	const atoms = new Map<string, RichTextAtom>();
 	const notices = new Map<number, NativeRecord>();
+	const audioNotices = new Map<number, NativeRecord>();
 	const add = (parts: readonly RichTextPart[]) => {
 		for (const part of parts) {
 			if (typeof part === "string") continue;
@@ -620,6 +670,10 @@ export function archiveAtomResolver(entries: readonly HistoryEntry[], homeDir?: 
 					ref,
 					...(!part.link && typeof path === "string" && { link: path }),
 				});
+			} else if (part.type === "audio") {
+				const ref = part.ref ?? part.n;
+				const path = audioNotices.get(part.n)?.path;
+				atoms.set("AUD" + ref, { ...part, ref, ...(!part.link && typeof path === "string" && { link: path }) });
 			} else if (part.type === "paste") {
 				const ref = part.ref ?? part.n;
 				if (part.wrapped) atoms.set("ATT" + ref, { ...part, ref });
@@ -651,14 +705,39 @@ export function archiveAtomResolver(entries: readonly HistoryEntry[], homeDir?: 
 			typeof details?.index === "number"
 		) {
 			notices.set(details.index, { ...details, video: message.customType === "video-attachment" });
-		} else if (message.role === "assistant") notices.clear();
-		else if (message.role === "user" || (message.customType === "skill-prompt" && message.attribution === "user")) {
+		} else if (
+			message.role === "custom" &&
+			message.customType === "audio-attachment" &&
+			typeof details?.index === "number"
+		) {
+			audioNotices.set(details.index, details);
+		} else if (message.role === "assistant") {
+			notices.clear();
+			audioNotices.clear();
+		} else if (message.role === "user" || (message.customType === "skill-prompt" && message.attribution === "user")) {
 			const authored = message.richText ?? details?.richText ?? details?.argsRichText;
 			if (authored) add(publicRichText(authored as RichText, homeDir));
-			let n = 0;
+			let n = 0,
+				audio = 0;
 			if (Array.isArray(message.content))
 				for (const part of message.content) {
-					if (record(part)?.type !== "image") continue;
+					const block = record(part);
+					if (block?.type === "audio") {
+						const notice = audioNotices.get(++audio);
+						const ref = typeof notice?.ref === "number" ? notice.ref : audio;
+						const path = notice?.path ?? block.sourcePath;
+						const duration = block.durationSeconds ?? notice?.durationSeconds;
+						if (!atoms.has("AUD" + ref))
+							atoms.set("AUD" + ref, {
+								type: "audio",
+								n: audio,
+								ref,
+								...(typeof path === "string" && { link: shortenHomePath(path, homeDir) }),
+								...(typeof duration === "number" && { duration }),
+							});
+						continue;
+					}
+					if (block?.type !== "image") continue;
 					const notice = notices.get(++n);
 					const ref = typeof notice?.ref === "number" ? notice.ref : n;
 					const key = (notice?.video ? "VID" : "IMG") + ref;
@@ -671,6 +750,7 @@ export function archiveAtomResolver(entries: readonly HistoryEntry[], homeDir?: 
 						});
 				}
 			notices.clear();
+			audioNotices.clear();
 		}
 	}
 	return { resolveAtom: (kind, n) => atoms.get(kind + n) };

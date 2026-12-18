@@ -114,7 +114,7 @@ export interface StudioAgentSnapshot {
 export const SUBAGENT_SLASH_COMMAND_KINDS = [
   "btw", "copy", "effort", "export", "jobs", "model", "retry", "switch", "usage",
   "advisor", "changelog", "computer", "context", "debug", "dirs", "dump", "extended-context",
-  "fast", "memory", "rename", "sampling", "session", "share", "skillful", "slow",
+  "fast", "memory", "reload", "rename", "sampling", "session", "share", "skillful", "slow",
   "stats", "todo", "tools", "trace", "ultrafast",
 ] as const;
 

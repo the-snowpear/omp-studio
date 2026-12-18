@@ -64,7 +64,8 @@ export type StudioUiGateway = Pick<
 	| "editor"
 	| "cancelCommand"
 	| "notify"
-> & { readonly generation?: number };
+> &
+	Partial<Pick<StudioInteractionGateway, "searchSelect">> & { readonly generation?: number };
 
 function isOtherOption(option: ExtensionUISelectItem): boolean {
 	return typeof option === "string" ? option === "Other (type your own)" : option.label === "Other (type your own)";
@@ -177,6 +178,7 @@ export class StudioRemoteExtensionUiContext implements ExtensionUIContext, Appro
 	}
 	#fallbackTheme: ExtensionTheme | undefined;
 	readonly #gatewayGeneration: number | undefined;
+	readonly searchSelect?: ExtensionUIContext["searchSelect"];
 
 	constructor(
 		private readonly gateway: StudioUiGateway,
@@ -184,6 +186,10 @@ export class StudioRemoteExtensionUiContext implements ExtensionUIContext, Appro
 		private readonly toolCallId?: string,
 	) {
 		this.#gatewayGeneration = gateway.generation;
+		// Worker proxies keep the native select/input fallback. Only a local gateway can own a live source.
+		if (gateway.searchSelect)
+			this.searchSelect = (title, source, options) =>
+				this.#runWithCancel(() => gateway.searchSelect!(this.commandId, title, source), options);
 	}
 
 	#assertCurrent(): void {
@@ -200,6 +206,7 @@ export class StudioRemoteExtensionUiContext implements ExtensionUIContext, Appro
 		const remoteOptions = options.map((option, index) => ({
 			id: isOtherOption(option) ? REMOTE_CUSTOM_INPUT_ID : `${OPTION_ID_PREFIX}${index}`,
 			label: getExtensionUISelectOptionLabel(option),
+			...(typeof option === "object" && option.icon && { icon: option.icon }),
 			...(typeof option === "object" && option.description !== undefined ? { description: option.description } : {}),
 		}));
 		const value = await this.#runWithCancel(

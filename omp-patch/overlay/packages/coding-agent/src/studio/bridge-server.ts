@@ -9,6 +9,7 @@ import { isComputerWorkspaceQuery, type ComputerWorkspaceQuery } from "./compute
 import { SessionControlError } from "./services/session-control-service";
 import { setRuntimeLocale } from "./locale";
 import { forkGrantFailure } from "./services/fork-grants-service";
+import { STUDIO_RUNTIME_READY_TIMEOUT_MS } from "./generated/contracts/protocol";
 import type {
 	StudioForkGrantRequest,
 	StudioForkGrantResultMap,
@@ -32,14 +33,14 @@ import {
 import { StudioStateProjector } from "./state-projector";
 import type { StudioBridgeLifecycle, StudioHostRuntime } from "./studio-host-mode";
 
-const UPSTREAM_COMMIT = "a5f826f1852f60006122faf97da8a784dee50396";
+const UPSTREAM_COMMIT = "e3b95344b3f24c7bbe42c9e482b05419cd337a00";
 /**
  * Must match `omp-patch/patches/series.json` `patchsetVersion`. The Runtime
  * reports `${VERSION}-${PATCHSET_VERSION}` in its Studio Hello, and packaging
  * refuses to sign an artifact whose probed identity disagrees with the series,
  * so a stale value here fails the build (see `scripts/build-omp-host.mjs`).
  */
-const PATCHSET_VERSION = "studio.39";
+const PATCHSET_VERSION = "studio.51";
 
 /** Reads and interrupts must not wait for `core.prompt` to finish. Prompt holds
  *  `#dispatchQueue` for the whole turn, including 503 auto-retry backoff. */
@@ -212,7 +213,11 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 		try {
 			await listening.promise;
 			if (process.platform !== "win32") await fs.chmod(this.#endpoint, 0o600);
-			const snapshotTimeout = setTimeout(() => this.#firstSnapshot?.resolve("timeout"), this.#handshakeTimeoutMs);
+			// Cold discovery can delay the first snapshot beyond one socket's authentication window.
+			const snapshotTimeout = setTimeout(
+				() => this.#firstSnapshot?.resolve("timeout"),
+				STUDIO_RUNTIME_READY_TIMEOUT_MS,
+			);
 			try {
 				const outcome = await this.#firstSnapshot.promise;
 				if (outcome === "timeout") throw new Error("Studio Bridge initial snapshot timed out");

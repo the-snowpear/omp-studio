@@ -10,7 +10,7 @@ declare module "micromark-util-types" {
   }
 }
 
-export const wireToken = /\$\$(?:IMG|VID|ATT|MDL|SEC)[1-9]\d*\$\$/y;
+export const wireToken = /\$\$(?:IMG|VID|AUD|ATT|MDL|SEC)[1-9]\d*\$\$/y;
 const atomToken = /(?:@s:[\p{L}\p{N}_.-]+|\uE000\d+:\d+\uE001)/uy;
 
 /** Micromark already accounts for tab expansion and CRLF in source offsets. */

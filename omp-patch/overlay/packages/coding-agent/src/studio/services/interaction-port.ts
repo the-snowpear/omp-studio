@@ -1,3 +1,10 @@
+import {
+	SEARCH_SELECT_DEFAULT_DEBOUNCE_MS,
+	type ExtensionUISearchSource,
+} from "../../extensibility/extensions/search-select";
+import type { RuntimeViewOperation } from "../generated/contracts/runtime-views";
+import type { InteractionOption } from "../generated/contracts/interactions";
+import { StudioInteractionSearch } from "./interaction-search";
 import { StudioDomainError } from "../domain-error";
 import type {
 	StudioInteractionRequiredEvent,
@@ -92,7 +99,7 @@ export interface StudioInteractionPort {
 	select(input: {
 		commandId: string;
 		title: string;
-		options: Array<{ id: string; label: string; description?: string }>;
+		options: InteractionOption[];
 		multiple?: boolean;
 		initialIndex?: number;
 		selectionMarker?: "radio" | "checkbox";
@@ -318,19 +325,24 @@ export function formResultFromValue(value: unknown, form: InteractionForm, aband
 	};
 }
 
-interface PendingInteraction {
-	request: StudioRemoteInteractionRequest;
-	/** Transient form body. Never in a snapshot, required event or ledger. */
+type SearchRead = Extract<RuntimeViewOperation, { kind: "interaction.search.read" }>;
+
+/** Both payloads stay private, including while a dialog waits behind another. */
+interface InteractionPayload {
 	form?: InteractionForm;
+	search?: StudioInteractionSearch<unknown>;
+}
+
+interface PendingInteraction extends InteractionPayload {
+	request: StudioRemoteInteractionRequest;
 	owner: "gui" | "tui";
 	leaseGeneration: number;
 	resolve: (value: unknown) => void;
 	reject: (error: Error) => void;
 }
 
-interface WaitingInteraction {
+interface WaitingInteraction extends InteractionPayload {
 	input: InteractionInput;
-	form?: InteractionForm;
 	deferred: PromiseWithResolvers<unknown>;
 }
 
@@ -416,7 +428,7 @@ export class StudioInteractionGateway implements StudioInteractionPort {
 	select(input: {
 		commandId: string;
 		title: string;
-		options: Array<{ id: string; label: string; description?: string }>;
+		options: InteractionOption[];
 		multiple?: boolean;
 		initialIndex?: number;
 		selectionMarker?: "radio" | "checkbox";
@@ -472,6 +484,14 @@ export class StudioInteractionGateway implements StudioInteractionPort {
 
 	declinableFormDialog(input: StudioFormInput): Promise<FormSubmitValue | ExtensionFormDismissal> {
 		return this.#requirePort().declinableFormDialog(input);
+	}
+
+	searchSelect<T>(commandId: string, title: string, source: ExtensionUISearchSource<T>) {
+		return this.#requirePort().searchSelect(commandId, title, source);
+	}
+
+	readSearch(input: SearchRead) {
+		return this.#requirePort().readSearch(input);
 	}
 
 	readForm(interactionId: string, leaseGeneration: number): { form: InteractionForm } {
@@ -543,7 +563,7 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 	async select(input: {
 		commandId: string;
 		title: string;
-		options: Array<{ id: string; label: string; description?: string }>;
+		options: InteractionOption[];
 		multiple?: boolean;
 		initialIndex?: number;
 		selectionMarker?: "radio" | "checkbox";
@@ -658,7 +678,7 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 						form.sections.filter(section => section.blocks.some(block => block.kind === "field")).length +
 						(form.cards?.length ?? 0),
 				},
-				form,
+				{ form },
 			)) as FormSubmitValue | ExtensionFormDismissal | undefined;
 			signal?.throwIfAborted();
 			return value;
@@ -667,14 +687,50 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 		}
 	}
 
-	readForm(interactionId: string, leaseGeneration: number): { form: InteractionForm } {
+	async searchSelect<T>(commandId: string, title: string, source: ExtensionUISearchSource<T>): Promise<T | undefined> {
+		const search = new StudioInteractionSearch(source);
+		try {
+			const id = await this.#request(
+				{
+					kind: "select",
+					title,
+					commandId,
+					options: [],
+					search: {
+						placeholder: source.placeholder,
+						debounceMs: source.debounceMs ?? SEARCH_SELECT_DEFAULT_DEBOUNCE_MS,
+					},
+				},
+				{ search },
+			);
+			return search.value(id);
+		} finally {
+			search.cancel();
+		}
+	}
+
+	readSearch({ interactionId, leaseGeneration, query, more }: SearchRead) {
+		const pending = this.#ownedDialog(interactionId, leaseGeneration);
+		if (!pending.search) throw new StudioInteractionError("INTERACTION_STALE", "Search interaction is stale");
+		return pending.search.read(query, more);
+	}
+
+	#ownedDialog(interactionId: string, leaseGeneration: number) {
 		const pending = this.#pending;
-		if (pending?.request.kind !== "form" || pending.request.interactionId !== interactionId || !pending.form) {
+		if (pending?.request.interactionId !== interactionId)
+			throw new StudioInteractionError("INTERACTION_STALE", "Interaction is stale");
+		if (pending.owner !== "gui")
+			throw new StudioInteractionError("NOT_OWNER", "Caller does not own this interaction");
+		if (pending.leaseGeneration !== leaseGeneration)
+			throw new StudioInteractionError("INTERACTION_STALE", "Interaction lease is stale");
+		return pending;
+	}
+
+	readForm(interactionId: string, leaseGeneration: number): { form: InteractionForm } {
+		const pending = this.#ownedDialog(interactionId, leaseGeneration);
+		if (!pending.form) {
 			throw new StudioInteractionError("INTERACTION_STALE", "Form interaction is stale");
 		}
-		if (pending.owner !== "gui") throw new StudioInteractionError("NOT_OWNER", "Caller does not own the form");
-		if (pending.leaseGeneration !== leaseGeneration)
-			throw new StudioInteractionError("INTERACTION_STALE", "Form lease is stale");
 		return { form: pending.form };
 	}
 
@@ -733,6 +789,7 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 			throw new StudioInteractionError("INTERACTION_STALE", "Interaction is stale");
 		}
 		const lease = this.arbiter.transferInteraction(pending.request.interactionId, from, to);
+		pending.search?.cancel();
 		pending.owner = lease.owner;
 		pending.leaseGeneration = lease.generation;
 		const full = this.pending();
@@ -888,9 +945,9 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 		throw new StudioInteractionError("INVALID_ARGUMENT", `${input.kind} interaction returned an invalid value`);
 	}
 
-	#request(input: InteractionInput, form?: InteractionForm): Promise<unknown> {
+	#request(input: InteractionInput, payload?: InteractionPayload): Promise<unknown> {
 		const deferred = Promise.withResolvers<unknown>();
-		this.#waiting.push({ input, deferred, ...(form === undefined ? {} : { form }) });
+		this.#waiting.push({ input, deferred, ...payload });
 		this.#drain();
 		return deferred.promise;
 	}
@@ -900,20 +957,21 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 		const queued = this.#waiting.shift();
 		if (!queued) return;
 		try {
-			this.#open(queued.input, queued.form).then(queued.deferred.resolve, queued.deferred.reject);
+			this.#open(queued).then(queued.deferred.resolve, queued.deferred.reject);
 		} catch (error) {
 			queued.deferred.reject(error);
 			this.#drain();
 		}
 	}
 
-	#open(input: InteractionInput, form?: InteractionForm): Promise<unknown> {
+	#open({ input, form, search }: WaitingInteraction): Promise<unknown> {
 		const lease = this.arbiter.openInteraction(input.commandId, "gui");
 		const request = { ...input, interactionId: lease.interactionId } as StudioRemoteInteractionRequest;
 		const deferred = Promise.withResolvers<unknown>();
 		this.#pending = {
 			request,
-			...(form === undefined ? {} : { form }),
+			form,
+			search,
 			owner: lease.owner,
 			leaseGeneration: lease.generation,
 			resolve: deferred.resolve,
@@ -946,7 +1004,7 @@ export class StudioScriptedInteractionPort implements StudioInteractionPort {
 	select(_input: {
 		commandId: string;
 		title: string;
-		options: Array<{ id: string; label: string; description?: string }>;
+		options: InteractionOption[];
 		multiple?: boolean;
 		initialIndex?: number;
 		selectionMarker?: "radio" | "checkbox";

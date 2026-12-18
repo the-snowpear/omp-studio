@@ -40,6 +40,7 @@ export type SlashNativeUi =
   | "session-move"
   | "local-handoff"
   | "request-debug"
+  | "wrapped"
   | "perf-diagnostics";
 
 export type SlashSelect = "run-now" | "complete-args" | "native-ui" | "chip";
@@ -106,7 +107,7 @@ export const SLASH_GROUP_LABEL: Record<SlashGroup, string> = {
 
 const GROUP_ORDER: readonly SlashGroup[] = ["mode", "model", "session", "context", "capability", "workspace", "collab", "help"];
 
-export const MODE_MUTEX = ["plan", "vibe", "goal"] as const;
+export const MODE_MUTEX = ["plan", "vibe", "goal", "precise"] as const;
 
 function cmd(
   name: string,
@@ -228,7 +229,7 @@ export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest 
 
 const CHAT_SLASH_COMMANDS = new Set([
   "new", "clear", "compact", "btw", "delete", "drop", "export",
-  "model", "switch", "sampling", "fork", "branch", "rewind",
+  "model", "switch", "sampling", "fork", "branch", "rewind", "wrapped",
 ]);
 
 /** Project commands can share a name with a builtin, e.g. a skill named "model". */
@@ -287,6 +288,10 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
     select: "native-ui",
     ui: "plan-review",
     typed: { name: "mode.plan.review.open" },
+  }),
+  cmd("precise", "Toggle Precise mode", "mode", {
+    allowArgs: true, hint: "[prompt]", select: "chip",
+    typed: { name: "mode.precise.enter", fromArgs: args => args ? { initialPrompt: args } : {} },
   }),
   cmd("vibe", "Toggle Vibe mode", "mode", {
     allowArgs: true,
@@ -445,7 +450,13 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
     invokeId: "builtin.plugins",
   }),
   cmd("marketplace", "Plugin marketplace", "capability", { select: "native-ui", ui: "capabilities-plugins", invokeId: "builtin.marketplace" }),
-  cmd("reload-plugins", "Reload skills / commands / MCP", "capability", { select: "run-now", invokeId: "builtin.reload-plugins" }),
+  cmd("reload", "Reload skills, commands and context", "capability", {
+    allowArgs: true, aliases: ["refresh"], hint: "[tree] [keep]", invokeId: "builtin.reload",
+    subcommands: [
+      { name: "tree", description: "Include active subagents", usage: "[keep]" },
+      { name: "keep", description: "Preserve the warm prompt cache" },
+    ],
+  }),
   cmd("extensions", "Extensions console", "capability", { aliases: ["status"], select: "native-ui", ui: "capabilities-slash" }),
   cmd("agents", "Open Agent Hub", "capability", { select: "native-ui", ui: "agent-hub" }),
   cmd("tools", "List active tools", "capability", { select: "run-now", invokeId: "builtin.tools" }),
@@ -476,6 +487,7 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   cmd("export", "Export session HTML", "session", { select: "run-now", invokeId: "builtin.export" }),
   cmd("dump", "Export full session transcript", "session", { select: "run-now", invokeId: "builtin.dump" }),
   cmd("copy", "Copy from conversation", "session", { allowArgs: true, hint: "[code|cmd]", availability: "disabled", disabledReason: "Copy (not implemented yet)", select: "run-now" }),
+  cmd("wrapped", "Review your year in OMP", "help", { allowArgs: true, hint: "[year]", ui: "wrapped" }),
   cmd("perf", "Show recent performance samples", "help", { allowArgs: true, hint: "[days]", select: "native-ui", ui: "perf-diagnostics" }),
   cmd("debug", "Inspect the live model request", "help", { allowArgs: true, hint: "request", select: "native-ui", ui: "request-debug" }),
   cmd("secrets", "Remove a numbered session secret", "session", { allowArgs: true, hint: "rm #<n>", select: "complete-args", typed: { name: "secrets.session.remove" } }),
@@ -497,6 +509,7 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
 ];
 
 type SlashZhOverride = {
+  readonly hint?: string;
   readonly description?: string;
   readonly disabledReason?: string;
   readonly subcommands?: Record<string, string>;
@@ -512,6 +525,8 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   plan: { description: "切换 Plan 模式" },
   "plan-review": { description: "重新打开计划评审" },
   vibe: { description: "切换 Vibe 模式" },
+  wrapped: { description: "查看 OMP 年度回顾", hint: "[年份]" },
+  precise: { description: "切换 Precise 精确模式" },
   goal: {
     description: "目标模式",
     subcommands: {
@@ -595,7 +610,7 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   mcp: { description: "管理 MCP 服务器" },
   plugins: { description: "列出或开关插件" },
   marketplace: { description: "插件市场" },
-  "reload-plugins": { description: "重载技能 / 指令 / MCP" },
+  reload: { description: "重新加载技能、命令和上下文", subcommands: { tree: "包括活动子代理", keep: "保留已有提示缓存" } },
   extensions: { description: "扩展控制台" },
   agents: { description: "打开 Agent Hub" },
   tools: { description: "列出活动工具" },
@@ -648,6 +663,7 @@ function localizeSlashCommand(command: StudioSlashCommand, zh: boolean): StudioS
   if (!override) return command;
   return {
     ...command,
+    ...(override.hint === undefined ? {} : { hint: override.hint }),
     ...(override.description === undefined ? {} : { description: override.description }),
     ...(override.disabledReason === undefined || command.disabledReason === undefined
       ? {}
@@ -794,6 +810,7 @@ export function resolveSlashExecute(command: StudioSlashCommand, args: string, z
     return match ? { kind: "typed", name: command.typed.name, input: { ref: Number(match[1]) } }
       : { kind: "error", error: zh ? "用法 /secrets rm #编号" : "Usage /secrets rm #number" };
   }
+  if (command.ui === "wrapped") return { kind: "native-ui", ui: command.ui };
   if (command.name === "schedule" && command.typed?.name === "session.schedule.list") {
     const [verb = "", ...rest] = trimmed.split(/\s+/u);
     if (!verb || verb === "list") return { kind: "native-ui", ui: "scheduled-prompts" };

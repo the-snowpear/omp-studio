@@ -380,8 +380,9 @@ function checkInteractionRoutingAndBudget(request: Record<string, unknown>, path
       boundedInteractionString(request.message, `${path}.message`, INTERACTION_LIMITS.MESSAGE_MAX_CHARS);
       return;
     case "select": {
-      if (!Array.isArray(request.options) || request.options.length === 0 || request.options.length > INTERACTION_LIMITS.OPTION_COUNT_MAX) {
-        throw new ContractValidationError("expected non-empty options", `${path}.options`);
+      // Search pickers open before their first page. Only the inline options count toward this frame's budget.
+      if (!Array.isArray(request.options) || request.options.length > INTERACTION_LIMITS.OPTION_COUNT_MAX) {
+        throw new ContractValidationError("expected a bounded list of options", `${path}.options`);
       }
       for (const [index, value] of request.options.entries()) {
         const option = record(value, `${path}.options[${index}]`);

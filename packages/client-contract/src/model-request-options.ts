@@ -5,6 +5,7 @@ export interface ModelRequestOptions {
   readonly requiresThinkingPresence?: boolean;
   readonly extendedCacheTtlBeta?: boolean;
   readonly statefulResponses?: boolean;
+  readonly uncachedInstructions?: boolean;
   readonly supportsNoneToolChoice?: boolean;
   readonly supportsPromptCacheBreakpoints?: boolean;
   readonly neutralizeDeepseekSpecialTokens?: boolean;
@@ -16,7 +17,7 @@ export interface ModelRequestOptions {
 }
 
 export const MODEL_COMPAT_BOOLEAN_KEYS = [
-  "bedrockMessagesApi", "requiresThinkingPresence", "extendedCacheTtlBeta", "statefulResponses",
+  "bedrockMessagesApi", "requiresThinkingPresence", "extendedCacheTtlBeta", "statefulResponses", "uncachedInstructions",
   "supportsNoneToolChoice", "supportsPromptCacheBreakpoints", "neutralizeDeepseekSpecialTokens",
 ] as const;
 export const MODEL_COMPAT_TEXT_KEYS = ["thinkingFormat", "promptCacheSessionHeader", "sessionHeader"] as const;

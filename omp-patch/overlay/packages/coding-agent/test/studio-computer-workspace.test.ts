@@ -492,7 +492,7 @@ test.each(["idle foreground grant", "pending tool call"])(
 			await child.releaseTool();
 			await child.close();
 		});
-		const { sessionStats, effectiveExtensionRoots, ...state } = emptyMirrorState();
+		const { sessionStats, effectiveExtensionRoots, hasPendingWake, ...state } = emptyMirrorState();
 		const unreachable = () => {
 			throw new Error("Unexpected command on the remote session mirror");
 		};
@@ -501,7 +501,13 @@ test.each(["idle foreground grant", "pending tool call"])(
 			key,
 			agentId: "computer-stop-child",
 			messages: [],
-			state: { ...state, sessionId, ownSessionStats: sessionStats, extensionRoots: effectiveExtensionRoots },
+			state: {
+				...state,
+				sessionId,
+				pendingWake: hasPendingWake,
+				ownSessionStats: sessionStats,
+				extensionRoots: effectiveExtensionRoots,
+			},
 			host: new SessionHostClient({ id: 0, call: unreachable, callSync: unreachable, notify: unreachable }),
 		});
 		h.sessions.push(session);

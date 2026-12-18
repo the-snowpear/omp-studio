@@ -1,4 +1,4 @@
-import { MODEL_PARAMETER_FIELDS, mergeModelParameters, modelParameterValues, type ModelAdaptationCandidate, type ModelAdaptationResult, type ModelParameterValues, type ModelParameterSources } from "@omp-studio/client-contract";
+import { MODEL_PARAMETER_FIELDS, mergeModelParameters, modelInputModalities, modelParameterValues, type ModelAdaptationCandidate, type ModelAdaptationResult, type ModelParameterValues, type ModelParameterSources } from "@omp-studio/client-contract";
 /**
  * Candidate list for the provider editor's "auto-fetch models" button.
  *
@@ -62,34 +62,12 @@ export function toCandidates(
     seen.add(id);
     const adaptation = adaptations.get(id);
     const known = adaptation?.values;
-    const contextWindow = model.contextWindow ?? known?.contextWindow;
-    const maxTokens = model.maxTokens ?? known?.maxTokens;
-    const reasoning = model.reasoning ?? known?.reasoning;
-    const image = model.image ?? known?.image;
-    const tools = model.tools ?? known?.tools;
-    const cost = model.cost ?? known?.cost;
-    const kind = model.kind;
-    const webSearch = model.webSearch;
-    const thinking = model.thinkingConfig?.efforts ?? known?.thinkingConfig?.efforts;
-    const enriched = known !== undefined && (
-      (model.contextWindow === undefined && contextWindow !== undefined)
-      || (model.maxTokens === undefined && maxTokens !== undefined)
-      || (model.reasoning === undefined && reasoning !== undefined)
-      || (model.image === undefined && image !== undefined)
-      || (model.tools === undefined && tools !== undefined)
-      || (model.cost === undefined && cost !== undefined)
-      || thinking !== undefined
-    );
-    const parameters: ModelParameterValues = {
-      ...(known ?? {}),
-      ...(model.thinkingConfig ? { thinkingConfig: model.thinkingConfig } : {}),
-      ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
-      ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
-      ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
-      ...(model.image === undefined ? {} : { image: model.image }),
-      ...(model.tools === undefined ? {} : { tools: model.tools }),
-      ...(model.cost ? { cost: model.cost } : {}),
-    };
+    const endpoint = modelParameterValues(model);
+    const parameters = mergeModelParameters(known ?? {}, endpoint);
+    const { contextWindow, maxTokens, reasoning, image, tools, cost } = parameters;
+    const { kind, webSearch } = model;
+    const thinking = parameters.thinkingConfig?.efforts;
+    const enriched = !!known && MODEL_PARAMETER_FIELDS.some(field => endpoint[field] === undefined && known[field] !== undefined);
     const parameterSources = adaptation?.sources ?? Object.fromEntries(Object.keys(parameters).map(field => [field, { source: "endpoint" as const }]));
     const existing = existingIds.has(id);
     out.push({
@@ -158,6 +136,7 @@ export function candidatesToEntries(
     ...(item.parameters ? { parameters: item.parameters } : {}),
     ...(item.parameterSources ? { parameterSources: item.parameterSources } : {}),
     image: item.image === true,
+    ...(item.parameters?.audio ? { input: modelInputModalities(item.parameters) } : {}),
     reasoning: item.reasoning === true,
     tools: item.tools ?? true,
     ...(item.cost ? { cost: item.cost } : {}),
@@ -187,7 +166,7 @@ export function mergeImportedModels(
     const manualFields = MODEL_PARAMETER_FIELDS.filter(field => prior[field] !== undefined && (!previous.parameterSources?.[field] || previous.parameterSources[field]?.source === "manual"));
     const parameters = mergeModelParameters(model.parameters ?? modelParameterValues(model), Object.fromEntries(manualFields.map(field => [field, prior[field]])));
     const parameterSources = { ...model.parameterSources, ...Object.fromEntries(manualFields.map(field => [field, { source: "manual" as const }])) };
-    return { ...previous, ...model, ...parameters, parameters, parameterSources, reasoning: parameters.reasoning ?? false, thinking: parameters.thinkingConfig?.efforts ?? [] };
+    return { ...previous, ...model, ...parameters, parameters, parameterSources, input: modelInputModalities(parameters), reasoning: parameters.reasoning ?? false, thinking: parameters.thinkingConfig?.efforts ?? [] };
   })];
 }
 

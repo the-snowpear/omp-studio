@@ -44,6 +44,7 @@ export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
   if (chip.atom?.type === "mention") return chip.atom.url;
   switch (chip.kind) {
     case "secret": return chip.secretAtom?.ephemeral ? "" : `@s:${chip.secretAtom?.id ?? chip.name ?? ""}`;
+    case "audio": return chip.atom?.type === "audio" ? `$$AUD${chip.atom.ref ?? chip.atom.n}$$` : chip.label;
     case "video": return chip.atom?.type === "video" ? `$$VID${chip.atom.ref ?? chip.atom.n}$$` : chip.path ? `@${quoteMentionPath(chip.path)}` : chip.label;
     case "paste": return chip.atom?.type === "paste" ? richTextToPlainCopy(chip.atom.content) : "";
     case "github": return chip.reference && chip.reference.kind !== "commit" && chip.reference.kind !== "browser" ? serializeGithubReference(chip.reference) : chip.label;

@@ -70,6 +70,7 @@ export interface BtwSessionApi {
   readonly error: string | undefined;
   readonly notice: string | undefined;
   ask(question: string, newTopic?: boolean, images?: import("@omp-studio/client-contract").PromptImageInput[], command?: { name: string; arguments: string }, onTopic?: (topicId: string) => void): Promise<boolean>;
+  askAside?(text: string, images: PromptImageInput[], onTopic: (topicId: string) => void): Promise<boolean>;
   abort(): Promise<void>;
   branch(): Promise<void>;
   inject?(id?: string): Promise<void>;
@@ -133,7 +134,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   const refreshHistory = useCallback(async (activate = true) => {
     if (input.preview) { setTopics(rows => rows.length ? rows : getPreviewBtwTopics(zhRef.current)); return; }
     if (!input.client || !historyAvailable) return;
-    if (!activate && input.targetActive === false) return;
+    if (!activate && (!input.canCommand || !input.sessionId || input.targetActive === false)) return;
     const generation = selectionGeneration.current;
     try {
       if (activate) await input.prepareTarget?.();
@@ -141,7 +142,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
       const result = await invokeUpgrade(input.client, "btw.history.list", {});
       if (generation === selectionGeneration.current && (!input.sessionId || result.sessionId === input.sessionId)) setTopics(result.topics);
     } catch (cause) { if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, tRef.current("runtimeUpgrade.btwHistoryUnavailable"))); }
-  }, [input.client, input.preview, input.sessionId, input.targetActive, input.prepareTarget, historyAvailable]);
+  }, [input.client, input.preview, input.sessionId, input.targetActive, input.canCommand, input.prepareTarget, historyAvailable]);
   const selectTopic = useCallback(async (topicId: string) => {
     const generation = ++selectionGeneration.current;
     setSelectedTopicId(topicId); setNewTopicDraft(false); setDraft(""); setTurns([]); setHistorySnapshot(null); setHistoryLoading(true); setQuestionImages([]); setError(undefined);
@@ -171,7 +172,8 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   }, []);
   useEffect(() => {
     pendingRef.current = false; setPending(false);
-    newTopic(); setTopics([]); setInjectionStates({}); setBranchToken(null); setTokenEphemeralId(null); setDemoSnapshot(undefined); demoHistory.current = createBtwPreviewHistory(zhRef.current); setNewTopicDraft(false); void refreshHistory(false);
+    newTopic(); setTopics([]); setInjectionStates({}); setBranchToken(null); setTokenEphemeralId(null);
+    setDemoSnapshot(undefined); demoHistory.current = createBtwPreviewHistory(zhRef.current); setNewTopicDraft(false);
     return () => { selectionGeneration.current++; };
   }, [input.client, input.sessionId, input.preview]);
   useEffect(() => {
@@ -320,7 +322,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   );
 
   const ask = useCallback(
-    async (text: string, forceNewTopic = false, images?: import("@omp-studio/client-contract").PromptImageInput[], command?: { name: string; arguments: string }, onTopic?: (topicId: string) => void): Promise<boolean> => {
+    async (text: string, forceNewTopic = false, images?: import("@omp-studio/client-contract").PromptImageInput[], command?: { name: string; arguments: string }, onTopic?: (topicId: string) => void, working = false): Promise<boolean> => {
       const trimmed = text.trim();
       if (trimmed.length === 0) {
         setError(zhRef.current ? "先写下要问的问题" : "Enter a question first");
@@ -335,7 +337,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         const rows = [...(demoHistory.current.get(topicId) ?? []), { question: trimmed, ...(images?.length ? { images } : {}), answer: demoAnswer, status: "complete" as const, createdAt: Date.now(), updatedAt: Date.now() }];
         demoHistory.current.set(topicId, rows);
         onTopic?.(topicId); setNewTopicDraft(false); setSelectedTopicId(topicId); setQuestionImages(images ?? []);
-        setDemoSnapshot({ ephemeralId: `demo-round-${++demoSequence.current}`, topicId, question: trimmed, status: "completed", turnIndex: rows.length - 1, text: demoAnswer });
+        setDemoSnapshot({ ...(working && { working: true }), ephemeralId: `demo-round-${++demoSequence.current}`, topicId, question: trimmed, status: "completed", turnIndex: rows.length - 1, text: demoAnswer });
         setTurns(rows);
         setTopics(previous => [{ topicId, question: rows[0]!.question, status: "complete", updatedAt: Date.now(), turnCount: rows.length }, ...previous.filter(row => row.topicId !== topicId)]);
         return true;
@@ -353,7 +355,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
       try {
         await input.prepareTarget?.();
         if (generation !== selectionGeneration.current) return false;
-        if (input.targetActive !== false && snapshotRef.current?.status === "running") throw new Error(tRef.current("runtimeUpgrade.btwWait"));
+        if (input.targetActive !== false && snapshotRef.current?.status === "running" && !(working && snapshotRef.current.working)) throw new Error(tRef.current("runtimeUpgrade.btwWait"));
         setNewTopicDraft(false);
         if (!forceNewTopic && selectedTopicId && historyAvailable && input.client) {
           const previous = snapshot;
@@ -367,12 +369,17 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
           setHistorySnapshot({ ephemeralId: outcome.ephemeralId, topicId: selectedTopicId, question: trimmed, status: "running", text: "", turnIndex: previousTurns.length });
           return true;
         }
-        const outcome = await dispatch<BtwAskOutcome>("btw.ask", { question: trimmed, ...(images?.length ? { images } : {}), ...(command ? { command } : {}) });
+        const outcome = await dispatch<BtwAskOutcome>("btw.ask", { question: working ? text : trimmed, ...(working && {working: true as const}), ...(images?.length ? { images } : {}), ...(command ? { command } : {}) });
         if (generation !== selectionGeneration.current) return false;
-        setTurns([]); setQuestionImages(images ?? []);
-        onTopic?.(outcome.ephemeralId); setSelectedTopicId(historyAvailable ? outcome.ephemeralId : null);
-        setHistorySnapshot({ ephemeralId: outcome.ephemeralId, topicId: outcome.ephemeralId, question: trimmed, status: "running", text: "", turnIndex: 0 });
-        setBranchToken(outcome.branchToken);
+        const topicId = outcome.topicId ?? outcome.ephemeralId;
+        onTopic?.(topicId);
+        setSelectedTopicId(historyAvailable ? topicId : null);
+        if (outcome.queued) return true;
+        if (selectedTopicId !== topicId) setTurns([]);
+        setQuestionImages(images ?? []);
+        setHistorySnapshot({ ephemeralId: outcome.ephemeralId, topicId, question: trimmed, status: "running", text: "", turnIndex: 0,
+          ...(working && { working: true }) });
+        setBranchToken(outcome.branchToken || null);
         setTokenEphemeralId(outcome.ephemeralId);
         // The receipt can land before the first btw.changed; start the clock
         // here so the status line does not sit at 0s waiting for the event.
@@ -513,6 +520,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     error,
     notice,
     ask,
+    askAside: (text, images, onTopic) => ask(text, true, images, undefined, onTopic, true),
     abort,
     branch,
     ...(injectionAvailable ? { inject } : {}),

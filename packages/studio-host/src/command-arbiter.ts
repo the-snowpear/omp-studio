@@ -96,7 +96,9 @@ export function classifyOperation(operation: StudioOperation): CommandConcurrenc
     operation.kind === "session.taskModel.set" ||
     operation.kind === "mode.plan.enter" ||
     operation.kind === "mode.plan.exit" ||
+    operation.kind === "mode.precise.enter" ||
     operation.kind === "mode.vibe.enter" ||
+    operation.kind === "mode.precise.exit" ||
     operation.kind === "mode.vibe.exit" ||
     operation.kind === "goal.create" ||
     operation.kind === "goal.drop" ||

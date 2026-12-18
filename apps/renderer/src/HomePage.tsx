@@ -319,7 +319,7 @@ function dayLabel(ts: number, lang: "zh" | "en" = "zh"): string {
 const CHART_Y_RATIOS = [0, 0.25, 0.5, 0.75, 1] as const;
 const EMPTY_CHART_MODELS: readonly TokenChartModelPts[] = [];
 
-function TokenUsageCard({ client, onOpenStats }: { client?: StudioClient; onOpenStats: () => void }) {
+function TokenUsageCard({ client, onOpenStats, onOpenWrapped }: { client?: StudioClient; onOpenStats: () => void; onOpenWrapped?: (() => void) | undefined }) {
   const { t, resolvedLanguage } = useI18n();
   const { preview, marks } = usePreviewMode();
   const previewUsage = useMemo(() => buildPreviewUsage(), []);
@@ -685,6 +685,11 @@ function TokenUsageCard({ client, onOpenStats }: { client?: StudioClient; onOpen
         <span className="tk-title"><Icon name="pulse" extra="sm" />{t("home.tokenUsage")}</span>
         <span className="tk-range">{rangeText}</span>
         <span className="spacer" />
+        {onOpenWrapped ? (
+          <button type="button" className="btn small ghost" onClick={onOpenWrapped}>
+            <Icon name="sparkles" extra="sm" />{resolvedLanguage === "zh" ? "年度回顾" : "Wrapped"}
+          </button>
+        ) : null}
         <button
           type="button"
           className="btn outline small"
@@ -859,6 +864,7 @@ export function HomePage({
   onNewPureChat,
   onOpenUnifiedProject,
   onOpenPreviewProject,
+  onOpenWrapped,
   onRoute,
 }: {
   runtime?: ClientBootstrap["runtime"];
@@ -871,6 +877,7 @@ export function HomePage({
   onPickFolder?: () => void;
   onOpenUnifiedProject?: (project: UnifiedProjectItem) => void;
   onOpenPreviewProject?: (projectId: string) => void;
+  onOpenWrapped?: () => void;
   onRoute: (route: PageRoute) => void;
 }) {
   const { t, resolvedLanguage } = useI18n();
@@ -1035,7 +1042,7 @@ export function HomePage({
         )}
       </div>
 
-      <TokenUsageCard {...(client ? { client } : {})} onOpenStats={() => onRoute("statistics")} />
+      <TokenUsageCard {...(client ? { client } : {})} onOpenWrapped={onOpenWrapped} onOpenStats={() => onRoute("statistics")} />
 
       <h3 className="home-h home-h-tight">{t("home.recentActivity")}</h3>
       <div className="card" style={{ padding: 6 }} id="activityList">

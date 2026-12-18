@@ -6,6 +6,7 @@ import type { ProviderSessionState } from "@oh-my-pi/pi-ai";
 import { expect, test } from "bun:test";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { Settings } from "../src/config/settings";
+import { cfgModelRoles } from "../src/config/model-settings";
 import type { AgentSession } from "../src/session/agent-session";
 import { cfgProvidersCacheWarming } from "../src/session/settings";
 import { StudioSessionOptionsService } from "../src/studio/services/session-options-service";
@@ -67,15 +68,17 @@ test("cache warming uses native soft defaults, runtime overrides and persisted w
 test("unavailable preset leaves roles and current model intact and preset writes preserve other entries", async () => {
 	const model = getBundledModel("openai", "gpt-4o-mini")!;
 	const settings = Settings.isolated({
-		modelRoles: { default: "openai/gpt-4o-mini" },
 		modelPresets: { missing: { modelRoles: { default: "gone/model" } } },
 	});
+	cfgModelRoles.setEntry(settings, "default", "openai/gpt-4o-mini");
 	let changes = 0;
 	const session = {
 		sessionId: "s",
 		settings,
 		model,
 		scopedModels: [],
+		setModelPreset: settings.setSessionModelPreset.bind(settings),
+		setThinkingLevel: () => {},
 		getAvailableModels: () => [model],
 		modelRegistry: { hasConfiguredAuth: () => true },
 		setModel: async () => {
@@ -88,6 +91,18 @@ test("unavailable preset leaves roles and current model intact and preset writes
 	expect(changes).toBe(0);
 	expect(settings.getModelRole("default")).toBe("openai/gpt-4o-mini");
 	await service.execute({ kind: "models.presets.save", sessionId: "s", name: "current" });
+	expect(await service.execute({ kind: "models.presets.list", sessionId: "s" })).toMatchObject({
+		presets: expect.arrayContaining([expect.objectContaining({ name: "current", active: true })]),
+	});
+	expect(await service.execute({ kind: "models.presets.clear", sessionId: "s" })).toMatchObject({
+		outcome: "switched",
+		model: "openai/gpt-4o-mini",
+	});
+	expect(await service.execute({ kind: "models.presets.list", sessionId: "s" })).toMatchObject({
+		canClear: false,
+		presets: expect.arrayContaining([expect.objectContaining({ name: "current", active: false })]),
+	});
+	expect(settings.getModelRole("default")).toBe("openai/gpt-4o-mini");
 	await service.execute({ kind: "models.presets.delete", sessionId: "s", name: "current" });
 	expect(await service.execute({ kind: "models.presets.list", sessionId: "s" })).toMatchObject({
 		presets: [{ name: "missing" }],

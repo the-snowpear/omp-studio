@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import {
 	isExecutionMessageRole,
 	isReplyWriteCall,
+	replyWriteState,
 	projectUserMessageBlocks,
 } from "../generated/contracts/transcript-projection";
 import { sessionExecutionText } from "../generated/contracts/conversation";
@@ -26,7 +27,6 @@ import { streamingAskPreview } from "./form-presentation";
 import { buildWireReferenceResolver } from "../../atoms/session-refs";
 import type { ModelMention } from "../../session/model-mention-syntax";
 import { projectBodyAtoms } from "./session-transcript-service";
-import { isReplyWrite, toolResultReplies } from "../../session/transcript/reply-write";
 import { asyncJobId, asyncJobState, isSettledJobFrame } from "../../session/transcript/tool-execution";
 import { runtimeMediaOptions, projectToolMedia } from "./conversation-media";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
@@ -56,7 +56,12 @@ import {
 	truncateUtf8,
 	utf8ByteLength,
 } from "./conversation-sanitizer";
-import { isHarnessInjectedUserMessage, publicConversationRole } from "../generated/contracts/transcript-projection";
+import {
+	isHarnessInjectedUserMessage,
+	noticeOrigin,
+	projectRequestUsage,
+	publicConversationRole,
+} from "../generated/contracts/transcript-projection";
 import { observeNestedToolCalls } from "../../extensibility/extensions/wrapper";
 
 export const CONVERSATION_LIVE_COALESCE_INTERVAL_MS = 16;
@@ -762,8 +767,8 @@ export class ConversationLiveProjector {
 			// Worker messages omit provider-local symbols. Retain the undecided
 			// prefix until the decoded path can exclude a formal reply.
 			const prior = open.rawReplyArgs.get(key) ?? "";
-			const reply = isReplyWrite(call.name, call.arguments);
-			const confirmedReply = reply === true || isReplyWriteCall(call.name, call.arguments);
+			const reply = replyWriteState(call.name, call.arguments);
+			const confirmedReply = reply === true;
 			if (confirmedReply || (!preview && reply === undefined)) {
 				const raw = getStreamingPartialJson(call) ?? prior + delta;
 				const { __partialJson: _partial, ...args } = decodeStreamedToolArgs(raw, {
@@ -771,7 +776,7 @@ export class ConversationLiveProjector {
 					fullArgs: call.arguments,
 					streamingStringKeys: streamingStringKeysForTool(call.name, false),
 				});
-				if (confirmedReply || isReplyWrite(call.name, args) !== false || isReplyWriteCall(call.name, args)) {
+				if (confirmedReply || replyWriteState(call.name, args) !== false) {
 					this.#finishArgsPreview(key);
 					this.#rememberBoundedMap(open.rawReplyArgs, key, pendingWriteArgs(raw));
 					this.#publishReplyWrite(open, { ...call, arguments: args });
@@ -1004,7 +1009,8 @@ export class ConversationLiveProjector {
 		const projection = projectToolMedia(content, partial.details, true, event.toolName);
 		if (projection.toolProjection !== "native-v1") flow.projection = projection.toolProjection;
 		const progress = mcpProgressOf(projection.data);
-		const replies = toolResultReplies(projection.data);
+		const legacy = nativeToolPayload(projection.data).replies;
+		const replies = Array.isArray(legacy) ? legacy.filter((value): value is string => typeof value === "string") : [];
 		const { output, images, workTape } = projection;
 		if (output === undefined && !progress && !replies.length && !images && !workTape) return;
 		const reply =
@@ -1407,11 +1413,13 @@ export class ConversationLiveProjector {
 			createdAt: open.createdAt,
 			role: open.role,
 			content,
-			...(message?.role === "assistant" ? { turnLatency: turnLatencyFromMessage(message) } : {}),
+			...(message?.role === "assistant"
+				? { turnLatency: turnLatencyFromMessage(message), requestUsage: projectRequestUsage(message) }
+				: {}),
 			...(message && "excludeFromContext" in message && message.excludeFromContext
 				? { excludeFromContext: true }
 				: {}),
-			...(message?.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
+			...(message?.role === "custom" && noticeOrigin(message.customType)),
 		};
 		if (message && (open.role === "user" || open.role === "assistant")) {
 			const branchNav = this.#options.branchNav?.(open.messageId, message);

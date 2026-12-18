@@ -119,6 +119,19 @@ it("retains the new branch token while its receipt is ahead of the first live sn
  expect(result.current.canBranch).toBe(true);
 });
 
+it("waits for the active session before loading BTW history once per switch", async () => {
+ const client = {} as StudioClient;
+ const topics = [{ topicId: "local", question: "Local question", status: "complete" as const, updatedAt: 1, turnCount: 1 }];
+ vi.mocked(invokeUpgrade).mockResolvedValue({ sessionId: "ready", topics });
+ const { result, rerender } = renderHook(({ sessionId, canCommand }) => useBtwSession({
+  snapshot: null, client, preview: false, sessionId, canCommand,
+ }), { initialProps: { sessionId: "opening", canCommand: false } });
+ expect(invokeUpgrade).not.toHaveBeenCalled();
+ rerender({ sessionId: "ready", canCommand: true });
+ await waitFor(() => expect(result.current.topics).toEqual(topics));
+ expect(invokeUpgrade).toHaveBeenCalledOnce();
+});
+
 it("clears the previous session's topic list while the next history request is pending", async () => {
  vi.mocked(invokeUpgrade).mockResolvedValue({ sessionId: "parent", topics: [{ topicId: "old", question: "old question", status: "complete", updatedAt: 1, turnCount: 1 }] });
  const client = {} as StudioClient;

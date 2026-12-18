@@ -84,16 +84,16 @@ function captureBindings(options: AgyTransportOptions, beforeResponse: () => voi
 	return { transport, mcpServers, bindings };
 }
 
-async function step(host: AgyHost, messages: Message[], activeTools = tools) {
+async function step(host: AgyHost, geminiDir: string, messages: Message[], activeTools = tools) {
 	const writer = new StepWriter(model, new AssistantMessageEventStream());
-	await host.step(model, { messages, tools: activeTools }, {}, writer);
+	await host.step(model, { messages, tools: activeTools }, { geminiDir }, writer);
 	return writer.output;
 }
 
 it("passes each Antigravity transport's own MCP binding when creating and reloading a session", async () => {
 	using dir = TempDir.createSync("studio-agy-reload-");
 	const processes: ReturnType<typeof captureBindings>[] = [];
-	const host = new AgyHost(dir.path(), {
+	const host = new AgyHost({
 		startTransport: async input => {
 			const process = captureBindings(input, () => {});
 			processes.push(process);
@@ -102,9 +102,9 @@ it("passes each Antigravity transport's own MCP binding when creating and reload
 	});
 	try {
 		const first = user("First message");
-		const response = await step(host, [first]);
+		const response = await step(host, dir.path(), [first]);
 		const sessionId = host.conversationId!;
-		await step(host, [first, response, user("Continue")], []);
+		await step(host, dir.path(), [first, response, user("Continue")], []);
 		const [previous, current] = processes;
 		expect(previous.bindings).toEqual([{ kind: "new", sessionId, mcpServers: previous.mcpServers }]);
 		expect(current.bindings).toEqual([{ kind: "load", sessionId, mcpServers: current.mcpServers }]);
@@ -120,7 +120,7 @@ it("uses the live MCP binding when loading a fork of a completed Antigravity che
 	let active: ReturnType<typeof captureBindings> | undefined;
 	let db: Database | undefined;
 	let beforeResponse: () => void = () => {};
-	const host = new AgyHost(dir.path(), {
+	const host = new AgyHost({
 		startTransport: async input => {
 			active = captureBindings(input, () => beforeResponse());
 			return active.transport;
@@ -140,15 +140,15 @@ it("uses the live MCP binding when loading a fork of a completed Antigravity che
 			db.run("INSERT INTO trajectory_meta VALUES (?, ?)", [id, crypto.randomUUID()]);
 		};
 		await mkdir(dirname(conversationStorePath(dir.path(), crypto.randomUUID())), { recursive: true });
-		const response = await step(host, [input]);
+		const response = await step(host, dir.path(), [input]);
 		const originalId = host.conversationId;
 		const original = active!;
 		beforeResponse = () => {
 			for (const table of tables) db!.run(`INSERT INTO ${table} VALUES (1, '77')`);
 		};
-		await step(host, [input, response, user("Overwrite with 77")]);
+		await step(host, dir.path(), [input, response, user("Overwrite with 77")]);
 		beforeResponse = () => {};
-		await step(host, [input, response, user("What was the first number?")]);
+		await step(host, dir.path(), [input, response, user("What was the first number?")]);
 		const forkId = host.conversationId!;
 		expect(forkId).not.toBe(originalId);
 		expect(active).toBe(original);

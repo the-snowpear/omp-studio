@@ -4,6 +4,7 @@ import { visit } from "unist-util-visit";
 export function remarkGfmAlerts() {
   return (tree: Root) => {
     visit(tree, "blockquote", quote => {
+      if (quote.data?.hName) return;
       const first = quote.children[0];
       if (first?.type !== "paragraph") return;
       const marker = first.children[0];

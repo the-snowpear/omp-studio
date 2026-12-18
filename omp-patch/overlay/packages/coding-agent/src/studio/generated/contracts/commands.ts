@@ -44,7 +44,7 @@ export type CoreOperation =
 			literal?: true;
 			images?: unknown[];
 			richText?: readonly import("./conversation").RichTextPart[];
-			mode?: "plan" | "goal" | "vibe";
+			mode?: "plan" | "goal" | "vibe" | "precise";
 			model?: string;
 			thinking?: string;
 			manual?: boolean;
@@ -281,8 +281,15 @@ export type ModeOperation =
 			path: string;
 	  }
 	| {
+			kind: "mode.precise.enter";
+			initialPrompt?: string;
+	  }
+	| {
 			kind: "mode.vibe.enter";
 			initialPrompt?: string;
+	  }
+	| {
+			kind: "mode.precise.exit";
 	  }
 	| {
 			kind: "mode.vibe.exit";
@@ -334,6 +341,7 @@ export type CompositeOperation =
 	| {
 			kind: "btw.ask";
 			question: string;
+			working?: true;
 			images?: import("./runtime-upgrade.js").BtwImage[];
 			command?: {
 				name: string;

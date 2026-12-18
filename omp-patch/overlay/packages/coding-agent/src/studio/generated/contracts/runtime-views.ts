@@ -34,6 +34,8 @@ import type { LiveAudioState } from "./live-audio";
 
 import type { ShellVizPreferences, ShellVizPresentation } from "./shell-view";
 
+import type { InteractionSearchPage } from "./interactions";
+
 import type { InteractionForm } from "./forms";
 
 import type { AgentPeersResult } from "./agents-jobs";
@@ -179,6 +181,41 @@ export function isWorkbenchViewKind(kind: string): kind is WorkbenchViewKind {
 	return (WORKBENCH_VIEW_KINDS as readonly string[]).includes(kind);
 }
 
+/** Upstream artwork is rendered from the shareable report inside the Runtime. */
+export interface WrappedCardView {
+	readonly id: string;
+	readonly category: "intro" | "time" | "voice" | "models" | "agent" | "projects" | "outro";
+	readonly title: string;
+	readonly description: string;
+	readonly svg: string;
+}
+
+export type WrappedDeck =
+	| {
+			readonly year: number;
+			readonly available: false;
+			readonly minimumPrompts: number;
+			readonly minimumDays: number;
+	  }
+	| {
+			readonly year: number;
+			readonly available: true;
+			readonly deckId: string;
+			readonly durationMs: number;
+			readonly cards: readonly WrappedCardView[];
+	  };
+
+/** Offsets refer to the original GIF bytes. Each fragment is encoded independently. */
+export type WrappedGifPart =
+	| {
+			readonly pending: true;
+	  }
+	| {
+			readonly pending: false;
+			readonly data: string;
+			readonly next?: number;
+	  };
+
 /** One ordered Base64 fragment. Offsets count encoded characters. */
 export interface ComposerImageStage {
 	kind: "composer.image.stage";
@@ -193,6 +230,18 @@ export interface ComposerImageStage {
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
 	| ComposerImageStage
+	| {
+			kind: "stats.wrapped.read";
+			sessionId: string;
+			year?: string;
+	  }
+	| {
+			kind: "stats.wrapped.gif";
+			sessionId: string;
+			deckId: string;
+			ids: readonly string[];
+			offset: number;
+	  }
 	| {
 			kind: "runtime.views.workbenchRead";
 			sessionId: string;
@@ -219,6 +268,12 @@ export type RuntimeViewOperation =
 			}
 	  >
 	| {
+			kind: "composer.attachment.read";
+			sessionId: string;
+			uri: string;
+			offset: number;
+	  }
+	| {
 			kind: "composer.attachment.import";
 			sessionId: string;
 			name: string;
@@ -236,6 +291,14 @@ export type RuntimeViewOperation =
 	| {
 			kind: "runtime.close.confirm";
 			sessionId: string;
+	  }
+	| {
+			kind: "interaction.search.read";
+			sessionId: string;
+			interactionId: string;
+			leaseGeneration: number;
+			query: string;
+			more?: boolean;
 	  }
 	| {
 			kind: "interaction.form.read";
@@ -358,6 +421,11 @@ export interface RuntimeViewResultMap
 		PromptHistoryQueryResultMap {
 	"runtime.views.workbenchRead": WorkbenchViewResults[WorkbenchViewKind];
 	"browser.relayHost.status": ChromeRelayHostStatus;
+	"composer.attachment.read": {
+		data: string;
+		mimeType: string;
+		next?: number;
+	};
 	"composer.attachment.import": {
 		uri: string;
 		path: string;
@@ -366,10 +434,13 @@ export interface RuntimeViewResultMap
 	"composer.image.stage": {
 		staged: boolean;
 	};
+	"stats.wrapped.read": WrappedDeck;
+	"stats.wrapped.gif": WrappedGifPart;
 	"composer.mentions.read": ComposerMentionResult;
 	"runtime.close.confirm": {
 		allowed: boolean;
 	};
+	"interaction.search.read": InteractionSearchPage;
 	"interaction.form.read": {
 		form: InteractionForm;
 	};
@@ -433,6 +504,8 @@ export interface RuntimeViewResultMap
 
 export const RUNTIME_VIEW_KINDS = [
 	"runtime.views.workbenchRead",
+	"stats.wrapped.read",
+	"stats.wrapped.gif",
 	"session.tree.graph",
 	"session.tree.compare",
 	"tan.list",
@@ -445,9 +518,11 @@ export const RUNTIME_VIEW_KINDS = [
 	...PROMPT_HISTORY_QUERY_KINDS,
 	...MODEL_SERVICES_QUERY_KINDS,
 	"composer.attachment.import",
+	"composer.attachment.read",
 	"composer.image.stage",
 	"composer.mentions.read",
 	"runtime.close.confirm",
+	"interaction.search.read",
 	"interaction.form.read",
 	"agent.spawn.options.read",
 	"agent.messages.list",

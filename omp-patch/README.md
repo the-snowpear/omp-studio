@@ -1,6 +1,6 @@
 # Managed OMP patch boundary
 
-The Runtime pin is `can1357/oh-my-pi` `v19.5.0` at commit `a5f826f1852f60006122faf97da8a784dee50396`. The Studio revision is recorded in `patches/series.json`. See the [19.2.1 migration report](../docs/migrations/omp-19.2.1.md) for the Runtime, Host and workbench update.
+The Runtime pin is [can1357/oh-my-pi v19.8.2](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.2) at commit `e3b95344b3f24c7bbe42c9e482b05419cd337a00`. The Studio revision is recorded in [series.json](patches/series.json). The [19.8.2 migration report](../docs/migrations/omp-19.8.2.md) covers the Runtime, Host and workbench changes.
 
 The pinned upstream is attached as the Git submodule at `vendor/oh-my-pi/`. The root repository stores only the pinned gitlink; the upstream working tree keeps its own `.git` so the fork can be generated and reviewed without mixing upstream files into the Studio repository.
 
@@ -33,7 +33,7 @@ The overlay is ordinary tracked source in this repository. Editing it is an ordi
 
 ## Windows build toolchain
 
-The v19.5.0 Windows bytecode bundle uses the upstream-pinned Bun **1.4.4**, including its certificate/Brotli fixes. Set `BUN_EXE` to a separately installed 1.4.4 executable before building; the global Bun installation need not change. Use the upstream-pinned Rust `nightly-2026-11-08` toolchain (`vendor/oh-my-pi/rust-toolchain.toml`). Release signing uses the existing GitHub Environment; the isolated local `canary` test artifact is not a release identity and is not installed automatically.
+The upstream package requires Bun **1.4.4 or newer**. Windows x64 builds here use 1.4.4. Set `BUN_EXE` to select a local executable. Rust uses `nightly-2026-12-14` as pinned in `vendor/oh-my-pi/rust-toolchain.toml`. Only use disposable keys and an isolated profile for local artifact checks. Release signing uses the existing GitHub Environment.
 
 ## Working loop
 

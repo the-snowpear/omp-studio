@@ -1,0 +1,47 @@
+.extension-search .extension-query {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: var(--sp-4) var(--sp-14) var(--sp-8);
+  padding: 0 var(--sp-10);
+  color: var(--text-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-6);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+.extension-search .extension-query:focus-within { border-color: var(--accent); }
+.extension-query input {
+  flex: 1;
+  min-width: 0;
+  padding-block: var(--sp-8);
+  outline: none;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  font: var(--fs-14) var(--font-ui);
+}
+.extension-choices {
+  padding-inline: var(--sp-8);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  max-height: min(184px, 27dvh);
+}
+.extension-choices button {
+  display: flex;
+  gap: var(--sp-10);
+  align-items: center;
+  padding: var(--sp-8) var(--sp-10);
+  width: 100%;
+  text-align: left;
+  border-radius: var(--r-6);
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: var(--fw-medium) var(--fs-12)/1.45 var(--font-ui);
+  cursor: pointer;
+}
+.extension-choices button:hover { background: var(--surface-hover); }
+.extension-choices button[aria-selected=true] { background: var(--accent-soft); color: var(--glyph-accent); }
+.extension-choices button span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.extension-choices button small { display: block; font-weight: normal; font-size: var(--fs-11); color: var(--text-3); }
+.extension-search-note { padding: var(--sp-8) var(--sp-16); color: var(--text-3); font-size: var(--fs-12); }

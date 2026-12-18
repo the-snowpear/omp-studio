@@ -1,3 +1,4 @@
+import { preparePromptAudio } from "./services/prompt-audio";
 import { isRuntimeViewKind, type RuntimeViewOperation } from "./runtime-views-protocol";
 import {
 	MODEL_SERVICES_COMMAND_KINDS,
@@ -70,7 +71,9 @@ const SESSION_CONTROL_OPERATION_KINDS = new Set<string>([
 	"mode.plan.review.open",
 	"mode.plan.review.saveAndQuit",
 	"mode.plan.review.respond",
+	"mode.precise.enter",
 	"mode.vibe.enter",
+	"mode.precise.exit",
 	"mode.vibe.exit",
 	"goal.create",
 	"goal.replace",
@@ -174,6 +177,7 @@ export class StudioBridgeDispatcher {
 		);
 		this.#permissions = runtime.services.permissions ?? new StudioPermissionControlService(runtime.session);
 		this.#sessionControl = new SessionControlService(runtime.session, {
+			prepareAudio: richText => preparePromptAudio(runtime.session, richText),
 			beforeQueuedUserTurn: async () => {
 				await this.runtime.services.models.applyPending();
 				await this.runtime.services.modes.applyPending();
@@ -922,6 +926,10 @@ export class StudioBridgeDispatcher {
 				return await this.runtime.services.modes.savePlanAndQuit(operation.path);
 			case "mode.plan.review.respond":
 				return await this.runtime.services.modes.respondPlanReview(operation.decision, operation.feedback);
+			case "mode.precise.enter":
+				return await this.runtime.services.modes.setPrecise(true, operation.initialPrompt);
+			case "mode.precise.exit":
+				return await this.runtime.services.modes.setPrecise(false);
 			case "mode.vibe.enter":
 				return await this.runtime.services.modes.enterVibe(operation.initialPrompt);
 			case "mode.vibe.exit":
@@ -993,6 +1001,8 @@ export class StudioBridgeDispatcher {
 	async #executeBtwOperation(operation: StudioRequest["operation"]): Promise<unknown> {
 		switch (operation.kind) {
 			case "btw.ask": {
+				if (operation.working)
+					return this.runtime.services.btw.askWhileWorking(operation.question, operation.images);
 				const side = operation.command
 					? this.runtime.services.commands.sideCommand(operation.command.name, operation.command.arguments)
 					: undefined;

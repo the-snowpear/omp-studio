@@ -20,7 +20,7 @@ export type PromptImage = {
   readonly data: string;
 };
 
-export type ComposerChipKind = "secret" | "video" | "paste" | "file" | "dir" | "image" | "skill" | "agent" | "model" | "mode" | "github" | "git-commit" | "browser" | "session";
+export type ComposerChipKind = "secret" | "video" | "audio" | "paste" | "file" | "dir" | "image" | "skill" | "agent" | "model" | "mode" | "github" | "git-commit" | "browser" | "session";
 
 export type ComposerChip = {
   readonly id: string;

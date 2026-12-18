@@ -1,0 +1,160 @@
+.modal.wrapped-dialog {
+  width: 728px;
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-14);
+}
+
+.wrapped-head, .wrapped-head form, .wrapped-player, .wrapped-row {
+  display: flex;
+  align-items: center;
+}
+
+.wrapped-head {
+  gap: var(--sp-10);
+  padding: var(--sp-12) var(--sp-16);
+  border-bottom: 1px solid var(--border);
+}
+.wrapped-head > .icon { color: var(--accent); }
+.wrapped-head form {
+  margin-left: auto;
+  border-radius: var(--r-6);
+  border: 1px solid var(--border);
+}
+.wrapped-head input {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  width: 60px;
+  font: var(--fs-14) var(--font-mono);
+  text-align: center;
+}
+.wrapped-demo {
+  color: var(--glyph-accent);
+  font-size: var(--fs-12);
+}
+
+.wrapped-dialog button:not(.btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-4);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.wrapped-dialog button:disabled { cursor: default; opacity: .46; }
+.wrapped-head button:enabled:hover { background: var(--surface-hover); }
+.wrapped-body {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.24fr) minmax(268px, 1fr);
+  height: clamp(380px, calc(100dvh - 146px), 730px);
+}
+.wrapped-stage {
+  min-height: 0;
+  min-width: 0;
+  background: #101020;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: center;
+  color: #fff;
+}
+.wrapped-stage img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: var(--motion-swap);
+}
+.wrapped-player {
+  padding-block: 10px 14px;
+  gap: clamp(3px, 1vw, 12px);
+}
+.wrapped-player span {
+  font: var(--fs-12) var(--font-mono);
+  color: #d5d4eb;
+  letter-spacing: .04em;
+}
+.wrapped-player button:enabled:hover { background: #ffffff24; }
+.wrapped-player button[aria-pressed=true] { background: #d7d2ff36; color: #dedaff; }
+.wrapped-side {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.wrapped-list {
+  padding: var(--sp-4) var(--sp-12) var(--sp-16);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: var(--sp-16);
+}
+.wrapped-list h3 {
+  margin: var(--sp-16) var(--sp-10) var(--sp-4);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+  letter-spacing: .05em;
+  color: var(--text-3);
+}
+.wrapped-row {
+  color: var(--text-2);
+  border-radius: var(--r-6);
+}
+.wrapped-row:hover { background: var(--surface-hover); }
+.wrapped-row[data-current=true] {
+  color: var(--glyph-accent);
+  background: var(--accent-soft);
+  font-weight: var(--fw-semibold);
+}
+.wrapped-row button:first-child {
+  flex: 1;
+  padding: var(--sp-8) var(--sp-10);
+  gap: var(--sp-10);
+  text-align: left;
+  justify-content: flex-start;
+  font: inherit;
+  font-size: var(--fs-12);
+}
+.wrapped-row button:first-child span {
+  font: var(--fs-11) var(--font-mono);
+  color: var(--text-3);
+}
+.wrapped-row .wrapped-star { font-size: var(--fs-16); color: var(--text-faint); }
+.wrapped-row .wrapped-star:is(:hover, [aria-pressed=true]) { color: var(--glyph-accent); }
+.wrapped-export {
+  border-top: 1px solid var(--border);
+  padding: var(--sp-16) var(--sp-20) var(--sp-20);
+}
+.wrapped-export p, .wrapped-empty {
+  margin: 0 0 var(--sp-12);
+  line-height: 1.55;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+}
+.wrapped-export p[role=alert] { color: var(--danger); }
+.wrapped-export .btn { width: 100%; justify-content: center; }
+.wrapped-empty {
+  display: grid;
+  min-height: 265px;
+  padding: var(--sp-24);
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+}
+.wrapped-empty > .icon { color: var(--accent); width: 32px; height: 32px; }
+.wrapped-empty p { max-width: 44ch; }
+
+@media (max-width: 630px) {
+  .wrapped-body { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; }
+  .wrapped-stage { height: clamp(345px, 53dvh, 530px); }
+  .wrapped-list { max-height: 142px; }
+  .wrapped-head { padding: var(--sp-8); gap: var(--sp-6); }
+  .wrapped-export { padding: var(--sp-12); }
+  .wrapped-export p { margin-bottom: var(--sp-6); }
+}

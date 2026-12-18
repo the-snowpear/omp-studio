@@ -29,6 +29,8 @@ export async function openWebRtcCapture(options: {
   audioId: string;
   voice: string;
   deviceId?: string;
+  speakerId?: string;
+  processing?: LiveAudioState["processing"];
   signal: AbortSignal;
   onFault(message: string): void;
 }): Promise<WebRtcCapture> {
@@ -82,7 +84,16 @@ export async function openWebRtcCapture(options: {
   };
   try {
     options.signal.throwIfAborted();
-    input = await navigator.mediaDevices.getUserMedia({ audio: { ...(options.deviceId ? { deviceId: { exact: options.deviceId } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (options.speakerId) await speaker.setSinkId(options.speakerId);
+    options.signal.throwIfAborted();
+    input = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        ...(options.deviceId ? { deviceId: { exact: options.deviceId } } : {}),
+        echoCancellation: options.processing?.echoCancellation ?? true,
+        noiseSuppression: options.processing?.noiseSuppression ?? true,
+        autoGainControl: options.processing?.autoGain ?? true,
+      },
+    });
     if (closed || options.signal.aborted) { input.getTracks().forEach(track => track.stop()); options.signal.throwIfAborted(); throw new Error("Live audio cancelled"); }
     for (const track of input.getAudioTracks()) {
       track.addEventListener("ended", () => { if (!closed) { options.onFault("Microphone disconnected"); stop(); } }, { once: true });

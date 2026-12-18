@@ -1,3 +1,5 @@
+import type { InteractionOption, InteractionSearch } from "./generated/contracts/interactions";
+import { SESSION_THINKING_SELECTORS } from "./generated/contracts/state";
 import type { EvaluationOperation } from "./evaluation-protocol";
 import type {
 	SessionForkMode,
@@ -161,7 +163,7 @@ export type StudioOperation =
 			text: string;
 			images?: unknown[];
 			richText?: readonly StudioRichTextPart[];
-			mode?: "plan" | "goal" | "vibe";
+			mode?: "plan" | "goal" | "vibe" | "precise";
 			model?: string;
 			thinking?: string;
 			manual?: boolean;
@@ -187,7 +189,9 @@ export type StudioOperation =
 			decision: "execute" | "compact" | "keep" | "approve" | "refine" | "dismiss";
 			feedback?: string;
 	  }
+	| { kind: "mode.precise.enter"; initialPrompt?: string }
 	| { kind: "mode.vibe.enter"; initialPrompt?: string }
+	| { kind: "mode.precise.exit" }
 	| { kind: "mode.vibe.exit" }
 	| { kind: "goal.create"; objective: string; tokenBudget?: number }
 	| { kind: "goal.replace"; objective: string; tokenBudget?: number }
@@ -197,7 +201,13 @@ export type StudioOperation =
 	| { kind: "goal.resume" }
 	| { kind: "goal.drop" }
 	| { kind: "goal.guided.start"; initial?: string }
-	| { kind: "btw.ask"; question: string; images?: ImageContent[]; command?: { name: string; arguments: string } }
+	| {
+			kind: "btw.ask";
+			question: string;
+			working?: true;
+			images?: ImageContent[];
+			command?: { name: string; arguments: string };
+	  }
 	| { kind: "btw.abort"; ephemeralId: string }
 	| { kind: "btw.branch"; branchToken: string }
 	| { kind: "tan.start"; work: string; name?: string }
@@ -270,7 +280,8 @@ export type StudioRemoteInteractionRequest =
 			interactionId: string;
 			commandId: string;
 			title: string;
-			options: Array<{ id: string; label: string; description?: string }>;
+			options: InteractionOption[];
+			search?: InteractionSearch;
 			multiple?: boolean;
 			initialIndex?: number;
 			selectionMarker?: "radio" | "checkbox";
@@ -520,7 +531,7 @@ export interface StudioOperatorStateSnapshot extends Pick<
 	isCompacting: boolean;
 	compactionMode?: "normal" | "handoff";
 	hintCompression?: { skills: number; mcp: number };
-	activeMode: "normal" | "plan" | "goal" | "vibe";
+	activeMode: "normal" | "plan" | "goal" | "vibe" | "precise";
 	approvalMode: "always-ask" | "always-ask-cached" | "write" | "yolo";
 	plan?: PlanState;
 	goal?: {
@@ -677,7 +688,7 @@ function assertJsonValue(value: unknown, seen = new Set<object>()): void {
  * session-only mode; `inherit` is excluded because it resolves back to the
  * provider default instead of expressing an operator selection.
  */
-const STUDIO_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
+const STUDIO_THINKING_LEVELS = new Set<string>(SESSION_THINKING_SELECTORS);
 
 export function parseStudioHelloRequest(value: unknown): StudioHelloRequest {
 	const input = record(value);
@@ -855,6 +866,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		case "loop.pause":
 		case "loop.disable":
 		case "mode.plan.review.open":
+		case "mode.precise.exit":
 		case "mode.vibe.exit":
 		case "goal.show":
 		case "goal.pause":
@@ -928,6 +940,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			}
 			break;
 		case "mode.plan.enter":
+		case "mode.precise.enter":
 		case "mode.vibe.enter":
 			exactKeys(operation, ["kind", "initialPrompt"]);
 			if (operation.initialPrompt !== undefined && !nonEmptyString(operation.initialPrompt)) {
@@ -978,7 +991,9 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			}
 			break;
 		case "btw.ask":
-			exactKeys(operation, ["kind", "question", "images", "command"]);
+			exactKeys(operation, ["kind", "question", "images", "command", "working"]);
+			if (operation.working !== undefined && (operation.working !== true || operation.command !== undefined))
+				throw new StudioFrameError("Invalid Aside question");
 			if (!nonEmptyString(operation.question)) throw new StudioFrameError("Invalid BTW question");
 			break;
 		case "btw.abort":
@@ -1394,7 +1409,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				throw new StudioFrameError("Invalid literal prompt flag");
 			if (!nonEmptyString(operation.sessionId) || !nonEmptyString(operation.text))
 				throw new StudioFrameError("Invalid turn target or prompt");
-			if (operation.mode !== undefined && !["plan", "goal", "vibe"].includes(String(operation.mode)))
+			if (operation.mode !== undefined && !["plan", "goal", "vibe", "precise"].includes(String(operation.mode)))
 				throw new StudioFrameError("Invalid turn mode");
 			if (
 				(operation.model !== undefined && !nonEmptyString(operation.model)) ||

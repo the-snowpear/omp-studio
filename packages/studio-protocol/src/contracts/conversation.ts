@@ -15,6 +15,7 @@ export type ConversationRole = "user" | "assistant" | "system" | "extension" | "
 export type RichTextAtom =
   | { readonly type: "secret"; readonly id: string; readonly n?: number; readonly ephemeral?: boolean; readonly ref?: string }
   | (({ readonly type: "image" } | { readonly type: "video" }) & { readonly n: number; readonly ref?: number; readonly dims?: { readonly w: number; readonly h: number }; readonly blob?: string; readonly link?: string })
+  | { readonly type: "audio"; readonly n: number; readonly ref?: number; readonly duration?: number; readonly waveform?: readonly number[]; readonly link?: string }
   | { readonly type: "paste"; readonly n: number; readonly ref?: number; readonly content: RichText; readonly wrapped?: boolean }
   | { readonly type: "model"; readonly selector: string; readonly agent?: string; readonly name: string }
   | { readonly type: "skill"; readonly name: string; readonly path?: string }
@@ -170,6 +171,16 @@ export interface ConversationRootBranchNav {
   readonly latestLeafId: string;
 }
 
+/** Counts exclude cache reads from billed input. No prompt or provider payload is retained. */
+export interface RequestUsage {
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cost?: number;
+  readonly completedAt?: number;
+  readonly final: boolean;
+}
+
 export interface TurnLatencyMeta {
   readonly requestId?: string;
   readonly ttftMs?: number;
@@ -246,7 +257,10 @@ export type ConversationMessageItem = {
   atomReferences?: ConversationAtomReferences;
   excludeFromContext?: boolean;
   asyncNotify?: boolean;
+  /** A request routed into this session by a side conversation. */
+  forwardedBy?: "btw" | "live";
   stepSummary?: string;
+  requestUsage?: RequestUsage;
   turnLatency?: TurnLatencyMeta;
   /** Present only when this content node has two or more sibling branches. */
   branchNav?: ConversationBranchNav;

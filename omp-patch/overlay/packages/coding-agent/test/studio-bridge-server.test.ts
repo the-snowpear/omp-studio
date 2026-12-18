@@ -102,6 +102,7 @@ function fakeRuntime(runtimeId = "runtime-instance-test", runtimeEpoch = 7): Stu
 		getPlanModeState: () => undefined,
 		getGoalModeState: () => undefined,
 		getVibeModeState: () => undefined,
+		getPreciseModeState: () => undefined,
 		getAgentId: () => undefined,
 	};
 	return {
@@ -128,6 +129,7 @@ function sessionControlRuntime(): { runtime: StudioHostRuntime; session: Record<
 		getPlanModeState: () => undefined,
 		getGoalModeState: () => undefined,
 		getVibeModeState: () => undefined,
+		getPreciseModeState: () => undefined,
 		getAgentId: () => undefined,
 		async followUp(_text: string) {
 			this.followUpCalls += 1;
@@ -1004,6 +1006,7 @@ describe("WP-011 Studio Bridge runtime server", () => {
 			getPlanModeState: () => undefined,
 			getGoalModeState: () => undefined,
 			getVibeModeState: () => undefined,
+			getPreciseModeState: () => undefined,
 			getAgentId: () => undefined,
 			settings,
 		};

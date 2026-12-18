@@ -1,3 +1,4 @@
+import { Icon, isIconName } from "../icons";
 import { AppSelect } from "../AppSelect";
 import { ContentInline } from "../content";
 import { useI18n } from "../i18n";
@@ -130,6 +131,7 @@ export function AskBody({
               onClick={() => { setCustomEditing(false); if (toggle) onChoose(option.label); else onPick(option.label); }}>
               <span className="dk-opt-row">
                 <span className={toggle ? option.mark === undefined ? "o-action" : "o-check" : question.multi ? "o-check" : "o-radio"} aria-hidden="true" />
+                {option.icon && isIconName(option.icon) ? <Icon name={option.icon} extra="sm" /> : null}
                 <span className="o-label">{option.label}</span>
                 {index === question.recommended ? <span className="chip purple xs">Recommended</span> : null}
               </span>

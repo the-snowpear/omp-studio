@@ -22,7 +22,7 @@ export interface SessionWarmingState {
 }
 export interface ModelPresetRow {
   name: string; source: StudioSettingScope; active: boolean;
-  roles: Record<string, string>; thinking?: string; error?: string;
+  roles: Record<string, string | null>; thinking?: string; error?: string;
 }
 export interface ModelPresetResult {
   outcome: "saved" | "deleted" | "missing" | "project" | "switched" | "invalid" | "unavailable" | "failed";
@@ -52,6 +52,7 @@ export type SessionOptionsOperation =
   | { kind: "models.presets.list"; sessionId: string }
   | { kind: "models.presets.save"; sessionId: string; name: string }
   | { kind: "models.presets.apply"; sessionId: string; name: string }
+  | { kind: "models.presets.clear"; sessionId: string }
   | { kind: "models.presets.delete"; sessionId: string; name: string };
 export interface SessionOptionsResultMap {
   "session.budget.get": SessionBudgetState;
@@ -61,10 +62,11 @@ export interface SessionOptionsResultMap {
   "session.speed.set": SessionSpeedState;
   "session.warming.get": SessionWarmingState;
   "session.warming.set": SessionWarmingState;
-  "models.presets.list": { presets: ModelPresetRow[] };
+  "models.presets.list": { presets: ModelPresetRow[]; canClear?: boolean };
   "models.presets.save": ModelPresetResult;
   "models.presets.apply": ModelPresetResult;
+  "models.presets.clear": ModelPresetResult;
   "models.presets.delete": ModelPresetResult;
 }
-export const SESSION_OPTIONS_KINDS = ["session.budget.get", "session.budget.set", "session.budget.clearOverride","session.speed.get", "session.speed.set", "session.warming.get", "session.warming.set", "models.presets.list", "models.presets.save", "models.presets.apply", "models.presets.delete"] as const;
+export const SESSION_OPTIONS_KINDS = ["session.budget.get", "session.budget.set", "session.budget.clearOverride","session.speed.get", "session.speed.set", "session.warming.get", "session.warming.set", "models.presets.list", "models.presets.save", "models.presets.apply", "models.presets.clear", "models.presets.delete"] as const;
 export function isSessionOptionsKind(kind: string): kind is SessionOptionsOperation["kind"] { return (SESSION_OPTIONS_KINDS as readonly string[]).includes(kind); }

@@ -61,7 +61,9 @@ const LIVE_TURN_OPERATION_KINDS = new Set<StudioOperation["kind"]>([
   "session.taskModel.set",
   "mode.plan.enter",
   "mode.plan.exit",
+  "mode.precise.enter",
   "mode.vibe.enter",
+  "mode.precise.exit",
   "mode.vibe.exit",
   "goal.create",
   "goal.drop",
@@ -894,12 +896,11 @@ export function createDesktopSemanticCommands(options: {
         // `branchToken` exists only here: it is never republished on
         // `btw.changed`, so losing it means the answer can no longer be
         // branched even though it completed.
-        const carried = (receipt.result ?? {}) as { ephemeralId?: unknown; branchToken?: unknown };
-        if (typeof carried.ephemeralId !== "string" || typeof carried.branchToken !== "string") {
-          throw new StudioHostError("INTERNAL_ERROR", "Runtime did not return a BTW authorization");
-        }
+        const carried = receipt.result as import("@omp-studio/client-contract").BtwAskOutcome;
         return {
           snapshot: latest,
+          ...(carried.topicId && { topicId: carried.topicId }),
+          ...(carried.queued && { queued: true }),
           ephemeralId: carried.ephemeralId,
           branchToken: carried.branchToken,
           status: "running" as const,

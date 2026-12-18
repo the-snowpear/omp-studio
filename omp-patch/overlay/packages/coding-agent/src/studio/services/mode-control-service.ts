@@ -56,6 +56,7 @@ export interface StudioModeState {
 		tokensUsed?: number;
 	};
 	vibe?: { enabled: boolean; workerAgentIds: string[] };
+	precise?: { enabled: boolean };
 }
 
 export type StudioModeChangeListener = (state: StudioModeState) => void;
@@ -69,7 +70,8 @@ type PendingSessionMode =
 	| { kind: "normal" }
 	| { kind: "plan"; initialPrompt?: string }
 	| { kind: "goal"; objective: string; tokenBudget?: number }
-	| { kind: "vibe"; initialPrompt?: string };
+	| { kind: "vibe"; initialPrompt?: string }
+	| { kind: "precise"; initialPrompt?: string };
 
 const DEFAULT_PLAN_FILE = "local://PLAN.md";
 
@@ -133,7 +135,7 @@ export async function resolveStudioPlanSavePath(
 	return { absolutePath, relativePath };
 }
 
-/** Runtime-owned Plan/Goal/Vibe transitions shared by Bridge and presentation adapters. */
+/** Runtime-owned mode transitions shared by Bridge and presentation adapters. */
 interface NativeReviewRecord {
 	request: PlanReviewRequestedEvent;
 	bodyRef?: DeferredContentRef & { reviewId: string };
@@ -205,8 +207,16 @@ export class StudioModeControlService {
 		this.rebindSettings();
 	}
 
-	/** Rebind the scoped registry listener after the sleeping worker is recreated. */
+	/** Restore from this branch without appending a second mode change. */
+	restorePrecise(): void {
+		const last = this.session.sessionManager.getBranchView?.().findLast(entry => entry.type === "mode_change");
+		const active = !this.session.isChatMode && last?.mode === "precise";
+		if (active !== (this.session.getPreciseModeState()?.enabled === true))
+			this.session.setPreciseModeState(active ? { enabled: true } : undefined);
+	}
+
 	rebindSettings(): void {
+		this.restorePrecise();
 		this.#bindReviewActions();
 		this.#unsubscribeModelRoles();
 		this.#unsubscribeModelRoles = cfgModelRoles.listen(this.session.settings, () => {
@@ -465,8 +475,8 @@ export class StudioModeControlService {
 			throw new StudioModeError(
 				"COMMAND_BLOCKED",
 				runtimeText(
-					"纯对话不支持 Plan、Goal 或 Vibe 模式。",
-					"Plan, Goal, and Vibe modes are unavailable in Chat.",
+					"纯对话不支持 Plan、Goal、Vibe 或 Precise 模式。",
+					"Plan, Goal, Vibe and Precise modes are unavailable in Chat.",
 				),
 			);
 		}
@@ -474,7 +484,7 @@ export class StudioModeControlService {
 
 	/** Resolve the frozen selection at the user-turn boundary, never on menu interaction. */
 	async prepareTurn(
-		mode: "plan" | "goal" | "vibe" | undefined,
+		mode: "plan" | "goal" | "vibe" | "precise" | undefined,
 		text: string,
 		applyModel: (configured?: string) => Promise<void>,
 		manual: boolean,
@@ -494,6 +504,7 @@ export class StudioModeControlService {
 			if (!manual && previous) this.#planPreviousModelState = { model: previous, thinkingLevel };
 		} else if (mode === "goal" && active !== "goal") await this.createGoal(text);
 		else if (mode === "vibe" && active !== "vibe") await this.enterVibe();
+		else if (mode === "precise" && active !== "precise") await this.setPrecise(true);
 		if (manual && this.session.getPlanModeState()?.enabled) this.#planPreviousModelState = undefined;
 	}
 
@@ -842,6 +853,26 @@ export class StudioModeControlService {
 		return { started: true };
 	}
 
+	/** OMP owns the judgment and correction loop. Studio only changes the session mode. */
+	async setPrecise(enabled: boolean, initialPrompt?: string): Promise<StudioModeState> {
+		this.#assertAgentMode();
+		if (enabled) this.#assertNoOtherMode("precise");
+		const active = this.session.getPreciseModeState()?.enabled === true;
+		if (this.#shouldDefer()) {
+			if (enabled) return this.#queuePending({ kind: "precise", initialPrompt });
+			if (this.#pendingSession?.kind === "precise") return this.#queuePending(undefined);
+			return active ? this.#queuePending({ kind: "normal" }) : this.state();
+		}
+		this.#pendingSession = undefined;
+		if (active !== enabled) {
+			this.session.sessionManager.appendModeChange(enabled ? "precise" : "none");
+			this.session.setPreciseModeState(enabled ? { enabled: true } : undefined);
+			this.#notify();
+		}
+		if (enabled && initialPrompt !== undefined) await this.#submit(initialPrompt);
+		return this.state();
+	}
+
 	async enterVibe(initialPrompt?: string): Promise<StudioModeState> {
 		this.#assertAgentMode();
 		if (this.#vibeEntering) throw new StudioModeError("COMMAND_BLOCKED", "Vibe mode is still activating");
@@ -906,7 +937,7 @@ export class StudioModeControlService {
 	}
 
 	/**
-	 * Apply a deferred Plan/Goal/Vibe switch. Safe to call when idle or just
+	 * Apply a deferred session mode switch. Safe to call when idle or just
 	 * before the next user steer/follow-up; no-ops when nothing is queued.
 	 */
 	async applyPending(): Promise<void> {
@@ -970,6 +1001,7 @@ export class StudioModeControlService {
 							tokensUsed: goal.goal.tokensUsed,
 						},
 					}),
+			...(this.session.getPreciseModeState()?.enabled && { precise: { enabled: true } }),
 			...(vibe === undefined
 				? {}
 				: {
@@ -993,6 +1025,7 @@ export class StudioModeControlService {
 				},
 			};
 		}
+		if (pending.kind === "precise") return { precise: { enabled: true } };
 		if (pending.kind === "vibe") {
 			return {
 				vibe: {
@@ -1011,10 +1044,11 @@ export class StudioModeControlService {
 		};
 	}
 
-	#committedKind(): "normal" | "plan" | "goal" | "vibe" {
+	#committedKind(): "normal" | "plan" | "goal" | "vibe" | "precise" {
 		if (this.session.getGoalModeState() !== undefined) return "goal";
 		if (this.session.getPlanModeState() !== undefined) return "plan";
 		if (this.session.getVibeModeState()?.enabled) return "vibe";
+		if (this.session.getPreciseModeState()?.enabled) return "precise";
 		return "normal";
 	}
 
@@ -1032,20 +1066,16 @@ export class StudioModeControlService {
 		this.#committing = true;
 		try {
 			const committed = this.#committedKind();
-			if (pending.kind === "normal") {
-				if (committed === "plan") await this.exitPlan(true);
-				else if (committed === "vibe") await this.exitVibe();
-				else if (committed === "goal") await this.dropGoal();
-				return;
-			}
 			if (committed === pending.kind) return;
-			if (committed !== "normal") {
-				if (committed === "plan") await this.exitPlan(true);
-				else if (committed === "vibe") await this.exitVibe();
-				else await this.dropGoal();
-			}
+			if (committed === "plan") await this.exitPlan(true);
+			else if (committed === "vibe") await this.exitVibe();
+			else if (committed === "precise") await this.setPrecise(false);
+			else if (committed === "goal") await this.dropGoal();
+			if (pending.kind === "normal") return;
 			if (pending.kind === "plan") {
 				await (pending.initialPrompt === undefined ? this.enterPlan() : this.enterPlan(pending.initialPrompt));
+			} else if (pending.kind === "precise") {
+				await this.setPrecise(true, pending.initialPrompt);
 			} else if (pending.kind === "vibe") {
 				await (pending.initialPrompt === undefined ? this.enterVibe() : this.enterVibe(pending.initialPrompt));
 			} else if (pending.tokenBudget === undefined) {
@@ -1116,7 +1146,7 @@ export class StudioModeControlService {
 		this.#goalPreviousTools = undefined;
 	}
 
-	#assertNoOtherMode(target: "plan" | "goal" | "vibe"): void {
+	#assertNoOtherMode(target: "plan" | "goal" | "vibe" | "precise"): void {
 		if (target === "goal" && !cfgGoalEnabled.get(this.session.settings)) {
 			throw new StudioModeError("COMMAND_BLOCKED", "Goal mode is disabled in settings");
 		}
@@ -1125,6 +1155,9 @@ export class StudioModeControlService {
 		}
 		if (target !== "goal" && this.session.getGoalModeState() !== undefined) {
 			throw new StudioModeError("MODE_CONFLICT", "Exit goal mode first");
+		}
+		if (target !== "precise" && this.session.getPreciseModeState()?.enabled) {
+			throw new StudioModeError("MODE_CONFLICT", runtimeText("请先退出精确模式。", "Exit Precise mode first."));
 		}
 		if (target !== "vibe" && this.session.getVibeModeState()?.enabled) {
 			throw new StudioModeError("MODE_CONFLICT", "Exit vibe mode first");

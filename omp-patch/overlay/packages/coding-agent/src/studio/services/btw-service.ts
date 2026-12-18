@@ -1,29 +1,19 @@
+import type { AsideQuestion } from "./btw-injection";
+import { runtimeText } from "../locale";
 import { StudioDomainError } from "../domain-error";
-import type { BtwInjection } from "../btw-protocol";
+import type { BtwInjection, BtwStatus, BtwSnapshot } from "../btw-protocol";
 import { randomUUID } from "node:crypto";
 import { BtwHistoryStore, type BtwHistoryRecord, type BtwHistoryTurn, getBtwTurns } from "../../session/btw-history";
-import { formatBtwInjectText, splitBtwInject } from "../../session/btw-history-model";
-import { beginBtwTurn, runBtwTurn } from "../../session/btw-turn";
+import { formatBtwInjectText } from "../../session/btw-history-model";
+import { splitBtwInject } from "../../session/btw-inject";
+import { beginBtwTurn, btwPromptMessage, runBtwTurn } from "../../session/btw-turn";
 import type { AgentSession } from "../../session/agent-session";
 import type { BtwTopicSummary } from "../runtime-upgrade-protocol";
-import type { AssistantMessage, ImageContent } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, ImageContent, Message } from "@oh-my-pi/pi-ai";
 import { CONVERSATION_LIVE_COALESCE_INTERVAL_MS } from "./conversation-live-projector";
 
-export type StudioBtwStatus = "running" | "completed" | "failed" | "aborted";
-
-export interface StudioBtwSnapshot {
-	injection?: BtwInjection;
-	sessionId?: string;
-	topicId?: string;
-	title?: string;
-	question?: string;
-	turnIndex?: number;
-	ephemeralId: string;
-	status: StudioBtwStatus;
-	text: string;
-	copy?: string;
-	error?: { code: "INTERNAL_ERROR" | "OUTPUT_LIMIT"; message: string };
-}
+export type StudioBtwStatus = BtwStatus;
+export type StudioBtwSnapshot = BtwSnapshot;
 
 export interface StudioBtwSessionPort {
 	readonly model: AgentSession["model"];
@@ -54,7 +44,18 @@ export class StudioBtwError extends StudioDomainError {
 	}
 }
 
+interface WorkingSpan {
+	sessionId: string;
+	topicId: string;
+	queue: AsideQuestion[];
+	replay: Message[];
+	prior?: BtwHistoryRecord;
+	active?: StudioBtwRecord;
+}
+
 interface StudioBtwRecord {
+	span?: WorkingSpan;
+	delivery?: Promise<boolean>;
 	injectEnabled: boolean;
 	topicId: string;
 	prior?: BtwHistoryRecord;
@@ -79,7 +80,9 @@ interface StudioBtwRecord {
 
 export interface StudioBtwServiceOptions {
 	injectEnabled?: () => boolean;
-	sendInjection?: (text: string, sessionId: string) => Promise<void>;
+	sendInjection?: (text: string, sessionId: string, images?: ImageContent[], signal?: AbortSignal) => Promise<void>;
+	asideEnabled?: () => boolean;
+	returnQuestions?: (sessionId: string, pending: AsideQuestion[], stopped: boolean) => Promise<void>;
 	historyScope?: string;
 	idGenerator?: () => string;
 	tokenGenerator?: () => string;
@@ -119,6 +122,7 @@ export class StudioBtwService {
 	readonly #coalesceIntervalMs: number;
 	#emitTimer: Timer | undefined;
 	#current: StudioBtwRecord | undefined;
+	#span: WorkingSpan | undefined;
 	#store: BtwHistoryStore | undefined;
 	#storeSession: string | undefined;
 	#storeArtifacts: string | undefined;
@@ -233,33 +237,8 @@ export class StudioBtwService {
 		const turns = getBtwTurns(prior);
 		if (turns.at(-1)?.status === "running")
 			throw new StudioBtwError("BUSY_STREAMING", "This BTW topic is still running");
-		const { history, conversationKey } = beginBtwTurn(question.trim(), prior.leafId, prior, images);
-		const record: StudioBtwRecord = {
-			injectEnabled: this.#injectionOptions.injectEnabled?.() ?? false,
-			ephemeralId: this.#idGenerator(),
-			topicId,
-			prior: structuredClone(prior),
-			history,
-			createdAt: Date.now(),
-			conversationKey,
-			branchToken: "",
-			branchConsumed: true,
-			question: question.trim(),
-			...(images?.length ? { images: [...images] } : {}),
-			...(prior.title ? { title: prior.title } : {}),
-			status: "running",
-			text: "",
-			textBytes: 0,
-			abortController: new AbortController(),
-			originalSessionId: this.session.sessionManager.getSessionId(),
-			originalLeafId: prior.leafId,
-		};
-		this.#current = record;
-		this.#emit(record);
-		const run = this.#run(record);
-		this.#runs.add(run);
-		void run.finally(() => this.#runs.delete(run));
-		return { ephemeralId: record.ephemeralId, status: "running" as const };
+		const { ephemeralId, status } = this.#start({ question: question.trim(), images }, prior);
+		return { ephemeralId, status };
 	}
 
 	#save(record: StudioBtwRecord, suppliedStore?: BtwHistoryStore): Promise<void> {
@@ -289,6 +268,7 @@ export class StudioBtwService {
 					leafId: record.originalLeafId,
 					...(record.title ? { title: record.title } : {}),
 				};
+		if (record.span) record.span.prior = data;
 		this.#lastSaved = data;
 		this.#writes = this.#writes
 			.catch(() => {})
@@ -346,6 +326,7 @@ export class StudioBtwService {
 	}
 
 	async settle(): Promise<void> {
+		this.endWorkingSpan(true);
 		if (this.#isRunning()) this.abort(this.#current!.ephemeralId);
 		const timeout = Promise.withResolvers<void>();
 		const timer = setTimeout(
@@ -383,31 +364,93 @@ export class StudioBtwService {
 		if (this.#isRunning()) {
 			throw new StudioBtwError("BUSY_STREAMING", "A BTW request is already running");
 		}
-		const id = this.#idGenerator();
+		return this.#start({ question: trimmed, images }, undefined, title);
+	}
+
+	/** One side topic per main run. A second question waits for the first answer and replays its reads. */
+	askWhileWorking(question: string, images?: ImageContent[]) {
+		const sessionId = this.session.sessionManager.getSessionId();
+		if (!this.#injectionOptions.asideEnabled?.() || this.#saveError)
+			throw new StudioBtwError(
+				"COMMAND_BLOCKED",
+				runtimeText(
+					"当前任务已结束或旁路问答不可用，消息已保留。",
+					"This run ended or Aside is unavailable. Your message was kept.",
+				),
+			);
+		if (this.#isRunning() && !this.#current?.span)
+			throw new StudioBtwError(
+				"BUSY_STREAMING",
+				runtimeText("正在回答另一条 BTW 提问。", "Another BTW answer is running."),
+			);
+		if (this.#span && this.#span.sessionId !== sessionId) this.endWorkingSpan(true);
+		const span = (this.#span ??= { sessionId, topicId: this.#idGenerator(), queue: [], replay: [] });
+		if (span.active) {
+			span.queue.push({ question, images });
+			this.#emit(span.active);
+			return {
+				topicId: span.topicId,
+				ephemeralId: span.active.ephemeralId,
+				queued: true,
+				branchToken: "",
+				status: "running" as const,
+			};
+		}
+		return { topicId: span.topicId, ...this.#start({ question, images }, span.prior, undefined, span) };
+	}
+
+	endWorkingSpan(stopped: boolean): void {
+		const span = this.#span;
+		if (!span) return;
+		this.#span = undefined;
+		const pending = span.queue.splice(0);
+		const active = span.active?.status === "running" ? span.active : undefined;
+		if (active && this.#current === active) this.abort(active.ephemeralId);
+		// A complete block may still be waiting for admission. Never lose or duplicate its original question.
+		const handBack = async () => {
+			if (active && !(await active.delivery)) pending.unshift({ question: active.question, images: active.images });
+			if (pending.length) await this.#injectionOptions.returnQuestions?.(span.sessionId, pending, stopped);
+		};
+		this.#track(handBack());
+	}
+
+	#start(input: AsideQuestion, prior?: BtwHistoryRecord, title?: string, span?: WorkingSpan) {
+		const { question, images } = input;
+		const id = span && !prior ? span.topicId : this.#idGenerator();
+		const originalLeafId = prior ? prior.leafId : this.session.sessionManager.getLeafId();
+		const topicId = prior?.id ?? id;
+		const { history, conversationKey } = beginBtwTurn(question, originalLeafId, prior, images);
 		const record: StudioBtwRecord = {
-			injectEnabled: this.#injectionOptions.injectEnabled?.() ?? false,
-			topicId: id,
+			span,
+			injectEnabled: !!span || (this.#injectionOptions.injectEnabled?.() ?? false),
+			topicId,
+			prior,
+			history,
 			createdAt: Date.now(),
-			conversationKey: `btw:${id}:0`,
+			conversationKey: span || !prior ? `btw:${topicId}:0` : conversationKey,
 			ephemeralId: id,
-			branchToken: this.#tokenGenerator(),
-			branchConsumed: false,
-			question: trimmed,
+			branchToken: span || prior ? "" : this.#tokenGenerator(),
+			branchConsumed: !!span || !!prior,
+			question,
 			...(images?.length ? { images: [...images] } : {}),
-			...(title ? { title: title.slice(0, 512) } : {}),
+			title: prior?.title ?? title?.slice(0, 512),
 			status: "running",
 			text: "",
 			textBytes: 0,
 			abortController: new AbortController(),
 			originalSessionId: this.session.sessionManager.getSessionId(),
-			originalLeafId: this.session.sessionManager.getLeafId(),
+			originalLeafId,
 		};
 		this.#current = record;
+		if (span) span.active = record;
 		this.#emit(record);
-		const run = this.#run(record);
+		this.#track(this.#run(record));
+		return { ephemeralId: record.ephemeralId, branchToken: record.branchToken, status: "running" as const };
+	}
+
+	#track(run: Promise<void>) {
 		this.#runs.add(run);
 		void run.finally(() => this.#runs.delete(run));
-		return { ephemeralId: record.ephemeralId, branchToken: record.branchToken, status: "running" };
 	}
 
 	get(ephemeralId: string): StudioBtwSnapshot {
@@ -486,7 +529,7 @@ export class StudioBtwService {
 		return this.branch(this.#current.ephemeralId, branchToken);
 	}
 
-	async inject(id: string): Promise<{ sent: true }> {
+	async inject(id: string, signal?: AbortSignal): Promise<{ sent: true }> {
 		const entry = this.#injections.get(id),
 			send = this.#injectionOptions.sendInjection;
 		if (!entry || !send || entry.sessionId !== this.session.sessionManager.getSessionId())
@@ -502,7 +545,9 @@ export class StudioBtwService {
 			const saved = (await this.#historyStore(true)).getRecords().find(record => record.id === entry.topicId);
 			if (!saved || getBtwTurns(saved).length - 1 !== entry.turn)
 				throw new StudioBtwError("INTERACTION_STALE", "A newer follow-up replaced this injection");
-			await send(entry.value.text, entry.sessionId);
+			const current = this.#current?.ephemeralId === entry.ephemeralId ? this.#current : undefined;
+			signal?.throwIfAborted();
+			await send(entry.value.text, entry.sessionId, current?.images, signal);
 			change("sent");
 			return { sent: true as const };
 		})()
@@ -517,6 +562,7 @@ export class StudioBtwService {
 	}
 
 	dispose(): void {
+		this.endWorkingSpan(true);
 		if (this.#isRunning()) this.abort(this.#current!.ephemeralId);
 		this.#clearEmitTimer();
 		this.#listeners.clear();
@@ -534,6 +580,8 @@ export class StudioBtwService {
 			}
 			const result = await runBtwTurn(this.session, {
 				inject: record.injectEnabled,
+				working: record.span !== undefined,
+				replay: record.span?.replay,
 				...(record.history ? { history: record.history } : {}),
 				conversationKey: record.conversationKey,
 				question: record.question,
@@ -546,30 +594,17 @@ export class StudioBtwService {
 				this.#failLimit(record);
 				return;
 			}
+			record.span?.replay.push(
+				btwPromptMessage(record.question, record.images, { inject: true, working: true }, record.createdAt),
+				...result.messages,
+			);
 			record.text = result.replyText;
 			record.textBytes = Buffer.byteLength(result.replyText, "utf8");
 			record.assistantMessage = assistantMessageWithReplyText(result.assistantMessage, result.replyText);
+			this.#offerInjection(record);
+			await record.delivery;
+			if (this.#current !== record || record.abortController.signal.aborted) return;
 			record.status = "completed";
-			const parts = record.injectEnabled ? splitBtwInject(record.text) : undefined;
-			const text = parts?.closed ? formatBtwInjectText(parts.inject) : "";
-			if (parts?.closed && text) {
-				const id = `${record.topicId}:${record.history?.length ?? 0}`;
-				this.#injections.delete(id);
-				this.#injections.set(id, {
-					ephemeralId: record.ephemeralId,
-					sessionId: record.originalSessionId,
-					topicId: record.topicId,
-					turn: record.history?.length ?? 0,
-					value: { id, text, before: parts.before, after: parts.after, state: "ready" },
-				});
-				if (this.#injections.size > 64) {
-					for (const [candidateId, candidate] of this.#injections) {
-						if (candidateId === id || candidate.pending !== undefined) continue;
-						this.#injections.delete(candidateId);
-						if (this.#injections.size <= 64) break;
-					}
-				}
-			}
 			this.#emit(record);
 		} catch (error) {
 			if (this.#current !== record || record.status === "aborted" || record.error?.code === "OUTPUT_LIMIT") return;
@@ -578,6 +613,52 @@ export class StudioBtwService {
 			this.#emit(record);
 		} finally {
 			if (this.#current === record && record.status !== "running") await this.#save(record).catch(() => {});
+			const span = record.span;
+			if (span && this.#span === span && span.active === record) {
+				span.active = undefined;
+				if (record.status !== "completed" || this.#saveError) {
+					if (record.status === "failed" && !record.delivery)
+						span.queue.unshift({ question: record.question, images: record.images });
+					this.endWorkingSpan(true);
+				} else {
+					const next = span.queue.shift();
+					if (next) this.#start(next, span.prior, undefined, span);
+				}
+			}
+		}
+	}
+
+	#offerInjection(record: StudioBtwRecord) {
+		const parts = record.injectEnabled ? splitBtwInject(record.text) : undefined;
+		const text = parts?.closed ? formatBtwInjectText(parts.inject) : "";
+		if (parts?.closed && text) {
+			const id = `${record.topicId}:${record.history?.length ?? 0}`;
+			const offered = this.#injections.get(id);
+			if (offered) {
+				offered.value = { ...offered.value, after: parts.after };
+				return;
+			}
+			this.#injections.set(id, {
+				ephemeralId: record.ephemeralId,
+				sessionId: record.originalSessionId,
+				topicId: record.topicId,
+				turn: record.history?.length ?? 0,
+				value: { id, text, before: parts.before, after: parts.after, state: "ready" },
+			});
+			if (record.span && record.span === this.#span) {
+				// Manual retries stay available after a refusal. Automatic steering belongs only to this run.
+				record.delivery = this.inject(id, record.abortController.signal).then(
+					() => true,
+					() => false,
+				);
+			}
+			if (this.#injections.size > 64) {
+				for (const [candidateId, candidate] of this.#injections) {
+					if (candidateId === id || candidate.pending !== undefined) continue;
+					this.#injections.delete(candidateId);
+					if (this.#injections.size <= 64) break;
+				}
+			}
 		}
 	}
 
@@ -588,7 +669,10 @@ export class StudioBtwService {
 			this.#failLimit(record);
 			return;
 		}
+		const tail = record.text.length;
 		record.text += delta;
+		if (record.span && !record.delivery && record.text.includes("</inject>", Math.max(0, tail - 8)))
+			this.#offerInjection(record);
 		record.textBytes += bytes;
 		this.#scheduleEmit(record);
 	}
@@ -609,11 +693,13 @@ export class StudioBtwService {
 	}
 
 	#snapshot(record: StudioBtwRecord): StudioBtwSnapshot {
-		const copy = record.text.trim() ? record.text : "";
+		const injection = this.#injections.get(`${record.topicId}:${record.history?.length ?? 0}`)?.value;
+		const streaming = record.injectEnabled && record.status === "running" ? splitBtwInject(record.text) : undefined;
+		const text = streaming && !injection ? streaming.before : record.text;
+		const copy = injection ? [injection.before, injection.text, injection.after].filter(Boolean).join("\n") : text;
 		return {
-			...(this.#injections.get(`${record.topicId}:${record.history?.length ?? 0}`)
-				? { injection: { ...this.#injections.get(`${record.topicId}:${record.history?.length ?? 0}`)!.value } }
-				: {}),
+			...(injection && { injection: { ...injection, after: streaming?.after ?? injection.after } }),
+			...(record.span && { working: true as const, queued: record.span.queue.length }),
 			sessionId: record.originalSessionId,
 			topicId: record.topicId,
 			...(record.title ? { title: record.title } : {}),
@@ -621,8 +707,8 @@ export class StudioBtwService {
 			turnIndex: record.history?.length ?? 0,
 			ephemeralId: record.ephemeralId,
 			status: record.status,
-			text: record.text,
-			...(copy.length === 0 ? {} : { copy }),
+			text,
+			...(copy.trim() ? { copy } : {}),
 			// A shallow error copy is enough to keep the record unreachable through
 			// a snapshot: the payload is a flat code/message pair and `text` is a
 			// string. Deep-cloning here duplicated the whole answer a second time.

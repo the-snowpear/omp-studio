@@ -32,6 +32,7 @@ import {
 import { compareRuntimeVersions } from "./runtime-install.js";
 import { timeTravelService } from "./time-travel-service.js";
 import { registerPerformanceController } from "./desktop-performance.js";
+import { STUDIO_RUNTIME_READY_TIMEOUT_MS } from "@omp-studio/studio-protocol";
 import type { EnvironmentId, OperatorCommandManifest, RuntimeEpoch, RuntimeId, SessionBinding, StudioHelloResponse, ThreadId, WorkspaceId } from "@omp-studio/studio-protocol";
 import type { DesktopRuntimeSession, DesktopRuntimeSessionContext } from "./host-composition.js";
 import type { HostLog } from "./host-log.js";
@@ -432,9 +433,10 @@ export function createSingleDesktopRuntimeSessionPort({
           );
           return;
         }
-        log?.write("warn", "runtime.disconnect", `generation=${launchGeneration} alive=${alive}`);
+        const expected = stopping || draining;
+        log?.write(expected ? "info" : "warn", "runtime.disconnect", `generation=${launchGeneration} alive=${alive}`);
         alive = false;
-        if (becameReady && !stopping && !draining) {
+        if (becameReady && !expected) {
           noteUnexpectedLoss(launchGeneration, { code: "pipe-closed", reason: "Studio Bridge pipe closed" });
         }
         fenceControllerLoss(launchGeneration, controller, emitPublication);
@@ -492,6 +494,8 @@ export function createSingleDesktopRuntimeSessionPort({
       };
 
       const modelAccess = await options.remoteModels?.launch(resumeSessionId, installed.manifest.patchsetVersion);
+      // Catalog and plugin discovery are part of the same startup budget as the handshake.
+      const readyTimeoutMs = options.handshakeTimeoutMs ?? STUDIO_RUNTIME_READY_TIMEOUT_MS;
       const port = new NodeRuntimeProcessPort({
         env: {
           ...process.env,
@@ -510,18 +514,18 @@ export function createSingleDesktopRuntimeSessionPort({
         cwd: selected.cwd,
         args: () => buildProcessProbeArgs(extra, bridgeBootstrap, launchEpoch),
         containment,
-        // Catalog/plugin discovery is part of cold startup. Match the 30-second
-        // compatibility probe and honor explicit deadlines in both wait layers.
-        readyTimeoutMs: options.handshakeTimeoutMs ?? 40_000,
+        readyTimeoutMs,
         waitUntilReady: async (child) => {
           child.once("exit", (code, signal) => {
             lastExit = { code, signal };
+            const current = becameReady && launchGeneration === generation;
+            const expected = stopping || draining;
             log?.write(
-              becameReady && launchGeneration === generation ? "error" : "info",
+              current && (!expected || code !== 0) ? "error" : "info",
               "runtime.process.exit",
               `generation=${launchGeneration} code=${code} signal=${signal ?? "none"} afterReady=${becameReady}`,
             );
-            if (becameReady && launchGeneration === generation && !stopping && !draining) {
+            if (current && !expected) {
               alive = false;
               noteUnexpectedLoss(launchGeneration, {
                 code: "process-exit",
@@ -533,7 +537,7 @@ export function createSingleDesktopRuntimeSessionPort({
             }
           });
           hello = await waitForStartup(client.connectUntilReady({
-            deadline: Date.now() + (options.handshakeTimeoutMs ?? 40_000),
+            deadline: Date.now() + readyTimeoutMs,
             hasExited: () => child.exitCode !== null || child.signalCode !== null,
           }), signal);
           log?.write(

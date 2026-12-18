@@ -2,9 +2,8 @@
  * BTW (`/btw`) side-channel contract.
  *
  * A BTW request is one ephemeral turn against the live session's model,
- * system prompt and history. It never enters the transcript, never calls
- * tools, and persists its own history without changing the main transcript. The Runtime owns a
- * single slot: asking again while one is running is rejected.
+ * system prompt and history. Native read-only tools are available in agent sessions.
+ * The side topic has its own history. Aside questions serialize within one main run.
  *
  * The branch authorization token is deliberately absent — it
  * travels only on the `btw.ask` receipt, so a late `btw.changed` observer
@@ -22,6 +21,8 @@ export interface BtwError {
 }
 
 export interface BtwSnapshot {
+  readonly working?: true;
+  readonly queued?: number;
   readonly injection?: BtwInjection;
   readonly sessionId?: string;
   readonly topicId?: string;

@@ -31,7 +31,7 @@ function fixture() {
 	let leafId: string | null = "leaf-1";
 	let runArgs: Parameters<StudioBtwSessionPort["runEphemeralTurn"]>[0] | undefined;
 	const modelStarted = Promise.withResolvers<void>();
-	const run = Promise.withResolvers<{ replyText: string; assistantMessage: AssistantMessage }>();
+	const run = Promise.withResolvers<Awaited<ReturnType<StudioBtwSessionPort["runEphemeralTurn"]>>>();
 	const branchCalls: unknown[][] = [];
 	const session: StudioBtwSessionPort = {
 		model: { api: "openai-responses", provider: "openai", id: "test" } as NonNullable<StudioBtwSessionPort["model"]>,
@@ -64,6 +64,109 @@ function fixture() {
 	};
 }
 
+describe("Aside while main works", () => {
+	test("streams a request to main once, then reuses read results in the next question of this run", async () => {
+		const { session, modelStarted, run, runArgs } = fixture();
+		const firstRun = session.runEphemeralTurn;
+		const sent = Promise.withResolvers<string>();
+		const answered = Promise.withResolvers<StudioBtwSnapshot>();
+		const delivered: string[] = [];
+		let calls = 0;
+		const messages: string[] = [];
+		session.runEphemeralTurn = async args => {
+			calls++;
+			messages.push(JSON.stringify(args.history));
+			expect(args.readTools?.names).toEqual(expect.arrayContaining(["read", "grep", "glob"]));
+			if (calls === 1) return firstRun(args);
+			return { replyText: "Second", assistantMessage: assistant("Second"), messages: [assistant("Second")] };
+		};
+		const service = new StudioBtwService(session, {
+			asideEnabled: () => true,
+			sendInjection: async text => {
+				delivered.push(text);
+				sent.resolve(text);
+			},
+		});
+		service.onChange(state => {
+			if (state.turnIndex === 1 && state.status === "completed") answered.resolve(state);
+		});
+		const first = service.askWhileWorking("Change the test");
+		await modelStarted;
+		const second = service.askWhileWorking("What was the result?");
+		expect(second).toMatchObject({ topicId: first.topicId, queued: true });
+		expect(calls).toBe(1);
+		runArgs()?.onTextDelta?.("<inject>Update the test.</inj");
+		runArgs()?.onTextDelta?.("ect>");
+		expect(await sent.promise).toContain("Update the test.");
+		expect(service.get(first.ephemeralId).status).toBe("running");
+		const replyText = "<inject>Update the test.</inject>Done";
+		run.resolve({
+			replyText,
+			assistantMessage: assistant(replyText),
+			messages: [assistant("Read result"), assistant(replyText)],
+		});
+		expect(await answered.promise).toMatchObject({ topicId: first.topicId, text: "Second", working: true });
+		expect(messages[1]).toContain("Read result");
+		expect(delivered).toHaveLength(1);
+		expect(calls).toBe(2);
+		service.endWorkingSpan(false);
+		await service.settle();
+		service.dispose();
+	});
+
+	test("a stop before main admits a streamed action keeps the original ahead of the waiting questions", async () => {
+		const { session, run, modelStarted, runArgs } = fixture();
+		const sending = Promise.withResolvers<void>();
+		const returned: string[] = [];
+		const service = new StudioBtwService(session, {
+			asideEnabled: () => true,
+			sendInjection: async (_text, _id, _images, signal) => {
+				sending.resolve();
+				await new Promise<void>((_, reject) =>
+					signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }),
+				);
+			},
+			returnQuestions: async (_id, pending, stopped) => {
+				expect(stopped).toBe(true);
+				returned.push(...pending.map(item => item.question));
+			},
+		});
+		const first = service.askWhileWorking("original action");
+		await modelStarted;
+		service.askWhileWorking("second");
+		runArgs()?.onTextDelta?.("On it.<inject>Draft");
+		expect(service.get(first.ephemeralId).text).toBe("On it.");
+		runArgs()?.onTextDelta?.("</inject>");
+		await sending.promise;
+		service.endWorkingSpan(true);
+		run.resolve({ messages: [], replyText: "late", assistantMessage: assistant("late") });
+		await service.settle();
+		expect(returned).toEqual(["original action", "second"]);
+		service.dispose();
+	});
+
+	test.each([true, false])("hands unanswered questions back once and in order on stop=%s", async stopped => {
+		const { session, run, modelStarted } = fixture();
+		const returned: unknown[] = [];
+		const service = new StudioBtwService(session, {
+			asideEnabled: () => true,
+			returnQuestions: async (id, pending, stop) => {
+				returned.push([id, pending.map(item => item.question), stop]);
+			},
+		});
+		const first = service.askWhileWorking("  keep whitespace  ");
+		await modelStarted;
+		service.askWhileWorking("second");
+		service.endWorkingSpan(stopped);
+		service.endWorkingSpan(stopped);
+		run.resolve({ messages: [], replyText: "late", assistantMessage: assistant("late") });
+		await service.settle();
+		expect(service.get(first.ephemeralId).status).toBe("aborted");
+		expect(returned).toEqual([["session-1", ["  keep whitespace  ", "second"], stopped]]);
+		service.dispose();
+	});
+});
+
 describe("WP-041 StudioBtwService", () => {
 	test("streams path-free state, completes, copies, and branches once", async () => {
 		const { service, run, runArgs, branchCalls, modelStarted } = fixture();
@@ -77,7 +180,7 @@ describe("WP-041 StudioBtwService", () => {
 			status: "running",
 			text: "partial ",
 		});
-		run.resolve({ replyText: "final answer", assistantMessage: assistant("provider answer") });
+		run.resolve({ messages: [], replyText: "final answer", assistantMessage: assistant("provider answer") });
 		await Bun.sleep(0);
 		expect(service.get(started.ephemeralId)).toMatchObject({
 			ephemeralId: "ephemeral-1",
@@ -114,7 +217,7 @@ describe("WP-041 StudioBtwService", () => {
 
 		const second = fixture();
 		const secondStarted = second.service.ask("question");
-		second.run.resolve({ replyText: "answer", assistantMessage: assistant("answer") });
+		second.run.resolve({ messages: [], replyText: "answer", assistantMessage: assistant("answer") });
 		await Bun.sleep(0);
 		second.setLeaf("changed");
 		await expect(second.service.branch(secondStarted.ephemeralId, secondStarted.branchToken)).rejects.toMatchObject({
@@ -140,7 +243,7 @@ describe("WP-041 StudioBtwService", () => {
 		const cancelled = fixture();
 		cancelled.session.branchFromBtw = async () => ({ cancelled: true });
 		const cancelledStarted = cancelled.service.ask("question");
-		cancelled.run.resolve({ replyText: "answer", assistantMessage: assistant("answer") });
+		cancelled.run.resolve({ messages: [], replyText: "answer", assistantMessage: assistant("answer") });
 		await Bun.sleep(0);
 		await expect(
 			cancelled.service.branch(cancelledStarted.ephemeralId, cancelledStarted.branchToken),
@@ -163,7 +266,7 @@ describe("WP-041 StudioBtwService", () => {
 			return { cancelled: false };
 		};
 		const failingStarted = failing.service.ask("question");
-		failing.run.resolve({ replyText: "answer", assistantMessage: assistant("answer") });
+		failing.run.resolve({ messages: [], replyText: "answer", assistantMessage: assistant("answer") });
 		await Bun.sleep(0);
 		await expect(
 			failing.service.branch(failingStarted.ephemeralId, failingStarted.branchToken),
@@ -201,7 +304,7 @@ describe("WP-041 StudioBtwService", () => {
 		expect(snapshots[1]).toMatchObject({ ephemeralId: "coalesced", status: "running", text: "abcd" });
 
 		runArgs()?.onTextDelta?.("e");
-		run.resolve({ replyText: "abcde", assistantMessage: assistant("abcde") });
+		run.resolve({ messages: [], replyText: "abcde", assistantMessage: assistant("abcde") });
 		await Bun.sleep(0);
 		expect(snapshots).toHaveLength(3);
 		expect(snapshots[2]).toMatchObject({

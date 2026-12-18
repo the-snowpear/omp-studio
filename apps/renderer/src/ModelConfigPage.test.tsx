@@ -1,3 +1,4 @@
+import { createPreviewFetchedModels } from "./preview/modelConfigFixtures";
 import { previewModelAdaptation } from "./preview/modelAdaptationPreview";
 import { dragList } from "./test/drag-list";
 import { selectOption } from "./test/selectOption";
@@ -918,7 +919,8 @@ describe("ModelConfigPage 自动获取模型", () => {
     fireEvent.click(screen.getByRole("button", { name: /自动获取模型/ }));
     expect(await screen.findByText("演示：自动获取模型未调用 Host")).toBeTruthy();
     expect(screen.getByText("GLM-5")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: /导入 4 个模型/ })).toBeTruthy();
+    expect(screen.getByText("GPT-6.3 Astra")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: new RegExp(`导入 ${createPreviewFetchedModels().length} 个模型`) })).toBeTruthy();
     expect(client.command).not.toHaveBeenCalled();
   });
 

@@ -7,6 +7,7 @@ export function chipIconName(kind: ComposerChipKind): IconName {
   switch (kind) {
     case "secret": return "lock";
     case "video": return "play";
+    case "audio": return "speaker";
     case "paste": return "file";
     case "session": return "message";
     case "browser": return "globe";
@@ -31,6 +32,10 @@ export function chipIconName(kind: ComposerChipKind): IconName {
 export function isImageFile(file: File): boolean {
   if (isImageMimeType(file.type)) return true;
   return /\.(png|jpe?g|gif|webp|svg|svgz)$/iu.test(file.name);
+}
+
+export function isAudioFile(file: File): boolean {
+  return /\.(mp3|wav|m4a|ogg|opus|flac|aac|aiff?|wma)$/iu.test(file.name);
 }
 
 export function isVideoFile(file: File): boolean {
@@ -137,7 +142,7 @@ export function parseChipPayload(value: string): Omit<ComposerChip, "image"> | n
     if (typeof parsed.id !== "string" || typeof parsed.kind !== "string" || typeof parsed.label !== "string") {
       return null;
     }
-    if (parsed.kind !== "secret" && parsed.kind !== "video" && parsed.kind !== "paste" && parsed.kind !== "file" && parsed.kind !== "dir" && parsed.kind !== "image" && parsed.kind !== "skill" && parsed.kind !== "agent" && parsed.kind !== "model" && parsed.kind !== "mode" && parsed.kind !== "github" && parsed.kind !== "git-commit" && parsed.kind !== "browser" && parsed.kind !== "session") {
+    if (parsed.kind !== "secret" && parsed.kind !== "video" && parsed.kind !== "audio" && parsed.kind !== "paste" && parsed.kind !== "file" && parsed.kind !== "dir" && parsed.kind !== "image" && parsed.kind !== "skill" && parsed.kind !== "agent" && parsed.kind !== "model" && parsed.kind !== "mode" && parsed.kind !== "github" && parsed.kind !== "git-commit" && parsed.kind !== "browser" && parsed.kind !== "session") {
       return null;
     }
     return {

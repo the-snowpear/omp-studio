@@ -94,7 +94,8 @@ function optionalCapabilityFor(name: QueryName | CommandName, input: object): st
 const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
   ...WORKBENCH_VIEW_KINDS,
   "tan.list", "tan.get", "loop.draftHold", "session.tree.graph", "session.tree.compare", "diagnostics.request.read",
-  "composer.mentions.read", "composer.attachment.import", "composer.image.stage",
+  "stats.wrapped.read", "stats.wrapped.gif",
+  "composer.mentions.read", "composer.attachment.import", "composer.attachment.read", "composer.image.stage",
   "archive.search", "archive.transcript.read", "archive.calls.list",
   "archive.messages.grep", "archive.stats.read", "history.prompts.list",
   "history.prompts.read", "session.lease.read", "session.cache.get", "session.rewind.preview",
@@ -102,7 +103,7 @@ const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
   "commit.draft.prepare", "commit.draft.read",
   "commit.draft.preview", "commit.draft.release", "agent.spawn.options.read",
   "agent.messages.list", "agent.peers.list", "extensions.links.list",
-  "browser.relayHost.status", "runtime.close.confirm", "interaction.form.read",
+  "browser.relayHost.status", "runtime.close.confirm", "interaction.form.read", "interaction.search.read",
   "browser.webmcp.list", "shell.view.read", "shell.view.release",
   "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute",
   "live.webrtc.release",

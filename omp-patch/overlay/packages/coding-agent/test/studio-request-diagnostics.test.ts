@@ -49,7 +49,7 @@ it("reads, pages and restarts only the selected agent even without provider IDs"
 	const foreign = h.create({ agentId: "other" }).session;
 	const registry = AgentRegistry.global();
 	// Exercise the actual mirror and worker handlers. The child mirror's raw buffer has no subscribers.
-	const { sessionStats, effectiveExtensionRoots, ...state } = emptyMirrorState();
+	const { sessionStats, effectiveExtensionRoots, hasPendingWake, ...state } = emptyMirrorState();
 	const worker = new RemoteAgentSession({
 		key: "worker:child",
 		home: "worker:child" as never,
@@ -58,6 +58,7 @@ it("reads, pages and restarts only the selected agent even without provider IDs"
 		state: {
 			...state,
 			sessionId: child.sessionId,
+			pendingWake: hasPendingWake,
 			ownSessionStats: sessionStats,
 			extensionRoots: effectiveExtensionRoots,
 		},

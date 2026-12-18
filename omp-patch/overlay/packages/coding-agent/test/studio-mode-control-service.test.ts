@@ -76,6 +76,22 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		return { planFilePath, body };
 	}
 
+	test("Precise uses the session's correction loop, survives resume and excludes other task modes", async () => {
+		await service.setPrecise(true);
+		expect(session.getPreciseModeState()?.enabled).toBe(true);
+		expect(session.sessionManager.buildSessionContext().mode).toBe("precise");
+		session.setPreciseModeState(undefined);
+		service.rebindSettings();
+		expect(service.state().precise?.enabled).toBe(true);
+		expect(session.sessionManager.getBranchView().filter(entry => entry.type === "mode_change")).toHaveLength(1);
+		await expect(service.enterPlan()).rejects.toMatchObject({ code: "MODE_CONFLICT" });
+		await expect(service.enterVibe()).rejects.toMatchObject({ code: "MODE_CONFLICT" });
+		await expect(service.createGoal("other")).rejects.toMatchObject({ code: "MODE_CONFLICT" });
+		await service.setPrecise(false);
+		expect(session.getPreciseModeState()).toBeUndefined();
+		expect(session.sessionManager.buildSessionContext().mode).not.toBe("precise");
+	});
+
 	test("Plan is Runtime-owned, conflict-fenced, and requires explicit draft discard", async () => {
 		const states: unknown[] = [];
 		service.onChange(state => states.push(state));
@@ -551,7 +567,7 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		const worktrees = new StudioSessionWorktreesService(session);
 		session.agent.appendMessage({ role: "user", content: "Planning context to clear", timestamp: Date.now() });
 		const compact = spyOn(session, "compact");
-		const refresh = spyOn(session, "refreshBaseSystemPrompt").mockResolvedValue(undefined);
+		const refresh = spyOn(session, "forceHeadFold").mockResolvedValue(undefined);
 		const prompted: string[] = [];
 		const prompt = spyOn(session, "prompt").mockImplementation(async (text: string) => {
 			prompted.push(text);

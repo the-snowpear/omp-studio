@@ -59,6 +59,30 @@ it("secret-bearing large pastes never offer a plain file and preview does not re
   expect(screen.getByRole("dialog").textContent).toContain("Protected secret");
 });
 
+it("imports audio once and keeps the attachment identity through mounted language changes", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const uri = "local://attachment-1d183062-a93e-433a-8977-bafef43ccdd1.wav";
+  const importAudio = vi.fn(async () => ({ uri, path: "/local/voice.wav" }));
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+    <ChipComposer ref={ref} secrets={false} importAudio={importAudio} />
+  </I18nProvider>;
+  const view = render(page("zh"));
+  const editor = editorOf();
+  editor.focus();
+  fireEvent.paste(editor, { clipboardData: { files: [new File(["voice"], "voice.wav", { type: "audio/wav" })], getData: () => "" } });
+  await waitFor(() => expect(editor.textContent).toContain("音频1"));
+  const snapshot = ref.current!.getSnapshot();
+  expect(snapshot.text).toContain("$$AUD1$$");
+  expect(snapshot.richText).toContainEqual({ type: "audio", n: 1, link: uri });
+  expect(snapshot.images).toEqual([]);
+  view.rerender(page("en"));
+  expect(editor.textContent).toContain("Audio1");
+  view.rerender(page("zh"));
+  expect(editor.textContent).toContain("音频1");
+  expect(ref.current!.getSnapshot().text).toEqual(snapshot.text);
+  expect(importAudio).toHaveBeenCalledOnce();
+});
+
 it("cancelling a pending video chip aborts the upload and never inserts its late result", async () => {
   const ref = createRef<ChipComposerHandle>();
   const pending = Promise.withResolvers<{ uri: string; path: string }>();

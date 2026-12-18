@@ -34,13 +34,14 @@ export function buildModelCatalog(models, upstreamCommit, aliases = {}, nativePr
       if (nativeContext) delete values.maxContextWindow;
       if (typeof model.reasoning === "boolean" && !model.thinking?.unverified) values.reasoning = model.reasoning;
       if (Array.isArray(model.input) && model.input.length > 0) {
+        if (model.input.includes("audio")) values.audio = true;
         values.image = model.input.includes("image") && model.compat?.stripImageInput !== true;
       }
       if (typeof model.supportsTools === "boolean") values.tools = model.supportsTools;
       const cost = normalizeCost(model.cost);
       if (cost) values.cost = cost;
       const hasRate = cost && Object.values(cost).some(rate => rate > 0);
-      const pricingStatus = hasRate ? "known" : model.pricingStatus ?? "unknown";
+      const pricingStatus = model.pricingStatus === "included" ? "included" : hasRate ? "known" : model.pricingStatus ?? "unknown";
       const pricing = model.cost?.longContext || model.cost?.timeBased ? {
         ...(model.cost.longContext ? { longContext: model.cost.longContext } : {}),
         ...(model.cost.timeBased ? { timeBased: model.cost.timeBased } : {}),

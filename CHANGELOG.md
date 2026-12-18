@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 新增 Precise 模式、主任务运行时的 Aside 旁路提问、音频附件和回复用量明细。支持直接编辑折叠的粘贴文本，在对话里查看标签页、卡片与步骤。
+  Added Precise mode, Aside questions during active runs, audio attachments and per-reply usage. Edit collapsed pastes in place and view tabs, cards and steps in replies.
+- 首页可查看年度回顾，选择卡片导出 GIF。扩展的搜索选择器支持分页，回答和表单备注可用 `@` 补全文件路径。Live 语音可选择服务和输入输出设备。
+  Open Wrapped from Home and export selected cards as a GIF. Search extension choices across pages, complete file paths with `@` in answers and form notes, and choose a Live provider, microphone and speaker.
+
+### Changed
+
+- [上游 OMP 升级至 19.8.2](docs/migrations/omp-19.8.2.md)。更新模型目录、设置和预设，支持 `persistent` 思考档位、MiMo 语音合成和恢复默认角色。
+  [Updated OMP to 19.8.2](docs/migrations/omp-19.8.2.md). Refreshed the model catalog, settings and presets, with support for `persistent` effort, MiMo speech synthesis and restoring configured roles.
+
 ## [0.2.19] - 2026-12-18
 
 ### Added

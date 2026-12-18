@@ -143,7 +143,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
       else if (record.promptDraftId && !rows.has(record.promptDraftId)) {
         // A first message can be the only surviving record after a restart.
         rows.set(record.promptDraftId, { ...metadata, key: record.promptDraftId, kind: "new-chat",
-          titlePreview: draftTitlePreview(sanitizeDraftSnapshot(snapshot).text),
+          titlePreview: draftTitlePreview(sanitizeDraftSnapshot(snapshot)),
           ...(record.promptSessionId !== record.promptDraftId && { boundSessionId: record.promptSessionId }) });
       }
     }
@@ -293,7 +293,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
         ...meta,
         kind,
         ...(pendingBlobIds?.length ? { pendingBlobIds } : {}),
-        ...(kind === "new-chat" ? { titlePreview: draftTitlePreview(sanitizeDraftSnapshot(snapshot).text) } : {}),
+        ...(kind === "new-chat" ? { titlePreview: draftTitlePreview(sanitizeDraftSnapshot(snapshot)) } : {}),
       };
       if (record.preset?.worktree && (kind !== "new-chat" || record.boundSessionId || record.sessionKind === "chat"
         || record.workspaceId === CHAT_WORKSPACE_ID || (previous?.workspaceId !== undefined && previous.workspaceId !== record.workspaceId))) {
@@ -356,7 +356,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
       const previousSession = sessionsByDraft.get(key); if (previousSession && previousSession !== sessionId) boundSessions.delete(previousSession);
       boundSessions.set(sessionId, key); sessionsByDraft.set(key, sessionId);
       if (!record || (record.kind === "new-chat" && record.boundSessionId === sessionId)) return;
-      const next: ComposerDraftRecord = { ...record, kind: "new-chat", boundSessionId: sessionId, updatedAt: now(), titlePreview: draftTitlePreview(sanitizeDraftSnapshot(record.snapshot).text) };
+      const next: ComposerDraftRecord = { ...record, kind: "new-chat", boundSessionId: sessionId, updatedAt: now(), titlePreview: draftTitlePreview(sanitizeDraftSnapshot(record.snapshot)) };
       if (record.kind !== "new-chat") {
         const oldKey = draftStorageKey(targetId, record.kind, key); dirty.set(oldKey, { storageKey: oldKey, updatedAt: next.updatedAt });
       }
@@ -460,7 +460,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
         // Keep process-local secret/mode chips and the newest prose while filling
         // only the still-unmodified image placeholders.
         const snapshot = localizeDraftSnapshot(candidate.snapshot, localeZh);
-        const next = { ...candidate, snapshot, titlePreview: current.kind === "new-chat" ? draftTitlePreview(sanitizeDraftSnapshot(snapshot).text) : current.titlePreview };
+        const next = { ...candidate, snapshot, titlePreview: current.kind === "new-chat" ? draftTitlePreview(sanitizeDraftSnapshot(snapshot)) : current.titlePreview };
         if (snapshotIsEmpty(snapshot) && !hasDraftChatSettings(next)) { deleteRecord(key, current); return undefined; }
         drafts.set(key, next);
         if ([...loaded.values()].some(image => image === undefined)) { const changed = { ...next, updatedAt: now() }; drafts.set(key, changed); markDirty(changed); }

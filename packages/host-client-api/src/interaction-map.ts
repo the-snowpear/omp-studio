@@ -47,11 +47,8 @@ export function mapRemoteInteractionToClient(
       return {
         ...base,
         kind: "select",
-        options: request.options.map((option) => ({
-          id: option.id,
-          label: option.label,
-          ...(option.description === undefined ? {} : { description: option.description }),
-        })),
+        options: request.options,
+        ...(request.search && { search: request.search }),
         multiple: request.multiple ?? false,
         ...(request.initialIndex === undefined ? {} : { initialIndex: request.initialIndex }),
         ...(request.selectionMarker === undefined ? {} : { selectionMarker: request.selectionMarker }),

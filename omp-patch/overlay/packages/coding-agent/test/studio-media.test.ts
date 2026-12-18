@@ -182,6 +182,7 @@ it("uses single-use file grants for image/STT and saves native speech outputs wi
 		getBundledModels("antigravity-cli").find(row => row.kind === "image")!,
 		{ ...model, id: "stt", kind: "stt", api: "openai-transcriptions" },
 		{ ...model, id: "tts", kind: "tts", api: "openai-speech" },
+		{ ...model, id: "mimo", kind: "tts", api: "xiaomi-tts", speechFormats: ["wav"] },
 	];
 	const mockSession = {
 		...session,
@@ -241,6 +242,10 @@ it("uses single-use file grants for image/STT and saves native speech outputs wi
 			models: Array<{ selector: string; parameters: string[]; extraBodySupported?: boolean }>;
 		};
 		expect(choices.models.find(row => row.selector === "mock/image")?.extraBodySupported).toBe(true);
+		expect(choices.models.find(row => row.selector === "mock/mimo")).toMatchObject({
+			parameters: ["text", "voice", "format", "instructions"],
+			formats: ["wav"],
+		});
 		const agy = choices.models.find(row => row.selector === "antigravity-cli/gemini-nano-banana-3")!;
 		expect(agy.parameters).toContain("inputArtifacts");
 		expect(agy.parameters).not.toContain("imageSize");
@@ -268,6 +273,7 @@ it("uses single-use file grants for image/STT and saves native speech outputs wi
 				inputTransfers: [audio],
 			},
 			{ request: { type: "speech", model: "mock/tts", text: "mock speech", format: "wav" } },
+			{ request: { type: "speech", model: "mock/mimo", text: "mock speech", format: "wav", instructions: "calm" } },
 		] as const;
 		for (const request of requests) {
 			const { job } = (await service.execute({ kind: "media.start", sessionId: "s", ...request } as never)) as {
@@ -286,7 +292,7 @@ it("uses single-use file grants for image/STT and saves native speech outputs wi
 			expect((await readFile(output)).length).toBeGreaterThan(0);
 			await service.execute({ kind: "media.close", sessionId: "s", id: job.id });
 		}
-		expect([images, transcripts, speeches]).toEqual([2, 1, 1]);
+		expect([images, transcripts, speeches]).toEqual([2, 1, 2]);
 		expect(await readdir(join(root, "inputs"))).toEqual([]);
 		expect(await files.readJobs("s")).toEqual([]);
 		const restarted = new StudioMediaService(mockSession, { files });

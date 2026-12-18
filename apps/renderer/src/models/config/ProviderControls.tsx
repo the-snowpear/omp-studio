@@ -8,7 +8,7 @@ import { ProviderIcon } from "../providerIcon/ProviderIcon";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { getModelAuthTypes } from "./modelOptions";
-import { fmtK } from "../modelPresentation";
+import { AudioInputBadge, fmtK } from "../modelPresentation";
 import { type TestResultView } from "./types";
 import { thinkingMenuAnchor } from "./RoleControls";
 import { useOverlayPresence } from "../../pageTransition";
@@ -218,7 +218,7 @@ export function ModelCaps({ model }: { model: ModelCatalogEntry }) {
   const current = resolveModelPrice(model.cost, model.pricing);
   const rate = (value: number | undefined) => value === undefined ? "—" : Number(value.toFixed(6));
   /* Native pricing status wins: only "free" may read as free; zero rates on an unknown price stay unknown. */
-  const pricingStatus = (model as { pricingStatus?: "fixed" | "free" | "included" | "variable" | "unknown" }).pricingStatus;
+  const { pricingStatus } = model;
   const statusChip = pricingStatus === "free" ? <span className="chip green xs">{zh ? "免费" : "Free"}</span>
     : pricingStatus === "included" ? <span className="chip gray xs" data-tip={zh ? "包含在订阅或套餐内" : "Included in a plan or subscription"}>{zh ? "套餐内" : "Included"}</span>
     : pricingStatus === "variable" ? <span className="chip gray xs" data-tip={zh ? "价格随路由或用量变化" : "Price varies by route or usage"}>{zh ? "浮动价" : "Variable"}</span>
@@ -231,13 +231,17 @@ export function ModelCaps({ model }: { model: ModelCatalogEntry }) {
       <span className="chip gray xs">{fmtK(model.contextWindow)} ctx</span>
       {model.maxTokens ? <span className="chip gray xs">{fmtK(model.maxTokens)} out</span> : null}
       {model.maxContextWindow ? <span className="chip gray xs" data-tip={t("modelConfig.extendedWindow")}>{fmtK(model.maxContextWindow)} ext</span> : null}
+      {model.input?.includes("audio") && <AudioInputBadge />}
       {model.image ? <span className="chip blue xs chip-icon" data-tip={t("modelConfig.tipImage")}><Icon name="image" extra="sm" /></span> : null}
       {model.reasoning ? <span className="chip purple xs chip-icon" data-tip={t("modelConfig.tipThinking")}><Icon name="brain" extra="sm" /></span> : null}
       {model.thinkingConfig?.dialectUnverified ? <span className="chip amber xs">
         {zh ? "Thinking 协议未验证" : "Thinking dialect unverified"}
       </span> : null}
       {model.tools ? <span className="chip gray xs chip-icon" data-tip={t("modelConfig.tipTools")}><Icon name="wrench" extra="sm" /></span> : null}
-      {showRate ? <span className="chip gray xs">${rate(current.cost?.input)}/${rate(current.cost?.output)}</span> : null}
+      {showRate && <span className="chip gray xs">
+        {pricingStatus === "included" ? <s>${rate(current.cost?.input)}/${rate(current.cost?.output)}</s>
+          : <>${rate(current.cost?.input)}/${rate(current.cost?.output)}</>}
+      </span>}
       {statusChip}
       {current.period ? <span className="chip gray xs" data-tip={t("modelConfig.scheduledPrice")}>{current.period === "peak" ? "↑ " + t("modelConfig.peakPrice") : "↓ " + t("modelConfig.offPeakPrice")}</span> : null}
       {model.pricing?.longContext ? <span className="chip gray xs" data-tip={t("modelConfig.longContextPrice")}>{model.pricing.longContext.inputThresholdInclusive ? "≥" : ">"}{fmtK(model.pricing.longContext.inputThreshold)}</span> : null}

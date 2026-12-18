@@ -88,7 +88,6 @@ export interface AppSettings {
   readonly showThinkingSummary: boolean;
   readonly showToolIntent: boolean;
   /** 预留：对话内 Token 用量视图尚未实现，控件显示「尚未接入」。 */
-  readonly showTokenUsage: boolean;
 }
 
 export type ConversationWidthPreferences = Pick<AppSettings, typeof CONVERSATION_WIDTH_KEYS[number]>;
@@ -141,7 +140,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   dictationToggleShortcut: "",
   showThinkingSummary: true,
   showToolIntent: true,
-  showTokenUsage: false,
 };
 
 const APP_SETTINGS_STORAGE_KEY = "omp.appSettings";
@@ -238,7 +236,6 @@ function parseStoredSettings(raw: string | null): AppSettings {
       dictationToggleShortcut: typeof value.dictationToggleShortcut === "string" ? value.dictationToggleShortcut : "",
       showThinkingSummary: pickBoolean(value.showThinkingSummary) ?? DEFAULT_APP_SETTINGS.showThinkingSummary,
       showToolIntent: pickBoolean(value.showToolIntent) ?? DEFAULT_APP_SETTINGS.showToolIntent,
-      showTokenUsage: pickBoolean(value.showTokenUsage) ?? DEFAULT_APP_SETTINGS.showTokenUsage,
     };
   } catch {
     return DEFAULT_APP_SETTINGS;

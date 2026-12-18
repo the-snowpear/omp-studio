@@ -1,6 +1,7 @@
 import { StudioDomainError } from "../domain-error";
 import { runtimeText } from "../locale";
 import * as crypto from "node:crypto";
+import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import { buildSkillPromptMessage, parseSkillInvocation } from "../../extensibility/skills";
 import { renderFileSlashCommand, type FileSlashCommand } from "../../extensibility/slash-commands";
 import type { AgentSession } from "../../session/agent-session";
@@ -35,7 +36,7 @@ export interface StudioOperatorCommandManifest {
 	unclassifiedBuiltins: string[];
 }
 
-const UPSTREAM_COMMIT = "a5f826f1852f60006122faf97da8a784dee50396";
+const UPSTREAM_COMMIT = "e3b95344b3f24c7bbe42c9e482b05419cd337a00";
 const STUDIO_SESSION_TITLE_ENSURE_ID = "studio.session-title.ensure";
 const DESTRUCTIVE = new Set(["delete", "drop", "clear", "fork"]);
 const CHAT_BUILTINS = new Set([
@@ -53,7 +54,7 @@ const CHAT_BUILTINS = new Set([
 	"branch",
 	"rewind",
 ]);
-const READ_ONLY = new Set(["help", "version", "stats", "models", "tree", "branch", "goal"]);
+const READ_ONLY = new Set(["help", "version", "stats", "wrapped", "models", "tree", "branch", "goal"]);
 
 export class StudioCommandManifestError extends StudioDomainError {
 	constructor(
@@ -187,9 +188,17 @@ export class StudioCommandManifestService {
 			output: text => {
 				output.push(text);
 			},
-			refreshCommands: () => {},
+			refreshCommands: async () => {
+				await this.refresh();
+			},
 			reloadPlugins: async () => {
-				await this.session.refreshSkills();
+				const cwd = this.session.sessionManager.getCwd();
+				const registry = await resolveActiveProjectRegistryPath(cwd);
+				clearPluginRootsAndCaches(registry ? [registry] : undefined);
+				const { refreshAgentDiscovery } = await import("../../task");
+				await refreshAgentDiscovery(cwd, this.session.effectiveExtensionRoots);
+				await this.session.refreshSkillsAndCommands();
+				await this.session.reloadMCPServers();
 				await this.refresh();
 			},
 		};

@@ -1,5 +1,5 @@
 import { type ModelParameterDraft } from "../modelParameterDraft";
-import type { ModelAuthType, ModelCatalogEntry, ModelKind, ModelOverridePatch, ModelProviderTestResult, ModelRoleRecord } from "@omp-studio/client-contract";
+import type { MODEL_COMPAT_BOOLEAN_KEYS, ModelAuthType, ModelCatalogEntry, ModelKind, ModelOverridePatch, ModelProviderTestResult, ModelRoleRecord } from "@omp-studio/client-contract";
 import { useI18n } from "../../i18n";
 
 export type I18nT = ReturnType<typeof useI18n>["t"];
@@ -47,20 +47,14 @@ export type ModelEditState =
   | { kind: "custom"; index: number; draft: CustomModelForm; providerId?: string }
   | { kind: "add"; draft: CustomModelForm; providerId?: string };
 
-export type SharedModelForm = {
+export type ModelCompatForm = Record<(typeof MODEL_COMPAT_BOOLEAN_KEYS)[number] | "preferWebsockets", "" | "true" | "false">;
+
+export type SharedModelForm = ModelCompatForm & {
   parameters: ModelParameterDraft;
   /** "" inherits the catalog kind; otherwise written as `kind:` on the override. */
   kind: ModelKind | "";
   /** "" inherits the model's API; otherwise written as `api:` on the override. */
   api: string;
-  bedrockMessagesApi: "" | "true" | "false";
-  requiresThinkingPresence: "" | "true" | "false";
-  extendedCacheTtlBeta: "" | "true" | "false";
-  statefulResponses: "" | "true" | "false";
-  preferWebsockets: "" | "true" | "false";
-  supportsNoneToolChoice: "" | "true" | "false";
-  supportsPromptCacheBreakpoints: "" | "true" | "false";
-  neutralizeDeepseekSpecialTokens: "" | "true" | "false";
   thinkingFormat: string;
   promptCacheSessionHeader: string;
   sessionHeader: string;
@@ -86,7 +80,7 @@ export type SharedModelForm = {
 
 export type DraftOverrideForm = SharedModelForm & {
   tools: "" | "true" | "false";
-  image: "" | "true" | "false";
+  inputMode: "" | "text" | "image" | "audio" | "both";
   omitMaxOutputTokens: "" | "true" | "false";
   rcEnabled: "" | "true" | "false";
 };

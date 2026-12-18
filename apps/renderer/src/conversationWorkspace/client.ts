@@ -35,8 +35,12 @@ export async function resyncConversationClient(client: StudioClient) {
 const documentScopes = new WeakMap<StudioClient, ConversationRef>();
 export function projectsSession(client: StudioClient, ref: ConversationRef) {
   const scope = documentScopes.get(client);
-  return scope && scope.targetId === ref.targetId && scope.workspaceId === ref.workspaceId
-    && ref.sessionId !== undefined && (client as StatefulClient).getState?.().entities.snapshot?.sessionId === ref.sessionId;
+  const state = (client as StatefulClient).getState?.();
+  // A draft can open its own worktree before adopting the first session. Its resynced
+  // client already belongs to the destination and may still be importing attachments.
+  const workspaceId = state?.connection.selected?.workspaceId ?? scope?.workspaceId;
+  return scope && scope.targetId === ref.targetId && workspaceId === ref.workspaceId
+    && ref.sessionId !== undefined && state?.entities.snapshot?.sessionId === ref.sessionId;
 }
 
 const submitTargets = new WeakMap<StudioClient, () => StudioClient | Promise<StudioClient>>();

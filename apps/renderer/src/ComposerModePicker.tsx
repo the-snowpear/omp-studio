@@ -2,7 +2,7 @@
  * Composer 加号：宽栏保留快捷入口，窄栏将输入功能与模式收进分类菜单。
  * 分类在同一个向上弹窗内逐级展开，避免窄窗口横向飞出。
  *
- * 层 1 会话模式单选（Plan / Goal / Vibe）。
+ * 层 1 会话模式单选（Plan / Goal / Vibe / Precise）。
  * 层 2 magic keyword 单选（Ultrathink / Orchestrate / Workflowz）——粘性，发送时注入正文。
  * 层 3 Loop / Fast / Prewalk 多选，侧边二级弹窗（同「更多模型」）。
  *
@@ -24,7 +24,7 @@ import { MenuItem } from "./menus";
 import { usePreviewMode } from "./preview/PreviewContext";
 import type { MagicKeyword } from "./composerMode";
 
-type SessionMode = "plan" | "goal" | "vibe";
+type SessionMode = Exclude<OperatorStateSnapshot["activeMode"], "normal">;
 type LoopLimitKind = "none" | "turns" | "minutes";
 type MenuSection = "root" | "content" | "session" | "orchestration" | "automation" | "all";
 
@@ -85,16 +85,11 @@ function retainComposerFocus(event: ReactMouseEvent) {
 }
 
 function snapshotSession(snapshot: OperatorStateSnapshot | undefined): SessionMode | null {
-  if (snapshot?.activeMode === "plan" || snapshot?.activeMode === "goal" || snapshot?.activeMode === "vibe") {
-    return snapshot.activeMode;
-  }
-  return null;
+  return snapshot && snapshot.activeMode !== "normal" ? snapshot.activeMode : null;
 }
 
-function exitCapability(mode: SessionMode): string {
-  if (mode === "plan") return "mode.plan.exit";
-  if (mode === "vibe") return "mode.vibe.exit";
-  return "goal.drop";
+function exitCapability(mode: SessionMode) {
+  return mode === "goal" ? "goal.drop" : `mode.${mode}.exit` as const;
 }
 
 export function ComposerModePicker({
@@ -211,6 +206,7 @@ export function ComposerModePicker({
     setFlyoutSide(rect.right + 8 + TOGGLE_FLYOUT_WIDTH <= window.innerWidth - 8 ? "right" : "left");
   }, [togglesOpen]);
 
+  const { t, resolvedLanguage } = useI18n();
   const committed = preview ? local.session : snapshotSession(snapshot);
   const session = preview ? committed : intent ?? committed;
   const loopOn = preview ? local.loop : snapshot?.loop !== undefined;
@@ -226,9 +222,13 @@ export function ComposerModePicker({
 
   const nextTurnOnly = !preview && (snapshot?.isStreaming === true || snapshot?.isCompacting === true);
   const modeReady = (mode: SessionMode) => preview || committed === null || (committed === mode && can(exitCapability(mode)));
-  const planReady = modeReady("plan");
-  const goalReady = modeReady("goal");
-  const vibeReady = modeReady("vibe");
+  const sessionChoices = [
+    { id: "plan", label: "Plan", description: t("composer.modePlanDesc") },
+    { id: "goal", label: "Goal", description: t("composer.modeGoalDesc") },
+    { id: "vibe", label: "Vibe", description: t("composer.modeVibeDesc") },
+    { id: "precise", label: "Precise", description: t("composer.modePreciseDesc") },
+  ] as const;
+  const supportsPrecise = preview || !snapshot || can("mode.precise.enter");
   const loopReady = preview || can("loop.enable");
   const fastReady = preview || can("session.fast.set");
   const prewalkReady = preview || can("session.prewalk.arm");
@@ -251,7 +251,7 @@ export function ComposerModePicker({
   const exitSession = async (): Promise<boolean> => {
     if (session === "plan") return onRun("mode.plan.exit", { discardDraft: true });
     if (session === "goal") return onRun("goal.drop", {});
-    if (session === "vibe") return onRun("mode.vibe.exit", {});
+    if (session === "vibe" || session === "precise") return onRun(exitCapability(session), {});
     return true;
   };
 
@@ -342,9 +342,9 @@ export function ComposerModePicker({
     tint: "blue" | "purple" | "amber" | "green" | "cyan";
     onClear: () => void;
   }> = [
-    ...(session === "plan" ? [{ id: "plan", label: "Plan", tint: "blue" as const, onClear: () => selectSession("plan", planReady) }] : []),
-    ...(session === "goal" ? [{ id: "goal", label: "Goal", tint: "blue" as const, onClear: () => selectSession("goal", goalReady) }] : []),
-    ...(session === "vibe" ? [{ id: "vibe", label: "Vibe", tint: "blue" as const, onClear: () => selectSession("vibe", vibeReady) }] : []),
+    ...sessionChoices.filter(choice => session === choice.id).map(({ id, label }) => ({
+      id, label, tint: "blue" as const, onClear: () => selectSession(id, modeReady(id)),
+    })),
     ...(keyword === "ultrathink"
       ? [{ id: "ultrathink", label: "Ultrathink", tint: "purple" as const, onClear: () => toggleKeyword("ultrathink") }]
       : []),
@@ -377,7 +377,6 @@ export function ComposerModePicker({
     onCapsulesChange?.(capsules.length > 0);
   }, [capsules.length, onCapsulesChange]);
 
-  const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { marks } = usePreviewMode();
   const showAll = !unifiedTools || section === "all";
@@ -456,43 +455,17 @@ export function ComposerModePicker({
               {!preview && (showSession || showOrchestration || showAutomation) ? <p className="cmp-menu-note">{t("composer.modeNoteNextTurn")}</p> : null}
               {showSession ? <>
               <p className="menu-label">{t("composer.sessionMode")}</p>
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={session === "plan"}
-                className={`approval-menu-item${session === "plan" ? " selected" : ""}`}
-                disabled={!planReady}
-                data-tip={planReady ? undefined : t("common.notImplemented")}
-                onClick={() => selectSession("plan", planReady)}
-              >
-                <span className="am-label">Plan</span>
-                <span className="am-desc">{t("composer.modePlanDesc")}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={session === "goal"}
-                className={`approval-menu-item${session === "goal" ? " selected" : ""}`}
-                disabled={!goalReady}
-                data-tip={goalReady ? undefined : t("common.notImplemented")}
-                onClick={() => selectSession("goal", goalReady)}
-              >
-                <span className="am-label">Goal</span>
-                <span className="am-desc">{t("composer.modeGoalDesc")}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={session === "vibe"}
-                className={`approval-menu-item${session === "vibe" ? " selected" : ""}`}
-                disabled={!vibeReady}
-                data-tip={vibeReady ? undefined : t("common.notImplemented")}
-                onClick={() => selectSession("vibe", vibeReady)}
-              >
-                <span className="am-label">Vibe</span>
-                <span className="am-desc">{t("composer.modeVibeDesc")}</span>
-              </button>
-
+              {sessionChoices.map(({ id, label, description }) => {
+                if (id === "precise" && !supportsPrecise) return null;
+                const ready = modeReady(id);
+                return <button key={id} type="button" role="menuitemradio" aria-checked={session === id}
+                  className={`approval-menu-item${session === id ? " selected" : ""}`} disabled={!ready}
+                  data-tip={ready ? undefined : committed && committed !== id ? t("composer.modeExitFirst") : t("common.notImplemented")}
+                  onClick={() => selectSession(id, ready)}>
+                  <span className="am-label">{label}</span>
+                  <span className="am-desc">{description}</span>
+                </button>;
+              })}
               </> : null}
               {showSession && showOrchestration ? <div className="cmp-menu-sep" /> : null}
               {showOrchestration ? <>

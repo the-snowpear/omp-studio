@@ -573,7 +573,11 @@ export function createDesktopRuntimeSessionPort(
   const stopAll = async (): Promise<void> => {
     clearForkSecretTransfers();
     for (const worker of starting) await discardStartup(worker);
-    const current = [...residents.values()];
+    // The first Worker can own OMP's shared daemon. Closing its Windows Job
+    // first can force later Workers to restart the daemon during worktree cleanup.
+    // Session switches and forks change map order, but keep the process epoch.
+    const current = [...residents.values()].sort((a, b) =>
+      (b.session.hello()?.runtimeEpoch ?? 0) - (a.session.hello()?.runtimeEpoch ?? 0));
     for (const resident of current) await stopResident(resident);
   };
 

@@ -54,6 +54,18 @@ it("owns microphone tracks in the browser, tolerates brief ICE disconnects, and 
   expect(f.fault).toHaveBeenCalledWith("Live audio disconnected");
 });
 
+it("uses the selected microphone, output and processing settings on the calling device", async () => {
+  const f = fixture();
+  const setSinkId = vi.fn(async () => {});
+  vi.stubGlobal("Audio", class { autoplay = false; srcObject: unknown; setSinkId = setSinkId; pause() {} });
+  const capture = await openWebRtcCapture({ ...f.options, deviceId: "input-2", speakerId: "speaker-1",
+    processing: { echoCancellation: false, autoGain: false, noiseSuppression: true } });
+  expect(setSinkId).toHaveBeenCalledWith("speaker-1");
+  expect(f.getUserMedia).toHaveBeenCalledWith({ audio: { deviceId: { exact: "input-2" },
+    echoCancellation: false, autoGainControl: false, noiseSuppression: true } });
+  capture.stop();
+});
+
 it("late microphone consent after cancellation closes the tracks without signaling a Runtime", async () => {
   const f = fixture(); let grant!: (stream: typeof f.stream) => void;
   f.getUserMedia.mockImplementation(() => new Promise(resolve => { grant = resolve; }));

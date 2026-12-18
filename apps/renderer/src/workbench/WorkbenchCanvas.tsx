@@ -12,6 +12,8 @@ import { pickProject as chooseHostProject } from "../web/chooseProject";
 import { useHostControl } from "../web/controlState";
 import "../composer/composerModes.css";
 import { WorkspaceEmpty } from "../workspaces/Workspace";
+import { AttachmentPlayerProvider } from "../media/AttachmentPlayer";
+import { PREVIEW_USAGE_ITEMS } from "../preview/conversationScenarios";
 import { InternalResourceRouter, TranscriptContentProvider, forgeUrl, type ResourceRoutes } from "../content";
 import { openBrowserLink } from "../browser/browserLinks";
 import { armComposerLaunch } from "../conversation/messageMotion";
@@ -105,6 +107,7 @@ import { dragComposerCapsule } from "../composer/capsuleDrag";
 import { useOpenFile } from "../files/fileLinks";
 import { composerSlashCatalog, composerSlashExecute, isChatSlashCommand, isSessionModeCommand, planComposerSend, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
 import { inputMode } from "../composer/inputMode";
+import { DialogFiles } from "../composer/DialogFiles";
 import { executeSlashCommand } from "../composer/executeSlash";
 import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerRunningForTarget, promptTargetChanged } from "../composer/dispatch";
@@ -351,7 +354,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   onOpenGit: () => void;
   composerRef: { current: ChipComposerHandle | null };
   workspaceId?: string;
-  onSlashUi: (ui: SlashNativeUi) => void;
+  onSlashUi: (ui: SlashNativeUi, args?: string) => void;
   onDraftSkillsChange?: (names: ReadonlySet<string>, sessionId?: string) => void;
   onUsedSkillsChange?: (identityKey: string, names: ReadonlySet<string>) => void;
   onHistoryMutation?: () => void;
@@ -594,10 +597,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     const liveDraft = composerRef.current?.getSnapshot() ?? draftLive.current;
     if (previous.sessionId === undefined && selectedSessionId !== undefined
       && previous.viewIdentity === viewIdentity && snapshotFrom(state)?.sessionId === selectedSessionId) {
-      if (draftEdited.current) {
-        onComposerDraftChange?.(selectedSessionId, liveDraft);
-        return;
-      }
+      if (draftEdited.current) onComposerDraftChange?.(selectedSessionId, liveDraft);
+      // An upload can be the first edit. Its placeholder has no serialized content
+      // yet, so restoring the empty draft here would cancel the pending import.
+      if (draftEdited.current || mdi?.document.ref.draftId) return;
     }
     draftEdited.current = false;
     restoredDraftOwner.current = undefined;
@@ -1547,17 +1550,19 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const canPrepareModel = canPrepareSession && workspaceId !== undefined;
   const unboundDraft = !preview && selectedSessionId === undefined && Boolean(draftPresetEditable || sessionCreating);
   const draftCanStart = unboundDraft ? !pureChat : undefined;
+  const wrappedAvailable = can("stats.wrapped.read");
   const slashCatalog = useMemo(() => {
     const catalog = composerSlashCatalog(preview ? undefined : commandManifest, resolvedLanguage === "zh", draftCanStart, runtime195.runtime195);
     return catalog.filter(command => {
       if (pureChat && !isChatSlashCommand(command)) return false;
+      if (command.ui === "wrapped") return preview || wrappedAvailable;
       if (command.ui === "session-move") return runtime195.has("session.move");
       if (command.ui === "perf-diagnostics") return runtime195.has("diagnostics.perf.read");
       if (command.ui === "request-debug") return runtime195.has("diagnostics.request.read");
       if (command.typed?.name === "secrets.session.remove") return runtime195.has("secrets.session.remove");
       return true;
     });
-  }, [commandManifest, preview, resolvedLanguage, draftCanStart, pureChat, runtime195]);
+  }, [commandManifest, preview, resolvedLanguage, draftCanStart, pureChat, runtime195, wrappedAvailable]);
   const promptChannelReady = hostWritable && !targetOffline && !worktreeGated && !needsAgentWorkspace && !busy;
   const promptEnabled = textReady && (!pendingInteraction || composerRunning);
   const slashExecuteReady = composerSlashExecute(draft, slashCatalog, zh, draftCanStart) !== undefined;
@@ -1978,7 +1983,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     clear?: () => void, replaceId?: string) => {
     const { id, sessionId, prompt } = input;
     const source = input.draftId ?? outboxDraftId;
-    const title = draftTitlePreview(body.text);
+    const title = draftTitlePreview(body);
     handledReturns.current.delete(id);
     outbox.submit(client, input, recovery, entry => {
       if (entry.phase === "cancelled" || entry.phase === "failed" || entry.phase === "removed") {
@@ -2114,6 +2119,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const [btwAnchors, setBtwAnchors] = useOwnerState<BtwAnchor[]>(scope, []);
   const mode = inputMode(draft.text, sessionKind);
   const btwMode = mode?.kind === "btw";
+  const asideEnabled = composerRunning && !pendingInteraction && !pureChat &&
+    (preview ? previewQueueActive : snapshot?.sessionCapabilities?.steeringTarget === "aside" && can("btw.aside"));
+  const asideEligible = (payload: ComposerSnapshot) => asideEnabled && !payload.doc.literal &&
+    payload.doc.nodes.every(node => node.type === "text" || (node.chip.kind === "image" && !!node.chip.image));
   const execution = mode && mode.kind !== "btw" ? mode : undefined;
   const [executing, setExecuting] = useOwnerState(scope, false);
   const executeDraft = async (payload: ComposerSnapshot, cell: NonNullable<typeof execution>) => {
@@ -2227,6 +2236,17 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         setBtwAnchors(old => [...old, { topicId, question, anchorItemId, scope }]);
       }));
       if (ok && draftLive.current.text === payload.text) replaceDraft(emptySnapshot());
+      return;
+    }
+    if (asideEligible(payload) && plan.kind === "prompt" && payload.text.trim() && btwSession.askAside) {
+      const anchorItemId = convoRef.current.state.items.at(-1)?.itemId ?? "";
+      const scope = runWindowKey;
+      const ok = await sessionWait(() => btwSession.askAside!(payload.text, [...payload.images], topicId => {
+        setBtwAnchors(old => old.some(note => note.topicId === topicId) ? old
+          : [...old, { topicId, working: true, question: payload.text, anchorItemId, scope }]);
+      }));
+      if (ok && sameDraft(draftLive.current, payload)) replaceDraft(emptySnapshot());
+      if (!ok) setComposerError(zhRef.current ? "未能开始旁路问答，草稿已保留。" : "Aside could not start. Your draft was kept.");
       return;
     }
     if (skipAsk && preview && !snapshotIsEmpty(payload)) {
@@ -2548,7 +2568,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (ui === "user-message-branch") { treeActions.latestUser("fork"); return; }
     if (ui === "session-fork") { treeActions.forkHead(); return; }
     if (ui === "session-rewind") { treeActions.latestUser("rewind"); return; }
-    onSlashUi(ui);
+    onSlashUi(ui, args);
   }
   const openSlashIntent = (intent: SlashUiIntent) => {
     if (typeof intent === "string") openSlashUi(intent);
@@ -2775,7 +2795,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   return (
     <Runtime195Provider value={runtime195}>
     <InputPreferencesContext.Provider value={inputPreferences}>
+    <DialogFiles.Provider value={fetchReferences}>
     <InternalResourceRouter.Provider value={resources}>
+    <AttachmentPlayerProvider client={client} owner={owner}
+      sessionId={!preview && executionMatches && can("composer.attachment.read") ? snapshot?.sessionId : undefined}>
     <ComputerLinkProvider onOpen={openComputerFrame}>
     <SelectiveCommitLauncherProvider value={{ open: () => openSelectiveCommit(), blocked: commitBlocked }}>
     <SubagentHoverProvider scope={JSON.stringify([agentScope, viewIdentity, snapshot?.runtimeEpoch])}
@@ -2818,6 +2841,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           <SubmissionContext.Provider value={{ items: deliveries, canCancel: outbox.canCancel && hostWritable, canReconcile: outbox.canReconcile,
             canStop: abortAllowed, onAction: (id, action) => { void controlDelivery(id, action); } }}>
           <ConversationPane
+            usageItems={preview ? PREVIEW_USAGE_ITEMS : snapshot?.sessionCapabilities?.usageItems}
             {...(preview && previewThreadId === "t15" ? { supplement: <ContentGallerySamples /> } : Object.keys(liveTans).length > 0 ? {
               supplement: <ConversationTans tans={liveTans} actions={tanActions} demo={preview} marks={marks} disabledReason={tanDisabledReason} />,
             } : {})}
@@ -2892,7 +2916,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
               onReveal={(toolCallId, wait) => preview ? revealConversationTarget(convoScrollerRef.current, { toolCallId }) : revealComputerAction({ sessionId: wait.sourceSessionId ?? wait.sessionId, toolCallId, ...(wait.sourceSessionId && wait.sourceSessionId !== wait.sessionId && wait.ownerAgentId ? { agentId: wait.ownerAgentId } : {}) })} /> : null}
             {/* 真实 pending Interaction 永远优先；预览关时 Plan Review 走 snapshot；预览开才用演示 Deck。 */}
             {deckInteraction ? (
-              <InteractionDeck partialAsk={partialAsk}
+              <InteractionDeck client={client} partialAsk={partialAsk}
                 interaction={deckInteraction}
                 externalResolution={externalApprovalResolution}
                 onRespond={respondInDeck}
@@ -3258,6 +3282,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 <span className="composer-mode-text">{zh ? "旁路提问 · 不打断当前对话" : "Side question · the main chat keeps going"}</span>
                 <span className="composer-mode-key">{zh ? "删除开头的 ? 退出" : "Remove the leading ? to exit"}</span>
               </div>
+                : asideEligible(draft) && composerExpanded ? <div className="composer-mode-hint" data-mode="btw">
+                  <span className="composer-mode-badge"><Icon name="sparkles" extra="sm" />{zh ? "旁路问答" : "Aside"}</span>
+                  <span className="composer-mode-text">{zh ? "先回答问题，需要执行的请求会转给主任务。" : "Questions get a side answer. Action requests go to the main task."}</span>
+                </div>
                 : skipAsk && <div className="composer-mode-hint" data-mode="skip" data-ready={textReady || undefined}>
                 <span className="composer-mode-badge"><Icon name="arrow-r" extra="sm" />{textReady ? skipLabel : (zh ? "提问等待中" : "Question waiting")}</span>
                 <span className="composer-mode-text">{textReady
@@ -3273,6 +3301,17 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 ownerDraft={composerDraftRef.current ?? draftLive.current}
                 nativeMentionsAvailable={preview || can("richText.submit")}
                 mentionCatalogAvailable={preview || can("composer.mentions.read")}
+                {...(!preview && (!composerOwner || can("composer.audio")) ? {
+                  importAudio: async (name, data, options) => {
+                    const signal = options?.signal ?? new AbortController().signal;
+                    const sessionId = composerOwner ?? await sessionWait(() => prepareComposerSession(signal, true));
+                    const manifest = composerOwner ? capabilities : await client.query("capabilities.get", {});
+                    signal.throwIfAborted();
+                    if (!manifest?.capabilities.some(row => row.id === "composer.audio" && row.grade !== "unavailable"))
+                      throw new Error(zhRef.current ? "请升级 Runtime 后再添加音频。" : "Upgrade the Runtime to attach audio.");
+                    return importComposerAttachment(client, sessionId, name, data, options);
+                  },
+                } : {})}
                 {...(!preview && composerOwner && can("composer.attachment.import") ? {
                   importAttachment: (name: string, data: string, options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }) =>
                     importComposerAttachment(client, composerOwner, name, data, options),
@@ -3325,7 +3364,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 }}
                 onQueue={() => {
                   const payload = takeComposerSnapshot();
-                  if ((!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) || inputMode(payload.text, sessionKind) || skipAsk) void sessionAction(() => sendPrompt());
+                  if ((!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) || inputMode(payload.text, sessionKind) || skipAsk || asideEligible(payload)) void sessionAction(() => sendPrompt());
                   else enqueueDraft();
                 }}
                 onFollowUp={() => {
@@ -3765,7 +3804,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     </SubagentHoverProvider>
     </SelectiveCommitLauncherProvider>
     </ComputerLinkProvider>
+    </AttachmentPlayerProvider>
     </InternalResourceRouter.Provider>
+    </DialogFiles.Provider>
     </InputPreferencesContext.Provider>
     </Runtime195Provider>
   );

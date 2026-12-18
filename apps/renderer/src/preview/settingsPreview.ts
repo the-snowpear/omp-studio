@@ -72,7 +72,6 @@ export const PREVIEW_APP_SETTINGS: AppSettings = {
   dictationToggleShortcut: "",
   showThinkingSummary: true,
   showToolIntent: true,
-  showTokenUsage: false,
 };
 
 /** Demo catalog only; never presented as an inventory of the user's system. */

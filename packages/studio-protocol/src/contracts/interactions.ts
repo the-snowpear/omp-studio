@@ -8,6 +8,23 @@ interface InteractionBase {
   title: string;
 }
 
+export interface InteractionOption {
+  id: string;
+  label: string;
+  description?: string;
+  icon?: string;
+}
+
+export interface InteractionSearch {
+  placeholder?: string;
+  debounceMs: number;
+}
+
+export interface InteractionSearchPage {
+  options: InteractionOption[];
+  more: boolean;
+}
+
 export type RemoteInteractionRequest =
   | (InteractionBase & {
       kind: "confirm";
@@ -16,7 +33,8 @@ export type RemoteInteractionRequest =
     })
   | (InteractionBase & {
       kind: "select";
-      options: Array<{ id: string; label: string; description?: string }>;
+      options: InteractionOption[];
+      search?: InteractionSearch;
       multiple?: boolean;
       initialIndex?: number;
       selectionMarker?: "radio" | "checkbox";

@@ -33,6 +33,7 @@ function fakeSession(
 		isCompacting: false,
 		hasPostPromptWork: false,
 		getVibeModeState: () => undefined,
+		getPreciseModeState: () => undefined,
 		getPlanModeState: () => undefined,
 		getGoalModeState: () => undefined,
 		prompt: async () => {},

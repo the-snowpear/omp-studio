@@ -86,6 +86,22 @@ describe("composer draft subscriptions", () => {
     expect(Array.from(book.getNewChatsSnapshot()[0]!.titlePreview!)).toHaveLength(20);
   });
 
+  it("uses the attachment name in titles across a restart and preserves literal marker text", async () => {
+    const { book, persistence } = memoryBook();
+    const clip: ComposerChip = { id: "clip", kind: "audio", name: "minutes.wav", label: "Audio1",
+      atom: { type: "audio", n: 1, link: "local://attachment-clip.wav" } };
+    const snapshot = snapshotFromDoc({ nodes: [{ type: "chip", chip: clip }, { type: "text", value: " $$AUD1$$" }] });
+    book.set("draft", snapshot, { kind: "new-chat" });
+    expect(book.getNewChatsSnapshot()[0]?.titlePreview).toBe("minutes.wav $$AUD1$$");
+    await book.flush();
+    book.dispose();
+    const restored = createComposerDraftBook({ persistence });
+    await restored.hydrateMetadata();
+    expect(restored.getRecord("draft")?.titlePreview).toBe("minutes.wav $$AUD1$$");
+    expect(restored.get("draft")?.text).toBe("$$AUD1$$ $$AUD1$$");
+    restored.dispose();
+  });
+
   it("publishes additions, removals and real reorders immediately", () => {
     const { book } = memoryBook(), listener = vi.fn(); book.subscribeNewChats(listener);
     book.set("a", snapshotFromText("first"), { kind: "new-chat" });

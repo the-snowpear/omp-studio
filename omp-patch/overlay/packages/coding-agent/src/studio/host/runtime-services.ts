@@ -7,7 +7,7 @@ import {
 	STEP_SUMMARY_PURPOSE,
 } from "../../step-summary/step-summarizer";
 import { runtimeText } from "../locale";
-import { sendStudioBtwInjection } from "../services/btw-injection";
+import { sendStudioBtwInjection, returnAsideQuestions } from "../services/btw-injection";
 import { isAgentViewSession, isLocalAgentSession, type AgentViewSession } from "../../session/agent-session-handle";
 import { readModelMentions } from "../../session/model-mentions";
 import type { MCPManager } from "../../mcp/manager";
@@ -17,7 +17,7 @@ import { StudioIdleMaintenance } from "../services/idle-maintenance-service";
 import { StudioExtensionModes } from "../services/extension-modes";
 import { StudioCfgService } from "../services/cfg-service";
 import { createStudioAuthBroker } from "../services/auth-broker-service";
-import { cfgBtwInject, cfgLoopConditionTimeoutMs, cfgLoopMode } from "../../modes/settings";
+import { cfgBtwInject, cfgSteeringTarget, cfgLoopConditionTimeoutMs, cfgLoopMode } from "../../modes/settings";
 import { StudioLiveAudioService } from "../services/live-audio-service";
 import { expandModelMentionTags } from "../../session/model-mention-syntax";
 import { StudioWorkbenchService } from "../services/workbench-service";
@@ -175,6 +175,7 @@ export function createStudioRuntimeServices({
 		interaction,
 		() => workerLifecycle.residency() === "active",
 	);
+	workbench.views.searchReader = input => interaction.readSearch(input);
 	workbench.views.formReader = (id, generation) => interaction.readForm(id, generation);
 	workbench.modelAuth.interaction = interaction;
 	workbench.worktrees.interaction = interaction;
@@ -227,7 +228,10 @@ export function createStudioRuntimeServices({
 	);
 	const btw = new StudioBtwService(session, {
 		injectEnabled: () => cfgBtwInject.get(session.settings),
-		sendInjection: (text, sessionId) => sendStudioBtwInjection(session, text, sessionId),
+		sendInjection: (text, sessionId, images, signal) =>
+			sendStudioBtwInjection(session, text, sessionId, images, signal),
+		asideEnabled: () => cfgSteeringTarget.get(session.settings) === "aside" && session.isRunActive,
+		returnQuestions: (id, pending, stopped) => returnAsideQuestions(session, id, pending, stopped),
 	});
 	workbench.runtimeFeatures.injectBtw = id => btw.inject(id);
 	const omfg = createStudioOmfgService(session, interaction);
@@ -390,6 +394,8 @@ export function createStudioRuntimeServices({
 	const unsubscribeSessionChange =
 		typeof session.registerSessionChangeCallback === "function"
 			? session.registerSessionChangeCallback(() => {
+					btw.endWorkingSpan(true);
+					modes.restorePrecise();
 					attachQueueCapture();
 					attachApprovalObserver(session, interaction);
 					session.scheduledPrompts?.start();
@@ -425,8 +431,15 @@ export function createStudioRuntimeServices({
 			runtimeEpoch: bridgeConfig.runtimeEpoch as number,
 		});
 	});
+	const unsubscribeRun = session.subscribeRunState?.(state => {
+		if (state === "running") btw.endWorkingSpan(true);
+	});
 	const unsubscribe = session.subscribe(event => {
 		if (event.type === "agent_end") {
+			if (!session.isRunActive) {
+				const last = event.messages.findLast(message => message.role === "assistant");
+				btw.endWorkingSpan(last?.stopReason === "aborted" || last?.stopReason === "error");
+			}
 			loop.scheduleNext();
 		}
 	});
@@ -477,6 +490,7 @@ export function createStudioRuntimeServices({
 			session.setAfterUserTurn?.(undefined);
 			session.setResetConsentHandler?.(undefined);
 			cfg.dispose();
+			unsubscribeRun?.();
 			unsubscribe();
 			unsubscribeSessionChange();
 			unsubscribeWorkerRevive();

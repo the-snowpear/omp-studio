@@ -9,7 +9,7 @@ import {
   togglePicked,
   type FetchedModelCandidate,
 } from "../fetchedModels";
-import { fmtK } from "../modelPresentation";
+import { AudioInputBadge, fmtK } from "../modelPresentation";
 
 type FetchFilter = "all" | "new" | "ambiguous" | "picked";
 
@@ -247,6 +247,7 @@ export function FetchedModelsPanel({
                     {item.maxTokens ? (
                       <span className="chip gray xs mc-cap-num">{fmtK(item.maxTokens)} out</span>
                     ) : null}
+                    {item.parameters?.audio && <AudioInputBadge />}
                     {item.image ? (
                       <span className="chip blue xs chip-icon" data-tip={t("modelConfig.badgeImage")}>
                         <Icon name="image" extra="sm" />

@@ -73,6 +73,9 @@ class FakeSession {
 		return undefined;
 	}
 
+	getPreciseModeState(): undefined {
+		return undefined;
+	}
 	getVibeModeState(): undefined {
 		return undefined;
 	}

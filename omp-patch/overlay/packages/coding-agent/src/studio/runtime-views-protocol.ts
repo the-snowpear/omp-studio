@@ -1,223 +1,8 @@
-import {
-	isWorkbenchViewKind,
-	type WorkbenchView,
-	type WorkbenchViewKind,
-	type WorkbenchViewResults,
-} from "./generated/contracts/runtime-views";
-import type { ComposerMentionCategory, ComposerMentionResult } from "./generated/contracts/composer-mentions";
-import type {
-	SessionBranchGraph,
-	SessionBranchComparison,
-	SessionRewindTargetOptions,
-} from "./generated/contracts/session-tree";
-import type { LiveRequestDiagnostics, LiveRequestDiagnosticsInput } from "./generated/contracts/process-diagnostics";
-import type { ComposerImageStage, SessionRewindPreview } from "./generated/contracts/runtime-views";
-import { type ChromeRelayHostOperation, type ChromeRelayHostStatus } from "./chrome-relay-host-protocol";
-import { ARCHIVE_QUERY_KINDS, type ArchiveQueryOperation, type ArchiveQueryResultMap } from "./archive-protocol";
-import type { WebMcpListOptions, StudioWebMcpCatalog } from "./webmcp-protocol";
-import {
-	SELECTIVE_COMMIT_QUERY_KINDS,
-	type SelectiveCommitOperation,
-	type SelectiveCommitQueryInputMap,
-	type SelectiveCommitQueryResultMap,
-} from "./commit-protocol";
-import {
-	PROMPT_HISTORY_QUERY_KINDS,
-	type PromptHistoryQueryOperation,
-	type PromptHistoryQueryResultMap,
-} from "./prompt-history-protocol";
-import type { LiveAudioState } from "./live-audio-protocol";
-import type { ShellVizPreferences, ShellVizPresentation } from "./shell-view-protocol";
-import type { InteractionForm } from "./form-protocol";
-import type { AgentPeersResult } from "./agent-subcommands-protocol";
-import {
-	MODEL_SERVICES_QUERY_KINDS,
-	type ModelServicesOperation,
-	type ModelServicesQueryInputMap,
-	type ModelServicesQueryResultMap,
-} from "./model-services-protocol";
+import { isWorkbenchViewKind } from "./generated/contracts/runtime-views";
+import { parseWrappedYear } from "../wrapped/offer";
+import { runtimeText } from "./locale";
 
-export interface PromptCacheStatus {
-	state: "warm" | "cold";
-	reason?:
-		| { kind: "expired"; at: number }
-		| { kind: "model" | "thinking"; from: string; to: string }
-		| { kind: "refresh-missed" | "tools" | "system-prompt" | "retention" | "compaction" };
-	inferred: boolean;
-	tier: "short" | "long";
-	touchedAt: number;
-	ttlMs?: number;
-	keepaliveActive?: boolean;
-	cachedTokens: number;
-	nextTokens: number;
-	warming?: { state: "scheduled" | "refreshing" | "inactive"; nextWarmAt?: number; stopsAt?: number; reason?: string };
-}
-
-/** One agent-to-agent message, as the recipient's session recorded it. */
-export interface StudioAgentMessage {
-	peer?: boolean;
-	peerInstance?: string;
-	id: string;
-	from: string;
-	to: string;
-	body: string;
-	/** Epoch milliseconds. */
-	at: number;
-	/** Id of the message this one answers. */
-	replyTo?: string;
-	/** One leg of the main agent's message to everyone. */
-	broadcast?: boolean;
-	/** An interim note on something the recipient asked. */
-	progress?: boolean;
-	/** A woken agent's turn output, relayed back to the agent that woke it. */
-	relay?: boolean;
-}
-
-export interface StudioAgentMessages {
-	/** Oldest first; the newest 500. */
-	messages: StudioAgentMessage[];
-	truncated: boolean;
-}
-
-/** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
-export type RuntimeViewOperation =
-	| ComposerImageStage
-	| { kind: "runtime.views.workbenchRead"; sessionId: string; read: WorkbenchView }
-	| ({ kind: "diagnostics.request.read" } & LiveRequestDiagnosticsInput)
-	| { kind: "tan.list"; sessionId: string }
-	| { kind: "tan.get"; sessionId: string; tanId: string }
-	| Extract<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }>
-	| ArchiveQueryOperation
-	| Extract<SelectiveCommitOperation, { kind: keyof SelectiveCommitQueryInputMap }>
-	| PromptHistoryQueryOperation
-	| Extract<ModelServicesOperation, { kind: keyof ModelServicesQueryInputMap }>
-	| {
-			kind: "composer.attachment.import";
-			sessionId: string;
-			name: string;
-			data: string;
-			uploadId?: string;
-			final?: boolean;
-			abort?: boolean;
-	  }
-	| { kind: "composer.mentions.read"; sessionId: string; query: string; scope?: ComposerMentionCategory }
-	| { kind: "runtime.close.confirm"; sessionId: string }
-	| { kind: "interaction.form.read"; sessionId: string; interactionId: string; leaseGeneration: number }
-	| { kind: "agent.spawn.options.read"; sessionId: string; definition: string }
-	| { kind: "agent.messages.list"; sessionId: string }
-	| { kind: "agent.peers.list"; sessionId: string }
-	| { kind: "session.lease.read"; sessionId: string; targetSessionIds: string[] }
-	| { kind: "extensions.links.list"; sessionId: string; sourceSessionId?: string; agentId?: string }
-	| { kind: "browser.webmcp.list"; sessionId: string; pageId: string; options?: WebMcpListOptions }
-	| { kind: "loop.draftHold"; sessionId: string; holding: boolean }
-	| { kind: "session.cache.get"; sessionId: string }
-	| ({ kind: "session.rewind.preview"; sessionId: string; targetId: string } & SessionRewindTargetOptions)
-	| { kind: "session.tree.graph"; sessionId: string }
-	| { kind: "session.tree.compare"; sessionId: string; forkPointId: string; branchLeafIds?: readonly string[] }
-	| {
-			kind: "shell.view.read";
-			sessionId: string;
-			sourceSessionId?: string;
-			agentId?: string;
-			itemId?: string;
-			toolCallId: string;
-			preferences?: ShellVizPreferences;
-	  }
-	| {
-			kind: "shell.view.release";
-			sessionId: string;
-			sourceSessionId?: string;
-			agentId?: string;
-			itemId?: string;
-			toolCallId: string;
-	  }
-	| { kind: "live.webrtc.connect"; sessionId: string; audioId: string; sdpOffer: string; voice?: string }
-	| { kind: "live.webrtc.status"; sessionId: string; audioId?: string }
-	| { kind: "live.webrtc.mute"; sessionId: string; audioId: string; muted: boolean }
-	| { kind: "live.webrtc.release"; sessionId: string; audioId: string };
-export interface RuntimeViewResultMap
-	extends
-		ArchiveQueryResultMap,
-		ModelServicesQueryResultMap,
-		SelectiveCommitQueryResultMap,
-		PromptHistoryQueryResultMap {
-	"runtime.views.workbenchRead": WorkbenchViewResults[WorkbenchViewKind];
-	"browser.relayHost.status": ChromeRelayHostStatus;
-	"composer.attachment.import": { uri: string; path: string; pending?: boolean };
-	"composer.image.stage": { staged: boolean };
-	"composer.mentions.read": ComposerMentionResult;
-	"runtime.close.confirm": { allowed: boolean };
-	"interaction.form.read": { form: InteractionForm };
-	"agent.spawn.options.read": {
-		stepsAdvertised: boolean;
-		autoParallel: "off" | "suggest" | "on";
-		effortSelection: boolean;
-		modelSelection: boolean;
-		maxEffort: string;
-		models: Array<{ selector: string; name: string; thinkingLevels: readonly string[] }>;
-	};
-	"agent.messages.list": StudioAgentMessages;
-	"agent.peers.list": AgentPeersResult;
-	"session.lease.read": { held: string[]; unknown: string[] };
-	"extensions.links.list": { schemes: string[] };
-	"browser.webmcp.list": StudioWebMcpCatalog;
-	"loop.draftHold": { holding: boolean };
-	"tan.list": { items: import("./generated/contracts/tan").TanSessionView[] };
-	"tan.get": { tan: import("./generated/contracts/tan").TanSessionView };
-	"diagnostics.request.read": LiveRequestDiagnostics;
-	"session.cache.get": { cache: PromptCacheStatus | null };
-	"session.rewind.preview": SessionRewindPreview;
-	"session.tree.graph": SessionBranchGraph;
-	"session.tree.compare": SessionBranchComparison;
-	"shell.view.read": {
-		available: boolean;
-		itemId?: string;
-		unavailable?: "ambiguous" | "missing" | "disabled" | "unsupported";
-		presentation?: ShellVizPresentation;
-		reason?: string;
-	};
-	"shell.view.release": { released: true };
-	"live.webrtc.connect": { audioId: string; sdpAnswer: string; state: LiveAudioState };
-	"live.webrtc.status": LiveAudioState;
-	"live.webrtc.mute": LiveAudioState;
-	"live.webrtc.release": LiveAudioState;
-}
-export const RUNTIME_VIEW_KINDS = [
-	"runtime.views.workbenchRead",
-	"diagnostics.request.read",
-	"tan.list",
-	"tan.get",
-	"browser.relayHost.status",
-	...ARCHIVE_QUERY_KINDS,
-	...SELECTIVE_COMMIT_QUERY_KINDS,
-	...PROMPT_HISTORY_QUERY_KINDS,
-	...MODEL_SERVICES_QUERY_KINDS,
-	"composer.attachment.import",
-	"composer.image.stage",
-	"composer.mentions.read",
-	"runtime.close.confirm",
-	"interaction.form.read",
-	"agent.spawn.options.read",
-	"agent.messages.list",
-	"agent.peers.list",
-	"session.lease.read",
-	"extensions.links.list",
-	"browser.webmcp.list",
-	"loop.draftHold",
-	"session.cache.get",
-	"session.rewind.preview",
-	"session.tree.graph",
-	"session.tree.compare",
-	"shell.view.read",
-	"shell.view.release",
-	"live.webrtc.connect",
-	"live.webrtc.status",
-	"live.webrtc.mute",
-	"live.webrtc.release",
-] as const;
-export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["kind"] {
-	return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
-}
+export * from "./generated/contracts/runtime-views";
 
 const COMPOSER_MENTION_CATEGORIES = new Set<string>(["files", "models", "chat", "vcs", "int", "mcp", "ssh", "secrets"]);
 /** Single Bridge control frame is capped at 1 MiB; keep chunk payloads well beneath it. */
@@ -243,6 +28,26 @@ export function checkRewindOptions(operation: Record<string, unknown>): void {
 }
 
 export function validateRuntimeViewOperation(operation: Record<string, unknown>): void {
+	if (operation.kind === "stats.wrapped.read" || operation.kind === "stats.wrapped.gif") {
+		if (typeof operation.sessionId !== "string" || !operation.sessionId) throw Error("Missing Wrapped session");
+		if (operation.kind === "stats.wrapped.read") {
+			if (
+				operation.year !== undefined &&
+				(typeof operation.year !== "string" || parseWrappedYear(operation.year) === undefined)
+			)
+				throw Error(runtimeText("请输入四位年份。", "Enter a four-digit year."));
+		} else if (
+			typeof operation.deckId !== "string" ||
+			!Array.isArray(operation.ids) ||
+			operation.ids.length === 0 ||
+			!operation.ids.every(id => typeof id === "string") ||
+			!Number.isSafeInteger(operation.offset) ||
+			Number(operation.offset) < 0
+		) {
+			throw Error(runtimeText("无效的回顾卡片或下载位置。", "Invalid Wrapped selection or download offset."));
+		}
+		return;
+	}
 	if (operation.kind === "shell.view.read" || operation.kind === "shell.view.release") {
 		if (
 			typeof operation.sessionId !== "string" ||
@@ -287,6 +92,19 @@ export function validateRuntimeViewOperation(operation: Record<string, unknown>)
 			throw new Error("Invalid tangent lookup");
 		return;
 	}
+	if (operation.kind === "interaction.search.read") {
+		if (
+			typeof operation.sessionId !== "string" ||
+			!operation.sessionId ||
+			typeof operation.interactionId !== "string" ||
+			!operation.interactionId ||
+			!Number.isSafeInteger(operation.leaseGeneration) ||
+			typeof operation.query !== "string" ||
+			(operation.more !== undefined && typeof operation.more !== "boolean")
+		)
+			throw Error(runtimeText("无效的选项搜索。", "Invalid option search."));
+		return;
+	}
 	if (operation.kind === "loop.draftHold") {
 		if (typeof operation.holding !== "boolean" || typeof operation.sessionId !== "string" || !operation.sessionId)
 			throw new Error("Invalid loop draft hold");
@@ -329,6 +147,17 @@ export function validateRuntimeViewOperation(operation: Record<string, unknown>)
 		) {
 			throw new Error("Invalid mention scope");
 		}
+		return;
+	}
+	if (operation.kind === "composer.attachment.read") {
+		if (
+			typeof operation.sessionId !== "string" ||
+			!operation.sessionId ||
+			typeof operation.uri !== "string" ||
+			!Number.isSafeInteger(operation.offset) ||
+			Number(operation.offset) < 0
+		)
+			throw Error(runtimeText("媒体附件读取参数无效。", "Invalid media attachment request."));
 		return;
 	}
 	if (operation.kind === "composer.attachment.import" || operation.kind === "composer.image.stage") {

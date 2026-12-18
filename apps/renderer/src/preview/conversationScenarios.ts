@@ -122,6 +122,8 @@ export class PreviewConversationTree {
 }
 
 
+export const PREVIEW_USAGE_ITEMS = ["turn.time", "turn.tokens", "turn.cost"];
+
 /** Stable, independent stories: switching a sidebar chat changes the actual transcript. */
 function conversation(id: string, turns: readonly Turn[]): readonly ConversationItem[] {
   return turns.flatMap((turn, index): ConversationItem[] => {
@@ -131,6 +133,7 @@ function conversation(id: string, turns: readonly Turn[]): readonly Conversation
         createdAt: new Date(Date.UTC(2026, 10, 9, 6, index * 2)).toISOString(), role: "user", content: [text(turn.user)] },
       { kind: "message", itemId: `preview-${id}-assistant-${index}`, parentId: userId,
         createdAt: new Date(Date.UTC(2026, 10, 9, 6, index * 2 + 1)).toISOString(), role: "assistant",
+        requestUsage: { input: 1980 + 31 * index, output: 520 + 18 * index, cacheRead: 1024, cost: 0.032, completedAt: Date.UTC(2026, 10, 9, 6, index * 2, 54), final: true },
         content: typeof turn.answer === "string" ? [text(turn.answer)] : turn.answer },
     ];
   });

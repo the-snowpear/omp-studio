@@ -77,7 +77,12 @@ import {
 	sanitizeToolArguments,
 	shortenHomePath,
 } from "./conversation-sanitizer";
-import { isHarnessInjectedUserMessage, publicConversationRole } from "../generated/contracts/transcript-projection";
+import {
+	isHarnessInjectedUserMessage,
+	noticeOrigin,
+	projectRequestUsage,
+	publicConversationRole,
+} from "../generated/contracts/transcript-projection";
 
 export type StudioSessionTranscriptSessionManager = {
 	getSessionId(): string;
@@ -203,6 +208,7 @@ function mapMessageEntry(
 		createdAt,
 		role,
 		content,
+		...(message.role === "custom" && noticeOrigin(message.customType)),
 		...(message.excludeFromContext === true ? { excludeFromContext: true } : {}),
 	};
 }
@@ -263,7 +269,7 @@ function projectEntry({ entry, role }: IndexedConversationItem): ConversationIte
 			role: role!,
 			content,
 			...(entry.excludeFromContext ? { excludeFromContext: true } : {}),
-			...(entry.customType === "async-notify" ? { asyncNotify: true } : {}),
+			...noticeOrigin(entry.customType),
 		};
 	}
 	if (entry.type === "message") return mapMessageEntry(entry, role!);
@@ -586,6 +592,7 @@ function projectConversationWindow(
 			if (marker) Object.assign(item, compactionMetadata(marker.method, marker.trigger === "cold-resume"));
 		}
 		if (item.kind === "message" && entry.type === "message" && entry.message.role === "assistant") {
+			item.requestUsage = projectRequestUsage(entry.message);
 			const latency = turnLatencyFromMessage(entry.message);
 			if (latency) item.turnLatency = latency;
 			const caption = summaries.get(entry.message.timestamp);

@@ -82,7 +82,15 @@ async function boot(
 	let acquired = false;
 	const native: Pick<
 		NativeDesktopSession,
-		"escapeStops" | "controlState" | "acquireControl" | "cancel" | "retire" | "setRunDeadline" | "settle" | "close"
+		| "escapeStops"
+		| "controlState"
+		| "acquireControl"
+		| "cancel"
+		| "releaseControl"
+		| "retire"
+		| "setRunDeadline"
+		| "settle"
+		| "close"
 	> = {
 		escapeStops: 0,
 		controlState: () => ({ active: acquired }),
@@ -91,6 +99,9 @@ async function boot(
 			return { active: true };
 		},
 		cancel() {},
+		releaseControl() {
+			acquired = false;
+		},
 		retire() {},
 		setRunDeadline() {},
 		async settle() {
@@ -101,7 +112,12 @@ async function boot(
 		close: async () => {},
 	};
 	const toolSession = {
-		settings: Settings.isolated({ "tools.approval": { "computer.control": "allow" } }),
+		settings: Settings.isolated(),
+		getToolContext: () =>
+			({
+				hasUI: true,
+				ui: { confirm: async () => true },
+			}) as unknown as import("@oh-my-pi/pi-agent-core").AgentToolContext,
 		getEvalKernelOwnerId: () => session.studioEvalKernelOwnerId,
 	} as ToolSession;
 	const controller = new ComputerSupervisor(
@@ -121,6 +137,7 @@ async function boot(
 		cwd: process.cwd(),
 		sessionId,
 		display: "active",
+		agentCursor: false,
 		captureMaxWidth: 1280,
 		captureMaxHeight: 896,
 		takeover: "fallback",

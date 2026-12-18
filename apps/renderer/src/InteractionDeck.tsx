@@ -1,6 +1,8 @@
 import { useConversationOwner, useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ClientInteraction, InteractionResponseValue } from "@omp-studio/client-contract";
+import { DialogText } from "./composer/DialogFiles";
+import { ExtensionSearchCard } from "./deck/ExtensionSearchCard";
+import type { ClientInteraction, InteractionResponseValue, StudioClient } from "@omp-studio/client-contract";
 import { ApprovalCard } from "./deck/ApprovalCard";
 import { InteractionFailure, type InteractionFailureDetail } from "./deck/InteractionFailure";
 import { AskActions, AskBody, AskHead } from "./deck/AskCard";
@@ -53,7 +55,8 @@ export type InteractionCaption = {
   readonly meta?: string;
 };
 
-export function InteractionPrompt({ interaction, onRespond, onRefresh, disabled, caption, demo, queue, readForm }: {
+export function InteractionPrompt({ client, interaction, onRespond, onRefresh, disabled, caption, demo, queue, readForm }: {
+  client?: StudioClient | undefined;
   interaction: ClientInteraction;
   onRespond: (decision: "submit" | "cancel", value?: InteractionResponseValue) => void | Promise<boolean>;
   onRefresh?: (() => Promise<unknown>) | undefined;
@@ -122,6 +125,11 @@ export function InteractionPrompt({ interaction, onRespond, onRefresh, disabled,
     );
   }
   if (interaction.kind === "select") {
+    if (interaction.search && client) {
+      return <ExtensionSearchCard key={identity} client={client} interaction={interaction} search={interaction.search}
+        disabled={busy} retryNote={retryNote} onSelect={submit} onCancel={cancel} demo={!!demo}
+        {...(caption?.meta && { meta: caption.meta })} {...(queue && { queue })} />;
+    }
     const view = selectToAskView(interaction, zh);
     const pick = (label: string) => {
       if (busy) return;
@@ -168,7 +176,7 @@ export function InteractionPrompt({ interaction, onRespond, onRefresh, disabled,
         <PromptHead icon="pencil" title={interaction.title || (zh ? "输入" : "Input")} {...(demo === true ? { demo: true } : {})} {...(caption?.meta ? { meta: caption.meta } : {})} {...(queue ? { queue } : {})} />
         <div className="ask-body">
           {interaction.riskAcknowledgement && <p className="model-native-warning">{zh ? "登录前请阅读上面的风险说明，并输入 yes 确认。" : "Review the sign-in risk above and type yes to continue."}</p>}
-          <input className="input dk-input" value={text} onChange={(event) => setText(event.target.value)} disabled={busy} placeholder={interaction.placeholder ?? (zh ? "输入回答" : "Response")} type={interaction.secret ? "password" : "text"} />
+          <DialogText as="input" paths={!interaction.secret && !interaction.riskAcknowledgement} className="input dk-input" value={text} onText={setText} disabled={busy} placeholder={interaction.placeholder ?? (zh ? "输入回答" : "Response")} type={interaction.secret ? "password" : "text"} />
         </div>
         {retryNote}
         <AskActions {...(busy ? { disabled: true } : {})} canSubmit={interaction.riskAcknowledgement ? text.trim().toLowerCase() === "yes" : text.trim().length > 0} onCancel={cancel} onSubmit={() => submit(text)} />
@@ -182,11 +190,11 @@ export function InteractionPrompt({ interaction, onRespond, onRefresh, disabled,
         <PromptHead icon="pencil" title={interaction.title || (zh ? "编辑" : "Edit")} {...(demo === true ? { demo: true } : {})} {...(caption?.meta ? { meta: caption.meta } : {})} {...(queue ? { queue } : {})} />
         <div className="ask-body">
           {interaction.language ? <p className="muted small">{interaction.language}</p> : null}
-          <textarea
+          <DialogText as="textarea"
             className="editor-input"
             rows={6}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onText={setText}
             disabled={busy}
             aria-label={interaction.title || (zh ? "编辑内容" : "Edit content")}
           />
@@ -304,7 +312,8 @@ function liveAskValue(
   return submitSelectValue(view, answers[view.question.id] ?? NO_ASK_ANSWER, interaction.multiple);
 }
 
-export function InteractionDeck({ interaction, onRespond, onRefresh, disabled, leaving, readForm, partialAsk, externalResolution }: {
+export function InteractionDeck({ client, interaction, onRespond, onRefresh, disabled, leaving, readForm, partialAsk, externalResolution }: {
+  client?: StudioClient;
   interaction: ClientInteraction | null;
   externalResolution?: ExternalApprovalResolution | null | undefined;
   onRespond: (decision: "submit" | "cancel", value?: InteractionResponseValue) => void | Promise<boolean>;
@@ -336,7 +345,7 @@ export function InteractionDeck({ interaction, onRespond, onRefresh, disabled, l
   if (interaction === null || externalApprovalMatches(interaction, externalResolution)) {
     return <>{resolutionNotice}<div className="deck" role="region" aria-label={zh ? "待处理的审批与提问" : "Pending approvals & questions"} /></>;
   }
-  if (interaction.kind === "ask" || interaction.kind === "select") {
+  if (interaction.kind === "ask" || (interaction.kind === "select" && !interaction.search)) {
     return (
       <>{resolutionNotice}<LiveAskQueue partialAsk={partialAsk}
         key={`${owner}:${interaction.interactionId}:${interaction.leaseGeneration}`}
@@ -348,7 +357,7 @@ export function InteractionDeck({ interaction, onRespond, onRefresh, disabled, l
     );
   }
   return (
-    <>{resolutionNotice}<PromptDeckShell key={`${owner}:${interaction.interactionId}:${interaction.leaseGeneration}`} interaction={interaction} onRespond={onRespond} onRefresh={onRefresh} disabled={disabled} leaving={leaving === true} /></>
+    <>{resolutionNotice}<PromptDeckShell client={client} key={`${owner}:${interaction.interactionId}:${interaction.leaseGeneration}`} interaction={interaction} onRespond={onRespond} onRefresh={onRefresh} disabled={disabled} leaving={leaving === true} /></>
   );
 }
 
@@ -381,12 +390,14 @@ function LiveFormQueue({ interaction, readForm, onRespond, disabled, leaving }: 
 }
 
 function PromptDeckShell({
+  client,
   interaction,
   onRespond,
   onRefresh,
   disabled,
   leaving,
 }: {
+  client?: StudioClient | undefined;
   interaction: ClientInteraction;
   onRespond: (decision: "submit" | "cancel", value?: InteractionResponseValue) => void | Promise<boolean>;
   onRefresh?: (() => Promise<unknown>) | undefined;
@@ -405,7 +416,7 @@ function PromptDeckShell({
     const timer = window.setTimeout(() => setEnter(false), ASK_GENIE_MS);
     return () => window.clearTimeout(timer);
   }, [interaction.interactionId]);
-  const askLike = interaction.kind === "input" || interaction.kind === "editor";
+  const askLike = interaction.kind === "input" || interaction.kind === "editor" || interaction.kind === "select";
   const askEnter = askLike && enter && !leaving;
   const askLeave = askLike && leaving;
   return (
@@ -417,7 +428,7 @@ function PromptDeckShell({
     >
       <div className="deck-card">
         <div className="dk-stage">
-          <InteractionPrompt interaction={interaction} onRespond={onRespond} onRefresh={onRefresh} disabled={disabled || leaving} />
+          <InteractionPrompt client={client} interaction={interaction} onRespond={onRespond} onRefresh={onRefresh} disabled={disabled || leaving} />
         </div>
       </div>
     </div>

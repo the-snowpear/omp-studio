@@ -57,7 +57,7 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     return false;
   }
   if (execute.kind === "native-ui") {
-    context.onNativeUi(execute.ui, execute.ui === "scheduled-prompts" ? args.trim() : undefined);
+    context.onNativeUi(execute.ui, execute.ui === "scheduled-prompts" || execute.ui === "wrapped" ? args.trim() : undefined);
     return true;
   }
   if (command.side && execute.kind === "invoke") {

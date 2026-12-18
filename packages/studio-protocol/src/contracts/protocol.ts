@@ -24,6 +24,9 @@ import type { SessionTelemetryEvent } from "./telemetry";
 export const STUDIO_PROTOCOL_NAME = "omp-studio" as const;
 export const STUDIO_PROTOCOL_VERSION = 1 as const;
 
+/** Cold executable launch, Bridge negotiation and initial state. Per-socket authentication has its own deadline. */
+export const STUDIO_RUNTIME_READY_TIMEOUT_MS = 40_000;
+
 export interface StudioHelloRequest {
   type: "studio.hello";
   requestId: RequestId;

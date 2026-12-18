@@ -36,7 +36,7 @@ export const PREVIEW_INHERITED_FEATURE_SETTINGS: FeatureSettingRow[] = [
 
   { key: "magicKeywords.enabled", value: true, source: "default" },
   { key: "magicKeywords.chillax", value: true, source: "default" },
-  {"key": "out.enabled", "value": true, "source": "default"},
+  { key: "live.provider", value: "auto", source: "default" },
   {"key": "btw.inject", "value": false, "source": "default"},
   {"key": "composer.predictionAlternatives", "value": false, "source": "default"},
   {"key": "display.shellVisualization", "value": true, "source": "default"},

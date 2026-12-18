@@ -576,6 +576,14 @@ test("interaction payloads are bounded at the Studio protocol boundary", () => {
     }),
   );
   assert.ok(emptyOptionalText !== undefined);
+  const searchPicker = {
+    kind: "interaction.required", owner: "gui", leaseGeneration: 1,
+    request: {
+      kind: "select", interactionId: "search", commandId: "extension", title: "Search issues",
+      options: [], search: { debounceMs: 200 },
+    },
+  };
+  assert.equal(parseStudioEventEnvelope(envelope(searchPicker)).event, searchPicker);
   const askCard = parseStudioEventEnvelope(
     envelope({
       kind: "interaction.required",

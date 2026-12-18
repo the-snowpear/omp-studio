@@ -273,7 +273,7 @@ test("standalone computer worker processes retain action evidence on failure wit
 		const native = {
 			capabilities: { backend: "fake", capture: true, input: true, ax: true, globalEscape: true, screenLocked: false, displayAsleep: false },
 			screenState: { screenLocked: false, displayAsleep: false }, escapeStops: 0,
-			controlState: () => ({ active: false }), cancel() {}, retire() {}, setRunDeadline() {},
+			controlState: () => ({ active: false }), cancel() {}, releaseControl() {}, retire() {}, setRunDeadline() {},
 			holdDisplayUntilReleased() {}, releaseDisplayAwake() {}, close: async () => {},
 			listWindows: async () => [{ id: "7", app: "test", title: "Editor", width: 1, height: 1, x: 0, y: 0, focused: true }],
 			typeText: async () => ({ unconfirmed: "no receipt", focusReturn: { handedBack: false, previousPid: 21, frontPid: 34 } })

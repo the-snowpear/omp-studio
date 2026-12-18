@@ -18,4 +18,5 @@ export const MODEL_THINKING = [
   { id: "high", label: "High" },
   { id: "xhigh", label: "XHigh" },
   { id: "max", label: "Max" },
+  { id: "persistent", label: "Persistent" },
 ] as const;

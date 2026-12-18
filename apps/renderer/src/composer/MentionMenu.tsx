@@ -104,7 +104,7 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
   }
   return <div className={"cm-mention cm-mention-palette" + (picker ? " cm-skill-picker" : "")}>
     <LuxRise tone={selectedScope ?? "all"} />
-    {trigger === "@" ? <div className="cm-mention-scopes" role="tablist" aria-label={zh ? "引用分类" : "Mention categories"}>
+    {trigger === "@" && onScope ? <div className="cm-mention-scopes" role="tablist" aria-label={zh ? "引用分类" : "Mention categories"}>
       {tabs.map(category => {
         const label = category ? labels[category] : zh ? "全部" : "All";
         return <button type="button" key={category ?? "all"} role="tab" aria-selected={selectedScope === category}
@@ -136,6 +136,6 @@ export function MentionMenu({ trigger, query, items, sessionKind = "agent", acti
           </button>)}
         </Fragment>)}
     </CompletionList>
-    <div className="cm-mention-help muted tiny">{picker || added ? t("composer.skillKeys") : search ? (zh ? "↑↓ 选择 · Tab 插入 · Esc 关闭" : "↑↓ select · Tab insert · Esc close") : (zh ? "Tab / Shift+Tab 切换分类 · Backspace 返回" : "Tab / Shift+Tab switch categories · Backspace back")}{added && t("composer.skillRemoveKey")}</div>
+    <div className="cm-mention-help muted tiny">{picker || added ? t("composer.skillKeys") : search || !onScope ? (zh ? "↑↓ 选择 · Tab 插入 · Esc 关闭" : "↑↓ select · Tab insert · Esc close") : (zh ? "Tab / Shift+Tab 切换分类 · Backspace 返回" : "Tab / Shift+Tab switch categories · Backspace back")}{added && t("composer.skillRemoveKey")}</div>
   </div>;
 }

@@ -34,6 +34,53 @@ it("keeps the same closed paragraph and disclosure across late definitions and r
   expect(view.container.querySelector(".ev-msg-copy")).toBeTruthy();
 });
 
+it("renders OMP groups with Markdown, preserves the selected tab while streaming and keeps code literal", () => {
+  const start = "Before\r\n\r\n::::tabs Approach\r\n:::tab First\r\n**A**\r\n\r\n- first\r\n- nested\r\n:::\r\n:::tab Second\r\n";
+  const show = (text: string, language: "zh" | "en", streaming = false) => <I18nProvider forcedLanguage={language}>
+    <ContentView text={text} streaming={streaming} />
+  </I18nProvider>;
+  const view = render(show(start + "Part", "zh", true));
+  fireEvent.keyDown(screen.getByRole("tab", { name: "First" }), { key: "ArrowRight" });
+  expect(screen.getByRole("tabpanel").textContent).toContain("Part");
+  const next = start + "Part two\r\n:::\r\n::::\r\n\r\nAfter\n\n~~~md\n:::tip\nexample\n:::\n~~~";
+  view.rerender(show(next, "en"));
+  expect(screen.getByRole("tab", { name: "Second" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tabpanel").textContent).toContain("Part two");
+  expect(screen.getByText("After")).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "First" }));
+  expect(screen.getByRole("tabpanel").querySelector("strong")?.textContent).toBe("A");
+  expect(within(screen.getByRole("tabpanel")).getAllByRole("listitem")).toHaveLength(2);
+  expect(view.container.querySelector(".md-callout")).toBeNull();
+});
+
+it("anchors directives to their actual line after a leading newline and inside a group", () => {
+  const text = "\r\n:::tabs\r\n\r\n  :::tab Overview\r\n\r\n**visible**\r\n  :::\r\n\r\n  :::tab More\r\nextra\r\n  :::\r\n:::\r\n\r\nAfter";
+  const view = render(<ContentView text={text} />);
+  expect(screen.getByRole("tabpanel").querySelector("strong")?.textContent).toBe("visible");
+  fireEvent.click(screen.getByRole("tab", { name: "More" }));
+  expect(screen.getByRole("tabpanel").textContent).toContain("extra");
+  expect(screen.getByText("After")).toBeTruthy();
+  expect(view.container.textContent).not.toContain(":::");
+});
+
+it("groups implicit sibling cards, nested lists, collapsible evidence and localized callouts without enabling raw HTML", () => {
+  const text = ":::card A\nfirst\n:::\n\n:::card B\nsecond\n:::\n\n:::insight\n[INFERENCE] <script>x()</script>\n:::\n\n:::tree\n- src/\n  - index.ts\n:::\n\n:::details\nprivate evidence\n:::";
+  const page = (lang: "zh" | "en") => <I18nProvider forcedLanguage={lang}><ContentView text={text} /></I18nProvider>;
+  const view = render(page("zh"));
+  expect(view.container.querySelectorAll(".md-cards > .md-card")).toHaveLength(2);
+  expect(view.container.querySelector(".md-tree li li")?.textContent).toContain("index.ts");
+  expect(view.container.querySelector("script")).toBeNull();
+  expect(view.container.querySelector(".md-inference")?.textContent).toBe("[INFERENCE]");
+  const details = view.container.querySelector("details")!;
+  details.open = true;
+  expect(screen.getByText("洞察")).toBeTruthy();
+  view.rerender(page("en"));
+  expect(screen.getByText("Insight")).toBeTruthy();
+  expect(screen.getByText("Details").closest("details")?.open).toBe(true);
+  view.rerender(page("zh"));
+  expect(screen.getByText("详情").closest("details")?.open).toBe(true);
+});
+
 it("scopes repeated footnote references and backlinks to each mounted message", () => {
   const view = render(<><ContentView text={contentCorpus.references} /><ContentView text={contentCorpus.references} /></>);
   const notes = view.container.querySelectorAll(".md-footnotes");

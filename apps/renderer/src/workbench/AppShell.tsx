@@ -1,3 +1,4 @@
+import { WrappedDialog } from "../usage/WrappedDialog";
 import { NEXT_MODE_KEY } from "../composer/turnSettings";
 import { supportsWorkbenchReads } from "../workbenchRead";
 import { CHAT_WORKSPACE_ID, type ChatSystemPromptConfig, type SessionKind } from "@omp-studio/client-contract";
@@ -398,7 +399,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       key = createDraftId();
       composerDraftBook.deleteDraft(previousKey);
       if (current) {
-        mdi!.store.updateDocument(current.id, { ref: { ...current.ref, draftId: key, workspaceId }, title: draftTitlePreview(sanitizeDraftSnapshot(draft).text) ?? t("conversation.newChat") });
+        mdi!.store.updateDocument(current.id, { ref: { ...current.ref, draftId: key, workspaceId }, title: draftTitlePreview(sanitizeDraftSnapshot(draft)) ?? t("conversation.newChat") });
       } else commitDockSelection({ ...dockScope, session: `draft:${key}` });
     }
     composerDraftBook.set(key, draft, {
@@ -680,6 +681,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     setOmpMenuOpen((value) => (value ? false : value));
   }, [scope, railCollapsed]);
   const [dialog, setDialog] = useOwnerState<ShellDialog | null>(scope, null);
+  const [wrappedYear, setWrappedYear] = useOwnerState<string | null>(scope, null);
   /** 归档确认仅在偏好开启且不处于共享免提示期时显示。 */
   const [archivePending, setArchivePending] = useOwnerState<ArchivePending | null>(scope, null);
   const [archiveSuppressChecked, setArchiveSuppressChecked] = useOwnerState(scope, true);
@@ -854,7 +856,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const btwOnBranchedRef = useOwnerRef<(sessionId: string) => Promise<boolean>>(scope, async () => false);
   const btwSession = useBtwSession({
     ...(btwTargetId ? { sessionId: btwTargetId } : {}),
-    targetActive: !btwTargetId || btwTargetId === snapshot?.sessionId,
+    targetActive: previewMode.preview || (!creatingSession && btwTargetId === snapshot?.sessionId),
     prepareTarget: prepareBtwTarget,
     snapshot: previewMode.preview
       ? previewBtwSnapshot(btwDemoRound, zh)
@@ -2146,7 +2148,9 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     }));
   }, [client, go, navigationGate, onNewThread, previewMode.preview, runSessionCreate, workspaceActionQueue, beginDockDraft, selectedProject?.id, state.model.workspaces?.activeWorkspaceId, mdi?.store, mdi?.view?.id, mdi?.document.id, dock.store, terminalStore, t, reuseEmptyDraft, executionTarget.id, newPureChat, chatAvailable, pureChat, state.model.workspaces, expandProject]);
 
+  const wrappedAvailable = previewMode.preview || (runtime?.status === "connected" && snapshot?.sessionId && can("stats.wrapped.read"));
   const applySlashUi = (ui: SlashNativeUi, args?: string): void => {
+    if (ui === "wrapped") { setWrappedYear(args ?? ""); return; }
     if (ui === "settings") { go("settings"); return; }
     if (ui === "model-config") { go("model-config"); return; }
     if (ui === "capabilities-mcp") { setCapIntent("mcp"); go("capabilities"); return; }
@@ -3737,6 +3741,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           <DeferredPanel key={pageRoute}>
           {pageRoute === "home" ? (
             <HomePage
+              {...(wrappedAvailable ? { onOpenWrapped: () => setWrappedYear("") } : {})}
               {...(chatAvailable ? { onNewPureChat: newPureChat } : {})}
               {...(runtime ? { runtime } : {})}
               {...(snapshot ? { snapshot } : {})}
@@ -4087,6 +4092,11 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           onConfirm={deleteManagedArtifacts => { void sessionAction(() => confirmSidebarDelete(deleteManagedArtifacts)); }}
           onCancel={() => { if (!sidebarDeleteBusy.current) setSidebarDelete(null); }}
         />
+      ) : null}
+      {wrappedYear !== null && (!mdi || mdi.active) ? (
+        <WrappedDialog key={`${previewMode.preview}:${snapshot?.sessionId}`} client={client}
+          sessionId={wrappedAvailable ? snapshot?.sessionId : undefined}
+          initialYear={wrappedYear} onClose={() => setWrappedYear(null)} />
       ) : null}
       {dialog ? (
         <div className="modal-backdrop" role="presentation" onMouseDown={() => setDialog(null)}>

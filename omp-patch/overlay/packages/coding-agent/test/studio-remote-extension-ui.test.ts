@@ -202,6 +202,49 @@ describe("WP-041 Studio Remote Extension UI", () => {
 		});
 		await expect(denied).rejects.toThrow("does not accept images");
 	});
+	test("search cancels superseded lookups, pages using a private cursor and returns the exact selected value", async () => {
+		const { port, gateway } = fixture();
+		setStudioThreadInteraction(gateway);
+		try {
+			const ui = createDefaultToolUiContext("s")!;
+			const selected = { privateId: "private-value" };
+			let old: AbortSignal | undefined;
+			const choice = ui.searchSelect!("Choose an issue", {
+				direct: query => (query === "12" ? [{ label: "Issue 12", value: { privateId: "direct" } }] : []),
+				search: async (query, cursor, signal) => {
+					if (query === "old") {
+						old = signal;
+						await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+					}
+					return cursor === "private-cursor"
+						? { items: [{ label: "Issue 12", value: selected, icon: "file" }] }
+						: { items: [{ label: "Another issue", value: { privateId: "other" } }], next: "private-cursor" };
+				},
+			});
+			const pending = port.pending()!;
+			const input = {
+				kind: "interaction.search.read",
+				sessionId: "s",
+				interactionId: pending.request.interactionId,
+				leaseGeneration: pending.leaseGeneration,
+				query: "12",
+			} as const;
+			const first = gateway.readSearch({ ...input, query: "old" }).catch(() => undefined);
+			const page = await gateway.readSearch(input);
+			expect(old?.aborted).toBe(true);
+			expect(await first).toBeUndefined();
+			expect(page.options.map(option => option.label)).toEqual(["Issue 12", "Another issue"]);
+			const next = await gateway.readSearch({ ...input, more: true });
+			expect(JSON.stringify([page, next, pending])).not.toContain("private-");
+			expect(next.options[0]?.icon).toBe("file");
+			respond(port, next.options[0]!.id);
+			expect(await choice).toBe(selected);
+		} finally {
+			setStudioThreadInteraction(undefined);
+			gateway.unbind(port);
+		}
+	});
+
 	test("select maps labels to remote option ids and back; Other keeps the custom-input id", async () => {
 		const { port, gateway, opened } = fixture();
 		const ui = new StudioRemoteExtensionUiContext(gateway, "studio-tool:call-1");

@@ -107,6 +107,14 @@ async function formatter() {
   }
 }
 
+// Keep shared runtime values explicit. Other constants used only in types become type aliases.
+const sharedConstants = new Map([
+  ["protocol.ts", /^STUDIO_RUNTIME_READY_TIMEOUT_MS$/u],
+  ["state.ts", /^SESSION_THINKING_(LEVELS|SELECTORS)$/u],
+  ["feature-settings.ts", /^FEATURE_SETTING_KEYS$/u],
+  ["conversation.ts", /^(?:CONVERSATION_LIMITS|CONTENT_PARTS|READ_BLOCK_.*_ENCODED_BYTES)$/u],
+]);
+
 export async function buildStudioProtocolMirrors(contractsDirectory = sourceDirectory, format = null) {
   const files = (await readdir(contractsDirectory)).filter(file => file.endsWith(".ts")).sort();
   const program = ts.createProgram(files.map(file => join(contractsDirectory, file)), { target: ts.ScriptTarget.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler });
@@ -118,8 +126,8 @@ export async function buildStudioProtocolMirrors(contractsDirectory = sourceDire
     // The Runtime and Host use the same pure projections for persisted native messages.
     const statements = sourceFile.statements.filter(statement => retainedStatement(statement) ||
       ((file === "transcript-budget.ts" || file === "transcript-projection.ts") && (ts.isFunctionDeclaration(statement) || ts.isVariableStatement(statement))) ||
-      (file === "conversation.ts" && ts.isVariableStatement(statement) && statement.declarationList.declarations.every(
-        declaration => /^(?:CONVERSATION_LIMITS|CONTENT_PARTS|READ_BLOCK_.*_ENCODED_BYTES)$/u.test(declaration.name.getText(sourceFile)))) ||
+      (ts.isVariableStatement(statement) && statement.declarationList.declarations.every(
+        declaration => sharedConstants.get(file)?.test(declaration.name.getText(sourceFile)))) ||
       (ts.isFunctionDeclaration(statement) && (file === "work-tape.ts" ||
         (file === "conversation.ts" && (statement.name?.text === "turnLatencyFromMessage" || statement.name?.text === "sessionExecutionText")))));
     const values = new Set(statements.flatMap(statement =>

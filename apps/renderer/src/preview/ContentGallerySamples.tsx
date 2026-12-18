@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SearchPicker } from "../deck/ExtensionSearchCard";
 import { GraphicPreview } from "../graphics/GraphicPreview";
 import { useI18n } from "../i18n";
 import { ContentView } from "../content";
@@ -92,6 +93,25 @@ function getResourceSamples(zh: boolean) {
   ].join("\n\n");
 }
 
+async function searchPullRequests(query: string, more: boolean) {
+  const rows = [
+    { id: "#41", description: "workbench/keep-branch-drafts" },
+    { id: "#58", description: "fix/workspace-filter" },
+    { id: "#73", description: "feat/export-transcripts" },
+  ].filter(({ id, description }) => `${id} ${description}`.includes(query.toLowerCase()));
+  return {
+    options: rows.slice(more ? 2 : 0, more ? undefined : 2).map(row => ({ ...row, label: row.id, icon: "pull-request" })),
+    more: !more && rows.length > 2,
+  };
+}
+
+function SearchSample({ zh }: { zh: boolean }) {
+  const [selected, setSelected] = useState<string>();
+  return <SearchPicker title={zh ? "选择合并请求" : "Choose a pull request"} read={searchPullRequests} demo disabled={false}
+    search={{ debounceMs: 250 }} onSelect={setSelected} onCancel={() => setSelected(undefined)}
+    retryNote={selected && <p className="extension-search-note">{zh ? "已选择" : "Selected"} {selected}</p>} />;
+}
+
 function UserSample({ zh }: { zh: boolean }) {
   const [pending, setPending] = useState(true);
   return <div className="ev ev-user" data-item-id="content-gallery-user">
@@ -143,6 +163,10 @@ export function ContentGallerySamples() {
       <ContentView preset="demo-preview" text={getDocumentSamples(zh)} />
       <ContentView preset="demo-preview" text={getTableSample(zh)} />
       <ContentView preset="demo-preview" text={getDetailsSample(zh)} />
+      <ContentView preset="demo-preview" text={zh
+        ? "::::tabs 对比结果\n:::tab 检查\n:::steps\n- ✓ 解析文档\n- ✓ 保留草稿\n- ○ 复核变更\n:::\n:::\n:::tab 用量\n:::stats\n- **31** · 模型请求\n- **92%** · 缓存命中率\n:::\n:::\n::::"
+        : "::::tabs Comparison\n:::tab Checks\n:::steps\n- ✓ Parse document\n- ✓ Preserve draft\n- ○ Review changes\n:::\n:::\n:::tab Usage\n:::stats\n- **31** · Requests\n- **92%** · Cache hits\n:::\n:::\n::::"} />
+      <SearchSample zh={zh} />
     </div>
     <UserSample zh={zh} />
     <div className="ev ev-assistant" data-item-id="content-gallery-resources">

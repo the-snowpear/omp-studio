@@ -1,8 +1,8 @@
 diff --git a/packages/coding-agent/src/async/job-manager.ts b/packages/coding-agent/src/async/job-manager.ts
-index a7021b4ebf..5e2488a941 100644
+index caf9207e0b..29727c88a2 100644
 --- a/packages/coding-agent/src/async/job-manager.ts
 +++ b/packages/coding-agent/src/async/job-manager.ts
-@@ -111,6 +111,16 @@ export class AsyncJobError extends Error {
+@@ -120,6 +120,16 @@ export class AsyncJobError extends Error {
  
  /** Progress metadata retained for renderers and multimodal completion delivery. */
  export interface AsyncJobDetails extends Record<string, unknown> {
@@ -19,7 +19,7 @@ index a7021b4ebf..5e2488a941 100644
  	/** Images recovered from command output, independent of text truncation. */
  	images?: ImageContent[];
  	/** Tool output metadata needed when a completion is delivered or recovered later. */
-@@ -158,6 +168,7 @@ export interface EvictedJob {
+@@ -167,6 +177,7 @@ export interface EvictedJob {
  }
  
  export interface AsyncJob {
@@ -27,7 +27,7 @@ index a7021b4ebf..5e2488a941 100644
  	readonly generation: number;
  	origin?: AsyncJobOrigin;
  	holdsRun?: boolean;
-@@ -261,6 +272,8 @@ export interface AsyncJob {
+@@ -283,6 +294,8 @@ export interface AsyncJob {
  export interface AsyncJobProcess {
  	/** Stable PID of a lone external eligible for service adoption, never a pipeline stage. */
  	readonly adoptablePid?: number;
@@ -36,7 +36,7 @@ index a7021b4ebf..5e2488a941 100644
  	/** Full command line; the job label is cut to 120 characters. */
  	readonly command: string;
  	/** Directory the command started in. */
-@@ -382,6 +395,7 @@ export interface AsyncJobReapResult {
+@@ -409,6 +422,7 @@ export interface AsyncJobReapResult {
  }
  
  export interface AsyncJobRegisterOptions {
@@ -44,7 +44,7 @@ index a7021b4ebf..5e2488a941 100644
  	/** Inherit the executing launcher's live owner on the registry thread, including a concurrent handoff. */
  	parentJob?: Pick<AsyncJob, "id" | "generation">;
  	origin?: AsyncJobOrigin;
-@@ -728,6 +742,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
+@@ -761,6 +775,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
  		return Math.max(1, Math.floor(value ?? DEFAULT_MAX_RUNNING_JOBS));
  	}
  
@@ -55,7 +55,7 @@ index a7021b4ebf..5e2488a941 100644
  	/** True when the running-job count has reached the configured cap. */
  	get atCapacity(): boolean {
  		return this.availableSlots === 0;
-@@ -810,6 +828,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
+@@ -843,6 +861,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
  			generation: this.#nextGeneration++,
  			status: "running",
  			startTime,
@@ -452,7 +452,7 @@ index 1dcc5002bd..99b7bc9b1a 100644
 -	return { sha, subject, paths, parent, amended: base ?? undefined, indexNotes };
  }
 diff --git a/packages/coding-agent/src/commit/selective/draft.ts b/packages/coding-agent/src/commit/selective/draft.ts
-index c46b56aeb2..b1444637be 100644
+index eab501f31c..dbc5ba971f 100644
 --- a/packages/coding-agent/src/commit/selective/draft.ts
 +++ b/packages/coding-agent/src/commit/selective/draft.ts
 @@ -96,7 +96,59 @@ export type SelectedChange =
@@ -605,8 +605,8 @@ index c46b56aeb2..b1444637be 100644
  function actorName(actor: string): string {
  	switch (actor) {
  		case PRE:
-@@ -487,7 +614,7 @@ async function loadFile(
- 	journal: ChangeJournal | null,
+@@ -519,7 +646,7 @@ async function loadFile(
+ 	reachable: (file: string) => Promise<boolean>,
  	signal?: AbortSignal,
  ): Promise<FileChange | PendingFile | "skip" | undefined> {
 -	const absolute = path.join(root, file);
@@ -614,7 +614,7 @@ index c46b56aeb2..b1444637be 100644
  	if (head.mode === "160000") {
  		const stat = await fs.lstat(absolute).catch(error => {
  			if (!isEnoent(error)) throw error;
-@@ -510,6 +637,8 @@ async function loadFile(
+@@ -542,6 +669,8 @@ async function loadFile(
  			wholeSelected: false,
  			editors: [],
  			counts: { added: 0, removed: 0 },
@@ -623,7 +623,7 @@ index c46b56aeb2..b1444637be 100644
  		};
  	}
  	let workBytes: Uint8Array | null = null;
-@@ -536,6 +665,8 @@ async function loadFile(
+@@ -570,6 +699,8 @@ async function loadFile(
  		wholeSelected: false,
  		editors: [...new Set(records.map(record => record.agent))],
  		counts: { added: 0, removed: 0 },
@@ -632,7 +632,7 @@ index c46b56aeb2..b1444637be 100644
  	};
  	// Freeze the captured bytes, not a rendered patch: drafts retain only a blob id,
  	// and selected paths render from the object database when the commit is built.
-@@ -588,7 +719,16 @@ async function loadFile(
+@@ -622,7 +753,16 @@ async function loadFile(
  			const snapshotLines = (text: string | null) => toLines(text === null ? null : decoder.decode(cleaned[next++]));
  			const headText = headBytes === null ? null : decodeText(headBytes);
  			const workText = gitForm === null ? null : decodeText(gitForm);
@@ -650,7 +650,7 @@ index c46b56aeb2..b1444637be 100644
  			if (headText === workText) return head.mode === mode ? undefined : whole("mode", gitForm);
  			const headLines = toLines(headText);
  			const workLines = toLines(workText);
-@@ -678,7 +818,7 @@ function formatCounts(counts: Counts): string {
+@@ -712,7 +852,7 @@ function formatCounts(counts: Counts): string {
  
  /** One agent tree's proposed commit; see the module docs. */
  export class Draft {
@@ -659,7 +659,7 @@ index c46b56aeb2..b1444637be 100644
  	readonly root: string;
  	/** HEAD commit the draft was computed against; `null` before the first commit. */
  	readonly head: string | null;
-@@ -695,6 +835,9 @@ export class Draft {
+@@ -729,6 +869,9 @@ export class Draft {
  	/** Characters of file text the draft holds (each changed file's HEAD and worktree content); the `commit` prelude budgets its kept drafts by it. */
  	readonly textChars: number;
  	#files: FileChange[];
@@ -669,7 +669,7 @@ index c46b56aeb2..b1444637be 100644
  
  	constructor(init: DraftInit) {
  		this.root = init.root;
-@@ -717,6 +860,179 @@ export class Draft {
+@@ -751,6 +894,179 @@ export class Draft {
  		return this.#files.map(file => file.path);
  	}
  
@@ -849,7 +849,7 @@ index c46b56aeb2..b1444637be 100644
  	/** Exact content to commit per path with anything selected. */
  	selection(): SelectedChange[] {
  		const changes: SelectedChange[] = [];
-@@ -764,6 +1080,7 @@ export class Draft {
+@@ -798,6 +1114,7 @@ export class Draft {
  	 * Report unmatched targets. @throws if none match, leaving the selection unchanged.
  	 */
  	only(globs: readonly string[]): string {
@@ -857,7 +857,7 @@ index c46b56aeb2..b1444637be 100644
  		if (globs.length === 0) throw new Error("Name at least one path or glob to keep.");
  		const keep = new Set<FileChange>();
  		const unmatched: string[] = [];
-@@ -782,11 +1099,13 @@ export class Draft {
+@@ -816,11 +1133,13 @@ export class Draft {
  			file.wholeSelected = false;
  			dropped++;
  		}
@@ -871,7 +871,7 @@ index c46b56aeb2..b1444637be 100644
  		if (target.path === undefined && target.grep === undefined) {
  			throw new Error("Name a path, units, or grep pattern.");
  		}
-@@ -830,6 +1149,7 @@ export class Draft {
+@@ -864,6 +1183,7 @@ export class Draft {
  		if (pattern && touched === 0 && !plans.some(plan => plan.ops !== "whole")) {
  			throw new Error(`No change line matches /${target.grep}/.`);
  		}
@@ -1048,7 +1048,7 @@ index 1a7d38ff3d..26b670636f 100644
  	 * One line on what a command's job does and when it ends, written by the
  	 * cheap model once the job has run a while; `undefined` until then, for a
 diff --git a/packages/coding-agent/src/modes/controllers/command-controller.ts b/packages/coding-agent/src/modes/controllers/command-controller.ts
-index fe92bc0e85..c4af89c7b1 100644
+index f8b39f92f1..55b64743c3 100644
 --- a/packages/coding-agent/src/modes/controllers/command-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/command-controller.ts
 @@ -1,3 +1,4 @@
@@ -1056,7 +1056,7 @@ index fe92bc0e85..c4af89c7b1 100644
  import * as fs from "node:fs/promises";
  import * as os from "node:os";
  import * as path from "node:path";
-@@ -2213,6 +2214,29 @@ export class CommandController {
+@@ -2291,6 +2292,29 @@ export class CommandController {
  	 * Follow-ups queued behind the request wait in `compactionQueuedMessages` and flush once it ends.
  	 */
  	runYieldCompaction(): Promise<void> {
@@ -1087,10 +1087,10 @@ index fe92bc0e85..c4af89c7b1 100644
  			this.#yieldCompactionWatcher = undefined;
  		});
 diff --git a/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts b/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts
-index fd35b72257..f340b77eb0 100644
+index 97c3b07fb3..50907cc7a9 100644
 --- a/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts
-@@ -47,7 +47,7 @@ const NON_WORD = /[^\p{L}\p{N}]+/gu;
+@@ -29,7 +29,7 @@ import {
   * `excludeFromContext`) land after the turn without changing what the user would reply to. So does
   * the eval runtime snapshot, which a resumed session appends after its transcript at startup.
   */
@@ -1099,7 +1099,7 @@ index fd35b72257..f340b77eb0 100644
  	const messages = session.messages;
  	for (let i = messages.length - 1; i >= 0; i--) {
  		const message = messages[i];
-@@ -82,7 +82,13 @@ interface Prediction {
+@@ -64,7 +64,13 @@ interface Prediction {
  	rank: number | undefined;
  }
  
@@ -1113,8 +1113,8 @@ index fd35b72257..f340b77eb0 100644
 +}
  
  /**
-  * Normalize a prediction reply to the single line the composer shows, or
-@@ -173,6 +179,9 @@ export class ComposerPredictionController {
+  * Composer predictions: once a turn completes, run an ephemeral side turn on
+@@ -90,6 +96,9 @@ export class ComposerPredictionController {
  		this.#meterProvider = options.meterProvider;
  	}
  
@@ -1124,7 +1124,7 @@ index fd35b72257..f340b77eb0 100644
  	/** The prediction's alternatives for the conversation as it stands now, most likely first, if one is ready. */
  	get choices(): readonly string[] | undefined {
  		const prediction = this.#prediction();
-@@ -185,7 +194,8 @@ export class ComposerPredictionController {
+@@ -102,7 +111,8 @@ export class ComposerPredictionController {
  		this.cancel();
  		if (!cfgComposerPredictions.get(this.#ctx.settings) || this.#ctx.focusedAgentId !== undefined) return;
  		const session = this.#ctx.viewSession;
@@ -1134,7 +1134,7 @@ index fd35b72257..f340b77eb0 100644
  		const branch = session.sessionManager.getBranch();
  		for (let index = branch.length - 1; index >= 0; index--) {
  			const entry = branch[index]!;
-@@ -259,7 +269,13 @@ export class ComposerPredictionController {
+@@ -176,7 +186,13 @@ export class ComposerPredictionController {
  		// prediction), and a compaction would rewrite the history the prediction reads: skip the
  		// billed request either way.
  		const model = session.model;
@@ -1150,10 +1150,10 @@ index fd35b72257..f340b77eb0 100644
  		this.#abort = abort;
  		const source: PredictionSource = {
 diff --git a/packages/coding-agent/src/modes/controllers/tan-command-controller.ts b/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
-index 3adf55ab80..c8880e1efb 100644
+index 15804ccc78..1a4b93dd43 100644
 --- a/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
-@@ -84,7 +84,7 @@ function tanNameFromTitle(title: string): string | undefined {
+@@ -85,7 +85,7 @@ function tanNameFromTitle(title: string): string | undefined {
   * The small model's name for a tan, from its request and the parent's latest
   * turns; `undefined` when it names none, fails, or misses {@link TAN_NAME_TIMEOUT_MS}.
   */
@@ -1162,7 +1162,7 @@ index 3adf55ab80..c8880e1efb 100644
  	const timeout = AbortSignal.timeout(TAN_NAME_TIMEOUT_MS);
  	try {
  		const context = tanNameContext(work, session.messages);
-@@ -101,7 +101,7 @@ async function generateTanName(session: AgentSession, work: string): Promise<str
+@@ -102,7 +102,7 @@ async function generateTanName(session: AgentSession, work: string): Promise<str
   * Publish a finished tan's report as its `<id>.md` in `dir`, which `agent://<id>` serves as a
   * subagent's output; `false` when the write failed or the tan was cancelled during it.
   */
@@ -1172,7 +1172,7 @@ index 3adf55ab80..c8880e1efb 100644
  	try {
  		// A message output has no sidecar; an orphan `<id>.json` left beside it would
 diff --git a/packages/coding-agent/src/modes/interactive-mode.ts b/packages/coding-agent/src/modes/interactive-mode.ts
-index 9c4a236908..d67a1e8458 100644
+index c609115120..1036f2c118 100644
 --- a/packages/coding-agent/src/modes/interactive-mode.ts
 +++ b/packages/coding-agent/src/modes/interactive-mode.ts
 @@ -1,3 +1,11 @@
@@ -1187,7 +1187,7 @@ index 9c4a236908..d67a1e8458 100644
  /**
   * Interactive mode for the coding agent.
   * Handles TUI rendering and user interaction, delegating business logic to AgentSession.
-@@ -170,6 +178,7 @@ import type { LspStartupServerInfo } from "../tools";
+@@ -188,6 +196,7 @@ import type { LspStartupServerInfo } from "../tools";
  import { listPlanFiles, readPlanFile, resolvePlanFilePath } from "../plan-mode/plan-files";
  import { resolveToCwd } from "../tools/path-utils";
  import type { StreamFrameSource } from "../stream/paint-encoder";
@@ -1195,7 +1195,7 @@ index 9c4a236908..d67a1e8458 100644
  import { StreamPublisher } from "../stream/publisher";
  import { newRecordingPath, SessionRecorder } from "../stream/recording";
  import { StreamRedactor } from "../stream/redactor";
-@@ -789,6 +798,7 @@ type PlanPreModelState = {
+@@ -824,6 +833,7 @@ type PlanPreModelState = {
  };
  
  export class InteractiveMode implements InteractiveModeContext {
@@ -1203,7 +1203,7 @@ index 9c4a236908..d67a1e8458 100644
  	#ownsStartedUi: boolean;
  	#ownsTerminalChrome = false;
  	session: AgentSession;
-@@ -853,6 +863,7 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -889,6 +899,7 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  	todoExpanded = false;
  	planModeEnabled = false;
@@ -1211,7 +1211,7 @@ index 9c4a236908..d67a1e8458 100644
  	goalModeEnabled = false;
  	goalModePaused = false;
  	vibeModeEnabled = false;
-@@ -885,6 +896,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -923,6 +934,10 @@ export class InteractiveMode implements InteractiveModeContext {
  	#loopConditionAbort: AbortController | undefined;
  	#loopAutoSubmitTimer: NodeJS.Timeout | undefined;
  	#pendingLoopIterations = 0;
@@ -1222,7 +1222,7 @@ index 9c4a236908..d67a1e8458 100644
  	#todoAutoClearTimer: NodeJS.Timeout | undefined;
  	#todoAutoClearGeneration = 0;
  	readonly #judgmentBatchProgressClearTimers = new Map<string, NodeJS.Timeout>();
-@@ -1456,7 +1471,9 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1519,7 +1534,9 @@ export class InteractiveMode implements InteractiveModeContext {
  	#planReviewAnnotationStateBySubmission = new WeakMap<SubmittedUserInput, string>();
  	readonly lspServers: LspStartupServerInfo[] | undefined = undefined;
  	mcpManager?: MCPManager;
@@ -1231,9 +1231,9 @@ index 9c4a236908..d67a1e8458 100644
 +
 +	/** The open Codex reset celebration; one at a time. */
  	#fireworks: OverlayHandle | undefined;
- 	readonly #btwController: BtwController;
- 	readonly #tanCommandController: TanCommandController;
-@@ -1688,12 +1705,14 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	/** Wrapped report load in flight (startup offer or `/wrapped`); aborted on replacement and `stop()`. */
+ 	#wrappedLoad: AbortController | undefined;
+@@ -1765,12 +1782,14 @@ export class InteractiveMode implements InteractiveModeContext {
  	constructor(
  		session: AgentSession,
  		version: string,
@@ -1249,8 +1249,8 @@ index 9c4a236908..d67a1e8458 100644
  	) {
  		this.session = session;
  		this.sessionManager = session.sessionManager;
-@@ -1723,6 +1742,9 @@ export class InteractiveMode implements InteractiveModeContext {
- 		);
+@@ -1816,6 +1835,9 @@ export class InteractiveMode implements InteractiveModeContext {
+ 		}
  		this.#eventBus = eventBus;
  		this.#subagentEventBus = subagentEventBus;
 +		this.#loopControl = loopControl;
@@ -1259,7 +1259,7 @@ index 9c4a236908..d67a1e8458 100644
  		if (eventBus) {
  			this.#eventBusUnsubscribers.push(
  				eventBus.on(LSP_STARTUP_EVENT_CHANNEL, data => {
-@@ -2043,6 +2065,26 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -2137,6 +2159,28 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.#frame.dictation.set(enabled ? (this.#sttController?.state ?? "idle") : undefined);
  		syncDictation(cfgSttEnabled.get(settings));
  		this.#eventBusUnsubscribers.push(cfgSttEnabled.listen(settings, syncDictation));
@@ -1280,13 +1280,15 @@ index 9c4a236908..d67a1e8458 100644
 +		this.goalModeEnabled = state.goal?.status === "active";
 +		this.goalModePaused = state.goal?.status === "paused";
 +		this.vibeModeEnabled = state.vibe?.enabled === true;
++		this.preciseModeEnabled = state.precise?.enabled === true;
++		this.#updatePreciseModeStatus();
 +		this.#updatePlanModeStatus();
 +		this.#updateGoalModeStatus();
 +		this.#updateVibeModeStatus();
  	}
  
  	#attachStatusLine(): void {
-@@ -2929,6 +2971,7 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -3051,6 +3095,7 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	#scheduleLoopAutoSubmit(): void {
@@ -1294,7 +1296,7 @@ index 9c4a236908..d67a1e8458 100644
  		this.#cancelLoopAutoSubmit();
  		if (!this.loopModeEnabled || !this.loopPrompt || this.#isShuttingDown) return;
  		const prompt = this.loopPrompt;
-@@ -3142,7 +3185,21 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -3267,7 +3312,21 @@ export class InteractiveMode implements InteractiveModeContext {
  		this.#notifyModeChanged();
  	}
  
@@ -1307,16 +1309,16 @@ index 9c4a236908..d67a1e8458 100644
 +		this.#syncLoopModeStatus();
 +	}
 +
- 	disableLoopMode(message = "Loop mode disabled."): void {
+ 	disableLoopMode(message?: string): void {
 +		if (this.#loopControl !== undefined) {
 +			const wasEnabled = this.#loopControl.disable().disabled;
-+			if (wasEnabled) this.showStatus(message);
++			if (wasEnabled) this.showStatus(message ?? "Loop mode disabled.", message ? undefined : feedback.state);
 +			return;
 +		}
  		const wasEnabled = this.loopModeEnabled;
  		this.loopModeEnabled = false;
  		this.loopModePaused = false;
-@@ -3156,6 +3213,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -3284,6 +3343,10 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	setLoopPrompt(prompt: string): void {
@@ -1327,7 +1329,7 @@ index 9c4a236908..d67a1e8458 100644
  		if (!this.loopModeEnabled) return;
  		// A manual submit supersedes the pending gate, which was checking the previous iteration.
  		this.#abortLoopCondition();
-@@ -3171,6 +3232,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -3299,6 +3362,10 @@ export class InteractiveMode implements InteractiveModeContext {
  
  	/** Pause without exiting: the next submitted prompt becomes the loop prompt and resumes iteration. */
  	pauseLoop(): void {
@@ -1338,7 +1340,7 @@ index 9c4a236908..d67a1e8458 100644
  		this.loopPrompt = undefined;
  		this.loopModePaused = true;
  		this.#cancelLoopAutoSubmit();
-@@ -3179,6 +3244,28 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -3307,6 +3374,21 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async handleLoopCommand(args = ""): Promise<string | undefined> {
@@ -1354,20 +1356,13 @@ index 9c4a236908..d67a1e8458 100644
 +				return parsed.prompt;
 +			}
 +			this.#loopControl.enableFromConfig(undefined, parsed.limit, parsed.condition);
-+			const limitSuffix = parsed.limit ? ` Limited to ${describeLoopLimit(parsed.limit)}.` : "";
-+			const remaining = this.#loopControl.limitState();
-+			const remainingSuffix = remaining ? ` ${describeLoopLimitRuntime(remaining)}.` : "";
-+			const conditionSuffix = parsed.condition ? ` Continuing ${describeLoopCondition(parsed.condition)}.` : "";
-+			const tail = parsed.prompt ? "Repeating it after each turn." : "Your next prompt will repeat after each turn.";
-+			this.showStatus(
-+				`Loop mode enabled.${limitSuffix}${remainingSuffix}${conditionSuffix} ${tail} Esc cancels the current iteration; /loop again to disable.`,
-+			);
++			this.showStatus("Loop mode enabled.", feedback.state);
 +			return parsed.prompt;
 +		}
  		const parsed = parseLoopArgs(args);
  		if (typeof parsed === "string") {
  			this.showError(parsed);
-@@ -4662,7 +4749,7 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -4859,7 +4941,7 @@ export class InteractiveMode implements InteractiveModeContext {
  
  	/** Enter plan mode when `plan.defaultOnStartup` applies (launch and `/new`). */
  	async #applyPlanModeDefault(): Promise<void> {
@@ -1376,7 +1371,7 @@ index 9c4a236908..d67a1e8458 100644
  			await this.#enterPlanMode();
  		}
  	}
-@@ -5505,6 +5592,33 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5693,6 +5775,33 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async handlePlanModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
@@ -1410,7 +1405,7 @@ index 9c4a236908..d67a1e8458 100644
  		if (this.goalModeEnabled || this.goalModePaused) {
  			this.showWarning("Exit goal mode first.");
  			return false;
-@@ -5575,6 +5689,32 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5769,6 +5878,32 @@ export class InteractiveMode implements InteractiveModeContext {
  	 * context; exiting restores the previous toolset and kills every worker session.
  	 */
  	async handleVibeModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
@@ -1443,7 +1438,29 @@ index 9c4a236908..d67a1e8458 100644
  		if (this.vibeModeEnabled) {
  			await this.#exitVibeMode();
  			return false;
-@@ -5726,7 +5866,11 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5941,6 +6076,10 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	}
+ 
+ 	async #enterPreciseMode(options?: { persistModeChange?: boolean }): Promise<void> {
++		if (this.#modeControl && options?.persistModeChange !== false) {
++			await this.#modeControl.setPrecise(true);
++			return;
++		}
+ 		if (this.preciseModeEnabled) return;
+ 		if (this.planModeEnabled) return this.showWarning("Exit plan mode first.");
+ 		if (this.vibeModeEnabled) return this.showWarning("Exit vibe mode first.");
+@@ -5953,6 +6092,10 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	}
+ 
+ 	async #exitPreciseMode(options?: { persistModeChange?: boolean }): Promise<void> {
++		if (this.#modeControl && options?.persistModeChange !== false) {
++			await this.#modeControl.setPrecise(false);
++			return;
++		}
+ 		if (!this.preciseModeEnabled) return;
+ 		this.session.setPreciseModeState(undefined);
+ 		this.preciseModeEnabled = false;
+@@ -5981,7 +6124,11 @@ export class InteractiveMode implements InteractiveModeContext {
  			}
  			nextBudget = parsed;
  		}
@@ -1456,7 +1473,7 @@ index 9c4a236908..d67a1e8458 100644
  		this.#resetGoalContinuationSuppression();
  		this.#scheduleGoalContinuation();
  		this.showStatus(nextBudget === undefined ? "Goal budget cleared." : `Goal budget set to ${nextBudget}.`);
-@@ -5778,6 +5922,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6034,6 +6181,10 @@ export class InteractiveMode implements InteractiveModeContext {
  
  	async handleGuidedGoalCommand(rest?: string, input?: ModePromptInput): Promise<boolean> {
  		try {
@@ -1467,7 +1484,7 @@ index 9c4a236908..d67a1e8458 100644
  			if (this.#goalCommandBlocked()) return false;
  			if (this.goalModeEnabled) {
  				this.showStatus(GOAL_ALREADY_ACTIVE);
-@@ -5906,8 +6054,13 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6162,8 +6313,13 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.showWarning("No active goal to pause.");
  			return;
  		}
@@ -1483,7 +1500,7 @@ index 9c4a236908..d67a1e8458 100644
  	}
  
  	async #resumeGoalAction(): Promise<void> {
-@@ -5915,7 +6068,11 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6171,7 +6327,11 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.showWarning("No paused goal to resume.");
  			return;
  		}
@@ -1493,11 +1510,11 @@ index 9c4a236908..d67a1e8458 100644
 +		} else {
 +			await this.#enterGoalMode({ resume: true, silent: true });
 +		}
- 		this.showStatus("Goal mode resumed.");
+ 		this.showStatus("Goal mode resumed.", feedback.state);
  		this.#scheduleGoalContinuation();
  	}
-@@ -5930,8 +6087,13 @@ export class InteractiveMode implements InteractiveModeContext {
- 			"This removes the goal record. Accumulated usage stays in the session log.",
+@@ -6188,8 +6348,13 @@ export class InteractiveMode implements InteractiveModeContext {
+ 			{ kind: "user" },
  		);
  		if (!confirmed) return;
 -		await this.session.goalRuntime.dropGoal();
@@ -1512,7 +1529,7 @@ index 9c4a236908..d67a1e8458 100644
  	}
  
  	/** Enter through the same goal activation path as `/goal set`, then start its first turn. */
-@@ -5948,16 +6110,24 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6206,16 +6371,24 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async #startGoalFromObjective(objective: string, input?: ModePromptInput): Promise<boolean> {
@@ -1542,7 +1559,7 @@ index 9c4a236908..d67a1e8458 100644
  		this.#resetGoalContinuationSuppression();
  		this.#updateGoalModeStatus();
  		if (!this.session.isStreaming) return this.#submitViaWaiter(objective, input);
-@@ -6501,6 +6671,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6764,6 +6937,10 @@ export class InteractiveMode implements InteractiveModeContext {
  		this.cancelGoalContinuation();
  		clearInterval(this.#jobsSheetTimer);
  		this.#jobsSheetTimer = undefined;
@@ -1553,7 +1570,7 @@ index 9c4a236908..d67a1e8458 100644
  		this.#sttController?.dispose();
  		this.#sttController = undefined;
  		this.#extensionUiController.disposeSessionSwitchSubscription();
-@@ -6810,7 +6984,8 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -7075,7 +7252,8 @@ export class InteractiveMode implements InteractiveModeContext {
  		await this.shutdown({ cancellable: false });
  	}
  
@@ -1564,7 +1581,7 @@ index 9c4a236908..d67a1e8458 100644
  	}
  
 diff --git a/packages/coding-agent/src/modes/rpc/rpc-mode.ts b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
-index b90a70f9cd..1599f9c4e4 100644
+index a6b10c527e..029d125730 100644
 --- a/packages/coding-agent/src/modes/rpc/rpc-mode.ts
 +++ b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
 @@ -81,6 +81,7 @@ import { executeAcpBuiltinSlashCommand } from "../../slash-commands/acp-builtins
@@ -1575,7 +1592,7 @@ index b90a70f9cd..1599f9c4e4 100644
  import { defaultLoadModeForToolName } from "../../tools/essential-tools";
  import type { EventBus } from "../../utils/event-bus";
  import { selectRpcEntries } from "./rpc-compat";
-@@ -1699,9 +1700,9 @@ export function registerRpcPersistenceSurface(
+@@ -1702,9 +1703,9 @@ export function registerRpcPersistenceSurface(
  
  /** Startup options for {@link runRpcMode}. */
  export interface RpcModeOptions {
@@ -1589,10 +1606,10 @@ index b90a70f9cd..1599f9c4e4 100644
  	subagentEventBus?: EventBus;
  	input?: ReadableStream<Uint8Array>;
 diff --git a/packages/coding-agent/src/modes/settings.ts b/packages/coding-agent/src/modes/settings.ts
-index c749c8d47c..e9c2963ea3 100644
+index 2ecfbb0543..6f31250be2 100644
 --- a/packages/coding-agent/src/modes/settings.ts
 +++ b/packages/coding-agent/src/modes/settings.ts
-@@ -1493,7 +1493,8 @@ export const cfgSpellingAutocomplete = register({
+@@ -1600,7 +1600,8 @@ export const cfgSpellingAutocomplete = register({
  export const cfgComposerPredictions = register({
  	id: "composer.predictions",
  	type: "boolean",
@@ -1603,10 +1620,10 @@ index c749c8d47c..e9c2963ea3 100644
  		tab: "interaction",
  		group: "Input",
 diff --git a/packages/coding-agent/src/modes/types.ts b/packages/coding-agent/src/modes/types.ts
-index 14c3b90c88..c7654117d3 100644
+index 244809b25c..1da3ad9459 100644
 --- a/packages/coding-agent/src/modes/types.ts
 +++ b/packages/coding-agent/src/modes/types.ts
-@@ -86,6 +86,8 @@ import type { ExecRun } from "../ui/transcript/exec-run";
+@@ -88,6 +88,8 @@ import type { ExecRun } from "../ui/transcript/exec-run";
  import type { AssistantMessageModel, ToolResultMedia } from "../ui/transcript/messages/assistant-message";
  import type { ReadGroup } from "../ui/transcript/read-group";
  import type { ToolCall, ToolCallResult } from "../ui/transcript/tool-block";
@@ -1615,7 +1632,7 @@ index 14c3b90c88..c7654117d3 100644
  import type { EventBus } from "../utils/event-bus";
  import type { ConfiguredThinkingLevel } from "../utils/render-utils";
  import type { DialogKind } from "../utils/run-status";
-@@ -99,6 +101,92 @@ import type { TrackSegment } from "./view-model/chrome/segment-track";
+@@ -103,6 +105,94 @@ import type { TrackSegment } from "./view-model/chrome/segment-track";
  import type { TurnUsageSummary } from "./view-model/overlays/usage-row";
  import type { LoopConditionConfig, LoopLimitRuntime } from "./view-model/status-line/loop";
  import type { ContextUsage } from "./view-model/status-line/types";
@@ -1652,6 +1669,7 @@ index 14c3b90c88..c7654117d3 100644
 +}
 +
 +export interface ModeControlState {
++	precise?: { enabled: boolean };
 +	plan?: { status: "active" | "paused" | "off" | "review"; planFilePath?: string; title?: string; body?: string };
 +	goal?: {
 +		status: "active" | "paused" | "complete" | "off";
@@ -1667,6 +1685,7 @@ index 14c3b90c88..c7654117d3 100644
 +	onChange(listener: (state: ModeControlState) => void): () => void;
 +	enterPlan(initialPrompt?: string): Promise<ModeControlState>;
 +	exitPlan(discardDraft?: boolean): Promise<ModeControlState>;
++	setPrecise(enabled: boolean, initialPrompt?: string): Promise<ModeControlState>;
 +	enterVibe(initialPrompt?: string): Promise<ModeControlState>;
 +	exitVibe(): Promise<{ killed: number; state: ModeControlState }>;
 +	setGoalBudget(tokenBudget?: number): Promise<ModeControlState>;
@@ -1708,7 +1727,7 @@ index 14c3b90c88..c7654117d3 100644
  
  export type CompactionQueuedMessage = {
  	text: string;
-@@ -478,6 +566,7 @@ export interface AgentHubOpenOptions {
+@@ -456,6 +546,7 @@ export interface AgentHubOpenOptions {
  }
  
  export interface InteractiveModeContext {
@@ -1716,7 +1735,7 @@ index 14c3b90c88..c7654117d3 100644
  	// UI access
  	/**
  	 * The UI shell (`src/ui/shell`): `shell.transcript` (blocks: append/insertBefore/settle/
-@@ -800,7 +889,7 @@ export interface InteractiveModeContext {
+@@ -787,7 +878,7 @@ export interface InteractiveModeContext {
  	checkShutdownRequested(): Promise<void>;
  
  	// Extension UI integration
@@ -1741,7 +1760,7 @@ index 77f65857ca..5fe05b3ead 100644
 +	resume(epoch: number): { heldMs: number };
 +}
 diff --git a/packages/coding-agent/src/modes/view-model/status-line/host.ts b/packages/coding-agent/src/modes/view-model/status-line/host.ts
-index 82cf74169f..bc52c02b3c 100644
+index 05fbaffddd..029fb2ed35 100644
 --- a/packages/coding-agent/src/modes/view-model/status-line/host.ts
 +++ b/packages/coding-agent/src/modes/view-model/status-line/host.ts
 @@ -67,6 +67,8 @@ export interface PromptCacheStatus {
@@ -1787,7 +1806,7 @@ index 15bb997b47..8a1d1d60ee 100644
  			} catch (error) {
  				return usage(errorMessage(error), runtime);
 diff --git a/packages/coding-agent/src/slash-commands/builtin-control.ts b/packages/coding-agent/src/slash-commands/builtin-control.ts
-index 0027ab7ef7..db7e53dd93 100644
+index 8599e222c9..38f35bfaa9 100644
 --- a/packages/coding-agent/src/slash-commands/builtin-control.ts
 +++ b/packages/coding-agent/src/slash-commands/builtin-control.ts
 @@ -34,7 +34,7 @@ function turnIsUnsettled(session: AgentSessionHandle): boolean {
@@ -1850,7 +1869,7 @@ index 0027ab7ef7..db7e53dd93 100644
  	}
  }
 diff --git a/packages/coding-agent/src/thread/services/async-jobs-protocol.ts b/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
-index 5a4919dd1f..2743ec00db 100644
+index f41b3ee1e9..6676c43685 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
 @@ -1,3 +1,4 @@
@@ -1858,7 +1877,7 @@ index 5a4919dd1f..2743ec00db 100644
  /**
   * Wire protocol of the root `AsyncJobManager` a subagent worker reaches by
   * reference (kind `"async-job-manager"`).
-@@ -40,6 +41,7 @@ export const ASYNC_JOB_MANAGER_KIND = "async-job-manager";
+@@ -42,6 +43,7 @@ export const ASYNC_JOB_MANAGER_KIND = "async-job-manager";
  
  /** Cloneable projection of one job row. */
  export interface AsyncJobWire {
@@ -1866,7 +1885,7 @@ index 5a4919dd1f..2743ec00db 100644
  	readonly generation: number;
  	readonly origin?: AsyncJob["origin"];
  	readonly holdsRun?: boolean;
-@@ -89,13 +91,34 @@ export interface JobFeedSource {
+@@ -93,13 +95,34 @@ export interface JobFeedSource {
  
  /** What changed in a worker-registered job's process and widget inputs. */
  export interface JobFeedDelta {
@@ -1901,7 +1920,7 @@ index 5a4919dd1f..2743ec00db 100644
  	readonly process?: { readonly command: string; readonly cwd: string; readonly adoptablePid?: number };
  	/** Present when the job offers widget inputs; their brief at registration. */
  	readonly brief?: JobWidgetBrief;
-@@ -110,6 +133,7 @@ export interface WireOutputSet {
+@@ -114,6 +137,7 @@ export interface WireOutputSet {
  
  /** Registration options as they cross: live inputs replaced by {@link WireJobFeed}. */
  export interface WireRegisterOptions {
@@ -1910,18 +1929,18 @@ index 5a4919dd1f..2743ec00db 100644
  	readonly origin?: AsyncJob["origin"];
  	readonly holdsRun?: boolean;
 diff --git a/packages/coding-agent/src/thread/services/async-jobs-remote.ts b/packages/coding-agent/src/thread/services/async-jobs-remote.ts
-index 07f274cbfc..acedfdb01b 100644
+index 6ce062707c..df0771caf0 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs-remote.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs-remote.ts
-@@ -37,6 +37,7 @@ import { TailCursorStore } from "../../async/wait-output";
- import type { JobTextSource, JobWidgetInputs, JobWidgetRegistry } from "../../job-widgets/types";
+@@ -39,6 +39,7 @@ import type { AgentRegistryApi } from "../../registry/agent-registry";
+ import type { OwnerWake } from "../../session/owner-wake";
  import { type RemoteObject, remoteClass } from "../rpc";
  import {
 +	JOB_STREAM_TAIL_BYTES,
  	type AsyncJobManagerProtocol,
  	type AsyncJobWire,
  	fromWireSignal,
-@@ -71,6 +72,25 @@ class WorkerJobFeed {
+@@ -73,6 +74,25 @@ class WorkerJobFeed {
  			process: process
  				? { command: process.command, cwd: process.cwd, adoptablePid: process.adoptablePid }
  				: undefined,
@@ -1947,7 +1966,7 @@ index 07f274cbfc..acedfdb01b 100644
  			brief: widgetInputs?.brief(),
  			pull: () => this.delta(),
  		};
-@@ -78,7 +98,8 @@ class WorkerJobFeed {
+@@ -80,7 +100,8 @@ class WorkerJobFeed {
  
  	delta(): JobFeedDelta {
  		const { process, widgetInputs } = this.#inputs;
@@ -1957,7 +1976,7 @@ index 07f274cbfc..acedfdb01b 100644
  		const sources: JobFeedSource[] = [];
  		for (const source of widgetInputs.sources()) {
  			const known = this.#offsets.get(source.id);
-@@ -95,7 +116,7 @@ class WorkerJobFeed {
+@@ -97,7 +118,7 @@ class WorkerJobFeed {
  				...(reset ? { reset: true } : {}),
  			});
  		}
@@ -1966,7 +1985,7 @@ index 07f274cbfc..acedfdb01b 100644
  	}
  }
  
-@@ -103,6 +124,7 @@ class WorkerJobFeed {
+@@ -105,6 +126,7 @@ class WorkerJobFeed {
  export class RemoteAsyncJob implements AsyncJob {
  	readonly generation: number;
  	readonly origin?: AsyncJob["origin"];
@@ -1974,7 +1993,7 @@ index 07f274cbfc..acedfdb01b 100644
  	readonly holdsRun?: boolean;
  	readonly deadlineAt?: number;
  	readonly quietEligible?: boolean;
-@@ -140,6 +162,7 @@ export class RemoteAsyncJob implements AsyncJob {
+@@ -144,6 +166,7 @@ export class RemoteAsyncJob implements AsyncJob {
  		this.startTime = wire.startTime;
  		this.generation = wire.generation;
  		this.origin = wire.origin;
@@ -1982,7 +2001,7 @@ index 07f274cbfc..acedfdb01b 100644
  		this.holdsRun = wire.holdsRun;
  		this.deadlineAt = wire.deadlineAt;
  		this.quietEligible = wire.quietEligible;
-@@ -358,6 +381,7 @@ export class RemoteAsyncJobManager
+@@ -365,6 +388,7 @@ export class RemoteAsyncJobManager
  			intent: options?.intent,
  			feed: feed?.wire(),
  			origin: options?.origin,
@@ -1991,7 +2010,7 @@ index 07f274cbfc..acedfdb01b 100644
  			deadlineAt: options?.deadlineAt,
  			quietEligible: options?.quietEligible,
 diff --git a/packages/coding-agent/src/thread/services/async-jobs.ts b/packages/coding-agent/src/thread/services/async-jobs.ts
-index 553babb1c3..93d943e838 100644
+index 1b84909e24..c9a2328e88 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs.ts
 @@ -1,3 +1,5 @@
@@ -2000,10 +2019,10 @@ index 553babb1c3..93d943e838 100644
  /**
   * The root `AsyncJobManager` across subagent worker links (kind
   * `"async-job-manager"`, protocol in `./async-jobs-protocol`).
-@@ -26,10 +28,12 @@ import {
- } from "../../async/job-manager";
+@@ -27,10 +29,12 @@ import {
  import { TextTap } from "../../job-widgets/text-tap";
  import type { JobTextSource, JobWidgetBrief, JobWidgetInputs } from "../../job-widgets/types";
+ import { computeOwnerWake } from "../../session/owner-wake";
 -import { registerRpcError, type RpcServe } from "../rpc";
 +import { registerRpcError, RpcClosedError, type RpcServe } from "../rpc";
  import type { ThreadService, WorkerPeer } from "../services";
@@ -2014,7 +2033,7 @@ index 553babb1c3..93d943e838 100644
  	type AsyncJobManagerProtocol,
  	type AsyncJobWire,
  	fromWireReason,
-@@ -48,14 +52,73 @@ registerRpcError("AsyncJobError", message => new AsyncJobError(message));
+@@ -49,14 +53,73 @@ registerRpcError("AsyncJobError", message => new AsyncJobError(message));
  // Main side
  // ─────────────────────────────────────────────────────────────────────────────
  
@@ -2089,7 +2108,7 @@ index 553babb1c3..93d943e838 100644
  
  	pids(): readonly number[] {
  		this.mirror.refresh();
-@@ -68,6 +131,8 @@ class MirroredSource extends TextTap {}
+@@ -69,6 +132,8 @@ class MirroredSource extends TextTap {}
  
  /** Latest data of a worker job's {@link WireJobFeed}; implements its widget inputs over it. */
  class JobFeedMirror implements JobWidgetInputs {
@@ -2098,7 +2117,7 @@ index 553babb1c3..93d943e838 100644
  	readonly process: MirroredProcess | undefined;
  	readonly widgetInputs: JobWidgetInputs | undefined;
  	pids: readonly number[] = [];
-@@ -79,6 +144,8 @@ class JobFeedMirror implements JobWidgetInputs {
+@@ -80,6 +145,8 @@ class JobFeedMirror implements JobWidgetInputs {
  
  	constructor(feed: WireJobFeed) {
  		this.#pull = feed.pull;
@@ -2107,7 +2126,7 @@ index 553babb1c3..93d943e838 100644
  		this.#brief = feed.brief;
  		this.process = feed.process
  			? new MirroredProcess(feed.process.command, feed.process.cwd, this, feed.process.adoptablePid)
-@@ -105,6 +172,7 @@ class JobFeedMirror implements JobWidgetInputs {
+@@ -106,6 +173,7 @@ class JobFeedMirror implements JobWidgetInputs {
  	/** Adopt a delta; `final` is the settled body's last one, after which no pulls run. */
  	apply(delta: JobFeedDelta, final = false): void {
  		if (delta.pids) this.pids = delta.pids;
@@ -2115,7 +2134,7 @@ index 553babb1c3..93d943e838 100644
  		if (delta.brief) this.#brief = delta.brief;
  		for (const source of delta.sources ?? []) {
  			let mirror = this.#sources.get(source.id);
-@@ -140,6 +208,7 @@ export function toJobWire(job: AsyncJob): AsyncJobWire {
+@@ -141,6 +209,7 @@ export function toJobWire(job: AsyncJob): AsyncJobWire {
  	return {
  		generation: job.generation,
  		origin: job.origin,
@@ -2123,7 +2142,7 @@ index 553babb1c3..93d943e838 100644
  		holdsRun: job.holdsRun,
  		deadlineAt: job.deadlineAt,
  		quietEligible: job.quietEligible,
-@@ -191,6 +260,7 @@ function mainRegisterOptions(options: WireRegisterOptions | undefined, feed: Job
+@@ -194,6 +263,7 @@ function mainRegisterOptions(options: WireRegisterOptions | undefined, feed: Job
  	const result: AsyncJobRegisterOptions = {
  		parentJob: options?.parentJob,
  		origin: options?.origin,
@@ -2151,19 +2170,19 @@ index 9fb6773f1b..7370ab045a 100644
  						key="session"
  						role="omp.pause.session"
 diff --git a/packages/coding-agent/src/ui/transcript/figures/svg.ts b/packages/coding-agent/src/ui/transcript/figures/svg.ts
-index 6b78d3f3d8..6a306fb97c 100644
+index cd1d3da97e..480a790a5c 100644
 --- a/packages/coding-agent/src/ui/transcript/figures/svg.ts
 +++ b/packages/coding-agent/src/ui/transcript/figures/svg.ts
-@@ -11,6 +11,8 @@ import { rasterizeSvg } from "@oh-my-pi/pi-natives";
- import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
- import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+@@ -13,6 +13,8 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+ import { oklabDistance, relativeLuminance } from "@oh-my-pi/pi-utils";
+ import { accentAtHue } from "../../theme/accent-hue";
  
 +export { closePartialSvg, prepareSvg } from "./svg-source";
 +
  /** CSS px per terminal row. */
  export const PX_PER_ROW = 16;
  /** Longest raster edge in device pixels (the rasterizer's surface cap). */
-@@ -39,79 +41,6 @@ export interface FigureRaster {
+@@ -41,79 +43,6 @@ export interface FigureRaster {
  	readonly h: number;
  }
  
@@ -2240,11 +2259,11 @@ index 6b78d3f3d8..6a306fb97c 100644
 -const VAR_REFERENCE = /var\(\s*--([\w-]+)\s*(?:,\s*([^)]*))?\)/g;
 -const ROOT_TAG = /<svg\b[^>]*>/i;
 -
- /** The theme colors figure tokens (`var(--name)`) stand for. */
- export function figurePalette(theme: Theme): Record<string, string> {
- 	const hex = (key: string, fallback: string): string => {
-@@ -139,27 +68,6 @@ export function figurePalette(theme: Theme): Record<string, string> {
- 	return palette;
+ /** Series colors (`c1`…`c6`) a figure may use. */
+ const SERIES_COUNT = 6;
+ /**
+@@ -216,27 +145,6 @@ function seriesColors(
+ 	return picked;
  }
  
 -/**
@@ -2272,7 +2291,7 @@ index 6b78d3f3d8..6a306fb97c 100644
  function pngSize(png: Uint8Array): { w: number; h: number } {
  	const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
 diff --git a/packages/coding-agent/test/commit-selective-flow.test.ts b/packages/coding-agent/test/commit-selective-flow.test.ts
-index 9ed0a203cc..92ff82a49b 100644
+index 8407767bc3..da2be09cb7 100644
 --- a/packages/coding-agent/test/commit-selective-flow.test.ts
 +++ b/packages/coding-agent/test/commit-selective-flow.test.ts
 @@ -8,6 +8,7 @@ import {
@@ -2283,7 +2302,7 @@ index 9ed0a203cc..92ff82a49b 100644
  } from "@oh-my-pi/pi-coding-agent/commit/selective/apply";
  import { createDraft, type Draft, type DraftSource } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
  import { ChangeJournal } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
-@@ -977,6 +978,47 @@ describe("selective commit flow", () => {
+@@ -1003,6 +1004,47 @@ describe("selective commit flow", () => {
  		});
  	});
  
@@ -2331,7 +2350,7 @@ index 9ed0a203cc..92ff82a49b 100644
  	it("tells an empty repository apart from an empty selection when committing", async () => {
  		const repo = await emptyRepo();
  		await repo.seed({ "a.ts": "export const a = 1;\n" });
-@@ -1108,7 +1150,11 @@ describe("selective commit flow", () => {
+@@ -1134,7 +1176,11 @@ describe("selective commit flow", () => {
  			const script = path.join(await tempDir("omp-clean-filter-"), "clean.sh");
  			// logo.bin stands in for a Git LFS file; wide.dat is not valid UTF-8 and its attribute turns CRLF into LF.
  			await Bun.write(script, "#!/bin/sh\nprintf 'pointer:'\ncat\n");

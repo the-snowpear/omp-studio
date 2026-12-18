@@ -29,19 +29,6 @@ import type {
 	StudioRuntimeSettingsActivation,
 } from "./runtime-settings";
 
-type ContractType_SESSION_THINKING_LEVELS = readonly ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-type ContractType_SESSION_THINKING_SELECTORS = readonly [
-	"off",
-	"minimal",
-	"low",
-	"medium",
-	"high",
-	"xhigh",
-	"max",
-	"auto",
-];
-
 export interface PlanState {
 	status: "off" | "active" | "paused" | "review";
 	planReference?: string;
@@ -100,9 +87,28 @@ export interface PrewalkState {
 	target?: string;
 }
 
-export type SessionThinkingLevel = ContractType_SESSION_THINKING_LEVELS[number];
+/**
+ * Session thinking selectors the Runtime accepts and reports. `auto` is a
+ * session-only mode (per-turn classification) and is never a `provider/model`
+ * suffix; `inherit` is excluded because it resolves back to the provider
+ * default instead of expressing an operator selection.
+ */
+export const SESSION_THINKING_LEVELS = [
+	"off",
+	"minimal",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max",
+	"persistent",
+] as const;
 
-export type SessionThinkingSelector = ContractType_SESSION_THINKING_SELECTORS[number];
+export type SessionThinkingLevel = (typeof SESSION_THINKING_LEVELS)[number];
+
+export const SESSION_THINKING_SELECTORS = [...SESSION_THINKING_LEVELS, "auto"] as const;
+
+export type SessionThinkingSelector = (typeof SESSION_THINKING_SELECTORS)[number];
 
 /** Active model of the shared session. Never carries provider credentials. */
 export interface SessionModelState {
@@ -153,6 +159,8 @@ export interface SessionBuildProvenance {
 }
 
 export interface SessionEnabledCapabilities {
+	readonly steeringTarget?: "steer" | "aside";
+	readonly usageItems?: readonly string[];
 	readonly browser?: {
 		readonly active: boolean;
 		readonly pageCount?: number;
@@ -220,7 +228,7 @@ export interface OperatorStateSnapshot {
 		skills: number;
 		mcp: number;
 	};
-	activeMode: "normal" | "plan" | "goal" | "vibe";
+	activeMode: "normal" | "plan" | "goal" | "vibe" | "precise";
 	/** Effective tool approval mode of the Runtime (override layer first). */
 	approvalMode: ApprovalMode;
 	plan?: PlanState;

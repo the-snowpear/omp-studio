@@ -19,6 +19,7 @@ export class StudioExtensionModes implements ExtensionSessionModes {
 	#previous: SessionModeState = {
 		plan: { status: "inactive" },
 		vibe: { status: "inactive" },
+		precise: { status: "inactive" },
 		goal: { status: "inactive" },
 		loop: { status: "inactive" },
 	};
@@ -54,6 +55,7 @@ export class StudioExtensionModes implements ExtensionSessionModes {
 		return {
 			plan: plan ? { status: "active", planFilePath: plan.planFilePath } : { status: "inactive" },
 			vibe: { status: vibe?.enabled ? "active" : "inactive" },
+			precise: { status: this.session.getPreciseModeState()?.enabled ? "active" : "inactive" },
 			goal: goal
 				? {
 						status: goal.enabled || goal.mode === "exiting" ? "active" : "paused",
@@ -82,14 +84,14 @@ export class StudioExtensionModes implements ExtensionSessionModes {
 		)
 			return refuse("busy", "Wait for the current turn or mode transition to settle");
 		const before = this.getState();
-		const blocks = (mode: "plan" | "vibe" | "goal") => before[mode].status !== "inactive";
+		const blocks = (mode: "plan" | "vibe" | "goal" | "precise") => before[mode].status !== "inactive";
 		if (request?.action === "enter") {
 			if (request.mode === "plan" && !cfgPlanEnabled.get(this.session.settings))
 				return refuse("disabled", "Plan mode is disabled");
 			if (request.mode === "goal" && !cfgGoalEnabled.get(this.session.settings))
 				return refuse("disabled", "Goal mode is disabled");
 			if (request.mode !== "loop") {
-				for (const mode of ["plan", "vibe", "goal"] as const)
+				for (const mode of ["plan", "vibe", "goal", "precise"] as const)
 					if (mode !== request.mode && blocks(mode)) return refuse("conflict", `Exit ${mode} mode first`);
 			}
 		}
@@ -102,6 +104,9 @@ export class StudioExtensionModes implements ExtensionSessionModes {
 					} else if (request.action === "exit") {
 						if (before.plan.status !== "inactive") await this.modes.exitPlan(true);
 					} else return refuse("invalid_request", "Invalid plan transition");
+					break;
+				case "precise":
+					await this.modes.setPrecise(request.action === "enter");
 					break;
 				case "vibe":
 					if (request.action === "enter") {
@@ -130,7 +135,8 @@ export class StudioExtensionModes implements ExtensionSessionModes {
 						if (before.goal.status === "active") await this.modes.pauseGoal();
 					} else if (request.action === "resume") {
 						if (before.goal.status === "inactive") return refuse("invalid_request", "There is no goal to resume");
-						if (blocks("plan") || blocks("vibe")) return refuse("conflict", "Exit the other session mode first");
+						if (blocks("plan") || blocks("vibe") || blocks("precise"))
+							return refuse("conflict", "Exit the other session mode first");
 						if (before.goal.status === "paused") await this.modes.resumeGoal();
 					} else if (request.action === "drop") {
 						if (before.goal.status !== "inactive") await this.modes.dropGoal();

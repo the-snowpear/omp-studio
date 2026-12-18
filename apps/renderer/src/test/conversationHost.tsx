@@ -41,7 +41,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
   };
   const manifest = { ...fixture.capabilityManifest, capabilities: [
     ...fixture.capabilityManifest.capabilities,
-    ...["session.model.set", "mode.plan.enter", "mode.vibe.enter", "goal.create"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
+    ...["session.model.set", "mode.plan.enter", "mode.vibe.enter", "goal.create", "composer.audio"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
   ] };
   let fresh = 0;
   let worktreePolicy: "off" | "ask" | "create" | undefined;

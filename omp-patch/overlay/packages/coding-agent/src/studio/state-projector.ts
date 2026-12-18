@@ -404,7 +404,9 @@ export class StudioStateProjector {
 					? "plan"
 					: vibe?.enabled
 						? "vibe"
-						: "normal";
+						: modes.precise?.enabled
+							? "precise"
+							: "normal";
 		const rootAgentId = this.#runtime.session.getAgentId() ?? "Main";
 		const jobs = this.#runtime.services.jobs.list({ callerAgentId: rootAgentId, includeRecent: true });
 		const jobAgents = jobs.length === 0 ? [] : this.#runtime.services.jobs.agentLinks(jobs, rootAgentId);
