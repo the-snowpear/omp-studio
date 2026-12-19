@@ -1221,8 +1221,22 @@ test("WP-011 reconnect uses a fresh challenge and requires the same runtime iden
   }
 });
 
+// Time recovery from the operation that introduces the gap. On Windows, opening
+// the test pipe can itself take the entire recovery budget during a parallel run.
+function waitForRecoveredSnapshot(client: StudioBridgeClient, controller: StudioRuntimeSessionController, version: number) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Snapshot ${version} did not recover (${client.state})`)), 2_000);
+    const unsubscribe = controller.onPublication(({ snapshot }) => {
+      if (client.state !== "ready" || snapshot.stateVersion !== version) return;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 for (const recovery of ["split live receipt", "snapshot receipt tail"] as const) {
-  test(`event-gap recovery settles an in-flight command from its ${recovery}`, { timeout: 2_000 }, async t => {
+  test(`event-gap recovery settles an in-flight command from its ${recovery}`, async t => {
     const token = "bridge-gap-with-pending-command";
     let snapshots = 0;
     let activeSocket: Socket | undefined;
@@ -1260,19 +1274,16 @@ for (const recovery of ["split live receipt", "snapshot receipt tail"] as const)
         ]));
       },
     });
-    const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token });
+    const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token, requestTimeoutMs: 2_000 });
     const ledger = new CommandLedger();
     const controller = new StudioRuntimeSessionController(client, ledger);
     t.after(async () => { controller.dispose(); client.close(); await bridge.close(); });
-    let recovered!: () => void;
-    const recoveryDone = new Promise<void>(resolve => { recovered = resolve; });
-    controller.onPublication(publication => {
-      if (client.state === "ready" && publication.snapshot.stateVersion === 2) recovered();
-    });
     await client.connect();
     await controller.refresh();
-    const completed = await controller.invoke(request({ kind: "core.prompt", text: "keep working" }, "gap-held"));
-    await recoveryDone;
+    const [, completed] = await Promise.all([
+      waitForRecoveredSnapshot(client, controller, 2),
+      controller.invoke(request({ kind: "core.prompt", text: "keep working" }, "gap-held")),
+    ]);
     assert.equal(completed.status, "completed");
     assert.equal(ledger.getByRequestId("gap-held")?.status, "completed");
     assert.equal(snapshots, 2);
@@ -1280,7 +1291,7 @@ for (const recovery of ["split live receipt", "snapshot receipt tail"] as const)
   });
 }
 
-test("another gap behind a recovery snapshot starts a subsequent refresh", { timeout: 2_000 }, async t => {
+test("another gap behind a recovery snapshot starts a subsequent refresh", async t => {
   const token = "bridge-consecutive-gaps";
   let snapshots = 0;
   const bridge = await listenForHello(hello => helloResponse(hello, token), {
@@ -1303,14 +1314,8 @@ test("another gap behind a recovery snapshot starts a subsequent refresh", { tim
   const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token });
   const controller = new StudioRuntimeSessionController(client, new CommandLedger());
   t.after(async () => { controller.dispose(); client.close(); await bridge.close(); });
-  let recovered!: () => void;
-  const done = new Promise<void>(resolve => { recovered = resolve; });
-  controller.onPublication(publication => {
-    if (client.state === "ready" && publication.snapshot.stateVersion === 4) recovered();
-  });
   await client.connect();
-  await controller.refresh();
-  await done;
+  await Promise.all([waitForRecoveredSnapshot(client, controller, 4), controller.refresh()]);
   assert.equal(snapshots, 3);
   assert.equal(client.state, "ready");
 });
