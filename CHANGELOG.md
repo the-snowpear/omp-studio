@@ -29,6 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Fixed control arguments for `/prewalk` and `/fast` being sent as prompts. Prompt rewrites keep rich text and images. File moves retain their source paths.
 - 统一实际速度档位和套餐并发上限的显示，补齐 Stencil 评判模型的用量明细。
   Aligned effective service tiers and plan concurrency limits across views, and included Stencil judges in usage breakdowns.
+- 修复大图导致分叉回执或 BTW 追问失败、切换话题后错用附件，以及快速提交 Ask 时遗漏尚未读完的附图。
+  Fixed large images interrupting forks and BTW follow-ups. Switching topics preserves each turn’s attachments, and Ask waits for pasted images before submitting.
+- `/goal set` 现在随首条任务创建或替换目标。修复定时取消指令忽略多余参数、预设刷新失败时重复确认和旧通话的解除静音回执影响新通话的问题。
+  `/goal set` now creates or replaces the goal with its first prompt. Fixed unintended schedule cancellations, duplicate preset confirmations after refresh failures, and stale Live unmute acknowledgements.
+- 修复 SSH 和 WSL 的模型网关把新上游的首个 Studio 修订误判为旧版的问题。更新远端环境后，授权检查会比较完整版本。
+  Fixed SSH and WSL model gateways rejecting the first Studio revision of a newer OMP release. Updated remote hosts compare the full Runtime version.
+- 修复应用退出时等待工作树清理确认而超时的问题。桌面已关闭时，待确认的删除会取消，未提交的改动得以保留。
+  Fixed a shutdown timeout when worktree cleanup needed confirmation. If the desktop has closed, Studio cancels the pending removal and keeps uncommitted changes.
 
 ## [0.2.19] - 2026-12-18
 

@@ -1,6 +1,6 @@
 # OMP 19.8.2 迁移与本地验收
 
-在 Windows x64 上把上游从 `v19.5.0` 更新到 [正式标签 v19.8.2](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.2)，固定提交 `e3b95344b3f24c7bbe42c9e482b05419cd337a00`。集成时桌面版本保持 `0.2.19`，发布预览开关关闭。当前 Runtime 为 `19.8.2-studio.1`，已在 Windows x64 上重新构建并验证。当前 Studio 修订与摘要见 [series.json](../../omp-patch/patches/series.json)。本记录只涉及源码集成和隔离验收。
+在 Windows x64 上把上游从 `v19.5.0` 更新到 [正式标签 v19.8.2](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.2)，固定提交 `e3b95344b3f24c7bbe42c9e482b05419cd337a00`。集成时桌面版本保持 `0.2.19`，发布预览开关关闭。当前 Runtime 为 `19.8.2-studio.1`，已在 Windows x64 上重新构建并验证。当前 Studio 修订与摘要见 [series.json](../../omp-patch/patches/series.json)。本记录只涉及源码集成和隔离验收。若本机曾安装同一上游版本的更高开发修订，安装器不会自动降级到 `studio.1`。
 
 开发阶段的集成验收记录保留在下方。本轮补齐的桌面功能、验证结果和保留差异见 [19.8.2 功能对照审查](../reviews/omp-19.8.2-feature-review.md)。
 
@@ -9,6 +9,7 @@
 | 场景 | 操作与行为 |
 |---|---|
 | 工作模式 | 在模式选择器中开启 Precise，或使用 `/precise`。原生会话执行结果检查和续跑。与 Plan、Goal、Vibe 互斥，恢复会话时按分支记录恢复。 |
+| 目标与状态 | `/goal set 目标` 在主会话的下一次任务投递中创建或替换目标，并把目标作为首条任务发送。普通续聊保留当前目标。原目标暂停时，需要先恢复或放弃。`/goal show`、`/fast status` 和 `/sampling top_p` 只读取当前状态。 |
 | 主任务期间提问 | 将 `steeringTarget` 设为 `aside`。普通文本和图片进入当前运行的旁路话题。只读查证、显式转交、未答问题的去向见 [BTW 使用说明](../btw.md)。 |
 | 音频和粘贴内容 | 选择支持音频输入的模型后添加 WAV、MP3 等文件。模型请求在 Runtime 组装。音视频附件按需回放，草稿标题显示原文件名。点击草稿里的粘贴胶囊可以编辑纯文本，保存时再次检查秘密。带资源引用的内容可展开编辑。 |
 | 回复阅读 | 标签页、卡片、分栏、步骤、统计、树、提示和折叠块使用上游指令语法。`display.usage.enabled` 与 `display.usage.items` 控制回合汇总和请求明细。主对话区分 BTW、Live 转交的消息。 |
@@ -24,7 +25,9 @@
 ## 接缝和兼容性
 
 - 上游的会话、排队、压缩、工具、扩展与权限处理仍由原生实现负责。重放 [四组接缝](../../omp-patch/patches/)，移除被上游吸收的 Live 控制器改动。Studio 独有的服务及测试保留在 [overlay](../../omp-patch/overlay/)。
-- 工作台控制经类型化 Bridge 发送。Host、Runtime 和 Renderer 共享协议类型、思考档位、设置键和历史消息投影。认证与初始就绪使用独立时限，避免 Windows 冷启动时首个快照提前超时。批量退出时按进程启动代次从新到旧关闭，让后启动的会话在共享守护进程退出前完成工作树清理。
+- 工作台控制经类型化 Bridge 发送。Host、Runtime 和 Renderer 共享协议类型、思考档位、设置键和历史消息投影。认证与初始就绪使用独立时限，避免 Windows 冷启动时首个快照提前超时。批量退出时按进程启动代次从新到旧关闭，让后启动的会话在共享守护进程退出前完成工作树清理。进入最终退出流程后，如果 Runtime 仍在等待桌面确认删除有改动的工作树，Host 会取消该操作。
+- 桌面投递通过 `turn.submit` 第 4 版识别显式目标变更。旧 Runtime 不支持时会保留待发消息。BTW 图片暂存和历史查询分别协商 `composer.image.stage` 与 `runtime.views.workbenchRead` 第 2 版。大回执的兼容策略见 [Bridge 分块传输](../architecture/runtime-bridge-and-host.md#large-replies)。
+- 远端模型网关以完整的 Studio Runtime 版本判定授权隔离能力。`19.5.0-studio.39` 为最低支持版本，`19.8.2-studio.1` 已满足。老的远端 Host 可能只比较修订号，需要同步更新远端环境。
 - 当前目录版本 `1ec7d0af87968ef6`，共 6,639 个模型条目。模型发现和配置保存保留 `input` 中的音频能力，目录刷新只补缺失字段。模型实际可用性由当前 Runtime 和登录状态决定。
 - 设置目录包含 580 项。Mnemopi 可设置向量匹配阈值，Antigravity CLI 可控制空闲会话清理。移除已废弃的 `out.enabled` 与 `provider.appendOnlyContext`，旧会话中的 `out://` 记录仍按历史内容展示。保留旧版连接支持的命令回执和语音入口，新能力按协商结果显示。
 - 音视频回放只接受本会话导入的 `local://attachment-…` 文件。媒体和 GIF 分块读取。附件原始字节、扩展搜索值与分页游标不会进入普通对话快照。
@@ -53,6 +56,7 @@
 | `npm run omp:verify:patches` | 从干净子模块开始，重放 485 个 Studio 文件和四组接缝，检查源码、测试并还原子模块 |
 | `npm run omp:build:host` | 编译本机原生模块和可执行文件，验证 Runtime 身份并生成签名元数据 |
 | `node scripts/full-gui-e2e.mjs` | 使用本地签名产物、隔离目录和 Electron。可以通过 `OMP_ARTIFACT_DIR` 指定产物位置 |
+| `node scripts/full-gui-e2e.mjs --dirty-worktree` | 专项检查退出时保留未提交文件，并核对所有驻留 Runtime 的进程退出记录。修改 Host 后先重新构建生产包，桌面启动时会加载打包后的 Web Host |
 
 ### Windows x64 初次集成实测
 

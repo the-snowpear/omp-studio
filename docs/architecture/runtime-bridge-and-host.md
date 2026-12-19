@@ -66,6 +66,14 @@ stateDiagram-v2
 - **事件连续性**：Host 保留 Runtime 的 `stateVersion` 与 `eventSeq`，检测到缺口时不重编号，直接退回 `snapshot-required` 重新对齐。
 - **交互与仲裁**：Runtime 侧 `command-arbiter.ts` 串行化互斥命令；`Remote InteractionPort` 与暂停服务均采用单调 generation / `pauseEpoch` 围栏，防止过期审批回写。
 
+<a id="large-replies"></a>
+
+#### 大回执与重连
+
+单帧上限仍为 1 MiB。Runtime 在认证握手中声明 `bridge.replyParts` 后，Host 才会在 `runtime.snapshot` 中请求分块。能放进一帧的回执沿用原格式。较大的回执按原始 UTF-8 字节拆为 512 KiB 的片段并连续发送，最后一片可以更短。Host 按同一连接、运行时代次、帧 ID 和字节偏移重组，单次重组最多 96 MiB。此限制只适用于本段 Bridge，远端传输仍受各自的上限约束。
+
+重连快照携带命令终态供账本核对，省去结果正文和图片。Runtime 保留可重放的回执。超过 512 KiB 的回执共用 96 MiB 缓存，超出后先释放最早的正文。在幂等记录保留期内，重复请求即使取不到正文也不会重做操作。遇到正文已释放或连接无法承载的已完成回执，先核对会话实际状态，再决定是否重试。
+
 ### 3.3 流式投影与非破坏性分叉
 
 - **投递与优先级**　[会话投递](conversations/README.md#submission) 通过提交标识关联用户消息。中止和审批走控制通道，历史分页和正文回读走批量通道。
