@@ -21,11 +21,11 @@ export class MemoryCredentialStore {
   constructor(readonly file: string, readonly codec: SecretCodec) {}
 
   async #read(): Promise<StoredMemoryCredential[]> {
-    if (!this.codec.available()) throw new Error("Secure storage is unavailable");
+    if (!await this.codec.available()) throw new Error("Secure storage is unavailable");
     let data: Buffer;
     try { data = await readFile(this.file); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
-    try { return JSON.parse(this.codec.decrypt(data)) as StoredMemoryCredential[]; }
+    try { return JSON.parse(await this.codec.decrypt(data)) as StoredMemoryCredential[]; }
     catch { throw new Error("Secure storage is locked or unavailable"); }
   }
 
@@ -44,7 +44,7 @@ export class MemoryCredentialStore {
     const next = this.#queue.catch(() => {}).then(async () => {
       const rows = (await this.#read()).filter(row => row.target !== target || row.url !== normalized);
       if (token) rows.push({ target, url: normalized, token });
-      const encrypted = this.codec.encrypt(JSON.stringify(rows));
+      const encrypted = await this.codec.encrypt(JSON.stringify(rows));
       await mkdir(dirname(this.file), { recursive: true });
       const temporary = this.file + ".tmp";
       await writeFile(temporary, encrypted, { mode: 0o600 });

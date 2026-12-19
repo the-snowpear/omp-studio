@@ -5,7 +5,12 @@ import { validateServiceSpec, type StudioServiceSpec } from "@omp-studio/studio-
 
 export interface ServiceDefinition { id: string; revision: number; workspaceId: string; updatedAt: string; spec: StudioServiceSpec }
 export interface ServiceDefinitionsInput { workspaceId: string; id?: string; revision?: number; spec?: StudioServiceSpec }
-export interface SecretCodec { available(): boolean; encrypt(value: string): Buffer; decrypt(value: Buffer): string }
+export interface SecretCodec {
+  available(): Promise<boolean>;
+  encrypt(value: string): Promise<Buffer>;
+  decrypt(value: Buffer): Promise<string>;
+}
+
 function scope(value: string): void {
   if (typeof value !== "string" || !value.trim() || value.length > 512 || /[\u0000-\u001f]/u.test(value)) throw new Error("Invalid workspace identity");
 }
@@ -39,13 +44,13 @@ export class ServiceDefinitionStore {
   #queue: Promise<unknown> = Promise.resolve();
   constructor(readonly file: string, readonly codec: SecretCodec) {}
   async #read(): Promise<ServiceDefinition[]> {
-    if (!this.codec.available()) throw new Error("Secure service configuration storage is unavailable");
+    if (!await this.codec.available()) throw new Error("Secure service configuration storage is unavailable");
     let data: Buffer;
     try { data = await readFile(this.file); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
     if (data.length > 8 * 1024 * 1024) throw new Error("Service configuration storage exceeds its limit");
     let plain: string;
-    try { plain = this.codec.decrypt(data); }
+    try { plain = await this.codec.decrypt(data); }
     catch { throw new SecureStorageLockedError(); }
     const value: unknown = JSON.parse(plain);
     if (!Array.isArray(value) || value.length > 200) throw new Error("Invalid service configuration storage");
@@ -80,7 +85,7 @@ export class ServiceDefinitionStore {
     const next = this.#queue.catch(() => {}).then(async () => {
       const rows = await this.#read();
       const result = await change(rows);
-      const encrypted = this.codec.encrypt(JSON.stringify(rows));
+      const encrypted = await this.codec.encrypt(JSON.stringify(rows));
       if (encrypted.length > 8 * 1024 * 1024) throw new Error("Service configuration storage exceeds its limit");
       await mkdir(dirname(this.file), { recursive: true });
       const temp = this.file + ".tmp";

@@ -2,8 +2,11 @@
 
 Windows is the main inner-loop platform; an Apple Silicon Mac or Linux desktop
 runs the same source commands (see [Linux setup](linux.md)). Automatic CI builds
-and runs core tests on Windows and Linux x64. Node 22+ and
-npm workspaces drive this repository; Bun is needed only for Runtime work.
+and runs core tests on Windows and Linux x64. Use npm workspaces with **Node.js
+24 LTS (24.15.0 or later)** to match CI. The native build tools also support
+Node.js 22.x from 22.22.2 and Node.js 26 or later. These requirements apply to
+source builds. SSH hosts and the bundled Runtime keep their own requirements.
+Bun is needed only for Runtime work.
 
 ## Layout
 
@@ -31,6 +34,16 @@ npm run omp:overlay:apply # once after cloning or changing the upstream pin
 npm run check          # architecture rules, compile, core regression tests
 npm run preview        # Electron from source
 ```
+
+The first preview downloads the Electron binary. Keep Electron in the desktop
+workspace and refresh `node-abi` in the lockfile when moving to a new Electron
+major. The tooling tests compare the ABI used by `@electron/rebuild` with the
+one shipped by Electron. On Windows, `npm run pack:win -- --native-only` also
+builds the native modules without creating an installer.
+
+The root `node-gyp` override keeps the Windows helpers and Electron's native
+rebuild on the same toolchain. Use node-gyp 13.2 or later with tar 8. Earlier
+versions use a streaming extraction API that tar 8 removed.
 
 Choose other commands as needed; these are alternatives, not a checklist:
 

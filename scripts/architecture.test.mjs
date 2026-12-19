@@ -159,6 +159,8 @@ test("desktop child-process creation stays behind the shell worker or in headles
 
 test("only the desktop app depends on electron", () => {
   const violations = [];
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  if (manifest.dependencies?.electron || manifest.devDependencies?.electron) violations.push("root declares electron");
   for (const unit of units) {
     if (unit.declared.includes("electron") && unit.key !== "desktop") {
       violations.push(`${unit.key} declares electron`);

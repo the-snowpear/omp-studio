@@ -1,9 +1,7 @@
 /** Inspect a real unpacked Electron directory; this is not an installer-size estimate. */
 import { readdir, stat, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-const asar = require("@electron/asar");
+import * as asar from "@electron/asar";
 const directory = resolve(process.argv[2]);
 const output = process.argv[3];
 const archive = join(directory, "resources", "app.asar");

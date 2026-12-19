@@ -273,18 +273,8 @@ async function stagePreviewRuntime(runtime, electronDirectory) {
   await (await import("./production-preview-runtime.mjs")).stageProductionPreviewRuntime(runtime, electronDirectory);
 }
 
-async function preparePreviewElectron(runtime) {
-  if (!existsSync(electronDist)) {
-    throw new Error("Electron distribution is missing. Run `npm install` once, then retry.");
-  }
-  if (process.platform === "linux") {
-    // The npm Electron distribution ships the binary at dist/electron; an
-    // unpackaged run reports app.isPackaged === false, so no Runtime staging.
-    return join(electronDist, "electron");
-  }
-  if (process.platform !== "win32") {
-    return join(electronDist, "Electron.app", "Contents", "MacOS", "Electron");
-  }
+async function preparePreviewElectron(runtime, installedElectron) {
+  if (process.platform !== "win32") return installedElectron;
   if (!existsSync(appIcon) || !existsSync(rceditExe)) {
     throw new Error("Preview icon resources are missing. Expected apps/desktop/resources/icon.ico and rcedit.exe.");
   }
@@ -378,6 +368,9 @@ async function main() {
     await run(process.execPath, [npmCli, "rebuild", "--ignore-scripts", "--bin-links=true"]);
   }
 
+  // Electron downloads its binary on first use. Resolve it before fingerprinting
+  // node_modules so a clean install doesn't invalidate its own production build.
+  const { default: installedElectron } = await import("electron");
   const useProductionCache = production && process.platform === "win32";
   const cacheTools = useProductionCache ? await import("./production-preview-cache.mjs") : undefined;
   const cacheOptions = { npmCli, dependencyCache: new Map() };
@@ -413,7 +406,7 @@ async function main() {
       : undefined;
     let createdProductionElectron = false;
     if (!electronExecutable) {
-      electronExecutable = await preparePreviewElectron(runtime);
+      electronExecutable = await preparePreviewElectron(runtime, installedElectron);
       createdProductionElectron = useProductionCache;
     }
     if (cacheTools) {

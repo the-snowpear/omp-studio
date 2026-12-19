@@ -1,16 +1,29 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { assertLockedElectronVersion, dependencyFingerprint, releaseWarmPlan, releaseWarmMatrix } from "./release-cache.mjs";
 
-test("npm 11 sees the renderer's Mermaid at the root so its KaTeX override applies", async () => {
+test("npm 11 sees workspace dependencies at the root for the KaTeX and semver overrides", async () => {
   const pkg = async path => JSON.parse(await readFile(new URL(path, import.meta.url), "utf8"));
   const root = await pkg("../package.json");
   const renderer = await pkg("../apps/renderer/package.json");
+  const desktop = await pkg("../apps/desktop/package.json");
   assert.equal(root.devDependencies.mermaid, renderer.dependencies.mermaid);
+  assert.equal(root.devDependencies["electron-updater"], desktop.dependencies["electron-updater"]);
+});
+
+test("native rebuild targets the same ABI as the desktop and packaging Electron", async () => {
+  const desktop = createRequire(new URL("../apps/desktop/package.json", import.meta.url));
+  const rebuild = createRequire(desktop.resolve("@electron/rebuild"));
+  const { getAbi } = rebuild("node-abi");
+  const version = assertLockedElectronVersion();
+  assert.equal(desktop("electron/package.json").version, version);
+  const abi = await readFile(join(dirname(desktop.resolve("electron")), "abi_version"), "utf8");
+  assert.equal(getAbi(version, "electron"), abi.trim());
 });
 
 test("packaging rejects a stale installed Electron instead of shipping the older dependency", async () => {

@@ -573,7 +573,11 @@ export function createDesktopRuntimeSessionPort(
   const stopAll = async (): Promise<void> => {
     clearForkSecretTransfers();
     for (const worker of starting) await discardStartup(worker);
-    const current = [...residents.values()];
+    // Later Runtimes can depend on the lease daemon started by an earlier one
+    // for worktree cleanup. Closing that process tree also stops its daemon.
+    // Concurrent launches can finish out of order, so use the launch epoch.
+    const current = [...residents.values()].sort((a, b) =>
+      (b.session.hello()?.runtimeEpoch ?? 0) - (a.session.hello()?.runtimeEpoch ?? 0));
     for (const resident of current) await stopResident(resident);
   };
 
