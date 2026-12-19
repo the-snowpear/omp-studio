@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { PreviewSurface } from "./PreviewContext";
@@ -21,14 +21,15 @@ it("keeps the gallery's expanded source, user action and full output across lang
   </I18nProvider>;
   const { container, rerender } = render(gallery("zh"));
   const toggle = container.querySelector(".md-omission button[aria-expanded]")!;
-  fireEvent.click(screen.getByText("取消"));
+  const user = within(container.querySelector<HTMLElement>('[data-item-id="content-gallery-user"]')!);
+  fireEvent.click(user.getByRole("button", { name: "取消" }));
   fireEvent.click(container.querySelector(".md-show-lines")!);
   fireEvent.click(container.querySelector("summary")!);
   fireEvent.click(toggle);
   await waitFor(() => expect(container.querySelector(".md-expanded-field")?.textContent).toContain("[build 72]"));
   for (const lang of ["en", "zh"] as const) {
     rerender(gallery(lang));
-    expect(screen.getByText(lang === "en" ? "Cancelled" : "已取消")).toBeTruthy();
+    expect(user.getByText(lang === "en" ? "Cancelled" : "已取消")).toBeTruthy();
     expect(container.querySelector("details[open]")).toBeTruthy();
     expect(container.querySelector(".md-show-lines")).toBeNull();
     expect(container.querySelector(".md-expanded-field")?.textContent).toContain("[build 72]");

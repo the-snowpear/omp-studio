@@ -15,6 +15,14 @@ const targets = () => ({
 });
 const button = (name: string) => screen.getByRole("button", { name });
 
+it("distinguishes commit ids and swatches from numbers, words and existing links", () => {
+  const text = "`a1b2c3d` `1234567` `deadbeef` [`a1b2c3e`](https://example.org) `#a30` `#123`";
+  const { container } = render(<ContentView text={text} />);
+  expect(Array.from(container.querySelectorAll(".chip-commit"), node => node.textContent)).toEqual(["a1b2c3d"]);
+  expect(container.querySelector(".chip-code-color")?.parentElement?.textContent).toBe("#a30");
+  expect(container.querySelectorAll(".chip-code-color")).toHaveLength(1);
+});
+
 it("routes inline code, plain resources, attachments and links to their actual owners", () => {
   const routes = targets();
   const uris = ["omp://docs", "local://3.log", "artifact://22", "git://status", "conflict://1/ours",

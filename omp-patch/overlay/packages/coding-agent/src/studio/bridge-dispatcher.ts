@@ -1,3 +1,5 @@
+import { changedSessionBranch } from "./generated/contracts/transcript-projection";
+import { preparePromptAudio } from "./services/prompt-audio";
 import { isRuntimeViewKind, type RuntimeViewOperation } from "./runtime-views-protocol";
 import {
 	MODEL_SERVICES_COMMAND_KINDS,
@@ -29,6 +31,7 @@ import type { UserMessageSubmission } from "@oh-my-pi/pi-ai";
 import { submitOnce } from "./services/turn-submissions";
 import type { StudioHostRuntime } from "./studio-host-mode";
 import { StudioDomainError } from "./domain-error";
+import { STUDIO_REPLY_LIMITS } from "./generated/contracts/protocol";
 import { runtimeText } from "./locale";
 import { isRecord } from "@oh-my-pi/pi-utils";
 
@@ -39,7 +42,9 @@ export type StudioBridgeSend = (
 
 interface RememberedReceipt {
 	operation: string;
-	receipt: StudioReceipt;
+	commandId?: string;
+	stateVersion: number;
+	receipt?: string;
 }
 
 const SESSION_CONTROL_OPERATION_KINDS = new Set<string>([
@@ -70,7 +75,9 @@ const SESSION_CONTROL_OPERATION_KINDS = new Set<string>([
 	"mode.plan.review.open",
 	"mode.plan.review.saveAndQuit",
 	"mode.plan.review.respond",
+	"mode.precise.enter",
 	"mode.vibe.enter",
+	"mode.precise.exit",
 	"mode.vibe.exit",
 	"goal.create",
 	"goal.replace",
@@ -119,7 +126,8 @@ const SESSION_CONTROL_OPERATION_KINDS = new Set<string>([
 ]);
 
 function operationSignature(request: StudioRequest): string {
-	return JSON.stringify(request.operation);
+	// Compare requests without pinning inline images, prompts, or credentials in the replay window.
+	return crypto.createHash("sha256").update(JSON.stringify(request.operation)).digest("hex");
 }
 
 function protocolError(error: unknown): StudioProtocolError {
@@ -137,6 +145,8 @@ export class StudioBridgeDispatcher {
 	readonly #permissions: StudioPermissionControlService;
 	readonly #byRequestId = new Map<string, RememberedReceipt>();
 	readonly #byIdempotencyKey = new Map<string, RememberedReceipt>();
+	readonly #largeReplies = new Map<RememberedReceipt, number>();
+	#largeReplyBytes = 0;
 	#quiescing = false;
 
 	constructor(
@@ -174,6 +184,7 @@ export class StudioBridgeDispatcher {
 		);
 		this.#permissions = runtime.services.permissions ?? new StudioPermissionControlService(runtime.session);
 		this.#sessionControl = new SessionControlService(runtime.session, {
+			prepareAudio: richText => preparePromptAudio(runtime.session, richText),
 			beforeQueuedUserTurn: async () => {
 				await this.runtime.services.models.applyPending();
 				await this.runtime.services.modes.applyPending();
@@ -410,8 +421,9 @@ export class StudioBridgeDispatcher {
 				// recompute telemetry. Refresh it now or the GUI context meter
 				// keeps showing pre-mutation numbers until the next turn.
 				if (
-					this.#mutatesContextInPlace(operation) &&
-					!(isRecord(result) && (result.cancelled === true || result.aborted === true))
+					changedSessionBranch(operation.kind, result) ||
+					(this.#mutatesContextInPlace(operation) &&
+						!(isRecord(result) && (result.cancelled === true || result.aborted === true)))
 				) {
 					this.projector.refreshTelemetry();
 					this.runtime.services.conversation?.resetBranch(this.runtime.sessionManager.getLeafId());
@@ -519,7 +531,7 @@ export class StudioBridgeDispatcher {
 						!manual && Boolean(model || configured),
 					);
 				},
-				manual === true,
+				{ manual, setGoal: operation.setGoal },
 			);
 			checkInput();
 			const payload = {
@@ -545,6 +557,8 @@ export class StudioBridgeDispatcher {
 				operation.kind === "core.prompt" ||
 				operation.kind === "core.followUp" ||
 				operation.kind === "core.steer" ||
+				operation.kind === "btw.ask" ||
+				operation.kind === "btw.followUp" ||
 				operation.kind === "agent.send") &&
 			operation.images?.some(image => isRecord(image) && image.type === "stagedImage")
 		) {
@@ -859,6 +873,11 @@ export class StudioBridgeDispatcher {
 			case "core.abort":
 				this.runtime.services.tree.cancelReanswer("Tree re-answer aborted");
 				if (this.runtime.services.loop.state() !== undefined) this.runtime.services.loop.pause();
+				if (operation.withdraw) {
+					return this.runtime.services.tree.interrupt(commandId, operation.withdraw, () =>
+						this.#sessionControl.abort(),
+					);
+				}
 				return await this.#sessionControl.abort();
 			default:
 				throw new StudioRuntimeCommandError(
@@ -922,6 +941,10 @@ export class StudioBridgeDispatcher {
 				return await this.runtime.services.modes.savePlanAndQuit(operation.path);
 			case "mode.plan.review.respond":
 				return await this.runtime.services.modes.respondPlanReview(operation.decision, operation.feedback);
+			case "mode.precise.enter":
+				return await this.runtime.services.modes.setPrecise(true, operation.initialPrompt);
+			case "mode.precise.exit":
+				return await this.runtime.services.modes.setPrecise(false);
 			case "mode.vibe.enter":
 				return await this.runtime.services.modes.enterVibe(operation.initialPrompt);
 			case "mode.vibe.exit":
@@ -962,8 +985,31 @@ export class StudioBridgeDispatcher {
 		switch (operation.kind) {
 			case "operator.manifest.get":
 				return this.runtime.services.commands.manifest();
-			case "operator.invoke":
-				return await this.runtime.services.commands.invoke(operation.commandId, operation.arguments);
+			case "operator.invoke": {
+				const { commandId, arguments: args, prompt } = operation;
+				const { session, services } = this.runtime;
+				if (!prompt) return services.commands.invoke(commandId, args);
+				if (prompt.sessionId !== session.sessionId || !services.commands.acceptsPrompt(commandId))
+					throw new StudioRuntimeCommandError(
+						"COMMAND_BLOCKED",
+						runtimeText(
+							"命令或会话已变更，请刷新后重试。",
+							"The command or session changed. Refresh and try again.",
+						),
+					);
+				const checkOwner = captureStudioSessionInput(session);
+				await services.workbench.secrets.authorizePrompt(prompt.richText);
+				checkOwner();
+				const images = prompt.images?.some(image => isRecord(image) && image.type === "stagedImage")
+					? services.workbench.views.promptImages.take(prompt.sessionId, prompt.images)
+					: prompt.images;
+				const document = await this.#sessionControl.prepareCommandInput(prompt.richText, images);
+				checkOwner();
+				return services.commands.invoke(commandId, args, {
+					...document,
+					streamingBehavior: prompt.streamingBehavior,
+				});
+			}
 			default:
 				throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "Operator operation is not registered");
 		}
@@ -973,15 +1019,9 @@ export class StudioBridgeDispatcher {
 	 *  without a conversation turn whose events would refresh telemetry. */
 	#mutatesContextInPlace(operation: StudioRequest["operation"]): boolean {
 		if (
-			[
-				"session.clearContext",
-				"session.execute",
-				"session.handoff",
-				"session.handoff.local.commit",
-				"session.tree.navigate",
-				"session.rewind.execute",
-				"session.rewind.undo",
-			].includes(operation.kind)
+			["session.clearContext", "session.execute", "session.handoff", "session.handoff.local.commit"].includes(
+				operation.kind,
+			)
 		)
 			return true;
 		return (
@@ -993,6 +1033,8 @@ export class StudioBridgeDispatcher {
 	async #executeBtwOperation(operation: StudioRequest["operation"]): Promise<unknown> {
 		switch (operation.kind) {
 			case "btw.ask": {
+				if (operation.working)
+					return this.runtime.services.btw.askWhileWorking(operation.question, operation.images);
 				const side = operation.command
 					? this.runtime.services.commands.sideCommand(operation.command.name, operation.command.arguments)
 					: undefined;
@@ -1101,13 +1143,12 @@ export class StudioBridgeDispatcher {
 	}
 
 	#lookupReplay(request: StudioRequest, send: StudioBridgeSend): StudioReceipt | null | undefined {
-		const signature = operationSignature(request);
 		const byRequest = this.#byRequestId.get(request.requestId);
 		const byKey =
 			request.idempotencyKey === undefined ? undefined : this.#byIdempotencyKey.get(request.idempotencyKey);
 		const remembered = byRequest ?? byKey;
 		if (remembered === undefined) return undefined;
-		if (remembered.operation !== signature) {
+		if (remembered.operation !== operationSignature(request)) {
 			this.#reject(
 				request,
 				{
@@ -1121,20 +1162,75 @@ export class StudioBridgeDispatcher {
 			);
 			return null;
 		}
-		return structuredClone(remembered.receipt);
+		if (remembered.receipt) return JSON.parse(remembered.receipt) as StudioReceipt;
+		return {
+			type: "studio.receipt",
+			requestId: request.requestId,
+			commandId: remembered.commandId,
+			runtimeEpoch: request.runtimeEpoch,
+			stateVersion: remembered.stateVersion,
+			status: "outcome_unknown",
+			error: {
+				code: "OUTCOME_UNKNOWN",
+				retryable: false,
+				message: runtimeText(
+					"原回执已过期，操作未重复执行。请检查会话状态。",
+					"The original reply expired. The operation was not repeated. Check the session.",
+				),
+			},
+		};
 	}
 
 	#remember(request: StudioRequest, receipt: StudioReceipt): void {
-		const remembered = { operation: operationSignature(request), receipt: structuredClone(receipt) };
+		const encoded = JSON.stringify(receipt);
+		const remembered: RememberedReceipt = {
+			operation: operationSignature(request),
+			receipt: encoded,
+			commandId: receipt.commandId,
+			stateVersion: receipt.stateVersion,
+		};
+		const bytes = Buffer.byteLength(encoded);
+		// A count bound alone would pin hundreds of multi-megabyte attachments. Keep the
+		// idempotency fence even when a previous result has to give up its image bytes.
+		if (bytes > STUDIO_REPLY_LIMITS.partBytes) {
+			this.#largeReplies.set(remembered, bytes);
+			this.#largeReplyBytes += bytes;
+			for (const [oldest, size] of this.#largeReplies) {
+				if (this.#largeReplyBytes <= STUDIO_REPLY_LIMITS.maxBytes) break;
+				delete oldest.receipt;
+				this.#largeReplies.delete(oldest);
+				this.#largeReplyBytes -= size;
+			}
+		}
 		this.#boundedSet(this.#byRequestId, request.requestId, remembered);
 		if (request.idempotencyKey !== undefined)
 			this.#boundedSet(this.#byIdempotencyKey, request.idempotencyKey, remembered);
 	}
 
 	#boundedSet(map: Map<string, RememberedReceipt>, key: string, value: RememberedReceipt): void {
+		const previous = map.get(key);
 		map.delete(key);
 		map.set(key, value);
-		if (map.size > 512) map.delete(map.keys().next().value as string);
+		if (map.size > 512) {
+			const oldestKey = map.keys().next().value as string;
+			const evicted = map.get(oldestKey);
+			map.delete(oldestKey);
+			if (evicted !== undefined) this.#releaseLargeReplyIfUnreferenced(evicted);
+		}
+		if (previous !== undefined && previous !== value) this.#releaseLargeReplyIfUnreferenced(previous);
+	}
+
+	#releaseLargeReplyIfUnreferenced(entry: RememberedReceipt): void {
+		const size = this.#largeReplies.get(entry);
+		if (size === undefined) return;
+		for (const current of this.#byRequestId.values()) {
+			if (current === entry) return;
+		}
+		for (const current of this.#byIdempotencyKey.values()) {
+			if (current === entry) return;
+		}
+		this.#largeReplies.delete(entry);
+		this.#largeReplyBytes -= size;
 	}
 
 	#reject(request: StudioRequest, error: StudioProtocolError, send: StudioBridgeSend, remember = true): void {

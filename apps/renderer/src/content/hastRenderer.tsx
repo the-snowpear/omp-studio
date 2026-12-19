@@ -9,6 +9,7 @@ import { parseFileReference } from "../files/fileTypes";
 import { useI18n } from "../i18n";
 import { NoteContext } from "./ContentContext";
 import { CodeBlockView } from "./blocks/CodeBlockView";
+import { DirectiveView } from "./blocks/DirectiveView";
 import { CalloutBlockView } from "./blocks/CalloutBlockView";
 import { MathBlockView } from "./blocks/MathBlockView";
 import { AtomChipView } from "./inline/AtomChipView";
@@ -116,6 +117,9 @@ export const HastRenderer = memo(function HastRenderer({ tree, blockKey, policy,
       }
       case "code":
         return atomic(<InlineCodeView value={restoreCapsuleText(textValue(node), map)} policy={policy} linked={linked} />);
+      case "omp-directive":
+        return <DirectiveView key={key} node={node} interactive={policy.interactive}
+          render={(child, i) => render(child, i, linked)} />;
       case "aside":
         return <CalloutBlockView key={key} kind={String(props.dataAlert)} {...location}>{children()}</CalloutBlockView>;
       case "a":

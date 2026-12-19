@@ -22,7 +22,8 @@ export type ChangesDiffHunk = {
   /** Observed Bash/Eval changes stay attributed to the actual invoking call. */
   readonly toolCallId?: string;
   readonly parentToolCallId?: string;
-  readonly operation?: "create" | "update" | "delete";
+  readonly operation?: "create" | "update" | "delete" | "move";
+  readonly sourcePath?: string;
 };
 
 export type ChangesDiffFile = {
@@ -45,7 +46,8 @@ export type ChangesTurnOption = {
 };
 
 function observedFileStatus(file: ChangesDiffFile): TreeGitStatus | undefined {
-  const operation = file.hunks.at(-1)?.operation;
+  const operation = file.hunks.findLast(hunk => hunk.operation && hunk.operation !== "update")?.operation ?? file.hunks.at(-1)?.operation;
+  if (operation === "move") return "renamed";
   return operation === "delete" ? "deleted" : operation === "create" ? "added" : operation === "update" ? "modified" : undefined;
 }
 
@@ -131,12 +133,17 @@ function FileDiff({ file, split, bare = false }: { file: ChangesDiffFile; split:
     <div className={`ch-file-diff diff-scroll${split ? " diff-split" : ""}`}>
       <div className="ch-file-diff-inner">
         {file.truncated && !bare ? <span className="chip gray xs">{t("changes.truncated")}</span> : null}
-        {lines.length === 0 ? (
+        {!lines.length && !file.hunks.some(hunk => hunk.operation === "move") ? (
           <div className="ch-file-diff-empty">{deleted ? (resolvedLanguage === "zh" ? "文件已删除，差异预览已省略。" : "The file was deleted; its diff preview was omitted.") : t("changes.noDiffToShow")}</div>
         ) : (
           file.hunks.map((hunk, hunkIndex) => (
             <div className="ch-file-hunk" key={`${file.file}-${hunkIndex}`} data-tool-call-id={hunk.toolCallId} data-parent-tool-call-id={hunk.parentToolCallId}>
               <div className="diff-head-row">{hunk.hunkLabel}</div>
+              {hunk.operation === "move" && <div className="ch-move-path">
+                <Icon name="arrow-r" extra="sm" />
+                {hunk.sourcePath ? <code>{hunk.sourcePath} → {file.file}</code>
+                  : resolvedLanguage === "zh" ? "文件已移动" : "File moved"}
+              </div>}
               <ChunkedRows
                 count={hunk.lines.length}
                 chunkClassName="cv-chunk-rows"

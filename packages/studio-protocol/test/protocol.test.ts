@@ -576,6 +576,39 @@ test("interaction payloads are bounded at the Studio protocol boundary", () => {
     }),
   );
   assert.ok(emptyOptionalText !== undefined);
+  const searchPicker = {
+    kind: "interaction.required", owner: "gui", leaseGeneration: 1,
+    request: {
+      kind: "select", interactionId: "search", commandId: "extension", title: "Search issues",
+      options: [], search: { debounceMs: 200 },
+    },
+  };
+  assert.equal(parseStudioEventEnvelope(envelope(searchPicker)).event, searchPicker);
+  const iconOption = parseStudioEventEnvelope(
+    envelope({
+      kind: "interaction.required", owner: "gui", leaseGeneration: 1,
+      request: {
+        kind: "select", interactionId: "icon-select", commandId: "command-1", title: "Pick",
+        options: [{ id: "one", label: "One", icon: "file" }],
+      },
+    }),
+  );
+  assert.ok(iconOption !== undefined);
+  for (const invalidRequest of [
+    { kind: "select", interactionId: "empty", commandId: "command-1", title: "Pick", options: [] },
+    { kind: "select", interactionId: "bad-search-type", commandId: "command-1", title: "Pick", options: [], search: "invalid" },
+    { kind: "select", interactionId: "bad-search-debounce", commandId: "command-1", title: "Pick", options: [], search: { debounceMs: -1 } },
+    { kind: "select", interactionId: "bad-search-float", commandId: "command-1", title: "Pick", options: [], search: { debounceMs: 12.5 } },
+    { kind: "select", interactionId: "bad-search-huge", commandId: "command-1", title: "Pick", options: [], search: { debounceMs: 60_001 } },
+    { kind: "select", interactionId: "bad-search-placeholder", commandId: "command-1", title: "Pick", options: [], search: { debounceMs: 100, placeholder: 123 } },
+    { kind: "select", interactionId: "bad-icon-type", commandId: "command-1", title: "Pick", options: [{ id: "one", label: "One", icon: 42 }] },
+    { kind: "select", interactionId: "bad-icon-length", commandId: "command-1", title: "Pick", options: [{ id: "one", label: "One", icon: "x".repeat(65) }] },
+  ]) {
+    assert.throws(
+      () => parseStudioEventEnvelope(envelope({ kind: "interaction.required", owner: "gui", leaseGeneration: 1, request: invalidRequest })),
+      ContractValidationError,
+    );
+  }
   const askCard = parseStudioEventEnvelope(
     envelope({
       kind: "interaction.required",

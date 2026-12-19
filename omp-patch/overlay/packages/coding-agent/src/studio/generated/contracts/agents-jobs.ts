@@ -131,6 +131,7 @@ export const SUBAGENT_SLASH_COMMAND_KINDS = [
 	"extended-context",
 	"fast",
 	"memory",
+	"reload",
 	"rename",
 	"sampling",
 	"session",

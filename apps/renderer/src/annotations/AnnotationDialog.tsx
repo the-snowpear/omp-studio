@@ -6,7 +6,7 @@ import { formatShortcut, isPrimaryModifier } from "../keyboard/shortcuts";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { hostErrorMessage } from "../hostError";
 import { AnnotationSourceView, type AnnotationReader } from "./AnnotationSourceView";
-import { annotationLocation, annotationSourceKind, type AnnotationSelection } from "./annotationText";
+import { annotationCaptions, annotationLocation, annotationSourceKind, annotationSourceTitle, type AnnotationSelection } from "./annotationText";
 
 interface NoteDraft { text: string; selection?: AnnotationSelection | undefined; editing?: string | undefined }
 type Drafts = Record<string, NoteDraft>;
@@ -200,7 +200,7 @@ export function AnnotationDialog({
     if (importKind === "file" && path.trim()) onCapture({ kind: "file", path: path.trim() });
     else if (importKind === "diff") onCapture({ kind: "diff", ...(path.trim() ? { path: path.trim() } : {}) });
     else if (importKind === "quote" && paste.trim()) {
-      onCapture({ kind: "quote", label: zh ? "粘贴文本" : "Pasted text", text: paste });
+      onCapture({ kind: "quote", label: annotationCaptions.pasted[zh ? "zh" : "en"], text: paste });
       setPaste("");
     } else return;
     setImportOpen(false); focusReader.current = true;
@@ -261,8 +261,8 @@ export function AnnotationDialog({
             <div className="annotation-source-list">
               {bundle.sources.map(item => {
                 const count = bundle.notes.filter(note => note.sourceId === item.id).length;
-                const name = item.path?.split(/[\\/]/).pop() ?? item.label;
-                return <button type="button" key={item.id} className={"annotation-source-item" + (source?.id === item.id && !importOpen ? " is-active" : "")} aria-current={source?.id === item.id && !importOpen ? "true" : undefined} onClick={() => chooseSource(item.id)} data-tip={item.path ?? item.label}>
+                const name = item.path?.split(/[\\/]/).pop() ?? annotationSourceTitle(item, zh);
+                return <button type="button" key={item.id} className={"annotation-source-item" + (source?.id === item.id && !importOpen ? " is-active" : "")} aria-current={source?.id === item.id && !importOpen ? "true" : undefined} onClick={() => chooseSource(item.id)} data-tip={annotationSourceTitle(item, zh)}>
                   <Icon name={sourceIcons[item.kind]} />
                   <span className="annotation-source-copy"><strong>{name}</strong><span>{annotationSourceKind(item.kind, zh)}{drafts[item.id]?.text.trim() || drafts[item.id]?.editing ? <span className="annotation-source-draft">{zh ? "有草稿" : "Draft"}</span> : null}</span></span>
                   {stale.includes(item.id) ? <Icon name="alert" extra="sm" /> : count ? <span className="annotation-source-count">{count}</span> : null}
@@ -286,7 +286,7 @@ export function AnnotationDialog({
               <div className="annotation-import-tip"><Icon name="message" extra="sm" /><p>{zh ? "也可以从对话中的「标注」按钮捕获回复或选中的文字。" : "You can also capture replies and selections with Annotate in the conversation."}</p></div>
             </div> : source ? <>
               <div className="annotation-document-heading">
-                <div className="annotation-document-title"><Icon name={sourceIcons[source.kind]} extra="sm" /><span data-tip={source.path ?? source.label}>{source.path ?? source.label}</span></div>
+                <div className="annotation-document-title"><Icon name={sourceIcons[source.kind]} extra="sm" /><span data-tip={annotationSourceTitle(source, zh)}>{annotationSourceTitle(source, zh)}</span></div>
                 <div className="annotation-reader-tools">
                   <button type="button" className="icon-btn" aria-label={zh ? "搜索原文" : "Search source"} data-tip={zh ? "搜索原文" : "Search source"} onClick={() => reader.current?.search()}><Icon name="search" extra="sm" /></button>
                   <button type="button" className={"icon-btn" + (wrap ? " active" : "")} aria-label={zh ? "自动换行" : "Wrap lines"} aria-pressed={wrap} data-tip={zh ? "自动换行" : "Wrap lines"} onClick={() => setWrap(value => !value)}><Icon name="rows" extra="sm" /></button>
@@ -328,7 +328,7 @@ export function AnnotationDialog({
             </div>
           </section>
         </div>
-        {stale.length ? <div className="annotation-stale" role="alert"><Icon name="alert" /><div><strong>{zh ? "来源版本已改变" : "Source versions have changed"}</strong><p>{zh ? "来源已改变或不属于当前会话。重新捕获，或明确使用保存的旧快照。" : "Sources changed or belong to another session. Recapture them, or explicitly use their saved snapshots."}</p><span>{bundle.sources.filter(item => stale.includes(item.id)).map(item => item.label).join(" · ")}</span></div><label><input type="checkbox" checked={allowStale} onChange={event => onAllowStale(event.target.checked)} />{zh ? "使用捕获的旧版本" : "Use the captured versions"}</label></div> : null}
+        {stale.length ? <div className="annotation-stale" role="alert"><Icon name="alert" /><div><strong>{zh ? "来源版本已改变" : "Source versions have changed"}</strong><p>{zh ? "来源已改变或不属于当前会话。重新捕获，或明确使用保存的旧快照。" : "Sources changed or belong to another session. Recapture them, or explicitly use their saved snapshots."}</p><span>{bundle.sources.filter(item => stale.includes(item.id)).map(item => annotationSourceTitle(item, zh)).join(" · ")}</span></div><label><input type="checkbox" checked={allowStale} onChange={event => onAllowStale(event.target.checked)} />{zh ? "使用捕获的旧版本" : "Use the captured versions"}</label></div> : null}
         <footer className="annotation-footer">
           <div className="annotation-footer-copy"><Icon name={pending ? "pencil" : "check"} extra="sm" /><div><strong>{pending ? zh ? "先保存正在编辑的标注" : "Save your unfinished annotation first" : bundle.notes.length ? zh ? `已整理 ${bundle.notes.length} 条标注` : `${bundle.notes.length} annotations ready` : zh ? "草稿会保留，随时可以回来" : "Your draft stays here for later"}</strong><span>{zh ? "先放入主对话输入框，由你发送。" : "Insert into the conversation Composer. You decide when to send."}</span></div></div>
           <div className="annotation-footer-actions">{hasDiff ? <button type="button" className="btn outline annotation-review" disabled={busy || pending || !!chooser.length || !hasReviewNotes} onClick={() => onPrepare("review")}><Icon name="shield" extra="sm" />{zh ? "准备审查" : "Prepare review"}</button> : null}<button type="button" className="btn primary annotation-insert" disabled={busy || pending || !!chooser.length || !bundle.notes.length} onClick={() => onPrepare("feedback")}>{zh ? "放入输入框" : "Insert feedback"}<Icon name="arrow-r" extra="sm" /></button></div>

@@ -62,7 +62,7 @@ export function classifyOperation(operation: StudioOperation): CommandConcurrenc
   // They do not acquire the session mutation lane.
   if (isComputerWorkspaceCommand(operation.kind)) return "read-concurrent";
   if (["btw.history.list", "btw.history.read", "btw.images.resolve", "session.models.mentions", "session.import.list", "session.import.preview", "runtime.auth.get"].includes(operation.kind)) return "read-concurrent";
-  if (["btw.ask", "btw.followUp", "btw.abort", "session.import.execute", "runtime.auth.set", "runtime.auth.remove"].includes(operation.kind)) return "queue-compatible";
+  if (["btw.ask", "btw.followUp", "btw.history.steer", "btw.abort", "session.import.execute", "runtime.auth.set", "runtime.auth.remove"].includes(operation.kind)) return "queue-compatible";
   if (
     operation.kind === "runtime.snapshot" ||
     operation.kind === "operator.manifest.get" ||
@@ -96,7 +96,9 @@ export function classifyOperation(operation: StudioOperation): CommandConcurrenc
     operation.kind === "session.taskModel.set" ||
     operation.kind === "mode.plan.enter" ||
     operation.kind === "mode.plan.exit" ||
+    operation.kind === "mode.precise.enter" ||
     operation.kind === "mode.vibe.enter" ||
+    operation.kind === "mode.precise.exit" ||
     operation.kind === "mode.vibe.exit" ||
     operation.kind === "goal.create" ||
     operation.kind === "goal.drop" ||

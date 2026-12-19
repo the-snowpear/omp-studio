@@ -1,3 +1,5 @@
+import type { InteractionOption, InteractionSearch } from "./generated/contracts/interactions";
+import { SESSION_THINKING_SELECTORS } from "./generated/contracts/state";
 import type { EvaluationOperation } from "./evaluation-protocol";
 import type {
 	SessionForkMode,
@@ -42,6 +44,10 @@ import {
 	type StudioRuntimeSettingKey,
 	type StudioRuntimeSettingsActivation,
 } from "./services/runtime-settings-service";
+
+import { STUDIO_REPLY_LIMITS, type StudioReplyPart } from "./generated/contracts/protocol";
+import { runtimeText } from "./locale";
+import { StudioDomainError } from "./domain-error";
 
 export * from "./conversation-protocol";
 
@@ -99,7 +105,7 @@ export type StudioOperation =
 	| WorkbenchOperation
 	| UpgradeOperation
 	| EvaluationOperation
-	| { kind: "runtime.snapshot"; timeTravelCapture?: boolean }
+	| { kind: "runtime.snapshot"; timeTravelCapture?: boolean; replyParts?: true }
 	| { kind: "runtime.settings.get"; keys?: StudioRuntimeSettingKey[]; checkHindsight?: boolean }
 	| {
 			kind: "runtime.settings.set";
@@ -161,7 +167,8 @@ export type StudioOperation =
 			text: string;
 			images?: unknown[];
 			richText?: readonly StudioRichTextPart[];
-			mode?: "plan" | "goal" | "vibe";
+			mode?: "plan" | "goal" | "vibe" | "precise";
+			setGoal?: true;
 			model?: string;
 			thinking?: string;
 			manual?: boolean;
@@ -169,7 +176,7 @@ export type StudioOperation =
 	| { kind: "core.prompt"; clientSubmissionId?: string; text: string; images?: unknown[] }
 	| { kind: "core.steer"; clientSubmissionId?: string; text: string; images?: unknown[] }
 	| { kind: "core.followUp"; text: string; images?: unknown[] }
-	| { kind: "core.abort" }
+	| { kind: "core.abort"; withdraw?: { sessionId: string; promptId: string } }
 	| {
 			kind: "loop.enable";
 			prompt?: string;
@@ -187,7 +194,9 @@ export type StudioOperation =
 			decision: "execute" | "compact" | "keep" | "approve" | "refine" | "dismiss";
 			feedback?: string;
 	  }
+	| { kind: "mode.precise.enter"; initialPrompt?: string }
 	| { kind: "mode.vibe.enter"; initialPrompt?: string }
+	| { kind: "mode.precise.exit" }
 	| { kind: "mode.vibe.exit" }
 	| { kind: "goal.create"; objective: string; tokenBudget?: number }
 	| { kind: "goal.replace"; objective: string; tokenBudget?: number }
@@ -197,7 +206,13 @@ export type StudioOperation =
 	| { kind: "goal.resume" }
 	| { kind: "goal.drop" }
 	| { kind: "goal.guided.start"; initial?: string }
-	| { kind: "btw.ask"; question: string; images?: ImageContent[]; command?: { name: string; arguments: string } }
+	| {
+			kind: "btw.ask";
+			question: string;
+			working?: true;
+			images?: ImageContent[];
+			command?: { name: string; arguments: string };
+	  }
 	| { kind: "btw.abort"; ephemeralId: string }
 	| { kind: "btw.branch"; branchToken: string }
 	| { kind: "tan.start"; work: string; name?: string }
@@ -244,7 +259,17 @@ export type StudioOperation =
 	| { kind: "job.cancel"; jobId: string; expectedGeneration: number }
 	| { kind: "job.subscribe" }
 	| { kind: "operator.manifest.get" }
-	| { kind: "operator.invoke"; commandId: string; arguments?: unknown }
+	| {
+			kind: "operator.invoke";
+			commandId: string;
+			arguments?: unknown;
+			prompt?: {
+				sessionId: string;
+				richText: readonly StudioRichTextPart[];
+				images?: unknown[];
+				streamingBehavior: "steer" | "followUp";
+			};
+	  }
 	| { kind: "permissions.mode.set"; mode: "always-ask" | "always-ask-cached" | "write" | "yolo"; persist: boolean }
 	| { kind: "tui.transfer"; commandId: string; interactionId?: string }
 	| {
@@ -270,7 +295,8 @@ export type StudioRemoteInteractionRequest =
 			interactionId: string;
 			commandId: string;
 			title: string;
-			options: Array<{ id: string; label: string; description?: string }>;
+			options: InteractionOption[];
+			search?: InteractionSearch;
 			multiple?: boolean;
 			initialIndex?: number;
 			selectionMarker?: "radio" | "checkbox";
@@ -391,6 +417,7 @@ export interface StudioProtocolError {
 		| "AGENT_GENERATION_CONFLICT"
 		| "JOB_GENERATION_CONFLICT"
 		| "TERMINAL_REQUIRED"
+		| "OUTCOME_UNKNOWN"
 		| "INTERNAL_ERROR";
 	message: string;
 	retryable: boolean;
@@ -520,7 +547,7 @@ export interface StudioOperatorStateSnapshot extends Pick<
 	isCompacting: boolean;
 	compactionMode?: "normal" | "handoff";
 	hintCompression?: { skills: number; mcp: number };
-	activeMode: "normal" | "plan" | "goal" | "vibe";
+	activeMode: "normal" | "plan" | "goal" | "vibe" | "precise";
 	approvalMode: "always-ask" | "always-ask-cached" | "write" | "yolo";
 	plan?: PlanState;
 	goal?: {
@@ -677,7 +704,7 @@ function assertJsonValue(value: unknown, seen = new Set<object>()): void {
  * session-only mode; `inherit` is excluded because it resolves back to the
  * provider default instead of expressing an operator selection.
  */
-const STUDIO_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
+const STUDIO_THINKING_LEVELS = new Set<string>(SESSION_THINKING_SELECTORS);
 
 export function parseStudioHelloRequest(value: unknown): StudioHelloRequest {
 	const input = record(value);
@@ -769,6 +796,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		try {
 			validateWorkbenchOperation(operation);
 		} catch (error) {
+			if (error instanceof StudioDomainError) throw error;
 			throw new StudioFrameError(error instanceof Error ? error.message : "Invalid Runtime operation");
 		}
 		return input as unknown as StudioRequest;
@@ -783,7 +811,9 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 	}
 	switch (operation.kind) {
 		case "runtime.snapshot":
-			exactKeys(operation, ["kind", "timeTravelCapture"]);
+			exactKeys(operation, ["kind", "timeTravelCapture", "replyParts"]);
+			if (operation.replyParts !== undefined && operation.replyParts !== true)
+				throw new StudioFrameError("Invalid reply mode");
 			break;
 		case "runtime.pause":
 			exactKeys(operation, ["kind"]);
@@ -846,15 +876,24 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			exactKeys(operation, ["kind", "text"]);
 			if (!nonEmptyString(operation.text)) throw new StudioFrameError("Invalid queue text");
 			break;
+		case "core.abort": {
+			exactKeys(operation, ["kind", "withdraw"]);
+			if (operation.withdraw !== undefined) {
+				const withdraw = record(operation.withdraw);
+				if (!nonEmptyString(withdraw.sessionId) || !nonEmptyString(withdraw.promptId))
+					throw new StudioFrameError("Invalid prompt withdrawal target");
+			}
+			break;
+		}
 		case "session.clearContext":
 		case "session.drop":
 		case "session.tree.get":
 		case "turn.retry":
 		case "core.continue":
-		case "core.abort":
 		case "loop.pause":
 		case "loop.disable":
 		case "mode.plan.review.open":
+		case "mode.precise.exit":
 		case "mode.vibe.exit":
 		case "goal.show":
 		case "goal.pause":
@@ -928,6 +967,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			}
 			break;
 		case "mode.plan.enter":
+		case "mode.precise.enter":
 		case "mode.vibe.enter":
 			exactKeys(operation, ["kind", "initialPrompt"]);
 			if (operation.initialPrompt !== undefined && !nonEmptyString(operation.initialPrompt)) {
@@ -978,7 +1018,9 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			}
 			break;
 		case "btw.ask":
-			exactKeys(operation, ["kind", "question", "images", "command"]);
+			exactKeys(operation, ["kind", "question", "images", "command", "working"]);
+			if (operation.working !== undefined && (operation.working !== true || operation.command !== undefined))
+				throw new StudioFrameError("Invalid Aside question");
 			if (!nonEmptyString(operation.question)) throw new StudioFrameError("Invalid BTW question");
 			break;
 		case "btw.abort":
@@ -1320,9 +1362,20 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				throw new StudioFrameError("Invalid root option");
 			break;
 		case "operator.invoke":
-			exactKeys(operation, ["kind", "commandId", "arguments"]);
+			exactKeys(operation, ["kind", "commandId", "arguments", "prompt"]);
 			if (!nonEmptyString(operation.commandId)) throw new StudioFrameError("Invalid operator command id");
 			if ("arguments" in operation) assertJsonValue(operation.arguments);
+			if (operation.prompt !== undefined) {
+				const prompt = record(operation.prompt);
+				if (
+					!nonEmptyString(prompt.sessionId) ||
+					!Array.isArray(prompt.richText) ||
+					(prompt.images !== undefined && !Array.isArray(prompt.images)) ||
+					(prompt.streamingBehavior !== "steer" && prompt.streamingBehavior !== "followUp")
+				)
+					throw new StudioFrameError("Invalid command prompt");
+				checkRichText(prompt.richText);
+			}
 			break;
 		case "interaction.respond":
 			exactKeys(operation, ["kind", "interactionId", "commandId", "leaseGeneration", "decision", "value"]);
@@ -1386,6 +1439,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				"images",
 				"richText",
 				"mode",
+				"setGoal",
 				"model",
 				"thinking",
 				"manual",
@@ -1394,8 +1448,10 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				throw new StudioFrameError("Invalid literal prompt flag");
 			if (!nonEmptyString(operation.sessionId) || !nonEmptyString(operation.text))
 				throw new StudioFrameError("Invalid turn target or prompt");
-			if (operation.mode !== undefined && !["plan", "goal", "vibe"].includes(String(operation.mode)))
+			if (operation.mode !== undefined && !["plan", "goal", "vibe", "precise"].includes(String(operation.mode)))
 				throw new StudioFrameError("Invalid turn mode");
+			if (operation.setGoal !== undefined && (operation.setGoal !== true || operation.mode !== "goal"))
+				throw new StudioFrameError("Invalid goal change");
 			if (
 				(operation.model !== undefined && !nonEmptyString(operation.model)) ||
 				(operation.thinking !== undefined && !nonEmptyString(operation.thinking)) ||
@@ -1448,7 +1504,54 @@ export function stableEmptyManifestHash(kind: "capabilities" | "commands"): stri
 }
 
 export function encodeStudioFrame(frameId: string, runtimeEpoch: number, body: unknown): Buffer {
-	const bodyBytes = Buffer.from(JSON.stringify(body), "utf8");
+	const frame = tryPackFrame(frameId, runtimeEpoch, Buffer.from(JSON.stringify(body), "utf8"));
+	if (!frame) throw new StudioFrameError("Frame exceeds limit");
+	return frame;
+}
+
+/** Emit a reply contiguously on the authenticated socket. Ordinary replies use the original wire format. */
+export function writeStudioReply(
+	frameId: string,
+	epoch: number,
+	body: StudioReceipt | StudioSnapshotResponse | StudioEventEnvelope,
+	replyParts: boolean,
+	write: (frame: Buffer, final: boolean) => boolean | void,
+) {
+	const bytes = Buffer.from(JSON.stringify(body), "utf8");
+	const single = tryPackFrame(frameId, epoch, bytes);
+	if (single) return write(single, true);
+	const { maxBytes, partBytes } = STUDIO_REPLY_LIMITS;
+	if (!replyParts || bytes.length > maxBytes) {
+		if (body.type !== "studio.receipt") throw new StudioFrameError("Reply exceeds limit");
+		// A successful command may already have changed the session. Never imply it is safe to resubmit.
+		const { result: _result, ...identity } = body;
+		const receipt: StudioReceipt = {
+			...identity,
+			status: body.status === "completed" ? "outcome_unknown" : body.status,
+			error: {
+				code: "OUTCOME_UNKNOWN",
+				message: runtimeText(
+					"返回内容超出连接上限。请先核对会话状态，再决定是否重试。",
+					"The reply exceeds the connection limit. Check the session before retrying.",
+				),
+				retryable: false,
+			},
+		};
+		return write(encodeStudioFrame(frameId, epoch, receipt), true);
+	}
+	for (let offset = 0; offset < bytes.length; offset += partBytes) {
+		const end = Math.min(offset + partBytes, bytes.length);
+		const part: StudioReplyPart = {
+			type: "studio.reply.part",
+			offset,
+			data: bytes.toString("base64", offset, end),
+			final: end === bytes.length,
+		};
+		if (write(encodeStudioFrame(frameId, epoch, part), part.final) === false) return;
+	}
+}
+
+function tryPackFrame(frameId: string, runtimeEpoch: number, bodyBytes: Buffer): Buffer | undefined {
 	const header = {
 		protocol: STUDIO_PROTOCOL_NAME,
 		version: STUDIO_PROTOCOL_VERSION,
@@ -1458,7 +1561,7 @@ export function encodeStudioFrame(frameId: string, runtimeEpoch: number, body: u
 	};
 	const headerBytes = Buffer.from(JSON.stringify(header), "utf8");
 	const payloadLength = LENGTH_PREFIX_BYTES + headerBytes.byteLength + bodyBytes.byteLength;
-	if (payloadLength > DEFAULT_MAX_CONTROL_FRAME_BYTES) throw new StudioFrameError("Frame exceeds limit");
+	if (payloadLength > DEFAULT_MAX_CONTROL_FRAME_BYTES) return;
 	const frame = Buffer.allocUnsafe(LENGTH_PREFIX_BYTES + payloadLength);
 	frame.writeUInt32BE(payloadLength, 0);
 	frame.writeUInt32BE(headerBytes.byteLength, LENGTH_PREFIX_BYTES);

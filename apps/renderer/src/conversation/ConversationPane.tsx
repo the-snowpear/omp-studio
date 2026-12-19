@@ -1,3 +1,4 @@
+import { ReplyUsageProvider } from "./ReplyUsage";
 import { RuntimeToolProvider, type RuntimeToolScope } from "./ShellView";
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
@@ -67,6 +68,7 @@ type PaintedBody = {
 
 export function ConversationPane({
   runtimeTools,
+  usageItems,
   snapshot,
   liveEngine,
   onLoadOlder,
@@ -95,6 +97,7 @@ export function ConversationPane({
   ...treeActions
 }: ConversationTreeActionsProps & {
   runtimeTools?: RuntimeToolScope | undefined;
+  usageItems?: readonly string[] | undefined;
   snapshot?: ConversationSnapshot;
   /** Hot token/tool stream. Kept here so animation-frame updates do not
    * re-render the surrounding workbench and composer. */
@@ -399,7 +402,9 @@ export function ConversationPane({
           )}
         </>
       ) : (
-        <RuntimeToolProvider {...runtimeTools} sourceSessionId={state.identity?.sessionId}><ConvoTranscript
+        <RuntimeToolProvider {...runtimeTools} sourceSessionId={state.identity?.sessionId}>
+          <ReplyUsageProvider rows={displayRows} items={usageItems}>
+          <ConvoTranscript
           scrollerRef={scrollerRef}
           {...treeActions}
           rows={displayRows}
@@ -419,7 +424,9 @@ export function ConversationPane({
           {...(planLink === undefined ? {} : { planLink })}
           {...(onRetryTurn === undefined ? {} : { onRetryTurn })}
           {...(retryTurnDisabledReason === undefined ? {} : { retryTurnDisabledReason })}
-        /></RuntimeToolProvider>
+        />
+          </ReplyUsageProvider>
+        </RuntimeToolProvider>
       )}
       {displayRows.length > 0 ? supplement : null}
       {state.hydrateStatus === "resyncing" ? (

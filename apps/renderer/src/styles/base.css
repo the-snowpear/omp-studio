@@ -257,6 +257,15 @@ summary[data-marker="none"]::before { content: none; }
   color: var(--code-chip-text);
   white-space: nowrap;
 }
+.chip-code.chip-commit { color: var(--accent); }
+.chip-commit .icon, .chip-code-color { margin-inline-end: 0.35em; vertical-align: -0.09em; }
+.chip-code-color {
+  display: inline-block;
+  inline-size: 0.85em;
+  block-size: 0.85em;
+  border-radius: 25%;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
 .chip-file {
   font-family: var(--font-mono);
   font-size: 0.86em;

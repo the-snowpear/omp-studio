@@ -77,7 +77,13 @@ import {
 	sanitizeToolArguments,
 	shortenHomePath,
 } from "./conversation-sanitizer";
-import { isHarnessInjectedUserMessage, publicConversationRole } from "../generated/contracts/transcript-projection";
+import {
+	isHarnessInjectedUserMessage,
+	messageOrigin,
+	projectLiveNotice,
+	projectRequestUsage,
+	publicConversationRole,
+} from "../generated/contracts/transcript-projection";
 
 export type StudioSessionTranscriptSessionManager = {
 	getSessionId(): string;
@@ -203,6 +209,7 @@ function mapMessageEntry(
 		createdAt,
 		role,
 		content,
+		...messageOrigin(message),
 		...(message.excludeFromContext === true ? { excludeFromContext: true } : {}),
 	};
 }
@@ -233,6 +240,7 @@ function mapCompactionEntry(entry: SessionEntry & { type: "compaction" }): Conve
 }
 
 function projectEntry({ entry, role }: IndexedConversationItem): ConversationItem | undefined {
+	if (entry.type === "custom") return projectLiveNotice(entry, sanitizePublicText);
 	if (entry.type === "custom_message") {
 		if (
 			entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE &&
@@ -263,7 +271,7 @@ function projectEntry({ entry, role }: IndexedConversationItem): ConversationIte
 			role: role!,
 			content,
 			...(entry.excludeFromContext ? { excludeFromContext: true } : {}),
-			...(entry.customType === "async-notify" ? { asyncNotify: true } : {}),
+			...messageOrigin(entry),
 		};
 	}
 	if (entry.type === "message") return mapMessageEntry(entry, role!);
@@ -315,6 +323,13 @@ function indexConversationEntry(entry: SessionEntry): IndexedConversationItem | 
 		}
 		if (count === 0) return undefined;
 		kind = "message";
+	} else if (
+		entry.type === "custom" &&
+		(entry.customType === "live-transcript" ||
+			(entry.customType === "live-call" && asRecord(entry.data)?.event === "usage"))
+	) {
+		kind = "message";
+		role = "extension";
 	} else if (entry.type === "compaction") {
 		if (typeof entry.summary !== "string" || entry.summary.trim().length === 0) return undefined;
 		kind = "compaction";
@@ -586,6 +601,7 @@ function projectConversationWindow(
 			if (marker) Object.assign(item, compactionMetadata(marker.method, marker.trigger === "cold-resume"));
 		}
 		if (item.kind === "message" && entry.type === "message" && entry.message.role === "assistant") {
+			item.requestUsage = projectRequestUsage(entry.message);
 			const latency = turnLatencyFromMessage(entry.message);
 			if (latency) item.turnLatency = latency;
 			const caption = summaries.get(entry.message.timestamp);
@@ -622,7 +638,7 @@ function projectConversationWindow(
 				],
 			};
 		}
-		if (item.kind === "message") {
+		if (item.kind === "message" && !item.liveNotice) {
 			const authored =
 				entry.type === "message" && entry.message.role === "user" ? entry.message.richText : undefined;
 			item = {

@@ -267,6 +267,16 @@ export function getPreviewConvoItems(zh = isZh()): readonly ConversationItem[] {
   return [
     RESET,
     {
+      kind: "message", itemId: "preview-live-transcript", parentId: "preview-reset-1", createdAt: at(0), role: "extension",
+      excludeFromContext: true, liveNotice: { kind: "speech", speaker: "assistant" },
+      content: [{ type: "text", text: zh ? "已检查当前工作区，接下来可以开始对照上游改动。" : "I checked the workspace. We can now compare the upstream changes." }],
+    },
+    {
+      kind: "message", itemId: "preview-live-duration", parentId: "preview-live-transcript", createdAt: at(1), role: "extension",
+      excludeFromContext: true, liveNotice: { kind: "usage", usage: { seconds: 64, final: true, usdBudgetEquivalent: 0.12 } },
+      content: [{ type: "text", text: "64s" }],
+    },
+    {
       kind: "message", itemId: "preview-extension-notice", parentId: "preview-reset-1", createdAt: at(1), role: "extension",
       content: [{ type: "text", text: zh ? "同步扩展已加载。[查看扩展说明](studio-demo:details)" : "Sync extension loaded. [View extension details](studio-demo:details)" }],
     },

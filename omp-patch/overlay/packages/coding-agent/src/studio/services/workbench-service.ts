@@ -361,11 +361,11 @@ export class StudioWorkbenchService {
 		sessionOptions: operation => this.sessionOptions.execute(operation),
 		sessionGui: operation => {
 			if (operation.kind === "resource.read") return this.resources.read(operation);
-			if (
-				operation.kind === "agent.btw.read" ||
-				operation.kind === "agent.btw.ask" ||
-				operation.kind === "agent.btw.abort"
-			)
+			if (operation.kind === "agent.btw.ask") {
+				const images = operation.images && this.views.promptImages.take(this.session.sessionId, operation.images);
+				return this.agentBtw.execute({ ...operation, images });
+			}
+			if (operation.kind === "agent.btw.read" || operation.kind === "agent.btw.abort")
 				return this.agentBtw.execute(operation);
 			return this.sessionGui.execute(operation);
 		},

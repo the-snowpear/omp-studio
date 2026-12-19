@@ -3,7 +3,7 @@ import type { ConversationSubmission, PromptTextInput } from "@omp-studio/client
 import type { DraftSessionPreset } from "../conversationWorkspace/model";
 import { flattenRichText, localizedAtomChipLabel } from "./richTextAdapter";
 import { sessionReferenceLabel } from "./sessionReference";
-import { defaultImageChipLabel, normalizeDoc, snapshotFromDoc, snapshotIsEmpty } from "./serialize";
+import { defaultImageChipLabel, normalizeDoc, serializeDoc, snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import type { ComposerChip, ComposerDoc, ComposerNode, ComposerSnapshot, ImageMimeType, PromptImage } from "./types";
 
 export type DraftKind = "session" | "new-chat" | "pending-prompt";
@@ -87,13 +87,14 @@ export function draftStorageKey(targetId: string | null, kind: DraftKind, key: s
 
 /** Flatten arrays at every paste boundary, without retaining private Runtime references. */
 function cleanRichText(rich: RichText): readonly RichTextPart[] {
-  let paste = 0, image = 0, video = 0;
+  let paste = 0, image = 0, video = 0, audio = 0;
   return flattenRichText(rich).flatMap<RichTextPart>(part => {
     if (typeof part === "string" || part.type === "md") return [part];
     const atom = cleanAtom(part);
     if (!atom) return [];
     if (atom.type === "paste") return [{ ...atom, n: ++paste }];
     if (atom.type === "image") return [{ ...atom, n: ++image }];
+    if (atom.type === "audio") return [{ ...atom, n: ++audio }];
     if (atom.type === "video") return [{ ...atom, n: ++video }];
     return [atom];
   });
@@ -111,6 +112,8 @@ function cleanAtom(atom: RichTextAtom): RichTextAtom | undefined {
       const content = cleanRichText(atom.content);
       return richHasContent(content) ? { type: "paste", n: atom.n, content, ...(atom.wrapped === undefined ? {} : { wrapped: atom.wrapped }) } : undefined;
     }
+    case "audio":
+      return atom.link?.startsWith("local://") ? { type: "audio", n: atom.n, link: atom.link, ...(atom.duration !== undefined && { duration: atom.duration }) } : undefined;
     case "image": case "video":
       // blob/ref (and inline data from an older Runtime) belong to its process.
       return { type: atom.type, n: atom.n, ...(atom.dims ? { dims: atom.dims } : {}), ...(atom.link && !atom.link.startsWith("data:") ? { link: atom.link } : {}) };
@@ -122,6 +125,7 @@ function cleanChip(chip: ComposerChip): ComposerChip | undefined {
   if (chip.kind === "mode" || chip.secretAtom?.ephemeral || (chip.atom?.type === "secret" && chip.atom.ephemeral)) return undefined;
   const { sessionRef: _sessionRef, secretAtom, atom, ...rest } = chip;
   const cleanedAtom = atom && cleanAtom(atom);
+  if (chip.kind === "audio" && !cleanedAtom) return undefined;
   if (chip.kind === "paste" && (!cleanedAtom || cleanedAtom.type !== "paste")) return undefined;
   return { ...rest, ...(secretAtom ? { secretAtom: { kind: "secret", id: secretAtom.id, ...(secretAtom.n === undefined ? {} : { n: secretAtom.n }) } } : {}), ...(cleanedAtom ? { atom: cleanedAtom } : {}) };
 }
@@ -131,12 +135,13 @@ const sanitizedSnapshots = new WeakMap<ComposerSnapshot, ComposerSnapshot>();
 export function sanitizeDraftSnapshot(snapshot: ComposerSnapshot): ComposerSnapshot {
   const cached = sanitizedSnapshots.get(snapshot);
   if (cached) return cached;
-  let paste = 0, video = 0;
+  let paste = 0, video = 0, audio = 0;
   const nodes = snapshot.doc.nodes.flatMap((node): ComposerNode[] => {
     if (node.type === "text") return [node];
     let chip = cleanChip(node.chip);
     if (!chip) return [];
     if (chip.atom?.type === "paste") chip = { ...chip, atom: { ...chip.atom, n: ++paste } };
+    if (chip.atom?.type === "audio") chip = { ...chip, atom: { ...chip.atom, n: ++audio } };
     if (chip.atom?.type === "video") chip = { ...chip, atom: { ...chip.atom, n: ++video } };
     return [{ type: "chip", chip }];
   });
@@ -155,7 +160,18 @@ export function hasDraftChatSettings(record: Pick<ComposerDraftRecord, "kind" | 
     || (record.chatSystemPrompt !== undefined && record.chatSystemPrompt.mode !== "default"));
 }
 
-export function draftTitlePreview(text: string): string | undefined {
+/** Only actual attachment nodes get display names. Typed marker-like text is user content. */
+function draftDisplayText({ text, doc }: ComposerSnapshot): string {
+  if (!doc.nodes.some(node => node.type === "chip" && (node.chip.kind === "audio" || node.chip.kind === "video"))) return text;
+  const nodes = doc.nodes.map((node): ComposerNode => {
+    if (node.type !== "chip" || (node.chip.kind !== "audio" && node.chip.kind !== "video")) return node;
+    return { type: "text", value: node.chip.name || (node.chip.kind === "audio" ? "♫" : "▶") };
+  });
+  return serializeDoc({ nodes }).text;
+}
+
+export function draftTitlePreview(input: string | ComposerSnapshot): string | undefined {
+  const text = typeof input === "string" ? input : draftDisplayText(input);
   const normalized = text.replace(/\s+/gu, " ").trim();
   if (!normalized) return undefined;
   // Stop at 20 code points instead of allocating an array for a large paste.
@@ -184,14 +200,13 @@ export function sanitizeForPersistence(
   const persisted: PersistedDraftRecord = {
     ...metadata, storageKey: draftStorageKey(record.targetId, record.kind, record.key), version: 1,
     doc: { ...snapshot.doc, nodes }, text: snapshot.text, blobIds: [...blobIds],
-    ...(record.kind === "new-chat" ? { titlePreview: draftTitlePreview(snapshot.text) } : {}),
   };
   // Unknown images may have been removed, so text is rebuilt from the remaining doc.
   return rebuildPersistedRecord(persisted);
 }
 
 function localizeRestoredDoc(doc: ComposerDoc, zh: boolean): ComposerDoc {
-  let image = 0, paste = 0, video = 0;
+  let image = 0, paste = 0, video = 0, audio = 0;
   return normalizeDoc({ ...doc, nodes: doc.nodes.map(node => {
     if (node.type === "text") return node;
     let chip = node.chip;
@@ -200,6 +215,7 @@ function localizeRestoredDoc(doc: ComposerDoc, zh: boolean): ComposerDoc {
       chip = { ...chip, label: defaultImageChipLabel(n, zh), ...(chip.atom?.type === "image" ? { atom: { ...chip.atom, n } } : {}) };
     }
     if (chip.atom?.type === "paste") chip = { ...chip, atom: { ...chip.atom, n: ++paste } };
+    if (chip.atom?.type === "audio") chip = { ...chip, atom: { ...chip.atom, n: ++audio } };
     if (chip.atom?.type === "video") chip = { ...chip, atom: { ...chip.atom, n: ++video } };
     const label = chip.sessionReference ? sessionReferenceLabel(chip.sessionReference, zh) : localizedAtomChipLabel(chip, zh);
     if (label !== chip.label) chip = { ...chip, label };
@@ -240,7 +256,7 @@ function rebuildPersistedRecord(record: PersistedDraftRecord): PersistedDraftRec
     const original = byId.get(chip.id);
     return { type: "chip", chip: { ...chip, ...(original?.imageBlobId ? { imageBlobId: original.imageBlobId, imageMimeType: original.imageMimeType ?? "image/png" } : {}) } };
   });
-  return { ...record, doc: { ...record.doc, nodes }, text: snapshot.text, blobIds: [...new Set(nodes.flatMap(node => node.type === "chip" && node.chip.imageBlobId ? [node.chip.imageBlobId] : []))], ...(record.kind === "new-chat" ? { titlePreview: draftTitlePreview(snapshot.text) } : {}) };
+  return { ...record, doc: { ...record.doc, nodes }, text: snapshot.text, blobIds: [...new Set(nodes.flatMap(node => node.type === "chip" && node.chip.imageBlobId ? [node.chip.imageBlobId] : []))], ...(record.kind === "new-chat" ? { titlePreview: draftTitlePreview(snapshot) } : {}) };
 }
 
 export type DraftEviction = {

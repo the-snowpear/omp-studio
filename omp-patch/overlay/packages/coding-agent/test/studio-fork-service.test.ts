@@ -13,7 +13,11 @@ import { CHANGE_BLOBS_DIR } from "../src/session/artifacts-dir-entries";
 import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
+import { resolveLocalRoot } from "../src/internal-urls/local-root";
+import { StudioComposerAttachments } from "../src/studio/services/composer-attachment-service";
 import { StudioForkService } from "../src/studio/services/fork-service";
+import { StudioTreeService } from "../src/studio/services/tree-service";
+import { readSessionCapabilities } from "../src/studio/services/composer-mentions-service";
 import { StudioForkGrantsService } from "../src/studio/services/fork-grants-service";
 import { SessionControlService } from "../src/studio/services/session-control-service";
 import type { StudioForkGrantBinding, StudioForkGrantPackage } from "../src/studio/generated/contracts/protocol";
@@ -89,6 +93,35 @@ async function fixture(persist = true) {
 	};
 }
 
+test("Esc before the first output restores the prompt and images, keeping later queued input", async () => {
+	const f = await fixture();
+	try {
+		const { session, manager } = f;
+		const service = new StudioTreeService(session);
+		const control = new SessionControlService(session);
+		const image = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgo=" };
+		const turn = session.prompt("Edit this", { images: [image] });
+		while (!f.mock.calls.length) await Bun.sleep(5);
+		const promptId = readSessionCapabilities(session).withdrawablePromptId;
+		expect(promptId).toBeTruthy();
+		await session.followUp("Keep this");
+		const outcome = await service.interrupt("escape", { sessionId: session.sessionId, promptId: promptId! }, () =>
+			control.abort(),
+		);
+		await turn;
+		expect(outcome).toMatchObject({
+			withdrawn: { editorText: expect.stringContaining("Edit this"), editorImages: [image] },
+		});
+		expect(manager.getBranch().some(entry => entry.id === promptId)).toBe(false);
+		expect(manager.getEntry(promptId!)).toBeDefined();
+		expect(session.getQueuedMessageEntries()).toContainEqual(
+			expect.objectContaining({ text: "Keep this", state: "held" }),
+		);
+	} finally {
+		await f.close();
+	}
+});
+
 for (const mode of ["head", "before-user"] as const)
 	test(`streaming ${mode} fork preserves source identity, stream and queued input`, async () => {
 		const f = await fixture();
@@ -150,6 +183,65 @@ test("an explicitly interrupting rewind stops the live reply and restores its pr
 	}
 });
 
+test("forking before a user prompt leaves its hidden audio prelude with the original turn", async () => {
+	const f = await fixture();
+	try {
+		const previous = f.manager.appendMessage({ role: "user", content: "keep this", timestamp: Date.now() });
+		const prelude = f.manager.appendCustomMessageEntry("audio-attachment", "audio metadata", false, {}, "user");
+		const targetId = f.manager.appendMessage({ role: "user", content: "listen", timestamp: Date.now() });
+		const result = await new StudioForkService(f.session).fork({ mode: "before-user", targetId });
+		expect(result.keptItemIds).toEqual([previous]);
+		expect(f.manager.getEntry(prelude)).toBeDefined();
+		expect(result.editorText).toBe("listen");
+	} finally {
+		await f.close();
+	}
+});
+
+test.skipIf(process.platform !== "win32")(
+	"a long-path fork can replay a completed audio attachment, never an unfinished upload",
+	async () => {
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "studio-audio-fork-"));
+		const sessions = path.join(directory, "s".repeat(Math.max(1, 141 - directory.length)));
+		const manager = SessionManager.create(directory, sessions);
+		const attachments = new StudioComposerAttachments({
+			sessionId: manager.getSessionId(),
+			sessionManager: manager,
+		} as AgentSession);
+		let clone: SessionManager | undefined;
+		const files: string[] = [];
+		try {
+			const original = resolveLocalRoot(manager);
+			expect(original.startsWith(directory)).toBe(false);
+			const data = Buffer.from("test-audio").toString("base64");
+			const imported = await attachments.import({ name: "voice.wav", data });
+			files.push(imported.path);
+			await attachments.import({ name: "recording.wav", data, uploadId: "partial", final: false });
+			const leaf = manager.appendMessage({
+				role: "user",
+				content: "listen",
+				richText: [{ type: "audio", n: 1, link: imported.uri }],
+				timestamp: Date.now(),
+			});
+			clone = await manager.cloneBranch(leaf);
+			const copied = resolveLocalRoot(clone!);
+			files.push(path.join(copied, path.basename(imported.path)));
+			expect(copied).not.toBe(original);
+			expect(await fs.readdir(copied)).toEqual([path.basename(imported.path)]);
+			expect(await fs.readFile(files[1]!, "base64")).toBe(data);
+		} finally {
+			await attachments.dispose();
+			await clone?.close();
+			await manager.close();
+			for (const file of files) {
+				await fs.rm(file, { force: true });
+				await fs.rmdir(path.dirname(file)).catch(() => {});
+			}
+			await fs.rm(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 test("before first user produces a reloadable empty clone and preserves SVG and authored chips", async () => {
 	const f = await fixture();
 	try {
@@ -168,6 +260,8 @@ test("before first user produces a reloadable empty clone and preserves SVG and 
 			richText,
 			timestamp: Date.now(),
 		});
+		const preset = { preset: "review", roles: { judge: null }, defaultThinkingLevel: "auto" as const };
+		f.session.setModelPreset(preset);
 		const originalLeaf = f.manager.getLeafId();
 		const result = await new StudioForkService(f.session).fork({ mode: "before-user", targetId: id });
 		expect(result).toMatchObject({
@@ -180,6 +274,7 @@ test("before first user produces a reloadable empty clone and preserves SVG and 
 		const clone = await f.open(result.newSessionId);
 		try {
 			expect(clone.getBranch().filter(entry => entry.type === "message")).toEqual([]);
+			expect(clone.getModelPreset()).toEqual(preset);
 		} finally {
 			await clone.close();
 		}

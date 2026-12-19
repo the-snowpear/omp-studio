@@ -115,6 +115,10 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
             nodes: [{ id: "fork-message", messageId: "fork-message", kind: "user", parentId: null, label: "User", preview: "Fork question",
               createdAt: residents.generatedAt, lane: 1, branchCount: 1, onActivePath: false, ownerSessionId: entries[1]!.sessionId }] },
         } as typeof response;
+        if (request.queryName === "history.locate") {
+          const { sessionId } = request.input as { sessionId: string };
+          response.result = entries.filter(entry => entry.sessionId === sessionId).map(entry => ({ workspaceId, workspaceName: "Lifecycle project", entry }));
+        }
         if (request.queryName === "history.list") {
           const status = (request.input as { status?: string }).status ?? "active";
           const visible = entries.filter(entry => !deletedThreads.has(entry.threadId) && archivedThreads.has(entry.threadId) === (status === "archived"))
@@ -448,6 +452,23 @@ describe("Composer draft persistence through desktop restart", () => {
     await waitFor(() => expect(activeEditor().textContent).toBe("Persist chosen model"));
     await waitFor(() => expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).toBe("Chosen model"));
     expect(sessionComposerDraftBook(null, false).getRecord(draft.key)).toMatchObject({ noContextFiles: true, preset: draft.preset });
+  });
+
+  it("keeps an audio attachment when an empty draft opens its new worktree", async () => {
+    setupDomEnv();
+    const h = freshDraftHost();
+    h.enableWorktreeStart("ask");
+    seedDraftWindow(h.workspaceId, "initial", "New conversation");
+    const editor = await mountDraft(h);
+    const clip = new File([Uint8Array.of(1, 2, 3)], "minutes.wav", { type: "audio/wav" });
+    fireEvent.change(editor.parentElement!.querySelector("input[type=file]")!, { target: { files: [clip] } });
+    const choice = await screen.findByRole("dialog", { name: "New session workspace" }, { timeout: 3000 });
+    fireEvent.click(within(choice).getByRole("button", { name: "Create and open" }));
+    await waitFor(() => expect(activeEditor().querySelector(".cm-chip-audio[data-chip]")).not.toBeNull());
+    expect(sessionComposerDraftBook(null, false).getNewChatsSnapshot()).toMatchObject([
+      { workspaceId: "isolated", boundSessionId: "chosen-session-2", titlePreview: "minutes.wav" },
+    ]);
+    expect(h.calls.some(call => call.name === "conversation.submit")).toBe(false);
   });
 
   it("retains an early secret-prepared empty session as a new draft and saves preset edits made after binding", async () => {

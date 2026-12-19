@@ -1699,6 +1699,12 @@
 .tc-browser-reopen > .icon { flex: none; color: var(--accent); }
 .tc-browser-reopen > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .tc-browser-reopen > .btn { flex: none; }
+.ev-live .ev-head { gap: var(--sp-6); }
+.ev-live .ev-head > .icon { color: var(--accent); }
+.ev-live .ev-msg-copy { opacity: 1; }
+.ev-live-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); line-height: 1.65; }
+.live-usage { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--sp-6); color: var(--text-2); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.live-usage > span { color: var(--text-3); }
 .ev-extension .ev-context-excluded { display: inline-flex; align-items: center; gap: var(--sp-4); }
 .tc-answer { font-size: var(--fs-12); line-height: 1.6; color: var(--text-2); word-break: break-word; overflow-wrap: break-word; }
 .tl-card .c-dim { color: var(--text-faint); }
@@ -6117,7 +6123,8 @@ dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto;
    visibility 延迟到滑出后再隐藏——替代原先 display:none 的语义，收起过程中内容可见、
    收起后不可聚焦；展开方向 visibility 无延迟，立即可见。 */
 .side-panel {
-  width: var(--panel-w);
+  --panel-render-w: min(var(--panel-w), var(--panel-max-w, var(--panel-w)));
+  width: var(--panel-render-w);
   flex: none;
   border-left: 1px solid var(--border);
   background: var(--bg);
@@ -6125,7 +6132,7 @@ dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto;
   flex-direction: column;
   min-width: 360px;
   position: relative;
-  margin-right: calc(-1 * var(--panel-w));
+  margin-right: calc(-1 * var(--panel-render-w));
   visibility: hidden;
   transition:
     margin-right var(--dur-slow) var(--ease-out),
@@ -6707,6 +6714,49 @@ dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto;
   font-size: var(--fs-11);
   line-height: 1.65;
 }
+.conversation-picker-list { display: grid; gap: var(--sp-4); }
+.conversation-picker-list > button {
+  display: grid;
+  grid-template-columns: minmax(4.5em, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-10);
+  padding: var(--sp-10) var(--sp-12);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: var(--r-8);
+  background: var(--surface-2);
+}
+.conversation-picker-list > button:is(:focus-visible, :hover) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.conversation-picker-list code {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: var(--text);
+}
+.conversation-picker-list .icon { color: var(--accent); }
+
+.tl-earlier-waits { margin-bottom: var(--sp-8); color: var(--text-2); }
+.tl-earlier-waits > summary { cursor: pointer; font-size: var(--fs-12); }
+.tl-earlier-waits > div { margin-block: var(--sp-6); border-block-start: 1px solid var(--border); }
+
+.ch-move-path {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-6);
+  padding: var(--sp-8) var(--sp-12);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.ch-move-path code { overflow-wrap: anywhere; }
 .ch-file-diff-empty {
   padding: var(--sp-10) var(--sp-12);
   color: var(--text-3);

@@ -437,6 +437,7 @@ describe("conversation live projector Bridge wiring", () => {
 			getPlanModeState: () => undefined,
 			getGoalModeState: () => undefined,
 			getVibeModeState: () => undefined,
+			getPreciseModeState: () => undefined,
 			registerSessionChangeCallback: () => () => {},
 			prompt: async () => {},
 			compact: async () => {},
@@ -597,6 +598,7 @@ describe("conversation events enter Studio Bridge", () => {
 			getPlanModeState: () => undefined,
 			getGoalModeState: () => undefined,
 			getVibeModeState: () => undefined,
+			getPreciseModeState: () => undefined,
 			getAgentId: () => undefined,
 			subscribe: (listener: (event: AgentSessionEvent) => void) => bus.subscribe(listener),
 		};

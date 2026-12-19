@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
@@ -23,17 +23,23 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-it("updates disabled slash-command copy when the workbench language changes and preserves the draft", async () => {
+it.each([
+  ["/collab", "Collaboration (not implemented yet)", "协作（暂未实现）"],
+  ["/copy", "Copy from conversation", "从对话复制"],
+] as const)("updates %s when the workbench language changes and preserves the draft", async (slash, english, chinese) => {
   const h = host();
   window.history.replaceState(null, "", "/?preview=1");
   await mount(h.client);
   const editor = document.querySelector<HTMLElement>('.chip-composer-editor[contenteditable="true"]')!;
-  editor.textContent = "/copy";
+  editor.textContent = slash;
   fireEvent.input(editor);
-  await screen.findByText("Copy (not implemented yet)");
+  await within(await screen.findByRole("option", { selected: true, name: new RegExp(slash) })).findByText(english);
   act(() => updateAppSettings({ language: "zh" }));
-  await screen.findByText("复制（暂未实现）");
-  expect(editor.textContent).toBe("/copy");
+  await within(await screen.findByRole("option", { selected: true, name: new RegExp(slash) })).findByText(chinese);
+  expect(editor.textContent).toBe(slash);
+  act(() => updateAppSettings({ language: "en" }));
+  await within(await screen.findByRole("option", { selected: true, name: new RegExp(slash) })).findByText(english);
+  expect(editor.textContent).toBe(slash);
 });
 
 async function chooseModel() {

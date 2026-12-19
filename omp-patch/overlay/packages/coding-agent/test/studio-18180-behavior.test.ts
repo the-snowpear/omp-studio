@@ -111,9 +111,9 @@ test("queued compaction runs after yield and before later input, keeping image c
 		await waitFor(() => f.provider.calls.length === 2 && !f.session.isStreaming);
 		const messages = f.provider.calls[1]!.context.messages;
 		expect(
-			messages
-				.flatMap(message => (typeof message.content === "string" ? [] : message.content))
-				.filter(part => part.type === "image"),
+			messages.flatMap(message =>
+				typeof message.content === "string" ? [] : message.content.filter(part => part.type === "image"),
+			),
 		).toHaveLength(1);
 		expect(JSON.stringify(messages)).toContain("/private/queued.png");
 		expect(f.queue.get().entries).toEqual([]);
@@ -175,6 +175,7 @@ test("BTW injection retries a failed admission and concurrent clicks never send 
 		isStreaming: false,
 		sessionManager: { getSessionId: () => "one", getLeafId: () => null, ensureOnDisk: async () => {} },
 		runEphemeralTurn: async () => ({
+			messages: [],
 			replyText: "Context <inject>Use the native worker bridge.</inject> Ready.",
 			assistantMessage: createAssistantMessage("Context <inject>Use the native worker bridge.</inject> Ready."),
 		}),
@@ -215,7 +216,11 @@ test("BTW send completes on admission, so a later provider failure cannot trigge
 	let calls = 0;
 	const session = {
 		sessionManager: { getSessionId: () => "one" },
-		prompt: (_text: string, options: Parameters<AgentSession["prompt"]>[1]) => {
+		promptCustomMessage: (
+			message: Parameters<AgentSession["promptCustomMessage"]>[0],
+			options: Parameters<AgentSession["promptCustomMessage"]>[1],
+		) => {
+			expect(message).toMatchObject({ customType: "btw-inject", display: true, content: "/literal text" });
 			calls++;
 			options?.onPromptAdmitted?.();
 			return turn.promise;
@@ -224,7 +229,7 @@ test("BTW send completes on admission, so a later provider failure cannot trigge
 	await sendStudioBtwInjection(session, "/literal text", "one");
 	turn.reject(new Error("provider failed after admission"));
 	await Bun.sleep(0);
-	const admission = spyOn(session, "prompt").mockRejectedValue(new Error("dropped before admission"));
+	const admission = spyOn(session, "promptCustomMessage").mockRejectedValue(new Error("dropped before admission"));
 	await expect(sendStudioBtwInjection(session, "retryable", "one")).rejects.toThrow("dropped before admission");
 	admission.mockRestore();
 	expect(calls).toBe(1);
@@ -270,7 +275,6 @@ test("WebRTC uses browser audio, renews only its owner's lease, and stops after 
 	const audio = new StudioLiveAudioService(session, {
 		webRtcOwnerTimeoutMs: 80,
 		createController: options => {
-			expect(options.createAudioInput).toBeUndefined();
 			expect(options.sdpOffer).toBe("test-offer");
 			let muted = false,
 				done = false;

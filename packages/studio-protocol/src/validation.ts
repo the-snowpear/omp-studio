@@ -380,8 +380,22 @@ function checkInteractionRoutingAndBudget(request: Record<string, unknown>, path
       boundedInteractionString(request.message, `${path}.message`, INTERACTION_LIMITS.MESSAGE_MAX_CHARS);
       return;
     case "select": {
-      if (!Array.isArray(request.options) || request.options.length === 0 || request.options.length > INTERACTION_LIMITS.OPTION_COUNT_MAX) {
-        throw new ContractValidationError("expected non-empty options", `${path}.options`);
+      // Search pickers open before their first page. Only the inline options count toward this frame's budget.
+      if (!Array.isArray(request.options) || request.options.length > INTERACTION_LIMITS.OPTION_COUNT_MAX) {
+        throw new ContractValidationError("expected a bounded list of options", `${path}.options`);
+      }
+      if (request.options.length === 0 && request.search === undefined) {
+        throw new ContractValidationError("expected a non-empty list of options", `${path}.options`);
+      }
+      if (request.search !== undefined) {
+        const search = record(request.search, `${path}.search`);
+        if (search.placeholder !== undefined) {
+          boundedOptionalInteractionString(search.placeholder, `${path}.search.placeholder`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
+        }
+        const debounceMs = nonNegativeInteger(search.debounceMs, `${path}.search.debounceMs`);
+        if (debounceMs > 60_000) {
+          throw new ContractValidationError("debounceMs exceeds 60000", `${path}.search.debounceMs`);
+        }
       }
       for (const [index, value] of request.options.entries()) {
         const option = record(value, `${path}.options[${index}]`);
@@ -389,6 +403,9 @@ function checkInteractionRoutingAndBudget(request: Record<string, unknown>, path
         boundedInteractionString(option.label, `${path}.options[${index}].label`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
         if (option.description !== undefined) {
           boundedOptionalInteractionString(option.description, `${path}.options[${index}].description`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
+        }
+        if (option.icon !== undefined) {
+          boundedOptionalInteractionString(option.icon, `${path}.options[${index}].icon`, 64);
         }
       }
       return;

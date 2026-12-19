@@ -1,6 +1,9 @@
+import { richTextToLlmText } from "../../atoms/format";
+import type { PromptOptions } from "../../session/agent-session-types";
 import { StudioDomainError } from "../domain-error";
 import { runtimeText } from "../locale";
 import * as crypto from "node:crypto";
+import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import { buildSkillPromptMessage, parseSkillInvocation } from "../../extensibility/skills";
 import { renderFileSlashCommand, type FileSlashCommand } from "../../extensibility/slash-commands";
 import type { AgentSession } from "../../session/agent-session";
@@ -9,6 +12,8 @@ import { BUILTIN_SLASH_COMMANDS_INTERNAL, lookupBuiltinSlashCommand } from "../.
 import type { SlashCommandRuntime } from "../../slash-commands/types";
 import type { StudioCommitService } from "./commit-service";
 import { captureStudioSessionInput } from "./session-control-service";
+
+type CommandPrompt = Pick<PromptOptions, "richText" | "images" | "audios" | "streamingBehavior">;
 
 export interface StudioOperatorCommand {
 	side?: boolean;
@@ -21,7 +26,7 @@ export interface StudioOperatorCommand {
 	interactionKinds: Array<"confirm" | "select" | "input" | "editor" | "approval" | "ask">;
 	presentation: "generic-form" | "terminal" | "native";
 	availability: "available";
-	argumentSchema?: { type: "string"; hint?: string };
+	argumentSchema?: { type: "string"; hint?: string; richText?: boolean; editor?: "annotations" };
 	risk: "normal" | "sensitive" | "destructive";
 	effect: "read" | "session" | "workspace" | "process" | "external";
 	contractTestId: string;
@@ -35,7 +40,7 @@ export interface StudioOperatorCommandManifest {
 	unclassifiedBuiltins: string[];
 }
 
-const UPSTREAM_COMMIT = "a5f826f1852f60006122faf97da8a784dee50396";
+const UPSTREAM_COMMIT = "e3b95344b3f24c7bbe42c9e482b05419cd337a00";
 const STUDIO_SESSION_TITLE_ENSURE_ID = "studio.session-title.ensure";
 const DESTRUCTIVE = new Set(["delete", "drop", "clear", "fork"]);
 const CHAT_BUILTINS = new Set([
@@ -53,7 +58,7 @@ const CHAT_BUILTINS = new Set([
 	"branch",
 	"rewind",
 ]);
-const READ_ONLY = new Set(["help", "version", "stats", "models", "tree", "branch", "goal"]);
+const READ_ONLY = new Set(["help", "version", "stats", "wrapped", "models", "tree", "branch", "goal"]);
 
 export class StudioCommandManifestError extends StudioDomainError {
 	constructor(
@@ -69,6 +74,7 @@ export class StudioCommandManifestError extends StudioDomainError {
 export class StudioCommandManifestService {
 	#current: StudioOperatorCommandManifest;
 	#commandsById = new Map<string, StudioOperatorCommand>();
+	#templates = new Map<string, FileSlashCommand>();
 
 	constructor(
 		private readonly session: AgentSession,
@@ -98,8 +104,22 @@ export class StudioCommandManifestService {
 			sessionManager: this.session.sessionManager,
 		};
 		const loadFileCommands = this.session.isChatMode ? async () => [] : undefined;
-		for (const command of await buildAvailableSlashCommands(availableSession, loadFileCommands)) {
+		const available = await buildAvailableSlashCommands(availableSession, loadFileCommands);
+		const names = new Set([...commands, ...available].flatMap(row => [row.name, ...(row.aliases ?? [])]));
+		const templates = new Map<string, FileSlashCommand>();
+		for (const template of this.session.promptTemplates ?? []) {
+			if (names.has(template.name)) continue;
+			names.add(template.name);
+			templates.set(template.name, template);
+			available.push({ name: template.name, description: template.description, source: "custom" });
+		}
+		for (const command of available) {
 			if (command.source === "builtin") continue;
+			// A custom command named annotate must not be mistaken for the bundled terminal overlay.
+			const annotations =
+				command.source === "custom" &&
+				command.name === "annotate" &&
+				availableSession.customCommands.find(item => item.command.name === command.name)?.source === "bundled";
 			commands.push({
 				id: `${manifestSource(command.source)}.${command.name}`,
 				name: command.name,
@@ -118,12 +138,23 @@ export class StudioCommandManifestService {
 				interactionKinds: [],
 				presentation: command.source === "extension" ? "generic-form" : "native",
 				availability: "available",
-				...(command.input === undefined ? {} : { argumentSchema: { type: "string", hint: command.input.hint } }),
+				...(command.source === "custom" || command.source === "mcp_prompt" || command.source === "file"
+					? {
+							argumentSchema: {
+								type: "string",
+								hint: command.input?.hint,
+								...(annotations ? { editor: "annotations" as const } : { richText: true }),
+							},
+						}
+					: command.input === undefined
+						? {}
+						: { argumentSchema: { type: "string", hint: command.input.hint } }),
 				risk: "normal",
 				effect: "session",
 				contractTestId: `CMD-${command.source.toUpperCase()}-${command.name.toUpperCase().replaceAll("-", "_")}`,
 			});
 		}
+		this.#templates = templates;
 		this.#current = this.#replace(commands);
 		return this.manifest();
 	}
@@ -135,7 +166,12 @@ export class StudioCommandManifestService {
 		return { question: renderFileSlashCommand(command, args), title: `/${name}${args ? ` ${args}` : ""}` };
 	}
 
-	async invoke(commandId: string, args: unknown): Promise<unknown> {
+	acceptsPrompt(commandId: string): boolean {
+		const entry = this.#commandsById.get(commandId);
+		return entry?.argumentSchema?.richText === true && !entry.side;
+	}
+
+	async invoke(commandId: string, args: unknown, prompt?: CommandPrompt): Promise<unknown> {
 		const descriptor = this.#commandsById.get(commandId);
 		const name =
 			descriptor?.name ?? (commandId.startsWith("builtin.") ? commandId.slice("builtin.".length) : commandId);
@@ -143,7 +179,7 @@ export class StudioCommandManifestService {
 		if (!command && descriptor === undefined) {
 			throw new StudioCommandManifestError("COMMAND_UNKNOWN", `Unknown operator command ${commandId}`);
 		}
-		const argumentText = normalizeArguments(args);
+		const argumentText = prompt?.richText ? richTextToLlmText(prompt.richText).trim() : normalizeArguments(args);
 		if (commandId === STUDIO_SESSION_TITLE_ENSURE_ID) return await this.#ensureSessionTitle(argumentText);
 		if (this.session.isChatMode && command && !CHAT_BUILTINS.has(command.name)) {
 			throw new StudioCommandManifestError(
@@ -151,7 +187,7 @@ export class StudioCommandManifestService {
 				runtimeText("纯对话不支持此命令。", "This command is unavailable in Chat."),
 			);
 		}
-		if (!command && descriptor !== undefined) return await this.#invokeDynamic(descriptor, argumentText);
+		if (!command && descriptor !== undefined) return await this.#invokeDynamic(descriptor, argumentText, prompt);
 		if (!command) throw new StudioCommandManifestError("COMMAND_UNKNOWN", `Unknown operator command ${commandId}`);
 		if (!command.handle) {
 			throw new StudioCommandManifestError("TERMINAL_REQUIRED", `/${command.name} requires the TUI`, {
@@ -187,9 +223,17 @@ export class StudioCommandManifestService {
 			output: text => {
 				output.push(text);
 			},
-			refreshCommands: () => {},
+			refreshCommands: async () => {
+				await this.refresh();
+			},
 			reloadPlugins: async () => {
-				await this.session.refreshSkills();
+				const cwd = this.session.sessionManager.getCwd();
+				const registry = await resolveActiveProjectRegistryPath(cwd);
+				clearPluginRootsAndCaches(registry ? [registry] : undefined);
+				const { refreshAgentDiscovery } = await import("../../task");
+				await refreshAgentDiscovery(cwd, this.session.effectiveExtensionRoots);
+				await this.session.refreshSkillsAndCommands();
+				await this.session.reloadMCPServers();
 				await this.refresh();
 			},
 		};
@@ -256,7 +300,11 @@ export class StudioCommandManifestService {
 		};
 	}
 
-	async #invokeDynamic(command: StudioOperatorCommand, argumentText: string): Promise<unknown> {
+	async #invokeDynamic(
+		command: StudioOperatorCommand,
+		argumentText: string,
+		prompt?: CommandPrompt,
+	): Promise<unknown> {
 		const checkInput = captureStudioSessionInput(this.session);
 		const text = `/${command.name}${argumentText ? ` ${argumentText}` : ""}`;
 		if (command.source === "skill") {
@@ -280,12 +328,13 @@ export class StudioCommandManifestService {
 			);
 			return { queued: true, source: command.source };
 		}
-		let started: boolean;
-		if (command.source === "file-command") {
-			const source = this.session.slashCommands.find(row => row.name === command.name);
-			if (!source) throw new StudioCommandManifestError("COMMAND_UNKNOWN", "File command is no longer available");
-			started = await this.session.prompt(renderFileSlashCommand(source, argumentText), { runCommands: false });
-		} else started = await this.session.invokeStudioCommand(command.name, argumentText, checkInput);
+		const template =
+			command.source === "file-command"
+				? this.session.slashCommands.find(row => row.name === command.name)
+				: this.#templates.get(command.name);
+		if (command.source === "file-command" && !template)
+			throw new StudioCommandManifestError("COMMAND_UNKNOWN", "File command is no longer available");
+		const started = await this.session.invokeStudioCommand(command.name, argumentText, checkInput, prompt, template);
 		return { started, consumed: !started, source: command.source };
 	}
 }
@@ -347,9 +396,9 @@ function builtinDescriptor(command: (typeof BUILTIN_SLASH_COMMANDS_INTERNAL)[num
 		interactionKinds: [],
 		presentation: command.handle ? "generic-form" : "terminal",
 		availability: "available",
-		...(command.inlineHint === undefined
-			? {}
-			: { argumentSchema: { type: "string" as const, hint: command.inlineHint } }),
+		...((command.allowArgs && command.handle) || command.inlineHint !== undefined
+			? { argumentSchema: { type: "string" as const, ...(command.inlineHint && { hint: command.inlineHint }) } }
+			: {}),
 		risk: DESTRUCTIVE.has(command.name) ? "destructive" : "normal",
 		effect: READ_ONLY.has(command.name) ? "read" : "session",
 		contractTestId: `CMD-BUILTIN-${command.name.toUpperCase().replaceAll("-", "_")}`,

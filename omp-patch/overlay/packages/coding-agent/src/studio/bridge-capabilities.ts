@@ -3,15 +3,17 @@ import { COMPUTER_WORKSPACE_QUERY_KINDS } from "./computer-workspace-protocol";
 import { CONTEXT_VIEW_KINDS } from "./context-view-protocol";
 import { MODEL_SERVICES_COMMAND_KINDS } from "./model-services-protocol";
 import { UPGRADE_OPERATION_KINDS } from "./runtime-upgrade-protocol";
-import { RUNTIME_VIEW_KINDS } from "./runtime-views-protocol";
+import { RUNTIME_VIEW_KINDS } from "./generated/contracts/runtime-views";
 import { WORKBENCH_OPERATION_KINDS } from "./workbench-protocol";
 
 export function capabilityVersion(id: string): number {
-	return id === "turn.submit" ? 3 : id.startsWith("dictation.") ? 2 : 1;
+	if (id === "turn.submit") return 4;
+	return id === "runtime.views.workbenchRead" || id === "composer.image.stage" || id.startsWith("dictation.") ? 2 : 1;
 }
 
 export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"timeTravel.capture",
+	"bridge.replyParts",
 	"session.rewind.fineGrained",
 	"session.handoff.local",
 	...COMPUTER_WORKSPACE_QUERY_KINDS,
@@ -20,7 +22,8 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	...MODEL_SERVICES_COMMAND_KINDS,
 	"settings.approval",
 	"composer.predictions",
-	...WORKBENCH_OPERATION_KINDS,
+	"composer.audio",
+	...WORKBENCH_OPERATION_KINDS.filter(kind => kind !== "live.audio.prepare" && kind !== "live.audio.start"),
 	...UPGRADE_OPERATION_KINDS,
 	"session.import.agy",
 	"runtime.pause",
@@ -55,7 +58,9 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"mode.plan.review.open",
 	"mode.plan.review.saveAndQuit",
 	"mode.plan.review.respond",
+	"mode.precise.enter",
 	"mode.vibe.enter",
+	"mode.precise.exit",
 	"mode.vibe.exit",
 	"goal.create",
 	"goal.replace",
@@ -66,6 +71,7 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"goal.drop",
 	"goal.guided.start",
 	"btw.ask",
+	"btw.aside",
 	"btw.abort",
 	"btw.branch",
 	"tan.start",

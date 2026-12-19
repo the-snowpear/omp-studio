@@ -1,7 +1,7 @@
 import { StudioDomainError } from "../domain-error";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, UserMessageSubmission } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent, UserMessageSubmission } from "@oh-my-pi/pi-ai";
 import { rasterizeSvg } from "@oh-my-pi/pi-natives";
 import type { CustomMessage } from "../../session/messages";
 import { USER_INTERRUPT_LABEL } from "../../session/messages";
@@ -30,6 +30,7 @@ export interface SessionControlSession {
 		options?: {
 			images?: ImageContent[];
 			richText?: readonly RichTextPart[];
+			audios?: AudioContent[];
 			submission?: UserMessageSubmission;
 			expandPromptTemplates?: boolean;
 			prependMessages?: CustomMessage[];
@@ -47,13 +48,14 @@ export interface SessionControlSession {
 		options?: {
 			prependMessages?: CustomMessage[];
 			richText?: readonly RichTextPart[];
+			audios?: AudioContent[];
 			onPromptQueued?: import("../../session/agent-session-types").PromptOptions["onPromptQueued"];
 		},
 	): Promise<void>;
 	followUp(
 		text: string,
 		images?: ImageContent[],
-		options?: { prependMessages?: CustomMessage[]; richText?: readonly RichTextPart[] },
+		options?: { prependMessages?: CustomMessage[]; richText?: readonly RichTextPart[]; audios?: AudioContent[] },
 	): Promise<void>;
 	promptCustomMessage?(
 		message: SessionControlPrelude,
@@ -100,6 +102,9 @@ export class SessionControlError extends StudioDomainError {
 }
 
 export interface SessionControlHooks {
+	prepareAudio?: (
+		richText: readonly RichTextPart[],
+	) => Promise<{ richText: readonly RichTextPart[]; audios: AudioContent[] }>;
 	/** Apply deferred model/mode/approval preferences before a queued user message. */
 	beforeQueuedUserTurn?: () => Promise<void>;
 }
@@ -126,11 +131,29 @@ const SVG_IMAGE_MAX_EDGE_PX = 2048;
 /** Shared session control service. One instance per AgentSession. */
 export class SessionControlService {
 	readonly #session: SessionControlSession;
+	readonly #prepareAudio: SessionControlHooks["prepareAudio"];
 	readonly #beforeQueuedUserTurn: (() => Promise<void>) | undefined;
 
 	constructor(session: SessionControlSession, hooks: SessionControlHooks = {}) {
 		this.#session = session;
 		this.#beforeQueuedUserTurn = hooks.beforeQueuedUserTurn;
+		this.#prepareAudio = hooks.prepareAudio;
+	}
+
+	async prepareCommandInput(richText: readonly RichTextPart[], images?: readonly unknown[]) {
+		const document = await this.#prepareDocument(richText);
+		return { ...document, images: await this.#prepareImages(images) };
+	}
+
+	async #prepareDocument(richText: readonly RichTextPart[] | undefined) {
+		if (!richText) return {};
+		if (!richText.some(part => typeof part !== "string" && part.type === "audio")) return { richText };
+		if (!this.#prepareAudio)
+			throw new SessionControlError(
+				"CAPABILITY_UNAVAILABLE",
+				runtimeText("无法加载音频附件。", "Audio attachments are unavailable."),
+			);
+		return this.#prepareAudio(richText);
 	}
 
 	/**
@@ -300,12 +323,13 @@ export class SessionControlService {
 		this.#maybeStartTitleGeneration(text);
 		try {
 			const preparedImages = await this.#prepareImages(images);
+			const document = await this.#prepareDocument(richText);
 			checkOwner();
 			const started = await this.#session.prompt(text, {
 				images: preparedImages,
 				...(literal && { expandPromptTemplates: false }),
 				...(submission && { submission, throwOnDrop: true }),
-				...(richText ? { richText } : {}),
+				...document,
 				...(preludes !== undefined && preludes.length > 0 ? { prependMessages: [...preludes] } : {}),
 			});
 			return { started };
@@ -333,6 +357,7 @@ export class SessionControlService {
 		try {
 			await this.#beforeQueuedUserTurn?.();
 			const preparedImages = await this.#prepareImages(images);
+			const document = await this.#prepareDocument(richText);
 			checkOwner();
 			await this.#session.steer(text, preparedImages, {
 				...(submission && {
@@ -341,7 +366,7 @@ export class SessionControlService {
 						if (user?.role === "user") Object.assign(user, submission);
 					},
 				}),
-				...(richText ? { richText } : {}),
+				...document,
 				...(preludes?.length
 					? {
 							prependMessages: preludes.map(prelude => ({
@@ -371,9 +396,10 @@ export class SessionControlService {
 		try {
 			if (!this.#session.isStreaming) await this.#beforeQueuedUserTurn?.();
 			const preparedImages = await this.#prepareImages(images);
+			const document = await this.#prepareDocument(richText);
 			checkOwner();
 			await this.#session.followUp(text, preparedImages, {
-				...(richText ? { richText } : {}),
+				...document,
 				...(preludes?.length
 					? {
 							prependMessages: preludes.map(prelude => ({

@@ -1,9 +1,9 @@
 import { MODEL_COMPAT_BOOLEAN_KEYS, MODEL_COMPAT_TEXT_KEYS, modelRequestOptions, type ModelRequestOptions } from "@omp-studio/client-contract";
 import { BUILTIN_MODEL_CATALOG } from "./model-catalog.generated.js";
 import { createModelCatalogService, createModelOriginStore, type CatalogSourceDescriptor } from "./model-adaptation.js";
-import { isOpenRouterPlaceholderMaxTokens, parseOpenRouterPricing, parseOpenRouterReasoning } from "./model-catalog-sources.js";
+import { reportedModelInputs, isOpenRouterPlaceholderMaxTokens, parseOpenRouterPricing, parseOpenRouterReasoning } from "./model-catalog-sources.js";
 import { hostText, isHostLocaleZh } from "./locale.js";
-import { modelParameterValues, modelThinkingYamlNode, parseModelThinkingConfig, providerIconYamlMap, providerUpsertYamlNode } from "@omp-studio/client-contract";
+import { modelInputModalities, modelParameterValues, modelThinkingYamlNode, parseModelThinkingConfig, providerIconYamlMap, providerUpsertYamlNode } from "@omp-studio/client-contract";
 import type { ModelCatalogDocument, ModelParameterValues, ModelParameterSources } from "@omp-studio/client-contract";
 import { migrateModelRoleConfig } from "./model-role-migration.js";
 import { readWebRouting, writeWebRouting } from "./web-routing.js";
@@ -51,7 +51,7 @@ import type {
   ModelWebSearchCredentialRemoveInput,
   WebSearchConfigReadModel,
 } from "@omp-studio/client-contract";
-import { BUILTIN_MODEL_ROLES, parseModelKind, isModelEnvConfigName, parseCacheThinkingEfforts, parseModelThinkingEfforts, parseModelPricing } from "@omp-studio/client-contract";
+import { ROLE_THINKING_LEVELS, MODEL_CONFIG_THINKING_EFFORTS, BUILTIN_MODEL_ROLES, parseModelKind, isModelEnvConfigName, parseCacheThinkingEfforts, parseModelThinkingEfforts, parseModelPricing } from "@omp-studio/client-contract";
 
 import { parse as parseYaml, parseDocument } from "yaml";
 import { parseModelsYml, parseModelConfig, restoreRedactedApiKeys, serializeModelsYml, type YamlValue } from "./models-yml.js";
@@ -472,25 +472,6 @@ function probeRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/**
- * Image input as reported by the endpoint: an `input_modalities` list
- * (OpenRouter / vLLM) or a `modality` string like `text+image->text`.
- * Undefined when the endpoint says nothing.
- */
-function probeImageInput(row: Record<string, unknown>): boolean | undefined {
-  const architecture = probeRecord(row.architecture);
-  for (const candidate of [row.input_modalities, row.input, architecture?.input_modalities, architecture?.modality]) {
-    if (Array.isArray(candidate)) {
-      return candidate.some((item) => typeof item === "string" && item.toLowerCase().includes("image"));
-    }
-    if (typeof candidate === "string" && candidate.length > 0) {
-      const inputs = candidate.split("->")[0] ?? "";
-      return inputs.toLowerCase().includes("image");
-    }
-  }
-  return undefined;
-}
-
 /** Reasoning support as reported by the endpoint (OpenRouter / Ollama shapes). */
 function probeReasoning(row: Record<string, unknown>): boolean | undefined {
   const metadata = probeRecord(row.metadata);
@@ -533,14 +514,17 @@ function probeModelMeta(row: Record<string, unknown>): Omit<ModelDiscoveryModel,
     : undefined;
   const openRouterReasoning = parseOpenRouterReasoning(row, typeof row.api === "string" ? row.api : "openrouter");
   const reasoning = probeReasoning(row);
-  const levels = Array.isArray(row.supported_reasoning_levels) ? row.supported_reasoning_levels.map(value => typeof value === "string" ? value.toLowerCase() : typeof probeRecord(value)?.effort === "string" ? String(probeRecord(value)?.effort).toLowerCase() : "").filter(value => ["minimal", "low", "medium", "high", "xhigh", "max"].includes(value)) : [];
+  const levels = Array.isArray(row.supported_reasoning_levels) ? row.supported_reasoning_levels.map(value => typeof value === "string" ? value.toLowerCase() : typeof probeRecord(value)?.effort === "string" ? String(probeRecord(value)?.effort).toLowerCase() : "").filter(value => MODEL_CONFIG_THINKING_EFFORTS.some(id => id === value)) : [];
   const defaultLevel = typeof row.default_reasoning_level === "string" ? row.default_reasoning_level.toLowerCase() : undefined;
   const thinkingConfig = reasoning === false
     ? undefined
     : parseModelThinkingConfig(row.thinking)
       ?? openRouterReasoning.thinkingConfig
       ?? parseModelThinkingConfig({ mode: "effort", efforts: levels, defaultLevel, effortMap: row.reasoning_effort_map, ...(typeof row.reasoning_required === "boolean" ? { requiresEffort: row.reasoning_required } : {}) });
-  const image = probeImageInput(row) ?? (typeof probeRecord(row.capabilities)?.vision === "boolean" ? probeRecord(row.capabilities)!.vision as boolean : undefined);
+  const architecture = probeRecord(row.architecture);
+  const inputs = reportedModelInputs(row.input_modalities, row.input, architecture?.input_modalities, architecture?.modality);
+  const vision = probeRecord(row.capabilities)?.vision;
+  const image = inputs.image ?? (typeof vision === "boolean" ? vision : undefined);
   const supportedParams = Array.isArray(row.supported_parameters)
     ? row.supported_parameters.filter((item): item is string => typeof item === "string").map(item => item.toLowerCase())
     : undefined;
@@ -556,6 +540,7 @@ function probeModelMeta(row: Record<string, unknown>): Omit<ModelDiscoveryModel,
     ...(contextWindow === undefined ? {} : { contextWindow }),
     ...(maxTokens === undefined ? {} : { maxTokens }),
     ...(reasoning === undefined ? {} : { reasoning }),
+    ...(inputs.audio === undefined ? {} : { audio: inputs.audio }),
     ...(image === undefined ? {} : { image }),
     ...(tools === undefined ? {} : { tools }),
     ...(cost ? { cost } : {}),
@@ -807,7 +792,7 @@ function parseThinking(selector: string): { primary: string; thinking?: string }
   const match = selector.match(/^(.*):([a-z]+)$/);
   if (!match) return { primary: selector };
   const level = match[2];
-  if (!level || !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(level)) {
+  if (!level || !ROLE_THINKING_LEVELS.some(id => id === level)) {
     return { primary: selector };
   }
   return { primary: match[1] ?? selector, thinking: level };
@@ -848,7 +833,9 @@ export function executionMetadata(value: unknown): ModelExecutionMetadata {
   const promptCache = cache(model.promptCache), promptCacheConfig = cache(model.promptCacheConfig);
   const source = { ...model, ...(asRecord(model.compat) ?? {}), ...(asRecord(model.compatibility) ?? {}) };
   const compatibility = { ...(typeof source.supportsMessageThreads === "boolean" ? { supportsMessageThreads: source.supportsMessageThreads } : {}), ...(typeof source.toolNamePrefix === "string" ? { toolNamePrefix: source.toolNamePrefix } : {}), ...(typeof source.statefulResponses === "boolean" ? { statefulResponses: source.statefulResponses } : {}), ...(typeof source.preferWebsockets === "boolean" ? { preferWebsockets: source.preferWebsockets } : {}), ...(typeof source.useResponsesLite === "boolean" ? { useResponsesLite: source.useResponsesLite } : {}), ...(source.toolMode === "code_mode_only" ? { toolMode: "code_mode_only" as const } : {}) };
-  return { ...(typeof score === "number" && Number.isFinite(score) ? { intelligenceScore: score } : {}),
+  const input = Array.isArray(model.input) ? model.input.filter((kind): kind is "text" | "image" | "audio" =>
+    kind === "text" || kind === "image" || kind === "audio") : undefined;
+  return { ...(input?.length ? { input } : {}), ...(typeof score === "number" && Number.isFinite(score) ? { intelligenceScore: score } : {}),
     ...(typeof model.extraBodySupported === "boolean" ? { extraBodySupported: model.extraBodySupported } : model.api === "openai-images" ? { extraBodySupported: true } : {}),
     ...(tiers === undefined ? {} : { serviceTiers: tiers }), ...(promptCache === undefined ? {} : { promptCache }), ...(promptCacheConfig === undefined ? {} : { promptCacheConfig }), ...(Object.keys(compatibility).length ? { compatibility } : {}) };
 }
@@ -1026,7 +1013,6 @@ function parametersFromYaml(row: Record<string, YamlValue>): ModelParameterValue
   const variant = stringOf(shape?.variant);
   const frameSize = numberOf(shape?.frameSize);
   const input = row.input;
-  const image = Array.isArray(input) ? input.includes("image") : undefined;
   const tools = typeof row.supportsTools === "boolean" ? row.supportsTools : undefined;
   const cost = costOf(row.cost);
   return {
@@ -1036,7 +1022,7 @@ function parametersFromYaml(row: Record<string, YamlValue>): ModelParameterValue
     ...(numberOf(row.maxTokens) === undefined ? {} : { maxTokens: numberOf(row.maxTokens)! }),
     ...(typeof row.reasoning === "boolean" ? { reasoning: row.reasoning } : {}),
     ...(thinkingConfig ? { thinkingConfig } : {}),
-    ...(image === undefined ? {} : { image }),
+    ...(Array.isArray(input) ? { image: input.includes("image"), audio: input.includes("audio") } : {}),
     ...(tools === undefined ? {} : { tools }),
     ...(cost ? { cost } : {}),
   };
@@ -1099,8 +1085,6 @@ function yamlModelOverrides(raw: YamlValue | undefined): ModelProviderRecord["mo
     const contextWindow = numberOf(entry.contextWindow);
     const maxTokens = numberOf(entry.maxTokens);
     const cost = costOf(entry.cost);
-    const input = entry.input;
-    const image = Array.isArray(input) ? input.includes("image") : undefined;
     const extras = extrasFromYaml(entry);
     const thinking = parseModelThinkingEfforts(entry.thinking);
     const parameters = parametersFromYaml(entry);
@@ -1115,7 +1099,6 @@ function yamlModelOverrides(raw: YamlValue | undefined): ModelProviderRecord["mo
       ...(maxTokens === undefined ? {} : { maxTokens }),
       ...(typeof entry.reasoning === "boolean" ? { reasoning: entry.reasoning } : {}),
       ...(typeof entry.supportsTools === "boolean" ? { tools: entry.supportsTools } : {}),
-      ...(image === undefined ? {} : { image }),
       ...(cost ? { cost } : {}),
       ...(extras.omitMaxOutputTokens === undefined ? {} : { omitMaxOutputTokens: extras.omitMaxOutputTokens }),
       ...modelRequestOptions(extras),
@@ -1133,13 +1116,15 @@ function yamlModelOverrides(raw: YamlValue | undefined): ModelProviderRecord["mo
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function applyOverrideToCatalog(
+export function applyOverrideToCatalog(
   model: ModelCatalogEntry,
   override: NonNullable<ModelProviderRecord["modelOverrides"]>[string] | undefined,
 ): ModelCatalogEntry {
   if (!override) return model;
   const base = { ...model };
   if (override.cost !== undefined) delete base.pricing;
+  const image = override.image ?? model.image;
+  const audio = override.audio ?? model.audio ?? model.input?.includes("audio") ?? false;
   return {
     ...base,
     ...(override.name === undefined ? {} : { name: override.name }),
@@ -1151,7 +1136,7 @@ function applyOverrideToCatalog(
     ...(override.thinkingConfig === undefined ? {} : { thinkingConfig: override.thinkingConfig }),
     ...(override.reasoning === undefined ? {} : { reasoning: override.reasoning }),
     ...(override.tools === undefined ? {} : { tools: override.tools }),
-    ...(override.image === undefined ? {} : { image: override.image }),
+    ...(override.image === undefined && override.audio === undefined ? {} : { image, audio, input: modelInputModalities({ image, audio }) }),
     ...(override.cost === undefined ? {} : { cost: override.cost }),
     ...(override.omitMaxOutputTokens === undefined ? {} : { omitMaxOutputTokens: override.omitMaxOutputTokens }),
     ...modelRequestOptions(override),
@@ -1916,8 +1901,10 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
           const thinkingNode = modelThinkingYamlNode(rec.thinkingConfig, undefined, undefined);
           if (thinkingNode) setMissing("thinking", "thinkingConfig", thinkingNode);
         }
-        if (!Object.hasOwn(row, "input") && rec.image === true) {
-          setMissing("input", "image", ["text", "image"]);
+        if (!Object.hasOwn(row, "input") && (rec.image || rec.audio)) {
+          setMissing("input", rec.image ? "image" : "audio", modelInputModalities(rec));
+          if (resolved.sources.image) nextSources.image = resolved.sources.image;
+          if (resolved.sources.audio) nextSources.audio = resolved.sources.audio;
         }
         if (!Object.hasOwn(row, "supportsTools") && rec.tools === false) {
           setMissing("supportsTools", "tools", false);

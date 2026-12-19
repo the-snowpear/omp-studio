@@ -1,5 +1,5 @@
 import { setAskText } from "./test/askEditor";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { PreviewModeProvider } from "./preview/PreviewContext";
@@ -22,8 +22,9 @@ function preview(node: React.ReactNode) { return render(<PreviewModeProvider swi
 
 it("makes billed message prediction an explicit opt-in and keeps demo changes local", async () => {
   preview(<FeatureSettingsPane client={client} group="interaction" visible />);
+  await act(async () => { await vi.dynamicImportSettled(); });
   const toggle = screen.getByRole("switch", { name: "下一条消息建议" });
-  await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+  expect(toggle.hasAttribute("disabled")).toBe(false);
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));

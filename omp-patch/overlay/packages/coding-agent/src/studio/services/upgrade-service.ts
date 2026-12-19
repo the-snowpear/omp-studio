@@ -40,6 +40,8 @@ export class StudioUpgradeService {
 				return this.btw.historyList();
 			case "btw.history.read":
 				return this.btw.historyRead(operation.topicId);
+			case "btw.history.steer":
+				return this.btw.steer(operation.sessionId, operation.topicId, operation.revision);
 			case "btw.followUp":
 				return this.btw.followUp(operation.topicId, operation.question, operation.images);
 			case "session.models.mentions": {

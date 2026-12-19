@@ -10,7 +10,7 @@ import {
   readSessionCompactionThreshold,
   type SessionCompactionRead,
   archiveAtomResolver, projectArchiveBodyAtoms, type RichText, projectUserMessageBlocks, unavailableBinaryImageBlock,
-  projectConversationJson, isExecutionMessageRole, isReplyWriteCall, isHarnessInjectedUserMessage, publicConversationRole,
+  projectConversationJson, isExecutionMessageRole, isReplyWriteCall, isHarnessInjectedUserMessage, messageOrigin, projectLiveNotice, projectRequestUsage, publicConversationRole,
   projectAdvisorContent, shortenHomePath as shorten,
   publicConversationToolCallId, indexToolHistory, mcpName, toolOwnerKey, nativeJobId, normalizePendingAsyncJob, type NativeToolOwner,
   type ConversationContentBlock,
@@ -1749,7 +1749,7 @@ async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[
     if (projected === undefined) continue;
     if (projected.kind === "message" && projected.content.length === 0) continue;
     const index = items.length;
-    if (projected.kind !== "message") {
+    if (projected.kind !== "message" || projected.liveNotice) {
       items.push(projected);
       continue;
     }
@@ -1778,6 +1778,7 @@ function archiveCompactionMetadata(method: unknown, cold?: boolean): Pick<Extrac
 }
 
 function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem | undefined {
+  if (entry.type === "custom" && (entry.customType === "live-transcript" || entry.customType === "live-call")) return projectLiveNotice(entry, sanitizeText);
   const createdAt = typeof entry.timestamp === "string" ? entry.timestamp : new Date(0).toISOString();
   if (entry.type === "custom_message") {
     const role = publicConversationRole("custom", { ...entry, role: "custom" });
@@ -1790,7 +1791,7 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
       role,
       content: role === "advisor" ? projectAdvisorContent(entry.details, entry.content, homedir()) : projectContent(entry.content, `extension:${entry.id}`),
       ...(entry.excludeFromContext === true ? { excludeFromContext: true } : {}),
-      ...(entry.customType === "async-notify" ? { asyncNotify: true } : {}),
+      ...messageOrigin(entry),
     };
   }
   if (entry.type === "message") {
@@ -1802,6 +1803,7 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
     const execution = isExecutionMessageRole(message.role);
     const role = execution ? "extension" : publicConversationRole(message.role, message);
     if (role === undefined) return undefined;
+    const requestUsage = role === "assistant" ? projectRequestUsage(message) : undefined;
     const turnLatency = role === "assistant" ? turnLatencyFromMessage(message) : undefined;
     return {
       kind: "message",
@@ -1812,11 +1814,12 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
       ...(role === "user" && sessionId && message.submissionSessionId === sessionId &&
         typeof message.clientSubmissionId === "string" && { clientSubmissionId: message.clientSubmissionId }),
       ...(turnLatency ? { turnLatency } : {}),
+      ...(requestUsage && { requestUsage }),
       content: role === "advisor" ? projectAdvisorContent(message.details, message.content, homedir())
         : role === "user" ? projectUserMessageBlocks(message.content, { homeDir: homedir() })
           : projectContent(execution ? sessionExecutionText(message) : message.content, `tool:${entry.id}`),
       ...((execution || message.role === "custom") && message.excludeFromContext === true ? { excludeFromContext: true } : {}),
-      ...(message.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
+      ...messageOrigin(message),
     };
   }
   if (entry.type === "compaction" && typeof entry.summary === "string" && entry.summary.trim().length > 0) {

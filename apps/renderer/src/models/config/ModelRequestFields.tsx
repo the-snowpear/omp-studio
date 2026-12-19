@@ -17,6 +17,8 @@ export function ModelRequestFields({ draft, onChange, extraBodySupported }: {
   const formats = [...new Set([...MODEL_THINKING_FORMATS, draft.thinkingFormat])].filter(Boolean);
   return <>
     <ModelCompatControl label={zh ? "支持禁用工具选择" : "Supports tool choice none"} value={draft.supportsNoneToolChoice} onChange={supportsNoneToolChoice => onChange({ supportsNoneToolChoice })} />
+    <ModelCompatControl label={zh ? "用 developer 消息发送系统指令" : "Send instructions as developer messages"}
+      value={draft.uncachedInstructions} onChange={uncachedInstructions => onChange({ uncachedInstructions })} />
     <ModelCompatControl label={zh ? "支持提示缓存断点" : "Supports prompt cache breakpoints"} value={draft.supportsPromptCacheBreakpoints} onChange={supportsPromptCacheBreakpoints => onChange({ supportsPromptCacheBreakpoints })} />
     <ModelCompatControl label={zh ? "转义 DeepSeek 特殊标记" : "Neutralize DeepSeek special tokens"} value={draft.neutralizeDeepseekSpecialTokens} onChange={neutralizeDeepseekSpecialTokens => onChange({ neutralizeDeepseekSpecialTokens })} />
     <label className="field">{zh ? "思考请求格式" : "Thinking request format"}

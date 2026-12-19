@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { SessionId, StudioClient } from "@omp-studio/client-contract";
 import { conversationPages } from "@omp-studio/testkit";
 import type { RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
+import { pasteNeedsSecrets } from "./secretPaste";
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
 import { composerDocToRichText, promptInputFromSnapshot, RICH_TEXT_CLIPBOARD_TYPE, richTextToComposerDoc, secretChip, snapshotFromRichText } from "./richTextAdapter";
 import { readRichClipboard, writeRichClipboard } from "./richPaste";
@@ -26,6 +27,11 @@ const makeClipboard = (plain = "") => {
   return { getData: (type: string) => values.get(type) ?? "", setData: (type: string, value: string) => { values.set(type, value); }, files: [], values };
 };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState({}, "", "/"); });
+
+it("keeps code pastes local while high-entropy tokens still enter the cold-draft secret flow", async () => {
+  expect(await pasteNeedsSecrets("HashMap<String,Option<usize>>", null)).toBe(false);
+  expect(await pasteNeedsSecrets("Xk3-pQ9-aZ2-mRt-7Lw-vNc-4Hy", null)).toBe(true);
+});
 
 it("round-trips Runtime atoms and image identities through draft, queue/send adapters", () => {
   const rich: RichTextPart[] = ["before ", { type: "image", n: 1, ref: 3 }, " ", { type: "video", n: 1, ref: 4, link: "/clip.mp4" },
@@ -357,4 +363,30 @@ it("user-body selection copies a session secret as empty plain text, with a valu
   expect(copied.getData("text/plain")).toBe("");
   expect(copied.getData(RICH_TEXT_CLIPBOARD_TYPE)).toContain('"ephemeral":true');
   expect(snapshotFromDoc({ nodes: [{ type: "chip", chip: secretChip(ephemeral) }] }).text).toBe("");
+});
+
+it("edits a collapsed paste across language switches and protects new secrets before replacing the draft", async () => {
+  const query = vi.fn(async () => ({ detected: true, richText: [{ type: "secret", id: ephemeral.id, n: 1, ephemeral: true }], atoms: [ephemeral] }));
+  const channel = { client: { query: query as unknown as StudioClient["query"] }, sessionId: "session-a" };
+  const ref = createRef<ChipComposerHandle>();
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><ChipComposer ref={ref} secrets={channel} /></I18nProvider>;
+  const view = render(page("zh"));
+  act(() => ref.current!.setSnapshot(snapshotFromRichText(["prefix ", { type: "paste", n: 1, ref: 7, content: ["old"], wrapped: true }], { sessionId: "session-a" })));
+  const chip = view.container.querySelector<HTMLElement>(".cm-chip-paste")!;
+  fireEvent.click(chip);
+  fireEvent.click(screen.getByRole("button", { name: "编辑内容" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "粘贴内容" }), { target: { value: sensitive } });
+  view.rerender(page("en"));
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Pasted text" }).value).toBe(sensitive);
+  view.rerender(page("zh"));
+  fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(query).toHaveBeenCalledWith("secrets.detectPaste", { sessionId: "session-a", text: sensitive });
+  expect(composerDocToRichText(ref.current!.getSnapshot().doc)).toEqual([
+    "prefix ", { type: "paste", n: 1, wrapped: true, content: [{ type: "secret", id: ephemeral.id, n: 1, ephemeral: true }] }, " ",
+  ]);
+  expect(chip.dataset.chip).not.toContain(sensitive);
+  fireEvent.click(chip);
+  expect(screen.queryByRole("button", { name: "编辑内容" })).toBeNull();
+  expect(screen.getByText("[受保护的秘密]")).toBeTruthy();
 });

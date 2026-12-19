@@ -1,5 +1,5 @@
 import { MODEL_COMPAT_BOOLEAN_KEYS, MODEL_COMPAT_TEXT_KEYS, type ModelRequestOptions } from "./model-request-options.js";
-import { modelParameterValues } from "./model-adaptation.js";
+import { modelInputModalities, modelParameterValues } from "./model-adaptation.js";
 import type { ModelProviderModelInput, ModelProviderUpsertInput } from "./operations.js";
 /**
  * Provider editor draft → `models.yml` node mapping.
@@ -188,8 +188,9 @@ export function providerModelYamlNode(model: ModelCatalogEntry | ModelProviderMo
   if (parameters.maxContextWindow !== undefined) row.maxContextWindow = parameters.maxContextWindow;
   if (parameters.maxTokens !== undefined) row.maxTokens = parameters.maxTokens;
   if (parameters.reasoning !== undefined) row.reasoning = parameters.reasoning;
-  const effectiveImage = model.image !== undefined ? model.image : parameters.image;
-  if (effectiveImage) row.input = ["text", "image"];
+  const image = model.image ?? parameters.image ?? false;
+  const audio = model.audio ?? parameters.audio ?? false;
+  if (image || audio || Array.isArray(previous?.input)) row.input = modelInputModalities({ image, audio });
   const effectiveTools = model.tools !== undefined ? model.tools : parameters.tools;
   if (effectiveTools === false) row.supportsTools = false;
   const cost = costNode(model.cost ?? parameters.cost, true);
@@ -229,8 +230,7 @@ export function providerOverrideYamlNode(override: ModelOverridePatch, previous:
   if (override.maxTokens !== undefined) row.maxTokens = override.maxTokens;
   if (override.reasoning !== undefined) row.reasoning = override.reasoning;
   if (override.tools !== undefined) row.supportsTools = override.tools;
-  if (override.image === true) row.input = ["text", "image"];
-  else if (override.image === false) row.input = ["text"];
+  if (override.image !== undefined || override.audio !== undefined) row.input = modelInputModalities(override);
   const cost = costNode(override.cost, false);
   if (cost) row.cost = cost;
   if (override.omitMaxOutputTokens !== undefined) row.omitMaxOutputTokens = override.omitMaxOutputTokens;

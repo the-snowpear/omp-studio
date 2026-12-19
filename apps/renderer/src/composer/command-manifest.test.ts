@@ -11,6 +11,7 @@ import {
   visibleSlashCatalog,
 } from "./commands";
 import { snapshotFromDoc, snapshotFromText } from "./serialize";
+import { annotationCommand } from "../annotations/annotationCommand";
 
 function entry(overrides: Partial<OperatorCommandManifestEntry> = {}): OperatorCommandManifestEntry {
   return {
@@ -41,6 +42,143 @@ function manifest(commands: OperatorCommandManifestEntry[]): OperatorCommandMani
 }
 
 describe("mergeSlashCatalogWithManifest", () => {
+  it.each([
+    ["/fast ultra", { kind: "invoke", commandId: "builtin.fast", arguments: "ultra" }],
+    ["/prewalk off", { kind: "typed", name: "session.prewalk.disarm" }],
+    ["/prewalk restart", { kind: "typed", name: "session.prewalk.restart" }],
+    ["/prewalk restart x/a x/b", { kind: "invoke", commandId: "builtin.prewalk", arguments: "restart x/a x/b" }],
+    ["/prewalk x/a", { kind: "invoke", commandId: "builtin.prewalk", arguments: "x/a" }],
+    ["/ultrafast on", { kind: "invoke", commandId: "builtin.ultrafast", arguments: "on" }],
+    ["/jobs full", { kind: "invoke", commandId: "builtin.jobs", arguments: "full" }],
+  ] as const)("runs %s as a control without submitting its arguments to the model", (text, expected) => {
+    const name = text.slice(1).split(" ")[0]!;
+    const catalog = composerSlashCatalog(manifest([entry({ id: "builtin." + name, name })]), true);
+    const plan = composerSlashExecute(snapshotFromText(text), catalog, true)!;
+    expect(resolveSlashExecute(plan.command, plan.args, true)).toMatchObject(expected);
+  });
+
+  it.each([["hub", "agent-hub"], ["git", "git-panel"], ["skills", "skills-drawer"], ["live", "live-audio"]])(
+    "routes /%s to its desktop panel without invoking terminal handlers",
+    (name, ui) => {
+      const catalog = composerSlashCatalog(manifest([entry({ id: "builtin." + name, name, presentation: "terminal" })]), true);
+      const plan = composerSlashExecute(snapshotFromText("/" + name), catalog, true)!;
+      expect(resolveSlashExecute(plan.command, plan.args, true)).toEqual({ kind: "native-ui", ui });
+    },
+  );
+
+  it.each(["/copy code", "/copy cmd", "/copy local", "/copy url", "/open link"])("keeps %s on the desktop", text => {
+    const name = text.slice(1).split(" ")[0]!;
+    const catalog = composerSlashCatalog(manifest([entry({ id: "builtin." + name, name, presentation: "terminal" })]), false);
+    const plan = composerSlashExecute(snapshotFromText(text), catalog, false)!;
+    expect(resolveSlashExecute(plan.command, plan.args, false)).toEqual({ kind: "native-ui", ui: "conversation-" + name });
+    expect(resolveSlashExecute(plan.command, "unknown", false).kind).toBe("error");
+  });
+
+  it("hands the bundled annotation overlay to Studio with the review focus and image still in the draft", () => {
+    const descriptor = entry({ id: "prompt-template.annotate", name: "annotate", source: "prompt-template",
+      argumentSchema: { type: "string", editor: "annotations" } });
+    const catalog = composerSlashCatalog(manifest([descriptor]), false);
+    const image = { type: "image" as const, mimeType: "image/png" as const, data: "aW1n" };
+    const plan = planComposerSend(snapshotFromDoc({ nodes: [
+      { type: "text", value: "/annotate code-review focus on stability " },
+      { type: "chip", chip: { id: "input", kind: "image", label: "Img1", image } },
+    ] }), catalog, false);
+    expect(plan).toMatchObject({ kind: "execute", command: { ui: "annotations" } });
+    if (plan.kind !== "execute" || !plan.prompt) throw new Error("missing annotation draft");
+    expect(annotationCommand(plan.prompt, () => undefined, false)).toMatchObject({
+      source: { kind: "diff" }, draft: { text: "focus on stability [图1]", images: [image] },
+    });
+    const custom = mergeSlashCatalogWithManifest(manifest([{ ...descriptor, argumentSchema: { type: "string", richText: true } }]), false)[0]!;
+    expect(resolveSlashExecute(custom, "code-review", false)).toMatchObject({ kind: "invoke", commandId: descriptor.id });
+  });
+
+  it("distinguishes session selection, matching literal quotes, and file paths for annotation", () => {
+    const parse = (arg: string) => annotationCommand(snapshotFromText(arg), () => undefined, false);
+    expect(parse("session")).toMatchObject({ pickSession: true });
+    expect(parse(`'Keep "both" quotes'`)).toMatchObject({ source: { kind: "quote", text: 'Keep "both" quotes' } });
+    expect(parse(`"Look at this"`)).toMatchObject({ source: { kind: "quote", text: "Look at this" } });
+    expect(parse("a file.md")).toMatchObject({ source: { kind: "file", path: "a file.md" } });
+  });
+
+  it("keeps a Fast control out of model input even after chip completion or an attachment", () => {
+    const chip = { type: "chip", chip: { id: "fast", kind: "mode", label: "fast", name: "fast" } } as const;
+    const args = { type: "text", value: " ultra" } as const;
+    const image = { type: "chip", chip: { id: "picture", kind: "image", label: "Img1",
+      image: { type: "image", mimeType: "image/png", data: "YWJj" } } } as const;
+    const plan = planComposerSend(snapshotFromDoc({ nodes: [chip, args] }), undefined, false);
+    expect(plan).toMatchObject({ kind: "execute", command: { name: "fast" }, args: "ultra" });
+    expect(planComposerSend(snapshotFromDoc({ nodes: [chip, args, image] }), undefined, false).kind).toBe("blocked");
+    expect(planComposerSend(snapshotFromDoc({ nodes: [{ type: "text", value: "/fast ultra" }, image] }), undefined, false).kind).toBe("blocked");
+    expect(planComposerSend(snapshotFromDoc({ nodes: [{ type: "text", value: "/prewalk" }, image] }), undefined, false).kind).toBe("blocked");
+    expect(planComposerSend(snapshotFromDoc({ nodes: [chip, { type: "text", value: "review " }, image] }), undefined, false))
+      .toMatchObject({ kind: "apply-then-prompt", snapshot: { images: [image.chip.image] } });
+  });
+
+  it("reads /fast status for this session without running a toggle or calling the model", async () => {
+    const query = vi.fn(async () => ({ selected: "fast", preferred: "ultrafast" }));
+    const command = vi.fn();
+    const onStatus = vi.fn();
+    const plan = composerSlashExecute(snapshotFromText("/fast status"), undefined, false)!;
+    const getState = () => ({ connection: { capabilityManifest: { capabilities: [{ id: "runtime.views.workbenchRead", grade: "native" }] } } });
+    const ok = await executeSlashCommand(plan.command, plan.args, {
+      client: { getState, query, command }, preview: false, zh: false, sessionId: "active", onStatus, onInvokeError: vi.fn(),
+    } as unknown as SlashExecution);
+    expect(ok).toBe(true);
+    expect(command).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledWith("session.speed.get", { sessionId: "active" });
+    expect(onStatus).toHaveBeenCalledWith(expect.stringMatching(/Fast.*Ultrafast/));
+  });
+
+  it.each(["/fast on the next file", "/fast off and rerun", "/goal drop the last step", "/goal budget", "/goal set"])(
+    "does not discard the trailing text or silently change state for %s", text => {
+      const plan = composerSlashExecute(snapshotFromText(text), undefined, false)!;
+      expect(resolveSlashExecute(plan.command, plan.args, false)).toMatchObject({ kind: "error" });
+    },
+  );
+
+  it("submits the explicit goal objective as one turn with its attachments, including the menu chip form", () => {
+    const image = { type: "chip", chip: { kind: "image", label: "图1", id: "pic", image: { type: "image", data: "YWJj", mimeType: "image/png" } } } as const;
+    const mode = { type: "chip", chip: { kind: "mode", id: "mode", name: "goal", label: "/goal" } } as const;
+    for (const prefix of [[{ type: "text" as const, value: "/goal SET compare " }], [mode, { type: "text" as const, value: "set compare " }]]) {
+      const plan = planComposerSend(snapshotFromDoc({ nodes: [...prefix, image] }), undefined, false);
+      expect(plan).toMatchObject({ kind: "apply-then-prompt", setGoal: true, apply: [{ command: { name: "goal" } }], snapshot: { images: [image.chip.image] } });
+      if (plan.kind === "apply-then-prompt") expect(plan.snapshot.text).toMatch(/^compare /);
+    }
+    expect(planComposerSend(snapshotFromText("/goal continue"), undefined, false)).not.toHaveProperty("setGoal");
+  });
+
+  it("requires confirmation to drop a goal and only removes a budget on an explicit off", async () => {
+    const goal = visibleSlashCatalog(false).find(item => item.name === "goal")!;
+    const onTyped = vi.fn(async () => true);
+    const onConfirmDestructive = vi.fn(() => false);
+    const context = { preview: false, zh: false, sessionId: "active", onTyped, onConfirmDestructive } as unknown as SlashExecution;
+    expect(await executeSlashCommand(goal, "drop", context)).toBe(false);
+    expect(onConfirmDestructive).toHaveBeenCalledOnce();
+    expect(onTyped).not.toHaveBeenCalled();
+    expect(await executeSlashCommand(goal, "budget off", context)).toBe(true);
+    expect(onTyped).toHaveBeenCalledWith(expect.objectContaining({ name: "goal.setBudget", input: {} }));
+  });
+
+  it("reports the goal and actual budget usage from the native show receipt", async () => {
+    const command = vi.fn(async () => ({ requestId: "show" }));
+    const onStatus = vi.fn();
+    const goal = visibleSlashCatalog(true).find(item => item.name === "goal")!;
+    const getState = () => ({ commands: { show: {
+      commandName: "goal.show", requestId: "show", status: "completed",
+      result: { goal: { status: "paused", objective: "Release notes", tokensUsed: 50, tokenBudget: 300 } },
+    } } });
+    const context = { client: { command, getState }, preview: false, zh: true, sessionId: "active", onStatus } as unknown as SlashExecution;
+    expect(await executeSlashCommand(goal, "show", context)).toBe(true);
+    expect(command).toHaveBeenCalledWith("goal.show", {});
+    expect(onStatus).toHaveBeenCalledWith(expect.stringMatching(/已暂停.*50.*300.*Release notes/));
+  });
+
+  it("does not mistake an ordinary Fast task for a control", () => {
+    expect(planComposerSend(snapshotFromText("/fast review this change"), undefined, false)).toMatchObject({
+      kind: "apply-then-prompt", snapshot: { text: "review this change" },
+    });
+  });
+
   it("protects unsupported attachments while keeping an image in a queue follow-up", () => {
     const withImage = (command: string) => snapshotFromDoc({ nodes: [
       { type: "text", value: "/" + command + " inspect " },
@@ -49,6 +187,57 @@ describe("mergeSlashCatalogWithManifest", () => {
     expect(planComposerSend(withImage("compact"), undefined, false).kind).toBe("blocked");
     expect(planComposerSend(withImage("queue"), undefined, false)).toMatchObject({
       kind: "follow-up", snapshot: { images: [{ data: "YWJj" }] },
+    });
+  });
+
+  it("passes disk and clipboard images in order to BTW instead of a path the side turn cannot expand", () => {
+    const image = (id: string, path?: string) => ({
+      type: "chip" as const, chip: { id, kind: "image" as const, label: id, ...(path && { path }),
+        image: { type: "image" as const, mimeType: "image/png" as const, data: id } },
+    });
+    const question = snapshotFromDoc({ nodes: [
+      { type: "text", value: "/btw compare " }, image("YQ==", "photos/first.png"), { type: "text", value: " " }, image("Yg=="),
+    ] });
+    expect(planComposerSend(question, undefined, false)).toMatchObject({
+      kind: "execute", args: "compare [图1] [图2]", images: [{ data: "YQ==" }, { data: "Yg==" }],
+    });
+    expect(question.text).toBe("/btw compare @photos/first.png [图1]");
+  });
+
+  it("keeps dynamic command attachments as a typed document only on a supporting Runtime", () => {
+    const draft = snapshotFromDoc({ nodes: [
+      { type: "text", value: "/review explain " },
+      { type: "chip", chip: { id: "image", kind: "image", label: "Img1", image: { type: "image", data: "YWJj", mimeType: "image/png" } } },
+    ] });
+    const commands = (richText: boolean) => composerSlashCatalog(manifest([entry({
+      id: "prompt-template.review", source: "prompt-template", name: "review",
+      argumentSchema: { type: "string", richText },
+    })]), false);
+    expect(planComposerSend(draft, commands(false), false)).toMatchObject({ kind: "blocked" });
+    expect(planComposerSend(draft, commands(true), false)).toMatchObject({
+      kind: "execute", prompt: { images: [{ data: "YWJj" }], doc: { nodes: [
+        { type: "text", value: "explain " }, { type: "chip", chip: { id: "image" } },
+      ] } },
+    });
+  });
+
+  it.each(["steer", "followUp"] as const)("delivers typed text-only rewrites with %s behavior", async streamingBehavior => {
+    const catalog = composerSlashCatalog(manifest([entry({
+      id: "file-command.explain", source: "file-command", name: "explain", argumentSchema: { type: "string", richText: true },
+    })]), false);
+    const plan = composerSlashExecute(snapshotFromText("/explain ::aside"), catalog, false)!;
+    expect(plan.prompt?.text).toBe("::aside");
+    const command = vi.fn(async () => ({ requestId: "rewrite" }));
+    const getState = () => ({ commands: { rewrite: {
+      commandName: "operator.invoke", requestId: "rewrite", status: "completed", result: { output: [], result: {} },
+    } } });
+    const context = {
+      client: { getState, command }, sessionId: "active", zh: false, preview: false, onStatus: vi.fn(),
+      commandPrompt: { input: { text: plan.prompt!.text }, session: () => "active", streamingBehavior },
+    } as unknown as SlashExecution;
+    expect(await executeSlashCommand(plan.command, plan.args, context)).toBe(true);
+    expect(command).toHaveBeenCalledWith("operator.invoke", {
+      commandId: "file-command.explain", prompt: { sessionId: "active", richText: ["::aside"], streamingBehavior },
     });
   });
 
@@ -129,6 +318,14 @@ describe("mergeSlashCatalogWithManifest", () => {
     ["sampling", "temperature abc"],
     ["sampling", "top_p Infinity"],
     ["sampling", "temperature 1e309"],
+    ["sampling", "top_k reset later"],
+    ["sampling", "top_p 0.6 unexpected"],
+    ["sampling", "unavailable 2"],
+    ["sampling", "top_k 0xff"],
+    ["schedule", "cancel all except #3"],
+    ["schedule", "cancel #7 #8"],
+    ["schedule", "cancel 0x10"],
+    ["schedule", "2h"],
     ["schedule", "cancel foo"],
     ["schedule", "cancel Infinity"],
     ["schedule", "cancel #"],
@@ -148,6 +345,20 @@ describe("mergeSlashCatalogWithManifest", () => {
     expect(onTyped).not.toHaveBeenCalled();
     expect(onSchedule).not.toHaveBeenCalled();
     expect(bootstrap).not.toHaveBeenCalled();
+  });
+
+  it("reads one sampling override without writing or prompting, and accepts native parameter aliases", async () => {
+    const sampling = visibleSlashCatalog(false).find(row => row.name === "sampling")!;
+    const query = vi.fn(async () => ({ topP: { effective: 0, inherited: null, authored: 0 } }));
+    const command = vi.fn();
+    const onStatus = vi.fn();
+    const getState = () => ({ connection: { capabilityManifest: { capabilities: [{ id: "runtime.views.workbenchRead", version: 1, grade: "stable" }] } } });
+    const context = { client: { getState, query, command }, sessionId: "active", preview: false, zh: false, onStatus, onBindError: vi.fn() } as unknown as SlashExecution;
+    expect(await executeSlashCommand(sampling, "top_p", context)).toBe(true);
+    expect(query).toHaveBeenCalledWith("session.sampling.get", { sessionId: "active" });
+    expect(onStatus).toHaveBeenCalledWith("top_p = 0");
+    expect(command).not.toHaveBeenCalled();
+    expect(resolveSlashExecute(sampling, "topK DEFAULT", false)).toMatchObject({ name: "session.sampling.set", input: { parameter: "topK", value: null } });
   });
 
   it("keeps reset explicit and passes the caller session into the schedule consumer", async () => {

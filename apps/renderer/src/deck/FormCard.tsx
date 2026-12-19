@@ -118,6 +118,7 @@ export function FormCard({ session, title, summary, meta, demo, queue, disabled,
 }
 
 function FormReview({ session }: { session: FormSession }) {
+  useSyncExternalStore(session.subscribeMeta, () => session.getMeta().readingImages);
   const { resolvedLanguage } = useI18n();
   const form = session.form!;
   const named = form.fields.filter(field => field.name);
@@ -126,7 +127,14 @@ function FormReview({ session }: { session: FormSession }) {
   return <dl className="form-review">{answers.map(({ answer }, index) => {
     const field = named[index]!;
     const shown = field.kind === "text" && field.type === "password" ? "•".repeat(answer.length) : answer;
-    return <div key={field.id}><dt>{field.question}</dt><dd>{shown || "—"}</dd></div>;
+    const notes = field.kind === "choice" ? session.optionNotes(field) : [];
+    return <div key={field.id}>
+      <dt>{field.question}</dt>
+      <dd>{shown || "—"}</dd>
+      {notes.map((note, i) => <dd key={i} className="small muted">
+        <strong>{note.option}</strong>{note.unchosen ? (resolvedLanguage === "zh" ? "（未选中）" : " (not selected)") : ""} · {note.text}
+      </dd>)}
+    </div>;
   })}{form.cards?.filter(card => card.name).map(card => {
     const { verdict, text } = session.getDraft(card.id);
     const answer = verdict === "skip" ? (resolvedLanguage === "zh" ? "已跳过" : "Skipped")
@@ -149,6 +157,7 @@ function FormSummary({ session, compact }: { session: FormSession; compact?: boo
   const state = useSyncExternalStore(session.subscribeMeta, session.getMeta, session.getMeta);
   return <span className={`form-summary${compact ? " is-compact" : ""}`}>
     <span>{state.filled}/{state.total} {zh ? "已填" : "filled"}</span>
+    {state.readingImages && <span role="status">{zh ? "正在读取附图…" : "Reading attachments…"}</span>}
     {state.remaining === undefined ? null : <span className="form-countdown" data-tip={session.declinable ? t("mcpRuntime.formCountdown") : (zh ? "输入会重置闲置倒计时；超时提交当前值" : "Typing resets the idle timer; submitting current values on timeout")}><Icon name="clock" extra="sm" />{state.remaining}s</span>}
     {state.phase === "submitting" ? <span role="status">{state.timedOut ? (session.declinable ? t("mcpRuntime.formTimedOut") : (zh ? "超时提交当前值…" : "Timed out; submitting current values…")) : (zh ? "提交中…" : "Submitting…")}</span> : state.timedOut && !state.error && state.phase === "open" ? <span role="status">{session.declinable ? t("mcpRuntime.formTimeoutWait") : (zh ? "闲置超时，等待连接后提交当前值" : "Idle timeout; waiting to submit current values once connected")}</span> : null}
   </span>;

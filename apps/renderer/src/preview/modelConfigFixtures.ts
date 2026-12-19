@@ -7,7 +7,7 @@ import { BUILTIN_MODEL_ROLES } from "@omp-studio/client-contract";
 import { isZh } from "../i18n";
 
 /** Kind a runner API implies; the Runtime reports it on models that write no `kind:`. */
-const RUNNER_KIND: Readonly<Record<string, "image" | "video" | "tts" | "stt" | "embedding">> = { "openai-images": "image", "openrouter-images": "image", "openrouter-video": "video", "openai-speech": "tts", "xai-tts": "tts", "openai-transcriptions": "stt", "openai-embeddings": "embedding" };
+const RUNNER_KIND: Readonly<Record<string, "image" | "video" | "tts" | "stt" | "embedding">> = { "openai-images": "image", "openrouter-images": "image", "openrouter-video": "video", "openai-speech": "tts", "xai-tts": "tts", "xiaomi-tts": "tts", "openai-transcriptions": "stt", "openai-embeddings": "embedding" };
 
 import type {
   ModelCatalogEntry,
@@ -181,6 +181,15 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
     { id: "d1.1", selector: "liquid/d1.1", name: "d1.1", kind: "judge", api: "liquid-systemone", contextWindow: 65536, image: true, reasoning: false, tools: false, cost: { input: .02, output: 0 }, status: "available", source: "catalog" },
     { id: "d1-ultra", selector: "liquid/d1-ultra", name: "d1-ultra", kind: "judge", api: "liquid-systemone", contextWindow: 32768, image: true, reasoning: false, tools: false, cost: { input: .042, output: 0 }, status: "available", source: "catalog" },
   ] }));
+  providers.push(provider({
+    id: "stencil", name: "Stencil", source: "builtin", status: "available", api: "openai-responses",
+    statusDetail: zh ? "套餐已启用" : "Plan active", local: false, enabled: true,
+    auth: { type: "oauth", hasSecret: true },
+    models: [{
+      ...m("openai/gpt-6.3-astra", "GPT-6.3 Astra", 1050000, 128000, { img: true, reason: true, cIn: 8, cOut: 40, score: 64 }),
+      input: ["text", "image", "audio"], pricingStatus: "included",
+    }],
+  }));
   const roles: ModelRoleRecord[] = [
     { id: "default", alias: "@default", name: "Default", desc: zh ? "默认主模型" : "Default primary model", builtin: true, primary: "anthropic/claude-sonnet-4.5", scope: "global" },
     { id: "smol", alias: "@smol", name: "Fast", desc: zh ? "快速、低成本任务" : "Fast, low-cost tasks", builtin: true, primary: "openai/gpt-5-mini", thinking: "low", scope: "global" },
@@ -233,6 +242,8 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
         ...(model.api === undefined ? {} : { api: model.api }),
         ...(item.id === "anthropic" ? { webSearch: "anthropic" } : model.webSearch === undefined ? {} : { webSearch: model.webSearch }),
         image: model.image,
+        ...(model.input && { input: model.input }),
+        ...(model.pricingStatus && { pricingStatus: model.pricingStatus }),
         tools: model.tools,
         ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
         ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
@@ -339,6 +350,7 @@ export function createPreviewFetchedModels(): ModelDiscoveryModel[] {
     { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", contextWindow: 1_000_000, reasoning: true },
     { id: "qwen3-max", name: "Qwen3 Max", contextWindow: 262_144, image: true },
     { id: "gpt-5-mini", name: "GPT-5 mini" },
+    { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", image: true, audio: true, reasoning: true },
   ];
 }
 
@@ -360,6 +372,7 @@ export function previewSearchCredentials(providers: readonly import("@omp-studio
 }
 
 export const PREVIEW_PROVIDER_LIMITS: Record<string, number> = { anthropic: 2, openai: 4 };
+export const PREVIEW_PLAN_LIMITS: Record<string, number> = { anthropic: 3 };
 
 const PREVIEW_SITE_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0f766e"/><circle cx="12" cy="13" r="4" fill="#99f6e4"/><path d="M6 25l7-8 5 5 3-3 5 6z" fill="#ccfbf1"/></svg>')}`;
 

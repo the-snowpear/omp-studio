@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { desktopText } from "../desktop-language-shared.js";
+import { compareRuntimeVersions } from "../runtime-install.js";
 
 /** Durable *identity*, never a route ID, proxy token or upstream credential.
  * A worker and its children inherit one owner for their entire lifetime. */
@@ -19,9 +20,10 @@ export class RemoteModelAccess {
     return join(this.#owners, createHash("sha256").update(sessionId).digest("hex"));
   }
 
-  async launch(sessionId: string | undefined, patchsetVersion: string) {
-    // Older binaries cannot enforce a withdrawn direct address in a retained model.
-    if (this.managed && Number(/^studio\.(\d+)$/u.exec(patchsetVersion)?.[1] ?? 0) < 39)
+  async launch(sessionId: string | undefined, runtimeVersion: string) {
+    // Only Studio builds enforce revoked model routes. The revision restarts at each upstream pin.
+    if (this.managed && (!/^v?\d+\.\d+\.\d+-studio\.[1-9]\d*$/u.test(runtimeVersion) ||
+      (compareRuntimeVersions(runtimeVersion, "19.5.0-studio.39") ?? -1) < 0))
       throw new Error(
         desktopText("请更新远端 Runtime 以启用模型授权隔离", "Update the remote Runtime to enforce model permissions."),
       );

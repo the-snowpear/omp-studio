@@ -275,6 +275,10 @@ const BRANCH_LEAVES = [
 ];
 
 const QUERY_INPUTS = {
+  "btw.history.list": {},
+  "btw.history.read": { topicId: "side-a" },
+  "btw.images.resolve": { text: "sample.png" },
+  "agent.btw.read": { sessionId: SESSION_ID, agentId: "child-a" },
   "worktrees.session.create.status": { sessionId: SESSION_ID, operationId: "00000000-0000-4000-8000-000000000001" },
   "extensions.layers.get": { sessionId: SESSION_ID },
   "secrets.session.list": { sessionId: SESSION_ID },
@@ -286,6 +290,7 @@ const QUERY_INPUTS = {
   "session.tree.compare": { sessionId: SESSION_ID, forkPointId: "fork-root", branchLeafIds: ["leaf-a", "leaf-b"] },
   "diagnostics.request.read": { sessionId: SESSION_ID, mode: "request" },
   "diagnostics.perf.read": { sessionId: SESSION_ID, days: 1 },
+  "composer.attachment.read": { sessionId: SESSION_ID, uri: "local://attachment-8ceee84a-e8c0-4254-836b-36dfccce1e8a.wav", offset: 0 },
   "composer.attachment.import": { sessionId: "s", name: "paste.md", data: "" },
   "composer.image.stage": { sessionId: "s", uploadId: "img", offset: 0, data: "AQID", final: true },
   "composer.mentions.read": { sessionId: "s", query: "" },
@@ -354,6 +359,7 @@ const QUERY_INPUTS = {
   "models.auth.providers.read": { sessionId: SESSION_ID },
   "models.auth.deviceCode.read": { sessionId: SESSION_ID, providerId: "github-copilot", attemptId: "login-fixture" },
   "runtime.close.confirm": { sessionId: SESSION_ID },
+  "interaction.search.read": { sessionId: SESSION_ID, interactionId: "search-fixture", leaseGeneration: 1, query: "" },
   "interaction.form.read": { sessionId: SESSION_ID, interactionId: "form-fixture", leaseGeneration: 1 },
   "agent.spawn.options.read": { sessionId: SESSION_ID, definition: "reviewer" },
   "agent.messages.list": { sessionId: SESSION_ID },
@@ -413,6 +419,8 @@ const QUERY_INPUTS = {
   "fs.file.readText": { path: "/tmp/example.txt" },
   "fs.file.readChunk": { path: "/tmp/example.txt", version: "file-v1", offset: 0, length: 5 },
   "usage.get": {},
+  "stats.wrapped.read": { sessionId: SESSION_ID },
+  "stats.wrapped.gif": { sessionId: SESSION_ID, deckId: "deck", ids: ["intro"], offset: 0 },
   "stats.dashboard": {},
   "conversation.open": { target: { kind: "session", sessionId: SESSION_ID }, limit: 50 },
   "session.transcript.read": { limit: 50 },
@@ -469,6 +477,10 @@ const QUERY_INPUTS = {
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
+  "btw.history.list": { ok: true, queryName: "btw.history.list", result: { sessionId: SESSION_ID, topics: [] } },
+  "btw.history.read": { ok: true, queryName: "btw.history.read", result: { sessionId: SESSION_ID, topicId: "side-a", turns: [] } },
+  "btw.images.resolve": { ok: true, queryName: "btw.images.resolve", result: { images: [] } },
+  "agent.btw.read": { ok: true, queryName: "agent.btw.read", result: { agentId: "child-a", targetSessionId: "child-session", binding: "child-binding", topics: [], turns: [], snapshot: null } },
   "worktrees.session.create.status": { ok: true, queryName: "worktrees.session.create.status", result: { operationId: "00000000-0000-4000-8000-000000000001", phase: "checking-out" } },
   "extensions.layers.get": { ok: true, queryName: "extensions.layers.get", result: {
     activeScope: "project", projectAvailable: true,
@@ -502,6 +514,7 @@ const QUERY_RESPONSES = {
     cpuHotspots: [{ name: "readQueue", selfMs: 4, totalMs: 8, share: 0.5 }],
     eventLoopStalls: [{ bucketAt: T0, maxLagMs: 24, p95LagMs: 24, stallCount: 1 }],
   } },
+  "composer.attachment.read": { ok: false, queryName: "composer.attachment.read", error: { code: "CAPABILITY_UNAVAILABLE", message: "No attachment in this fixture" } },
   "composer.attachment.import": { ok: true, queryName: "composer.attachment.import", result: { uri: "local://paste.md", path: "/workspace/paste.md" } },
   "composer.image.stage": { ok: true, queryName: "composer.image.stage", result: { staged: true } },
   "composer.mentions.read": { ok: true, queryName: "composer.mentions.read", result: { items: [] } },
@@ -570,6 +583,7 @@ const QUERY_RESPONSES = {
   "models.auth.providers.read": { ok: true, queryName: "models.auth.providers.read", result: { sessionId: SESSION_ID, providers: [] } },
   "models.auth.deviceCode.read": { ok: true, queryName: "models.auth.deviceCode.read", result: {} },
   "runtime.close.confirm": { ok: true, queryName: "runtime.close.confirm", result: { allowed: true } },
+  "interaction.search.read": { ok: true, queryName: "interaction.search.read", result: { options: [], more: false } },
   "interaction.form.read": { ok: false, queryName: "interaction.form.read", error: { code: "CAPABILITY_UNAVAILABLE", message: "No pending form in this contract fixture" } },
   "agent.spawn.options.read": { ok: true, queryName: "agent.spawn.options.read", result: { stepsAdvertised: false, autoParallel: "off", effortSelection: false, modelSelection: false, maxEffort: "max", models: [] } },
   "agent.messages.list": { ok: true, queryName: "agent.messages.list", result: { messages: [], truncated: false } },
@@ -622,6 +636,8 @@ const QUERY_RESPONSES = {
   "context.view.list": { ok: true, queryName: "context.view.list", result: { entries: [], total: 0 } },
   "context.view.entry": { ok: true, queryName: "context.view.entry", result: { entryId: "entry-fixture", text: "", totalChars: 0, truncated: false } },
   "context.view.release": { ok: true, queryName: "context.view.release", result: { released: true } },
+  "stats.wrapped.read": { ok: true, queryName: "stats.wrapped.read", result: { year: 2026, available: false, minimumPrompts: 50, minimumDays: 3 } },
+  "stats.wrapped.gif": { ok: false, queryName: "stats.wrapped.gif", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Wrapped deck in this fixture" } },
   "stats.dashboard": {ok:true,queryName:"stats.dashboard",result:{available:true,url:"http://127.0.0.1:3847/#/overview?range=all"}},
   "artifacts.text.read": { ok: true, queryName: "artifacts.text.read", result: { artifact: { artifactId: "11111111-1111-4111-8111-111111111111", kind: "annotation", name: "notes.json", mimeType: "application/json", bytes: 2, createdAt: "2026-09-25T00:00:00.000Z", sha256: "0".repeat(64) }, text: "{}" } },
   "artifacts.list": { ok: true, queryName: "artifacts.list", result: { artifacts: [], total: 0, totalBytes: 0 } },

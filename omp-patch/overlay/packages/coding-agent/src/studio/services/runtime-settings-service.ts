@@ -1,3 +1,4 @@
+import { checkProviderLimits, effectiveProviderLimits, providerPlanLimits } from "./provider-limits";
 import { StudioDomainError } from "../domain-error";
 import {
 	GUI_SETTING_KEYS,
@@ -342,6 +343,7 @@ export interface StudioRuntimeSettingsSnapshot extends Required<GuiSettingsSnaps
 }
 
 export interface StudioRuntimeSettingsActivation {
+	providerPlanLimits?: Record<string, number>;
 	sources?: Partial<Record<StudioRuntimeSettingKey, "env" | "runtime" | "overlay" | "project" | "global" | "default">>;
 	configured: Partial<StudioRuntimeSettingsSnapshot>;
 	restartRequired: StudioRuntimeSettingKey[];
@@ -502,6 +504,7 @@ export class StudioRuntimeSettingsService {
 	activation(): StudioRuntimeSettingsActivation {
 		this.#syncSession();
 		return {
+			providerPlanLimits,
 			configured: {
 				"compaction.experimentalContextManagement": this.#notesConfigured,
 				"providers.maxInFlightRequests": this.#globalProviderLimits(),
@@ -535,6 +538,9 @@ export class StudioRuntimeSettingsService {
 					return [key, structuredClone(key === "edit.magic.model" ? (raw ?? "") : raw)];
 				}),
 			) as Required<GuiSettingsSnapshot>),
+			"providers.maxInFlightRequests": effectiveProviderLimits(
+				cfgProvidersMaxInFlightRequests.get(this.session.settings),
+			),
 			"modelRoles.judge": this.session.settings.getModelRoles().judge ?? "",
 			"providers.openai-codex.codeMode": "off",
 			"claudeResets.autoRedeem5h": cfgClaudeResetsAutoRedeem5h.get(this.session.settings),
@@ -615,6 +621,7 @@ export class StudioRuntimeSettingsService {
 			value = limits;
 		}
 		assertValue(key, value);
+		if (key === "providers.maxInFlightRequests") checkProviderLimits(value as Record<string, number>, providerId);
 		if (key === "compaction.experimentalContextManagement") {
 			if (!persist)
 				throw new StudioRuntimeSettingsError(
@@ -646,8 +653,8 @@ export class StudioRuntimeSettingsService {
 			key,
 			value: cloneValue(value),
 			persisted: persist,
-			...(providerId !== undefined && {
-				effectiveValue: cfgProvidersMaxInFlightRequests.get(this.session.settings),
+			...(key === "providers.maxInFlightRequests" && {
+				effectiveValue: effectiveProviderLimits(cfgProvidersMaxInFlightRequests.get(this.session.settings)),
 			}),
 		};
 	}

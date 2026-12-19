@@ -76,6 +76,22 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		return { planFilePath, body };
 	}
 
+	test("Precise uses the session's correction loop, survives resume and excludes other task modes", async () => {
+		await service.setPrecise(true);
+		expect(session.getPreciseModeState()?.enabled).toBe(true);
+		expect(session.sessionManager.buildSessionContext().mode).toBe("precise");
+		session.setPreciseModeState(undefined);
+		service.rebindSettings();
+		expect(service.state().precise?.enabled).toBe(true);
+		expect(session.sessionManager.getBranchView().filter(entry => entry.type === "mode_change")).toHaveLength(1);
+		await expect(service.enterPlan()).rejects.toMatchObject({ code: "MODE_CONFLICT" });
+		await expect(service.enterVibe()).rejects.toMatchObject({ code: "MODE_CONFLICT" });
+		await expect(service.createGoal("other")).rejects.toMatchObject({ code: "MODE_CONFLICT" });
+		await service.setPrecise(false);
+		expect(session.getPreciseModeState()).toBeUndefined();
+		expect(session.sessionManager.buildSessionContext().mode).not.toBe("precise");
+	});
+
 	test("Plan is Runtime-owned, conflict-fenced, and requires explicit draft discard", async () => {
 		const states: unknown[] = [];
 		service.onChange(state => states.push(state));
@@ -143,7 +159,7 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 			async configured => {
 				expect(configured).toBeUndefined();
 			},
-			true,
+			{ manual: true },
 		);
 		session.settings.setModelRole("plan", "anthropic/claude-sonnet-4-6");
 		expect(session.model?.id).toBe(picked.id);
@@ -153,14 +169,9 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 
 	test("an unselected turn uses only an explicit Plan role", async () => {
 		session.settings.setModelRole("plan", "anthropic/claude-opus-4-6");
-		await service.prepareTurn(
-			"plan",
-			"inspect",
-			async configured => {
-				expect(configured).toBe("anthropic/claude-opus-4-6");
-			},
-			false,
-		);
+		await service.prepareTurn("plan", "inspect", async configured => {
+			expect(configured).toBe("anthropic/claude-opus-4-6");
+		});
 		expect(service.state().plan?.status).toBe("active");
 	});
 
@@ -296,6 +307,21 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		expect(abort).toHaveBeenCalledTimes(1);
 	});
 
+	test("an explicit goal set replaces only the active goal and never resumes a paused one", async () => {
+		const select = mock(async () => {});
+		const set = (text: string) => service.prepareTurn("goal", text, select, { setGoal: true });
+		await set("first");
+		await service.setGoalBudget(1000);
+		await service.prepareTurn("goal", "normal continuation", select);
+		expect(service.state().goal).toMatchObject({ objective: "first", tokenBudget: 1000 });
+		await set("replacement");
+		expect(service.state().goal).toMatchObject({ status: "active", objective: "replacement", tokensUsed: 0 });
+		expect(service.state().goal?.tokenBudget).toBeUndefined();
+		await service.pauseGoal();
+		await expect(set("not resumed")).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+		expect(service.state().goal).toMatchObject({ status: "paused", objective: "replacement" });
+		expect(select).toHaveBeenCalledTimes(3);
+	});
 	test("Goal create, budget, pause, resume, and drop preserve one state source", async () => {
 		await service.createGoal("ship the backend", 1_000);
 		expect(service.state().goal).toMatchObject({
@@ -551,7 +577,7 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		const worktrees = new StudioSessionWorktreesService(session);
 		session.agent.appendMessage({ role: "user", content: "Planning context to clear", timestamp: Date.now() });
 		const compact = spyOn(session, "compact");
-		const refresh = spyOn(session, "refreshBaseSystemPrompt").mockResolvedValue(undefined);
+		const refresh = spyOn(session, "forceHeadFold").mockResolvedValue(undefined);
 		const prompted: string[] = [];
 		const prompt = spyOn(session, "prompt").mockImplementation(async (text: string) => {
 			prompted.push(text);

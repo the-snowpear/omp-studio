@@ -61,14 +61,6 @@ export const FEATURE_SETTINGS_DEFINITIONS: Definition[] = [
   { key: "magicKeywords.enabled", group: "interaction", zh: "魔法关键词", en: "Magic keywords", hint: "允许独立关键词调整当前任务的执行策略。", hintEn: "Allow standalone keywords to adjust the current task's execution strategy." },
   { key: "magicKeywords.chillax", group: "interaction", zh: "Chillax 关键词", en: "Chillax keyword", hint: "chillax 让支持的模型使用最低推理档位并简短回答。", hintEn: "chillax requests the lowest supported reasoning effort and brief replies." },
   {
-    "key": "out.enabled",
-    "group": "interaction",
-    "zh": "中途回复",
-    "en": "Interim replies",
-    "hint": "允许 Agent 通过 out:// 回复并继续当前任务。",
-    "hintEn": "Allow out:// replies while the current task keeps running."
-  },
-  {
     "key": "btw.inject",
     "group": "interaction",
     "zh": "BTW 注入主会话",

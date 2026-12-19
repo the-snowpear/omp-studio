@@ -14,6 +14,8 @@
 
 import type {
   BtwSnapshot,
+  InteractionOption,
+  InteractionSearch,
   TanSessionView,
   ComputerWorkspaceChange,
   ConversationRuntimeEvent,
@@ -97,11 +99,8 @@ export type ClientInteraction =
     })
   | (ClientInteractionBase & {
       readonly kind: "select";
-      readonly options: ReadonlyArray<{
-        readonly id: string;
-        readonly label: string;
-        readonly description?: string;
-      }>;
+      readonly options: readonly Readonly<InteractionOption>[];
+      readonly search?: InteractionSearch;
       readonly multiple: boolean;
       readonly initialIndex?: number;
       readonly selectionMarker?: "radio" | "checkbox";

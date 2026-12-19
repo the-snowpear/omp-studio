@@ -7,6 +7,9 @@ export interface BtwImage {
 	data: string;
 }
 
+/** Only submissions may refer to staged bytes. The runtime returns complete images in history. */
+export type BtwInputImage = BtwImage | import("./commands.js").StagedPromptImage;
+
 /** Typed capabilities added with the OMP 18.2 migration. Kept wire-only. */
 export type ForeignSource = "claude" | "codex" | "agy";
 
@@ -25,10 +28,16 @@ export type UpgradeOperation =
 			topicId: string;
 	  }
 	| {
+			kind: "btw.history.steer";
+			sessionId: string;
+			topicId: string;
+			revision: string;
+	  }
+	| {
 			kind: "btw.followUp";
 			topicId: string;
 			question: string;
-			images?: BtwImage[];
+			images?: readonly BtwInputImage[];
 	  }
 	| {
 			kind: "session.models.mentions";
@@ -70,6 +79,7 @@ export type UpgradeOperation =
 export const UPGRADE_OPERATION_KINDS = [
 	"btw.history.list",
 	"btw.history.read",
+	"btw.history.steer",
 	"btw.followUp",
 	"btw.images.resolve",
 	"session.models.mentions",
@@ -83,6 +93,13 @@ export const UPGRADE_OPERATION_KINDS = [
 
 export function isUpgradeOperationKind(kind: string): kind is UpgradeOperation["kind"] {
 	return (UPGRADE_OPERATION_KINDS as readonly string[]).includes(kind);
+}
+
+export interface BtwConversation {
+	text: string;
+	revision: string;
+	/** Absent for read-only histories and automatic Aside delivery. */
+	transfer?: "ready" | "sending" | "sent";
 }
 
 export interface BtwHistoryTurn {
@@ -138,6 +155,10 @@ export interface UpgradeResultMap {
 		sessionId: string;
 		topicId: string;
 		turns: BtwHistoryTurn[];
+		conversation?: BtwConversation;
+	};
+	"btw.history.steer": {
+		sent: true;
 	};
 	"btw.followUp": {
 		ephemeralId: string;

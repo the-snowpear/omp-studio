@@ -161,7 +161,7 @@ export class StudioAgentBtwService {
 		// A worker may still be materializing its history on the first ask. The
 		// running snapshot is already authoritative; read turns once the topic exists.
 		const topicReady = operation.kind !== "agent.btw.ask" || history.topics.some(topic => topic.topicId === topicId);
-		const turns = topicId && topicReady ? (await entry.service.historyRead(topicId)).turns : [];
+		const topic = topicId && topicReady ? await entry.service.historyRead(topicId) : undefined;
 		this.#assert(entry);
 		const snapshot = entry.snapshot;
 		const result: AgentBtwState = {
@@ -169,7 +169,8 @@ export class StudioAgentBtwService {
 			agentId: entry.agentId,
 			targetSessionId: entry.sessionId,
 			topics: history.topics,
-			turns,
+			turns: topic?.turns ?? [],
+			...(topic?.conversation && { conversation: topic.conversation }),
 			snapshot: snapshot
 				? {
 						ephemeralId: snapshot.ephemeralId,

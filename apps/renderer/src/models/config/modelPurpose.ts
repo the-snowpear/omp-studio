@@ -65,6 +65,7 @@ export const MODEL_API_TYPES: ReadonlyArray<ModelApiType> = [
   { id: "openrouter-video", label: "OpenRouter Video", purposes: ["video"] },
   { id: "openai-speech", label: "OpenAI Speech · /v1/audio/speech", purposes: ["tts"] },
   { id: "xai-tts", label: "xAI TTS", purposes: ["tts"] },
+  { id: "xiaomi-tts", label: "Xiaomi MiMo TTS", purposes: ["tts"] },
   { id: "openai-transcriptions", label: "OpenAI Transcriptions · /v1/audio/transcriptions", purposes: ["stt"] },
   { id: "openai-embeddings", label: "OpenAI Embeddings · /v1/embeddings", purposes: ["embedding"] },
 ];
@@ -76,6 +77,7 @@ const RUNNER_API_PURPOSE: Readonly<Record<string, ModelPurpose>> = {
   "openrouter-video": "video",
   "openai-speech": "tts",
   "xai-tts": "tts",
+  "xiaomi-tts": "tts",
   "openai-transcriptions": "stt",
   "openai-embeddings": "embedding",
 };
@@ -142,6 +144,7 @@ export function requestUrlPreview(baseUrl: string, api: string): string[] {
   const base = baseUrl.trim().replace(/\/+$/u, "");
   if (!base) return [];
   switch (api) {
+    case "xiaomi-tts":
     case "openai-completions": return [`${base}/chat/completions`];
     case "openai-responses": return [`${base}/responses`];
     case "openai-images": return [`${base}/images/generations`, `${base}/images/edits`];

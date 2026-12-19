@@ -1,3 +1,4 @@
+import { StudioDomainError } from "./domain-error";
 import { runtimeText } from "./locale";
 
 export type SamplingParameter = "temperature" | "topP" | "topK";
@@ -44,7 +45,8 @@ export function validateSamplingOperation(value: unknown): void {
 		(input.parameter === "topP" && input.value > 1) ||
 		(input.parameter === "topK" && !Number.isSafeInteger(input.value))
 	)
-		throw new Error(
+		throw new StudioDomainError(
+			"INVALID_ARGUMENT",
 			runtimeText(
 				"temperature 必须非负，topP 介于 0 和 1，topK 为非负整数",
 				"Use a non-negative temperature, topP between 0 and 1, or a non-negative whole topK",

@@ -24,6 +24,7 @@ export type ModelPickItem = {
   readonly name: string;
   readonly reasoning: boolean;
   readonly image: boolean;
+  readonly included?: boolean;
   readonly tools: boolean;
   readonly contextWindow?: number;
   /** Runtime 19.5 intelligence score, when the catalog has one. */
@@ -51,6 +52,7 @@ function toPickItem(model: ModelPickerCandidate, entry?: ModelCatalogEntry): Mod
     name: entry?.name || model.name,
     reasoning: entry?.reasoning ?? model.reasoning,
     image: entry?.image ?? model.image === true,
+    included: (model.pricingStatus ?? entry?.pricingStatus) === "included",
     tools: entry?.tools ?? model.tools !== false,
     ...(contextWindow === undefined ? {} : { contextWindow }),
     ...(intelligenceScore === undefined ? {} : { intelligenceScore }),
@@ -132,13 +134,23 @@ export function ModelThinkingBadge({ model }: { model: Pick<ModelPickItem, "reas
   );
 }
 
+export function AudioInputBadge() {
+  const { t } = useI18n();
+  const label = t("modelConfig.purposeUi.audioInputLabel");
+  return <span className="chip blue xs chip-icon" data-tip={label}>
+    <Icon name="speaker" extra="sm" /><span className="sr-only">{label}</span>
+  </span>;
+}
+
 export function ModelPickCaps({ model }: { model: ModelPickItem }) {
   const { t, resolvedLanguage } = useI18n();
   const metadata = model.execution;
   const modelInfo = [t("modelConfig.tipContext"), metadata?.serviceTiers ? `${resolvedLanguage === "zh" ? "公布的服务档位" : "Advertised service tiers"}: ${metadata.serviceTiers.join(", ") || "—"}` : "", metadata?.promptCache ? `${resolvedLanguage === "zh" ? "缓存时长（秒）" : "Cache lifetime (seconds)"}: ${Object.entries(metadata.promptCache).map(([tier, seconds]) => `${tier} ${seconds}`).join(", ") || "—"}` : ""].filter(Boolean).join("\n");
   return (
     <span className="rms-option-caps">
+      {model.included ? <span className="chip green xs">{resolvedLanguage === "zh" ? "套餐内" : "Included"}</span> : null}
       <ModelThinkingBadge model={model} />
+      {metadata?.input?.includes("audio") && <AudioInputBadge />}
       {model.image ? <span className="chip blue xs chip-icon" data-tip={t("modelConfig.tipMultimodal")}><Icon name="image" extra="sm" /></span> : null}
       {model.tools ? <span className="chip gray xs chip-icon" data-tip={t("modelConfig.tipTools")}><Icon name="wrench" extra="sm" /></span> : null}
       {model.intelligenceScore !== undefined ? <span className="chip gray xs rms-score" data-tip={t("r195.frontier.score", { score: model.intelligenceScore })}><Icon name="sparkles" extra="sm" />{model.intelligenceScore}</span> : null}

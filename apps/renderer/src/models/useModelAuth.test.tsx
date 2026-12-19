@@ -58,7 +58,8 @@ it("hiding a pending login sends native cancel for its session and never falls b
 it("preview credentials and login never send secrets or requests to Host", async () => {
   const client = { query: vi.fn(), command: vi.fn() } as unknown as StudioClient;
   const { result } = renderHook(() => useModelAuth({ client }, true, true));
-  await waitFor(() => expect(result.current.providers?.some(row => row.id === "liquid")).toBe(true));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(result.current.providers?.some(row => row.id === "liquid")).toBe(true);
   await act(async () => { await result.current.key("liquid", "preview-entered-secret"); });
   expect(JSON.stringify(result.current.providers)).not.toContain("preview-entered-secret");
   expect(client.query).not.toHaveBeenCalled(); expect(client.command).not.toHaveBeenCalled();

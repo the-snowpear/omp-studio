@@ -50,6 +50,15 @@ export const PREVIEW_MEDIA_MODELS: MediaModelChoice[] = [
     formats: ["mp3", "wav", "opus", "flac"],
   },
   {
+    selector: "xiaomi/mimo-v2.5-tts",
+    name: "MiMo V2.5 TTS",
+    kind: "speech",
+    api: "xiaomi-tts",
+    local: false,
+    parameters: ["text", "voice", "format", "instructions"],
+    formats: ["mp3", "wav"],
+  },
+  {
     selector: "openai/whisper-1",
     name: "Transcription model",
     kind: "transcription",

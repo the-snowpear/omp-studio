@@ -2,7 +2,7 @@ import type { SlashNativeUi } from "../composer/commands";
 import type { SelectiveCommitIntent } from "../commit/commitIntent";
 
 export type SlashUiIntent = SlashNativeUi
-  | { readonly ui: "scheduled-prompts"; readonly args: string }
+  | { readonly ui: "scheduled-prompts" | "conversation-copy" | "conversation-open" | "annotations"; readonly args: string }
   | { readonly ui: "local-files"; readonly name: string }
   | { readonly ui: "selective-commit"; readonly intent: Omit<SelectiveCommitIntent, "key"> };
 

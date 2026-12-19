@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { FeatureSettingRow } from "@omp-studio/studio-protocol";
@@ -64,6 +64,7 @@ it("does not write merged rules when an older Runtime lacks authored layers", as
 it.each([false, true])("uses a boolean switch for embedding input type on the legacy surface (preview: %s)", async preview => {
   const key = "mnemopi.embeddingInputType";
   const command = mountRows([{ key, value: false, source: "global" }], "context", preview);
+  if (preview) await act(async () => { await vi.dynamicImportSettled(); });
   const toggle = await screen.findByRole("switch", { name: "Send embedding input type" });
   await waitFor(() => expect(toggle).toHaveProperty("disabled", false));
   expect(toggle.getAttribute("aria-checked")).toBe(String(preview));

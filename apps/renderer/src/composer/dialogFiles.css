@@ -1,0 +1,11 @@
+.dialog-file-menu {
+  position: fixed;
+  z-index: calc(var(--z-modal) + 1);
+  min-width: 0;
+}
+.dialog-file-menu > .cm-mention {
+  position: static;
+  width: 100%;
+  min-width: 0;
+  max-height: inherit;
+}

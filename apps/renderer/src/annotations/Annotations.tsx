@@ -15,6 +15,7 @@ import { DockPanel, useDockEngine } from "../dock/DockContext";
 import { locatePanel } from "../dock/model";
 const AnnotationDialog = lazyPanel(() => import("./AnnotationDialog").then(module => ({ default: module.AnnotationDialog })));
 import "./annotations.css";
+import { annotationCaptions } from "./annotationText";
 
 interface AnnotationActions {
   capture(source: AnnotationCapture): void;
@@ -22,6 +23,7 @@ interface AnnotationActions {
   openSaved(artifactId: string): void;
 }
 const Context = createContext<AnnotationActions | null>(null);
+export function useAnnotationActions() { return useContext(Context); }
 const empty = (): AnnotationBundle => ({ schemaVersion: 1, revision: 1, sources: [], notes: [] });
 const id = () => crypto.randomUUID();
 
@@ -34,7 +36,7 @@ export function AnnotationButton({ source, label, className, small = false, icon
   menu?: boolean;
   onActivate?: () => void;
 }) {
-  const actions = useContext(Context);
+  const actions = useAnnotationActions();
   const { resolvedLanguage } = useI18n();
   if (!actions) return null;
   const title = label ?? (resolvedLanguage === "zh" ? "标注" : "Annotate");
@@ -54,7 +56,7 @@ export function AnnotationButton({ source, label, className, small = false, icon
 }
 
 export function OpenAnnotationArtifact({ artifactId }: { artifactId: string }) {
-  const actions = useContext(Context);
+  const actions = useAnnotationActions();
   const { resolvedLanguage } = useI18n();
   return actions ? <button className="btn small" onClick={() => actions.openSaved(artifactId)}>
     {resolvedLanguage === "zh" ? "打开标注" : "Open annotations"}
@@ -147,7 +149,7 @@ export function AnnotationsProvider({ children, client, workspaceId, sessionId, 
         const text = "text" in input ? input.text : input.kind === "diff" ? getPreviewAnnotationDiff(zh) : getPreviewAnnotationFile(zh);
         source = {
           id: "demo-" + id(), kind: input.kind,
-          label: "label" in input ? input.label : input.path ?? (zh ? "当前改动" : "Current changes"),
+          label: "label" in input ? input.label : input.path ?? annotationCaptions.diff[zh ? "zh" : "en"],
           text, version: "sha256:" + "0".repeat(64),
           ...("path" in input && input.path ? { path: input.path } : {}),
         };

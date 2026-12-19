@@ -6,10 +6,11 @@ import {findBun} from './omp-tooling.mjs';
 import {defaultRuntimeKeysDirectory} from './runtime-signing-keys.mjs';
 import {resolveTargetPlatform} from './target-platform.mjs';
 import {mkdir,mkdtemp,readFile,writeFile,appendFile,readdir,realpath} from 'node:fs/promises';
+import {isHostLogBasename} from '../apps/desktop/dist/src/chrome-logs-shared.js';
 import {resolveDesktopPaths} from '../apps/desktop/dist/src/platform/desktop-paths.js';
 import {moveToApplicationsMarkerPath} from '../apps/desktop/dist/src/platform/app-lifecycle.js';
 import {homedir,tmpdir} from 'node:os';
-import {join,relative} from 'node:path';
+import {dirname,join,relative} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {RUNTIME_QUEUE_KINDS} from '@omp-studio/studio-protocol';
 const root=fileURLToPath(new URL('..',import.meta.url));
@@ -20,8 +21,10 @@ const temp=await mkdtemp(join(process.platform==='darwin'?'/tmp':tmpdir(),proces
 const output=process.env.OMP_E2E_OUTPUT_DIR??join(root,'outputs','full-gui-e2e');
 const startupOnly=process.argv.includes('--startup-only');
 const earlySession=process.argv.includes('--early-session');
+const dirtyWorktree=process.argv.includes('--dirty-worktree');
+const worktreeOnly=dirtyWorktree||process.env.OMP_E2E_WORKTREE_ONLY==='1';
 const report={status:'running',modelCalls:0,checks:[],profile:temp};
-let app,page;
+let app,page,logsRoot;
 const query=async(name,input={})=>{const r=await page.evaluate(async({name,input})=>{
  let timer;
  try{return await Promise.race([window.ompStudio.query({queryName:name,input}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Query timeout: '+name)),45000);})]);}
@@ -39,23 +42,13 @@ const command=async(name,input={},timeoutMs=45000,contextId)=>page.evaluate(({na
  });
 },{name,input,timeoutMs,contextId});
 async function waitForStartup() {
- const snapshot=await page.evaluate(async()=>{
-  const startup=window.ompStudioStartup;
-  let off,timer;
-  try {
-   return await new Promise((resolve,reject)=>{
-    const receive=state=>{
-     if(state?.stage==='settled'||state?.stage==='failed')resolve(state);
-    };
-    timer=setTimeout(()=>reject(Error('Desktop startup did not settle')),150000);
-    off=startup.onChanged(receive);
-    startup.getSnapshot().then(receive,reject);
-   });
-  } finally {
-   clearTimeout(timer);
-   off?.();
-  }
- });
+ // Startup can navigate away from the boot screen. Read each snapshot in the current document.
+ const snapshot = await until(
+  () => page.evaluate(() => window.ompStudioStartup?.getSnapshot()),
+  state => state?.stage === 'settled' || state?.stage === 'failed',
+  // A fresh Windows profile also copies and verifies the signed binary before probing it.
+  'Desktop startup', 210_000,
+ );
  report.startup={stage:snapshot.stage,history:snapshot.history,observedAfterMs:Date.now()-snapshot.startedAt};
  if(snapshot.stage==='failed')throw Error('Desktop startup failed after '+snapshot.history.at(-1));
 }
@@ -72,6 +65,27 @@ async function predictionDiagnostics(directory,depth=0){
   }
  }
  return lines.slice(-20);
+}
+
+const dirtyFile = 'uncommitted-review.md';
+const dirtyText = 'Preserve this uncommitted change on shutdown.\n';
+async function checkWorktreeExit(directory) {
+ if (!dirtyWorktree) {
+  if (existsSync(directory)) throw Error('Native clean-worktree exit policy did not remove the isolated checkout');
+  report.checks.push('native clean-worktree exit cleanup');
+  return;
+ }
+ if (await readFile(join(directory,dirtyFile),'utf8') !== dirtyText) throw Error('Worktree changes were lost on exit');
+ // Forced termination preserves the file too. Require an orderly exit from every resident.
+ const files=(await readdir(logsRoot)).filter(isHostLogBasename).sort();
+ const logs=await Promise.all(files.map(file=>readFile(join(logsRoot,file),'utf8')));
+ const lines=logs.join('\n').split(/\r?\n/);
+ const stops=lines.filter(line=>line.includes(' runtime.stop ') && line.includes('alive=true reason=host-stop'));
+ const exits=lines.filter(line=>line.includes(' runtime.process.exit ') && line.includes('afterReady=true'));
+ if (!stops.length || exits.length<stops.length || exits.some(line=>!line.includes('code=0 signal=none'))) {
+  throw Error('A resident Runtime did not exit cleanly with a modified worktree');
+ }
+ report.checks.push('changed worktree preserved and all resident Runtimes exited normally');
 }
 
 async function run(){
@@ -115,9 +129,11 @@ async function run(){
   'import('+JSON.stringify(pathToFileURL(join(desktop,'dist/src/main.js')).href)+');',
  ].join('\n'));
  await writeFile(join(temp,'package.json'),JSON.stringify({name:'omp-gui-acceptance',version:'0.1.7',main:'bootstrap.cjs'}));
- const env={...process.env,HOME:isolatedHome,USERPROFILE:isolatedHome,APPDATA:roaming,LOCALAPPDATA:local,PI_CONFIG_DIR:relative(isolatedHome,join(temp,'native-config')),XDG_CONFIG_HOME:join(temp,'xdg-config'),XDG_DATA_HOME:join(temp,'xdg-data'),XDG_CACHE_HOME:join(temp,'xdg-cache'),XDG_STATE_HOME:join(temp,'xdg-state'),OMP_ARTIFACT_DIR:join(root,'packages/runtime-installer/dist/artifacts',platform,runtime),OMP_RUNTIME_TRUSTED_PUBLIC_KEY:trustedPublicKey,OMP_RUNTIME_SIGNING_KEY_ID:signingKeyId,DO_NOT_TRACK:'1'};
+ const env={...process.env,HOME:isolatedHome,USERPROFILE:isolatedHome,APPDATA:roaming,LOCALAPPDATA:local,PI_CONFIG_DIR:relative(isolatedHome,join(temp,'native-config')),XDG_CONFIG_HOME:join(temp,'xdg-config'),XDG_DATA_HOME:join(temp,'xdg-data'),XDG_CACHE_HOME:join(temp,'xdg-cache'),XDG_STATE_HOME:join(temp,'xdg-state'),OMP_ARTIFACT_DIR:process.env.OMP_ARTIFACT_DIR??join(root,'packages/runtime-installer/dist/artifacts',platform,runtime),OMP_RUNTIME_TRUSTED_PUBLIC_KEY:trustedPublicKey,OMP_RUNTIME_SIGNING_KEY_ID:signingKeyId,DO_NOT_TRACK:'1'};
  for(const key of ['ELECTRON_RUN_AS_NODE','OMP_SIGNING_SECRET','OMP_RUNTIME_SIGNING_KEY','OMP_RUNTIME_SIGNING_PRIVATE_KEY','GH_TOKEN','GITHUB_TOKEN','OMP_RENDERER_DEV_URL','PI_CODING_AGENT_DIR','OMP_DAEMON_DIR','OMP_DAEMON_TCP'])delete env[key];
+ delete env.OMP_PRODUCTION_PREVIEW_STATE;
  env.OMP_WORKTREE_DIR=join(temp,'worktrees');
+ logsRoot=resolveDesktopPaths({platform:process.platform,homedir:isolatedHome,env}).logsRoot;
  // Populate a disposable native transcript without making a model request.
  const seedSource=[
   'import {SessionManager} from '+JSON.stringify(pathToFileURL(join(root,'omp-patch/vendor/oh-my-pi/packages/coding-agent/src/session/session-manager.ts')).href)+';',
@@ -174,11 +190,19 @@ async function run(){
  const session=await query('session.state');
  const forSession=(sessionId,contextId)=>(name,input={})=>command(name,{sessionId,...input},undefined,contextId);
  const invoke=forSession(session.sessionId);
- if(process.env.OMP_E2E_WORKTREE_ONLY!=='1'){
+ if(!worktreeOnly){
  const caps=await query('capabilities.get');
- for(const id of ['disassembler.status','resource.read',...RUNTIME_QUEUE_KINDS,'session.tier.get','session.skills.list','agent.btw.read'])if(!caps.capabilities.some(c=>c.id===id&&c.grade!=='unavailable'))throw Error('Missing '+id);
+ const required = [
+  'disassembler.status', 'resource.read', ...RUNTIME_QUEUE_KINDS, 'session.tier.get', 'session.skills.list', 'agent.btw.read',
+  'preferences.features.get', 'accounts.pool.options', 'models.compaction.preview', 'session.portability.prepare', 'maintenance.compression.scan',
+  'worktrees.session.create', 'mode.plan.review.details', 'composer.predictions',
+  'mode.precise.enter', 'mode.precise.exit', 'composer.audio', 'composer.attachment.read', 'btw.aside', 'models.presets.clear',
+  'interaction.search.read', 'live.webrtc.connect', 'stats.wrapped.read', 'stats.wrapped.gif',
+ ];
+ const available = new Set(caps.capabilities.filter(cap => cap.grade !== 'unavailable').map(cap => cap.id));
+ const missing = required.filter(id => !available.has(id));
+ if (missing.length) throw Error('Missing Runtime capabilities: ' + missing.join(', '));
  report.checks.push('signed managed Runtime handshake and capability negotiation');
- for(const id of ['preferences.features.get','accounts.pool.options','models.compaction.preview','session.portability.prepare','maintenance.compression.scan','worktrees.session.create','mode.plan.review.details','composer.predictions'])if(!caps.capabilities.some(c=>c.id===id&&c.grade!=='unavailable'))throw Error('Missing new capability '+id);
  const featureSettings=(await invoke('preferences.features.get')).result;
  if(featureSettings.settings.find(row=>row.key==='composer.predictions')?.value!==false)throw Error('Message prediction must default to off');
  await invoke('preferences.features.set',{key:'retry.fallbackOn',value:'usage-limit',scope:'session'});
@@ -284,15 +308,19 @@ async function run(){
  }
  const previewUrl=new URL(page.url());previewUrl.search='?preview=1';await page.goto(previewUrl.href);
  await page.locator('.app-rail-btn[data-route="workbench"]').click();
- // Only the visible part of the session directory is mounted at this viewport.
- const directory=page.locator('#projectList');
- const reviewThread=directory.locator('button.thread').filter({hasText:'Mermaid 全屏缩放计划与交互确认'});
- await directory.locator('.thread.active').waitFor();
- await until(async()=>{
-  if(await reviewThread.isVisible())return true;
-  await directory.evaluate(list=>{list.scrollTop+=list.clientHeight;});
-  return false;
- },Boolean,'preview review thread',20000);
+ // Only visible rows of the project directory are mounted at the compact viewport.
+ const directory = page.locator('#projectList');
+ const reviewThread = directory.getByRole('button', { name: /Mermaid 全屏缩放计划与交互确认|Mermaid fullscreen zoom plan/ }).first();
+ await directory.getByRole('button', { name: /omp-web/ }).first().waitFor();
+ while (!(await reviewThread.count())) {
+  const advanced = await directory.evaluate(async list => {
+   const start = list.scrollTop;
+   list.scrollBy({ top: list.clientHeight * 0.75, behavior: 'instant' });
+   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+   return list.scrollTop > start;
+  });
+  if (!advanced) break;
+ }
  await reviewThread.click();
  const deck=page.getByRole('region',{name:'待处理的审批与提问（演示）'});
  await deck.getByRole('button',{name:/批准并执行|Approve and execute/}).click();
@@ -310,7 +338,11 @@ async function run(){
   });
   await removeImage.waitFor();
  };
- await addNote('First question note');
+ await addNote('First question note @pack');
+ await page.getByRole('option', { name: 'package.json', exact: true }).waitFor();
+ await note.press('Tab');
+ const firstNote = await note.inputValue();
+ if (firstNote.trim() !== 'First question note @package.json') throw Error('File completion did not preserve the note');
  const deckBox=await deck.boundingBox();const nextBox=await deck.getByRole('button',{name:'下一个请求',exact:true}).boundingBox();
  if(!deckBox||!nextBox||nextBox.x<deckBox.x-1||nextBox.x+nextBox.width>deckBox.x+deckBox.width+1||nextBox.y<deckBox.y-1)throw Error('Ask navigation is outside the visible deck');
  await deck.getByRole('button',{name:'下一个请求',exact:true}).click();
@@ -318,74 +350,83 @@ async function run(){
  await addNote('Second question note');
  await deck.getByRole('button',{name:'上一个请求',exact:true}).click();
  await deck.locator('.dk-cell-out').waitFor({state:'detached'});
- if(await note.inputValue()!=='First question note')throw Error('Ask ownership mismatch');
+ if(await note.inputValue()!==firstNote)throw Error('Ask ownership mismatch');
  await removeImage.click();
  await removeImage.waitFor({state:'hidden'});
- await capture('preview-ask-images');report.checks.push('Electron form image paste, per-question notes, navigation and removal');
+ await capture('preview-ask-images');report.checks.push('Electron form image paste, file completion, per-question notes, navigation and removal');
  await page.evaluate(()=>localStorage.setItem('omp.previewMode','0'));
  const realUrl=new URL(page.url());realUrl.search='';await page.goto(realUrl.href);
- await page.locator('.app-rail-btn[data-route="workbench"]').click();
+ await page.locator('html:not([data-preview="on"])').waitFor({state:'attached'});
  }
- // A draft creates its Runtime only when a real session is needed. Pasting a
- // synthetic secret exercises that path without sending a prompt to a model.
+ // The original workspace is already registered, including when startup restored the workbench.
+ await page.locator('.app-rail-btn[data-route="workbench"]').first().click();
  await invoke('preferences.features.set',{key:'worktree.onStart',value:'ask',scope:'global'});
  report.worktreeStartPolicy=(await invoke('worktrees.session.startPolicy')).result;
  if(report.worktreeStartPolicy.policy!=='ask')throw Error('Worktree start policy did not persist');
- const project=page.locator('#projectList .project-head-row').filter({has:page.getByText('workspace',{exact:true})});
- const worktreeDialog=page.getByRole('dialog',{name:/新会话工作区|New session workspace/});
- const projectSwitch=page.locator('.ctx-project-switch:visible');
- const branchSwitch=page.locator('.ctx-git-switch:visible');
- const startDraft=async label=>{
+ const project = page.locator('#projectList .project-head-row').filter({ has: page.locator('.p-name', { hasText: /^workspace$/ }) });
+ // A new chat stays a local draft until it needs a session. Attaching a
+ // short silent WAV binds it to the Runtime without submitting a model request.
+ // PCM, 16 kHz mono, 100 ms of silence after the 44-byte header.
+ const wav = Buffer.alloc(44 + 3200);
+ Buffer.from('52494646a40c000057415645666d74201000000001000100803e0000007d00000200100064617461800c0000','hex').copy(wav);
+ const composer = page.locator('.composer-region:visible .chip-composer').filter({has:page.locator('#composerInput')});
+ const audio = composer.locator('.cm-chip-audio[data-chip]');
+ const choice = page.getByRole('dialog',{name:/新会话工作区|New session workspace/});
+ async function prepareDraft(name) {
   await project.hover();
-  await project.getByRole('button',{name:/在此项目下新建会话|New chat in this project/}).click();
-  await projectSwitch.filter({hasText:'workspace'}).first().waitFor();
-  await branchSwitch.filter({hasText:'main'}).first().waitFor();
-  const editor=page.locator('.composer-region [contenteditable=true]:visible').first();
-  await editor.fill(label+' ');
-  await editor.evaluate(element=>{
-   const clipboardData=new DataTransfer();
-   clipboardData.setData('text/plain','ghp_'+'aB3x9kQ7'.repeat(5));
-   element.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,clipboardData}));
-  });
-  await worktreeDialog.waitFor({timeout:150000});
- };
- await startDraft('Stay in workspace');
+  await project.getByRole('button', {name:/在此项目下新建会话|New chat in this project/}).click();
+  await page.locator('.ctx-project-switch:visible').filter({hasText:'workspace'}).waitFor();
+  await page.locator('.ctx-git-switch:visible').filter({hasText:'main'}).waitFor();
+  await audio.waitFor({state:'hidden'});
+  await composer.locator('input[type=file]').setInputFiles({name, mimeType:'audio/wav',buffer:wav});
+  await choice.waitFor({timeout:150000});
+ }
+ await prepareDraft('current.wav');
  await capture('real-worktree-start-choice');
- await worktreeDialog.getByRole('button',{name:/留在当前工作区|Stay in this workspace/}).click();
- await worktreeDialog.waitFor({state:'hidden'});
- await page.locator('.cm-chip-secret:visible').first().waitFor();
- await page.keyboard.press('Escape');
- await startDraft('Create worktree');
- await worktreeDialog.getByRole('button',{name:/创建并进入|Create and open/}).click();
- await worktreeDialog.waitFor({state:'hidden',timeout:180000});
- await branchSwitch.filter({hasText:'wt/'}).first().waitFor({timeout:150000});
-
- // The root view stays in the original project. Inspect the new conversation
- // through its own context and compare it with the visible project and branch.
- const {worktrees}=(await invoke('worktrees.session.list')).result;
- const owned=worktrees.find(row=>row.branch.startsWith('wt/')&&!row.missing);
- if(!owned||owned.dirty)throw Error('New worktree is not an isolated clean checkout');
- const bound=(await query('projects.list')).workspaces.find(row=>relative(row.root,owned.directory)==='');
- if(!bound)throw Error('Worktree workspace was not registered');
- await projectSwitch.filter({hasText:bound.name}).first().waitFor();
- await branchSwitch.filter({hasText:owned.branch}).first().waitFor();
- const resident=await until(async()=>(await query('residents.list')).residents.find(row=>row.workspaceId===bound.workspaceId),
-  row=>row?.phase==='idle','idle worktree session');
- const {workspaceId,sessionId}=resident;
- const contextId=await page.evaluate(scope=>window.ompStudio.openContext(scope),{workspaceId,sessionId});
- try{
-  await page.evaluate(id=>window.ompStudio.bootstrap(id),contextId);
-  const inWorktree=forSession(sessionId,contextId);
-  const current=await inWorktree('worktrees.session.list');
-  if(!current.result.worktrees.some(row=>row.current&&row.id===owned.id&&!row.dirty))throw Error('Active session does not own the new worktree');
-  if((await inWorktree('worktrees.session.startPolicy')).result.eligible)throw Error('New worktree would recursively create another worktree');
+ await choice.getByRole('button',{name:/留在当前工作区|Stay in this workspace/}).click();
+ await audio.waitFor({timeout:90000});
+ await page.locator('.ctx-git-switch:visible').filter({hasText:'main'}).waitFor();
+ await page.locator('#projectList').getByText('current.wav',{exact:true}).first().waitFor();
+ await capture('real-audio-draft');
+ await prepareDraft('isolated.wav');
+ await choice.getByRole('button',{name:/创建并进入|Create and open/}).click();
+ await choice.waitFor({state:'hidden'});
+ await page.locator('.ctx-git-switch:visible').filter({hasText:/wt\//}).waitFor({timeout:150000});
+ await audio.waitFor({timeout:30000});
+ const created = await invoke('worktrees.session.list');
+ const owned = created.result.worktrees.find(row => !row.missing && row.branch.startsWith('wt/'));
+ if (!owned || owned.dirty || !existsSync(owned.directory)) throw Error('New worktree session is not an isolated clean checkout');
+ const registered = (await query('projects.list')).workspaces.find(row => relative(row.root,owned.directory) === '');
+ if (!registered) throw Error('New worktree was not registered as a workspace');
+ await page.locator('.ctx-project-switch:visible').filter({hasText:registered.name}).waitFor();
+ await page.locator('.ctx-git-switch:visible').filter({hasText:owned.branch}).waitFor();
+ // The original project can list the worktree without owning its active session.
+ const resident = await until(
+  async () => (await query('residents.list')).residents.find(row => row.workspaceId === registered.workspaceId),
+  row => row?.phase === 'idle', 'idle worktree session',
+ );
+ const {workspaceId,sessionId} = resident;
+ const contextId = await page.evaluate(scope => window.ompStudio.openContext(scope), {workspaceId,sessionId});
+ try {
+  await page.evaluate(id => window.ompStudio.bootstrap(id), contextId);
+  const inWorktree = forSession(sessionId,contextId);
+  const current = (await inWorktree('worktrees.session.list')).result;
+  if (!current.worktrees.some(row => row.current && row.id === owned.id && !row.dirty)) throw Error('Active session does not own the new worktree');
+  if ((await inWorktree('worktrees.session.startPolicy')).result.eligible !== false) throw Error('New worktree would recursively create another worktree');
   await inWorktree('preferences.features.set',{key:'worktree.onExit',value:'remove',scope:'global'});
- }finally{await page.evaluate(id=>window.ompStudio.close(id),contextId);}
+ } finally {
+  await page.evaluate(id => window.ompStudio.close(id), contextId);
+ }
  report.checks.push('worktree project selection and branch display match the active Runtime workspace');
+ if (dirtyWorktree) {
+  const target = await realpath(owned.directory);
+  if (dirname(target) !== await realpath(env.OMP_WORKTREE_DIR)) throw Error('Expected an isolated test worktree');
+  await writeFile(join(target,dirtyFile),dirtyText,{flag:'wx'});
+ }
  report.worktreeExitPath=owned.directory;
  await capture('real-worktree-session');
- report.checks.push('fresh-session worktree prompt, continue-here choice, create/open flow and recursion guard');
- if(process.env.OMP_E2E_WORKTREE_ONLY!=='1')report.imeScope='CDP composition integration; physical OS IME not manually tested';
+ report.checks.push('fresh-session worktree prompt, continue-here choice, create/open flow, audio draft and recursion guard');
+ if(!worktreeOnly)report.imeScope='CDP composition integration; physical OS IME not manually tested';
 }
 try{
  await run();
@@ -393,7 +434,10 @@ try{
 }catch(error){report.status='failed';report.error=String(error);process.exitCode=1;if(page)await capture('failure').catch(()=>{});}
 finally{
  if(app){let timer;const child=app.process();try{await Promise.race([app.close().catch(error=>{report.status='failed';report.cleanupError=String(error);process.exitCode=1;}),new Promise(resolve=>{timer=setTimeout(()=>{report.status='failed';report.cleanupError='Electron did not close within 10 seconds';process.exitCode=1;child.kill('SIGKILL');resolve();},10000);})]);}finally{clearTimeout(timer);}}
- if(report.status==='passed'&&report.worktreeExitPath){if(existsSync(report.worktreeExitPath)){report.status='failed';report.cleanupError='Native clean-worktree exit policy did not remove the isolated checkout';process.exitCode=1;}else report.checks.push('native clean-worktree exit cleanup');}
+ if(report.status==='passed'&&report.worktreeExitPath) {
+  try { await checkWorktreeExit(report.worktreeExitPath); }
+  catch(error) { report.status='failed';report.cleanupError=String(error);process.exitCode=1; }
+ }
  if(report.status==='failed')report.predictionDiagnostics=await predictionDiagnostics(temp);
  await writeFile(join(output,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
 }

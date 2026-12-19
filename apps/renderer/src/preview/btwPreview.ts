@@ -1,4 +1,5 @@
 import type { BtwSnapshot } from "@omp-studio/client-contract";
+import type { BtwConversation, BtwHistoryTurn } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
 
 /**
@@ -111,4 +112,13 @@ export function createBtwPreviewHistory(zh = isZh()) {
     ["demo-live-topic", turns.slice(0, 1)],
     ["demo-interrupted-topic", getPreviewBtwInterruptedTurns(zh)],
   ]);
+}
+
+export function previewBtwConversation(
+  topicId: string,
+  rows: readonly Pick<BtwHistoryTurn, "question" | "answer">[],
+  canSteer = true,
+): BtwConversation | undefined {
+  const text = rows.filter(row => row.answer.trim()).map(row => `Q: ${row.question.trim()}\n\nA: ${row.answer.trim()}`).join("\n\n");
+  return text ? { text, revision: `${topicId}:${rows.length}`, ...(canSteer && { transfer: "ready" as const }) } : undefined;
 }

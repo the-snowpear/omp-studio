@@ -29,6 +29,6 @@ export function SecondaryInteractionDeck({ client, interaction, runtimeConnected
     finally { if (current.current?.interactionId === target.interactionId) setBusy(false); }
   };
   return <div className="secondary-interactions" role="dialog" aria-label={zh ? "待处理的审批与提问" : "Pending approval or question"}>
-    <InteractionDeck interaction={interaction} readForm={readForm} onRespond={respond} onRefresh={refresh} disabled={busy || interactionDeckDisabled({ runtimeConnected, resyncRequired })} />
+    <InteractionDeck client={client} interaction={interaction} readForm={readForm} onRespond={respond} onRefresh={refresh} disabled={busy || interactionDeckDisabled({ runtimeConnected, resyncRequired })} />
   </div>;
 }

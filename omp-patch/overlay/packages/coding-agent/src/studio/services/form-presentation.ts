@@ -142,6 +142,7 @@ export async function presentHtmlForm(
 			question: questions.get(field) ?? field.name,
 		})),
 		acceptImages: options.acceptImages,
+		acceptUnchosenNotes: true,
 		hidden: form.hidden,
 		defaults: defaultFormData(form),
 	};

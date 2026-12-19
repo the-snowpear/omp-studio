@@ -22,6 +22,31 @@ test("native file mentions keep directory continuation and file insertion semant
 	}
 });
 
+test("an in-progress import never writes one session's audio into a different session", async () => {
+	const root = await mkdtemp(join(tmpdir(), "studio-session-import-"));
+	let id = "first";
+	const session = {
+		get sessionId() {
+			return id;
+		},
+		sessionManager: { getArtifactsDir: () => join(root, id) },
+	};
+	const attachments = new StudioComposerAttachments(session as unknown as AgentSession);
+	try {
+		const chunk = { name: "recording.wav", uploadId: "clip", data: "YQ==" };
+		await attachments.import({ ...chunk, final: false });
+		id = "second";
+		await attachments.import({ name: "other.wav", data: "Yw==" });
+		await expect(attachments.import({ ...chunk, final: true })).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+		id = "first";
+		const { path } = await attachments.import({ ...chunk, data: "Yg==", final: true });
+		expect(await readFile(path, "utf8")).toBe("ab");
+	} finally {
+		await attachments.dispose();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("chunked composer imports produce exact bytes and abort removes partial files", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "studio-composer-import-"));
 	const session = { sessionId: "s", sessionManager: { getArtifactsDir: () => directory } } as unknown as AgentSession;

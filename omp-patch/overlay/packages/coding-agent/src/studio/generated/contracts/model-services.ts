@@ -129,7 +129,7 @@ export interface ModelAuthDeviceCodeResult {
 	deviceCode?: ModelAuthDeviceCode;
 }
 
-export type RuntimeModelEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type RuntimeModelEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "persistent";
 
 /** Public native thinking metadata, not a models.yml override or a resolved request. */
 export interface RuntimeModelThinking {
@@ -197,7 +197,7 @@ export interface ModelRosterEntry extends RuntimeModelChoice {
 	providerType?: string;
 	transport?: "pi-native";
 	tools?: boolean;
-	input?: readonly ("text" | "image")[];
+	input?: readonly ("text" | "image" | "audio")[];
 	supportsComputerUse?: boolean;
 	hostedImage?: boolean;
 	maxContextWindow?: number;

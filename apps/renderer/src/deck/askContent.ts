@@ -102,6 +102,7 @@ export function selectToAskView(interaction: Extract<ClientInteraction, { kind: 
     idByLabel[stripped.label] = option.id;
     options.push({
       label: stripped.label,
+      ...(option.icon && { icon: option.icon }),
       ...(option.description && option.description !== "推荐" ? { description: option.description } : {}),
       ...(index < markable ? { mark: checked.has(index) ? "checked" as const : "unchecked" as const } : {}),
     });

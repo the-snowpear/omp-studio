@@ -586,8 +586,6 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"agent.model.inspect",
 	"session.restore.inspect",
 	"session.queue.get",
-	"session.compaction.enqueue",
-	"session.compaction.cancel",
 	"session.compaction.status",
 	"worktrees.session.create.status",
 	"worktrees.session.create.cancel",

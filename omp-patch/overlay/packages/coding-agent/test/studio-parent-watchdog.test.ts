@@ -153,6 +153,7 @@ test("losing the Host aborts the turn and shuts down without draining", async ()
 		isCompacting: false,
 		hasPostPromptWork: false,
 		getVibeModeState: () => undefined,
+		getPreciseModeState: () => undefined,
 		getPlanModeState: () => undefined,
 		getGoalModeState: () => undefined,
 		prompt: async () => {},

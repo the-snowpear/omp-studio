@@ -30,6 +30,7 @@ function child(id: string, wait = false) {
 			const replyText = "answer from " + id;
 			args.onTextDelta?.(replyText);
 			return {
+				messages: [],
 				replyText,
 				assistantMessage: {
 					role: "assistant",

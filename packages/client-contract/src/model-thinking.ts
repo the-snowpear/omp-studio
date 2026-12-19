@@ -5,27 +5,12 @@
  * `auto` is session-only and is never a `provider/model:auto` suffix.
  */
 
-export const ROLE_THINKING_LEVELS = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
+import { SESSION_THINKING_LEVELS } from "@omp-studio/studio-protocol";
 
+export const ROLE_THINKING_LEVELS = SESSION_THINKING_LEVELS;
 export type RoleThinkingLevel = (typeof ROLE_THINKING_LEVELS)[number];
-
-/** Efforts a custom/override model may advertise in `models.yml` `thinking.efforts`. */
-export const MODEL_CONFIG_THINKING_EFFORTS = [
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
+export const MODEL_CONFIG_THINKING_EFFORTS = ROLE_THINKING_LEVELS.filter(level => level !== "off");
+const STANDARD_LEVELS = ROLE_THINKING_LEVELS.filter(level => level !== "persistent");
 
 export type ModelConfigThinkingEffort = (typeof MODEL_CONFIG_THINKING_EFFORTS)[number];
 
@@ -90,7 +75,7 @@ export function modelThinkingYamlNode(
 
 const ROLE_THINKING_SET = new Set<string>(ROLE_THINKING_LEVELS);
 const MODEL_CONFIG_THINKING_SET = new Set<string>(MODEL_CONFIG_THINKING_EFFORTS);
-const EFFORT_ORDER = ROLE_THINKING_LEVELS.filter((level) => level !== "off");
+const EFFORT_ORDER = MODEL_CONFIG_THINKING_EFFORTS;
 
 function thinkingEffortList(value: unknown): unknown[] {
   if (Array.isArray(value)) return value;
@@ -162,10 +147,10 @@ export function parseModelThinkingEfforts(value: unknown): ModelConfigThinkingEf
  * - has efforts: Off + that ladder
  */
 export function roleThinkingControl(model: RoleThinkingModel | undefined): RoleThinkingControl {
-  if (!model) return { ids: ROLE_THINKING_LEVELS, disabled: false };
+  if (!model) return { ids: STANDARD_LEVELS, disabled: false };
   if (!model.reasoning) return { ids: ["off"], disabled: true };
   const efforts = modelEfforts(model);
-  if (efforts.length === 0) return { ids: ROLE_THINKING_LEVELS, disabled: false };
+  if (efforts.length === 0) return { ids: STANDARD_LEVELS, disabled: false };
   return { ids: model.thinkingConfig?.requiresEffort ? efforts : ["off", ...efforts], disabled: false };
 }
 
@@ -179,23 +164,30 @@ export function clampRoleThinking(
   model: RoleThinkingModel | undefined,
 ): string | undefined {
   const alias = thinking ? model?.thinkingConfig?.effortMap?.[thinking as ModelConfigThinkingEffort] : undefined;
-  const current = alias && asEffort(alias) ? alias : thinking || undefined;
+  const current = alias && alias !== "persistent" && asEffort(alias) ? alias : thinking || undefined;
   if (!model) return current;
   if (!model.reasoning) return current === "off" ? "off" : undefined;
   const efforts = modelEfforts(model);
-  if (current === "off") return model.thinkingConfig?.requiresEffort ? efforts[0] : "off";
+  // Persistent is explicit, never the nearest depth or the fallback for Off.
+  if (thinking === "persistent") {
+    if (efforts.includes("persistent")) return "persistent";
+    const fallback = model.thinkingConfig?.defaultLevel;
+    return fallback && efforts.includes(fallback) ? fallback : undefined;
+  }
+  const standard = efforts.filter(level => level !== "persistent");
+  if (current === "off") return model.thinkingConfig?.requiresEffort ? standard[0] : "off";
   if (efforts.length === 0) return current;
   if (!current) return undefined;
   if (efforts.includes(current as Exclude<RoleThinkingLevel, "off">)) return current;
   const requestedIndex = EFFORT_ORDER.indexOf(current as Exclude<RoleThinkingLevel, "off">);
-  if (requestedIndex === -1) return efforts[0];
+  if (requestedIndex === -1) return standard[0];
   let clamped: string | undefined;
   let distance = Infinity;
-  for (const effort of efforts) {
+  for (const effort of standard) {
     const nextDistance = Math.abs(EFFORT_ORDER.indexOf(effort) - requestedIndex);
     if (nextDistance <= distance) { clamped = effort; distance = nextDistance; }
   }
-  return clamped ?? efforts[0];
+  return clamped ?? standard[0];
 }
 
 /** Only model selection adopts a default; merely reading a role never rewrites it. */

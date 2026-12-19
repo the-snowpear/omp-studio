@@ -16,6 +16,28 @@ import type { StudioPendingInteraction } from "@oh-my-pi/pi-coding-agent/studio/
 import { StudioTreeService } from "@oh-my-pi/pi-coding-agent/studio/services/tree-service";
 
 describe("WP-034 StudioTreeService", () => {
+	test.each([
+		{ type: "text", text: "visible text" },
+		{ type: "thinking", thinking: "reasoning" },
+		{ type: "toolCall", id: "call", name: "read", arguments: {} },
+		{ type: "image", data: "aW1n", mimeType: "image/png" },
+	])("Esc only stops when $type arrives before the abort settles", async block => {
+		const branch = [{ type: "message", id: "u", message: { role: "user", content: "q" as unknown } }];
+		const session = {
+			sessionId: "s",
+			isStreaming: true,
+			state: { streamMessage: null },
+			sessionManager: { getBranchView: () => branch },
+		};
+		const tree = new StudioTreeService(session as unknown as AgentSession);
+		const result = await tree.interrupt("a", { sessionId: "s", promptId: "u" }, async () => {
+			branch.push({ type: "message", id: "a", message: { role: "assistant", content: [block] } });
+			session.isStreaming = false;
+			return { aborted: true };
+		});
+		expect(result).toEqual({ aborted: true });
+	});
+
 	test("projects a path-free tree and preserves the active leaf", () => {
 		const session = {
 			sessionManager: {

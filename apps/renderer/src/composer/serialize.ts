@@ -1,4 +1,4 @@
-import { composerDocToRichText, localizedAtomChipLabel, richTextToPlainCopy } from "./richTextAdapter";
+import { composerDocToRichText, flattenRichText, localizedAtomChipLabel, richTextToPlainCopy } from "./richTextAdapter";
 import { nextGithubReference, serializeGithubReference } from "./githubReference";
 import { nextBrowserReference, serializeBrowserReference } from "./browserReference";
 import { gitCommitReferenceLabel, nextGitCommitReference, serializeGitCommitReference } from "./gitCommitReference";
@@ -44,6 +44,7 @@ export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
   if (chip.atom?.type === "mention") return chip.atom.url;
   switch (chip.kind) {
     case "secret": return chip.secretAtom?.ephemeral ? "" : `@s:${chip.secretAtom?.id ?? chip.name ?? ""}`;
+    case "audio": return chip.atom?.type === "audio" ? `$$AUD${chip.atom.ref ?? chip.atom.n}$$` : chip.label;
     case "video": return chip.atom?.type === "video" ? `$$VID${chip.atom.ref ?? chip.atom.n}$$` : chip.path ? `@${quoteMentionPath(chip.path)}` : chip.label;
     case "paste": return chip.atom?.type === "paste" ? richTextToPlainCopy(chip.atom.content) : "";
     case "github": return chip.reference && chip.reference.kind !== "commit" && chip.reference.kind !== "browser" ? serializeGithubReference(chip.reference) : chip.label;
@@ -90,6 +91,27 @@ export function serializeDoc(doc: ComposerDoc): { text: string; images: PromptIm
     text += serializeChip(node.chip);
   }
   return { text, images };
+}
+
+/** BTW receives plain text and inline images. It does not resolve media tokens or load an image from @path. */
+export function sideQuestionInput(doc: ComposerDoc, zh: boolean) {
+  const nodes: ComposerNode[] = [];
+  for (const node of doc.nodes) {
+    if (node.type === "text" || node.chip.kind === "file" || node.chip.kind === "dir") {
+      nodes.push(node);
+      continue;
+    }
+    const { chip } = node;
+    if (chip.kind === "image" && chip.image) {
+      const { path: _path, ...inline } = chip;
+      nodes.push({ type: "chip", chip: inline });
+    } else if (chip.atom?.type === "paste" && flattenRichText(chip.atom.content).every(part => typeof part === "string" || part.type === "md")) {
+      nodes.push(node);
+    } else {
+      return { error: zh ? "BTW 只支持文字、文件路径和图片。请移除其他附件或引用后重试。" : "BTW supports text, file paths and images only. Remove other attachments or references and try again." };
+    }
+  }
+  return serializeDoc({ nodes });
 }
 
 export function snapshotFromDoc(doc: ComposerDoc): ComposerSnapshot {

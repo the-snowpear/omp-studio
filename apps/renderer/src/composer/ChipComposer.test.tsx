@@ -6,9 +6,11 @@ import { Runtime195Provider } from "../client/Runtime195Context";
 import { resolveRuntimeCapabilities } from "../client/runtimeCapabilities";
 import { filePanelDrop } from "../files/fileCapsule";
 import { inputMode } from "./inputMode";
+import { snapshotFromEditorFill } from "../conversation/userMessageRestore";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
+import { PasteChipPreview } from "./PasteChipPreview";
 import { CHIP_SCROLL_FADE_PX, CHIP_SCROLL_PX_PER_SEC, chipScrollMotion, insertPlainText } from "./editorDom";
 import { DICTATION_HOLD_DELAY_MS } from "./dictationKeyboard";
 import type { ComposerDictationBinding } from "./dictationTypes";
@@ -21,6 +23,17 @@ import { dragComposerCapsule } from "./capsuleDrag";
 import { SpatialHitIndex } from "../dock/interaction/SpatialHitIndex";
 import { PreviewFileTree } from "../preview/surfaces";
 import { DEFAULT_INPUT_PREFERENCES, InputPreferencesContext } from "./InputPreferences";
+
+it.each(["!example", "$ example", "? question", "/clear"])("keeps restored prose %s literal until the control prefix is removed", text => {
+  const ref = createRef<ChipComposerHandle>();
+  render(<ChipComposer ref={ref} />);
+  act(() => ref.current!.setSnapshot(snapshotFromEditorFill({ text }, "session", false)));
+  expect(ref.current!.getSnapshot().doc.literal).toBe(true);
+  const editor = editorOf();
+  editor.textContent = "plain text";
+  fireEvent.input(editor);
+  expect(ref.current!.getSnapshot().doc.literal).toBeUndefined();
+});
 
 it.each(["wrapped", "inline", "editable", "file"])("large paste supports %s after secret detection", async choice => {
   const ref = createRef<ChipComposerHandle>();
@@ -57,6 +70,30 @@ it("secret-bearing large pastes never offer a plain file and preview does not re
   fireEvent.click(await screen.findByRole("button", { name: "Paste1" }));
   expect((await screen.findByRole("dialog")).textContent).not.toContain("private-value");
   expect(screen.getByRole("dialog").textContent).toContain("Protected secret");
+});
+
+it("imports audio once and keeps the attachment identity through mounted language changes", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const uri = "local://attachment-1d183062-a93e-433a-8977-bafef43ccdd1.wav";
+  const importAudio = vi.fn(async () => ({ uri, path: "/local/voice.wav" }));
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+    <ChipComposer ref={ref} secrets={false} importAudio={importAudio} />
+  </I18nProvider>;
+  const view = render(page("zh"));
+  const editor = editorOf();
+  editor.focus();
+  fireEvent.paste(editor, { clipboardData: { files: [new File(["voice"], "voice.wav", { type: "audio/wav" })], getData: () => "" } });
+  await waitFor(() => expect(editor.textContent).toContain("音频1"));
+  const snapshot = ref.current!.getSnapshot();
+  expect(snapshot.text).toContain("$$AUD1$$");
+  expect(snapshot.richText).toContainEqual({ type: "audio", n: 1, link: uri });
+  expect(snapshot.images).toEqual([]);
+  view.rerender(page("en"));
+  expect(editor.textContent).toContain("Audio1");
+  view.rerender(page("zh"));
+  expect(editor.textContent).toContain("音频1");
+  expect(ref.current!.getSnapshot().text).toEqual(snapshot.text);
+  expect(importAudio).toHaveBeenCalledOnce();
 });
 
 it("cancelling a pending video chip aborts the upload and never inserts its late result", async () => {
@@ -656,7 +693,7 @@ describe("ChipComposer", () => {
       ref.current?.openCommandMenu();
     });
     expect(screen.getByRole("listbox", { name: "指令" })).toBeDefined();
-    const modelOption = screen.getByRole("option", { name: /\/model/ });
+    const modelOption = screen.getByRole("option", { name: /\/model\b/ });
     expect(modelOption.textContent?.startsWith("/model")).toBe(true);
     expect(modelOption.textContent?.startsWith("//")).toBe(false);
     fireEvent.mouseDown(modelOption);
@@ -674,7 +711,7 @@ describe("ChipComposer", () => {
     act(() => {
       ref.current?.openCommandMenu();
     });
-    fireEvent.mouseDown(screen.getByRole("option", { name: /\/model/ }));
+    fireEvent.mouseDown(screen.getByRole("option", { name: /\/model\b/ }));
     expect(onRunCommand).toHaveBeenCalledWith(expect.objectContaining({ name: "model" }), "");
     expect(ref.current?.getSnapshot().text).toBe("keep this draft");
   });
@@ -696,6 +733,22 @@ describe("ChipComposer", () => {
     expect(snapshot?.doc.nodes.some((node) => node.type === "chip" && node.chip.kind === "mode" && node.chip.name === "fast")).toBe(true);
     expect(editorOf().querySelector(".cm-chip-mode .cm-chip-clip")?.textContent).toBe("fast");
     expect(editorOf().querySelector(".cm-chip-mode > .icon")).toBeNull();
+  });
+
+  it("shows a rejected mode chip without offering to send its arguments as a plain prompt", () => {
+    const ref = createRef<ChipComposerHandle>();
+    const editor = (issue?: string) => <I18nProvider forcedLanguage="en">
+      <ChipComposer ref={ref} slashIssue={issue} onSubmitAsText={vi.fn()} />
+    </I18nProvider>;
+    const view = render(editor());
+    act(() => {
+      ref.current!.insertChip({ kind: "mode", label: "fast", name: "fast" });
+      ref.current!.insertText("ultra");
+    });
+    view.rerender(editor("Remove other modes or attachments first."));
+    expect(screen.getByRole("alert").textContent).toContain("Remove other modes");
+    expect(screen.queryByRole("button", { name: "Send as text" })).toBeNull();
+    expect(ref.current!.getSnapshot().text.trim()).toBe("ultra");
   });
 
   it("replaces a conflicting plan capsule with vibe", () => {
@@ -846,7 +899,7 @@ describe("ChipComposer", () => {
     const editor = editorOf();
     editor.focus();
     typeText(editor, "/model");
-    fireEvent.mouseDown(screen.getByRole("option", { name: /\/model/ }));
+    fireEvent.mouseDown(screen.getByRole("option", { name: /\/model\b/ }));
     expect(onRunCommand).toHaveBeenCalledWith(expect.objectContaining({ name: "model" }), "");
     expect(ref.current?.getSnapshot().text).toBe("");
   });
@@ -1710,4 +1763,37 @@ it("distinguishes native cells from shell variables and copied shell prompts", (
   expect(inputMode("$ git status")).toBeUndefined();
   expect(inputMode("$ print(42)")).toMatchObject({ kind: "python", body: "print(42)" });
   expect(inputMode("!!echo ok")).toMatchObject({ kind: "bash", prefix: "!!", body: "echo ok" });
+});
+
+it("recovers from a rejected PasteChipPreview save so retry and cancel remain usable", async () => {
+  const onClose = vi.fn();
+  const onSave = vi.fn()
+    .mockRejectedValueOnce(new Error("boom"))
+    .mockResolvedValueOnce(true);
+  render(
+    <I18nProvider forcedLanguage="en">
+      <PasteChipPreview
+        label="Paste1"
+        atom={{ type: "paste", n: 1, content: ["original text"], wrapped: false }}
+        onSave={onSave}
+        onClose={onClose}
+      />
+    </I18nProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Edit text/ }));
+  const editor = screen.getByRole("textbox", { name: "Pasted text" });
+  fireEvent.change(editor, { target: { value: "updated text" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  const saveButton = screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
+  const cancelButton = screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+  expect(saveButton.disabled).toBe(false);
+  expect(cancelButton.disabled).toBe(false);
+  expect(onClose).not.toHaveBeenCalled();
+
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(onSave).toHaveBeenCalledTimes(2);
+  expect(onSave).toHaveBeenLastCalledWith("updated text");
 });

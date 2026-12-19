@@ -156,13 +156,6 @@ export const UNSUPPORTED_SETTINGS = [
     "group": "TasksTab"
   },
   {
-    "key": "conversation.tokenUsage",
-    "label": "settings.interaction.showTokenUsage",
-    "desc": "settings.interaction.showTokenUsageDesc",
-    "reason": "settings.interaction.showTokenUsageReason",
-    "group": "InteractionTab"
-  },
-  {
     "key": "security.manageRules",
     "label": "settings.permissions.ruleTableLabel",
     "desc": "settings.permissions.ruleTableDesc",

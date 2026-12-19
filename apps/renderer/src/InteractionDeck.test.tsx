@@ -1,7 +1,8 @@
-import { setAskText } from "./test/askEditor";
+import { DialogFiles } from "./composer/DialogFiles";
+import { setAskCaret, setAskText } from "./test/askEditor";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { ClientInteraction, InteractionId, SessionId } from "@omp-studio/client-contract";
+import type { ClientInteraction, InteractionId, SessionId, StudioClient } from "@omp-studio/client-contract";
 import { InteractionDeck, InteractionPrompt, type ExternalApprovalResolution } from "./InteractionDeck";
 import { I18nProvider } from "./i18n";
 import { PreviewSurface } from "./preview/PreviewContext";
@@ -31,6 +32,63 @@ function select(title: string, options: string[]): ClientInteraction {
     multiple: false,
   };
 }
+
+it("keeps search on the visible deck and refreshes an expired result without losing the query", async () => {
+  const query = vi.fn(async (_name, { query }) => ({ options: query ? [{ id: "direct", label: "Issue 12" }] : [], more: false, searchFailed: true }));
+  const client = { query } as unknown as StudioClient;
+  const respond = vi.fn(async () => false);
+  const interaction = { ...select("Choose an issue", []), search: { debounceMs: 0 } };
+  const page = (main: boolean) => <I18nProvider forcedLanguage="en">
+    <InteractionDeck client={client} visible={main} interaction={interaction} disabled={false} onRespond={respond} />
+    {!main && <InteractionDeck client={client} interaction={interaction} disabled={false} onRespond={respond} />}
+  </I18nProvider>;
+  const view = render(page(false));
+  await screen.findByRole("button", { name: "Retry" });
+  expect(query).toHaveBeenCalledTimes(1);
+  view.rerender(page(true));
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "#12" } });
+  fireEvent.click(await screen.findByRole("option", { name: "Issue 12" }));
+  expect(respond).toHaveBeenCalledWith("submit", "direct");
+  const refresh = await screen.findByRole("button", { name: "Refresh options" });
+  query.mockResolvedValueOnce({ options: [{ id: "new", label: "Issue 12" }], more: false, searchFailed: false });
+  respond.mockResolvedValueOnce(true);
+  fireEvent.click(refresh);
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(4));
+  expect(query).toHaveBeenLastCalledWith("interaction.search.read", expect.objectContaining({ query: "#12", more: false }));
+  fireEvent.click(await screen.findByRole("option", { name: "Issue 12" }));
+  expect(respond).toHaveBeenLastCalledWith("submit", "new");
+});
+
+it("ignores late extension results and keeps the query and paged selection through a language switch", async () => {
+  let finish!: () => void;
+  const slow = new Promise(resolve => { finish = () => resolve({ options: [{ id: "old", label: "Stale" }], more: false }); });
+  const query = vi.fn(async (_name, { query, more }) => {
+    if (!query) return slow;
+    return { options: [more ? { id: "next", label: "Fix #23" } : { id: "first", label: "Fix #12" }], more: !more };
+  });
+  const client = { query } as unknown as StudioClient;
+  const respond = vi.fn(async () => true);
+  const interaction = { ...select("Pick a fix", []), search: { debounceMs: 0 } };
+  const page = (lang: "zh" | "en") => <I18nProvider forcedLanguage={lang}>
+    <InteractionDeck client={client} interaction={interaction} disabled={false} onRespond={respond} />
+  </I18nProvider>;
+  const view = render(page("zh"));
+  await waitFor(() => expect(query).toHaveBeenCalledOnce());
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Fix" } });
+  fireEvent.click(await screen.findByRole("button", { name: "加载更多" }));
+  await screen.findByText("Fix #23");
+  await act(async () => { finish(); await slow; });
+  expect(screen.queryByText("Stale")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
+  view.rerender(page("en"));
+  expect((screen.getByRole("combobox", { name: "Search options" }) as HTMLInputElement).value).toBe("Fix");
+  expect(screen.getByRole("option", { name: "Fix #23" }).getAttribute("aria-selected")).toBe("true");
+  view.rerender(page("zh"));
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+  expect(respond).toHaveBeenCalledWith("submit", "next");
+  expect(query).toHaveBeenCalledTimes(3);
+});
 
 function input(title: string, placeholder?: string): ClientInteraction {
   return {
@@ -191,6 +249,45 @@ describe("InteractionDeck real cards", () => {
     fireEvent.change(field, { target: { value: "Ada" } });
     fireEvent.click(screen.getByRole("button", { name: "提交" }));
     expect(onRespond).toHaveBeenCalledWith("submit", "Ada");
+  });
+
+  it("uses Enter to accept a file before sending a custom answer", async () => {
+    const lookup = async () => [{ id: "main", kind: "file" as const, label: "main.ts", path: "src/main.ts" }];
+    const respond = vi.fn();
+    render(<DialogFiles.Provider value={lookup}>
+      <InteractionPrompt interaction={select("Which file?", ["Other"])} onRespond={respond} />
+    </DialogFiles.Provider>);
+    const box = screen.getByRole("textbox", { name: "自定义回答" });
+    box.textContent = "See @main";
+    setAskCaret(box.firstChild!, box.textContent.length);
+    fireEvent.input(box);
+    await screen.findByRole("option", { name: "main.ts" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(respond).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(respond).toHaveBeenCalledWith("submit", "See @src/main.ts");
+  });
+
+  it("completes quoted paths without submitting the prompt or searching secrets", async () => {
+    const lookup = vi.fn(async () => [{ id: "doc", kind: "file" as const, label: "Example Doc.md", path: "src/Example Doc.md" }]);
+    const respond = vi.fn();
+    const prompt = (interaction: ClientInteraction) => <DialogFiles.Provider value={lookup}>
+      <InteractionPrompt key={interaction.interactionId} interaction={interaction} onRespond={respond} />
+    </DialogFiles.Provider>;
+    const view = render(prompt(input("File")));
+    const field = screen.getByRole("textbox") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "Check @doc" } });
+    await screen.findByRole("option", { name: "Example Doc.md" });
+    expect(lookup).toHaveBeenCalledWith("file:doc");
+    fireEvent.keyDown(field, { key: "Tab" });
+    expect(field.value).toBe('Check @"src/Example Doc.md" ');
+    expect(respond).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "提交" }));
+    expect(respond).toHaveBeenCalledWith("submit", field.value);
+
+    view.rerender(prompt({ ...input("Password", "Private"), interactionId: "password", secret: true } as ClientInteraction));
+    fireEvent.change(screen.getByPlaceholderText("Private"), { target: { value: "@private" } });
+    expect(lookup).toHaveBeenCalledTimes(1);
   });
 
   it("editor is editable and submits the edited string with cancel support", async () => {

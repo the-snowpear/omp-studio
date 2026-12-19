@@ -1,9 +1,8 @@
 import type { ToolCall } from "@oh-my-pi/pi-ai";
 import { getStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { decodeStreamedToolArgs, streamingStringKeysForTool } from "../../modes/controllers/tool-args-reveal";
-import { isReplyWrite } from "../../session/transcript/reply-write";
 import { CONVERSATION_LIMITS, type StreamingToolArgsPreview } from "../conversation-protocol";
-import { isReplyWriteCall } from "../generated/contracts/transcript-projection";
+import { replyWriteState } from "../generated/contracts/transcript-projection";
 import { sanitizePublicText, shortenHomePath } from "./conversation-sanitizer";
 
 const PREVIEW_BYTES = 32 * 1024;
@@ -131,7 +130,7 @@ export class ConversationArgsPreview {
 				})
 			: this.#fallback;
 		const path = args.path ?? args.file_path ?? this.#path;
-		if (isReplyWrite(this.name, { path }) !== false || isReplyWriteCall(this.name, { path })) return;
+		if (replyWriteState(this.name, { path }) !== false) return;
 		for (const key of this.#keys) {
 			const value = args[key];
 			if (typeof value !== "string" || !value) continue;

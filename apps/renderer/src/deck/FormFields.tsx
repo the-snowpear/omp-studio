@@ -3,6 +3,7 @@ import type { FormChoiceField, FormSpan, FormTextField, InteractionForm, Interac
 import { spansText } from "@oh-my-pi/pi-tui/html-form/model";
 import { OTHER_LABEL } from "@oh-my-pi/pi-tui/html-form/data";
 import { videoTextDrop } from "./videoDrop";
+import { DialogText } from "../composer/DialogFiles";
 import { questionSummary } from "./askContent";
 import { QuestionText } from "./QuestionText";
 import { askImage } from "./AskImages";
@@ -127,11 +128,11 @@ function VerdictControls({ card, session, disabled }: { card: InteractionFormCar
   </div>
   <label className="form-card-note">
     <span className="form-note-label">{resolvedLanguage === "zh" ? "补充说明" : "Additional note"}<span>↑ / K</span></span>
-    <textarea className="input form-textarea" rows={2} value={text} disabled={disabled}
+    <DialogText as="textarea" className="input form-textarea" rows={2} value={text} disabled={disabled}
       aria-label={resolvedLanguage === "zh" ? "卡片备注" : "Card note"}
       placeholder={resolvedLanguage === "zh" ? "可选，跳过时也会保留…" : "Optional, kept even if you skip…"}
       {...videoTextDrop(value => session.setText(card.id, value))}
-      onChange={event => session.setText(card.id, event.target.value)} />
+      onText={value => session.setText(card.id, value)} />
   </label>
   </>;
 }
@@ -164,16 +165,17 @@ function TextFormField({ field, session, disabled, inputId, errorId }: {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const draft = useFieldDraft(session, field.id);
+  const paths = field.multiline || field.type === "text";
   const common = {
     id: inputId, "aria-label": field.question, "aria-describedby": errorId, "aria-invalid": Boolean(errorId), "aria-required": field.required,
-    "data-form-control": true, disabled, value: draft.text, placeholder: field.placeholder,
-    ...(field.multiline || field.type === "text" ? videoTextDrop(value => session.setText(field.id, value)) : {}),
-    onChange: (event: { target: { value: string } }) => session.setText(field.id, event.target.value),
+    "data-form-control": true, disabled, value: draft.text, placeholder: field.placeholder, paths,
+    ...(paths ? videoTextDrop(value => session.setText(field.id, value)) : {}),
+    onText: (value: string) => session.setText(field.id, value),
   };
   return <>
     <label className="form-field-label" htmlFor={inputId}><FormSpans spans={field.label.length ? field.label : [{ text: field.question }]} />{field.required ? <span className="form-required" aria-label={zh ? "必填" : "Required"}>*</span> : null}</label>
-    {field.multiline ? <textarea {...common} className="input form-textarea" rows={Math.min(10, Math.max(2, field.rows, draft.text.split("\n").length))} />
-      : <input {...common} className="input form-input" type={["password", "email", "url", "tel", "search"].includes(field.type) ? field.type : "text"} inputMode={field.type === "number" || field.type === "range" ? "decimal" : field.type === "email" ? "email" : field.type === "url" ? "url" : field.type === "tel" ? "tel" : "text"} />}
+    {field.multiline ? <DialogText as="textarea" {...common} className="input form-textarea" rows={Math.min(10, Math.max(2, field.rows, draft.text.split("\n").length))} />
+      : <DialogText as="input" {...common} className="input form-input" type={["password", "email", "url", "tel", "search"].includes(field.type) ? field.type : "text"} inputMode={field.type === "number" || field.type === "range" ? "decimal" : field.type === "email" ? "email" : field.type === "url" ? "url" : field.type === "tel" ? "tel" : "text"} />}
   </>;
 }
 
@@ -202,31 +204,43 @@ function ChoiceFormField({ field, session, disabled, inputId, errorId }: {
     session.choose(field.id, index);
     host.current?.querySelector<HTMLButtonElement>(`[data-form-option="${index}"]`)?.focus();
   };
-  const [pasteError, setPasteError] = useState("");
+  const anyOption = session.form?.acceptUnchosenNotes;
+  const showNote = (index: number) => {
+    session.openNote(field.id, index);
+    queueMicrotask(() => host.current?.querySelector<HTMLTextAreaElement>(`[data-form-note="${index}"]`)?.focus());
+  };
+  const optionLabel = (index: number) => spansText(field.options[index]!.label) || field.options[index]!.value;
   const noteFor = (index: number): ReactNode => {
-    if (!picked.includes(index) || field.options[index]?.disabled) return null;
-    const option = field.options[index]!;
-    const label = spansText(option.label) || option.value;
-    return <div className="form-option-note">
-      {draft.noteOpen[index] || draft.notes[index] ? <label>
-        <span className="form-note-label">{zh ? `附注 · ${label}` : `Note · ${label}`}<span>{zh ? "可选，不替代选项" : "optional, does not replace selection"}</span></span>
-        <textarea {...videoTextDrop(value => session.setNote(field.id, index, value))} className="input form-textarea form-note-input" rows={2} value={draft.notes[index] ?? ""} data-form-note={index} aria-label={zh ? `附注：${label}` : `Note: ${label}`} disabled={disabled} placeholder={zh ? "补充这个选项的细节…" : "Add details for this option…"} onChange={event => session.setNote(field.id, index, event.target.value)} onPaste={async event => {
+    const selected = picked.includes(index);
+    if (field.options[index]?.disabled || (!selected && !anyOption)) return null;
+    const label = optionLabel(index);
+    const notice = draft.imageNotice?.[index];
+    if (!draft.noteOpen[index]) {
+      const add = zh ? `添加附注：${label}` : `Add note: ${label}`;
+      return <button type="button" className="icon-btn small form-add-note" aria-label={add} data-tip={add} disabled={disabled}
+        onClick={() => showNote(index)}><Icon name="message" extra="sm" /></button>;
+    }
+    const remove = zh ? `移除附注：${label}` : `Remove note: ${label}`;
+    return <div className="form-option-note" key={index} data-unchosen={!selected || undefined}>
+        <div className="form-note-label">
+          <span>{zh ? `附注 · ${label}` : `Note · ${label}`}</span>
+          {!selected && <small>{zh ? "未选中，仍会提交附注" : "Not selected · note will be sent"}</small>}
+          <button type="button" className="icon-btn small" disabled={disabled} aria-label={remove} data-tip={remove}
+            onClick={() => session.removeNote(field.id, index)}><Icon name="x" extra="sm" /></button>
+        </div>
+        <DialogText as="textarea" {...videoTextDrop(value => session.setNote(field.id, index, value))} className="input form-textarea form-note-input" rows={2} value={draft.notes[index] ?? ""} data-form-note={index} aria-label={zh ? `附注：${label}` : `Note: ${label}`} disabled={disabled} placeholder={zh ? "补充这个选项的细节…" : "Add details for this option…"} onText={value => session.setNote(field.id, index, value)} onPaste={event => {
           const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith("image/"));
           if (!files.length) return;
           event.preventDefault();
-          if (!session.form?.acceptImages) { setPasteError("unsupported"); return; }
-          try {
-            const images = await Promise.all(files.map(file => askImage(file, zh)));
-            session.setNoteImages(field.id, index, [...(session.getDraft(field.id).noteImages[index] ?? []), ...images]);
-            setPasteError("");
-          } catch (cause) { setPasteError(String(cause)); }
+          session.pasteNoteImages(field.id, index, () => Promise.all(files.map(file => askImage(file, zh))));
         }} />
-        {pasteError && <small className={`form-note-paste${pasteError === "unsupported" ? "" : " is-error"}`} role="status"><Icon name={pasteError === "unsupported" ? "info" : "alert-c"} extra="xs" />{pasteError === "unsupported" ? zh ? "此提问不接受图片，附注只保留文字" : "This question does not accept images. Notes keep text only." : pasteError}</small>}
+        {notice && <small className={`form-note-paste${notice === "failed" ? " is-error" : ""}`} role="status">
+          <Icon name={notice === "failed" ? "alert-c" : "info"} extra="xs" />
+          {notice === "reading" ? (zh ? "正在读取图片…" : "Reading images…")
+            : notice === "unsupported" ? (zh ? "此提问不接受图片，附注只保留文字" : "This question does not accept images. Notes keep text only.")
+            : (zh ? "图片读取失败，请重新粘贴 20 MB 以内的 PNG、JPEG、GIF 或 WebP 图片。" : "Image import failed. Paste a PNG, JPEG, GIF or WebP image under 20 MB.")}
+        </small>}
         {draft.noteImages[index]?.length ? <span className="form-note-images">{draft.noteImages[index]!.map((image, at) => <button key={at} type="button" className="form-note-thumbnail" aria-label={zh ? `移除图片 ${at + 1}` : `Remove image ${at + 1}`} data-tip={zh ? "移除图片" : "Remove image"} disabled={disabled} onClick={() => session.setNoteImages(field.id, index, draft.noteImages[index]!.filter((_, n) => n !== at))}><img alt="" width="44" height="44" src={`data:${image.mimeType};base64,${image.data}`} /><span className="form-note-thumbnail-x" aria-hidden><Icon name="x" extra="xs" /></span></button>)}</span> : null}
-      </label> : <button type="button" className="btn small ghost" aria-label={zh ? `添加附注：${label}` : `Add note: ${label}`} disabled={disabled} onClick={() => {
-        session.openNote(field.id, index);
-        queueMicrotask(() => host.current?.querySelector<HTMLTextAreaElement>(`[data-form-note="${index}"]`)?.focus());
-      }}>{zh ? "添加附注" : "Add note"}</button>}
     </div>;
   };
   return <>
@@ -236,7 +250,15 @@ function ChoiceFormField({ field, session, disabled, inputId, errorId }: {
         {picked.length === 0 ? <option value="" disabled>{zh ? "选择一项…" : "Select an option…"}</option> : null}
         {field.options.map((option, index) => <option key={index} value={String(index)} disabled={option.disabled}>{spansText(option.label) || option.value}</option>)}
       </AppSelect>
-      {picked[0] === undefined ? null : noteFor(picked[0])}
+      {anyOption ? <>
+        {enabled.some(index => !draft.noteOpen[index]) && <AppSelect className="select form-note-picker" value="" disabled={disabled}
+          aria-label={zh ? "为选项添加附注" : "Add a note to an option"} onChange={event => showNote(Number(event.target.value))}>
+          <option value="" disabled>{zh ? "添加选项附注…" : "Add an option note…"}</option>
+          {enabled.filter(index => !draft.noteOpen[index]).map(index =>
+            <option key={index} value={String(index)}>{optionLabel(index)}</option>)}
+        </AppSelect>}
+        {enabled.filter(index => draft.noteOpen[index]).map(noteFor)}
+      </> : picked[0] !== undefined && noteFor(picked[0])}
     </div> : <div ref={host} className="dk-opts form-choices" role={field.multi ? "group" : "radiogroup"} aria-label={field.question} aria-describedby={errorId} aria-invalid={Boolean(errorId)}>
       {field.options.map((option, index) => {
         const checked = picked.includes(index);
@@ -251,7 +273,7 @@ function ChoiceFormField({ field, session, disabled, inputId, errorId }: {
           <span className="dk-opt-row"><span className={field.multi ? "o-check" : "o-radio"} aria-hidden /><span className="o-label">{OTHER_LABEL} <span className="muted">· {zh ? "填写其他答案" : "enter another answer"}</span></span></span>
         </button>
         <div hidden={!draft.otherEditing && !draft.other} className="form-other-input">
-          <input {...videoTextDrop(value => session.setOther(field.id, value))} ref={otherInput} className="input form-input" data-form-control aria-label={zh ? `${OTHER_LABEL}：${field.question}` : `${OTHER_LABEL}: ${field.question}`} type="text" value={draft.other} disabled={disabled} placeholder={zh ? "填写其他答案…" : "Enter another answer…"} onChange={event => session.setOther(field.id, event.target.value)} />
+          <DialogText as="input" {...videoTextDrop(value => session.setOther(field.id, value))} ref={otherInput} className="input form-input" data-form-control aria-label={zh ? `${OTHER_LABEL}：${field.question}` : `${OTHER_LABEL}: ${field.question}`} type="text" value={draft.other} disabled={disabled} placeholder={zh ? "填写其他答案…" : "Enter another answer…"} onText={value => session.setOther(field.id, value)} />
           {!field.multi && draft.other && !chosen ? <span className="muted small">{zh ? "当前使用已选项；编辑这里会改用 Other。" : "Currently using selected option; editing here switches to Other."}</span> : null}
         </div>
       </div> : null}

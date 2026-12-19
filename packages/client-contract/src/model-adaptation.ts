@@ -5,7 +5,7 @@ import type { ModelCostMeta, ModelPricingMeta } from "./read-models.js";
 
 export interface SnapcompactShape { readonly variant: string; readonly frameSize?: number }
 
-export const MODEL_PARAMETER_FIELDS = ["contextWindow", "maxContextWindow", "maxTokens", "reasoning", "thinkingConfig", "snapcompactShape", "image", "tools", "cost"] as const;
+export const MODEL_PARAMETER_FIELDS = ["contextWindow", "maxContextWindow", "maxTokens", "reasoning", "thinkingConfig", "snapcompactShape", "image", "audio", "tools", "cost"] as const;
 export type ModelParameterField = (typeof MODEL_PARAMETER_FIELDS)[number];
 
 /** Only fields that models.yml can express. Missing means unknown/inherited. */
@@ -17,8 +17,17 @@ export interface ModelParameterValues {
   readonly thinkingConfig?: ModelThinkingConfig | null;
   readonly snapcompactShape?: SnapcompactShape;
   readonly image?: boolean;
+  readonly audio?: boolean;
   readonly tools?: boolean;
   readonly cost?: ModelCostMeta;
+}
+
+/** OMP writes one input list, even when the editor switches image and audio independently. */
+export function modelInputModalities({ image, audio }: Pick<ModelParameterValues, "image" | "audio">) {
+  const input: ("text" | "image" | "audio")[] = ["text"];
+  if (image) input.push("image");
+  if (audio) input.push("audio");
+  return input;
 }
 
 export interface ModelParameterOrigin {
@@ -115,9 +124,12 @@ export function mergeModelParameters(
   return out as ModelParameterValues;
 }
 
-export function modelParameterValues(value: ModelParameterValues & { readonly parameters?: ModelParameterValues }): ModelParameterValues {
-  if (value.parameters) return value.parameters;
-  return Object.fromEntries(MODEL_PARAMETER_FIELDS.filter(field => value[field] !== undefined).map(field => [field, value[field]]));
+export function modelParameterValues(value: ModelParameterValues & {
+  readonly parameters?: ModelParameterValues;
+  readonly input?: readonly string[];
+}): ModelParameterValues {
+  const fields = value.parameters ?? Object.fromEntries(MODEL_PARAMETER_FIELDS.filter(field => value[field] !== undefined).map(field => [field, value[field]]));
+  return fields.audio === undefined && value.input?.includes("audio") ? { ...fields, audio: true } : fields;
 }
 
 /** Stable field comparison for provenance, independent of YAML map key order. */

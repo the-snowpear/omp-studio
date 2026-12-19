@@ -10,9 +10,11 @@ import { join } from "node:path";
 import {
   clampRoleThinking,
   parseCacheThinkingEfforts,
+  providerModelYamlNode,
   roleThinkingControl,
 } from "@omp-studio/client-contract";
 import {
+  applyOverrideToCatalog,
   authProbeUrl,
   availableFromCacheModel,
   availableFromCatalogEntry,
@@ -98,6 +100,61 @@ test("managed Antigravity cannot be saved or tested as an HTTP provider, while J
     assert.equal(read.presets.flatMap(group => group.items).find(provider => provider.id === "antigravity-cli")?.configurationMode, "managed");
     assert.deepEqual(read.availableModels, []);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("editing a discovered model preserves audio input on disk and in overrides", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-model-audio-"));
+  try {
+    const service = createOmpModelsService({ agentDir: directory });
+    const [model] = parseDiscoveryModels({ data: [{ id: "voice", architecture: { modality: "text+audio->text" } }] });
+    assert.equal(model?.audio, true);
+    assert.equal(model?.image, false);
+    const provider = { id: "gateway", name: "Voice", api: "openai-completions", auth: { type: "none" as const } };
+    await service.upsertProvider({ ...provider, models: [model!], modelOverrides: { remote: { audio: true, image: true } } });
+    const saved = (await service.get()).providers.find(item => item.id === provider.id)!;
+    const voice = saved.models.find(item => item.id === "voice")!;
+    assert.deepEqual(voice.input, ["text", "audio"]);
+    await service.upsertProvider({
+      ...provider, models: [{ id: voice.id, ...voice.parameters, name: "Renamed" }], modelOverrides: saved.modelOverrides!,
+    });
+    const config = parseYaml(await readFile(join(directory, "models.yml"), "utf8")).providers.gateway;
+    assert.deepEqual(config.models[0].input, ["text", "audio"]);
+    assert.deepEqual(config.modelOverrides.remote.input, ["text", "image", "audio"]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("sparse model overrides preserve omitted input modalities and providerModelYamlNode respects top-level audio", () => {
+  const visionModel = {
+    id: "vision-base",
+    name: "Vision Base",
+    selector: "gateway/vision-base",
+    image: true,
+    reasoning: false,
+    tools: true,
+    status: "available" as const,
+    source: "catalog" as const,
+    input: ["text", "image"] as const,
+  };
+  const withAudio = applyOverrideToCatalog(visionModel, { audio: true });
+  assert.equal(withAudio.image, true);
+  assert.equal(withAudio.audio, true);
+  assert.deepEqual(withAudio.input, ["text", "image", "audio"]);
+
+  const audioModel = { ...visionModel, id: "audio-base", image: false, audio: true, input: ["text", "audio"] as const };
+  const withImage = applyOverrideToCatalog(audioModel, { image: true });
+  assert.equal(withImage.image, true);
+  assert.equal(withImage.audio, true);
+  assert.deepEqual(withImage.input, ["text", "image", "audio"]);
+
+  const fromInputOnly = applyOverrideToCatalog({ ...visionModel, image: false, input: ["text", "audio"] as const }, { image: true });
+  assert.equal(fromInputOnly.image, true);
+  assert.equal(fromInputOnly.audio, true);
+  assert.deepEqual(fromInputOnly.input, ["text", "image", "audio"]);
+
+  const yamlRow = providerModelYamlNode({ id: "voice-top", image: true, audio: true }, undefined);
+  assert.deepEqual(yamlRow.input, ["text", "image", "audio"]);
+  const audioOnlyRow = providerModelYamlNode({ id: "audio-top", audio: true }, undefined);
+  assert.deepEqual(audioOnlyRow.input, ["text", "audio"]);
 });
 
 test("only the Runtime snapshot authorizes configured models and invalid saved roles are not reassigned", async () => {
@@ -802,6 +859,15 @@ describe("role thinking control", () => {
     assert.equal(control.disabled, false);
     assert.equal(control.ids.includes("xhigh"), true);
     assert.equal(clampRoleThinking("xhigh", { reasoning: true }), "xhigh");
+  });
+
+  test("persistent thinking requires an explicit choice on a model that offers it", () => {
+    const model = { reasoning: true, thinking: ["medium", "high", "persistent"] };
+    assert.deepEqual(roleThinkingControl(model).ids, ["off", "medium", "high", "persistent"]);
+    assert.equal(clampRoleThinking("persistent", model), "persistent");
+    assert.equal(clampRoleThinking("max", model), "high");
+    assert.equal(clampRoleThinking("persistent", { reasoning: true, thinking: ["high"] }), undefined);
+    assert.equal(roleThinkingControl({ reasoning: true }).ids.includes("persistent"), false);
   });
 
   test("clamps to the nearest legal effort on a sparse ladder", () => {
@@ -1945,7 +2011,7 @@ test("OpenRouter uses its native catalog API and pi-native discovery keeps provi
   const service = createOmpModelsService({ agentDir: directory, fetch: async (url, init) => {
     calls.push({ url: String(url), authorization: new Headers(init?.headers).get("Authorization") });
     return new Response(JSON.stringify({ models: [
-      { provider: "gateway", id: "model-id", name: "Readable title", api: "anthropic-messages", reasoning: true, thinking: { mode: "effort", efforts: ["low", "high"], defaultLevel: "high" }, input: ["text", "image"], contextWindow: 131072, maxTokens: 8192 },
+      { provider: "gateway", id: "model-id", name: "Readable title", api: "anthropic-messages", reasoning: true, thinking: { mode: "effort", efforts: ["low", "high"], defaultLevel: "high" }, input: ["text", "image", "audio"], contextWindow: 131072, maxTokens: 8192 },
       { provider: "another", id: "private-id", name: "Another provider", api: "openai-responses", input: ["text"] },
     ] }), { status: 200 });
   } });
@@ -1954,7 +2020,7 @@ test("OpenRouter uses its native catalog API and pi-native discovery keeps provi
     assert.equal(result.ok, true);
     assert.deepEqual(calls, [{ url: "https://gateway.invalid/v1/pi/models", authorization: "Bearer gateway-test" }]);
     assert.equal(result.models.length, 1);
-    assert.deepEqual(result.models[0], { id: "model-id", name: "Readable title", api: "anthropic-messages", reasoning: true, thinkingConfig: { mode: "effort", efforts: ["low", "high"], defaultLevel: "high" }, image: true, contextWindow: 131072, maxTokens: 8192 });
+    assert.deepEqual(result.models[0], { id: "model-id", name: "Readable title", api: "anthropic-messages", reasoning: true, thinkingConfig: { mode: "effort", efforts: ["low", "high"], defaultLevel: "high" }, image: true, audio: true, contextWindow: 131072, maxTokens: 8192 });
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

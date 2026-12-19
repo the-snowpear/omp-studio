@@ -141,8 +141,10 @@ export function SettingsRegistryPane({ group, inspectBackend, fallback, exclude 
   const sharedScope = useHasSettingsScope();
   if (!state.modern) return <>{fallback}</>;
   const backend = state.items.find(item => item.id === "memory.backend")?.configuredValue;
+  const usageEnabled = state.items.find(item => item.id === "display.usage.enabled")?.effectiveValue;
   const rows = state.items.filter(item => {
     if (settingsRegistryGroup(item) !== group || exclude.has(item.id)) return false;
+    if (item.id === "display.usage.items" && usageEnabled === false) return false;
     if (backend === undefined) return true;
     const domain = item.id.split(".", 1)[0];
     return (domain !== "hindsight" && domain !== "mnemopi") || domain === backend || domain === inspectBackend;

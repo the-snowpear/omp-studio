@@ -1,11 +1,12 @@
 import { createContext, useContext, useState } from "react";
 import type { BtwSessionApi } from "./useBtwSession";
+import { BtwConversationActions } from "./BtwConversationActions";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { ContentView } from "../content";
 import "./inlineBtw.css";
 
-export type BtwAnchor = { topicId: string; question: string; anchorItemId: string; scope: string };
+export type BtwAnchor = { working?: boolean; topicId: string; question: string; anchorItemId: string; scope: string };
 export const InlineBtwContext = createContext<{ anchors: BtwAnchor[]; session: BtwSessionApi; openPanel: () => void } | null>(null);
 
 export function InlineBtwNotes({ itemIds }: { itemIds: string[] }) {
@@ -24,7 +25,9 @@ function InlineNote({ anchor, session, openPanel }: { anchor: BtwAnchor; session
   const status = live?.status ?? "idle";
   const running = status === "running";
   const earlier = selected ? session.turns?.filter((_, i) => i < (live?.turnIndex ?? 0)) ?? [] : [];
-  const snippet = live?.text.replace(/\s+/g, " ").trim();
+  const injection = live?.injection;
+  const answer = injection ? injection.before + injection.after : live?.text;
+  const snippet = answer?.replace(/\s+/g, " ").trim();
   const stateLabel = running ? (zh ? "生成中" : "Writing") : status === "failed" ? (zh ? "失败" : "Failed") : status === "aborted" ? (zh ? "已停止" : "Stopped") : null;
   const injectReady = live?.injection?.state === "ready";
   return <aside className="btw-inline" data-status={status} data-open={expanded || undefined} aria-label={zh ? "BTW 旁路提问" : "BTW side question"}>
@@ -35,11 +38,12 @@ function InlineNote({ anchor, session, openPanel }: { anchor: BtwAnchor; session
       <span className="btw-inline-glyph" aria-hidden><Icon name="sparkles" extra="sm" /></span>
       <span className="btw-inline-copy">
         <span className="btw-inline-line">
-          <span className="btw-inline-eyebrow">BTW</span>
-          <span className="btw-inline-question">{anchor.question}</span>
+          <span className="btw-inline-eyebrow">{anchor.working ? (zh ? "旁路问答" : "Aside") : "BTW"}</span>
+          <span className="btw-inline-question">{live?.question ?? anchor.question}</span>
         </span>
         {!expanded && snippet ? <span className="btw-inline-snippet">{snippet}</span> : null}
       </span>
+      {live?.queued ? <span className="btw-inline-state">{zh ? `${live.queued} 条等待` : `${live.queued} waiting`}</span> : null}
       {stateLabel ? <span className="btw-inline-state">{stateLabel}</span> : null}
       <Icon name="chevron-r" extra="sm btw-inline-chevron" />
     </button>
@@ -47,12 +51,19 @@ function InlineNote({ anchor, session, openPanel }: { anchor: BtwAnchor; session
       {selected ? <>
         {earlier.map((turn, i) => <div className="btw-inline-turn" key={i}>
           <p className="btw-inline-ask">{turn.question}</p>
-          <div className="btw-inline-answer"><ContentView preset="subagent" text={turn.answer} /></div>
+          <div className="btw-inline-answer"><ContentView preset="subagent" text={turn.injection ? [turn.injection.before, turn.injection.text, turn.injection.after].join("\n") : turn.answer} /></div>
         </div>)}
         {earlier.length ? <p className="btw-inline-ask">{live?.question ?? anchor.question}</p> : null}
-        {live?.text ? <div className="btw-inline-answer"><ContentView preset="subagent" text={live.text} streaming={running} /></div>
+        {answer ? <div className="btw-inline-answer"><ContentView preset="subagent" text={answer} streaming={running} /></div>
           : running ? <div className="btw-thinking" aria-label={zh ? "生成中" : "Writing"}><span /><span /><span /></div> : null}
-        <form className="btw-inline-follow" onSubmit={event => { event.preventDefault(); void session.ask(followUp).then(ok => { if (ok) setFollowUp(""); }); }}>
+        {injection ? <div className={`btw-injection ${injection.state}`}>
+          <strong>{injection.state === "sent" ? (zh ? "已交给主会话" : "Sent to main")
+            : injection.state === "sending" ? (zh ? "正在发送" : "Sending") : (zh ? "可发送到主会话" : "Ready for main")}</strong>
+          <ContentView preset="subagent" text={injection.text} />
+        </div> : null}
+        <BtwConversationActions key={session.conversation?.revision} session={session} />
+        {session.error && <p role="alert" className="btw-error small">{session.error}</p>}
+        <form className="btw-inline-follow" onSubmit={event => { event.preventDefault(); void session.ask(followUp).then(ok => { if (ok) setFollowUp(current => current === followUp ? "" : current); }); }}>
           <input aria-label={zh ? "追问" : "Follow-up"} placeholder={zh ? "继续追问，不打断主对话…" : "Ask a follow-up without interrupting…"} value={followUp} onChange={event => setFollowUp(event.target.value)} />
           <button type="submit" className="btw-inline-send" aria-label={zh ? "追问" : "Follow-up"} data-tip={zh ? "追问" : "Follow-up"} disabled={!followUp.trim() || !session.canAsk}><Icon name="arrow-u" extra="sm" /></button>
         </form>

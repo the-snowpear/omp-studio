@@ -30,7 +30,6 @@ import { previewMediaUrl } from "../preview/mediaFixtureUrls";
 import { artifactUrl } from "./artifactUrl";
 import "./mediaWorkbench.css";
 
-import { takeMediaIntent } from "../pageIntents";
 const active = (job: MediaJob) =>
   ["queued", "running", "waiting"].includes(job.state);
 export function MediaWorkbench({
@@ -80,7 +79,7 @@ export function MediaWorkbench({
         speech: "Text to speech",
       };
   const [type, setType] = useState<MediaKind>(
-    () => initialType ?? takeMediaIntent(),
+    () => initialType ?? kinds[0] ?? "image",
   );
   const { models, inputs, inputCursor, loadInputs } = catalog;
   const [model, setModel] = useState("");

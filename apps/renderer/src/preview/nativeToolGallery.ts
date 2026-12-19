@@ -84,6 +84,7 @@ export function getNativeToolGallery(zh: boolean): readonly NativeToolSample[] {
     sample("edit", { input: "*** Begin Patch\n*** Update File: " + path + "\n@@\n-const theme: string = getCodeTheme();\n+const theme: MermaidTheme = getCodeTheme();\n*** End Patch" },
       { diff: "", perFileResults: [
         { path, op: "update", diff: " 146│useEffect(() => {\n-147│  const theme: string = getCodeTheme();\n+147│  const theme: MermaidTheme = getCodeTheme();\n 148│  draw(theme);" },
+        { sourcePath: "theme/old.ts", path: "theme/current.ts", move: "theme/current.ts", op: "update", diff: "" },
         { path: "hooks/useCodeTheme.ts", isError: true, diff: "", displayErrorText: zh ? "源文件已更新，未能匹配原行。" : "The source changed. Original lines no longer match." },
       ], diagnostics: { server: "typescript", summary: zh ? "1 条警告" : "1 warning", errored: false,
         messages: [path + ":148:3 [warning] Missing dependency 'theme'"] } }, "", { isError: true }),

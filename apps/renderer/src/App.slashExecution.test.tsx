@@ -324,9 +324,11 @@ it("opens /local notes.md in the native file window rather than invoking a Runti
   const harness = createHarness();
   await mountApp(harness);
   await executeFrom("Composer", "local", "notes.md");
-  await waitFor(() => expect(harness.calls.some(request => request.commandName === "resource.local.open" && (request.input as { uri?: string }).uri === "local://notes.md")).toBe(true));
+  await act(async () => { await vi.dynamicImportSettled(); });
   const editor = await screen.findByRole("textbox", { name: "Local file content" });
-  expect(editor.textContent).toContain("Native file: local://notes.md");
+  await waitFor(() => expect(editor.textContent).toContain("Native file: local://notes.md"));
+  const opened = harness.calls.filter(request => request.commandName === "resource.local.open");
+  expect(opened.map(request => (request.input as { uri: string }).uri)).toEqual(["local://notes.md"]);
   expect(harness.calls.some(request => request.commandName === "operator.invoke" || request.commandName === "core.prompt")).toBe(false);
 });
 

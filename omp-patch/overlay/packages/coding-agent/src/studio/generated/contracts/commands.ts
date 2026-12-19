@@ -44,7 +44,8 @@ export type CoreOperation =
 			literal?: true;
 			images?: unknown[];
 			richText?: readonly import("./conversation").RichTextPart[];
-			mode?: "plan" | "goal" | "vibe";
+			mode?: "plan" | "goal" | "vibe" | "precise";
+			setGoal?: true;
 			model?: string;
 			thinking?: string;
 			manual?: boolean;
@@ -68,10 +69,15 @@ export type CoreOperation =
 	  }
 	| {
 			kind: "core.abort";
+			withdraw?: {
+				sessionId: string;
+				promptId: string;
+			};
 	  }
 	| {
 			kind: "runtime.snapshot";
 			timeTravelCapture?: boolean;
+			replyParts?: true;
 	  }
 	| {
 			kind: "runtime.pause";
@@ -281,8 +287,15 @@ export type ModeOperation =
 			path: string;
 	  }
 	| {
+			kind: "mode.precise.enter";
+			initialPrompt?: string;
+	  }
+	| {
 			kind: "mode.vibe.enter";
 			initialPrompt?: string;
+	  }
+	| {
+			kind: "mode.precise.exit";
 	  }
 	| {
 			kind: "mode.vibe.exit";
@@ -334,7 +347,8 @@ export type CompositeOperation =
 	| {
 			kind: "btw.ask";
 			question: string;
-			images?: import("./runtime-upgrade.js").BtwImage[];
+			working?: true;
+			images?: readonly import("./runtime-upgrade.js").BtwInputImage[];
 			command?: {
 				name: string;
 				arguments: string;
@@ -384,6 +398,12 @@ export type OperatorOperation =
 			kind: "operator.invoke";
 			commandId: string;
 			arguments?: unknown;
+			prompt?: {
+				sessionId: string;
+				richText: readonly RichTextPart[];
+				images?: unknown[];
+				streamingBehavior: "steer" | "followUp";
+			};
 	  };
 
 export type ApprovalMode = "always-ask" | "always-ask-cached" | "write" | "yolo";

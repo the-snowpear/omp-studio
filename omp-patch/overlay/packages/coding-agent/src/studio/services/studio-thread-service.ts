@@ -71,7 +71,8 @@ const computerHomes = new Map<ThreadId, ComputerHomeRevoke>();
 /** Wait for strict revocation on the thread that owns this already-scoped session. */
 export async function revokeStudioComputerControl(session: AgentViewSession): Promise<void> {
 	const token = sessionToken(session);
-	if (token.home === currentThreadId()) return revokeComputerControlForOwner(session.studioEvalKernelOwnerId, true);
+	if (token.home === currentThreadId())
+		return revokeComputerControlForOwner(session.studioEvalKernelOwnerId, { strict: true });
 	const revoke = computerHomes.get(token.home);
 	if (!revoke) {
 		throw new Error(
@@ -149,7 +150,13 @@ export function setStudioThreadInteraction(gateway: StudioInteractionGateway | u
 				}),
 			}
 		: undefined;
-	setDefaultToolUiFactory(interaction ? createStudioRemoteUiFactory(interaction) : undefined);
+	// Only the local factory can keep the extension's search callback and opaque values in this process.
+	// Worker snapshots use the serializable select/input fallback.
+	const local: StudioUiGateway | undefined =
+		gateway && interaction
+			? { ...interaction, searchSelect: (id, title, source) => bound(() => gateway.searchSelect(id, title, source)) }
+			: undefined;
+	setDefaultToolUiFactory(local ? createStudioRemoteUiFactory(local) : undefined);
 	publish();
 }
 
@@ -306,7 +313,7 @@ export const studioThreadService: ThreadService = {
 					),
 				);
 			}
-			await revokeComputerControlForOwner(session.studioEvalKernelOwnerId, true);
+			await revokeComputerControlForOwner(session.studioEvalKernelOwnerId, { strict: true });
 		});
 		installComputerScopeBridge({
 			has: source.computer.has,

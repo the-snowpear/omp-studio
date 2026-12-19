@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { InteractionId, SessionId } from "@omp-studio/client-contract";
 import type { InteractionForm } from "@omp-studio/studio-protocol";
@@ -155,6 +155,64 @@ it("makes Other reachable from radio keys, keeps option notes attached and sends
   await waitFor(() => expect(respond).toHaveBeenCalledWith("submit", { data: { inertia: "只给触控板加惯性", default: "off" }, notes: [
     { name: "default", question: "如果做成设置项，默认值怎么定？", option: "默认关", value: "off", text: "保留精确定位" },
   ] }));
+});
+
+it("keeps visible notes on unselected choices and lets the user remove them without changing the vote", async () => {
+  const interaction = pending(PREVIEW_FORM_SHORT);
+  const respond = vi.fn(() => Promise.resolve(true));
+  render(<InteractionDeck interaction={interaction} readForm={() => Promise.resolve(PREVIEW_FORM_SHORT)} onRespond={respond} disabled={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加附注：默认开" }));
+  const note = screen.getByRole("textbox", { name: "附注：默认开" });
+  fireEvent.change(note, { target: { value: "仅供讨论\n保留默认关" } });
+  expect(screen.getByRole("radio", { name: "默认关" }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(screen.getByRole("radio", { name: "默认开" }));
+  fireEvent.click(screen.getByRole("radio", { name: "默认关" }));
+  expect(screen.getByText("未选中，仍会提交附注")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "添加附注：默认关" }));
+  fireEvent.click(screen.getByRole("button", { name: "移除附注：默认关" }));
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  expect(document.querySelector(".form-review")?.textContent).toContain("默认开（未选中） · 仅供讨论\n保留默认关");
+  fireEvent.click(screen.getByRole("button", { name: "提交" }));
+  await waitFor(() => expect(respond).toHaveBeenCalledWith("submit", expect.objectContaining({
+    data: { inertia: "setting", default: "off" },
+    notes: [expect.objectContaining({ option: "默认开", unchosen: true, text: "仅供讨论\n保留默认关" })],
+  })));
+});
+
+async function pasteSlowNoteImage() {
+  const interaction = pending(PREVIEW_FORM_SHORT);
+  const respond = vi.fn(() => Promise.resolve(true));
+  render(<InteractionDeck interaction={interaction} readForm={() => Promise.resolve(PREVIEW_FORM_SHORT)} onRespond={respond} disabled={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加附注：默认开" }));
+  const note = screen.getByRole("textbox", { name: "附注：默认开" });
+  const read = Promise.withResolvers<ArrayBuffer>();
+  const file = new File(["test"], "pending.png", { type: "image/png" });
+  Object.defineProperty(file, "arrayBuffer", { value: () => read.promise });
+  fireEvent.paste(note, { clipboardData: { files: [file] } });
+  return { respond, note, finish: () => act(async () => { read.resolve(new Uint8Array([97]).buffer); }) };
+}
+
+it("submits a pending image once, even when Ctrl+Enter is pressed immediately after pasting", async () => {
+  const { note, respond, finish } = await pasteSlowNoteImage();
+  fireEvent.keyDown(note, { key: "Enter", ctrlKey: true });
+  fireEvent.keyDown(note, { key: "Enter", ctrlKey: true });
+  expect(respond).not.toHaveBeenCalled();
+  await finish();
+  await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+  expect(respond).toHaveBeenCalledWith("submit", expect.objectContaining({
+    data: { inertia: "setting", default: "off" },
+    notes: [expect.objectContaining({ unchosen: true, option: "默认开", images: [expect.objectContaining({ data: "YQ==" })] })],
+  }));
+});
+
+it("does not return a discarded upload after reopening the same option's note", async () => {
+  const { finish } = await pasteSlowNoteImage();
+  fireEvent.click(screen.getByRole("button", { name: "移除附注：默认开" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加附注：默认开" }));
+  await finish();
+  expect(screen.queryByRole("button", { name: "移除图片 1" })).toBeNull();
 });
 
 it("inserts a browser video filename into native Other and option notes without replacing surrounding text", async () => {

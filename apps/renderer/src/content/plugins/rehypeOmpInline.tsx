@@ -7,7 +7,13 @@ import type { ContentPolicy } from "../types";
 
 /** Enhance only normal HAST text nodes. Fences, links, raw HTML and atoms have separate handlers. */
 export function inlineProse(text: string, magic: boolean, resources: ContentPolicy["resources"]): ReactNode {
-  const prose = (value: string) => magic ? renderMagicKeywordText(value, true) : value;
+  const plain = (value: string) => magic ? renderMagicKeywordText(value, true) : value;
+  const prose = (value: string) => {
+    if (resources === "none" || !/\[inference\]/i.test(value)) return plain(value);
+    return value.split(/(\[inference\])(?![([])/i).map((part, i) => i % 2
+      ? <span className="md-inference" key={i}>{part}</span>
+      : <Fragment key={i}>{plain(part)}</Fragment>);
+  };
   if (resources === "none" || !text.includes("://")) return prose(text);
   const result: ReactNode[] = [];
   let offset = 0;

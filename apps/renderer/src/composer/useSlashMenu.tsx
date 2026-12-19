@@ -285,9 +285,9 @@ export function useSlashMenu({
         emit();
         editor.current?.focus();
       }}>{zh ? "识别为指令" : "Use as command"}</button>
-    </div> : draft?.name && !panel && (command || sendText || issue) ? <div className={issue ? "cm-slash-hint composer-error" : "cm-slash-hint"}>
+    </div> : !panel && (issue || (draft?.name && (command || sendText))) ? <div className={issue ? "cm-slash-hint composer-error" : "cm-slash-hint"}>
       <span role={issue ? "alert" : "status"}>{actionHint()}</span>
-      {sendText && <button type="button" className="btn small ghost" onClick={sendText}>{zh ? "作为正文发送" : "Send as text"}</button>}
+      {draft?.name && sendText && <button type="button" className="btn small ghost" onClick={sendText}>{zh ? "作为正文发送" : "Send as text"}</button>}
     </div> : null,
     popup: panel ? <CommandArguments command={livePanelCommand ?? panel.command} onCancel={finishPanel} onRun={async args => {
       if (!livePanelCommand || livePanelCommand.availability !== "available" || !run) return false;

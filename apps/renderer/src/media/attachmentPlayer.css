@@ -1,0 +1,31 @@
+.attachment-player .modal-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.attachment-player .modal-head > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+.attachment-player strong { flex-shrink: 0; }
+.attachment-player button { margin-inline-start: auto; }
+.attachment-player :is(video, audio) {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  border-radius: var(--r-8);
+}
+.attachment-player .modal-body { padding-bottom: var(--sp-20); }
+.attachment-waveform {
+  display: flex;
+  height: 72px;
+  gap: var(--sp-4);
+  align-items: center;
+  margin-bottom: var(--sp-16);
+}
+.attachment-waveform i { flex: 1; border-radius: var(--r-full); background: var(--accent); }
+.cm-chip:is(.cm-chip-audio, .cm-chip-video):is([role=button], :not(.is-static)) { cursor: pointer; }

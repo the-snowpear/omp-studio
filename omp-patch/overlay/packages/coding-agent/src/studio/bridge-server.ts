@@ -1,4 +1,5 @@
 import { capabilityVersion } from "./bridge-capabilities";
+import { StudioDomainError } from "./domain-error";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as net from "node:net";
@@ -9,6 +10,7 @@ import { isComputerWorkspaceQuery, type ComputerWorkspaceQuery } from "./compute
 import { SessionControlError } from "./services/session-control-service";
 import { setRuntimeLocale } from "./locale";
 import { forkGrantFailure } from "./services/fork-grants-service";
+import { STUDIO_RUNTIME_READY_TIMEOUT_MS } from "./generated/contracts/protocol";
 import type {
 	StudioForkGrantRequest,
 	StudioForkGrantResultMap,
@@ -19,6 +21,7 @@ import { StudioBridgeDispatcher } from "./bridge-dispatcher";
 import {
 	createChallengeProof,
 	encodeStudioFrame,
+	writeStudioReply,
 	parseStudioHelloRequest,
 	parseStudioRequest,
 	STUDIO_IMPLEMENTED_CAPABILITIES,
@@ -27,19 +30,21 @@ import {
 	StudioFrameDecoder,
 	StudioFrameError,
 	type StudioHelloResponse,
+	type StudioRequest,
+	type StudioReceipt,
 	stableImplementedManifestHash,
 } from "./bridge-protocol";
 import { StudioStateProjector } from "./state-projector";
 import type { StudioBridgeLifecycle, StudioHostRuntime } from "./studio-host-mode";
 
-const UPSTREAM_COMMIT = "a5f826f1852f60006122faf97da8a784dee50396";
+const UPSTREAM_COMMIT = "e3b95344b3f24c7bbe42c9e482b05419cd337a00";
 /**
  * Must match `omp-patch/patches/series.json` `patchsetVersion`. The Runtime
  * reports `${VERSION}-${PATCHSET_VERSION}` in its Studio Hello, and packaging
  * refuses to sign an artifact whose probed identity disagrees with the series,
  * so a stale value here fails the build (see `scripts/build-omp-host.mjs`).
  */
-const PATCHSET_VERSION = "studio.39";
+const PATCHSET_VERSION = "studio.2";
 
 /** Reads and interrupts must not wait for `core.prompt` to finish. Prompt holds
  *  `#dispatchQueue` for the whole turn, including 503 auto-retry backoff. */
@@ -212,7 +217,11 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 		try {
 			await listening.promise;
 			if (process.platform !== "win32") await fs.chmod(this.#endpoint, 0o600);
-			const snapshotTimeout = setTimeout(() => this.#firstSnapshot?.resolve("timeout"), this.#handshakeTimeoutMs);
+			// Cold discovery can delay the first snapshot beyond one socket's authentication window.
+			const snapshotTimeout = setTimeout(
+				() => this.#firstSnapshot?.resolve("timeout"),
+				STUDIO_RUNTIME_READY_TIMEOUT_MS,
+			);
 			try {
 				const outcome = await this.#firstSnapshot.promise;
 				if (outcome === "timeout") throw new Error("Studio Bridge initial snapshot timed out");
@@ -292,6 +301,7 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 		this.#sockets.add(socket);
 		const decoder = new StudioFrameDecoder();
 		let authenticated = false;
+		let replyParts = false;
 		const timeout = setTimeout(() => socket.destroy(), this.#handshakeTimeoutMs);
 		socket.once("close", () => {
 			clearTimeout(timeout);
@@ -435,16 +445,40 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 								});
 							continue;
 						}
-						const request = parseStudioRequest(frame.body);
+						let request: StudioRequest;
+						try {
+							request = parseStudioRequest(frame.body);
+						} catch (error) {
+							// Domain input errors occur after envelope validation. Leave malformed frames fatal.
+							if (!(error instanceof StudioDomainError)) throw error;
+							const { requestId, runtimeEpoch } = frame.body as StudioRequest;
+							if (runtimeEpoch !== runtime.runtimeEpoch) throw error;
+							const receipt: StudioReceipt = {
+								type: "studio.receipt",
+								requestId,
+								runtimeEpoch,
+								stateVersion: this.#projector!.stateVersion,
+								status: "rejected",
+								error: error.toProtocolError(),
+							};
+							socket.write(encodeStudioFrame(`receipt-rejected:${requestId}`, runtimeEpoch, receipt));
+							continue;
+						}
 						activeRequestId = request.requestId;
 						if (request.runtimeEpoch !== runtime.runtimeEpoch) throw new Error("Stale Runtime epoch");
-						if (request.operation.kind === "runtime.snapshot")
+						if (request.operation.kind === "runtime.snapshot") {
 							this.#timeTravelCapture = request.operation.timeTravelCapture === true;
+							replyParts = request.operation.replyParts === true;
+						}
 						const dispatch = () =>
 							dispatcher.dispatch(request, (frameId, body) => {
 								if (socket.destroyed || this.#authenticatedSocket !== socket) return;
-								socket.write(encodeStudioFrame(frameId, runtime.runtimeEpoch, body), () => {
-									if (body.type === "studio.snapshot") this.#firstSnapshot?.resolve("ready");
+								writeStudioReply(frameId, runtime.runtimeEpoch, body, replyParts, (frame, final) => {
+									if (socket.destroyed || this.#authenticatedSocket !== socket) return false;
+									if (final && body.type === "studio.snapshot") {
+										socket.write(frame, () => this.#firstSnapshot?.resolve("ready"));
+									} else socket.write(frame);
+									return true;
 								});
 							});
 						if (

@@ -153,7 +153,7 @@ export class StudioModelSystemTemplatesService {
 			if (operation.file !== null)
 				cfgSystemPromptTemplates.setEntry(this.session.settings, operation.pattern, operation.file);
 			await this.session.settings.flush();
-			await this.session.refreshBaseSystemPrompt();
+			await this.session.forceHeadFold();
 			return this.list(operation.sessionId);
 		}
 		const current = await this.file(operation.sessionId, operation.pattern);
@@ -177,7 +177,7 @@ export class StudioModelSystemTemplatesService {
 		} finally {
 			lock.release();
 		}
-		await this.session.refreshBaseSystemPrompt();
+		await this.session.forceHeadFold();
 		const saved = await this.file(operation.sessionId, operation.pattern);
 		return { pattern: saved.pattern, file: saved.file, version: saved.version, saved: true };
 	}

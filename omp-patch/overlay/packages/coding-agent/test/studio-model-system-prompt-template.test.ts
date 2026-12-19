@@ -104,7 +104,7 @@ describe("Studio per-model system prompt templates", () => {
 				await Bun.write(sibling, "OTHER");
 				cfgSystemPromptTemplates.setEntry(session.settings, "gpt-4o-mini", selected);
 				cfgSystemPromptTemplates.setEntry(session.settings, "other-model", sibling);
-				await session.refreshBaseSystemPrompt();
+				await session.forceHeadFold();
 				const modelsFile = tempDir.join("models.yml"),
 					modelsText = "providers: {}\nunknownStudioField: preserve\n";
 				await Bun.write(modelsFile, modelsText);

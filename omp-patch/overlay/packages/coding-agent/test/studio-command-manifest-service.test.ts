@@ -86,6 +86,66 @@ describe("WP-044 Studio command manifest", () => {
 		expect(JSON.stringify(result)).not.toContain("run the tests");
 	});
 
+	test("queued prompt templates and custom rewrites retain image order and an exact model selection", async () => {
+		const auth = createInMemoryAuthStorage();
+		const session = new AgentSession({
+			agent: new Agent({
+				initialState: {
+					model: getBundledModel("anthropic", "claude-sonnet-4-5")!,
+					systemPrompt: ["Fixture"],
+					tools: [],
+				},
+			}),
+			sessionManager: SessionManager.inMemory(),
+			settings: Settings.isolated(),
+			modelRegistry: new ModelRegistry(auth),
+			promptTemplates: [
+				{ name: "explain-attachment", source: "project", description: "Explain", content: "Explain $ARGUMENTS" },
+			],
+			customCommands: [
+				{
+					path: "rewrite.ts",
+					resolvedPath: "rewrite.ts",
+					source: "project",
+					command: {
+						name: "rewrite",
+						description: "Rewrite",
+						execute: async (_args, _ctx, text) => `Rewrite ${text}`,
+					},
+				},
+			],
+		});
+		const submit = spyOn(session, "prompt").mockImplementation(async () => true);
+		try {
+			const service = new StudioCommandManifestService(session);
+			await service.refresh();
+			const image = { type: "image", n: 1 } as const;
+			const model = { type: "model", selector: "test/exact", name: "my-choice", agent: "m3" } as const;
+			const images = [{ type: "image" as const, data: "YWJj", mimeType: "image/png" }];
+			for (const [name, streamingBehavior] of [
+				["explain-attachment", "followUp"],
+				["rewrite", "steer"],
+			] as const) {
+				const commandId = "prompt-template." + name;
+				expect(service.acceptsPrompt(commandId)).toBe(true);
+				await service.invoke(commandId, undefined, {
+					richText: ["input ", image, " ", model],
+					images,
+					streamingBehavior,
+				});
+				const [text, options] = submit.mock.calls.at(-1)!;
+				expect(text).toContain(name === "rewrite" ? "Rewrite input" : "Explain input");
+				expect(options).toMatchObject({ streamingBehavior, images, runCommands: false });
+				expect(options?.richText).toContainEqual(model);
+				expect(options?.richText).toContainEqual(image);
+			}
+		} finally {
+			submit.mockRestore();
+			await session.dispose();
+			auth.close();
+		}
+	});
+
 	test("a delayed custom command cannot submit its prompt into a replacement session", async () => {
 		using temp = TempDir.createSync("@studio-command-owner-");
 		const started = Promise.withResolvers<void>();

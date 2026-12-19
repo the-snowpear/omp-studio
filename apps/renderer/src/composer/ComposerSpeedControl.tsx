@@ -14,6 +14,8 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_SPEED } from "../preview/sessionOptionsPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import "./composerSpeed.css";
+import { speedLabels } from "./commandStatus";
+
 export function ComposerSpeedControl({
   client,
   sessionId,
@@ -66,6 +68,7 @@ export function ComposerSpeedControl({
     let revision = 0;
     let currentModel = modelSelector;
     let currentTier: StudioSpeed | undefined;
+    let preferred: StudioSpeed | undefined;
     const refresh = async () => {
       const read = ++revision;
       try {
@@ -77,9 +80,10 @@ export function ComposerSpeedControl({
     const unsubscribe = !preview && available && sessionId && client.subscribe ? client.subscribe({ scope: "runtime" }, event => {
       if (event.kind !== "snapshot" || event.snapshot.sessionId !== sessionId || !event.snapshot.model) return;
       const model = event.snapshot.model;
-      if (model.selector === currentModel && model.speed === currentTier) return;
+      if (model.selector === currentModel && model.speed === currentTier && model.preferredSpeed === preferred) return;
       currentModel = model.selector;
       currentTier = model.speed;
+      preferred = model.preferredSpeed;
       // Invalidate in-flight reads before another model's tier can land.
       revision++;
       writes.current++;
@@ -137,12 +141,6 @@ export function ComposerSpeedControl({
       }
     }
   }
-  const labels: Record<StudioSpeed, string> = {
-    normal: "Normal",
-    fast: "Fast",
-    ultrafast: "Ultrafast",
-    slow: "Slow",
-  };
   const panel = (
     <div className="composer-speed">
       <label className="composer-speed-row">
@@ -164,7 +162,7 @@ export function ComposerSpeedControl({
         >
           {(speed?.supported ?? ["normal"]).map((value) => (
             <option key={value} value={value}>
-              {labels[value]}
+              {speedLabels[value]}
             </option>
           ))}
         </AppSelect>
@@ -174,6 +172,9 @@ export function ComposerSpeedControl({
           ? "仅列出当前模型支持的档位；高优先级请求可能增加用量费用。"
           : "Only supported tiers are shown. Higher-priority requests may cost more."}
       </p>
+      {speed?.preferred === "ultrafast" && speed.selected === "fast" && (
+        <p role="status" className="muted">{zh ? "当前模型使用 Fast。切换到支持 Ultrafast 的模型时会恢复该偏好。" : "This model uses Fast. Your Ultrafast preference resumes on a supported model."}</p>
+      )}
       {speed?.usageLimit ? (
         <p role="status" className="am-desc">
           {speed.usageLimit.stage === "wrap_up"
@@ -199,7 +200,7 @@ export function ComposerSpeedControl({
             {zh
               ? "此 Slow 策略作用于原生全局配置，确认切换到"
               : "This Slow policy changes native global configuration. Switch to"}{" "}
-            {labels[confirm]}?
+            {speedLabels[confirm]}?
           </p>
           <button
             className="btn small primary"
@@ -229,7 +230,7 @@ export function ComposerSpeedControl({
     event.currentTarget.querySelector("summary")?.focus();
   }}>
     <summary className="icon-btn small" data-marker="none" aria-label={title}
-      data-tip={selected ? title + " · " + labels[selected] : title}>
+      data-tip={selected ? title + " · " + speedLabels[selected] : title}>
       <Icon name={selected === "slow" ? "clock" : "zap"} extra="sm" />
     </summary>
     {/* AppSelect portals into its nearest dialog, keeping option presses inside the tool. */}

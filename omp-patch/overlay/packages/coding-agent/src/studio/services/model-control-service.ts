@@ -1,3 +1,4 @@
+import { currentSessionSpeed, preferredSessionSpeed } from "./session-speed";
 import { StudioDomainError } from "../domain-error";
 import { cfgTaskAgentModelOverrides } from "../../task/settings";
 import { splitCliModelSpeed } from "../../config/model-resolver";
@@ -32,6 +33,7 @@ export interface StudioModelState {
 	/** What the operator selected: a concrete level or `auto`. */
 	configuredThinking?: string;
 	speed?: "normal" | "fast" | "ultrafast" | "slow";
+	preferredSpeed?: "ultrafast" | "fast";
 }
 
 type PendingSessionPreference = {
@@ -224,22 +226,16 @@ export class StudioModelControlService {
 
 	#identity(model: Model): StudioModelState {
 		const speed = this.#pending?.speed;
+		const preferred = speed ? undefined : preferredSessionSpeed(this.session);
 		return {
 			selector: `${model.provider}/${model.id}`,
 			provider: model.provider,
 			id: model.id,
+			...(preferred && { preferredSpeed: preferred }),
 			...(speed
 				? { speed: speed === "std" ? ("normal" as const) : speed }
-				: typeof this.session.isFastModeEnabled === "function"
-					? {
-							speed: this.session.isUltrafastModeEnabled?.()
-								? ("ultrafast" as const)
-								: this.session.isFastModeEnabled()
-									? ("fast" as const)
-									: this.session.isSlowModeEnabled?.()
-										? ("slow" as const)
-										: ("normal" as const),
-						}
+				: typeof this.session.isFastModeActive === "function"
+					? { speed: currentSessionSpeed(this.session) }
 					: {}),
 		};
 	}

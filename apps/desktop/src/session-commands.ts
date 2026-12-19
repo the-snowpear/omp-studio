@@ -1,7 +1,7 @@
 import type { SessionWorktreeResultMap, SessionResumePreparation } from "@omp-studio/studio-protocol";
 import { type PortableExport, type SessionPortabilityStatus } from "@omp-studio/studio-protocol";
 import { type SessionExportResult, type SessionExportStatus } from "@omp-studio/studio-protocol";
-import { type MediaDetail, isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, isUpgradeOperationKind, UPGRADE_OPERATION_KINDS } from "@omp-studio/studio-protocol";
+import { changedSessionBranch, type MediaDetail, isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, isUpgradeOperationKind, UPGRADE_OPERATION_KINDS } from "@omp-studio/studio-protocol";
 import type { RuntimeMediaFiles } from "./runtime-media-files.js";
 import { isEvaluationOperationKind, isModelServicesKind, MODEL_SERVICES_COMMAND_KINDS, type ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { ProcessCaptureResult, ProcessDiagnosticsStatus } from "@omp-studio/studio-protocol";
@@ -29,7 +29,6 @@ import type {
   StudioPlanSaveAndQuitResult,
   StudioRuntimeSettingsGetResult,
   StudioRuntimeSettingsSetResult,
-  SessionTreeCommandOutcome,
   WorkspaceId,
 } from "@omp-studio/client-contract";
 
@@ -61,7 +60,9 @@ const LIVE_TURN_OPERATION_KINDS = new Set<StudioOperation["kind"]>([
   "session.taskModel.set",
   "mode.plan.enter",
   "mode.plan.exit",
+  "mode.precise.enter",
   "mode.vibe.enter",
+  "mode.precise.exit",
   "mode.vibe.exit",
   "goal.create",
   "goal.drop",
@@ -730,14 +731,10 @@ export function createDesktopSemanticCommands(options: {
       });
       if (receipt.status !== "completed" && mediaDirectory && grants.length) await options.mediaFiles?.releaseInputs(mediaDirectory, grants);
       throwIfNotCompleted(receipt);
-      if (operation.kind === "session.tree.navigate" || operation.kind === "session.rewind.execute" || operation.kind === "session.rewind.undo") {
-        const outcome = receipt.result as SessionTreeCommandOutcome | undefined;
-        if (outcome?.cancelled !== true && outcome?.aborted !== true) {
-          // Clear the source branch before any asynchronous identity work or the
-          // command receipt can let a consumer reopen/replay the conversation.
-          session.controller.resetConversationReplay(snapshot.sessionId, requestId);
-          options.catalog.notifyMutated?.({ sessionId: snapshot.sessionId, reason: "branches" });
-        }
+      if (changedSessionBranch(operation.kind, receipt.result)) {
+        // Clear the source branch before asynchronous identity work or receipts allow conversation replay.
+        session.controller.resetConversationReplay(snapshot.sessionId, requestId);
+        options.catalog.notifyMutated?.({ sessionId: snapshot.sessionId, reason: "branches" });
       }
       // New fork receipts name a separate clone; the source Worker stays bound
       // and can keep streaming. Older Runtimes really change their identity and
@@ -875,6 +872,10 @@ export function createDesktopSemanticCommands(options: {
           result: carried.result ?? { consumed: true },
         };
       }
+      if (operation.kind === "core.abort" && operation.withdraw) {
+        const withdrawn = (receipt.result as { withdrawn?: import("@omp-studio/studio-protocol").SessionEditorRestore } | undefined)?.withdrawn;
+        return withdrawn ? { snapshot: latest, withdrawn } : latest;
+      }
       if (operation.kind === "session.tree.navigate"
         || operation.kind === "session.fork" || operation.kind === "session.rewind.execute" || operation.kind === "session.rewind.undo") {
         if (operation.kind === "session.fork") {
@@ -894,12 +895,11 @@ export function createDesktopSemanticCommands(options: {
         // `branchToken` exists only here: it is never republished on
         // `btw.changed`, so losing it means the answer can no longer be
         // branched even though it completed.
-        const carried = (receipt.result ?? {}) as { ephemeralId?: unknown; branchToken?: unknown };
-        if (typeof carried.ephemeralId !== "string" || typeof carried.branchToken !== "string") {
-          throw new StudioHostError("INTERNAL_ERROR", "Runtime did not return a BTW authorization");
-        }
+        const carried = receipt.result as import("@omp-studio/client-contract").BtwAskOutcome;
         return {
           snapshot: latest,
+          ...(carried.topicId && { topicId: carried.topicId }),
+          ...(carried.queued && { queued: true }),
           ephemeralId: carried.ephemeralId,
           branchToken: carried.branchToken,
           status: "running" as const,

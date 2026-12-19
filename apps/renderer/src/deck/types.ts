@@ -1,4 +1,5 @@
 export type DeckAskOption = {
+  readonly icon?: string;
   readonly label: string;
   readonly description?: string;
   readonly preview?: string;

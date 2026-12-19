@@ -97,9 +97,9 @@ export function decodeModelCatalog(value: unknown): ModelCatalogDocument {
       if (values[field] !== undefined && (!Number.isSafeInteger(values[field]) || values[field]! <= 0)) throw new Error(`Invalid catalog ${field}`);
     }
     if (values.contextWindow !== undefined && values.maxContextWindow !== undefined && values.maxContextWindow < values.contextWindow) throw new Error("Invalid catalog extended context window");
-    if (values.reasoning !== undefined && typeof values.reasoning !== "boolean") throw new Error("Invalid catalog reasoning");
-    if (values.image !== undefined && typeof values.image !== "boolean") throw new Error("Invalid catalog image");
-    if (values.tools !== undefined && typeof values.tools !== "boolean") throw new Error("Invalid catalog tools");
+    for (const field of ["reasoning", "image", "audio", "tools"] as const) {
+      if (values[field] !== undefined && typeof values[field] !== "boolean") throw new Error(`Invalid catalog ${field}`);
+    }
     if (values.cost !== undefined) {
       if (!values.cost || typeof values.cost !== "object" || Array.isArray(values.cost)) throw new Error("Invalid catalog cost");
       for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) {

@@ -46,6 +46,11 @@ export function readRichClipboard(data: Pick<DataTransfer, "getData">, sessionId
           return [{ type: "secret", id: part.id, ...(typeof part.n === "number" ? { n: part.n } : {}), ...(part.ephemeral === true ? { ephemeral: true } : {}) }];
         case "md": return typeof part.data === "string" ? [{ type: "md", data: part.data }] : [];
         case "paste": return [{ type: "paste", n: Number(part.n) || 1, wrapped: part.wrapped === true, content: read(part.content, depth + 1) }];
+        case "audio": {
+          const n = Number(part.n) || 1;
+          if (!sessionId || envelope.sessionId !== sessionId || typeof part.link !== "string") return [`$$AUD${part.ref ?? n}$$`];
+          return [{ type: "audio", n, link: part.link }];
+        }
         case "image": case "video": {
           const media = { type: part.type, n: Number(part.n) || 1,
             ...(typeof part.ref === "number" ? { ref: part.ref } : {}), ...(typeof part.link === "string" && part.link ? { link: part.link } : {}) } as const;

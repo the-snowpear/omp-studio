@@ -602,6 +602,7 @@ export type ModelApiKind =
   | "openrouter-video"
   | "openai-speech"
   | "xai-tts"
+  | "xiaomi-tts"
   | "openai-transcriptions"
   | "openai-embeddings";
 
@@ -699,6 +700,7 @@ export interface ModelOverridePatch extends ModelRequestOptions {
   readonly contextWindow?: number;
   readonly maxTokens?: number;
   readonly reasoning?: boolean;
+  readonly audio?: boolean;
   readonly image?: boolean;
   readonly tools?: boolean;
   readonly cost?: ModelCostMeta;
@@ -715,6 +717,7 @@ export interface ModelOverridePatch extends ModelRequestOptions {
 
 /** One model row under a provider. Safe display facts only. */
 export interface ModelExecutionMetadata {
+  readonly input?: readonly ("text" | "image" | "audio")[];
   readonly intelligenceScore?: number;
   readonly extraBodySupported?: boolean;
   readonly snapcompactShape?: import("./model-adaptation.js").SnapcompactShape;
@@ -738,6 +741,7 @@ export interface ModelCatalogEntry extends ModelExecutionMetadata, ModelRequestO
   readonly contextWindow?: number;
   readonly maxTokens?: number;
   readonly image: boolean;
+  readonly audio?: boolean;
   readonly reasoning: boolean;
   readonly tools: boolean;
   readonly cost?: ModelCostMeta;
@@ -846,7 +850,6 @@ export interface AvailableModelRecord extends ModelExecutionMetadata {
   readonly thinkingConfig?: RuntimeModelThinking | null;
   readonly source?: "registry";
   readonly providerType?: string;
-  readonly input?: readonly ("text" | "image")[];
   readonly supportsComputerUse?: boolean;
   readonly hostedImage?: boolean;
   readonly imageCountBudget?: number;
@@ -1310,6 +1313,7 @@ export interface ModelDiscoveryModel {
   readonly contextWindow?: number;
   readonly maxTokens?: number;
   readonly reasoning?: boolean;
+  readonly audio?: boolean;
   readonly image?: boolean;
   readonly tools?: boolean;
   readonly cost?: ModelCostMeta;

@@ -13,7 +13,7 @@ import type {
   RuntimeProbeResult,
   StudioHelloResponse,
 } from "@omp-studio/studio-protocol";
-import { FULL_PARITY_REQUIRED_CAPABILITIES, STUDIO_PROTOCOL_VERSION } from "@omp-studio/studio-protocol";
+import { FULL_PARITY_REQUIRED_CAPABILITIES, STUDIO_PROTOCOL_VERSION, STUDIO_RUNTIME_READY_TIMEOUT_MS } from "@omp-studio/studio-protocol";
 import { StudioBridgeClient, StudioBridgeHandshakeError, StudioBridgeRequestError } from "./bridge-client.js";
 import {
   createBridgeBootstrap,
@@ -56,14 +56,6 @@ export type RuntimeProbeFailureCode =
   | "PROCESS_CRASHED"
   | "SMOKE_FAILED"
   | "SHUTDOWN_FAILED";
-
-/**
- * Probe budget. A cold first launch pays for page-faulting a ~150 MB
- * single-file executable, on-access virus scanning and the Runtime's own
- * first-run config creation, so the budget matches the build-time identity
- * probe in `scripts/runtime-artifact.mjs` instead of a warm-machine guess.
- */
-const DEFAULT_PROBE_TIMEOUT_MS = 30_000;
 
 const DEFAULT_PROBE_ATTEMPTS = 2;
 
@@ -471,7 +463,7 @@ export async function resolveRuntime(
     arch,
     workspaceDirectory: environment.workspaceDirectory ?? tmpdir(),
     supportedProtocolVersions,
-    probeTimeoutMs: environment.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
+    probeTimeoutMs: environment.probeTimeoutMs ?? STUDIO_RUNTIME_READY_TIMEOUT_MS,
   };
   const attempts = Math.max(1, Math.trunc(environment.probeAttempts ?? DEFAULT_PROBE_ATTEMPTS));
   let outcome = await environment.probe.probe(probeContext);

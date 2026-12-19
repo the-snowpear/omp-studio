@@ -29,6 +29,7 @@ const TrayContext = createContext<TrayApi | null>(null);
 
 function groupTitle(group: TrayGroup, zh: boolean): string {
   switch (group) {
+    case "session": return zh ? "会话" : "Session";
     case "recovery": return zh ? "恢复" : "Recovery";
     case "activity": return zh ? "后台任务" : "Background";
     case "submitted": return zh ? "已提交" : "Submitted";
@@ -39,6 +40,7 @@ function groupTitle(group: TrayGroup, zh: boolean): string {
 /** 面板标题用全称，计数标签用短称。 */
 function groupLongTitle(group: TrayGroup, zh: boolean): string {
   switch (group) {
+    case "session": return zh ? "会话提示" : "Session notices";
     case "recovery": return zh ? "发送恢复" : "Message recovery";
     case "activity": return zh ? "后台任务" : "Background tasks";
     case "submitted": return zh ? "已提交" : "Submitted";
@@ -48,6 +50,7 @@ function groupLongTitle(group: TrayGroup, zh: boolean): string {
 }
 const GROUP_ICON: Record<Exclude<TrayGroup, "activity">, IconName> = {
   recovery: "undo",
+  session: "layers",
   submitted: "queue",
   scheduled: "clock",
   drafts: "draft-pencil",

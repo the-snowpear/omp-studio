@@ -17,7 +17,40 @@ import { SessionControlService } from "../src/studio/services/session-control-se
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
 import { StudioRuntimeQueueService } from "../src/studio/services/runtime-queue-service";
+import { readSessionCapabilities } from "../src/studio/services/composer-mentions-service";
 import { type RuntimeQueueResult } from "../src/studio/runtime-queue-protocol";
+
+test("cancel only the advertised next-turn compaction, reject a stale branch", () => {
+	let leaf = "a";
+	let cancelled = false;
+	const session = {
+		sessionId: "s",
+		sessionManager: { getLeafId: () => leaf },
+		model: { provider: "local", id: "smol" },
+		getQueuedMessageEntries: () => [],
+		getPendingColdCompaction: () =>
+			cancelled
+				? undefined
+				: {
+						method: "shake",
+						reason: "model-switch",
+						targetTokens: 6000,
+						contextTokens: 30000,
+						thresholdTokens: 24000,
+					},
+		cancelPendingColdCompaction: () => (cancelled = true),
+	} as unknown as AgentSession;
+	const queue = new StudioRuntimeQueueService(session);
+	const before = readSessionCapabilities(session).pendingCompaction!;
+	expect(before).toMatchObject({ method: "shake", reason: "model-switch", targetTokens: 6000 });
+	leaf = "b";
+	expect(() => queue.execute({ kind: "session.compaction.cancel", sessionId: "s", id: before.id })).toThrow("changed");
+	expect(cancelled).toBe(false);
+	const current = readSessionCapabilities(session).pendingCompaction!;
+	queue.execute({ kind: "session.compaction.cancel", sessionId: "s", id: current.id });
+	expect(readSessionCapabilities(session).pendingCompaction).toBeUndefined();
+	expect(session.model?.id).toBe("smol");
+});
 
 test("identity-based edits and promotion retain the exact duplicate's image companions without replay", async () => {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "studio-queue-"));

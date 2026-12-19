@@ -1,6 +1,7 @@
+import { cfgSteeringTarget, usageItems } from "../../modes/settings";
 import { UnifiedMentionEngine } from "../../autocomplete/mentions/engine";
 import { FilesMentionSource } from "../../autocomplete/mentions/sources/files";
-import { HistoryMentions } from "../../autocomplete/mentions/sources/sessions";
+import { ChatMentionSource } from "../../autocomplete/mentions/sources/chat";
 import { isAbsoluteFileMentionPath } from "../../utils/file-mentions";
 import { mentionedPrelude } from "../../eval/mentionable-preludes";
 import type { AgentSession } from "../../session/agent-session";
@@ -10,13 +11,24 @@ import type {
 	ComposerMentionResult,
 } from "../generated/contracts/composer-mentions";
 import type { SessionEnabledCapabilities } from "../generated/contracts/state";
+import { pendingCompaction, unansweredPromptId, unsavedPresetEdits } from "./session-notices";
 
-export function readSessionCapabilities(session: AgentSession): SessionEnabledCapabilities {
+export function readSessionCapabilities(session: AgentSession, activePromptId?: string): SessionEnabledCapabilities {
 	const tools = session.studioToolSession;
 	const preludes = session.getEvalPreludes?.() ?? [];
 	const servers = tools?.mcpServers;
 	const integrations = tools?.mcpManager?.listServers().filter(row => !servers || servers.includes(row.name));
+	const pending = pendingCompaction(session);
+	const withdrawablePromptId = session.isStreaming ? (activePromptId ?? unansweredPromptId(session)) : undefined;
+	const unsavedPreset = unsavedPresetEdits(session.settings?.sessionModelPreset);
 	return {
+		...(pending && { pendingCompaction: pending }),
+		...(withdrawablePromptId && { withdrawablePromptId }),
+		...(session.settings && {
+			...(unsavedPreset && { unsavedPreset }),
+			steeringTarget: cfgSteeringTarget.get(session.settings),
+			usageItems: [...usageItems(session.settings)],
+		}),
 		browser: { active: preludes.some(row => row.name === "browser") },
 		computer: { active: preludes.some(row => row.name === "computer") },
 		...(integrations
@@ -45,14 +57,12 @@ export class StudioComposerMentions {
 		const getBasePath = () => session.sessionManager.getCwd();
 		const getCurrentSessionId = () => session.sessionId;
 		const history = session.isChatMode
-			? new HistoryMentions({ getCwd: getBasePath, getCurrentSessionId })
+			? new ChatMentionSource({ getCwd: getBasePath, getCurrentSessionId, mesh: () => undefined })
 			: undefined;
 		this.#engine = new UnifiedMentionEngine({
 			getBasePath,
 			getCurrentSessionId,
-			sources: history
-				? [new FilesMentionSource({ getBasePath }), Object.assign(history, { id: "chat" as const, label: "Chat" })]
-				: undefined,
+			sources: history ? [new FilesMentionSource({ getBasePath }), history] : undefined,
 			integrations: {
 				manager: () => session.studioToolSession?.mcpManager,
 				servers: () => session.studioToolSession?.mcpServers,

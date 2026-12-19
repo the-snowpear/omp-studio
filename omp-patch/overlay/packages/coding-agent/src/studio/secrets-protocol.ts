@@ -1,79 +1,10 @@
-/** Overlay-pure: this module is also loaded by the artifact builder without vendor. */
-export type StudioRichTextAtom =
-	| {
-			readonly type: "secret";
-			readonly id: string;
-			readonly n?: number;
-			readonly ephemeral?: boolean;
-			readonly ref?: string;
-	  }
-	| (({ readonly type: "image" } | { readonly type: "video" }) & {
-			readonly n: number;
-			readonly ref?: number;
-			readonly dims?: { readonly w: number; readonly h: number };
-			readonly blob?: string;
-			readonly link?: string;
-	  })
-	| {
-			readonly type: "paste";
-			readonly n: number;
-			readonly ref?: number;
-			readonly content: StudioRichText;
-			readonly wrapped?: boolean;
-	  }
-	| { readonly type: "model"; readonly selector: string; readonly agent?: string; readonly name: string }
-	| { readonly type: "skill"; readonly name: string; readonly path?: string }
-	| {
-			readonly type: "mention";
-			readonly url: string;
-			readonly category: string;
-			readonly label: string;
-			readonly fallbackLabel?: string;
-			readonly agent?: string;
-	  };
-export type StudioRichTextPart = string | { readonly type: "md"; readonly data: string } | StudioRichTextAtom;
-export type StudioRichText = StudioRichTextPart | readonly StudioRichText[];
-export type SecretAtom = {
-	readonly kind: "secret";
-	readonly id: string;
-	readonly n?: number;
-	readonly ephemeral?: boolean;
-	readonly ref?: string;
-};
-export type SecretsOperation =
-	| { kind: "secrets.session.list"; sessionId: string }
-	| { kind: "secrets.session.remove"; sessionId: string; ref: number | string }
-	| { kind: "secrets.detectPaste"; sessionId: string; text: string }
-	| { kind: "secrets.register"; sessionId: string; atom?: SecretAtom; value?: string; name?: string }
-	| { kind: "secrets.listMeta"; sessionId: string; optIn?: boolean }
-	| { kind: "secrets.remove"; sessionId: string; id: string }
-	| { kind: "secrets.activate"; sessionId: string; id: string }
-	| {
-			kind: "richText.submit";
-			clientSubmissionId?: string;
-			literal?: true;
-			sessionId: string;
-			mode: "prompt" | "steer" | "followUp";
-			text: string;
-			richText: readonly StudioRichTextPart[];
-			images?: readonly (
-				| { type: "image"; mimeType: string; data: string }
-				| import("./generated/contracts/commands").StagedPromptImage
-			)[];
-	  };
-export const SECRETS_KINDS = [
-	"secrets.session.list",
-	"secrets.session.remove",
-	"secrets.detectPaste",
-	"secrets.register",
-	"secrets.listMeta",
-	"secrets.remove",
-	"secrets.activate",
-	"richText.submit",
-] as const;
-export const SENSITIVE_OPERATION_KINDS = SECRETS_KINDS.filter(
-	kind => kind !== "richText.submit" && kind !== "secrets.session.remove",
-);
+import type { SecretAtom } from "./generated/contracts/secrets";
+export * from "./generated/contracts/secrets";
+export type {
+	RichText as StudioRichText,
+	RichTextAtom as StudioRichTextAtom,
+	RichTextPart as StudioRichTextPart,
+} from "./generated/contracts/conversation";
 
 /* Detach sensitive material at admission, before the generic dispatcher computes
  * replay signatures. The weak key is the exact admitted operation; nothing can
@@ -110,6 +41,7 @@ export function checkRichText(input: unknown, depth = 0): void {
 			return;
 		case "image":
 		case "video":
+		case "audio":
 			if (!Number.isSafeInteger(atom.n) || Number(atom.n) < 1) throw new Error("Invalid media reference");
 			return;
 		case "md":

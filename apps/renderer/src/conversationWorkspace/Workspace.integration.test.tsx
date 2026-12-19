@@ -1148,12 +1148,17 @@ describe("conversation windows", () => {
     expect(document.querySelectorAll(".topbar")).toHaveLength(1);
     expect(document.querySelector<HTMLElement>(".cw-shared-conversationTitle")?.dataset.conversationOwner).toBe(floating.querySelector<HTMLElement>(".cw-document")!.dataset.conversationDocument);
     await new Promise(resolve => setTimeout(resolve, 0));
+    const workbenchWidth = vi.spyOn(document.querySelector<HTMLElement>(".cw-workbench")!, "clientWidth", "get").mockReturnValue(700);
+    const workspace = document.querySelector<HTMLElement>(".conversation-workspace")!;
+    const preferredWidth = workspace.style.getPropertyValue("--panel-w");
     const wasSideOpen = document.querySelector("#sidePanel")!.classList.contains("open");
     fireEvent.click(document.querySelector(".topbar [data-dock-entry=right]")!);
     expect(document.querySelector("#sidePanel")?.classList.contains("open")).toBe(!wasSideOpen);
     if (wasSideOpen) fireEvent.click(document.querySelector(".topbar [data-dock-entry=right]")!);
     expect(document.querySelector("#sidePanel")?.classList.contains("open")).toBe(true);
-    vi.spyOn(document.querySelector<HTMLElement>(".cw-workbench")!, "clientWidth", "get").mockReturnValue(1400);
+    expect(document.querySelector("#spResizer")?.getAttribute("aria-valuenow")).toBe("360");
+    expect(workspace.style.getPropertyValue("--panel-w")).toBe(preferredWidth);
+    workbenchWidth.mockReturnValue(1400);
     fireEvent.keyDown(document.querySelector("#spResizer")!, { key: "End" });
     expect(document.querySelector("#spResizer")?.getAttribute("aria-valuenow")).toBe("840");
     expect(document.querySelector("#spResizer")?.getAttribute("aria-valuemax")).toBe("840");

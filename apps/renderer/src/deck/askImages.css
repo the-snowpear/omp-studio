@@ -40,7 +40,6 @@
 .ask-input-box .chip-composer-editor[data-empty="true"]:before { left: 0; right: 0; top: 3px; }
 .ask-field--note .chip-composer-editor { min-height: 48px; }
 .ask-input-box .cm-thumbs { padding: var(--sp-6) 0 var(--sp-8); max-height: none; transition: none; }
-.ask-input-box .cm-mention { display: none; }
 .ask-input-box[data-disabled="true"] .chip-composer-editor { opacity: 0.5; cursor: not-allowed; }
 .ask-input-box[data-disabled="true"] :is(.cm-thumb-remove, .cm-chip-x) { opacity: 0.35; pointer-events: none; }
 .ask-field-tools { position: absolute; top: 5px; right: 5px; display: flex; }

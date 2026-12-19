@@ -12,6 +12,7 @@ export interface FormOptionNote {
 	question: string;
 	option: string;
 	value?: string | boolean;
+	unchosen?: boolean;
 	text: string;
 	images?: Array<{ type: "image"; data: string; mimeType: string }>;
 }
@@ -62,6 +63,7 @@ export interface InteractionFormCard {
 	blocks: InteractionFormBlock[];
 }
 export interface InteractionForm {
+	acceptUnchosenNotes?: boolean;
 	declinable?: boolean;
 	acceptImages?: boolean;
 	sections: Array<{ title: FormSpan[]; blocks: InteractionFormBlock[]; fieldset: boolean }>;

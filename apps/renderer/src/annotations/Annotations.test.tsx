@@ -32,12 +32,12 @@ afterEach(() => {
   history.replaceState(null, "", originalUrl);
 });
 const defaultCapture: AnnotationCapture = { kind: "quote", label: "Source", text: "first\nsecond\n" };
-function Surface({ preview, client, insert, source = defaultCapture }: {
-  preview: boolean; client: StudioClient; insert: (text: string) => void; source?: AnnotationCapture;
+function Surface({ preview, client, insert, source = defaultCapture, language = "zh" }: {
+  preview: boolean; client: StudioClient; insert: (text: string) => void; source?: AnnotationCapture; language?: "zh" | "en";
 }) {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
   const [store] = useState(() => new DockStore(null));
-  return <I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled><DockProvider definitions={WORKBENCH_PANELS} store={store}><div className="adaptive-workbench" /><AnnotationsProvider client={client} workspaceId="w" sessionId="s" runtimeSessionId="s" onInsert={insert}>
+  return <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><DockProvider definitions={WORKBENCH_PANELS} store={store}><div className="adaptive-workbench" /><AnnotationsProvider client={client} workspaceId="w" sessionId="s" runtimeSessionId="s" onInsert={insert}>
     <AnnotationButton source={source} />
     <AnnotationButton source={{ kind: "quote", label: "Second source", text: "other snapshot" }} label="标注另一份来源" />
     <AnnotationButton label="打开标注窗口" />
@@ -74,13 +74,13 @@ function addNote(text: string) {
 }
 function realClient(stale = false) {
   const requests = new Map<string, { name: string; input: Record<string, unknown> }>(); let next = 0;
-  const source = { id: "source", kind: "quote", label: "Source", text: "first\nsecond\n", version: "sha256:" + "0".repeat(64), sessionId: "s" };
+  const source = { id: "source", version: "sha256:" + "0".repeat(64), sessionId: "s" };
   const command = vi.fn(async (name: string, input: Record<string, unknown>) => {
     const requestId = "r" + ++next; requests.set(requestId, { name, input }); return { requestId, status: "accepted", commandName: name };
   });
   const client = { command, subscribe: (filter: { requestId: string }, listener: (value: unknown) => void) => {
     const request = requests.get(filter.requestId)!;
-    const result = request.name === "annotations.capture" ? { source } : {
+    const result = request.name === "annotations.capture" ? { source: { ...source, ...request.input.source as AnnotationCapture } } : {
       prompt: stale && !request.input.allowStale ? "" : "Approved feedback", staleSources: stale ? [source.id] : [],
     };
     queueMicrotask(() => listener({ kind: "command.receipt", receipt: { status: "completed", requestId: filter.requestId, commandName: request.name, result: { result } } }));
@@ -88,6 +88,24 @@ function realClient(stale = false) {
   } } as unknown as StudioClient;
   return { client, command };
 }
+
+it.each([false, true])("relabels a captured reply in place without rewriting the snapshot or note (preview %s)", async preview => {
+  const { client } = realClient();
+  const source: AnnotationCapture = { kind: "message", label: "最近的回答", text: "Keep this reply" };
+  const page = (language: "zh" | "en") => <Surface preview={preview} client={client} insert={vi.fn()} source={source} language={language} />;
+  const view = render(page("zh"));
+  fireEvent.click(screen.getByRole("button", { name: "标注" }));
+  const note = await screen.findByLabelText("标注意见");
+  fireEvent.change(note, { target: { value: "保留这段文字" } });
+  const saved = localStorage.getItem("omp.annotations.v1:w:s");
+  for (const language of ["en", "zh"] as const) {
+    view.rerender(page(language));
+    const english = language === "en";
+    expect(document.querySelector(".annotation-document-title")?.textContent).toContain(english ? "Latest reply" : "最近的回答");
+    expect((screen.getByLabelText(english ? "Annotation note" : "标注意见") as HTMLTextAreaElement).value).toBe("保留这段文字");
+    expect(localStorage.getItem("omp.annotations.v1:w:s")).toBe(saved);
+  }
+});
 
 it("preview annotations support exact selection, edit, delete and repeated undo without Host writes", async () => {
   const client = { command: vi.fn() } as unknown as StudioClient; mount(true, client);

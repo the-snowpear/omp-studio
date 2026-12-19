@@ -1,8 +1,8 @@
 diff --git a/packages/agent/src/agent-loop.ts b/packages/agent/src/agent-loop.ts
-index 9320049981..67b002d501 100644
+index 01752bed4a..254fd2eb3f 100644
 --- a/packages/agent/src/agent-loop.ts
 +++ b/packages/agent/src/agent-loop.ts
-@@ -3332,6 +3332,9 @@ async function prepareToolCallDispatch(
+@@ -3429,6 +3429,9 @@ async function prepareToolCallDispatch(
  		if (tool && toolCall.name !== tool.name && toolCall.name !== tool.customWireName) {
  			toolCall.name = tool.name;
  		}
@@ -12,7 +12,7 @@ index 9320049981..67b002d501 100644
  		const entry: PreparedToolCall = { tool, args: toolCall.arguments as Record<string, unknown> };
  		prepared.set(toolCall.id, entry);
  		let argsForExecution = toolCall.arguments as Record<string, unknown>;
-@@ -3400,6 +3403,7 @@ async function prepareToolCallDispatch(
+@@ -3497,6 +3500,7 @@ async function prepareToolCallDispatch(
  			// Bake the revision into the message itself. On the streamed path this
  			// precedes every consumer snapshot, so there is exactly one version of
  			// the call anywhere downstream.
@@ -20,7 +20,7 @@ index 9320049981..67b002d501 100644
  			toolCall.arguments = beforeResult.args;
  			entry.args = revised;
  		}
-@@ -3571,6 +3575,7 @@ async function executeToolCalls(
+@@ -3668,6 +3672,7 @@ async function executeToolCalls(
  			handlesToolInterrupt: interruptible && tool?.handlesToolInterrupt === true,
  			signal: interruptible ? interruptibleSignal : nonInterruptibleSignal,
  			started: false,
@@ -28,7 +28,7 @@ index 9320049981..67b002d501 100644
  			result: undefined as AgentToolResult<any> | undefined,
  			isError: false,
  			skipped: false,
-@@ -3714,9 +3719,10 @@ async function executeToolCalls(
+@@ -3811,9 +3816,10 @@ async function executeToolCalls(
  	const emitToolResult = (record: (typeof records)[number], result: AgentToolResult<any>, isError: boolean): void => {
  		if (record.resultEmitted) return;
  		const { toolCall } = record;
@@ -40,7 +40,7 @@ index 9320049981..67b002d501 100644
  				toolCallId: toolCall.id,
  				toolName: toolCall.name,
  				args: record.args,
-@@ -3725,6 +3731,7 @@ async function executeToolCalls(
+@@ -3822,6 +3828,7 @@ async function executeToolCalls(
  		}
  		stream.push({
  			type: "tool_execution_end",
@@ -48,7 +48,7 @@ index 9320049981..67b002d501 100644
  			toolCallId: toolCall.id,
  			toolName: toolCall.name,
  			result,
-@@ -3733,6 +3740,7 @@ async function executeToolCalls(
+@@ -3830,6 +3837,7 @@ async function executeToolCalls(
  
  		const toolResultMessage: ToolResultMessage = {
  			role: "toolResult",
@@ -56,7 +56,7 @@ index 9320049981..67b002d501 100644
  			toolCallId: toolCall.id,
  			toolName: toolCall.name,
  			content: result.content,
-@@ -3821,13 +3829,22 @@ async function executeToolCalls(
+@@ -3918,13 +3926,22 @@ async function executeToolCalls(
  		}
  		const observableArgs = record.args;
  		record.started = true;
@@ -86,7 +86,7 @@ index 9320049981..67b002d501 100644
  
  		const toolSpan = startExecuteToolSpan(telemetry, {
  			tool,
-@@ -3875,8 +3892,10 @@ async function executeToolCalls(
+@@ -3972,8 +3989,10 @@ async function executeToolCalls(
  				// Wrapper-dispatched nested calls (for example a `bash` call
  				// running a mounted tool command) inherit the context, so their
  				// passive hook context joins this root call at the batch boundary.
@@ -97,7 +97,7 @@ index 9320049981..67b002d501 100644
  					index,
  					total: toolCalls.length,
  					toolCalls: toolCallInfos,
-@@ -3896,9 +3915,12 @@ async function executeToolCalls(
+@@ -3993,9 +4012,12 @@ async function executeToolCalls(
  					if (abortBeforeToolExecution()) return;
  					// Keep expanded secrets out of dispatch records and observer callbacks.
  					const privateArgs = prepareToolExecutionArguments
@@ -111,7 +111,7 @@ index 9320049981..67b002d501 100644
  					executionStarted = true;
  					rawResult = await tool.execute(
  						toolCall.id,
-@@ -3907,6 +3929,7 @@ async function executeToolCalls(
+@@ -4004,6 +4026,7 @@ async function executeToolCalls(
  						partialResult => {
  							const event: Extract<AgentEvent, { type: "tool_execution_update" }> = {
  								type: "tool_execution_update",
@@ -120,19 +120,19 @@ index 9320049981..67b002d501 100644
  								toolName: toolCall.name,
  								args: observableArgs,
 diff --git a/packages/agent/src/agent.ts b/packages/agent/src/agent.ts
-index a9163014f6..9a8bae4b1c 100644
+index ee2e85caf4..885e5367d6 100644
 --- a/packages/agent/src/agent.ts
 +++ b/packages/agent/src/agent.ts
 @@ -44,7 +44,7 @@ import {
+ 	steeringQueueState,
  	unpairedToolCallTail,
  } from "./agent-loop";
- import type { AppendOnlyContextManager } from "./append-only-context";
 -import { agentPauseGate } from "./pause";
 +import { agentPauseGate, type AgentPauseListener } from "./pause";
+ import lateToolResultPrompt from "./prompts/late-tool-result.md" with { type: "text" };
  import { filterProviderReplayMessages } from "./replay-policy";
- import { InheritedToolDescriptions } from "./inherited-tool-descriptions";
  import { SentToolDefinitions } from "./sent-tool-definitions";
-@@ -477,6 +477,17 @@ export class Agent {
+@@ -495,6 +495,17 @@ export class Agent {
  	get isPaused(): boolean {
  		return this.#isPaused && agentPauseGate.paused && !this.#abortController?.signal.aborted;
  	}
@@ -150,7 +150,7 @@ index a9163014f6..9a8bae4b1c 100644
  	#resolveRunningPrompt?: () => void;
  	#kimiApiFormat?: "openai" | "anthropic";
  	#preferWebsockets?: boolean;
-@@ -1966,7 +1977,7 @@ export class Agent {
+@@ -2177,7 +2188,7 @@ export class Agent {
  		this.#state.isStreaming = true;
  		this.#state.streamMessage = null;
  		this.#state.error = undefined;
@@ -159,7 +159,7 @@ index a9163014f6..9a8bae4b1c 100644
  
  		// Clear Cursor tool result buffer at start of each run
  		this.#cursorToolResultBuffer = [];
-@@ -2165,11 +2176,7 @@ export class Agent {
+@@ -2380,11 +2391,7 @@ export class Agent {
  			onTurnEndEmitted: () => {
  				requestModel = undefined;
  			},
@@ -172,7 +172,7 @@ index a9163014f6..9a8bae4b1c 100644
  			getToolChoice,
  			softToolRequirementState: this.#softToolRequirementState,
  			onToolChoiceRejected: () => {
-@@ -2447,7 +2454,7 @@ export class Agent {
+@@ -2669,7 +2676,7 @@ export class Agent {
  				this.#emit({ type: "agent_end", messages: [errorMsg] });
  			}
  		} finally {
@@ -182,10 +182,10 @@ index a9163014f6..9a8bae4b1c 100644
  			resolveRun?.();
  			if (this.#detachController === detachController) this.#detachController = undefined;
 diff --git a/packages/agent/src/compaction/openai.ts b/packages/agent/src/compaction/openai.ts
-index 0243532315..85da58d89a 100644
+index 969a7f3aec..56496c6504 100644
 --- a/packages/agent/src/compaction/openai.ts
 +++ b/packages/agent/src/compaction/openai.ts
-@@ -57,6 +57,7 @@ import {
+@@ -60,6 +60,7 @@ import {
  } from "@oh-my-pi/pi-ai/utils";
  import { captureOpenAIHttpError } from "@oh-my-pi/pi-ai/utils/openai-http";
  import { withResolvedHeaders } from "@oh-my-pi/pi-ai/utils/model-headers";
@@ -193,7 +193,7 @@ index 0243532315..85da58d89a 100644
  import { isBedrockOpenAIUrl } from "@oh-my-pi/pi-catalog/hosts";
  import {
  	applyCodexResidencyHeader,
-@@ -1065,6 +1066,9 @@ export async function requestOpenAiRemoteCompaction(
+@@ -1236,6 +1237,9 @@ export async function requestOpenAiRemoteCompaction(
  		}
  	}
  
@@ -203,7 +203,7 @@ index 0243532315..85da58d89a 100644
  	const response = await fetchImpl(endpoint, {
  		method: "POST",
  		headers,
-@@ -1074,12 +1078,17 @@ export async function requestOpenAiRemoteCompaction(
+@@ -1245,12 +1249,17 @@ export async function requestOpenAiRemoteCompaction(
  
  	if (!response.ok) {
  		const cause = await captureOpenAIHttpError(response);
@@ -227,7 +227,7 @@ index 0243532315..85da58d89a 100644
  		throw new ProviderHttpError(
  			`Remote compaction failed (${response.status} ${response.statusText})`,
  			response.status,
-@@ -1106,7 +1115,7 @@ export async function requestOpenAiRemoteCompaction(
+@@ -1277,7 +1286,7 @@ export async function requestOpenAiRemoteCompaction(
  			typeof item === "object" && item !== null ? (item as Record<string, unknown>).type : typeof item,
  		);
  		logger.warn("Remote compaction response missing compaction item", {
@@ -236,7 +236,7 @@ index 0243532315..85da58d89a 100644
  			model: model.id,
  			provider: model.provider,
  			rawOutputLength: rawOutput.length,
-@@ -1180,7 +1189,11 @@ export async function requestRemoteCompaction(
+@@ -1351,7 +1360,11 @@ export async function requestRemoteCompaction(
  	const replacement = await opts?.onPayload?.(body, opts.model, signal);
  	if (replacement !== undefined) body = replacement;
  
@@ -249,7 +249,7 @@ index 0243532315..85da58d89a 100644
  		method: "POST",
  		headers,
  		body: stringifyJson(body),
-@@ -1189,12 +1202,17 @@ export async function requestRemoteCompaction(
+@@ -1360,12 +1373,17 @@ export async function requestRemoteCompaction(
  
  	if (!response.ok) {
  		const errorText = await response.text().catch(() => "");
@@ -274,10 +274,10 @@ index 0243532315..85da58d89a 100644
  			`Remote compaction failed (${response.status} ${response.statusText})`,
  			response.status,
 diff --git a/packages/agent/src/types.ts b/packages/agent/src/types.ts
-index 0e257a4105..ba7db4494f 100644
+index da996ba7a5..8a91d47bf8 100644
 --- a/packages/agent/src/types.ts
 +++ b/packages/agent/src/types.ts
-@@ -753,6 +753,8 @@ export interface EarlierToolCall {
+@@ -770,6 +770,8 @@ export interface EarlierToolCall {
   * Batch/sequencing metadata for the tool call currently being processed.
   */
  export interface ToolCallContext {
@@ -286,7 +286,7 @@ index 0e257a4105..ba7db4494f 100644
  	batchId: string;
  	index: number;
  	total: number;
-@@ -1132,6 +1134,8 @@ export interface AgentTool<
+@@ -1149,6 +1151,8 @@ export interface AgentTool<
  	TDetails = any,
  	TTheme = unknown,
  > extends Tool<TParameters> {
@@ -295,7 +295,7 @@ index 0e257a4105..ba7db4494f 100644
  	// A human-readable label for the tool to be displayed in UI
  	label: string;
  	/**
-@@ -1320,7 +1324,32 @@ export type AgentEvent =
+@@ -1340,7 +1344,32 @@ export type AgentEvent =
  	| { type: "message_update"; message: AgentMessage; assistantMessageEvent: AssistantMessageEvent }
  	| { type: "message_end"; message: AgentMessage }
  	// Tool execution lifecycle
@@ -369,7 +369,7 @@ index fa3df6b208..cc976556ff 100644
   * Create an AuthStorage instance, using the broker when configured and falling
   * back to the local SQLite store otherwise. This is the single source of truth
 diff --git a/packages/ai/src/auth-broker/hybrid-store.ts b/packages/ai/src/auth-broker/hybrid-store.ts
-index 4d1f4052fd..154735ee9d 100644
+index 6e1bbd855a..9448abfeb9 100644
 --- a/packages/ai/src/auth-broker/hybrid-store.ts
 +++ b/packages/ai/src/auth-broker/hybrid-store.ts
 @@ -83,6 +83,10 @@ export class HybridAuthCredentialStore implements AuthCredentialStore, Credentia
@@ -384,10 +384,10 @@ index 4d1f4052fd..154735ee9d 100644
  		this.#broker.close();
  		this.#local.close();
 diff --git a/packages/ai/src/auth/pool.ts b/packages/ai/src/auth/pool.ts
-index c2d9c988cc..884a0425ed 100644
+index ad46c63bd0..1595072327 100644
 --- a/packages/ai/src/auth/pool.ts
 +++ b/packages/ai/src/auth/pool.ts
-@@ -138,6 +138,10 @@ export class CredentialPool implements CredentialsApi {
+@@ -140,6 +140,10 @@ export class CredentialPool implements CredentialsApi {
  		return this.#closed;
  	}
  
@@ -399,11 +399,11 @@ index c2d9c988cc..884a0425ed 100644
  	get generation(): number {
  		this.#syncPause();
 diff --git a/packages/ai/src/auth/sqlite-credential-store.ts b/packages/ai/src/auth/sqlite-credential-store.ts
-index 583413ad5d..a77e53f004 100644
+index 439d746dc8..dc24309586 100644
 --- a/packages/ai/src/auth/sqlite-credential-store.ts
 +++ b/packages/ai/src/auth/sqlite-credential-store.ts
-@@ -753,6 +753,10 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
- 		if (options.encrypt === false && sealedRows && this.#cipher) this.#unseal(this.#cipher);
+@@ -778,6 +778,10 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
+ 		this.#sealedIdentityKeysPending = false;
  	}
  
 +	get localEncryptionEnabled(): boolean {
@@ -414,10 +414,10 @@ index 583413ad5d..a77e53f004 100644
  	#unseal(cipher: CredentialCipher): void {
  		this.#db
 diff --git a/packages/ai/src/auth/store.ts b/packages/ai/src/auth/store.ts
-index a86a4ad452..2fee9a9a84 100644
+index cbda49bfec..0e00fbd375 100644
 --- a/packages/ai/src/auth/store.ts
 +++ b/packages/ai/src/auth/store.ts
-@@ -273,7 +273,10 @@ export interface AuthCredentialStore
+@@ -280,7 +280,10 @@ export interface AuthCredentialStore
  		Partial<CredentialBlockStore>,
  		Partial<CredentialRefreshLeaseStore>,
  		Partial<UsageLedgerStore>,
@@ -430,7 +430,7 @@ index a86a4ad452..2fee9a9a84 100644
  /** Narrow stores that can durably lease the specified credential. */
  export function hasRefreshLeases(
 diff --git a/packages/ai/src/auth/types.ts b/packages/ai/src/auth/types.ts
-index 762a38f313..541d810a17 100644
+index 65faaa4094..601fe652ae 100644
 --- a/packages/ai/src/auth/types.ts
 +++ b/packages/ai/src/auth/types.ts
 @@ -938,6 +938,8 @@ export interface CredentialSource {
@@ -443,10 +443,10 @@ index 762a38f313..541d810a17 100644
  	readonly generation: number;
  	/** Subscribe to credential snapshot generation changes. */
 diff --git a/packages/ai/src/providers/anthropic.ts b/packages/ai/src/providers/anthropic.ts
-index 84b0d56c12..86c48c842d 100644
+index f55162bcbc..ad2a970929 100644
 --- a/packages/ai/src/providers/anthropic.ts
 +++ b/packages/ai/src/providers/anthropic.ts
-@@ -4104,7 +4104,7 @@ function buildParams(
+@@ -4200,7 +4200,7 @@ function buildParams(
  			);
  	const tools = suppressToolsForNone
  		? undefined
@@ -455,7 +455,7 @@ index 84b0d56c12..86c48c842d 100644
  			? convertTools(
  					toolPlan.tools,
  					isOAuthToken,
-@@ -4303,7 +4303,7 @@ function buildParams(
+@@ -4398,7 +4398,7 @@ function buildParams(
  	}
  	if (wantsAnthropicFastMode(model, options)) params.speed = "fast";
  
@@ -465,7 +465,7 @@ index 84b0d56c12..86c48c842d 100644
  		if (typeof toolChoice === "string") {
  			params.tool_choice = { type: toolChoice };
 diff --git a/packages/ai/src/providers/google-interactions.ts b/packages/ai/src/providers/google-interactions.ts
-index a1d99da5d2..a7153ef1e9 100644
+index f53e1907bd..58e64db29f 100644
 --- a/packages/ai/src/providers/google-interactions.ts
 +++ b/packages/ai/src/providers/google-interactions.ts
 @@ -22,6 +22,7 @@ import { requestGoogleAiUltraReconsent } from "../registry/oauth/google-ai-ultra
@@ -560,7 +560,7 @@ index a1d99da5d2..a7153ef1e9 100644
  	const error = parseInteractionsErrorBody(bodyText);
  	if (isScopeInsufficient(response.status, error, error?.message ?? bodyText)) await requestGoogleAiUltraReconsent();
  	return httpError(response.status, error, bodyText, response.headers, modelId);
-@@ -878,7 +896,9 @@ const streamGoogleInteractionsOnce = (
+@@ -906,7 +924,9 @@ const streamGoogleInteractionsOnce = (
  				}
  				transportOwnedStatus = AIError.isTransientStatus(response.status);
  				transportRetriedStatus = response.status === 503 || response.status === 504;
@@ -572,18 +572,18 @@ index a1d99da5d2..a7153ef1e9 100644
  			await notifyProviderResponse(options, response, model, response.headers.get("x-goog-request-id"));
  			if (!response.body) {
 diff --git a/packages/ai/src/providers/openai-responses.ts b/packages/ai/src/providers/openai-responses.ts
-index c2aa79fe89..9b11e45b83 100644
+index ea6181e845..5f6b3a398c 100644
 --- a/packages/ai/src/providers/openai-responses.ts
 +++ b/packages/ai/src/providers/openai-responses.ts
-@@ -1823,7 +1823,7 @@ export function buildParams(
+@@ -1967,7 +1967,7 @@ export function buildParams(
  
- 	let strictToolsApplied = false;
+ 	let strictToolsApplied = additionalStrict;
  	let wireToolNames: ReadonlyMap<string, string> | undefined;
 -	if (context.tools) {
 +	if (context.tools?.length) {
- 		const disableStrictTools =
- 			disableStrictToolsOverride || isStrictToolsDisabledForScope(providerSessionState, strictToolsScope);
- 		const strictMode = !disableStrictTools && model.compat.supportsStrictMode !== false;
+ 		const emittedTools: Tool[] = [];
+ 		const tools = convertTools(
+ 			context.tools,
 diff --git a/packages/ai/src/registry/engine/device-code.ts b/packages/ai/src/registry/engine/device-code.ts
 index 670d7ac9ff..8f0cd17e6d 100644
 --- a/packages/ai/src/registry/engine/device-code.ts
@@ -713,10 +713,10 @@ index 4945bd1ca9..5c712d6585 100644
  };
  
 diff --git a/packages/ai/src/types.ts b/packages/ai/src/types.ts
-index b4236dabc8..9c99c376f2 100644
+index 3d18295667..c9381e829c 100644
 --- a/packages/ai/src/types.ts
 +++ b/packages/ai/src/types.ts
-@@ -1222,6 +1222,10 @@ export type ToolResultProviderMetadata = ComputerToolResultMetadata;
+@@ -1427,6 +1427,10 @@ export type ToolResultProviderMetadata =
  
  export interface ToolCall {
  	type: "toolCall";
@@ -727,7 +727,7 @@ index b4236dabc8..9c99c376f2 100644
  	id: string;
  	name: string;
  	arguments: Record<string, unknown>;
-@@ -1424,7 +1428,14 @@ export interface ProviderInputTransformation {
+@@ -1629,7 +1633,14 @@ export interface ProviderInputTransformation {
  	[key: string]: unknown;
  }
  
@@ -741,9 +741,9 @@ index b4236dabc8..9c99c376f2 100644
 +
 +export interface UserMessage extends Partial<UserMessageSubmission> {
  	role: "user";
- 	content: string | (TextContent | ImageContent)[];
+ 	content: string | UserContentBlock[];
  	/** Structured prompt; projected to provider content only at the request boundary. */
-@@ -1545,6 +1556,12 @@ export interface RefusalTimeline {
+@@ -1773,6 +1784,12 @@ export interface RefusalTimeline {
  	readonly events: readonly RefusalStreamEvent[];
  }
  
@@ -756,7 +756,7 @@ index b4236dabc8..9c99c376f2 100644
  export interface AssistantMessage {
  	role: "assistant";
  	content: (
-@@ -1568,6 +1585,8 @@ export interface AssistantMessage {
+@@ -1796,6 +1813,8 @@ export interface AssistantMessage {
  	requestId?: string;
  	/** Payload-free stream observations of this refused response; present only with dumpRefusals. */
  	refusalTimeline?: RefusalTimeline;
@@ -765,7 +765,7 @@ index b4236dabc8..9c99c376f2 100644
  	/**
  	 * Name of the upstream provider an aggregator routed this request to, as
  	 * reported in the response (e.g. OpenRouter's top-level `provider` field:
-@@ -1603,6 +1622,7 @@ export interface AssistantMessage {
+@@ -1831,6 +1850,7 @@ export interface AssistantMessage {
  	stopReason: StopReason;
  	stopDetails?: StopDetails | null;
  	errorMessage?: string;
@@ -773,14 +773,14 @@ index b4236dabc8..9c99c376f2 100644
  	/** Stable recovery-classification text when errorMessage includes display-only diagnostics. */
  	errorClassificationMessage?: string;
  	/** True only when an exact request-body-read timeout failed on a full Responses replay, not a previous-response delta. */
-@@ -1667,6 +1687,7 @@ export interface AssistantMessage {
+@@ -1897,6 +1917,7 @@ export interface AssistantMessage {
  
  export interface ToolResultMessage<TDetails = unknown> {
  	role: "toolResult";
 +	executionId?: string;
  	toolCallId: string;
  	toolName: string;
- 	content: (TextContent | ImageContent)[]; // Supports text and images
+ 	content: UserContentBlock[];
 diff --git a/packages/ai/src/utils/http-inspector.ts b/packages/ai/src/utils/http-inspector.ts
 index 51100a4dd1..8caa27e2d0 100644
 --- a/packages/ai/src/utils/http-inspector.ts
@@ -939,19 +939,19 @@ index 944c6e3f11..488a668c0a 100644
  	if (init && (("unix" in init && init.unix) || ("proxy" in init && init.proxy))) return init;
  	let urlObj: URL;
 diff --git a/packages/ai/src/utils/transport-fetch.ts b/packages/ai/src/utils/transport-fetch.ts
-index ee64736ec4..5c35760f20 100644
+index 6bf7fd9dce..d99b25e8be 100644
 --- a/packages/ai/src/utils/transport-fetch.ts
 +++ b/packages/ai/src/utils/transport-fetch.ts
-@@ -11,7 +11,7 @@ const lazyCoworkFetch: FetchImpl = async (input, init) => {
+@@ -13,7 +13,7 @@ const lazyCoworkFetch: FetchImpl = async (input, init) => {
  	return fn(input, init);
  };
  import type { Api, FetchImpl, Model } from "../types";
 -import { getProxyForProvider, withProxyInit } from "./proxy";
 +import { getProxyForProvider, studioModelDispatch, withProxyInit } from "./proxy";
  import { createFetchRequestDebugSession, isRequestDebugEnabled } from "./request-debug";
+ import type * as TunnelFetchModule from "./tunnel-fetch";
  
- /** Stamped on a fetch already built by {@link transportFetch}. */
-@@ -61,6 +61,12 @@ export function transportFetch(
+@@ -91,6 +91,12 @@ export function transportFetch(
  		init = withInferenceUserAgent(input, init);
  		const extraCa = resolveExtraCa();
  		if (extraCa) init = withExtraCaInit(init, extraCa);
@@ -1280,10 +1280,10 @@ index 672dc8ddc1..6c75dfa612 100644
  				? rawPrefix
  				: path.resolve(base, rawPrefix);
 diff --git a/packages/coding-agent/src/autocomplete/mentions/sources/integrations.ts b/packages/coding-agent/src/autocomplete/mentions/sources/integrations.ts
-index b0b271d89f..0ec9c219ab 100644
+index 5f84ac82b6..cd5250d4c2 100644
 --- a/packages/coding-agent/src/autocomplete/mentions/sources/integrations.ts
 +++ b/packages/coding-agent/src/autocomplete/mentions/sources/integrations.ts
-@@ -25,6 +25,8 @@ const MAX_INTEGRATION_ITEMS = 25;
+@@ -26,6 +26,8 @@ const MAX_INTEGRATION_ITEMS = 25;
  export interface IntegrationsMentionHost {
  	/** The MCP manager; defaults to `MCPManager.instance()`. */
  	readonly manager?: () => MCPManagerApi | undefined;
@@ -1292,7 +1292,7 @@ index b0b271d89f..0ec9c219ab 100644
  }
  
  /** One rankable row: an MCP resource or a mentionable prelude. */
-@@ -102,7 +104,9 @@ export class IntegrationsMentionSource implements MentionSource {
+@@ -104,7 +106,9 @@ export class IntegrationsMentionSource implements MentionSource {
  		const entries = [...PRELUDE_ENTRIES];
  		const unloaded: string[] = [];
  		if (!manager) return { entries, unloaded };
@@ -1572,10 +1572,10 @@ index 410b944f15..47811f4aec 100644
  	return result;
  }
 diff --git a/packages/coding-agent/src/cli/usage-cli.ts b/packages/coding-agent/src/cli/usage-cli.ts
-index 72d04acd19..5e14d4eca1 100644
+index 6d5d5c208f..3677f857d2 100644
 --- a/packages/coding-agent/src/cli/usage-cli.ts
 +++ b/packages/coding-agent/src/cli/usage-cli.ts
-@@ -732,7 +732,7 @@ export type UsagePolicyDiagnostics = {
+@@ -734,7 +734,7 @@ export type UsagePolicyDiagnostics = {
  	| { state: "eligible" | "inside-reserve"; remainingPct: number }
  );
  
@@ -1585,10 +1585,10 @@ index 72d04acd19..5e14d4eca1 100644
  	identity: OAuthAccountIdentity,
  	limits: UsageLimit[] | undefined,
 diff --git a/packages/coding-agent/src/config/model-registry.ts b/packages/coding-agent/src/config/model-registry.ts
-index 5d13aa4c90..8a85d63b68 100644
+index ff9b1277af..088802ef76 100644
 --- a/packages/coding-agent/src/config/model-registry.ts
 +++ b/packages/coding-agent/src/config/model-registry.ts
-@@ -188,11 +188,17 @@ import {
+@@ -189,11 +189,17 @@ import {
  	validateProviderConfiguration,
  } from "./models-config";
  import { probeEndpointType } from "./endpoint-type-probe";
@@ -1607,7 +1607,7 @@ index 5d13aa4c90..8a85d63b68 100644
  import { cfgDisabledProviders } from "./model-settings";
  import {
  	cfgCompactionModelThresholds,
-@@ -484,7 +490,9 @@ type ModifyModelsHook = (models: Model<Api>[], credentials: OAuthCredentials) =>
+@@ -485,7 +491,9 @@ type ModifyModelsHook = (models: Model<Api>[], credentials: OAuthCredentials) =>
  
  function getDisabledProviderIdsFromSettings(settingsInstance?: Settings): Set<string> {
  	try {
@@ -1618,7 +1618,7 @@ index 5d13aa4c90..8a85d63b68 100644
  	} catch {
  		return new Set();
  	}
-@@ -1324,6 +1332,33 @@ export class ModelRegistry {
+@@ -1327,6 +1335,33 @@ export class ModelRegistry {
  		);
  	}
  
@@ -1652,7 +1652,7 @@ index 5d13aa4c90..8a85d63b68 100644
  	#withDetectedEndpointTypes(
  		overlays: CustomModelOverlay[],
  		targets: ReadonlyMap<string, EndpointProbeTarget>,
-@@ -1557,8 +1592,13 @@ export class ModelRegistry {
+@@ -1561,8 +1596,13 @@ export class ModelRegistry {
  	 * when the in-memory catalog is already current. Rejects when the offline
  	 * rebuild fails.
  	 */
@@ -1668,7 +1668,7 @@ index 5d13aa4c90..8a85d63b68 100644
  		let changed = false;
  		if (this.#backgroundRefresh) {
  			await this.#backgroundRefresh;
-@@ -2436,7 +2476,10 @@ export class ModelRegistry {
+@@ -2446,7 +2486,10 @@ export class ModelRegistry {
  		);
  		const withModelOverrides = this.#applyModelOverrides(collapseBuiltVariants(combined), this.#modelOverrides);
  		const withProviderBedrock = this.#applyProviderBedrockOverrides(withModelOverrides);
@@ -1680,7 +1680,7 @@ index 5d13aa4c90..8a85d63b68 100644
  	}
  
  	#staticProjectionFor(providers: Set<string> | undefined): Model<Api>[] {
-@@ -4770,6 +4813,7 @@ export class ModelRegistry {
+@@ -4795,6 +4838,7 @@ export class ModelRegistry {
  	#applyModelOverrideWithClamp(model: Model<Api>, override: ModelOverride): Model<Api> {
  		this.#warnUnservedOverrideKind(model, override);
  		const overridden = applyModelOverride(model, override);
@@ -1688,7 +1688,7 @@ index 5d13aa4c90..8a85d63b68 100644
  		if (
  			override.contextWindow === undefined ||
  			overridden.contextWindow === null ||
-@@ -5627,6 +5671,7 @@ export class ModelRegistry {
+@@ -5652,6 +5696,7 @@ export class ModelRegistry {
  	}
  
  	#isKeylessProvider(provider: string): boolean {
@@ -1696,7 +1696,7 @@ index 5d13aa4c90..8a85d63b68 100644
  		return (
  			(this.#keylessProviders.has(provider) || this.authStorage.keys.keyless(provider)) &&
  			this.authStorage.keys.source(provider) === undefined
-@@ -5744,6 +5789,7 @@ export class ModelRegistry {
+@@ -5769,6 +5814,7 @@ export class ModelRegistry {
  	}
  
  	async #peekApiKeyForProvider(provider: string, options?: AuthPeekOptions): Promise<string | undefined> {
@@ -1704,7 +1704,7 @@ index 5d13aa4c90..8a85d63b68 100644
  		if (this.#keylessProviders.has(provider) && this.authStorage.keys.source(provider) === undefined) {
  			return kNoAuth;
  		}
-@@ -6292,7 +6338,7 @@ export interface ModelRegistryOwner {
+@@ -6317,7 +6363,7 @@ export interface ModelRegistryOwner {
  	/** {@link ModelRegistry.awaitBackgroundRefresh} on the owner. */
  	awaitBackgroundRefresh(): Promise<void>;
  	/** {@link ModelRegistry.refreshIfStale} on the owner. */
@@ -1714,7 +1714,7 @@ index 5d13aa4c90..8a85d63b68 100644
  	awaitInitialBackgroundRefresh(signal?: AbortSignal): Promise<void>;
  }
 diff --git a/packages/coding-agent/src/daemon/modules/predict.ts b/packages/coding-agent/src/daemon/modules/predict.ts
-index 65bea47766..59824bc6d1 100644
+index 2e89f8b14c..8c3a00fa98 100644
 --- a/packages/coding-agent/src/daemon/modules/predict.ts
 +++ b/packages/coding-agent/src/daemon/modules/predict.ts
 @@ -172,10 +172,11 @@ class Engine {
@@ -1730,17 +1730,17 @@ index 65bea47766..59824bc6d1 100644
  	}
  
  	get dirty(): boolean {
-@@ -440,7 +441,7 @@ class PredictUnit implements ModuleUnit {
- 			await predictor.ready();
- 			cursor = undefined;
+@@ -462,7 +463,7 @@ class PredictUnit implements ModuleUnit {
+ 			await predictor.close();
+ 			throw error;
  		}
 -		const engine = new Engine(method, stateDir, predictor, cursor);
 +		const engine = new Engine(method, stateDir, predictor, cursor, this.#params.foreignHistory !== false);
- 		const ingested = await engine.ingest(this.#params.historyDbPath);
- 		if (ingested > 0) this.#persistCadence.touch();
- 		logger.debug("text-predict: engine ready", {
+ 		let ingested: number;
+ 		try {
+ 			ingested = await engine.ingest(this.#params.historyDbPath);
 diff --git a/packages/coding-agent/src/debug/raw-sse-buffer.ts b/packages/coding-agent/src/debug/raw-sse-buffer.ts
-index 380e5b2b7a..97248b48f0 100644
+index ec71d3c5f5..12d33a9c2f 100644
 --- a/packages/coding-agent/src/debug/raw-sse-buffer.ts
 +++ b/packages/coding-agent/src/debug/raw-sse-buffer.ts
 @@ -1,5 +1,6 @@
@@ -1819,11 +1819,19 @@ index 380e5b2b7a..97248b48f0 100644
  			sequence: this.#nextSequence++,
  			timestamp: Date.now(),
  			provider: model?.provider,
-@@ -330,12 +368,13 @@ export class RawSseDebugBuffer implements RawSseSource {
- 	//   cloning on every chunk — a measurable savings on the streaming hot
- 	//   path. If a future observer-chain mutates the array, restore the
- 	//   `raw.slice()` defensive copy inside `trimRawLines`.
+@@ -322,12 +360,21 @@ export class RawSseDebugBuffer implements RawSseSource {
+ 		this.#append(record, formatRawSseResponseComment(record).length + 1);
+ 	}
+ 
 -	recordEvent(event: RawSseEvent, model?: Model): void {
++	// Ownership contract for `event.raw`:
++	//   The caller (`notifyRawSseEvent` in `packages/ai/src/utils/sse-debug.ts`)
++	//   hands us a freshly-allocated `string[]` per event and never retains,
++	//   mutates, or re-dispatches it.
++	//   That lets `trimRawLines` keep the array by reference instead of
++	//   cloning on every chunk — a measurable savings on the streaming hot
++	//   path. If a future observer-chain mutates the array, restore the
++	//   `raw.slice()` defensive copy inside `trimRawLines`.
 +	recordEvent(event: RawSseEvent, model?: Model, traceId = requestWireOwner(event)): void {
  		const trimmed = trimRawLines(event.raw);
  		this.#totalEvents += 1;
@@ -1834,7 +1842,7 @@ index 380e5b2b7a..97248b48f0 100644
  				sequence: this.#nextSequence++,
  				timestamp: Date.now(),
  				provider: model?.provider,
-@@ -374,6 +413,31 @@ export class RawSseDebugBuffer implements RawSseSource {
+@@ -366,6 +413,31 @@ export class RawSseDebugBuffer implements RawSseSource {
  		return body.length > 0 ? `${dropped}${body}` : dropped;
  	}
  
@@ -1866,7 +1874,7 @@ index 380e5b2b7a..97248b48f0 100644
  	/** Private payload capture for one response, even if other requests' frames are interleaved or its headers were evicted. */
  	toRequestText(provider: string, requestId: string): string | undefined {
  		const lines: string[] = [];
-@@ -433,6 +497,7 @@ export class RawSseDebugBuffer implements RawSseSource {
+@@ -425,6 +497,7 @@ export class RawSseDebugBuffer implements RawSseSource {
  	 */
  	clear(): void {
  		this.#records = [];
@@ -1874,7 +1882,7 @@ index 380e5b2b7a..97248b48f0 100644
  		this.#recordChars = [];
  		this.#head = 0;
  		this.#totalChars = 0;
-@@ -463,6 +528,12 @@ export class RawSseDebugBuffer implements RawSseSource {
+@@ -455,6 +528,12 @@ export class RawSseDebugBuffer implements RawSseSource {
  			if (this.#records.length - this.#head === 0) break;
  			const chars = this.#recordChars[this.#head] ?? 0;
  			// Clear the slot now, so the evicted record does not stay reachable until the slice below.
@@ -2372,10 +2380,10 @@ index 59922fbb89..5ff468b9b1 100644
  	}
  
 diff --git a/packages/coding-agent/src/registry/persisted-scan.ts b/packages/coding-agent/src/registry/persisted-scan.ts
-index 60a9086ddb..66afcc0ec4 100644
+index 4a924e2dd4..e71349c639 100644
 --- a/packages/coding-agent/src/registry/persisted-scan.ts
 +++ b/packages/coding-agent/src/registry/persisted-scan.ts
-@@ -440,6 +440,14 @@ async function readPersistedAgentMetadata(
+@@ -441,6 +441,14 @@ async function readPersistedAgentMetadata(
  				}
  				if (record.type === "custom" && record.customType === EXTENSION_AGENT_ENTRY) {
  					ranElsewhere = true;
@@ -2390,7 +2398,7 @@ index 60a9086ddb..66afcc0ec4 100644
  					return;
  				}
  				if (record.type !== "session_init") return;
-@@ -453,11 +461,20 @@ async function readPersistedAgentMetadata(
+@@ -454,11 +462,20 @@ async function readPersistedAgentMetadata(
  				history = {
  					...history,
  					...inferred,
@@ -2497,7 +2505,7 @@ index 7cc56c1a90..e5b9a4df97 100644
  	  }
  	| ({ type: "cache_warming_start" } & CacheWarmingRefreshStart)
 diff --git a/packages/coding-agent/src/session/agent-session-handle.ts b/packages/coding-agent/src/session/agent-session-handle.ts
-index 34dde9ed1b..68aeb5a013 100644
+index 4fc0d1514b..98ba3b5cde 100644
 --- a/packages/coding-agent/src/session/agent-session-handle.ts
 +++ b/packages/coding-agent/src/session/agent-session-handle.ts
 @@ -1,3 +1,4 @@
@@ -2514,7 +2522,7 @@ index 34dde9ed1b..68aeb5a013 100644
  import type { AgentDefinition } from "../task/types";
  import type { WorkPoolYieldItem } from "../task/workpool-yield";
  import { currentThreadId } from "../thread/identity";
-@@ -289,6 +290,13 @@ export function isAgentViewSession(session: AgentSessionHandle): session is Agen
+@@ -296,6 +297,13 @@ export function isAgentViewSession(session: AgentSessionHandle): session is Agen
  export interface AgentViewSession extends AgentSessionHandle {
  	/** Child checkout used by this session's internal URLs. */
  	readonly activeRepoRoot?: string;
@@ -2528,7 +2536,7 @@ index 34dde9ed1b..68aeb5a013 100644
  	/** Agent loop pause flag, live state, and pending tool results. */
  	readonly agent: AgentViewLoop;
  	/** Agent loop state (same object as `agent.state`). */
-@@ -307,6 +315,8 @@ export interface AgentViewSession extends AgentSessionHandle {
+@@ -314,6 +322,8 @@ export interface AgentViewSession extends AgentSessionHandle {
  	readonly tokenRate: TokenRateReading;
  	/** The main loop's request in flight, mirrored from the home thread when the session is homed on one. */
  	readonly requests: RequestMonitor;
@@ -2538,10 +2546,10 @@ index 34dde9ed1b..68aeb5a013 100644
  	readonly rawSseDebugBuffer: RawSseSource;
  	/** The captured raw provider stream as text (`/debug dump`, the report bundle). */
 diff --git a/packages/coding-agent/src/session/agent-session-types.ts b/packages/coding-agent/src/session/agent-session-types.ts
-index 84803708e7..dee779a736 100644
+index 10e04abab4..b5a423b58b 100644
 --- a/packages/coding-agent/src/session/agent-session-types.ts
 +++ b/packages/coding-agent/src/session/agent-session-types.ts
-@@ -52,12 +52,14 @@ import type { ShellStream } from "../tools/shell-steps";
+@@ -53,6 +53,7 @@ import type { ShellStream } from "../tools/shell-steps";
  import type { JobWidgetView } from "../tools/details/job-widget";
  import type { RichText, RichTextPart, ShellTrace } from "@oh-my-pi/pi-wire";
  import type { SystemPromptSources } from "./context-usage";
@@ -2549,14 +2557,15 @@ index 84803708e7..dee779a736 100644
  import type { ToolSession } from "../tools";
  import type { ToolCommandState } from "../tools/tool-commands";
  import type { CodexAutoRedeemCoordinator } from "./codex-auto-reset";
- import type { SettingsGatedToolDelta, SystemPromptRebuilder } from "./session-tools";
+@@ -60,6 +61,7 @@ import type { PersistentThinking } from "./persistent-thinking";
+ import type { SettingsGatedToolDelta, SkillVisibilitySnapshot, SystemPromptRebuilder } from "./session-tools";
  import type { AdvisorToolFactory } from "./session-advisors";
  import type { CostGateApi } from "./cost-gate";
 +import type { CustomMessage } from "./messages";
  import type { SessionManager } from "./session-manager";
  
  /** Maximum time the interactive shutdown path waits for memory-backend writes (Mnemopi consolidation, Hindsight's last retain). */
-@@ -400,6 +402,8 @@ export interface AgentSessionConfig {
+@@ -411,6 +413,8 @@ export interface AgentSessionConfig {
  	rebuildSystemPrompt?: SystemPromptRebuilder;
  	/** Sources of the initial base prompt, as returned by `buildSystemPrompt`. */
  	systemPromptSources?: SystemPromptSources;
@@ -2565,7 +2574,7 @@ index 84803708e7..dee779a736 100644
  	/** Tools mounted as bash commands, for `/tools` display. */
  	getToolCommandEntries?: () => Array<{ name: string; summary: string }>;
  	/** Tool command presentation state backed by the canonical tool map. */
-@@ -498,6 +502,8 @@ export interface AgentSessionConfig {
+@@ -518,6 +522,8 @@ export interface AgentSessionConfig {
  
  /** Options for AgentSession.prompt(). */
  export interface PromptOptions {
@@ -2574,7 +2583,7 @@ index 84803708e7..dee779a736 100644
  	/** The submitted document. The string input is only its routing projection. */
  	richText?: readonly RichTextPart[];
  	/** Original submission time when the host has already displayed the prompt. */
-@@ -544,6 +550,7 @@ export interface PromptOptions {
+@@ -566,6 +572,7 @@ export interface PromptOptions {
  	 * failed before admission still only settles through the returned promise.
  	 */
  	onPromptAdmitted?: () => void;
@@ -2582,7 +2591,7 @@ index 84803708e7..dee779a736 100644
  	/**
  	 * Called synchronously when this prompt is pushed onto the steer or
  	 * follow-up queue, just before {@link onPromptAdmitted}, with the messages it
-@@ -552,6 +559,8 @@ export interface PromptOptions {
+@@ -574,6 +581,8 @@ export interface PromptOptions {
  	 * is queued as an aside.
  	 */
  	onPromptQueued?: (queued: readonly AgentMessage[]) => void;
@@ -2591,29 +2600,29 @@ index 84803708e7..dee779a736 100644
  	/**
  	 * Text prompts that must run after this one, in order. The session holds them off the
  	 * queue until this prompt reaches the agent (its run goes live, it lands on a queue, or an
-@@ -589,6 +598,8 @@ export type PromptFollowUp = string | { text: string; richText: readonly RichTex
- export interface FollowUpOptions {
- 	/** Structured prompt brought back to the editor on dequeue. */
+@@ -617,6 +626,8 @@ export interface FollowUpOptions {
  	richText?: readonly RichTextPart[];
+ 	/** Audio recording attachments. */
+ 	audios?: AudioContent[];
 +	/** Studio context delivered and cancelled atomically with a user follow-up. */
 +	prependMessages?: CustomMessage[];
  	/** Enqueue as a hidden developer message instead of a user follow-up. */
  	synthetic?: boolean;
  	/** Whether to expand file-based prompt templates (default: true). */
-@@ -603,6 +614,8 @@ export interface FollowUpOptions {
- export interface SteerOptions {
- 	/** Structured prompt brought back to the editor on dequeue. */
+@@ -633,6 +644,8 @@ export interface SteerOptions {
  	richText?: readonly RichTextPart[];
+ 	/** Audio recording attachments. */
+ 	audios?: AudioContent[];
 +	/** Studio context delivered and cancelled atomically with a user steer. */
 +	prependMessages?: CustomMessage[];
  	/** Explicit billing/initiator attribution. */
  	attribution?: MessageAttribution;
  	/** Called synchronously with the messages pushed onto the steering queue. See {@link PromptOptions.onPromptQueued}. */
 diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
-index d7bd104d35..41c1c6ef7f 100644
+index 2b361c283a..99c1103eac 100644
 --- a/packages/coding-agent/src/session/agent-session.ts
 +++ b/packages/coding-agent/src/session/agent-session.ts
-@@ -136,6 +136,7 @@ import {
+@@ -156,6 +156,7 @@ import {
  import type { ModelRoleLookup } from "../modes/view-model/overlays/model-browser";
  import { ASYNC_NOTIFY_MESSAGE_TYPE } from "./transcript/messages";
  import {
@@ -2621,7 +2630,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	asyncJobState,
  	isSettledJobFrame,
  	JOB_RESULT_CUSTOM_TYPE,
-@@ -181,13 +182,14 @@ import {
+@@ -199,13 +200,14 @@ import {
  import { combine, type SettingsScope } from "../config/registry";
  import { type Settings, withActiveSettings } from "../config/settings";
  import { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
@@ -2637,7 +2646,21 @@ index d7bd104d35..41c1c6ef7f 100644
  import { EVAL_STATE_CONTEXT_TYPE, formatEvalStateContext, isEvalStateContext } from "../eval/state";
  import { WorkPoolRegistry } from "../task/workpool";
  import { type BashResult, drainAbortedShells, releaseShellSessions } from "../exec/bash-executor";
-@@ -277,7 +279,7 @@ import skillfulNoticePrompt from "../prompts/system/skillful-notice.md" with { t
+@@ -248,7 +250,12 @@ import {
+ 	type SkillRediscoveryHost,
+ 	type SkillWarning,
+ } from "../extensibility/skills";
+-import { expandSlashCommand, type FileSlashCommand, loadSlashCommands } from "../extensibility/slash-commands";
++import {
++	expandSlashCommand,
++	type FileSlashCommand,
++	loadSlashCommands,
++	renderFileSlashCommand,
++} from "../extensibility/slash-commands";
+ import { normalizeToolEventInput, resolveToolEventInput } from "../extensibility/tool-event-input";
+ import { GoalRuntime } from "../goals/runtime";
+ import type { GoalModeState, GoalTokenUsage } from "../goals/state";
+@@ -298,7 +305,7 @@ import skillfulNoticePrompt from "../prompts/system/skillful-notice.md" with { t
  import vibeModeActivePrompt from "../prompts/system/vibe-mode-active.md" with { type: "text" };
  import { obfuscateProviderContext, obfuscateToolArguments } from "../secrets/message-transform";
  import { obfuscateProviderError, obfuscateProviderStream, obfuscateRawSseEvent } from "../secrets/provider-stream";
@@ -2646,16 +2669,13 @@ index d7bd104d35..41c1c6ef7f 100644
  import { stripPendingSecretPlaceholderSuffix } from "../secrets/placeholder";
  import { SessionSecrets } from "../secrets/session-secrets";
  import { hasLiveOwnedService } from "../launch/services";
-@@ -291,7 +293,7 @@ import {
+@@ -312,11 +319,12 @@ import {
  import { cfgSecretsEnabled, isSecretsScannerEnabled } from "../secrets/settings";
  import { releaseSharpshooterSession } from "../sharpshooter/backend";
  import { flushSharpshooterExtraction } from "../sharpshooter/extract";
 -import { toolReadsSkillUris } from "../system-prompt";
 +import { type BuildSystemPromptResult, type SystemPromptSelection, toolReadsSkillUris } from "../system-prompt";
- import {
- 	AUTO_THINKING,
- 	parseConfiguredThinkingLevel,
-@@ -301,6 +303,7 @@ import {
+ import { AUTO_THINKING, parseConfiguredThinkingLevel, shouldDisableReasoning } from "../thinking/levels";
  import { type ConfiguredThinkingLevel } from "../utils/render-utils";
  import { isAttachmentOnlyTitleInput, isLowSignalTitleInput } from "../tiny/text";
  import type { ImageAttachmentEntry, ToolSession } from "../tools";
@@ -2663,26 +2683,26 @@ index d7bd104d35..41c1c6ef7f 100644
  import { resolveApproval } from "../tools/approval";
  import { type AskToolDetails } from "../tools/details/ask";
  import { recoverAskHtml } from "../tools/ask";
-@@ -552,6 +555,7 @@ import {
+@@ -574,6 +582,7 @@ import {
  	isHiddenUserCompanion,
  	isUserAuthoredQueuedMessage,
  	isUserQueuedMessage,
 +	editQueuedRichText,
  	queueChipRichText,
  	queueChipText,
- 	readMessageRichText,
-@@ -702,9 +706,8 @@ import {
+ 	queuedSubmissionQuery,
+@@ -742,9 +751,8 @@ import {
  import { type AnthropicSlowModeLane, anthropicSlowModeLanes, formatUsageLimitLabel } from "./anthropic-slow-mode";
  import type { UsageLimitState } from "./usage-limit";
  import { limitMatchesActiveAccount, sessionActiveAccount } from "../slash-commands/helpers/active-oauth-account";
 -import { lookupBuiltinSlashCommand } from "../slash-commands/builtin-registry";
  import { parseSlashCommand } from "../slash-commands/helpers/parse";
--import { resolveSubagentCommand, SUBAGENT_COMMAND_OUTPUT_TYPE } from "../slash-commands/subagent-commands";
+-import { isSubagentCommand, SUBAGENT_COMMAND_OUTPUT_TYPE } from "../slash-commands/subagent-commands";
 +import { executeSubagentBuiltin, type SubagentBuiltinOutcome } from "../slash-commands/subagent-commands";
  import {
  	PromptScheduler,
  	resolveRateLimitResetAt,
-@@ -902,6 +905,7 @@ type LoopEndOptions = { continuing?: boolean };
+@@ -943,6 +951,7 @@ type LoopEndOptions = { continuing?: boolean };
  
  /** A model loop's end, held while its run stays open; see {@link AgentSession} `#endLoop`. */
  interface LoopEnd {
@@ -2690,7 +2710,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	readonly event: AgentEndEvent;
  	/** Session messages at the loop end, for the extension `agent_end`. */
  	readonly activeMessages: AgentMessage[];
-@@ -1015,6 +1019,8 @@ type ScheduledAgentContinueOptions = AgentContinueOptions & {
+@@ -1057,6 +1066,8 @@ type ScheduledAgentContinueOptions = AgentContinueOptions & {
  	onError?: (error: unknown) => void;
  	/** Messages the continued turn answers, handed to the turn observer (see `#startTurnObservation`). */
  	turnRecords?: AgentMessage[];
@@ -2699,7 +2719,7 @@ index d7bd104d35..41c1c6ef7f 100644
  };
  
  type ScheduledAgentContinueRequest = {
-@@ -1201,6 +1207,16 @@ export interface SessionUiTeardown {
+@@ -1260,6 +1271,16 @@ export interface SessionUiTeardown {
  	rollback(): void;
  }
  
@@ -2716,7 +2736,7 @@ index d7bd104d35..41c1c6ef7f 100644
  export class AgentSession implements SettingsScope, AgentViewSession {
  	/**
  	 * Cross-thread identity token (`${homeThreadId}:${snowflake}`), unique per
-@@ -1301,6 +1317,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -1361,6 +1382,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * command.
  	 */
  	readonly #queuedMessageRawText = new WeakMap<AgentMessage, string>();
@@ -2732,7 +2752,7 @@ index d7bd104d35..41c1c6ef7f 100644
  
  	// Event subscription state
  	#unsubscribeAgent?: () => void;
-@@ -1329,7 +1354,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -1387,7 +1417,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * Calls of this logical session that returned while their background job runs. The job's settled frame
  	 * is the call's final state, which {@link #recordJobResult} persists.
  	 */
@@ -2742,7 +2762,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	#runStateListeners = new Set<(state: "running" | "idle") => void>();
  	#speculationListeners = new Set<() => void>();
  	/** Epoch ms the current run went `running`; undefined while idle. */
-@@ -1703,6 +1729,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -1796,6 +1827,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	#admittedSubmissionsSettled: PromiseWithResolvers<void> | undefined;
  	/** Steers accepted but still being prepared (mentions, images) before they reach the agent queue. */
  	readonly #preparingSteers = new Set<Promise<void>>();
@@ -2759,7 +2779,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	#promptGeneration = 0;
  	// abort() can finish in a message_end listener before queued settle work runs.
  	#activeAgentPromptGeneration = this.#promptGeneration;
-@@ -1805,6 +1841,26 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -1886,6 +1927,26 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	/** The main loop's provider request in flight, traced for the transcript's connection line. */
  	readonly requests = new RequestMonitor();
  
@@ -2786,7 +2806,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	/** The captured raw provider stream as text (`/debug dump`, the report bundle). */
  	async rawSseText(): Promise<string> {
  		return this.rawSseDebugBuffer.toRawText();
-@@ -2590,11 +2646,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -2671,11 +2732,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  	/**
  	 * Cancel only this session's pending prewalk without changing the active model or settings, and keep
@@ -2802,7 +2822,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	}
  
  	/** Restore a planning model and re-arm prewalk without partially applying a rejected restart. */
-@@ -2613,7 +2670,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -2694,7 +2756,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		if (!state?.enabled) {
  			throw new ToolError("Plan mode is not active.");
  		}
@@ -2815,7 +2835,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			suppliedTitle: title,
  			statePlanFilePath: state.planFilePath,
  			readPlan: url => this.#readPlanFile(url),
-@@ -2621,7 +2682,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -2702,7 +2768,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		});
  		return {
  			content: [{ type: "text", text: "Plan ready for review." }],
@@ -2824,7 +2844,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		};
  	}
  
-@@ -2648,7 +2709,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -2729,7 +2795,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#reseedTokenRate();
  		this.agent.setQueuedMessageGrouping(
  			(previous, next) =>
@@ -2835,24 +2855,24 @@ index d7bd104d35..41c1c6ef7f 100644
  		);
  		this.sessionManager = config.sessionManager;
  		// Only a recorded approval may turn a draft file into an execution reference.
-@@ -3076,7 +3139,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 		this.#onSseEvent = (event, model) => {
- 			const obfuscator = this.#obfuscator;
- 			const shown = obfuscator?.obfuscates() ? obfuscateRawSseEvent(obfuscator, event) : event;
+@@ -3165,7 +3233,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			const shown = obfuscator?.obfuscates()
+ 				? obfuscateRawSseEvent(obfuscator, event, { payload: configuredOnSseEvent !== undefined })
+ 				: event;
 -			this.rawSseDebugBuffer.recordEvent(shown, model);
 +			this.rawSseDebugBuffer.recordEvent(shown, model, requestWireOwner(event));
  			configuredOnSseEvent?.(shown, model);
  		};
  		this.agent.setProviderResponseInterceptor(this.#onResponse);
-@@ -3291,6 +3354,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 			setActiveToolNames: config.setActiveToolNames,
+@@ -3398,6 +3466,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			baseSystemPrompt: this.agent.state.systemPrompt,
  			systemPromptSources: config.systemPromptSources,
+ 			restoredHead: this.#persistedHeadFor(this.model),
 +			systemPromptSelection: config.systemPromptSelection,
  			skills: config.skills,
+ 			initialSkillVisibility: config.initialSkillVisibility,
  			explicitSkills: config.explicitSkills,
- 			skillWarnings: config.skillWarnings,
-@@ -4261,10 +4325,22 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -4397,10 +4466,22 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	}
  
  	/** Authorize an explicitly supplied value for this session and its tools. */
@@ -2876,7 +2896,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	/** Introduce one explicitly referenced saved secret without disclosing its value. */
  	async activateNamedSecret(id: string) {
  		const safe = this.#providerBoundary.obfuscateText(id);
-@@ -5019,6 +5095,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5287,6 +5368,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  	#recordToolExecutionStart(event: Extract<AgentEvent, { type: "tool_execution_start" }>): void {
  		const data: ToolExecutionStartData = {
@@ -2885,7 +2905,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			toolCallId: event.toolCallId,
  			toolName: event.toolName,
  			startedAt: new Date().toISOString(),
-@@ -5035,9 +5113,70 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5303,9 +5386,70 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * Persist a returned call's background job's settled frame. The call's own result predates the job's
  	 * end, so transcripts rebuilt from the session take the call's output and changed files from this entry.
  	 */
@@ -2958,7 +2978,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	}
  
  	#recordSessionExit(reason: postmortem.Reason | "dispose"): void {
-@@ -5121,23 +5260,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5389,23 +5533,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	}
  
  	async #emitSessionEvent(event: AgentSessionEvent, options: { detachExtensions?: boolean } = {}): Promise<void> {
@@ -2983,7 +3003,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		if (event.type === "message_update") {
  			this.#emit(event);
  			// Per-delta hot path: only queue the serialized extension emit when
-@@ -5263,6 +5386,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5531,6 +5659,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * the recovery wait always sees the in-flight handler and blocks until it — and
  	 * everything it schedules — settles. */
  	#dispatchAgentEvent = async (event: AgentEvent): Promise<void> => {
@@ -2993,7 +3013,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		// Revoke before the first await: delayed end-of-turn maintenance must
  		// never revoke a foreground-control grant acquired by a later prompt.
  		const computerControlRevocation =
-@@ -5403,6 +5529,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5673,6 +5804,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * run stopped. The failure text is the only thing that distinguishes them.
  	 */
  	#sessionMessageAlreadyPersisted(message: AgentMessage): boolean {
@@ -3011,7 +3031,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		const key = sessionMessagePersistenceKey(message);
  		if (key === undefined) return false;
  		const keys = this.#ensurePersistedMessageKeys();
-@@ -5463,8 +5600,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5731,8 +5873,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		if (this.#sessionMessageAlreadyPersisted(message)) return;
  		if (message.role === "assistant") {
  			const assistantMsg = message as AssistantMessage;
@@ -3024,7 +3044,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			if (assistantMsg.stopReason !== "aborted" && assistantMsg.stopReason !== "error" && assistantMsg.usage) {
  				assistantMsg.contextSnapshot = {
  					promptTokens: calculatePromptTokens(assistantMsg.usage),
-@@ -5551,6 +5690,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5819,6 +5963,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			if (message.role === "custom" && message.customType === "ttsr-injection") {
  				this.#ttsr.releaseDeferredReservationFromDetails(message.details);
  			}
@@ -3042,16 +3062,16 @@ index d7bd104d35..41c1c6ef7f 100644
  			return;
  		}
  		if (message.role === "hookMessage" || message.role === "custom") {
-@@ -5573,6 +5723,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 					message.timestamp,
+@@ -5842,6 +5997,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  					message.role === "custom" ? message.excludeFromContext : undefined,
+ 					this.#promptPreludes.get(message),
  				);
 +			} else {
 +				this.sessionManager.discardReservedCustomMessageId?.(message.customType, message.timestamp);
  			}
  			if (message.role === "custom" && message.customType === "ttsr-injection") {
  				this.#ttsr.markInjectedFromDetails(message.details);
-@@ -5971,6 +6123,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6248,6 +6405,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				? this.#queueMessageEndPersistence(event.message, eventPromptGeneration)
  				: undefined;
  
@@ -3065,7 +3085,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		if (event.type !== "agent_end") {
  			try {
  				await this.#emitSessionEvent(event);
-@@ -6601,7 +6760,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6888,7 +7052,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  					return;
  				}
  			}
@@ -3074,7 +3094,7 @@ index d7bd104d35..41c1c6ef7f 100644
  				options?.onSkip?.("aborted");
  				return;
  			}
-@@ -6730,6 +6889,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -7035,6 +7199,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#schedulePostPromptTask(
  			async signal => {
  				try {
@@ -3089,7 +3109,7 @@ index d7bd104d35..41c1c6ef7f 100644
  					// Foreground compaction may be replacing history or reconnecting persistence.
  					if (signal.aborted || this.#isDisposed || this.#abortInProgress || this.isCompacting) {
  						this.#skipAgentContinue("session-unavailable", request);
-@@ -6839,6 +7006,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -7144,6 +7316,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				delayMs: 100,
  				generation: options.generation,
  				shouldContinue: () => this.agent.hasQueuedMessages(),
@@ -3097,7 +3117,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			});
  			return true;
  		}
-@@ -6883,6 +7051,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -7188,6 +7361,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  						queuedOnly: true,
  						generation,
  						shouldContinue: () => this.agent.hasQueuedMessages(),
@@ -3105,7 +3125,7 @@ index d7bd104d35..41c1c6ef7f 100644
  					});
  					return;
  				}
-@@ -7200,6 +7369,21 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -7505,6 +7679,21 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			return;
  		}
  		const end = this.#loopEnd;
@@ -3127,7 +3147,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		this.#closeRun();
  		void this.#emitSessionEvent(end.event).catch(error =>
  			logger.warn("agent_end session event emission failed", { error: String(error) }),
-@@ -7309,6 +7493,38 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -7614,6 +7803,38 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		await this.#extensionRunner.emit(mapped);
  	}
  
@@ -3166,7 +3186,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	/**
  	 * Subscribe to agent events.
  	 * Session persistence is handled internally (saves messages on message_end).
-@@ -7662,6 +7878,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -8256,6 +8477,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		}
  	}
  
@@ -3182,7 +3202,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	#beginSessionTransition(): Disposable {
  		// Before anything awaits: a reload keeps the session id, so only the transition itself can supersede
  		// a pending idle check or an in-flight recap that belong to the transcript being replaced.
-@@ -7853,6 +8078,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -8468,6 +8698,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		if (this.#observedSessionId === undefined) {
  			this.#observedSessionId = currentSessionId;
  		} else if (this.#observedSessionId !== currentSessionId) {
@@ -3191,7 +3211,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			this.#observedSessionId = currentSessionId;
  			if (notifyChange) this.#notifySessionChangeCallbacks();
  		}
-@@ -8358,6 +8585,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -8976,6 +9208,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  	/** Drop the in-memory conversation state and edit snapshots after the terminal dispose flush. */
  	#releaseRetainedSessionMemory(): void {
@@ -3199,7 +3219,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		this.#releaseQueuedTtsrReservations();
  		this.agent.reset();
  		this.#prunedTerminalFailure = undefined;
-@@ -8729,6 +8957,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -9345,6 +9578,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	}
  
  	/** Whether agent is currently streaming a response */
@@ -3210,7 +3230,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	get isStreaming(): boolean {
  		return this.agent.state.isStreaming || this.#promptInFlightCount > 0;
  	}
-@@ -8844,6 +9076,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -9460,6 +9697,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.#tools.systemPromptSources;
  	}
  
@@ -3226,7 +3246,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	/** Base system prompt blocks the next turn builds on, before any `before_agent_start` override. */
  	get baseSystemPrompt(): string[] {
  		return this.#tools.baseSystemPrompt;
-@@ -9073,10 +9314,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -9689,10 +9935,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			.catch(() => {})
  			.then(async () => {
  				resetCapabilities();
@@ -3243,7 +3263,7 @@ index d7bd104d35..41c1c6ef7f 100644
  				// Resets the capability cache again, rediscovers skills, rebuilds the prompt,
  				// and fires the command-metadata notification after both lists are current.
  				await this.#tools.refreshSkills();
-@@ -9327,6 +9570,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -9959,6 +10207,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  	/** Cancel active context maintenance, preserving an optional source reason. */
  	abortCompaction(reason?: unknown): void {
@@ -3251,7 +3271,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		void this.#maintenance.abortCompaction(reason);
  	}
  
-@@ -9414,6 +9658,30 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10051,6 +10300,30 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	}
  
  	/** All messages including custom types like BashExecutionMessage */
@@ -3282,7 +3302,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	get messages(): AgentMessage[] {
  		return this.agent.state.messages;
  	}
-@@ -9807,6 +10075,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10551,6 +10824,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		// survive to be replayed by a focus rebuild in the reset session (#10447).
  		this.#activeToolExecutionUpdates.clear();
  		this.#runningJobCalls.clear();
@@ -3290,7 +3310,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	}
  
  	/**
-@@ -10567,9 +10836,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11389,9 +11663,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  		const promptAttribution = options?.attribution ?? (options?.synthetic ? "agent" : "user");
  
@@ -3303,25 +3323,25 @@ index d7bd104d35..41c1c6ef7f 100644
  			if (!streamingBehavior) {
  				// Busy because another client prompt is in flight (agent-started runs were waited
  				// out above). Its live turn holds the session; its setup claims nothing yet.
-@@ -10583,7 +10852,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11405,7 +11679,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			const queued = await this.#queueUserMessage(expandedText, options?.images, streamingBehavior, {
  				timestamp: submittedAt,
  				attribution: promptAttribution,
 -				prependMessages: prependNotices,
 +				prependMessages: [...(options?.prependMessages ?? []), ...prependNotices],
  				rawText: typedText,
+ 				audios: options?.audios,
  				onPromptQueued: options?.onPromptQueued,
- 				onPromptAdmitted: onPromptQueuedAdmitted,
-@@ -10657,7 +10926,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 			const queued = await this.#queueUserMessage(expandedText, options?.images, streamingBehavior, {
+@@ -11486,7 +11760,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			const queued = await this.#queueUserMessage(expandedText, imagesWithKeptVideos, streamingBehavior, {
  				timestamp: submittedAt,
  				attribution: promptAttribution,
 -				prependMessages: prependNotices,
 +				prependMessages: [...(options?.prependMessages ?? []), ...prependNotices],
  				rawText: typedText,
+ 				audios: options?.audios,
  				preprocessed: { images: normalizedImages },
- 				preparedInput: input,
-@@ -10689,6 +10958,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11519,6 +11793,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  					role: "user" as const,
  					content: userContent,
  					...(input.richText && { richText: input.richText }),
@@ -3329,7 +3349,7 @@ index d7bd104d35..41c1c6ef7f 100644
  					attribution: promptAttribution,
  					timestamp: submittedAt,
  				};
-@@ -10724,10 +10994,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11554,10 +11829,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				...options,
  				followUpBatch: followUps,
  				images: normalizedImages,
@@ -3346,7 +3366,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			});
  		} catch (error) {
  			turnError = error;
-@@ -11229,7 +11501,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12066,7 +12343,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		expandedText: string,
  		options?: Pick<
  			PromptOptions,
@@ -3355,15 +3375,15 @@ index d7bd104d35..41c1c6ef7f 100644
  		> & {
  			prependMessages?: AgentMessage[];
  			skipPostPromptRecoveryWait?: boolean;
-@@ -11251,6 +11523,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12088,6 +12365,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#promptSetupAbortController = setupAbort;
  		try {
  			options?.onPromptAdmitted?.();
 +			if (message.role === "user") await this.#runBeforeNextUserTurn();
- 			await this.#recovery.maybeRestoreRetryFallbackPrimary();
+ 			await this.#recovery.maybeRestoreRetryFallbackPrimary(setupAbort.signal);
  			// Auto-prewalk: return from the previous task's handoff before the usage preflight checks the model,
  			// then judge this task alongside the rest of setup; the decision is applied right before dispatch.
-@@ -11367,15 +11640,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12206,15 +12484,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			// Auto-read @filepath mentions
  			const fileMentions = extractFileMentions(expandedText);
  			if (fileMentions.length > 0) {
@@ -3385,10 +3405,10 @@ index d7bd104d35..41c1c6ef7f 100644
 +						: this.#evalToolSession
 +							? getEditStore(this.#evalToolSession)
 +							: (this.editStore ??= new EditStore()),
+ 					keepMediaFile: (absolutePath, kind) => persistSessionMediaFile(absolutePath, kind, this.sessionManager),
  					signal: setupAbort.signal,
  				});
- 				// Attached-file images follow images.noAutoResize for the WebP pass too; other payloads keep the cap.
-@@ -11532,6 +11810,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12391,6 +12674,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  					// the dispatch so they admit into the run they targeted.
  					this.#wakeDispatchLiveWaiters();
  					options?.followUpBatch?.release();
@@ -3396,21 +3416,13 @@ index d7bd104d35..41c1c6ef7f 100644
  				});
  				await run;
  			} finally {
-@@ -11558,33 +11837,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 	 * subagent's transcript (shown to the operator, never sent to the model).
- 	 *
- 	 * Returns `true` when a command consumed `text`. Commands resolve through the
--	 * shared subagent table ({@link resolveSubagentCommand}), so the set matches
-+	 * shared subagent table, so the set matches
- 	 * what a focused subagent view runs; TUI-only commands (no text `handle`) are
- 	 * skipped here.
- 	 */
+@@ -12424,26 +12708,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	async #tryExecuteSubagentBuiltinCommand(text: string): Promise<boolean> {
  		const parsed = parseSlashCommand(text);
  		if (!parsed) return false;
 -		const command = lookupBuiltinSlashCommand(parsed.name);
 -		if (!command?.handle) return false;
--		if (!resolveSubagentCommand(command.name, parsed.args)) return false;
+-		if (!isSubagentCommand(command.name, parsed.args)) return false;
 -		await command.handle(parsed, {
 -			session: this,
 -			sessionManager: this.sessionManager,
@@ -3425,7 +3437,7 @@ index d7bd104d35..41c1c6ef7f 100644
 -				});
 -			},
 -			refreshCommands: () => {},
--			reloadPlugins: async () => {},
+-			reloadPlugins: () => this.refreshSkillsAndCommands(),
 -		});
 -		return true;
 +		const result = await executeSubagentBuiltin(this, parsed.name, parsed.args, parsed.text);
@@ -3438,7 +3450,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	}
  
  	/**
-@@ -11592,18 +11858,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12451,18 +12722,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * `onRouted` fires once the command is found, before its handler runs.
  	 */
  	async #tryExecuteExtensionCommand(text: string, onRouted?: () => void): Promise<"ran" | "failed" | undefined> {
@@ -3468,7 +3480,7 @@ index d7bd104d35..41c1c6ef7f 100644
  
  		try {
  			await this.#extensionRunner.runScoped(() => command.handler(args, ctx));
-@@ -11722,12 +11995,34 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12581,12 +12859,51 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * If the command returns void, returns empty string to indicate it was handled.
  	 */
  	async #tryExecuteCustomCommand(text: string): Promise<string | null> {
@@ -3482,8 +3494,24 @@ index d7bd104d35..41c1c6ef7f 100644
 +	}
 +
 +	/** Typed Studio dispatch shares the native command handlers, including Review's repository picker. */
-+	async invokeStudioCommand(commandName: string, args: string, assertInputCurrent?: () => void): Promise<boolean> {
++	async invokeStudioCommand(
++		commandName: string,
++		args: string,
++		assertInputCurrent?: () => void,
++		prompt?: Pick<PromptOptions, "richText" | "images" | "audios" | "streamingBehavior">,
++		file?: FileSlashCommand,
++	): Promise<boolean> {
 +		assertInputCurrent?.();
++		if (file) {
++			const masked = prompt?.richText && maskAtoms(args, prompt.richText);
++			const result = renderFileSlashCommand(file, masked?.text ?? args);
++			const richText = masked ? unmaskAtoms(result, masked.atoms) : undefined;
++			return this.prompt(richText ? richTextToLlmText(richText) : result, {
++				...prompt,
++				richText,
++				runCommands: false,
++			});
++		}
 +		const ui = createDefaultToolUiContext(this.sessionId);
 +		const extensionOutcome = await this.#executeExtensionCommand(commandName, args, undefined, ui);
 +		if (extensionOutcome === "failed") throw new Error(`Extension command ${commandName} failed`);
@@ -3493,7 +3521,8 @@ index d7bd104d35..41c1c6ef7f 100644
 +		if (result === null) throw new Error(`Command ${commandName} is no longer registered`);
 +		if (!result) return false;
 +		assertInputCurrent?.();
-+		return this.prompt(result, { runCommands: false });
++		const expanded = this.#expandKeepingAtoms(result, args, prompt?.richText, text => text);
++		return this.prompt(expanded.text, { ...prompt, richText: expanded.richText, runCommands: false });
 +	}
 +
 +	async #executeCustomCommand(
@@ -3505,7 +3534,7 @@ index d7bd104d35..41c1c6ef7f 100644
  
  		// Find matching command
  		const loaded =
-@@ -11741,6 +12036,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12600,6 +12917,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#commandAbortControllers.add(controller);
  		const ctx = {
  			...baseCtx,
@@ -3513,23 +3542,23 @@ index d7bd104d35..41c1c6ef7f 100644
  			hasQueuedMessages: baseCtx.hasPendingMessages,
  			signal: controller.signal,
  		} as unknown as CustomCommandContext;
-@@ -11792,6 +12088,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 			timestamp: submittedAt,
+@@ -12654,6 +12972,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			attribution: options?.attribution,
- 			richText: expanded === text ? options?.richText : undefined,
+ 			richText: expanded.richText,
+ 			audios: options?.audios,
 +			prependMessages: options?.prependMessages,
  			rawText: text,
  			onPromptQueued: options?.onPromptQueued,
  		});
-@@ -11857,6 +12154,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 				timestamp: submittedAt,
+@@ -12721,6 +13040,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				attribution: options?.attribution,
- 				richText: expandedText === text ? options?.richText : undefined,
+ 				richText: expanded.richText,
+ 				audios: options?.audios,
 +				prependMessages: options?.prependMessages,
  				rawText: text,
  				onPromptQueued: options?.onPromptQueued,
  			});
-@@ -12059,7 +12357,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12933,7 +13253,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			!options?.preparedInput && attribution === "user"
  				? this.#takeQueuedSessionAgentNotice(input.model, mode)
  				: undefined;
@@ -3538,7 +3567,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		// A queued user message (RPC/SDK/collab steer or follow-up, or a typed message
  		// while streaming) is a deliberate resume; re-enable advisor auto-resume that
  		// a user interrupt suppressed. An aside is non-interrupting by design — it must
-@@ -12170,6 +12468,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13052,6 +13372,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		if (this.activeVoiceCall) markDuringLiveCall(userMessage);
  		this.#queuedMessageRawText.set(userMessage, rawText);
  		const group = [...companions, userMessage];
@@ -3549,7 +3578,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		if (mode === "followUp") {
  			for (const message of group) this.agent.followUp(message);
  			return group;
-@@ -12422,6 +12724,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13251,6 +13575,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#scheduleAgentContinue({
  			source: "queued-message-drain",
  			queuedOnly: true,
@@ -3557,7 +3586,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			shouldContinue: () => {
  				this.#queuedMessageDrainScheduled = false;
  				return (
-@@ -12768,6 +13071,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13597,6 +13922,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			this.#resumeStrandedIrcAsides();
  			return true;
  		}
@@ -3570,7 +3599,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		this.#allowQueuedMessageDrainRetry();
  		// Keyword notices and their user message must enter the queue in one synchronous phase.
  		if (deliverAs === "followUp") {
-@@ -13122,15 +13431,24 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13951,15 +14282,24 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 *  `forInterrupt` also withdraws input the run already dequeued but never recorded — live-steered
  	 *  into the aborted response, or taken for its next model call — and treats it as queued ahead of
  	 *  the rest (it was queued first). */
@@ -3598,7 +3627,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		const recordable = (m: AgentMessage): boolean =>
  			m.role !== "developer" && isDisplayableQueuedMessage(m) && !isUserAuthoredQueuedMessage(m);
  		const recordedOnInterrupt = new Set<AgentMessage>();
-@@ -13184,6 +13502,39 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14013,6 +14353,50 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		);
  	}
  
@@ -3631,6 +3660,17 @@ index d7bd104d35..41c1c6ef7f 100644
 +		for (const queued of ids) this.restoreQueuedMessage(queued);
 +	}
 +
++	/** Return an unanswered side question to the same recovery surface as interrupted input. */
++	holdStudioInput(text: string, images?: ImageContent[]): void {
++		const message: AgentMessage = {
++			role: "user",
++			content: [{ type: "text", text }, ...(images ?? [])],
++			timestamp: Date.now(),
++		};
++		this.#heldQueueGroups.push({ sessionId: this.sessionId, queue: "followUp", messages: [message] });
++		this.#emitQueueUpdateIfChanged();
++	}
++
 +	get hasHeldQueuedMessages(): boolean {
 +		return this.#heldQueueGroups.some(group => group.sessionId === this.sessionId);
 +	}
@@ -3638,7 +3678,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	/** Whether an empty submit should interrupt the streaming turn: displayable input is
  	 *  queued, or live steering sits in the in-flight response, which the abort requeues
  	 *  for the continuation turn. Input already on its way into the next request does not
-@@ -13192,18 +13543,97 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14021,18 +14405,97 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.queuedMessageCount > 0 || this.agent.peekLiveSteeredMessages().some(isDisplayableQueuedMessage);
  	}
  
@@ -3747,7 +3787,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		return {
  			steering: steering.map(queueChipText),
  			followUp: followUp.map(queueChipText),
-@@ -13212,6 +13642,66 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14041,6 +14504,66 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		};
  	}
  
@@ -3814,7 +3854,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	/** Last {@link getQueuedMessages} snapshot emitted as a `queue_update` event.
  	 *  Coalesces the agent's internal `onQueueChange` notification down to the
  	 *  externally observable transitions RPC/ACP/TUI subscribers actually care
-@@ -13258,7 +13748,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14088,7 +14611,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * already delivered target changes nothing; repeated calls may remove further
  	 * duplicates.
  	 */
@@ -3823,7 +3863,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		return this.takeQueuedMessage(text, queue) !== undefined;
  	}
  
-@@ -13280,7 +13770,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14110,7 +14633,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * {@link removeQueuedMessage}, returning the removed message as editor-restorable
  	 * content (its chip text and images); undefined when nothing matched.
  	 */
@@ -3844,7 +3884,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		const selected = queue === "steering" ? this.agent.peekSteeringQueue() : this.agent.peekFollowUpQueue();
  		const index = this.#findQueuedUserMessage(selected, text);
  		if (index < 0) return undefined;
-@@ -13297,7 +13799,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14127,7 +14662,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * {@link removeQueuedMessage}; agent-attributed handoffs are never promoted. A missing
  	 * or already delivered target changes nothing; repeated calls may promote duplicates.
  	 */
@@ -3853,7 +3893,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		const followUp = this.agent.peekFollowUpQueue();
  		const index = this.#findQueuedUserMessage(followUp, text);
  		if (index < 0) return false;
-@@ -13323,7 +13825,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14153,7 +14688,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * matches the raw text the caller originally submitted first, then the queued chip text
  	 * itself (exact); -1 when nothing matches.
  	 */
@@ -3866,7 +3906,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		let index = queue.findIndex(
  			message => isUserAuthoredQueuedMessage(message) && this.#queuedMessageRawText.get(message) === text,
  		);
-@@ -13336,7 +13842,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14166,7 +14705,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	/** Companions are inserted contiguously before their user; this is where that group starts. */
  	#queuedUserGroupStart(queue: readonly AgentMessage[], userIndex: number): number {
  		let start = userIndex;
@@ -3881,7 +3921,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		return start;
  	}
  
-@@ -13505,6 +14017,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14335,6 +14880,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.#promptSkills;
  	}
  
@@ -3892,7 +3932,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	/** Start MCP namespace hint compression held by `deferHintCompression` (see `createAgentSession`). */
  	startHintCompression(): void {
  		this.#mcpNamespaces?.startCompression();
-@@ -14258,8 +14774,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -15059,8 +15608,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		detachTools?: boolean;
  		/** Internal `/compact` startup keeps the manual-compaction marker alive while aborting the active turn. */
  		preserveCompaction?: boolean;
@@ -3905,7 +3945,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		const userInterrupt = isInterruptReason(options?.reason);
  		this.#pendingAbortErrorId = userInterrupt ? AIError.create(AIError.Flag.UserInterrupt) : undefined;
  		// Latch only when the interrupt stops something; an idle Esc would otherwise fold
-@@ -14371,6 +14891,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -15172,6 +15725,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				} else this.#recordWithoutTurn([message]);
  			}
  		} finally {
@@ -3913,7 +3953,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			this.#abortInProgress = false;
  			this.#drainStrandedQueuedMessages();
  			if (forceQueuedDelivery) this.#forcedQueuedMessageDeliveryCount--;
-@@ -14575,7 +15096,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -15389,7 +15943,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * transcript message, inclusive, plus the artifacts, and the transition runs like
  	 * {@link branch} (`session_before_branch`/`session_branch` hooks with reason `"fork"`,
  	 * agent messages rebuilt from the cut). A cut inside an assistant tool-call batch is
@@ -3922,7 +3962,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	 * the hook's `entryId` is that last kept entry. An entry fork always requires an idle
  	 * session; `options.requireIdle` applies the same rule to the whole-session fork.
  	 * Either refusal throws {@link SessionBusyError} before any session state is discarded.
-@@ -14592,7 +15113,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -15406,7 +15960,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			if (!target || !isTranscriptEntry(target)) {
  				throw new Error(`Invalid entry ID for forking: ${entryId}`);
  			}
@@ -3931,7 +3971,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			// Await inside the `using` scope so the transition stays open until it settles.
  			// Kept tool results may cite `local://N.log`, so the fork carries the spills too.
  			return await this.#branchIntoNewSession("fork", leafId, leafId, {
-@@ -14686,7 +15207,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -15500,7 +16054,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 */
  	#appendCutCopy(entryId: string, message: AssistantMessage, keepPart: number): string {
  		// The recorded results of the message's calls, in session order.
@@ -3940,25 +3980,25 @@ index d7bd104d35..41c1c6ef7f 100644
  		const results = new Map<string, ToolResultMessage>();
  		for (const entry of path.slice(path.findIndex(item => item.id === entryId) + 1)) {
  			if (entry.type === "message" && entry.message.role === "toolResult")
-@@ -14718,7 +15239,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 	 * exist in the session. Non-message entries between results (labels, custom entries) are
- 	 * kept only when a later result follows them.
+@@ -15532,7 +16086,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	 * than replay answered calls as unanswered. Bookkeeping entries are kept
+ 	 * only when a later matching result follows them.
  	 */
 -	#resolveCutLeaf(entryId: string): string {
 +	resolveForkLeaf(entryId: string): string {
  		const answered = new Set<string>();
  		let batch: AssistantMessage | undefined;
  		const path = this.sessionManager.getBranch(entryId);
-@@ -14740,7 +15261,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 		let leafId = entryId;
- 		let cursor = entryId;
- 		while (pending.size > 0) {
--			const children = this.sessionManager.getChildren(cursor);
-+			const children = this.sessionManager.getChildren(cursor).filter(child => child.activeLeafId === undefined);
- 			const result = children.findLast(
- 				child =>
- 					child.type === "message" && child.message.role === "toolResult" && pending.has(child.message.toolCallId),
-@@ -15817,6 +16338,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -15564,7 +16118,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			let next: SessionEntry | undefined;
+ 			if (onActivePath) next = active[index++];
+ 			else {
+-				const children = this.sessionManager.getChildren(cursor);
++				const children = this.sessionManager.getChildren(cursor).filter(child => child.activeLeafId === undefined);
+ 				next =
+ 					children.findLast(
+ 						child =>
+@@ -16635,6 +17189,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	}
  
  	async #retry(options?: { replayTools?: boolean }): Promise<boolean> {
@@ -3968,23 +4008,27 @@ index d7bd104d35..41c1c6ef7f 100644
  		const didRetry = await this.#recovery.retry(this.#prunedTerminalFailure, options);
  		// A manual retry is the user resuming the run they interrupted, so it lifts the
  		// interrupt's auto-resume suppression the same way a typed prompt does.
-@@ -16419,7 +16943,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
- 		}
- 		const reminder: AgentMessage = {
- 			role: "developer",
--			content: [{ type: "text", text: sideChannelNoToolsReminder }],
-+			content: [
-+				{
-+					type: "text",
-+					text: this.agent.state.tools.length
-+						? sideChannelNoToolsReminder
-+						: "This is a side question about the conversation. Answer the question directly.",
-+				},
-+			],
- 			attribution: "agent",
- 			timestamp: Date.now(),
- 		};
-@@ -16612,6 +17143,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -17147,7 +17704,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			throw new Error("readTools needs the tool catalog; omit tools: false.");
+ 		// Only names the factory can build: the reminder never offers a tool that would not run.
+ 		// Only side turns that may read pay for the factory's name probe.
+-		const buildable = new Set(args.readTools ? this.#sideTools?.names() : undefined);
++		const buildable = new Set(args.readTools && !this.isChatMode ? this.#sideTools?.names() : undefined);
+ 		const toolNames = (args.readTools?.names ?? []).filter(name => buildable.has(name));
+ 		const toolRounds =
+ 			this.#sideTools && toolNames.length > 0 ? (args.readTools?.maxRounds ?? Number.POSITIVE_INFINITY) : 0;
+@@ -17157,7 +17714,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 						tools: toolNames.join(", "),
+ 						rounds: Number.isFinite(toolRounds) ? toolRounds : undefined,
+ 					})
+-				: sideChannelNoToolsReminder;
++				: this.isChatMode
++					? "This is a side question about the conversation. Answer the question directly."
++					: sideChannelNoToolsReminder;
+ 		const snapshot = this.#buildEphemeralSnapshot(
+ 			args.promptText,
+ 			history,
+@@ -17629,6 +18188,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			previousSessionClaim = this.sessionManager.takeSessionClaim();
  			claimTaken = true;
  			await this.sessionManager.setSessionFile(sessionPath);
@@ -3994,7 +4038,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			this.#bash.markSessionTransition(bashTransition);
  			const newCwd = this.sessionManager.getCwd();
  			const recordedCwd = this.sessionManager.getRecordedCwd() ?? previousSessionState.cwd;
-@@ -17296,7 +17830,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -18335,7 +18897,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * A user request (prompt, user-invoked skill/collab prompt) rewinds past itself: the leaf
  	 * moves to its parent and its draft comes back as `editorText`/`editorImages`. Any other
  	 * entry is kept, extended through its tool-call batch's recorded results
@@ -4003,7 +4047,7 @@ index d7bd104d35..41c1c6ef7f 100644
  	 *
  	 * @param targetId The entry ID to navigate to
  	 * @param options.summarize Whether user wants to summarize abandoned branch
-@@ -17308,6 +17842,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -18347,6 +18909,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		options: {
  			summarize?: boolean;
  			customInstructions?: string;
@@ -4012,7 +4056,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			/**
  			 * Opts into the two-phase `ask` toolResult re-answer protocol
  			 * (issue #5642): set only by the interactive `/tree` selector, which
-@@ -17363,11 +17899,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -18402,11 +18966,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				: undefined;
  		// Where a non-user pick lands: through the recorded results of its tool-call batch; a cut copy of an
  		// assistant message branches off its parent.
@@ -4030,7 +4074,7 @@ index d7bd104d35..41c1c6ef7f 100644
  
  		// No-op if already at target — except for a user request, which always
  		// rewinds PAST itself (leaf → parent, text → editor), so a leaf user
-@@ -17379,7 +17916,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -18418,7 +18983,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		// navigated straight onto the ask result), and must still return
  		// `reopenAsk` / branch the new answer instead of silently reporting a
  		// no-op (chatgpt-codex review on #5895).
@@ -4044,20 +4088,20 @@ index d7bd104d35..41c1c6ef7f 100644
  			return { cancelled: false };
  		}
  
-@@ -17547,7 +18089,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -18584,7 +19154,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		// model consumes it, mirroring a live `ask` completion (issue #6483).
  		let isAskReanswerCompletion = false;
  
--		if (targetIsUserRequest) {
+-		if (draft) {
 +		if (options.restoreRoot) {
 +			newLeafId = null;
 +		} else if (options.exactLeaf) {
 +			newLeafId = targetId;
-+		} else if (targetIsUserRequest) {
++		} else if (draft) {
  			// User request (plain prompt, or a user-invoked skill/collab prompt): leaf = parent
- 			// (null if root), the draft the user typed goes back to the editor with its images.
- 			newLeafId = targetEntry.parentId;
-@@ -18071,7 +18617,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			// before its first prelude (null if root), draft goes back to the editor with its images.
+ 			newLeafId = draft.parentId;
+@@ -19101,7 +19675,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		];
  		const keyList = keys.map(key => key.id).join(", ");
  		const runner = this.#extensionRunner;
@@ -4066,7 +4110,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			if (!coordinator.notifiedKeys.has(actions[0].attemptKey)) {
  				coordinator.notifiedKeys.add(actions[0].attemptKey);
  				this.emitNotice(
-@@ -18104,12 +18650,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -19134,12 +19708,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				? `Spend a saved ${providerLabel} rate-limit reset?\n${lines[0]}`
  				: `Spend ${actions.length} saved ${providerLabel} rate-limit resets?\n${lines.join("\n")}`;
  		try {
@@ -4096,7 +4140,7 @@ index d7bd104d35..41c1c6ef7f 100644
  			if (choice === "Always redeem" || choice === "Never redeem") {
  				for (const key of keys) {
  					if (key.get(this.settings) === "unset")
-@@ -18681,7 +19238,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -19709,7 +20294,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * @returns the archive path and member names, or `undefined` when the main
  	 * session has no messages.
  	 */
@@ -4105,7 +4149,7 @@ index d7bd104d35..41c1c6ef7f 100644
  		const messages = this.messages;
  		if (messages.length === 0) return undefined;
  		const entries: Array<readonly [string, string]> = [["session.md", `${this.formatSessionAsText()}\n`]];
-@@ -18727,7 +19284,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -19755,7 +20340,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			entries.push([`subagents/${key}.md`, `${text}\n`]);
  			subagentCount++;
  		}
@@ -4193,10 +4237,10 @@ index ffd4bdac9c..4bbbb2f548 100644
  				}
  				case "model": {
 diff --git a/packages/coding-agent/src/session/context-usage-runtime.ts b/packages/coding-agent/src/session/context-usage-runtime.ts
-index 79c261166d..1bc9ebaab5 100644
+index 687041e83f..3d742d83f4 100644
 --- a/packages/coding-agent/src/session/context-usage-runtime.ts
 +++ b/packages/coding-agent/src/session/context-usage-runtime.ts
-@@ -13,6 +13,7 @@ import type { AgentSession } from "./agent-session";
+@@ -14,6 +14,7 @@ import type { AgentSession } from "./agent-session";
  import { resolveSpeculationMethod } from "./compaction";
  import { estimateInlineSavings } from "./snapcompact-inline";
  import { resolveModelCompactionSettings } from "./model-compaction-threshold";
@@ -4204,7 +4248,7 @@ index 79c261166d..1bc9ebaab5 100644
  import { resolveSpeculationLeadTokens } from "./speculation-lead";
  
  import { cfgSnapcompactShape, cfgSnapcompactSystemPrompt, cfgSnapcompactToolResults } from "./context-settings";
-@@ -67,7 +68,7 @@ export function computeSessionContextBreakdown(
+@@ -73,7 +74,7 @@ export function computeSessionContextBreakdown(
  	snapcompact?: ContextSavingsEstimate,
  ): ContextBreakdown {
  	return computeContextBreakdown(session, {
@@ -4283,10 +4327,10 @@ index 776713375d..1e35d43cdd 100644
  
  export interface ContextViewEntry {
 diff --git a/packages/coding-agent/src/session/context-view.ts b/packages/coding-agent/src/session/context-view.ts
-index dc6289b0c9..000f22d86f 100644
+index 6a3f9cc8f0..fa9e4d26be 100644
 --- a/packages/coding-agent/src/session/context-view.ts
 +++ b/packages/coding-agent/src/session/context-view.ts
-@@ -148,7 +148,12 @@ function appendSystemPromptEntries(session: AgentSession, state: SnapshotBuildSt
+@@ -150,7 +150,12 @@ function appendSystemPromptEntries(session: AgentSession, state: SnapshotBuildSt
  			remaining.push(before);
  			display.push(before, marker);
  			displayLength += before.length;
@@ -4301,7 +4345,7 @@ index dc6289b0c9..000f22d86f 100644
  			cursor = source.end;
  			const text = block.slice(source.start, source.end);
 diff --git a/packages/coding-agent/src/session/exit-diagnostics.ts b/packages/coding-agent/src/session/exit-diagnostics.ts
-index fbff08573a..e0e2e21391 100644
+index 467c63e44e..6b0bcbf6f0 100644
 --- a/packages/coding-agent/src/session/exit-diagnostics.ts
 +++ b/packages/coding-agent/src/session/exit-diagnostics.ts
 @@ -28,6 +28,8 @@ export interface ToolArgumentSummary {
@@ -4334,10 +4378,10 @@ index c8a9810ad9..0ab29cb7ec 100644
  	}
  	return await imported.persistCopy(options);
 diff --git a/packages/coding-agent/src/session/history-storage.ts b/packages/coding-agent/src/session/history-storage.ts
-index 288790107a..dc496dc040 100644
+index f2348bbc57..aea53b9144 100644
 --- a/packages/coding-agent/src/session/history-storage.ts
 +++ b/packages/coding-agent/src/session/history-storage.ts
-@@ -481,28 +481,49 @@ ON CONFLICT(prompt) DO UPDATE SET
+@@ -536,28 +536,49 @@ ON CONFLICT(prompt) DO UPDATE SET
  		return this.#drain.flush();
  	}
  
@@ -4668,7 +4712,7 @@ index ea422ee0ed..fa79155bf1 100644
  		nextTokens: inputs.nextTokens,
  		warming: warming && {
 diff --git a/packages/coding-agent/src/session/queued-messages.ts b/packages/coding-agent/src/session/queued-messages.ts
-index 96bd19f6de..1e4e86ec95 100644
+index 3d9583e212..b2623c4a80 100644
 --- a/packages/coding-agent/src/session/queued-messages.ts
 +++ b/packages/coding-agent/src/session/queued-messages.ts
 @@ -1,6 +1,6 @@
@@ -4679,7 +4723,7 @@ index 96bd19f6de..1e4e86ec95 100644
  import { expandUnwrappedPastes, legacyTextToRichText, richTextToPlainCopy } from "../atoms";
  import { MAGIC_KEYWORDS } from "../modes/magic-keywords";
  import type { RestoredQueuedMessage } from "./agent-session-types";
-@@ -158,6 +158,29 @@ export function queueChipRichText(message: AgentMessage): readonly RichTextPart[
+@@ -184,6 +184,29 @@ export function queueChipRichText(message: AgentMessage): readonly RichTextPart[
  	return richText;
  }
  
@@ -4831,7 +4875,7 @@ index ba843c0c9a..63d6ddf4da 100644
  	}
  }
 diff --git a/packages/coding-agent/src/session/session-advisors.ts b/packages/coding-agent/src/session/session-advisors.ts
-index 3bda278475..21b52a8619 100644
+index c61928281c..bda4ba06b4 100644
 --- a/packages/coding-agent/src/session/session-advisors.ts
 +++ b/packages/coding-agent/src/session/session-advisors.ts
 @@ -130,6 +130,7 @@ import {
@@ -4850,7 +4894,7 @@ index 3bda278475..21b52a8619 100644
  	name: string;
  	slug: string;
  	agent: Agent;
-@@ -1119,8 +1121,10 @@ export class SessionAdvisors {
+@@ -1124,8 +1126,10 @@ export class SessionAdvisors {
  	#refreshAdvisorProviderIdentity(advisor: ActiveAdvisor): void {
  		const primaryProviderSessionId = this.#host.sessionId();
  		const providerSessionId = this.#advisorProviderSessionId(advisor.slug);
@@ -4861,7 +4905,7 @@ index 3bda278475..21b52a8619 100644
  		advisor.agent.promptCacheKey = this.#host.agent.promptCacheKey ?? providerSessionId;
  		advisor.agent.getApiKey = requestModel => this.#host.modelRegistry.resolver(requestModel, providerSessionId);
  		advisor.agent.setMetadataResolver(
-@@ -1169,6 +1173,7 @@ export class SessionAdvisors {
+@@ -1174,6 +1178,7 @@ export class SessionAdvisors {
  		for (const a of this.#advisors) {
  			a.agentUnsubscribe?.();
  			a.agentUnsubscribe = undefined;
@@ -4869,7 +4913,7 @@ index 3bda278475..21b52a8619 100644
  			a.runtime.reset("conversation-boundary");
  			// A reset aborts any pending provider-block wait; clear its budget so the new
  			// conversation starts with a fresh retry allowance (issue #11947).
-@@ -1551,6 +1556,7 @@ export class SessionAdvisors {
+@@ -1555,6 +1560,7 @@ export class SessionAdvisors {
  					mcpResources: this.#advisorMcpResources,
  				});
  			};
@@ -4877,15 +4921,19 @@ index 3bda278475..21b52a8619 100644
  			const baseAdvisorStreamFn = this.#advisorStreamFn ?? streamSimple;
  			const advisorStreamFn: StreamFn = (requestModel, context, streamOptions) => {
  				if (
-@@ -1562,6 +1568,7 @@ export class SessionAdvisors {
- 				// Read per request so transport setting changes reach existing advisors.
+@@ -1565,8 +1571,10 @@ export class SessionAdvisors {
+ 				}
+ 				// Read per request so transport setting changes reach existing advisors. Advisors share the
+ 				// session's provider state, so a latch they flip there reaches the session too.
++				const stream = this.#host.observeProviderLatches(streamOptions ?? {});
  				const options = {
- 					...streamOptions,
-+					...requests.begin(requestModel).instrument(streamOptions ?? {}),
+-					...this.#host.observeProviderLatches(streamOptions ?? {}),
++					...stream,
++					...requests.begin(requestModel).instrument(stream),
  					preferWebsockets: streamOptions?.preferWebsockets ?? this.#host.preferWebsockets(requestModel),
  				};
  				// The advisor bills its own lane, whose ledger counts delivered replies only: an attempt
-@@ -1846,6 +1853,7 @@ export class SessionAdvisors {
+@@ -1860,6 +1868,7 @@ export class SessionAdvisors {
  			});
  
  			const advisorRef: ActiveAdvisor = {
@@ -4893,7 +4941,7 @@ index 3bda278475..21b52a8619 100644
  				name: advisorName,
  				slug,
  				agent: advisorAgent,
-@@ -2117,6 +2125,7 @@ export class SessionAdvisors {
+@@ -2131,6 +2140,7 @@ export class SessionAdvisors {
  		for (const a of this.#advisors) {
  			a.agentUnsubscribe?.();
  			a.agentUnsubscribe = undefined;
@@ -4901,7 +4949,7 @@ index 3bda278475..21b52a8619 100644
  			a.runtime.dispose();
  			// Torn down for good: a rebuild builds a fresh slate.
  			a.releaseToolState?.();
-@@ -2146,8 +2155,12 @@ export class SessionAdvisors {
+@@ -2160,8 +2170,12 @@ export class SessionAdvisors {
  	 *  so the re-prime path can mute the feed across an abort-driven reset. */
  	#attachAdvisorRecorderFeed(advisor: ActiveAdvisor): void {
  		advisor.agentUnsubscribe = advisor.agent.subscribe(event => {
@@ -4915,7 +4963,7 @@ index 3bda278475..21b52a8619 100644
  			advisor.recorder.record(event.message);
  		});
  	}
-@@ -3231,6 +3244,11 @@ export class SessionAdvisors {
+@@ -3245,6 +3259,11 @@ export class SessionAdvisors {
  		return this.#advisors[0]?.agent;
  	}
  
@@ -5086,10 +5134,10 @@ index d0fd09d936..4ad7978ab2 100644
 +	reportPurge(options, diagnostic);
  }
 diff --git a/packages/coding-agent/src/session/session-entries.ts b/packages/coding-agent/src/session/session-entries.ts
-index 138513aba7..d1ea85667e 100644
+index 270b755d2a..f8499781b7 100644
 --- a/packages/coding-agent/src/session/session-entries.ts
 +++ b/packages/coding-agent/src/session/session-entries.ts
-@@ -31,6 +31,10 @@ export const TITLE_CHANGE_ENTRY_TYPE = "title_change";
+@@ -40,6 +40,10 @@ export const COMMITTED_HEAD_CUSTOM_TYPE = "committed-head";
  /** Marks the end of a `/tan` session's inherited history; data is the fork's session ID. */
  export const TAN_FORK_BOUNDARY_CUSTOM_TYPE = "tan-fork-boundary";
  
@@ -5100,7 +5148,7 @@ index 138513aba7..d1ea85667e 100644
  export type SessionTitleSource = "auto" | "user";
  
  /** Fixed-width first-line slot carrying the mutable current session title. */
-@@ -71,6 +75,14 @@ export function parseSessionOrigin(value: unknown): SessionOrigin | undefined {
+@@ -80,6 +84,14 @@ export function parseSessionOrigin(value: unknown): SessionOrigin | undefined {
  	return value === "chrome" ? value : undefined;
  }
  
@@ -5115,7 +5163,7 @@ index 138513aba7..d1ea85667e 100644
  export interface SessionHeader {
  	type: "session";
  	version?: number; // v1 sessions don't have this
-@@ -114,6 +126,10 @@ export interface SessionHeader {
+@@ -123,6 +135,10 @@ export interface SessionHeader {
  	providerPromptCacheKey?: string;
  	/** Local-only Task candidate, gated by the actual request model's cache policy; omitted from shares and HTML. */
  	taskPromptCacheKey?: string;
@@ -5126,7 +5174,7 @@ index 138513aba7..d1ea85667e 100644
  	/**
  	 * Last entry a fork copied from its parent with the inherited spend reset (`forkFrom` with
  	 * `resetInheritedCost`). Model calls at or before it, in file order, are the parent's: billing
-@@ -193,6 +209,11 @@ export interface NewSessionOptions {
+@@ -202,6 +218,11 @@ export interface NewSessionOptions {
  	 * from outside check it with `SessionManager.assertSessionIdAvailable` first.
  	 */
  	sessionId?: string;
@@ -5139,10 +5187,10 @@ index 138513aba7..d1ea85667e 100644
  
  export interface SessionEntryBase {
 diff --git a/packages/coding-agent/src/session/session-maintenance.ts b/packages/coding-agent/src/session/session-maintenance.ts
-index 5ead1c0bba..8154aca865 100644
+index bdc30045f3..132f320e5e 100644
 --- a/packages/coding-agent/src/session/session-maintenance.ts
 +++ b/packages/coding-agent/src/session/session-maintenance.ts
-@@ -174,7 +174,7 @@ import {
+@@ -175,7 +175,7 @@ import {
  	cfgContextPromotionEnabled,
  	cfgSnapcompactShape,
  } from "./context-settings";
@@ -5151,7 +5199,7 @@ index 5ead1c0bba..8154aca865 100644
  import { cfgProvidersOpenaiCodexDaybreak, cfgRetry, cfgTextVerbosity } from "./settings";
  
  export type CompactionCheckResult = Readonly<{
-@@ -886,7 +886,7 @@ export class SessionMaintenance {
+@@ -899,7 +899,7 @@ export class SessionMaintenance {
  	 * everything after it.
  	 */
  	get #compactionSettings(): CompactionSettings {
@@ -5160,7 +5208,7 @@ index 5ead1c0bba..8154aca865 100644
  		const order = resolveCompactionMethodOrder(settings.methodOrder);
  		const model = this.#model;
  		if (!model || !order.includes("remote")) return settings;
-@@ -6309,7 +6309,7 @@ export class SessionMaintenance {
+@@ -6405,7 +6405,7 @@ export class SessionMaintenance {
  	#archiveTextBudget(model: Model): number | undefined {
  		const contextWindow = model.contextWindow ?? 0;
  		if (contextWindow <= 0) return undefined;
@@ -5170,18 +5218,18 @@ index 5ead1c0bba..8154aca865 100644
  	}
  
 diff --git a/packages/coding-agent/src/session/session-manager.ts b/packages/coding-agent/src/session/session-manager.ts
-index 34b2ca976e..5197d968a3 100644
+index 51207fe475..0ed791358c 100644
 --- a/packages/coding-agent/src/session/session-manager.ts
 +++ b/packages/coding-agent/src/session/session-manager.ts
-@@ -32,6 +32,7 @@ import { isTaskToolDetails } from "../task/task-details";
+@@ -35,6 +35,7 @@ import { isTaskToolDetails } from "../task/task-details";
  import { isUserRequestEntry } from "./transcript/transcript-entry";
  import { sessionHeaderFromPrefix } from "./session-header-id";
  import { type AiuCall, callAiu, sessionAiu } from "./aiu-billing";
-+import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE } from "./artifacts-dir-entries";
++import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE, LOCAL_ROOT_DIR } from "./artifacts-dir-entries";
  import type { SessionTreePosition } from "../modes/view-model/status-line/host";
  import * as snapcompact from "@oh-my-pi/snapcompact";
  import { moveFileAcrossDevices } from "../utils/atomic-file";
-@@ -61,8 +62,10 @@ import {
+@@ -65,8 +66,10 @@ import {
  import {
  	type BuildSessionContextOptions,
  	buildBranchContext,
@@ -5192,7 +5240,7 @@ index 34b2ca976e..5197d968a3 100644
  } from "./session-context";
  import { projectShakeBranch, SHAKE_DELTA_TYPE, type ShakeDelta } from "./shake-delta";
  import { isToolArchive } from "./diagnostic-transcript";
-@@ -103,6 +106,7 @@ import {
+@@ -108,6 +111,7 @@ import {
  	type SessionSpend,
  	type SessionTreeNode,
  	TAN_FORK_BOUNDARY_CUSTOM_TYPE,
@@ -5200,7 +5248,7 @@ index 34b2ca976e..5197d968a3 100644
  	type ThinkingLevelChangeEntry,
  	TITLE_CHANGE_ENTRY_TYPE,
  	type TitleChangeEntry,
-@@ -177,6 +181,7 @@ const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
+@@ -184,6 +188,7 @@ const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
  const DISCARDED_ENTRY_BRANCH_MARKER = "discarded-entry-branch";
  /** `model_usage` purpose carrying the billed usage of an assistant turn removed by `discardEntryDurably`. */
  const DISCARDED_TURN_USAGE_PURPOSE = "discarded-turn";
@@ -5208,7 +5256,7 @@ index 34b2ca976e..5197d968a3 100644
  /**
   * Read-back-and-retry passes one full rewrite makes after meeting another
   * writer's entries. Each pass re-reads the file, so only a writer that appends
-@@ -763,12 +768,13 @@ export class SessionEntryIndex {
+@@ -776,12 +781,13 @@ export class SessionEntryIndex {
  		addUsage(this.#usage, usage);
  		// Completed `task` results carry the child's spend; tracked apart so the
  		// status line can split the session's own cost from its subagents'.
@@ -5224,7 +5272,7 @@ index 34b2ca976e..5197d968a3 100644
  				? entry
  				: entry.type === "message" && entry.message.role === "assistant"
  					? entry.message
-@@ -1070,6 +1076,7 @@ interface DiskQueueOptions {
+@@ -1112,6 +1118,7 @@ interface DiskQueueOptions {
  }
  
  interface AtomicEntryBatch {
@@ -5232,7 +5280,7 @@ index 34b2ca976e..5197d968a3 100644
  	/** A single journal record needs no atomic file replacement. */
  	appendOnly: boolean;
  	collecting: boolean;
-@@ -1227,12 +1234,17 @@ export class SessionManager {
+@@ -1334,12 +1341,17 @@ export class SessionManager {
  	#titleUpdatedAt = "";
  	#hasTitleSlot = true;
  	#entries: SessionEntry[] = [];
@@ -5250,7 +5298,7 @@ index 34b2ca976e..5197d968a3 100644
  
  	/** File reflects all current entries; appends can go incrementally. */
  	#fileIsCurrent = false;
-@@ -1354,6 +1366,8 @@ export class SessionManager {
+@@ -1461,6 +1473,8 @@ export class SessionManager {
  	 * back to the most-recent session instead of being treated as a fresh crumb.
  	 */
  	#breadcrumbFresh = false;
@@ -5259,7 +5307,7 @@ index 34b2ca976e..5197d968a3 100644
  	#sessionNameChangedCallbacks = new Set<() => void>();
  	#locationChangedCallbacks = new Set<() => void>();
  	#persistenceErrorCallbacks = new Set<(error: Error) => void>();
-@@ -2610,6 +2624,11 @@ export class SessionManager {
+@@ -2731,6 +2745,11 @@ export class SessionManager {
  		this.#titleUpdatedAt = "";
  		this.#hasTitleSlot = true;
  
@@ -5271,7 +5319,7 @@ index 34b2ca976e..5197d968a3 100644
  		const timestamp = nowIso();
  		this.#header = {
  			type: "session",
-@@ -2624,6 +2643,12 @@ export class SessionManager {
+@@ -2745,6 +2764,12 @@ export class SessionManager {
  			providerPromptCacheKey: options?.providerPromptCacheKey,
  			taskPromptCacheKey: options?.taskPromptCacheKey,
  		};
@@ -5284,7 +5332,7 @@ index 34b2ca976e..5197d968a3 100644
  		const workspace = normalizeSessionWorkspace({
  			cwd: this.#cwd,
  			directories: options?.additionalDirectories ?? [],
-@@ -2637,6 +2662,7 @@ export class SessionManager {
+@@ -2758,6 +2783,7 @@ export class SessionManager {
  		this.#entries = [];
  		this.#index.clear();
  		this.#cold = undefined;
@@ -5292,7 +5340,7 @@ index 34b2ca976e..5197d968a3 100644
  		this.#fileIsCurrent = false;
  		this.#rewriteRequired = false;
  		this.#loadedMalformedRecords = 0;
-@@ -2674,17 +2700,115 @@ export class SessionManager {
+@@ -2795,17 +2821,115 @@ export class SessionManager {
  		const repairedUsage = normalizeLoadedUsage(entries);
  		if (repairedUsage > 0) logger.warn("Loaded assistant messages with incomplete usage", { count: repairedUsage });
  		this.#index.rebuild(entries);
@@ -5410,7 +5458,7 @@ index 34b2ca976e..5197d968a3 100644
  	#setLeaf(id: string | null): void {
  		this.#index.setLeaf(id);
  		const batch = this.#atomicEntryBatch;
-@@ -2718,6 +2842,11 @@ export class SessionManager {
+@@ -2839,6 +2963,11 @@ export class SessionManager {
  	}
  
  	#rollbackAtomicEntryBatch(batch: AtomicEntryBatch): void {
@@ -5422,7 +5470,7 @@ index 34b2ca976e..5197d968a3 100644
  		const retainedAncestor = (id: string | null): string | null => {
  			const seen = new Set<string>();
  			while (id && batch.entryIds.has(id) && !seen.has(id)) {
-@@ -3326,6 +3455,9 @@ export class SessionManager {
+@@ -3450,6 +3579,9 @@ export class SessionManager {
  			taskPromptCacheKey: this.#header.taskPromptCacheKey,
  			inheritedThroughEntryId: inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries),
  			forkBaseline: subagentTree && this.#forkBaseline(subagentTree),
@@ -5432,7 +5480,7 @@ index 34b2ca976e..5197d968a3 100644
  		};
  		this.#sessionName = this.#header.title;
  		this.#titleSource = this.#header.titleSource;
-@@ -4175,6 +4307,10 @@ export class SessionManager {
+@@ -4337,6 +4469,10 @@ export class SessionManager {
  		);
  	}
  
@@ -5443,7 +5491,7 @@ index 34b2ca976e..5197d968a3 100644
  	getSessionFile(): string | undefined {
  		return this.#sessionFile;
  	}
-@@ -4548,7 +4684,20 @@ export class SessionManager {
+@@ -4710,7 +4846,20 @@ export class SessionManager {
  			| PythonExecutionMessage
  			| FileMentionMessage,
  	): string {
@@ -5465,7 +5513,7 @@ index 34b2ca976e..5197d968a3 100644
  		this.#recordEntry(entry);
  		return entry.id;
  	}
-@@ -4694,9 +4843,10 @@ export class SessionManager {
+@@ -4891,9 +5040,10 @@ export class SessionManager {
  			tokensAfter?: number;
  		} = {},
  	): string {
@@ -5477,7 +5525,7 @@ index 34b2ca976e..5197d968a3 100644
  			summary,
  			shortSummary,
  			firstKeptEntryId,
-@@ -4725,8 +4875,14 @@ export class SessionManager {
+@@ -4923,8 +5073,14 @@ export class SessionManager {
  		return entry.id;
  	}
  
@@ -5494,7 +5542,7 @@ index 34b2ca976e..5197d968a3 100644
  		this.#recordEntry(entry);
  		return entry.id;
  	}
-@@ -4814,7 +4970,7 @@ export class SessionManager {
+@@ -5017,7 +5173,7 @@ export class SessionManager {
  			attribution,
  			excludeFromContext,
  		});
@@ -5503,7 +5551,7 @@ index 34b2ca976e..5197d968a3 100644
  		const entry: CustomMessageEntry<T> = {
  			type: "custom_message",
  			customType: normalized.customType,
-@@ -5089,6 +5245,22 @@ export class SessionManager {
+@@ -5303,6 +5459,22 @@ export class SessionManager {
  		return conversationTip(this.#entries, this.#index.branchView());
  	}
  
@@ -5526,7 +5574,7 @@ index 34b2ca976e..5197d968a3 100644
  	/**
  	 * The session as a tree. A well-formed session has exactly one root; orphaned
  	 * entries (broken parent chain) are returned as roots too.
-@@ -5113,6 +5285,52 @@ export class SessionManager {
+@@ -5327,6 +5499,52 @@ export class SessionManager {
  		this.#setLeaf(null);
  	}
  
@@ -5579,7 +5627,7 @@ index 34b2ca976e..5197d968a3 100644
  	/**
  	 * Durably move the active branch past a discarded entry.
  	 *
-@@ -5252,6 +5470,9 @@ export class SessionManager {
+@@ -5467,6 +5685,9 @@ export class SessionManager {
  						branchOf: this.#branchesPast(this.#header, leafId, this.#entryPosition(leafId)) ?? this.#sessionId,
  					})
  				: {}),
@@ -5589,7 +5637,7 @@ index 34b2ca976e..5197d968a3 100644
  			// Keep the source's cache affinity, as full forks do; a Task sibling candidate is
  			// discarded on partial sessions (see the catalog rules README).
  			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
-@@ -5316,6 +5537,115 @@ export class SessionManager {
+@@ -5531,6 +5752,131 @@ export class SessionManager {
  		return newSessionFile;
  	}
  
@@ -5610,8 +5658,10 @@ index 34b2ca976e..5197d968a3 100644
 +			branch.filter(entry => entry.type !== "custom" || entry.customType !== "studio-active-leaf"),
 +		).map(entry => (entry.activeLeafId === undefined ? entry : { ...entry, activeLeafId: undefined }));
 +		const keptIds = new Set(history.map(entry => entry.id));
-+		// Empty forks still carry the model, effort and sampling in effect.
-+		for (const type of branch.length === 0 ? (["model_change", "thinking_level_change"] as const) : []) {
++		// Empty forks still carry the model, preset, effort and sampling in effect.
++		for (const type of branch.length === 0
++			? (["model_change", "thinking_level_change", "model_preset"] as const)
++			: []) {
 +			const setting = this.getBranch().findLast(entry => entry.type === type);
 +			if (setting && !keptIds.has(setting.id)) {
 +				history.push({
@@ -5675,28 +5725,42 @@ index 34b2ca976e..5197d968a3 100644
 +		manager.#header.forkBaseline = manager.#forkBaseline(subagentTree ?? { cost: 0 });
 +		manager.#forceFileCreation = true;
 +		const destinationArtifacts = manager.getArtifactsDir()!;
++		const sourceLocal = resolveLocalRoot(this);
++		const destinationLocal = resolveLocalRoot(manager);
++		let externalLocalCreated = false;
 +		try {
-+			if (sourceArtifacts) {
-+				let exists = false;
++			// On Windows either local:// root may be outside the journal directory. Copy the
++			// active root exactly once and keep partial attachment uploads with their owner.
++			const copy = async (from: string, to: string, include: (relative: string) => boolean) => {
 +				try {
-+					exists = (await fs.promises.stat(sourceArtifacts)).isDirectory();
++					if (!(await fs.promises.lstat(from)).isDirectory()) return;
 +				} catch (error) {
-+					if (!isEnoent(error)) throw error;
++					if (isEnoent(error)) return;
++					throw error;
 +				}
-+				if (exists)
-+					await fs.promises.cp(sourceArtifacts, destinationArtifacts, {
-+						recursive: true,
-+						force: false,
-+						errorOnExist: true,
-+						filter: file =>
-+							![CHANGE_JOURNAL_FILE, CHANGE_BLOBS_DIR, "rewind-undo"].includes(
-+								path.relative(sourceArtifacts, file),
-+							),
-+					});
++				if (to === destinationLocal && !pathIsWithin(destinationArtifacts, to)) {
++					// Reserve a new external root for rollback. Never merge into an existing session.
++					await fs.promises.mkdir(path.dirname(to), { recursive: true });
++					await fs.promises.mkdir(to);
++					externalLocalCreated = true;
++				}
++				await fs.promises.cp(from, to, {
++					recursive: true,
++					force: false,
++					errorOnExist: !externalLocalCreated,
++					filter: file => include(path.relative(from, file)),
++				});
++			};
++			if (sourceArtifacts) {
++				const skip = [CHANGE_JOURNAL_FILE, CHANGE_BLOBS_DIR, "rewind-undo", LOCAL_ROOT_DIR];
++				await copy(sourceArtifacts, destinationArtifacts, relative => !skip.includes(relative));
 +			}
++			await copy(sourceLocal, destinationLocal, relative => !/^\.upload-[0-9a-f-]{36}\.tmp$/i.test(relative));
 +			await manager.#rewriteAtomically();
 +			return manager;
 +		} catch (error) {
++			if (externalLocalCreated && path.basename(destinationLocal) === manager.getSessionId())
++				await fs.promises.rm(destinationLocal, { recursive: true, force: true });
 +			await fs.promises.rm(destinationArtifacts, { recursive: true, force: true });
 +			throw error;
 +		}
@@ -5705,7 +5769,7 @@ index 34b2ca976e..5197d968a3 100644
  	/** Resolve the canonical default session directory for a cwd. */
  	static getDefaultSessionDir(
  		cwd: string,
-@@ -5344,10 +5674,11 @@ export class SessionManager {
+@@ -5559,10 +5905,11 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
@@ -5718,7 +5782,7 @@ index 34b2ca976e..5197d968a3 100644
  		manager.#resetToNewSession(options);
  		return manager;
  	}
-@@ -5394,6 +5725,7 @@ export class SessionManager {
+@@ -5609,6 +5956,7 @@ export class SessionManager {
  			copyArtifacts?: boolean;
  			suppressBreadcrumb?: boolean;
  			sessionFile?: string;
@@ -5726,7 +5790,7 @@ index 34b2ca976e..5197d968a3 100644
  			resetInheritedCost?: boolean;
  			repairInterruptedTail?: boolean;
  			/** Id of the fork in place of a minted one (see {@link NewSessionOptions.sessionId}). */
-@@ -5403,6 +5735,7 @@ export class SessionManager {
+@@ -5618,6 +5966,7 @@ export class SessionManager {
  		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
  		const manager = new SessionManager(cwd, dir, true, storage);
  		manager.#suppressBreadcrumb = options?.suppressBreadcrumb === true;
@@ -5734,7 +5798,7 @@ index 34b2ca976e..5197d968a3 100644
  
  		// A missing source must fail instead of forking an empty parentless session:
  		// the loader swallows ENOENT by default for fresh-session opens, so fork opts out.
-@@ -5427,6 +5760,11 @@ export class SessionManager {
+@@ -5666,6 +6015,11 @@ export class SessionManager {
  				providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(sourceHeader),
  				taskPromptCacheKey: sourceHeader?.taskPromptCacheKey,
  				sessionId: options?.sessionId,
@@ -5746,7 +5810,7 @@ index 34b2ca976e..5197d968a3 100644
  			},
  			options?.sessionFile,
  		);
-@@ -5568,6 +5906,38 @@ export class SessionManager {
+@@ -5821,6 +6175,38 @@ export class SessionManager {
  		return manager;
  	}
  
@@ -5785,7 +5849,7 @@ index 34b2ca976e..5197d968a3 100644
  	/**
  	 * Whether `session` is filed under `cwd` (its cwd-derived session directory,
  	 * or a worktree sibling's) while the directory it recorded no longer exists:
-@@ -5676,7 +6046,10 @@ export class SessionManager {
+@@ -5929,7 +6315,10 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
@@ -5797,7 +5861,7 @@ index 34b2ca976e..5197d968a3 100644
  	): Promise<SessionManager> {
  		const dir = sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd, undefined, storage));
  		const resolvedCwd = path.resolve(cwd);
-@@ -5697,7 +6070,8 @@ export class SessionManager {
+@@ -5950,7 +6339,8 @@ export class SessionManager {
  				(!sessionDir || pathIsWithin(dir, path.dirname(breadcrumb.sessionFile)))
  			) {
  				const manager = new SessionManager(cwd, dir, true, storage);
@@ -5807,7 +5871,7 @@ index 34b2ca976e..5197d968a3 100644
  				return manager;
  			}
  		} else if (breadcrumb) {
-@@ -5812,8 +6186,9 @@ export class SessionManager {
+@@ -6065,8 +6455,9 @@ export class SessionManager {
  		}
  
  		const manager = new SessionManager(cwd, dir, true, storage);
@@ -5818,7 +5882,7 @@ index 34b2ca976e..5197d968a3 100644
  		return manager;
  	}
  
-@@ -5824,7 +6199,7 @@ export class SessionManager {
+@@ -6077,7 +6468,7 @@ export class SessionManager {
  	static inMemory(
  		cwd: string = getProjectDir(),
  		storage: SessionStorage = new MemorySessionStorage(),
@@ -5979,10 +6043,10 @@ index 7e150c1000..9181c491de 100644
  	};
  }
 diff --git a/packages/coding-agent/src/session/turn-recovery.ts b/packages/coding-agent/src/session/turn-recovery.ts
-index b8948fee4e..764305e058 100644
+index 7127a970de..f5e11f967d 100644
 --- a/packages/coding-agent/src/session/turn-recovery.ts
 +++ b/packages/coding-agent/src/session/turn-recovery.ts
-@@ -444,6 +444,8 @@ export class TurnRecovery {
+@@ -469,6 +469,8 @@ export class TurnRecovery {
  	readonly #host: TurnRecoveryHost;
  	readonly #unexpectedStopJudgeTimeoutMs: number;
  	#retryAbortController: AbortController | undefined;
@@ -5991,7 +6055,7 @@ index b8948fee4e..764305e058 100644
  	#retryAttempt = 0;
  	/**
  	 * `abortRetry()` reached an open saga outside a wait (before its backoff, with its
-@@ -455,7 +457,7 @@ export class TurnRecovery {
+@@ -480,7 +482,7 @@ export class TurnRecovery {
  	#retryContinuation = 0;
  	#closingRetry: { settled: Promise<void>; releaseExtensionWait: () => void } | undefined;
  	/** Fallback candidates the context-fit guard skipped while handling the current retryable error. */
@@ -6000,15 +6064,15 @@ index b8948fee4e..764305e058 100644
  	#genericAbortStreak = 0;
  	/**
  	 * Selectors a classifier refusal has already moved off in the current retry saga; see the walk
-@@ -648,6 +650,7 @@ export class TurnRecovery {
+@@ -735,6 +737,7 @@ export class TurnRecovery {
  		this.#streamStallContinueCount = 0;
  		this.#acceptTerminalEmptyStopForPrompt = false;
  		this.#activeFallbackCreditRedemption = undefined;
 +		this.#retryCancelled = false;
  	}
  
- 	/** Sets whether one terminal empty stop is accepted for the current prompt. */
-@@ -740,6 +743,11 @@ export class TurnRecovery {
+ 	/** Resets precise-mode auto-correction tracking (on abort or mode exit). */
+@@ -836,6 +839,11 @@ export class TurnRecovery {
  			});
  		}
  		if (this.#retryAttempt === 0) {
@@ -6020,7 +6084,7 @@ index b8948fee4e..764305e058 100644
  			return;
  		}
  		await this.#closeRetrySaga(
-@@ -1351,6 +1359,13 @@ export class TurnRecovery {
+@@ -1457,6 +1465,13 @@ export class TurnRecovery {
  			errorStatus: assistantMessage.errorStatus,
  			outputTokens: assistantMessage.usage.output,
  		});
@@ -6034,7 +6098,7 @@ index b8948fee4e..764305e058 100644
  		this.#host.scheduleAgentContinue({
  			source: "empty-stop-retry",
  			generation: this.#host.promptGeneration(),
-@@ -1447,6 +1462,17 @@ export class TurnRecovery {
+@@ -1553,6 +1568,17 @@ export class TurnRecovery {
  			attribution: "agent",
  			timestamp: Date.now(),
  		});
@@ -6052,7 +6116,7 @@ index b8948fee4e..764305e058 100644
  		this.#host.scheduleAgentContinue({
  			source: "unexpected-stop-retry",
  			generation: this.#host.promptGeneration(),
-@@ -2656,7 +2682,11 @@ export class TurnRecovery {
+@@ -2934,7 +2960,11 @@ export class TurnRecovery {
  				// failed assistant is excluded only when retry removes it; preserved
  				// unexecuted-tool turns remain part of the request (issue #8065).
  				if (!this.#host.contextFitsModel(candidate, options?.preserveFailedTurn ? undefined : failedMessage)) {
@@ -6065,7 +6129,7 @@ index b8948fee4e..764305e058 100644
  					continue;
  				}
  				// A session restricted to an OAuth account pool throws for a provider
-@@ -2949,6 +2979,7 @@ export class TurnRecovery {
+@@ -3228,6 +3258,7 @@ export class TurnRecovery {
  		// not a retry loop, so it runs even when the user disabled retries: it switches
  		// the model once and lets the base turn proceed.
  		if (!retrySettings.enabled && !options?.fireworksFastFallback) return false;
@@ -6073,7 +6137,7 @@ index b8948fee4e..764305e058 100644
  		const classifierRefusal = this.isClassifierRefusal(message);
  
  		const generation = this.#host.promptGeneration();
-@@ -3469,9 +3500,12 @@ export class TurnRecovery {
+@@ -3750,9 +3781,12 @@ export class TurnRecovery {
  		// shows why no fallback was tried, not only its own reason.
  		const fitSkipped =
  			this.#contextFitRejections.length > 0
@@ -6088,7 +6152,7 @@ index b8948fee4e..764305e058 100644
  		if (retryBudgetExhausted && staleUsageLimit) {
  			// The spent attempts and their backoff belong to the replaced provider.
  			// Give the selected model its first request without inheriting the old
-@@ -3487,7 +3521,7 @@ export class TurnRecovery {
+@@ -3768,7 +3802,7 @@ export class TurnRecovery {
  						? terminalError
  						: `Retry budget exhausted after ${attempt} ${attempt === 1 ? "retry" : "retries"}: ${terminalError}`;
  				await this.#closeRetrySaga(
@@ -6097,7 +6161,7 @@ index b8948fee4e..764305e058 100644
  					{ terminalTurn: message, retryErrors: { status: "superseded" } },
  				);
  				return false;
-@@ -3518,7 +3552,7 @@ export class TurnRecovery {
+@@ -3799,7 +3833,7 @@ export class TurnRecovery {
  			// an announcement that never resolves.
  			if (this.#retryAttempt > 1) {
  				await this.#closeRetrySaga(
@@ -6106,7 +6170,7 @@ index b8948fee4e..764305e058 100644
  					{ terminalTurn: message },
  				);
  			}
-@@ -3539,7 +3573,7 @@ export class TurnRecovery {
+@@ -3820,7 +3854,7 @@ export class TurnRecovery {
  			// Same auto_retry_end backstop as the classifier-refusal branch above.
  			if (this.#retryAttempt > 1) {
  				await this.#closeRetrySaga(
@@ -6115,7 +6179,7 @@ index b8948fee4e..764305e058 100644
  					{ terminalTurn: message },
  				);
  			}
-@@ -3571,6 +3605,10 @@ export class TurnRecovery {
+@@ -3852,6 +3886,10 @@ export class TurnRecovery {
  		// Quota resets elapse while the machine sleeps; capture the deadline before event delivery.
  		const usageResetDeadline = AIError.is(id, AIError.Flag.UsageLimit) ? Date.now() + delayMs : undefined;
  
@@ -6126,7 +6190,7 @@ index b8948fee4e..764305e058 100644
  		await this.#host.emitSessionEvent({
  			type: "auto_retry_start",
  			attempt: this.#retryAttempt,
-@@ -3592,6 +3630,10 @@ export class TurnRecovery {
+@@ -3873,6 +3911,10 @@ export class TurnRecovery {
  
  		this.#maybeInjectMalformedFunctionCallRedirect(id, maxRetries, preserveFailedTurn, switchedModel);
  
@@ -6137,7 +6201,7 @@ index b8948fee4e..764305e058 100644
  		// Quota waits follow the wall clock; ordinary backoff stays monotonic.
  		const retryAbortController = this.#armRetryWait();
  		try {
-@@ -3604,13 +3646,16 @@ export class TurnRecovery {
+@@ -3885,13 +3927,16 @@ export class TurnRecovery {
  			if (this.#retryAbortController !== retryAbortController) {
  				return false;
  			}
@@ -6156,7 +6220,7 @@ index b8948fee4e..764305e058 100644
  		// The identity-keyed removal above can miss when a context rebuild
  		// recreated the failed turn's message object between settle and retry
  		// (fresh identity, same failed tail — issue #5382). Agent.continue()
-@@ -3624,6 +3669,10 @@ export class TurnRecovery {
+@@ -3905,6 +3950,10 @@ export class TurnRecovery {
  			this.#stripFailedAssistantTail();
  		}
  
@@ -6167,7 +6231,7 @@ index b8948fee4e..764305e058 100644
  		const continuation = ++this.#retryContinuation;
  		// Retry via continue() outside the agent_end event callback chain. A
  		// continuation that still fails locally must close the retry saga —
-@@ -3751,6 +3800,7 @@ export class TurnRecovery {
+@@ -4032,6 +4081,7 @@ export class TurnRecovery {
  	 * Cancel in-progress retry.
  	 */
  	abortRetry(): void {
@@ -6175,7 +6239,7 @@ index b8948fee4e..764305e058 100644
  		this.#retryAbortController?.abort();
  		if (this.#retryAttempt > 0) this.#retryCancelRequested = true;
  		if (this.#host.abortInProgress()) this.#closingRetry?.releaseExtensionWait();
-@@ -3767,6 +3817,24 @@ export class TurnRecovery {
+@@ -4048,6 +4098,24 @@ export class TurnRecovery {
  		}
  	}
  
@@ -6200,7 +6264,7 @@ index b8948fee4e..764305e058 100644
  	async #promptAgentWithIdleRetry(
  		messages: AgentMessage[],
  		options?: { toolChoice?: ToolChoice },
-@@ -3918,6 +3986,7 @@ export class TurnRecovery {
+@@ -4204,6 +4272,7 @@ export class TurnRecovery {
  		}
  
  		// Reset retry budget for a fresh attempt
@@ -6355,7 +6419,7 @@ index 09125a30d6..4051d2e777 100644
  
  	const report: SizeBenchModelReport = {
 diff --git a/packages/coding-agent/src/slash-commands/subagent-commands.ts b/packages/coding-agent/src/slash-commands/subagent-commands.ts
-index fdde66f0e8..03d0d7586a 100644
+index 211dc7e244..1be7d3d363 100644
 --- a/packages/coding-agent/src/slash-commands/subagent-commands.ts
 +++ b/packages/coding-agent/src/slash-commands/subagent-commands.ts
 @@ -1,3 +1,4 @@
@@ -6363,9 +6427,18 @@ index fdde66f0e8..03d0d7586a 100644
  import { parseSubcommand } from "./helpers/parse";
  
  /** Custom-message type carrying a subagent-run slash command's output into its transcript. */
-@@ -115,3 +116,62 @@ export function resolveSubagentCommand(name: string, args: string): SubagentComm
- 	const spec = SUBAGENT_COMMANDS[name];
- 	return spec?.allow(args) ? spec : undefined;
+@@ -27,7 +28,7 @@ const onOff = (args: string) => {
+  * rate-limit reset, or `/jobs kill`, which cancels a running job) stay with the
+  * main session.
+  */
+-const SUBAGENT_COMMANDS: Readonly<Record<string, (args: string) => boolean>> = {
++export const SUBAGENT_COMMANDS: Readonly<Record<string, (args: string) => boolean>> = {
+ 	btw: anyArgs,
+ 	copy: anyArgs,
+ 	effort: anyArgs,
+@@ -89,3 +90,58 @@ const SUBAGENT_COMMANDS: Readonly<Record<string, (args: string) => boolean>> = {
+ export function isSubagentCommand(name: string, args: string): boolean {
+ 	return SUBAGENT_COMMANDS[name]?.(args) ?? false;
  }
 +
 +export interface SubagentBuiltinOutcome {
@@ -6385,11 +6458,7 @@ index fdde66f0e8..03d0d7586a 100644
 +	const { lookupBuiltinSlashCommand } = await import("./builtin-registry");
 +	const builtin = lookupBuiltinSlashCommand(name);
 +	const command = builtin?.name ?? name;
-+	if (
-+		!builtin ||
-+		!resolveSubagentCommand(command, args) ||
-+		(authoredText === undefined && args && !builtin.allowArgs)
-+	) {
++	if (!builtin || !isSubagentCommand(command, args) || (authoredText === undefined && args && !builtin.allowArgs)) {
 +		return { command, status: "unavailable" };
 +	}
 +	if (!builtin.handle) return { command, status: "interactive" };
@@ -6415,7 +6484,7 @@ index fdde66f0e8..03d0d7586a 100644
 +				});
 +			},
 +			refreshCommands: () => {},
-+			reloadPlugins: async () => {},
++			reloadPlugins: () => session.refreshSkillsAndCommands(),
 +		},
 +	);
 +	const output = lines.join("\n");
@@ -6427,30 +6496,31 @@ index fdde66f0e8..03d0d7586a 100644
 +	};
 +}
 diff --git a/packages/coding-agent/src/task/executor.ts b/packages/coding-agent/src/task/executor.ts
-index 729157e8bc..e7a4563c56 100644
+index b03e7ec13e..113401a4a5 100644
 --- a/packages/coding-agent/src/task/executor.ts
 +++ b/packages/coding-agent/src/task/executor.ts
-@@ -113,6 +113,7 @@ import { canArmPrewalkHandoff } from "../session/prewalk";
- import { hasConversationalHistory, SessionManager } from "../session/session-manager";
+@@ -112,6 +112,7 @@ import { hasConversationalHistory, SessionManager } from "../session/session-man
+ import { EMPTY_SKILL_VISIBILITY, type SkillVisibilitySnapshot } from "../session/session-tools";
  import { remapMovePath } from "../session/move-control";
  import type { SessionStorage } from "../session/session-storage";
 +import type { FileEntry } from "../session/session-entries";
  import { truncateTail } from "../tools/streaming-output";
  import {
  	AUTO_THINKING,
-@@ -151,8 +152,10 @@ import { resolveAgentPrewalkDefault } from "./prewalk";
+@@ -153,9 +154,11 @@ import { resolveAgentPrewalkDefault } from "./prewalk";
  import { isReadOnlyAgent } from "./read-only-policy";
  import { formatTaskResultSummary } from "./result-summary";
  import { subprocessToolRegistry } from "./subprocess-tool-registry";
 -import { recordStepsSent, type StepProgress, type StepReportRoute, sendStepReport } from "./steps";
 +import { readStepProgress, TASK_STEPS_ENTRY, type StepProgress, type StepReportRoute, sendStepReport } from "./steps";
  import type { WorkPoolYieldItem } from "./workpool-yield";
+ import { MAX_YIELD_TOOL_ERRORS, remindUntilYield, supersedesYield, toolResultText } from "./yield-driver";
 +import type { GhToolDetails } from "../tools/details/github";
 +import type { EvalToolDetails } from "../tools/details/eval";
  import {
  	type AgentDefinition,
  	MAX_OUTPUT_BYTES,
-@@ -171,6 +174,7 @@ import {
+@@ -174,6 +177,7 @@ import {
  	type StructuredSubagentSchemaMode,
  	type StructuredSubagentSchemaSource,
  	type TaskToolDetails,
@@ -6458,7 +6528,7 @@ index 729157e8bc..e7a4563c56 100644
  	type YieldItem,
  } from "./task-details";
  import { yieldSectionShapes } from "./yield-assembly";
-@@ -219,6 +223,36 @@ export type { YieldItem } from "./task-details";
+@@ -222,6 +226,36 @@ export type { YieldItem } from "./task-details";
  
  const TASK_ABORT_CLEANUP_GRACE_MS = 10_000;
  
@@ -6495,7 +6565,7 @@ index 729157e8bc..e7a4563c56 100644
  /**
   * Soft per-agent request budgets (assistant requests per run). Crossing the
   * budget injects a wrap-up steering notice (`task.softRequestBudgetNotice`,
-@@ -1607,6 +1641,10 @@ interface SubagentRunMonitor {
+@@ -1623,6 +1657,10 @@ interface SubagentRunMonitor {
  	readonly accumulatedUsage: Usage;
  	hasUsage(): boolean;
  	yieldCalled(): boolean;
@@ -6506,7 +6576,7 @@ index 729157e8bc..e7a4563c56 100644
  	/** Epoch ms when the run's terminal `yield` was recorded; undefined while none is latched. */
  	yieldAcceptedAt(): number | undefined;
  	runtimeLimitExceeded(): boolean;
-@@ -1769,6 +1807,9 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
+@@ -1776,6 +1814,9 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
  	const abortController = new AbortController();
  	const abortSignal = abortController.signal;
  	let activeSession: AgentSession | null = null;
@@ -6516,7 +6586,7 @@ index 729157e8bc..e7a4563c56 100644
  	let completionProbeStarted = false;
  	let yieldCalled = false;
  	let yieldCallPending = false;
-@@ -2471,6 +2512,13 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
+@@ -2470,6 +2511,13 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
  				if (event.toolName === "task") {
  					progress.inflightTaskDetails = undefined;
  				}
@@ -6530,7 +6600,7 @@ index 729157e8bc..e7a4563c56 100644
  
  				// Check for registered subagent tool handler
  				const handler = subprocessToolRegistry.getHandler(event.toolName);
-@@ -2609,6 +2657,19 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
+@@ -2578,6 +2626,19 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
  						if (visibleToolCallId === event.toolCallId) progress.currentToolCommands = commands;
  					}
  				}
@@ -6550,7 +6620,7 @@ index 729157e8bc..e7a4563c56 100644
  				// Surface nested-subagent progress mid-flight. The child task
  				// tool emits incremental `onUpdate` calls carrying its current
  				// `TaskToolDetails` (results + progress); we stash the latest
-@@ -2942,6 +3003,15 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
+@@ -2911,6 +2972,15 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
  		accumulatedUsage,
  		hasUsage: () => hasUsage,
  		yieldCalled: () => yieldCalled,
@@ -6566,7 +6636,7 @@ index 729157e8bc..e7a4563c56 100644
  		yieldAcceptedAt: () => yieldAcceptedAt,
  		runtimeLimitExceeded: () => runtimeLimitExceeded,
  		terminalError: () => terminalError,
-@@ -3167,6 +3237,8 @@ async function driveSessionToResult(
+@@ -3135,6 +3205,8 @@ async function driveSessionToResult(
  ): Promise<DriveOutcome> {
  	const { solutionSpace, onPromptBusy, restore, continuing, steps, stepReports, pendingJobs } = options;
  	const handedOffJobs: HandedOffJob[] = [];
@@ -6575,7 +6645,7 @@ index 729157e8bc..e7a4563c56 100644
  	const structured = options.structured !== false;
  	const abortSignal = monitor.abortSignal;
  	let exitCode = 0;
-@@ -3252,7 +3324,7 @@ async function driveSessionToResult(
+@@ -3220,7 +3292,7 @@ async function driveSessionToResult(
  	// Yields before this index belong to earlier steps (or an earlier turn).
  	let stepYieldStart = recordedYields(monitor.progress).length;
  	try {
@@ -6584,7 +6654,7 @@ index 729157e8bc..e7a4563c56 100644
  		monitor.holdForSteps(steps !== undefined && steps.sent < steps.prompts.length);
  		await runTurn(async () => {
  			// An IRC wake may own the session when this turn dispatches. Its prompt
-@@ -3493,7 +3565,9 @@ async function driveSessionToResult(
+@@ -3419,7 +3491,9 @@ async function driveSessionToResult(
  			monitor.holdForSteps(next + 1 < steps.prompts.length);
  			monitor.beginStep();
  			resetYieldTurnState(session.getToolByName("yield"));
@@ -6595,7 +6665,7 @@ index 729157e8bc..e7a4563c56 100644
  			const stepPrompt = steps.prompts[next];
  			await runTurn(() =>
  				dispatchPrompt(stepPrompt, { attribution: "agent", solutionSpace }, `step prompt ${next + 1}`),
-@@ -3589,6 +3663,39 @@ async function driveSessionToResult(
+@@ -3515,6 +3589,39 @@ async function driveSessionToResult(
  		}
  	}
  
@@ -6635,7 +6705,7 @@ index 729157e8bc..e7a4563c56 100644
  	return {
  		exitCode,
  		error,
-@@ -3819,6 +3926,19 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
+@@ -3745,6 +3852,19 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
  						: monitor.resolveAbortReasonText()
  		: undefined;
  	progress.status = wasAborted ? "aborted" : exitCode === 0 ? "completed" : "failed";
@@ -6655,7 +6725,7 @@ index 729157e8bc..e7a4563c56 100644
  	// A launch that never held its id sends no frame under it: the observers' row for the id is
  	// the owner's. The refused call's caller gets the refusal through the result.
  	if (!done.refused) {
-@@ -3833,6 +3953,7 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
+@@ -3759,6 +3879,7 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
  			agentSource: agent.source,
  			description: progress.description,
  			status: progress.status as SubagentRunEnd,
@@ -6663,7 +6733,7 @@ index 729157e8bc..e7a4563c56 100644
  			sessionFile: args.sessionFile,
  			index,
  		};
-@@ -3852,6 +3973,8 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
+@@ -3778,6 +3899,8 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
  		output: truncatedOutput,
  		stderr,
  		truncated: Boolean(truncated),
@@ -6672,7 +6742,7 @@ index 729157e8bc..e7a4563c56 100644
  		...(finalized.structuredOutput ? { structuredOutput: finalized.structuredOutput } : {}),
  		durationMs: Date.now() - args.startTime,
  		tokens: progress.tokens,
-@@ -6408,6 +6531,10 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6370,6 +6493,10 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  				isolated: worktree !== undefined || undefined,
  				parentToolCallId: options.parentToolCallId,
  			});
@@ -6705,7 +6775,7 @@ index 9d6c6197fa..6609af113a 100644
  }
  
 diff --git a/packages/coding-agent/src/task/task-details.ts b/packages/coding-agent/src/task/task-details.ts
-index 232b7d372c..283837cacb 100644
+index d79dc781f4..786989674d 100644
 --- a/packages/coding-agent/src/task/task-details.ts
 +++ b/packages/coding-agent/src/task/task-details.ts
 @@ -3,6 +3,7 @@ import type { Usage } from "@oh-my-pi/pi-ai";
@@ -6716,7 +6786,7 @@ index 232b7d372c..283837cacb 100644
  import { sanitizeText } from "@oh-my-pi/pi-utils";
  
  /** Formats sanitized task identifiers as hierarchy breadcrumbs. */
-@@ -203,6 +204,18 @@ export type AgentStreaming =
+@@ -210,6 +211,18 @@ export type AgentStreaming =
  	| { kind: "text" }
  	| { kind: "call"; tool: string; args?: string; argsKey?: string; intent?: string };
  
@@ -6735,7 +6805,7 @@ index 232b7d372c..283837cacb 100644
  /**
   * Progress tracking for a single agent.
   *
-@@ -212,6 +225,10 @@ export type AgentStreaming =
+@@ -219,6 +232,10 @@ export type AgentStreaming =
   */
  export interface AgentProgress extends WireAgentProgress {
  	agentSource: AgentSource;
@@ -6746,7 +6816,7 @@ index 232b7d372c..283837cacb 100644
  	assignment?: string;
  	/**
  	 * What the model is producing now, while a response streams. A call it finished writing stays
-@@ -300,6 +317,10 @@ export interface SingleResult {
+@@ -307,6 +324,10 @@ export interface SingleResult {
  	id: string;
  	agent: string;
  	agentSource: AgentSource;
@@ -6758,10 +6828,10 @@ index 232b7d372c..283837cacb 100644
  	assignment?: string;
  	description?: string;
 diff --git a/packages/coding-agent/src/task/worktree.ts b/packages/coding-agent/src/task/worktree.ts
-index ca77a3d050..ec147f9b16 100644
+index c2fb0711a3..179f0e10f0 100644
 --- a/packages/coding-agent/src/task/worktree.ts
 +++ b/packages/coding-agent/src/task/worktree.ts
-@@ -446,7 +446,7 @@ async function captureRepoDeltaPatch(repoDir: string, rb: RepoBaseline, objectRe
+@@ -457,7 +457,7 @@ async function captureRepoDeltaPatch(repoDir: string, rb: RepoBaseline, objectRe
  	return diffTreeOrEmpty(objectRepo, baselineTree, currentTree);
  }
  
@@ -6770,7 +6840,7 @@ index ca77a3d050..ec147f9b16 100644
  	const files = new Set<string>();
  	for (const section of splitPatchSections(patch)) {
  		for (const file of patchSectionPaths(section)) files.add(file);
-@@ -833,7 +833,7 @@ function collectWipPatches(wip: BaselineWipContext | undefined): string[] {
+@@ -844,7 +844,7 @@ function collectWipPatches(wip: BaselineWipContext | undefined): string[] {
  }
  
  /** Keep only the `diff --git` sections of `patch` that touch one of `files`. */
@@ -6780,10 +6850,10 @@ index ca77a3d050..ec147f9b16 100644
  		.filter(section => patchSectionPaths(section).some(file => files.has(file)))
  		.join("");
 diff --git a/packages/coding-agent/src/thread/remote-agent-session.ts b/packages/coding-agent/src/thread/remote-agent-session.ts
-index 662ea77d22..12c8515cac 100644
+index 9b5db532fb..dbab9ba800 100644
 --- a/packages/coding-agent/src/thread/remote-agent-session.ts
 +++ b/packages/coding-agent/src/thread/remote-agent-session.ts
-@@ -110,7 +110,7 @@ import type { AgentDefinition } from "../task/types";
+@@ -111,7 +111,7 @@ import type { AgentDefinition } from "../task/types";
  import type { WorkPoolYieldItem } from "../task/workpool-yield";
  import { USER_TODO_EDIT_CUSTOM_TYPE } from "../tools/todo";
  import { RawSseMirror } from "../debug/raw-sse-buffer";
@@ -6792,7 +6862,7 @@ index 662ea77d22..12c8515cac 100644
  import { TokenRateMirror, type TokenRateSnapshot } from "../utils/token-rate";
  import type { ThreadId } from "./identity";
  import { type RemoteObject, RpcClosedError, rpcSync } from "./rpc";
-@@ -200,6 +200,8 @@ function emptyPublishedState(): PublishedSessionState {
+@@ -207,6 +207,8 @@ function emptyPublishedState(): PublishedSessionState {
  function emptyViewState(): SessionViewState {
  	return {
  		providerSessionId: "",
@@ -6801,7 +6871,7 @@ index 662ea77d22..12c8515cac 100644
  		sessionName: undefined,
  		leafId: null,
  		agentEffort: undefined,
-@@ -512,6 +514,14 @@ export class RemoteAgentSession implements AgentViewSession {
+@@ -535,6 +537,14 @@ export class RemoteAgentSession implements AgentViewSession {
  		return this.#view.isAutoThinking;
  	}
  
@@ -6816,7 +6886,7 @@ index 662ea77d22..12c8515cac 100644
  	get isCompacting(): boolean {
  		return this.#view.isCompacting;
  	}
-@@ -524,6 +534,22 @@ export class RemoteAgentSession implements AgentViewSession {
+@@ -547,6 +557,22 @@ export class RemoteAgentSession implements AgentViewSession {
  		return this.#view.contextUsageRevision;
  	}
  
@@ -6839,7 +6909,7 @@ index 662ea77d22..12c8515cac 100644
  	get isRetrying(): boolean {
  		return this.#view.isRetrying;
  	}
-@@ -902,6 +928,10 @@ export class RemoteAgentSession implements AgentViewSession {
+@@ -926,6 +952,10 @@ export class RemoteAgentSession implements AgentViewSession {
  		return this.#command("prompt", text, options);
  	}
  
@@ -6850,7 +6920,7 @@ index 662ea77d22..12c8515cac 100644
  	steer(text: string, images?: ImageContent[], options?: SteerOptions): Promise<void> {
  		return this.#command("steer", text, images, options);
  	}
-@@ -1034,6 +1064,14 @@ export class RemoteAgentSession implements AgentViewSession {
+@@ -1089,6 +1119,14 @@ export class RemoteAgentSession implements AgentViewSession {
  		this.requests.mirror(state, () => this.#notify("restartRequest"));
  	}
  
@@ -6925,10 +6995,10 @@ index 1346f7794c..50de1d4a72 100644
 +	});
 +}
 diff --git a/packages/coding-agent/src/thread/session-mirror.ts b/packages/coding-agent/src/thread/session-mirror.ts
-index 1f8622f458..e4b604a48d 100644
+index 3a4ebe28a9..af3c2c31da 100644
 --- a/packages/coding-agent/src/thread/session-mirror.ts
 +++ b/packages/coding-agent/src/thread/session-mirror.ts
-@@ -43,6 +43,8 @@ import type {
+@@ -45,6 +45,8 @@ import type {
  	ToolExecutionUpdateEvent,
  } from "../session/agent-session-handle";
  import type { AgentSessionEvent, AgentSessionEventListener } from "../session/agent-session-events";
@@ -6937,7 +7007,7 @@ index 1f8622f458..e4b604a48d 100644
  import type {
  	AgentSessionDisposeOptions,
  	EphemeralTurnOptions,
-@@ -58,7 +60,7 @@ import type {
+@@ -60,7 +62,7 @@ import type {
  } from "../session/agent-session-types";
  import type { IdleMaintenanceOptions } from "../session/idle-maintenance";
  import type { CustomMessage } from "../session/messages";
@@ -6946,7 +7016,16 @@ index 1f8622f458..e4b604a48d 100644
  import type { ServingModel } from "../session/retry-fallback-chains";
  import type { RawSseDebugDelta } from "../debug/raw-sse-buffer";
  import type { ModelUsageRecord, SessionEntry, SessionSpend, UsageStatistics } from "../session/session-entries";
-@@ -269,6 +271,8 @@ export interface SessionQueuedEntry {
+@@ -106,7 +108,7 @@ export interface WireToolUpdate {
+ 	readonly toolPatch: WirePatch;
+ }
+ 
+-export type WireSessionEvent = AgentSessionEvent | WireStreamUpdate | WireToolUpdate;
++export type WireSessionEvent = StudioAgentSessionEvent | WireStreamUpdate | WireToolUpdate;
+ 
+ /**
+  * Tool progress is not an immutable assistant snapshot. A tool can keep filling
+@@ -339,6 +341,8 @@ export interface SessionQueuedEntry {
  
  /** View-only data of a worker-homed session, published while main watches it (see the module doc). */
  export interface SessionViewState {
@@ -6955,7 +7034,7 @@ index 1f8622f458..e4b604a48d 100644
  	/** Provider-facing session id (`AgentSession.sessionId`). */
  	providerSessionId: string;
  	sessionName: string | undefined;
-@@ -292,6 +296,8 @@ export interface SessionViewState {
+@@ -362,6 +366,8 @@ export interface SessionViewState {
  	hasAbortedToolCallTail: boolean;
  	isAutoThinking: boolean;
  	isCompacting: boolean;
@@ -6964,7 +7043,7 @@ index 1f8622f458..e4b604a48d 100644
  	compactionSpeculation: "idle" | "running" | "armed";
  	contextUsageRevision: number;
  	contextUsage: ContextUsage | undefined;
-@@ -352,7 +358,10 @@ export interface SessionAbortOptions {
+@@ -424,7 +430,10 @@ export interface SessionAbortOptions {
   * event-stream watch toggle.
   */
  export type SessionHostProtocol = {
@@ -6975,7 +7054,7 @@ index 1f8622f458..e4b604a48d 100644
  	steer: RpcMethod<[text: string, images?: ImageContent[], options?: SteerOptions], void>;
  	abort: RpcMethod<[options?: SessionAbortOptions], void>;
  	dispose: RpcMethod<[options?: AgentSessionDisposeOptions], void>;
-@@ -397,6 +406,8 @@ export type SessionHostProtocol = {
+@@ -470,6 +479,8 @@ export type SessionHostProtocol = {
  	refreshIdleMaintenance: RpcMethod<[], void>;
  	/** Fail the session's live request as a stream stall (the mirror's F5 / Abort & retry). */
  	restartRequest: RpcMethod<[], void>;
@@ -6984,17 +7063,8 @@ index 1f8622f458..e4b604a48d 100644
  	/** Forward the session's raw SSE capture to `sink` until the returned callable stops it. */
  	watchRawSse: RpcMethod<[sink: (delta: RawSseDebugDelta) => void], () => void>;
  	/** The session's captured raw SSE stream as text. */
-@@ -415,7 +426,7 @@ export type SessionBridgeProtocol = {
- 	messages: RpcMethod<[key: string, delta: SessionMessagesDelta], void>;
- 	/** A forwarded event, with what main's tok/s mirror lacks after it (see {@link TokenRateUpdate}). */
- 	event: RpcMethod<
--		[key: string, event: AgentSessionEvent | WireStreamUpdate, tokenRate: TokenRateUpdate | undefined],
-+		[key: string, event: StudioAgentSessionEvent | WireStreamUpdate, tokenRate: TokenRateUpdate | undefined],
- 		void
- 	>;
- 	/** A request's facts at home: a begin, a milestone, or the once-a-second refresh while live. */
 diff --git a/packages/coding-agent/src/thread/session-publisher.ts b/packages/coding-agent/src/thread/session-publisher.ts
-index 74d2e69abc..93870e6111 100644
+index 1844d07986..1b6eb29e35 100644
 --- a/packages/coding-agent/src/thread/session-publisher.ts
 +++ b/packages/coding-agent/src/thread/session-publisher.ts
 @@ -58,7 +58,9 @@ import { logger } from "@oh-my-pi/pi-utils";
@@ -7005,12 +7075,12 @@ index 74d2e69abc..93870e6111 100644
  import type { AgentSession } from "../session/agent-session";
 +import type { SessionManager } from "../session/session-manager";
  import type { AgentSessionEvent } from "../session/agent-session-events";
- import type { AgentViewToolSchema } from "../session/agent-session-handle";
+ import type { AgentViewToolSchema, ToolExecutionUpdateEvent } from "../session/agent-session-handle";
  import {
-@@ -91,6 +93,26 @@ import {
- /** Cadence of the mirrored request's counters; milestones push immediately. */
- const REQUEST_TICK_MS = 1_000;
+@@ -95,6 +97,25 @@ const REQUEST_TICK_MS = 1_000;
  
+ /** Bound one burst even if a provider emits a long uninterrupted sequence of deltas. */
+ const STREAM_BATCH_LIMIT = 32;
 +/** Optional display identities carried on native events without changing their public schema. */
 +export type StudioAgentSessionEvent = AgentSessionEvent & { studioEntryId?: string; parentToolCallId?: string };
 +
@@ -7030,12 +7100,11 @@ index 74d2e69abc..93870e6111 100644
 +export function createSessionEntryIdentity(manager: SessionManager): SessionEntryIdentityPort {
 +	return sessionEntryIdentityFactory(manager);
 +}
-+
+ 
  /** Full state of a local session, as published to main (see {@link PublishedSessionState}). */
  export function captureSessionState(session: AgentSession): PublishedSessionState {
- 	const extensionRoots = session.extensionRootsProvider;
-@@ -215,7 +237,10 @@ export class SessionPublisher {
- 	#streamBase: AgentMessage | undefined;
+@@ -222,7 +243,10 @@ export class SessionPublisher {
+ 	#streamImmediate: NodeJS.Immediate | undefined;
  	readonly #gate: QueuedMessageGate;
  	readonly #unsubscribe: () => void;
 +	readonly #unsubscribeNested: () => void;
@@ -7045,7 +7114,7 @@ index 74d2e69abc..93870e6111 100644
  	readonly #unsubscribeWakeState: () => void;
  	readonly #unsubscribeSpeculationState: () => void;
  	readonly #unsubscribeRequests: () => void;
-@@ -251,8 +276,30 @@ export class SessionPublisher {
+@@ -262,8 +286,30 @@ export class SessionPublisher {
  			},
  		};
  		session.agent.queuedMessageGate = this.#gate;
@@ -7076,7 +7145,7 @@ index 74d2e69abc..93870e6111 100644
  		// `ircWakesPending` gates main's idle parking and, like `hasPendingWake`, changes without an event.
  		this.#unsubscribeWakeState = session.subscribeWakeState(() => this.schedule());
  		this.#unsubscribeSpeculationState = session.subscribeSpeculationState(() => this.schedule());
-@@ -369,7 +416,9 @@ export class SessionPublisher {
+@@ -394,7 +440,9 @@ export class SessionPublisher {
  		this.#closed = true;
  		if (this.session.agent.queuedMessageGate === this.#gate) this.session.agent.queuedMessageGate = undefined;
  		this.#unsubscribe();
@@ -7086,7 +7155,7 @@ index 74d2e69abc..93870e6111 100644
  		this.#unsubscribeWakeState();
  		this.#unsubscribeSpeculationState();
  		this.#stopFollowingRequest();
-@@ -386,8 +435,9 @@ export class SessionPublisher {
+@@ -412,8 +460,9 @@ export class SessionPublisher {
  		});
  	}
  
@@ -7097,7 +7166,7 @@ index 74d2e69abc..93870e6111 100644
  		// Streaming ticks only move the cursor; main derives `streamMessage` from forwarded updates.
  		const tick = event.type === "message_update" || event.type === "tool_execution_update";
  		if (!this.#watched) {
-@@ -596,6 +646,8 @@ export class SessionPublisher {
+@@ -670,6 +719,8 @@ export class SessionPublisher {
  		const followUp = session.agent.peekFollowUpQueue().filter(isUserAuthoredQueuedMessage);
  		return {
  			providerSessionId: session.sessionId,
@@ -7106,7 +7175,7 @@ index 74d2e69abc..93870e6111 100644
  			sessionName: manager.getSessionName(),
  			leafId: manager.getLeafId(),
  			agentEffort: session.agent.state.thinkingLevel,
-@@ -615,6 +667,8 @@ export class SessionPublisher {
+@@ -689,6 +740,8 @@ export class SessionPublisher {
  			hasAbortedToolCallTail: !session.isStreaming && session.hasAbortedToolCallTail,
  			isAutoThinking: session.isAutoThinking,
  			isCompacting: session.isCompacting,
@@ -7115,7 +7184,7 @@ index 74d2e69abc..93870e6111 100644
  			compactionSpeculation: session.compactionSpeculation,
  			contextUsageRevision: session.contextUsageRevision,
  			contextUsage: toWireData(session.getContextUsage()),
-@@ -673,7 +727,11 @@ function localModel(session: AgentSession, model: Model): Model {
+@@ -747,7 +800,11 @@ function localModel(session: AgentSession, model: Model): Model {
  
  /** Worker-side implementation of {@link SessionHostProtocol}; commands flush state before their result posts. */
  export const SESSION_HOST_SERVE: RpcServe<SessionPublisher, SessionHostProtocol> = {
@@ -7127,7 +7196,7 @@ index 74d2e69abc..93870e6111 100644
  	steer: async (publisher, text, images, options) => settle(publisher, publisher.session.steer(text, images, options)),
  	abort: async (publisher, options) => settle(publisher, publisher.session.abort(options)),
  	dispose: async (publisher, options) => settle(publisher, publisher.session.dispose(options)),
-@@ -745,6 +803,8 @@ export const SESSION_HOST_SERVE: RpcServe<SessionPublisher, SessionHostProtocol>
+@@ -821,6 +878,8 @@ export const SESSION_HOST_SERVE: RpcServe<SessionPublisher, SessionHostProtocol>
  	restartRequest: publisher => {
  		publisher.session.requests.live?.restart();
  	},
@@ -7137,12 +7206,12 @@ index 74d2e69abc..93870e6111 100644
  	rawSseText: publisher => publisher.rawSseText(),
  };
 diff --git a/packages/coding-agent/src/utils/file-mentions.ts b/packages/coding-agent/src/utils/file-mentions.ts
-index e8be587ecb..0c46623670 100644
+index 748b310526..25ecb89e27 100644
 --- a/packages/coding-agent/src/utils/file-mentions.ts
 +++ b/packages/coding-agent/src/utils/file-mentions.ts
-@@ -9,7 +9,14 @@ import * as fs from "node:fs/promises";
- import path from "node:path";
- import type { ImageContent } from "@oh-my-pi/pi-ai";
+@@ -11,7 +11,14 @@ import type { ImageContent } from "@oh-my-pi/pi-ai";
+ import { AudioError, formatAudioDetails, prepareAudioContent } from "./audio";
+ import { audioMimeForPath, isAudioPath } from "./audio-preview";
  import type { EditStore } from "@oh-my-pi/pi-natives";
 -import { countNewlines, formatAge, formatBytes, isProbablyBinary, readImageMetadata } from "@oh-my-pi/pi-utils";
 +import {
@@ -7156,7 +7225,7 @@ index e8be587ecb..0c46623670 100644
  import { splitMentionNamespace } from "../autocomplete/mentions/parse";
  import { normalizeToLF } from "../edit/normalize";
  import type { FileMentionMessage } from "../session/messages";
-@@ -43,10 +50,21 @@ function isMentionBoundary(text: string, index: number): boolean {
+@@ -45,10 +52,21 @@ function isMentionBoundary(text: string, index: number): boolean {
  	return MENTION_BOUNDARY_REGEX.test(text[index - 1]);
  }
  
@@ -7178,7 +7247,7 @@ index e8be587ecb..0c46623670 100644
  	// Exact resolution only. The TUI @-selector inserts the real, complete path, so a
  	// mention that does not resolve to an existing file or directory is prose, not a file
  	// reference. Fuzzy/prefix guessing here previously dragged in unrelated same-named
-@@ -54,7 +72,8 @@ async function resolveMentionPath(
+@@ -56,7 +74,8 @@ async function resolveMentionPath(
  	// Resolution itself can throw (an internal-scheme URL such as `@local://x` is not a
  	// filesystem path), so it stays inside the try: an unresolvable mention is prose too.
  	try {
@@ -7188,7 +7257,7 @@ index e8be587ecb..0c46623670 100644
  		await Bun.file(absolutePath).stat();
  		return { resolvedPath: filePath, absolutePath };
  	} catch {
-@@ -74,7 +93,7 @@ interface TextOutput {
+@@ -76,7 +95,7 @@ interface TextOutput {
  	shownLines?: number;
  }
  
@@ -7197,7 +7266,7 @@ index e8be587ecb..0c46623670 100644
  	const allLines = textContent.split("\n");
  	const totalFileLines = allLines.length;
  	const truncation = truncateHead(textContent);
-@@ -94,16 +113,27 @@ function buildTextOutput(textContent: string): TextOutput {
+@@ -96,16 +115,27 @@ function buildTextOutput(textContent: string): TextOutput {
  		return { body: snippet.text, notice, lineCount: totalFileLines, firstLineCut: true };
  	}
  
@@ -7228,7 +7297,7 @@ index e8be587ecb..0c46623670 100644
  	let entries: string[];
  	try {
  		entries = await Array.fromAsync(new Bun.Glob("*").scan({ cwd: absolutePath, dot: true, onlyFiles: false }));
-@@ -151,7 +181,11 @@ async function buildDirectoryListing(absolutePath: string): Promise<{ output: st
+@@ -153,7 +183,11 @@ async function buildDirectoryListing(absolutePath: string): Promise<{ output: st
  
  	const notices: string[] = [];
  	if (entryLimitReached) {
@@ -7241,16 +7310,16 @@ index e8be587ecb..0c46623670 100644
  	}
  	if (truncation.truncated) {
  		notices.push(`${formatBytes(DEFAULT_MAX_BYTES)} limit reached`);
-@@ -192,6 +226,8 @@ export function extractFileMentions(text: string): string[] {
+@@ -194,6 +228,8 @@ export function extractFileMentions(text: string): string[] {
  export interface FileMentionOptions {
  	autoResizeImages?: boolean;
  	useHashLines?: boolean;
 +	allowReadContinuation?: boolean;
 +	absolutePathsOnly?: boolean;
  	snapshotStore?: EditStore;
- 	signal?: AbortSignal;
- }
-@@ -204,12 +240,13 @@ export async function generateFileMentionMessages(
+ 	keepMediaFile?: (
+ 		absolutePath: string,
+@@ -210,12 +246,13 @@ export async function generateFileMentionMessages(
  	if (filePaths.length === 0) return [];
  
  	const autoResizeImages = options?.autoResizeImages ?? true;
@@ -7265,7 +7334,7 @@ index e8be587ecb..0c46623670 100644
  		if (!resolved) {
  			continue;
  		}
-@@ -217,7 +254,7 @@ export async function generateFileMentionMessages(
+@@ -223,7 +260,7 @@ export async function generateFileMentionMessages(
  		try {
  			const stat = await Bun.file(absolutePath).stat();
  			if (stat.isDirectory()) {
@@ -7274,7 +7343,7 @@ index e8be587ecb..0c46623670 100644
  				files.push({ path: resolvedPath, content: output, lineCount });
  				continue;
  			}
-@@ -310,7 +347,7 @@ export async function generateFileMentionMessages(
+@@ -383,7 +420,7 @@ export async function generateFileMentionMessages(
  					return [];
  				}
  				if (result.ok && result.content.trim().length > 0) {
@@ -7283,7 +7352,7 @@ index e8be587ecb..0c46623670 100644
  					files.push({ path: resolvedPath, content: body + notice, lineCount });
  				} else {
  					const reason = result.error || `cannot read ${ext} file`;
-@@ -337,7 +374,10 @@ export async function generateFileMentionMessages(
+@@ -410,7 +447,10 @@ export async function generateFileMentionMessages(
  			const snapshotStore = options?.useHashLines ? options.snapshotStore : undefined;
  			const normalized = snapshotStore ? normalizeToLF(content) : content;
  			const displayText = snapshotStore ? splitAddressableFileLines(normalized).join("\n") : normalized;
@@ -7372,7 +7441,7 @@ index eb141cc7ea..14f96b2d8c 100644
  				lo = mid;
  				largestPass = mid;
 diff --git a/packages/coding-agent/test/acp-lazy-startup.test.ts b/packages/coding-agent/test/acp-lazy-startup.test.ts
-index bf8e01072b..488edaa19e 100644
+index c17d85cb6c..027ed7665f 100644
 --- a/packages/coding-agent/test/acp-lazy-startup.test.ts
 +++ b/packages/coding-agent/test/acp-lazy-startup.test.ts
 @@ -17,6 +17,7 @@ import {

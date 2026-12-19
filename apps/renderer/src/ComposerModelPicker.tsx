@@ -219,9 +219,9 @@ export function ComposerModelMenu({
   const effortItems = useMemo(() => [
     { id: "keep", label: zh ? "保留当前" : "Keep current" },
     { id: "auto", label: "Auto" },
-    ...SESSION_THINKING_SELECTORS.filter((id) => id !== "auto")
+    ...SESSION_THINKING_SELECTORS.filter(id => id !== "auto" && (id !== "persistent" || models.some(model => model.thinkingConfig?.efforts.includes("persistent"))))
       .map((id) => ({ id, label: MODEL_THINKING.find((item) => item.id === id)?.label ?? id })),
-  ], [zh]);
+  ], [zh, models]);
   const parsedSelector = resolveModelSelector(search, data?.availableModels ?? []);
   const query = (parsedSelector?.model.selector ?? search.trim()).toLowerCase();
   const filtered = groups.filter(group => !scope || group.providerId.toLowerCase() === scope)

@@ -1,11 +1,11 @@
-import { modelRequestOptions } from "@omp-studio/client-contract";
+import { MODEL_COMPAT_BOOLEAN_KEYS, modelInputModalities, modelRequestOptions } from "@omp-studio/client-contract";
 import { createModelParameterDraft, effectiveModelParameters, effectiveParameterSources, type ModelParameterDraft } from "../modelParameterDraft";
 import { thinkingForRoleModel, sameModelParameter, modelParameterValues } from "@omp-studio/client-contract";
 import type { AvailableModelRecord, ModelCatalogEntry, ModelConfigReadModel, ModelCostMeta, ModelPresetItem, ModelProviderRecord, ModelProviderRemoteCompaction, ModelProviderUpsertInput, ModelRoleRecord } from "@omp-studio/client-contract";
 import { clampRoleThinking, roleThinkingControl } from "@omp-studio/client-contract";
 import { MODEL_THINKING } from "./modelOptions";
 import { isRunnerApi } from "./modelPurpose";
-import { type CustomModelForm, type Draft, type DraftOverride, type DraftOverrideForm, type ModelEditState, type ModelRoleDraft, type SharedModelForm } from "./types";
+import { type CustomModelForm, type Draft, type DraftOverride, type DraftOverrideForm, type ModelEditState, type ModelCompatForm, type ModelRoleDraft, type SharedModelForm } from "./types";
 
 export function updateModelParameterDraft(current: ModelEditState | null, update: (draft: ModelParameterDraft) => ModelParameterDraft): ModelEditState | null {
   if (!current) return null;
@@ -53,20 +53,19 @@ function rcFromParts(
   };
 }
 
+const compatFields = [...MODEL_COMPAT_BOOLEAN_KEYS, "preferWebsockets"] as const;
+
+function compatForm(from?: DraftOverride): ModelCompatForm {
+  return Object.fromEntries(compatFields.map(key => [key, from?.[key] === undefined ? "" : String(from[key])])) as ModelCompatForm;
+}
+
 function sharedModelForm(from: DraftOverride | ModelCatalogEntry | undefined, cost: ModelCostMeta | undefined): SharedModelForm {
   const excludeCost = Boolean(from && "pricing" in from && from.pricing);
   return {
     parameters: createModelParameterDraft(from, { excludeCost }),
     kind: from?.kind ?? "",
     api: from?.api ?? "",
-    bedrockMessagesApi: from?.bedrockMessagesApi === undefined ? "" : from.bedrockMessagesApi ? "true" : "false",
-    requiresThinkingPresence: from?.requiresThinkingPresence === undefined ? "" : from.requiresThinkingPresence ? "true" : "false",
-    extendedCacheTtlBeta: from?.extendedCacheTtlBeta === undefined ? "" : from.extendedCacheTtlBeta ? "true" : "false",
-    statefulResponses: from?.statefulResponses === undefined ? "" : from.statefulResponses ? "true" : "false",
-    preferWebsockets: from?.preferWebsockets === undefined ? "" : from.preferWebsockets ? "true" : "false",
-    supportsNoneToolChoice: from?.supportsNoneToolChoice === undefined ? "" : from.supportsNoneToolChoice ? "true" : "false",
-    supportsPromptCacheBreakpoints: from?.supportsPromptCacheBreakpoints === undefined ? "" : from.supportsPromptCacheBreakpoints ? "true" : "false",
-    neutralizeDeepseekSpecialTokens: from?.neutralizeDeepseekSpecialTokens === undefined ? "" : from.neutralizeDeepseekSpecialTokens ? "true" : "false",
+    ...compatForm(from),
     thinkingFormat: from?.thinkingFormat ?? "",
     promptCacheSessionHeader: from?.promptCacheSessionHeader ?? "",
     sessionHeader: from?.sessionHeader ?? "",
@@ -95,7 +94,8 @@ export function blankOverrideForm(from?: DraftOverride): DraftOverrideForm {
   return {
     ...sharedModelForm(from, from?.cost),
     tools: from?.tools === undefined ? "" : from.tools ? "true" : "false",
-    image: from?.image === undefined ? "" : from.image ? "true" : "false",
+    inputMode: from?.audio ? (from.image ? "both" : "audio")
+      : from?.image ? "image" : from?.image === false || from?.audio === false ? "text" : "",
     omitMaxOutputTokens: from?.omitMaxOutputTokens === undefined ? "" : from.omitMaxOutputTokens ? "true" : "false",
     rcEnabled: from?.remoteCompaction?.enabled === undefined ? "" : from.remoteCompaction.enabled ? "true" : "false",
   };
@@ -136,7 +136,7 @@ export function parseExtraBody(text: string): Record<string, unknown> | null | u
 
 function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
   const next: DraftOverride = {};
-  for (const key of ["supportsNoneToolChoice", "supportsPromptCacheBreakpoints", "neutralizeDeepseekSpecialTokens"] as const) {
+  for (const key of compatFields) {
     const value = triState(form[key]);
     if (value !== undefined) next[key] = value;
   }
@@ -148,16 +148,6 @@ function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
   if (extraBody) next.extraBody = extraBody;
   else if (extraBody === undefined && form.hadExtraBody) next.extraBody = {};
   if (form.speechFormats.length > 0) next.speechFormats = [...form.speechFormats];
-  const bedrock = triState(form.bedrockMessagesApi);
-  if (bedrock !== undefined) next.bedrockMessagesApi = bedrock;
-  const requiresThinkingPresence = triState(form.requiresThinkingPresence);
-  if (requiresThinkingPresence !== undefined) next.requiresThinkingPresence = requiresThinkingPresence;
-  const extendedCacheTtlBeta = triState(form.extendedCacheTtlBeta);
-  const statefulResponses = triState(form.statefulResponses);
-  const preferWebsockets = triState(form.preferWebsockets);
-  if (extendedCacheTtlBeta !== undefined) next.extendedCacheTtlBeta = extendedCacheTtlBeta;
-  if (statefulResponses !== undefined) next.statefulResponses = statefulResponses;
-  if (preferWebsockets !== undefined) next.preferWebsockets = preferWebsockets;
   const premium = parseOptionalNumber(form.premiumMultiplier);
   if (premium !== undefined) next.premiumMultiplier = premium;
   const imageBudget = parseOptionalNumber(form.imageCountBudget);
@@ -175,15 +165,17 @@ function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
 }
 
 function overrideFromForm(form: DraftOverrideForm): DraftOverride | null {
-  const { image: _recImg, tools: _recTools, cost: _recCost, ...overrideParams } = effectiveModelParameters(form.parameters);
+  const { image: _recImg, audio: _recAudio, tools: _recTools, cost: _recCost, ...overrideParams } = effectiveModelParameters(form.parameters);
   const next: DraftOverride = { ...overrideParams, parameterSources: effectiveParameterSources(form.parameters), ...sharedAdvancedFieldsFromForm(form) };
   if (form.name.trim()) next.name = form.name.trim();
   if (form.kind) next.kind = form.kind;
   if (form.api.trim()) next.api = form.api.trim();
   const tools = triState(form.tools);
   if (tools !== undefined) next.tools = tools;
-  const image = triState(form.image);
-  if (image !== undefined) next.image = image;
+  if (form.inputMode) {
+    next.image = form.inputMode === "image" || form.inputMode === "both";
+    next.audio = form.inputMode === "audio" || form.inputMode === "both";
+  }
   const cost = costFromFields(form.costIn, form.costOut, form.costCacheR, form.costCacheW);
   if (cost) next.cost = cost;
   const omit = triState(form.omitMaxOutputTokens);
@@ -212,7 +204,11 @@ export function applyOverrideToDraft(host: Draft, modelId: string, form: DraftOv
       ...(parsed.maxTokens === undefined ? {} : { maxTokens: parsed.maxTokens }),
       ...(parsed.reasoning === undefined ? {} : { reasoning: parsed.reasoning }),
       ...(parsed.tools === undefined ? {} : { tools: parsed.tools }),
-      ...(parsed.image === undefined ? {} : { image: parsed.image }),
+      ...(parsed.image === undefined && parsed.audio === undefined ? {} : (() => {
+        const image = parsed.image ?? model.image;
+        const audio = parsed.audio ?? model.audio ?? model.input?.includes("audio") ?? false;
+        return { image, audio, input: modelInputModalities({ image, audio }) };
+      })()),
       ...(parsed.cost === undefined ? {} : { cost: parsed.cost }),
       ...(parsed.thinking === undefined ? {} : { thinking: parsed.thinking }),
       ...(parsed.thinkingConfig === undefined ? {} : { thinkingConfig: parsed.thinkingConfig }),
@@ -240,6 +236,7 @@ export function entryFromCustomForm(providerId: string, form: CustomModelForm): 
     reasoning: parameters.reasoning ?? false,
     tools,
     image,
+    input: modelInputModalities({ image, audio: !!parameters.audio }),
     ...(form.kind ? { kind: form.kind } : {}),
     ...(form.webSearch ? { webSearch: form.webSearch } : {}),
     ...(cost ? { cost } : {}),
@@ -369,6 +366,7 @@ function sameSharedModelFields(left: DraftOverride, right: DraftOverride): boole
     && left.reasoning === right.reasoning
     && left.tools === right.tools
     && left.image === right.image
+    && left.audio === right.audio
     && sameModelParameter(modelRequestOptions(left), modelRequestOptions(right))
     && left.preferWebsockets === right.preferWebsockets
     && left.premiumMultiplier === right.premiumMultiplier

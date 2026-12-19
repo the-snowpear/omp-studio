@@ -51,15 +51,17 @@ export async function submitPromptWithImages<T>(
   currentSession: () => string | undefined,
   zh: boolean,
   send: (input: CommandInput<"core.prompt">) => Promise<T>,
-  destination: "host" | "runtime" = "runtime",
+  destination: "host" | "runtime" | "btw" = "runtime",
 ): Promise<T> {
   const plan = promptImagePlan(input, true, zh);
   if (plan.warning) throw new Error(plan.warning);
   if (!plan.stage || !input.images) return send(input);
   const sessionId = currentSession();
   if (!sessionId) throw new Error(zh ? "请等待会话就绪后再发送图片。" : "Wait for the session to connect before sending images.");
-  const manifest = destination === "runtime" ? await client.query("capabilities.get", {}) : undefined;
-  if (manifest && !manifest.capabilities.some(row => row.id === "composer.image.stage" && row.grade !== "unavailable")) {
+  const manifest = destination !== "host" ? await client.query("capabilities.get", {}) : undefined;
+  // v1 supports ordinary prompts only. Older BTW handlers would mistake an upload id for image bytes.
+  if (manifest && !manifest.capabilities.some(row => row.id === "composer.image.stage" && row.grade !== "unavailable" &&
+      (destination !== "btw" || row.version >= 2))) {
     throw new Error(promptImagePlan(input, false, zh).warning);
   }
   const checkSession = () => {

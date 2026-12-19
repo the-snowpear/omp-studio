@@ -1,5 +1,5 @@
 .large-paste-menu, .input-confirmation { width: min(480px, calc(100vw - 32px)); }
-.paste-preview-modal { width: min(640px, calc(100vw - 32px)); display: flex; flex-direction: column; max-height: min(76vh, 560px); }
+.modal.paste-preview-modal { width: min(640px, calc(100vw - 32px)); display: flex; flex-direction: column; max-height: min(76vh, 560px); }
 .large-paste-notice {
   display: flex;
   align-items: center;
@@ -52,6 +52,17 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.paste-preview-editor {
+  width: auto;
+  margin: var(--sp-8) var(--sp-16) 0;
+  height: min(42vh, 360px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-6);
+  resize: vertical;
+  tab-size: 2;
+  outline-offset: -2px;
+}
+.paste-preview-editor:focus-visible { outline: 2px solid var(--accent); }
 .paste-preview-foot { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-8); justify-content: flex-end; }
 .cm-chip[data-loading] { opacity: 0.78; }
 .cm-chip-load-progress { font-size: var(--fs-11); margin-left: var(--sp-4); color: var(--text-3); font-variant-numeric: tabular-nums; }

@@ -3,7 +3,10 @@ import { CONVERSATION_LIMITS } from "./conversation";
 import type {
 	ConversationContentBlock,
 	ConversationRole,
+	RequestUsage,
 	JsonValue,
+	LiveCallUsage,
+	ConversationMessageItem,
 	ContentOmission,
 	FieldSanitizationNote,
 	ConversationToolImage,
@@ -118,6 +121,111 @@ export function isComputerContinueMessage(value: unknown): boolean {
 	);
 }
 
+/** Same token buckets as OMP's usage row, also for archives opened without a Runtime. */
+export function projectRequestUsage(value: unknown): RequestUsage | undefined {
+	const message = record(value);
+	const usage = record(message?.usage);
+	if (!usage || typeof usage.input !== "number" || typeof usage.output !== "number") return undefined;
+	const orchestration = record(usage.orchestration);
+	const cost = record(usage.cost)?.total;
+	const count = (n: unknown) => (typeof n === "number" ? n : 0);
+	const input = usage.input + count(usage.cacheWrite) + count(orchestration?.input);
+	const output = usage.output + count(orchestration?.output);
+	const cacheRead = count(usage.cacheRead) + count(orchestration?.cacheRead);
+	if (!(input || output || cacheRead || cost || message?.duration || message?.ttft)) return undefined;
+	return {
+		input,
+		output,
+		cacheRead,
+		...(typeof cost === "number" && { cost }),
+		...(typeof message?.completedAt === "number" && { completedAt: message.completedAt }),
+		final: message?.stopReason !== "toolUse",
+	};
+}
+
+/** Only the human-readable transcript and reported duration cross the Live history boundary. */
+export function liveCallUsage(data: unknown): LiveCallUsage | undefined {
+	const row = record(data);
+	if (row?.event !== "usage") return undefined;
+	const seconds = record(row.usage)?.seconds;
+	if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return undefined;
+	const estimate = record(row.estimate);
+	const usd = estimate?.usdBudgetEquivalent,
+		credits = estimate?.paidCreditsEquivalent;
+	return {
+		seconds,
+		final: row.final === true,
+		...(typeof usd === "number" && Number.isFinite(usd) && { usdBudgetEquivalent: usd }),
+		...(typeof credits === "number" && Number.isFinite(credits) && { paidCreditsEquivalent: credits }),
+	};
+}
+
+export function projectLiveNotice(
+	entry: {
+		id: string;
+		parentId: string | null;
+		customType?: unknown;
+		timestamp?: unknown;
+		data?: unknown;
+	},
+	clean: (
+		source: string,
+		bytes: number,
+	) => {
+		text: string;
+	},
+): ConversationMessageItem | undefined {
+	const data = record(entry.data);
+	if (!data) return undefined;
+	const base = {
+		kind: "message" as const,
+		role: "extension" as const,
+		excludeFromContext: true,
+		itemId: entry.id,
+		parentId: entry.parentId,
+		createdAt: typeof entry.timestamp === "string" ? entry.timestamp : new Date(0).toISOString(),
+	};
+	if (
+		entry.customType === "live-transcript" &&
+		(data.role === "user" || data.role === "assistant") &&
+		typeof data.text === "string" &&
+		data.text.trim()
+	) {
+		return {
+			...base,
+			liveNotice: { kind: "speech", speaker: data.role },
+			content: [{ type: "text", text: clean(data.text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES).text }],
+		};
+	}
+	const usage = entry.customType === "live-call" && liveCallUsage(data);
+	if (usage)
+		return { ...base, liveNotice: { kind: "usage", usage }, content: [{ type: "text", text: `${usage.seconds}s` }] };
+	return undefined;
+}
+
+/** OMP starts its turn clock on user prompts and explicitly user-invoked custom messages. */
+export function messageOrigin(
+	value: unknown,
+): Pick<ConversationMessageItem, "asyncNotify" | "forwardedBy" | "turnStartedAt"> {
+	const message = record(value);
+	if (!message) return {};
+	const { customType, attribution, timestamp } = message;
+	if (customType === "async-notify") return { asyncNotify: true };
+	if (customType === "live-delegation") return { forwardedBy: "live" };
+	const btw = customType === "btw-inject";
+	const origin = btw ? { forwardedBy: "btw" as const } : {};
+	if (attribution === "agent" && (message.role === "user" || btw)) {
+		return { ...origin, turnStartedAt: null };
+	}
+	if (
+		message.role !== "user" &&
+		!(attribution === "user" && (btw || customType === "skill-prompt" || customType === "collab-prompt"))
+	)
+		return origin;
+	const start = typeof timestamp === "string" ? Date.parse(timestamp) : timestamp;
+	return typeof start === "number" && Number.isFinite(start) ? { ...origin, turnStartedAt: start } : origin;
+}
+
 export function publicConversationRole(role: unknown, message?: unknown): ConversationRole | undefined {
 	if (isExecutionMessageRole(role)) return "extension";
 	if (isComputerContinueMessage(message)) return "user";
@@ -166,10 +274,19 @@ export function isExecutionMessageRole(role: unknown): role is "bashExecution" |
 	return role === "bashExecution" || role === "pythonExecution";
 }
 
-export function isReplyWriteCall(toolName: string, args: unknown): boolean {
+/** Older runtimes stream out:// replies as writes. An incomplete path is still undecided. */
+export function replyWriteState(toolName: string, args: unknown): boolean | undefined {
+	if (toolName !== "write") return false;
 	const input = record(args);
 	const target = input?.path ?? input?.file_path;
-	return toolName === "write" && typeof target === "string" && /^out:\/\//iu.test(target.trim());
+	if (typeof target !== "string") return undefined;
+	const path = target.trim().toLowerCase();
+	if (path.startsWith("out://")) return true;
+	return "out://".startsWith(path) ? undefined : false;
+}
+
+export function isReplyWriteCall(toolName: string, args: unknown): boolean {
+	return replyWriteState(toolName, args) === true;
 }
 
 interface HistoryEntry {
@@ -521,6 +638,16 @@ export function publicRichText(rich: RichText, homeDir?: string, depth = 0): Ric
 					...(part.link && { link: shortenHomePath(part.link, homeDir) }),
 				});
 				break;
+			case "audio":
+				parts.push({
+					type,
+					n: part.n,
+					...(part.ref !== undefined && { ref: part.ref }),
+					...(part.duration !== undefined && { duration: part.duration }),
+					...(part.waveform && { waveform: part.waveform.slice(0, 32) }),
+					...(part.link && { link: shortenHomePath(part.link, homeDir) }),
+				});
+				break;
 			case "paste":
 				parts.push({
 					type,
@@ -555,14 +682,14 @@ export function publicRichText(rich: RichText, homeDir?: string, depth = 0): Ric
 	return parts;
 }
 
-type WireKind = "IMG" | "VID" | "ATT" | "MDL";
+type WireKind = "IMG" | "VID" | "AUD" | "ATT" | "MDL";
 
 interface AtomLookup {
 	resolveAtom(kind: WireKind, n: number): RichTextAtom | undefined;
 }
 
 export function* scanWireReferenceTokens(text: string) {
-	for (const match of text.matchAll(/\$\$(IMG|VID|ATT|MDL)([1-9]\d*)\$\$/gu)) {
+	for (const match of text.matchAll(/\$\$(IMG|VID|AUD|ATT|MDL)([1-9]\d*)\$\$/gu)) {
 		const n = Number(match[2]);
 		if (Number.isSafeInteger(n)) yield { kind: match[1] as WireKind, n, token: match[0], index: match.index };
 	}
@@ -609,6 +736,7 @@ export function projectArchiveBodyAtoms(
 export function archiveAtomResolver(entries: readonly HistoryEntry[], homeDir?: string): AtomLookup {
 	const atoms = new Map<string, RichTextAtom>();
 	const notices = new Map<number, NativeRecord>();
+	const audioNotices = new Map<number, NativeRecord>();
 	const add = (parts: readonly RichTextPart[]) => {
 		for (const part of parts) {
 			if (typeof part === "string") continue;
@@ -620,6 +748,10 @@ export function archiveAtomResolver(entries: readonly HistoryEntry[], homeDir?: 
 					ref,
 					...(!part.link && typeof path === "string" && { link: path }),
 				});
+			} else if (part.type === "audio") {
+				const ref = part.ref ?? part.n;
+				const path = audioNotices.get(part.n)?.path;
+				atoms.set("AUD" + ref, { ...part, ref, ...(!part.link && typeof path === "string" && { link: path }) });
 			} else if (part.type === "paste") {
 				const ref = part.ref ?? part.n;
 				if (part.wrapped) atoms.set("ATT" + ref, { ...part, ref });
@@ -651,14 +783,39 @@ export function archiveAtomResolver(entries: readonly HistoryEntry[], homeDir?: 
 			typeof details?.index === "number"
 		) {
 			notices.set(details.index, { ...details, video: message.customType === "video-attachment" });
-		} else if (message.role === "assistant") notices.clear();
-		else if (message.role === "user" || (message.customType === "skill-prompt" && message.attribution === "user")) {
+		} else if (
+			message.role === "custom" &&
+			message.customType === "audio-attachment" &&
+			typeof details?.index === "number"
+		) {
+			audioNotices.set(details.index, details);
+		} else if (message.role === "assistant") {
+			notices.clear();
+			audioNotices.clear();
+		} else if (message.role === "user" || (message.customType === "skill-prompt" && message.attribution === "user")) {
 			const authored = message.richText ?? details?.richText ?? details?.argsRichText;
 			if (authored) add(publicRichText(authored as RichText, homeDir));
-			let n = 0;
+			let n = 0,
+				audio = 0;
 			if (Array.isArray(message.content))
 				for (const part of message.content) {
-					if (record(part)?.type !== "image") continue;
+					const block = record(part);
+					if (block?.type === "audio") {
+						const notice = audioNotices.get(++audio);
+						const ref = typeof notice?.ref === "number" ? notice.ref : audio;
+						const path = notice?.path ?? block.sourcePath;
+						const duration = block.durationSeconds ?? notice?.durationSeconds;
+						if (!atoms.has("AUD" + ref))
+							atoms.set("AUD" + ref, {
+								type: "audio",
+								n: audio,
+								ref,
+								...(typeof path === "string" && { link: shortenHomePath(path, homeDir) }),
+								...(typeof duration === "number" && { duration }),
+							});
+						continue;
+					}
+					if (block?.type !== "image") continue;
 					const notice = notices.get(++n);
 					const ref = typeof notice?.ref === "number" ? notice.ref : n;
 					const key = (notice?.video ? "VID" : "IMG") + ref;
@@ -671,6 +828,7 @@ export function archiveAtomResolver(entries: readonly HistoryEntry[], homeDir?: 
 						});
 				}
 			notices.clear();
+			audioNotices.clear();
 		}
 	}
 	return { resolveAtom: (kind, n) => atoms.get(kind + n) };
@@ -1261,7 +1419,15 @@ function netDispatchChange(list: AppliedToolChange[]): AppliedToolChange | undef
 	if (list.length === 1) return first;
 	const { path } = last.file;
 	const structural = list.some(({ file }) => file.op === "move" || file.op === "delete");
-	const op = structural ? last.file.op : first.file.op === "create" ? "create" : "update";
+	const move = list.find(({ file }) => file.op === "move")?.file;
+	const op =
+		move && last.file.op === "update"
+			? "move"
+			: structural
+				? last.file.op
+				: first.file.op === "create"
+					? "create"
+					: "update";
 	const oldText = first.fields.oldText,
 		newText = last.fields.newText;
 	const combined = { ...last, args: {}, fields: { diffOmitted: true } };
@@ -1293,7 +1459,10 @@ function netDispatchChange(list: AppliedToolChange[]): AppliedToolChange | undef
 			};
 	}
 	// No reliable endpoints: never report the last intermediate hunk as a net diff.
-	return { ...combined, file: { path, op, partial: true } };
+	return {
+		...combined,
+		file: { path, op, ...(op === "move" && move?.sourcePath && { sourcePath: move.sourcePath }), partial: true },
+	};
 }
 
 /** Keep the observed net change ahead of synthetic cards from the same shell.
@@ -1410,7 +1579,19 @@ export function appliedToolChanges(
 			: kind === "write" && lines !== undefined
 				? { add: lines, del: 0 }
 				: diffCounts(fields.diff);
-		changes.push({ kind, args, fields, file: { path, op, ...counts, ...(partial && { partial: true }) } });
+		const sourcePath = op === "move" ? changePath(fields.sourcePath ?? fields.path) : undefined;
+		changes.push({
+			kind,
+			args,
+			fields,
+			file: {
+				path,
+				op,
+				...(sourcePath && sourcePath !== path && { sourcePath }),
+				...counts,
+				...(partial && { partial: true }),
+			},
+		});
 	}
 	return changes;
 }
@@ -1494,4 +1675,21 @@ export function projectToolResultCore(
 		...(changesSummary && { changesSummary }),
 		...((id.truncated || media.truncated || (name && name !== toolName)) && { truncated: true }),
 	};
+}
+
+/** Invalidate replay only after a committed leaf change. A normal stop keeps the existing transcript. */
+export function changedSessionBranch(kind: string, result: unknown): boolean {
+	const outcome = result as
+		| {
+				withdrawn?: unknown;
+				cancelled?: boolean;
+				aborted?: boolean;
+		  }
+		| undefined;
+	if (kind === "core.abort") return !!outcome?.withdrawn;
+	return (
+		(kind === "session.tree.navigate" || kind === "session.rewind.execute" || kind === "session.rewind.undo") &&
+		!outcome?.cancelled &&
+		!outcome?.aborted
+	);
 }

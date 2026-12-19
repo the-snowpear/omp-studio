@@ -1,3 +1,5 @@
+import { LiveUsage } from "../media/LiveUsage";
+import { ReplyUsage } from "./ReplyUsage";
 import { BlockExpansionActions } from "../content/blocks/TruncatedBlockBar";
 import { useBlockHydrationController } from "../content/blocks/blockHydrationController";
 import type { OmittedField } from "../content/blockReader";
@@ -699,6 +701,7 @@ function AssistantRunViewInner({
         ...(!process && last.row.status !== "streaming" ? { allowCopy: true } : {}),
       })}
       {continuations}{orphanBranchActions}
+      <ReplyUsage entries={entries} />
       {errors}
       {plans}
       {changes}
@@ -799,6 +802,12 @@ function CompactionRule({ item }: { item: Extract<TimelineRow, { type: "compacti
   );
 }
 
+function noticeLabel(row: Extract<TimelineRow, { type: "extension" }>, zh: boolean) {
+  if (row.forwardedBy) return `${row.forwardedBy === "btw" ? "BTW" : "Live"} → ${zh ? "主会话" : "main"}`;
+  if (row.asyncNotify) return zh ? "后台输出通知" : "Background output";
+  return zh ? "扩展通知" : "Extension notice";
+}
+
 export const ConversationItemView = memo(function ConversationItemView({
   row,
   sessionId,
@@ -845,8 +854,23 @@ export const ConversationItemView = memo(function ConversationItemView({
   const { settings: appSettings } = useAppSettings();
   const { resolvedLanguage } = useI18n();
   if (row.type === "advisor") return <AdvisorMessage row={row} {...(advisorOpen === undefined ? {} : { open: advisorOpen })} {...(onToggleAdvisor === undefined ? {} : { onToggle: onToggleAdvisor })} />;
+  if (row.type === "extension" && row.liveNotice) {
+    const notice = row.liveNotice;
+    const zh = resolvedLanguage === "zh";
+    const human = notice.kind === "speech" && notice.speaker === "user";
+    return <div className="ev ev-extension ev-live" data-item-id={row.itemId} data-speaker={human ? "user" : "assistant"}>
+      <div className="ev-head">
+        <Icon name={human ? "mic" : "speaker"} extra="sm" />
+        <span className="who">{notice.kind === "usage" ? "Live" : human ? (zh ? "你 · 语音" : "You · Voice") : (zh ? "语音助手" : "Voice assistant")}</span>
+        <span>{formatTime(row.createdAt)}</span>
+        {notice.kind === "speech" && <MessageCopyButton text={row.text} />}
+      </div>
+      {notice.kind === "usage" ? <LiveUsage usage={notice.usage} /> : <div className="ev-live-text">{row.text}</div>}
+      {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
+    </div>;
+  }
   if (row.type === "extension") return <div className="ev ev-extension" data-item-id={row.itemId}>
-    <div className="ev-head"><span className="who">{row.asyncNotify ? resolvedLanguage === "zh" ? "后台输出通知" : "Background output" : resolvedLanguage === "zh" ? "扩展通知" : "Extension notice"}</span>{row.excludeFromContext && <span className="chip gray xs ev-context-excluded" data-tip={resolvedLanguage === "zh" ? "这条消息只显示在界面里，模型看不到" : "Shown here only. The model does not see this message."}><Icon name="eye-off" extra="xs" />{resolvedLanguage === "zh" ? "仅界面可见" : "UI only"}</span>}<span>{formatTime(row.createdAt)}</span></div>
+    <div className="ev-head"><span className="who">{noticeLabel(row, resolvedLanguage === "zh")}</span>{row.excludeFromContext && <span className="chip gray xs ev-context-excluded" data-tip={resolvedLanguage === "zh" ? "这条消息只显示在界面里，模型看不到" : "Shown here only. The model does not see this message."}><Icon name="eye-off" extra="xs" />{resolvedLanguage === "zh" ? "仅界面可见" : "UI only"}</span>}<span>{formatTime(row.createdAt)}</span></div>
     <MessageBody text={row.text} omittedFields={row.omittedFields} historical={row.historical === true} copyText={row.text} {...(row.atomReferences === undefined ? {} : { atomReferences: row.atomReferences })} {...(sessionId === undefined ? {} : { sessionId })} />
     {row.contentCursor && <ContentContinuation cursor={row.contentCursor} />}
   </div>;

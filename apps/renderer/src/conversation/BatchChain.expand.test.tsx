@@ -21,6 +21,30 @@ async function nextFrame(): Promise<void> {
 }
 
 describe("BatchChain expand", () => {
+  it("combines adjacent open waits with their total time, leaving terminal results and interruptions inspectable", async () => {
+    const wait = (id: string, data: Record<string, boolean | number | { status: string }[]>): ChainItem => ({
+      kind: "tool", tool: { toolName: "wait", toolCallId: id, status: "succeeded", result: {
+        type: "toolResult", toolCallId: id, isError: false, data, output: `result ${id}`,
+      } },
+    });
+    const items = [
+      wait("a", { jobs: [{ status: "running" }], elapsedMs: 1000 }),
+      wait("b", { expired: true, elapsedMs: 1500 }),
+      wait("c", { hasNewOutput: true, jobs: [{ status: "running" }], elapsedMs: 500 }),
+      wait("d", { interrupted: true, elapsedMs: 2000 }),
+      { kind: "tool" as const, tool: bash("separate", "done") },
+      wait("e", { expired: true }),
+    ];
+    const view = render(<I18nProvider forcedLanguage="en"><BatchChain items={items} batchKey="polls" expandAll /></I18nProvider>);
+    expect(Array.from(view.container.querySelectorAll<HTMLElement>(".tl-item"), el => el.dataset.toolCallId)).toEqual(["c", "d", "separate", "e"]);
+    expect(view.container.querySelector(".tl-name")?.textContent).toContain("×3");
+    expect(view.container.querySelector(".tl-elapsed")?.textContent).toBe("3.0s");
+    const earlier = view.getByText("Earlier waits (2)").parentElement as HTMLDetailsElement;
+    fireEvent.click(earlier.querySelector("summary")!);
+    await view.findByText("result a");
+    expect(earlier.textContent).toContain("result b");
+  });
+
   it("keeps all concurrent bodies live in invocation order and preserves per-call collapse when a sibling completes", () => {
     const first = { ...bash("first", "first running"), status: "running" as const };
     const second = { ...bash("second", "second running"), status: "running" as const, parentToolCallId: "parent-eval" };

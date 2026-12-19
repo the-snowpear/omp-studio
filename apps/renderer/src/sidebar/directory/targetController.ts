@@ -503,7 +503,7 @@ export class TargetDirectoryController {
           this.observeOutbox({
             id: copy.key, workspaceId: (copy.workspaceId as WorkspaceId | undefined) ?? workspaceId,
             ...(draftId && { draftId }), ...(bound && { sessionId: bound }), phase: hydrated ? "queued" : "unknown",
-          }, provisionalThreadTitle(sanitizeDraftSnapshot(copy.snapshot).text), copy.updatedAt);
+          }, provisionalThreadTitle(sanitizeDraftSnapshot(copy.snapshot)), copy.updatedAt);
         }
         for (const id of protectedIds) if (!current.has(id)) this.withdraw(id);
         protectedIds = current;
@@ -543,7 +543,7 @@ export class TargetDirectoryController {
       for (const [id, item] of current) {
         if (item === previous.get(id)) continue;
         if (item.returned && item.entry.phase === "failed") this.withdraw(id);
-        else this.observeOutbox(item.entry, item.snapshot && provisionalThreadTitle(sanitizeDraftSnapshot(item.snapshot).text));
+        else this.observeOutbox(item.entry, item.snapshot && provisionalThreadTitle(sanitizeDraftSnapshot(item.snapshot)));
       }
       for (const id of previous.keys()) if (!current.has(id)) {
         queueMicrotask(() => { if (!this.disposed && !previous.has(id)) this.withdraw(id); });

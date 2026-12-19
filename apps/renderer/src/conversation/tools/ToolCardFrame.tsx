@@ -50,8 +50,12 @@ function ToolNotice({ env }: ToolBodyProps) {
   </button> : <div className="tc-error-banner" role="status">{content}</div>;
 }
 
-export function toolDuration({ result }: NormalizedToolEnvelope) {
-  return durationText(result.wallTimeMs ?? result.durationMs ?? result.elapsedMs) ?? jsonString(result.dur);
+export function toolDurationMs({ result }: NormalizedToolEnvelope): number | undefined {
+  const value = result.wallTimeMs ?? result.durationMs ?? result.elapsedMs;
+  return typeof value === "number" ? value : undefined;
+}
+export function toolDuration(env: NormalizedToolEnvelope) {
+  return durationText(toolDurationMs(env)) ?? jsonString(env.result.dur);
 }
 
 function CardStatus({ env }: ToolBodyProps) {

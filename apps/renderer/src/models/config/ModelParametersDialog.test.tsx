@@ -69,16 +69,18 @@ it.each([
   selectOption(screen.getByRole("combobox", { name: "扩展缓存 TTL Beta" }), "开");
   selectOption(screen.getByRole("combobox", { name: "有状态 Responses（Responses API）" }), "关");
   selectOption(screen.getByRole("combobox", { name: "优先使用 WebSockets" }), "开");
+  selectOption(screen.getByRole("combobox", { name: "用 developer 消息发送系统指令" }), "关");
   selectOption(screen.getByRole("combobox", { name: "Bedrock Messages API" }), "关");
 
   if (kind === "override") {
     selectOption(triStateControl("工具调用"), "关");
-    selectOption(triStateControl("读图输入"), "开");
+    selectOption(triStateControl("输入类型"), "文本、图片和音频");
     selectOption(triStateControl("Omit Max Output Tokens"), "关");
     selectOption(triStateControl("Remote Compaction"), "关");
   } else {
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "工具调用" }).checked).toBe(true);
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "读图输入" }).checked).toBe(false);
+    fireEvent.click(screen.getByRole("checkbox", { name: "音频输入" }));
     expect(switchControl("Omit Max Output Tokens").getAttribute("aria-checked")).toBe("false");
     expect(switchControl("Remote Compaction").getAttribute("aria-checked")).toBe("false");
     fireEvent.click(switchControl("Omit Max Output Tokens"));
@@ -104,11 +106,11 @@ it.each([
   const saved = save.mock.calls[0]![0] as Draft;
   const values = kind === "override" ? saved.modelOverrides.example : saved.models[0];
   expect(values).toMatchObject({
-    extraBody: { quality: "high" }, bedrockMessagesApi: false, requiresThinkingPresence: false, extendedCacheTtlBeta: true, statefulResponses: false, preferWebsockets: true,
+    extraBody: { quality: "high" }, bedrockMessagesApi: false, requiresThinkingPresence: false, extendedCacheTtlBeta: true, statefulResponses: false, uncachedInstructions: false, preferWebsockets: true,
     premiumMultiplier: 0, imageCountBudget: 8, headers: { "X-Model": "value" }, snapcompactShape: { variant: "compact", frameSize: 128 },
     contextPromotionTarget: "gateway/large", compactionModel: "gateway/compact",
     remoteCompaction: { enabled: kind !== "override", endpoint: "https://example.test/compact", model: "gateway/remote" },
-    tools: kind !== "override", image: kind === "override",
+    tools: kind !== "override", image: kind === "override", audio: true,
   });
   if (kind === "override") expect(values?.omitMaxOutputTokens).toBe(false);
   else expect(values).toMatchObject({ id: "example", selector: "gateway/example", baseUrl: "https://example.test/v1", omitMaxOutputTokens: true });
@@ -120,7 +122,7 @@ it("clears inherited flags while preserving explicit false overrides and custom 
   const override = blankOverrideForm({ tools: false, image: false, omitMaxOutputTokens: false, bedrockMessagesApi: false, remoteCompaction: { enabled: false } });
   const explicit = applyOverrideToDraft(host, "example", override).parsed!;
   expect(explicit).toMatchObject({ tools: false, image: false, omitMaxOutputTokens: false, bedrockMessagesApi: false, remoteCompaction: { enabled: false } });
-  const inherited = applyOverrideToDraft(host, "example", { ...override, tools: "", image: "", omitMaxOutputTokens: "", bedrockMessagesApi: "", rcEnabled: "" }).parsed!;
+  const inherited = applyOverrideToDraft(host, "example", { ...override, tools: "", inputMode: "", omitMaxOutputTokens: "", bedrockMessagesApi: "", rcEnabled: "" }).parsed!;
   for (const key of ["tools", "image", "omitMaxOutputTokens", "bedrockMessagesApi", "remoteCompaction"] as const) expect(inherited[key]).toBeUndefined();
   const custom = entryFromCustomForm("gateway", { ...blankCustomForm(), id: "example" })!;
   expect(custom).toMatchObject({ tools: true, image: false, reasoning: false });
@@ -207,4 +209,18 @@ it("clears saved extraBody explicitly and leaves unconfigured requests inherited
   const override = blankOverrideForm({ extraBody: { quality: "low" } });
   expect(applyOverrideToDraft(host, "example", { ...override, extraBodyText: "" }).parsed?.extraBody).toEqual({});
   expect(entryFromCustomForm("gateway", { ...blankCustomForm(), id: "new" })?.extraBody).toBeUndefined();
+});
+
+it("updates both audio and input modalities when applying an input override", () => {
+  const catalogHost: Draft = {
+    ...host,
+    models: [{ id: "example", selector: "gateway/example", name: "Example", source: "catalog", status: "available", image: true, reasoning: false, tools: true, input: ["text", "image"] }],
+  };
+  const updated = applyOverrideToDraft(catalogHost, "example", { ...blankOverrideForm(), inputMode: "audio" });
+  expect(updated.parsed).toMatchObject({ image: false, audio: true });
+  expect(updated.next.models.find(model => model.id === "example")).toMatchObject({
+    image: false,
+    audio: true,
+    input: ["text", "audio"],
+  });
 });

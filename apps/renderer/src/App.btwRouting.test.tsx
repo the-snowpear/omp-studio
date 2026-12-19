@@ -4,6 +4,7 @@ import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientTransport } from "@omp-studio/client-contract";
 import { App } from "./App";
+import { createChipElement } from "./composer/editorDom";
 import { __resetAppSettingsForTests } from "./settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
 
@@ -22,7 +23,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-it("sends a clipboard image with /btw from the main composer while the main turn is running", async () => {
+async function mountRunningComposer() {
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem("omp.previewMode", "0");
   __resetAppSettingsForTests(JSON.stringify({ language: "en", startupPage: "workbench", restoreLastSession: false, rememberLayout: false }));
@@ -49,17 +50,63 @@ it("sends a clipboard image with /btw from the main composer while the main turn
   await waitFor(() => expect(document.querySelector("#composerInput")).not.toBeNull());
   const editor = document.querySelector<HTMLElement>("#composerInput")!;
   editor.focus();
-  editor.textContent = "/btw explain this image ";
+  return { editor, command };
+}
+
+async function pasteImage(editor: HTMLElement, text: string, extra: number[] = []) {
+  editor.textContent = text;
   fireEvent.input(editor);
   const range = document.createRange(); range.selectNodeContents(editor); range.collapse(false);
   window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
   const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN0cAAAAASUVORK5CYII=";
-  const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+  const bytes = new Uint8Array([...Uint8Array.from(atob(data), char => char.charCodeAt(0)), ...extra]);
   const file = new File([bytes], "image.png", { type: "image/png" });
   Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
   fireEvent.paste(editor, { clipboardData: { files: [file], getData: () => "" } });
   await waitFor(() => expect(editor.querySelector(".cm-chip")).not.toBeNull());
+  return data;
+}
+
+it("sends a clipboard image with /btw from the main composer while the main turn is running", async () => {
+  const { editor, command } = await mountRunningComposer();
+  const data = await pasteImage(editor, "/btw explain this image ");
   await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
   await waitFor(() => expect(probe.ask).toHaveBeenCalledWith(expect.stringContaining("explain this image"), true, [expect.objectContaining({ type: "image", mimeType: "image/png", data })], undefined));
   expect(command.mock.calls.some(([request]) => request.commandName === "core.prompt")).toBe(false);
+});
+
+it.each([
+  { replace: false, expected: "clears an unchanged draft" },
+  { replace: true, expected: "keeps a replacement image with the same marker" },
+])("a ? receipt $expected", async ({ replace }) => {
+  const { editor } = await mountRunningComposer();
+  let finish!: (ok: boolean) => void;
+  const receipt = new Promise<boolean>(resolve => { finish = resolve; });
+  probe.ask.mockClear().mockReturnValueOnce(receipt);
+  const text = "? compare this image ";
+  await pasteImage(editor, text);
+  await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
+  await waitFor(() => expect(probe.ask).toHaveBeenCalledTimes(1));
+  if (replace) await pasteImage(editor, text, [1]);
+  await act(async () => { finish(true); await receipt; });
+  if (replace) {
+    expect(editor.querySelector(".cm-chip")).not.toBeNull();
+    expect(editor.textContent).toContain("compare this image");
+  } else {
+    await waitFor(() => expect(editor.textContent).toBe(""));
+  }
+});
+
+it("keeps audio in the composer when a ? question cannot carry it", async () => {
+  const { editor } = await mountRunningComposer();
+  probe.ask.mockClear();
+  editor.textContent = "? listen ";
+  editor.append(createChipElement({
+    id: "clip", kind: "audio", label: "Audio1", atom: { type: "audio", n: 1, link: "local://clip.wav" },
+  }, document, false));
+  fireEvent.input(editor);
+  await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
+  await waitFor(() => expect(document.body.textContent).toContain("BTW supports text, file paths and images only."));
+  expect(probe.ask).not.toHaveBeenCalled();
+  expect(editor.textContent).toContain("Audio1");
 });

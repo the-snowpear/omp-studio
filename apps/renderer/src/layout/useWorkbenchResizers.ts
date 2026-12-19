@@ -23,8 +23,18 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
   useLayoutEffect(() => {
     const handle = panelHandle;
     if (!handle || !sideOpen) return;
-    const { root, area } = panelResizeBounds(handle);
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => { panelResizeBounds(handle); });
+    const panel = handle.closest<HTMLElement>(".side-panel");
+    const measure = () => {
+      const bounds = panelResizeBounds(handle);
+      // The shared workspace keeps the preferred width for a future wider window.
+      if (bounds.area.classList.contains("cw-workbench")) {
+        panel?.style.setProperty("--panel-max-w", `${bounds.max}px`);
+        handle.setAttribute("aria-valuenow", String(Math.min(panelWidth, bounds.max)));
+      }
+      return bounds;
+    };
+    const { root, area } = measure();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
     observer?.observe(root);
     if (area !== root) observer?.observe(area);
     return () => observer?.disconnect();
@@ -59,6 +69,7 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
     const startX = event.clientX;
     const startWidth = panel.getBoundingClientRect().width;
     const { root, min, max } = panelResizeBounds(handle);
+    const preferredWidth = root.style.getPropertyValue("--panel-w");
     beforeConversationLayoutChange();
     handle.classList.add("dragging");
     document.body.classList.add("is-resizing");
@@ -78,7 +89,11 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
       resize: true,
       onMove: point => { apply(Math.min(max, Math.max(min, startWidth - (point.x - startX)))); },
       onDrop: () => { finish(); onResizePanel(latest); },
-      onCancel: () => { apply(startWidth); finish(); },
+      onCancel: () => {
+        root.style.setProperty("--panel-w", preferredWidth);
+        handle.setAttribute("aria-valuenow", String(Math.round(startWidth)));
+        finish();
+      },
     });
   };
   const onPanelResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {

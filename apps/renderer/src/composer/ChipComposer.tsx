@@ -1,3 +1,4 @@
+import { useAttachmentPlayer } from "../media/AttachmentPlayer";
 import { useEditorFocus } from "./editorFocus";
 import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
 import { GitHubReferencePreview } from "./GitHubReferencePreview";
@@ -38,7 +39,7 @@ import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, Me
 import type { NamedSecretMeta, RichTextAtom, RichTextPart, SecretAtom, SessionKind } from "@omp-studio/studio-protocol";
 import { emptySnapshot, newChipId } from "./types";
 import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, parseFramedReferences, parseSessionText, hasSerializedReference } from "./serialize";
-import { fileToPromptImage, fileToBase64, textToBase64, imagePreviewUrl, isImageFile, isVideoFile } from "./ingest";
+import { fileToPromptImage, fileToBase64, textToBase64, imagePreviewUrl, isImageFile, isVideoFile, isAudioFile } from "./ingest";
 import { LargePasteMenu, type PasteChoice } from "./LargePasteMenu";
 import { PasteChipPreview } from "./PasteChipPreview";
 import { previewNamedSecrets } from "../preview/secretsPreview";
@@ -50,6 +51,7 @@ import { waitReceipt } from "../hostError";
 import { composerDocToRichText, richTextToComposerDoc, secretChip, localizedAtomChipLabel, richTextHasSecret } from "./richTextAdapter";
 import {
   chipRemoveTarget,
+  findPasteChip,
   createChipElement,
   createLoadingChipElement,
   updateLoadingChipProgress,
@@ -76,8 +78,9 @@ import {
 import { useSlashMenu } from "./useSlashMenu";
 import { ImageAnnotatorModal } from "./ImageAnnotatorModal";
 import { ImagePreview, type ImagePreviewSubject } from "./ImagePreview";
-import { inputMode } from "./inputMode";
+import { hasCommandPrefix, inputMode } from "./inputMode";
 import { MentionMenu } from "./MentionMenu";
+import { DialogFileMenu } from "./DialogFiles";
 import { CompletionList } from "./CompletionList";
 import { removeDraftSkill, replaceSkillQuery, skillAtCaret } from "./skillEditor";
 import { useDraftSkills } from "./useDraftSkills";
@@ -142,13 +145,15 @@ type Props = {
     data: string,
     options?: { onProgress?: (percent: number) => void; signal?: AbortSignal },
   ) => Promise<{ uri: string; path: string }>;
+  importAudio?: Props["importAttachment"];
   nativeMentionsAvailable?: boolean;
   mentionCatalogAvailable?: boolean;
+  dialogFiles?: boolean;
   dictation?: ComposerDictationBinding;
  prediction?:ComposerPrediction;
   id?: string;
   ariaLabel?: string;
-  fileAccept?: string;
+  imageAccept?: string;
   resolveImagePaste?: ((text: string) => Promise<readonly PromptImage[] | undefined>) | undefined;
   sessionReferences?: boolean;
   sessionKind?: SessionKind;
@@ -198,7 +203,7 @@ type PasteSnapshot = {
 
 function snapshotOf(editor: HTMLElement, images: Map<string, PromptImage>): ComposerSnapshot {
   const snapshot = snapshotFromDoc(readDoc(editor, images));
-  if (!editor.hasAttribute("data-literal") || !snapshot.text.trimStart().startsWith("/")) return snapshot;
+  if (!editor.hasAttribute("data-literal") || !hasCommandPrefix(snapshot.text)) return snapshot;
   return { ...snapshot, doc: { ...snapshot.doc, literal: true } };
 }
 
@@ -284,15 +289,17 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     focusDestination,
     id,
     ariaLabel,
-    fileAccept,
+    imageAccept,
     resolveImagePaste,
     sessionReferences,
     sessionKind = "agent",
     secrets,
     prepareSecrets,
     importAttachment,
+    importAudio,
     nativeMentionsAvailable,
     mentionCatalogAvailable,
+    dialogFiles,
     placeholder,
     disabled,
     submitDisabled = false,
@@ -369,6 +376,9 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   /** Set by Ctrl/Cmd+Shift+V so the next paste skips HTML conversion. */
   const plainPasteRef = useRef(false);
   const imagesRef = useRef(new Map<string, PromptImage>());
+  const playMedia = useAttachmentPlayer();
+  // Draft files are local to their live capsule. Serializing a draft only stores its session URI.
+  const mediaFiles = useRef(new WeakMap<HTMLElement, File>());
   const sessionTargetId = previewMode ? null : executionTarget.id;
   const sessionWorkspaceId = dropTarget?.fileScope?.workspaceId ?? workspaceId;
   const attachmentEpoch = useRef(0);
@@ -477,12 +487,13 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const [secretMentionConnectionFailed, setSecretMentionConnectionFailed] = useState(false);
   const [results, setCandidates] = useState<MentionCandidate[]>([]);
   const candidates = useMemo(() => {
+    if (dialogFiles) return [];
     if (mention?.trigger === "/") return skills.items;
     const hints = mention?.trigger === "@" ? mentionShortcuts(mention.query, zh, sessionKind) : [];
     if (!hints.length) return results;
     return orderMentionCandidates([...hints, ...results.filter(row =>
       !row.namespaceShortcut || !hints.some(hint => hint.category === row.category))]);
-  }, [mention, results, runtime195.runtime195, zh, sessionKind, skills.items]);
+  }, [mention, results, runtime195.runtime195, zh, sessionKind, skills.items, dialogFiles]);
   const [selection, setSelection] = useState<{ id: string; keyboard: boolean }>();
   const activeIndex = selection ? Math.max(0, candidates.findIndex(item => item.id === selection.id)) : 0;
   const slashMenu = useSlashMenu({
@@ -584,7 +595,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
 
   emitRef.current = emit;
 
-  const insertChip = (draft: Omit<ComposerChip, "id"> & { id?: string }): void => {
+  const insertChip = (draft: Omit<ComposerChip, "id"> & { id?: string }, file?: File): void => {
     const editor = editorRef.current;
     if (!editor) return;
     if (draft.kind === "mode") {
@@ -618,6 +629,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     }
     if (chip.image) imagesRef.current.set(chip.id, chip.image);
     const element = createChipElement(chip, document, zh);
+    if (file) mediaFiles.current.set(element, file);
     insertNodesAtCaret(editor, [element, document.createTextNode(" ")]);
     if (chip.kind === "skill" && !startsWord(element)) element.before(document.createTextNode(" "));
     emit();
@@ -772,7 +784,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   };
   const mountLoadingChip = (
     editor: HTMLElement,
-    kind: "image" | "video" | "file",
+    kind: "image" | "video" | "audio" | "file",
     label: string,
   ): { element: HTMLSpanElement; controller: AbortController } => {
     const element = createLoadingChipElement(kind, label, document, zh);
@@ -810,17 +822,19 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const landChipIntoLoading = (
     loading: HTMLSpanElement,
     draft: Omit<ComposerChip, "id"> & { id?: string },
+    file?: File,
   ): void => {
     const chip: ComposerChip = { ...draft, id: draft.id ?? newChipId() };
     if (chip.image) imagesRef.current.set(chip.id, chip.image);
     const chipElement = createChipElement(chip, document, zh);
     if (loading.isConnected) {
+      if (file) mediaFiles.current.set(chipElement, file);
       finishLoadingChip(loading, [chipElement]);
       emit();
       return;
     }
     activeLoadsRef.current.delete(loading);
-    insertChip(chip);
+    insertChip(chip, file);
   };
 
   const readFiles = async (fileList: FileList | readonly File[], current: () => boolean): Promise<boolean> => {
@@ -880,65 +894,57 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         skipped += 1;
         continue;
       }
-      if (meta?.kind !== "dir" && isVideoFile(file)) {
-        if (meta) {
+      if (imageAccept) {
+        skipped += 1;
+        continue;
+      }
+      const media = isAudioFile(file) ? "audio" : isVideoFile(file) ? "video" : undefined;
+      if (meta?.kind !== "dir" && media) {
+        const audio = media === "audio";
+        const label = audio ? (zh ? "音频1" : "Audio1") : (zh ? "视频1" : "Video1");
+        const name = file.name || (audio ? "clip.wav" : "clip.mp4");
+        const mediaChip = (link: string): Omit<ComposerChip, "id"> => ({
+          kind: media, label, path: link, name, atom: { type: media, n: 1, link },
+        });
+        // A video may reference an existing local path. Audio bytes are always owned by this session.
+        if (meta && !audio) {
           if (!current()) return false;
-          if (pureChat) {
-            insertChip({ kind: "file", label: meta.name, path: meta.path });
-            continue;
-          }
-          insertChip({
-            kind: "video",
-            label: zh ? "视频1" : "Video1",
-            path: meta.path,
-            atom: { type: "video", n: 1, link: meta.path },
-          });
+          insertChip(pureChat ? { kind: "file", label: meta.name, path: meta.path } : mediaChip(meta.path), file);
           continue;
         }
         if (previewMode) {
           if (!current()) return false;
-          const uri = `local://${file.name || "clip.mp4"}`;
-          insertChip({
-            kind: "video",
-            label: zh ? "视频1" : "Video1",
-            path: uri,
-            atom: { type: "video", n: 1, link: uri },
-          });
+          insertChip(mediaChip(`local://${name}`), file);
           continue;
         }
-        if (importAttachment && editor) {
-          const loading = mountLoadingChip(editor, "video", file.name || (zh ? "导入视频…" : "Importing video…"));
-          try {
-            const data = await fileToBase64(file, {
-              onProgress: percent => updateLoadingChipProgress(loading.element, Math.round(percent * 0.5)),
-              signal: loading.controller.signal,
-            });
-            if (loading.controller.signal.aborted) { finishLoadingChip(loading.element); continue; }
-            if (!current()) { finishLoadingChip(loading.element); return false; }
-            const imported = await importAttachment(file.name || "clip.mp4", data, {
-              onProgress: percent => updateLoadingChipProgress(loading.element, 50 + Math.round(percent * 0.5)),
-              signal: loading.controller.signal,
-            });
-            if (loading.controller.signal.aborted) { finishLoadingChip(loading.element); continue; }
-            if (!current()) { finishLoadingChip(loading.element); return false; }
-            landChipIntoLoading(loading.element, {
-              kind: "video",
-              label: zh ? "视频1" : "Video1",
-              path: imported.uri,
-              atom: { type: "video", n: 1, link: imported.uri },
-            });
-            continue;
-          } catch (cause) {
-            const aborted = loading.controller.signal.aborted;
-            finishLoadingChip(loading.element);
-            if (aborted) continue;
-            if (!current()) return false;
-            onError?.(cause instanceof Error ? cause.message : (zh ? "视频导入失败" : "Video import failed"));
-            return false;
-          }
+        const upload = audio ? importAudio : importAttachment;
+        if (!upload || !editor) {
+          onError?.(audio ? (zh ? "请连接支持音频附件的 Runtime。" : "Connect a Runtime with audio attachment support.")
+            : (zh ? "请连接支持视频附件的 Runtime。" : "Connect a Runtime with video attachment support."));
+          return false;
         }
-        onError?.(zh ? "当前会话不支持导入视频附件，请连接支持本地附件的 Runtime。" : "This session cannot import video attachments. Connect a Runtime with local attachment support.");
-        return false;
+        const loading = mountLoadingChip(editor, media, name);
+        const { signal } = loading.controller;
+        try {
+          const data = await fileToBase64(file, {
+            onProgress: percent => updateLoadingChipProgress(loading.element, Math.round(percent * 0.5)), signal,
+          });
+          if (signal.aborted) { finishLoadingChip(loading.element); continue; }
+          if (!current()) { finishLoadingChip(loading.element); return false; }
+          const imported = await upload(name, data, {
+            onProgress: percent => updateLoadingChipProgress(loading.element, 50 + Math.round(percent * 0.5)), signal,
+          });
+          if (signal.aborted) { finishLoadingChip(loading.element); continue; }
+          if (!current()) { finishLoadingChip(loading.element); return false; }
+          landChipIntoLoading(loading.element, mediaChip(imported.uri), file);
+          continue;
+        } catch (cause) {
+          finishLoadingChip(loading.element);
+          if (signal.aborted) continue;
+          if (!current()) return false;
+          onError?.(cause instanceof Error ? cause.message : (zh ? "媒体导入失败" : "Media import failed"));
+          return false;
+        }
       }
       if (meta) {
         if (!current()) return false;
@@ -952,17 +958,18 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       skipped += 1;
     }
     if (skipped > 0) {
-      onError?.(executionTarget.id !== null
+      onError?.(imageAccept ? (zh ? "此处只能附加图片。" : "Only images can be attached here.")
+        : executionTarget.id !== null
         ? (zh
-            ? "SSH 工作区可以直接附加图片或视频；普通文件请通过 @ 选择远端文件，本机文件尚不支持上传。"
-            : "SSH workspaces can attach images or videos directly; use @ to select remote files, as uploading local files is not supported yet.")
+            ? "SSH 工作区可以直接附加图片、音频或视频；普通文件请通过 @ 选择远端文件，本机文件尚不支持上传。"
+            : "SSH workspaces can attach images, audio or video directly. Use @ to select remote files, as uploading local files is not supported yet.")
         : workspaceId
           ? (zh
               ? "有些文件读不到，未添加为胶囊：可能已被移动或是快捷方式。"
               : "Some files could not be read and were not attached: they may have been moved or are shortcuts.")
           : (zh
-              ? "当前环境无法解析磁盘路径，只有图片和视频可以附件。"
-              : "Disk paths cannot be resolved here; only images and videos can be attached."));
+              ? "当前环境无法解析磁盘路径，仅能附加图片、音频和视频。"
+              : "Disk paths cannot be resolved here; only images, audio and video can be attached."));
     }
     return skipped === 0;
   };
@@ -1174,7 +1181,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     },
   }, () => committedOwner.current === ownerToken));
 
-  const namedSecretSearch = mention?.trigger === "@" && mentionScope(mention.query) === "secrets"
+  const namedSecretSearch = !dialogFiles && mention?.trigger === "@" && mentionScope(mention.query) === "secrets"
     ? mentionSearch(mention.query).toLowerCase() : undefined;
   const connectForNamedSecrets = namedSecretSearch !== undefined && pureChat && !previewMode && !secretChannel
     && !!dropTarget?.sessionId && !!prepareSecrets;
@@ -1338,7 +1345,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       }
     }
     const at = mentionAtCaret(editor);
-    setMention(at ? { trigger: at.trigger, query: at.query } : null);
+    setMention(at && (!dialogFiles || at.trigger === "@") ? { trigger: at.trigger, query: at.query } : null);
     slashMenu.updateCaret();
   };
 
@@ -1579,6 +1586,36 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     emit();
     refreshMention();
   };
+
+  const editPaste = (id: string, text: string) => enqueueAttachment(async current => {
+    let channel = secretScopeRef.current.channel;
+    let content: readonly RichTextPart[] = [text];
+    if (!previewMode && secrets !== false) {
+      if (!channel && await pasteNeedsSecrets(text, null)) {
+        if (!current()) return false;
+        channel = secretScopeRef.current.channel ?? await prepareSecrets?.();
+        if (!channel) return false;
+      }
+      if (channel && current()) {
+        const { client, sessionId } = channel;
+        content = await protectPasteText(content, value => client.query("secrets.detectPaste", { sessionId, text: value }));
+      }
+    }
+    const editor = editorRef.current;
+    const owner = secretScopeRef.current.channel;
+    if (!current() || !editor || (owner && (channel?.sessionId !== owner.sessionId || channel.client !== owner.client))) return false;
+    const target = findPasteChip(editor, id);
+    if (!target) return false;
+    const { n, wrapped } = target.atom;
+    dictationEditorRef.current?.beforeEdit();
+    target.element.dataset.chip = chipPayload({
+      id, kind: "paste", label: target.chip.label,
+      atom: { type: "paste", n, content, ...(wrapped !== undefined && { wrapped }) },
+      ...(channel && { sessionRef: { sessionId: channel.sessionId } }),
+    });
+    emit();
+    return true;
+  });
 
   const applyLargePaste = async (
     editor: HTMLDivElement,
@@ -1889,8 +1926,13 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       }
     }
     if ((event.key === "Enter" || event.key === " ") && (event.target as Node).nodeType === 1) {
-      const capsule = (event.target as Element).closest<HTMLElement>(".cm-chip-github, .cm-chip-git-commit, .cm-chip-browser, .cm-chip-session, .cm-chip-paste");
+      const capsule = (event.target as Element).closest<HTMLElement>(".cm-chip-github, .cm-chip-git-commit, .cm-chip-browser, .cm-chip-session, .cm-chip-paste, .cm-chip-video, .cm-chip-audio");
       const payload = capsule && parseChipPayload(capsule.dataset.chip ?? "");
+      if (capsule && (payload?.atom?.type === "audio" || payload?.atom?.type === "video")) {
+        event.preventDefault();
+        playMedia?.({ atom: payload.atom, file: mediaFiles.current.get(capsule) });
+        return;
+      }
       if (payload?.reference) { event.preventDefault(); setGithubPreview(payload.reference); return; }
       if (payload?.sessionReference) {
         event.preventDefault();
@@ -1914,7 +1956,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       const first = event.currentTarget.firstChild;
       if (selection?.isCollapsed && first?.nodeType === Node.TEXT_NODE && first === selection.anchorNode) {
         const text = first as Text;
-        const mode = inputMode(text.data, sessionKind);
+        const mode = !event.currentTarget.hasAttribute("data-literal") && inputMode(text.data, sessionKind);
         const offset = selection.anchorOffset;
         if (mode && offset <= mode.prefix.length + 1 && !text.data.slice(mode.prefix.length, offset).trim()) {
           event.preventDefault();
@@ -1926,7 +1968,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       }
     }
     if (slashMenu.key(event)) { event.preventDefault(); return; }
-    if (mention?.trigger === "@" && event.key === "Tab" && !mentionSearch(mention.query)) {
+    if (!dialogFiles && mention?.trigger === "@" && event.key === "Tab" && !mentionSearch(mention.query)) {
       event.preventDefault();
       const scopes = composerMentionScopes(sessionKind);
       const mentionScopes: readonly (MentionScope | undefined)[] = pureChat ? scopes : [undefined, ...scopes];
@@ -1934,7 +1976,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       changeMentionScope(mentionScopes[(index + (event.shiftKey ? -1 : 1) + mentionScopes.length) % mentionScopes.length]);
       return;
     }
-    if (mention?.trigger === "@" && event.key === "Backspace" && mentionScope(mention.query) && !mentionSearch(mention.query)) {
+    if (!dialogFiles && mention?.trigger === "@" && event.key === "Backspace" && mentionScope(mention.query) && !mentionSearch(mention.query)) {
       event.preventDefault(); changeMentionScope(undefined); return;
     }
     if (mention?.trigger === "/" && event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey
@@ -2129,10 +2171,13 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
             finishLoadingChip(loadingChip);
             return;
           }
-          const capsule = target.closest<HTMLElement>(".cm-chip-github, .cm-chip-git-commit, .cm-chip-browser, .cm-chip-session, .cm-chip-paste");
+          const capsule = target.closest<HTMLElement>(".cm-chip-github, .cm-chip-git-commit, .cm-chip-browser, .cm-chip-session, .cm-chip-paste, .cm-chip-video, .cm-chip-audio");
           const payload = capsule ? parseChipPayload(capsule.dataset.chip ?? "") : null;
           if (payload?.reference && !target.closest(".cm-chip-x")) setGithubPreview(payload.reference);
           const chipId = chipRemoveTarget(event.target);
+          if (capsule && chipId === null && (payload?.atom?.type === "audio" || payload?.atom?.type === "video")) {
+            playMedia?.({ atom: payload.atom, file: mediaFiles.current.get(capsule) });
+          }
           if (payload?.sessionReference && chipId === null) openSessionPreview(payload);
           if (payload?.kind === "paste" && payload.atom?.type === "paste" && chipId === null) {
             setPastePreview({ chipId: payload.id, label: payload.label, atom: payload.atom });
@@ -2184,7 +2229,9 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       </div>}
       {predictionState.error?<span className="cm-prediction-error" role="status">{predictionState.error}</span>:null}
       {slashMenu.popup}
-      {mention ? (
+      {mention && dialogFiles && editorRef.current ? (
+        <DialogFileMenu anchor={editorRef.current} query={mention.query} onSelect={acceptMention} onDismiss={() => setMention(null)} />
+      ) : mention ? (
         <MentionMenu
           trigger={mention.trigger}
           addedSkills={skills.names}
@@ -2217,7 +2264,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       <input
         ref={fileRef}
         type="file"
-        accept={fileAccept}
+        accept={imageAccept}
         hidden
         multiple
         onChange={(event) => {
@@ -2274,27 +2321,21 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           label={pastePreview.label}
           atom={pastePreview.atom}
           onClose={() => setPastePreview(undefined)}
+          onSave={text => editPaste(pastePreview.chipId, text)}
           onToggleWrapped={() => {
-            const editor = editorRef.current;
-            if (!editor) return;
-            const element = Array.from(editor.querySelectorAll<HTMLElement>(".cm-chip-paste"))
-              .find(chip => parseChipPayload(chip.dataset.chip ?? "")?.id === pastePreview.chipId);
-            if (!element) return;
-            const parsed = parseChipPayload(element.dataset.chip ?? "");
-            if (!parsed || parsed.atom?.type !== "paste") return;
-            const nextAtom: Extract<RichTextAtom, { type: "paste" }> = { ...parsed.atom, wrapped: !parsed.atom.wrapped };
-            element.dataset.chip = chipPayload({ ...parsed, atom: nextAtom });
-            setPastePreview({ chipId: parsed.id, label: parsed.label, atom: nextAtom });
+            const target = editorRef.current && findPasteChip(editorRef.current, pastePreview.chipId);
+            if (!target) return;
+            const atom = { ...target.atom, wrapped: !target.atom.wrapped };
+            target.element.dataset.chip = chipPayload({ ...target.chip, atom });
+            setPastePreview({ ...pastePreview, atom });
             emit();
           }}
           onExpand={() => {
             const editor = editorRef.current;
             if (!editor) return;
-            const element = Array.from(editor.querySelectorAll<HTMLElement>(".cm-chip-paste"))
-              .find(chip => parseChipPayload(chip.dataset.chip ?? "")?.id === pastePreview.chipId);
-            if (!element) { setPastePreview(undefined); return; }
-            const parsed = parseChipPayload(element.dataset.chip ?? "");
-            const content = parsed?.atom?.type === "paste" ? parsed.atom.content : pastePreview.atom.content;
+            const target = findPasteChip(editor, pastePreview.chipId);
+            if (!target) { setPastePreview(undefined); return; }
+            const { element, atom: { content } } = target;
             const doc = richTextToComposerDoc(content, { ...(secretChannel ? { sessionId: secretChannel.sessionId } : {}), zh, parseReferences: false });
             const nodes: Node[] = [];
             for (const node of doc.nodes) {

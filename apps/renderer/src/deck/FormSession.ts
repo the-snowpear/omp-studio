@@ -20,6 +20,7 @@ export interface FormFieldDraft {
   readonly notes: Readonly<Record<number, string>>;
   readonly noteImages: Readonly<Record<number, AskImage[]>>;
   readonly noteOpen: Readonly<Record<number, boolean>>;
+  readonly imageNotice?: Readonly<Record<number, "unsupported" | "failed" | "reading" | undefined>>;
   readonly error?: string | undefined;
   readonly verdict?: boolean | "skip";
 }
@@ -38,6 +39,7 @@ export interface FormMetaState {
   readonly total: number;
   readonly remaining?: number | undefined;
   readonly timedOut?: boolean | undefined;
+  readonly readingImages?: boolean;
   readonly error?: string | { readonly code: "formSession.loadFailed" | "formSession.readUnavailable" | "formSession.submitRejected" | "formSession.submitFailed" } | undefined;
 }
 
@@ -50,6 +52,7 @@ export class FormSession {
   readonly interaction: FormInteraction;
   form: InteractionForm | undefined;
   #drafts = new Map<string, FormFieldDraft>();
+  #imageReads = new Map<string, { tail: Promise<boolean> }>();
   #fields = new Map<string, InteractionFormField>();
   #fieldListeners = new Map<string, Set<Listener>>();
   #viewListeners = new Set<Listener>();
@@ -166,6 +169,53 @@ export class FormSession {
     this.#edit(id, { other, otherEditing: true, ...(!field.multi && changed && other.trim() ? { checked: [] } : {}) });
   }
   openNote(id: string, index: number): void { this.#edit(id, { noteOpen: { ...this.getDraft(id).noteOpen, [index]: true } }); }
+  removeNote(id: string, index: number): void {
+    this.#imageReads.delete(`${id}:${index}`);
+    this.#setMeta({ readingImages: this.#imageReads.size > 0 });
+    const draft = this.getDraft(id);
+    this.#edit(id, {
+      notes: { ...draft.notes, [index]: "" },
+      noteOpen: { ...draft.noteOpen, [index]: false },
+      imageNotice: { ...draft.imageNotice, [index]: undefined },
+      noteImages: { ...draft.noteImages, [index]: [] },
+    });
+  }
+  /** Reads are ordered within a note. Removing the note retires its queue, even if the same option reopens. */
+  pasteNoteImages(id: string, index: number, read: () => Promise<AskImage[]>): void {
+    if (this.#meta.phase !== "open") return;
+    const key = `${id}:${index}`;
+    const notice = (value: "unsupported" | "failed" | "reading" | undefined) =>
+      this.#patch(id, { imageNotice: { ...this.getDraft(id).imageNotice, [index]: value } });
+    if (!this.form?.acceptImages) { notice("unsupported"); return; }
+    const queue = this.#imageReads.get(key) ?? { tail: Promise.resolve(true) };
+    this.#imageReads.set(key, queue);
+    this.touch();
+    this.#setMeta({ readingImages: true });
+    notice("reading");
+    const pending = queue.tail.then(async ok => {
+      // A retired queue (from removeNote) must resolve to true so waitForImages/submit are not blocked.
+      if (this.#imageReads.get(key) !== queue) return true;
+      const images = await read().catch(() => undefined);
+      if (this.#imageReads.get(key) !== queue) return true;
+      if (images) this.setNoteImages(id, index, [...(this.getDraft(id).noteImages[index] ?? []), ...images]);
+      return !!images && ok;
+    });
+    queue.tail = pending;
+    void pending.then(ok => {
+      if (this.#imageReads.get(key) !== queue || pending !== queue.tail) return;
+      this.#imageReads.delete(key);
+      notice(ok ? undefined : "failed");
+      this.#setMeta({ readingImages: this.#imageReads.size > 0 });
+      if (!ok) this.focusField(id);
+    });
+  }
+  async waitForImages(): Promise<boolean> {
+    while (this.#imageReads.size) {
+      const ready = await Promise.all(Array.from(this.#imageReads.values(), queue => queue.tail));
+      if (ready.includes(false)) return false;
+    }
+    return this.#meta.phase === "open";
+  }
   setNoteImages(id: string, index: number, images: AskImage[]): void {
     this.#edit(id, { noteImages: { ...this.getDraft(id).noteImages, [index]: images } });
   }
@@ -185,6 +235,23 @@ export class FormSession {
     return field.kind === "text" ? textValue(field, draft.text)
       : choiceValue(field, new Set(draft.checked), this.otherChosen(field) ? draft.other : undefined);
   }
+  optionNotes(field: FormChoiceField): FormOptionNote[] {
+    const notes: FormOptionNote[] = [];
+    const draft = this.getDraft(field.id);
+    field.options.forEach((option, index) => {
+      const images = draft.noteImages[index] ?? [];
+      const text = [draft.notes[index]?.trim(), ...images.map((_, i) => `[Image #${i + 1}]`)].filter(Boolean).join(" ");
+      const selected = draft.checked.includes(index);
+      if (option.disabled || !text || (!selected && !this.form?.acceptUnchosenNotes)) return;
+      notes.push({
+        name: field.name, question: field.question, option: spansText(option.label).replace(/\s+/g, " ").trim() || option.value,
+        ...(selected ? { value: option.value } : { unchosen: true }), text,
+        ...(images.length ? { images } : {}),
+      });
+    });
+    return notes;
+  }
+
   payload(timedOut = false): FormSubmitValue {
     // Native HtmlFormDialog starts with hidden controls, then applies only contributing fields in order.
     // Starting with defaultFormData and deleting unchecked names would lose hidden/earlier duplicate values.
@@ -194,14 +261,7 @@ export class FormSession {
       if (!field.name) continue;
       const value = this.value(field);
       if (value !== undefined) Object.defineProperty(data, field.name, { value, enumerable: true, configurable: true, writable: true });
-      if (field.kind !== "choice") continue;
-      const draft = this.getDraft(field.id);
-      field.options.forEach((option, index) => {
-        const images = draft.noteImages[index] ?? [];
-        const text = [draft.notes[index]?.trim(), ...images.map((_, i) => `[Image #${i + 1}]`)].filter(Boolean).join(" ");
-        if (!draft.checked.includes(index) || option.disabled || !text) return;
-        notes.push({ name: field.name, question: field.question, option: spansText(option.label).replace(/\s+/g, " ").trim() || option.value, value: option.value, text, ...(images.length ? { images } : {}) });
-      });
+      if (field.kind === "choice") notes.push(...this.optionNotes(field));
     }
     for (const { id, name, question, yes, no } of this.form?.cards ?? []) {
       if (!name) continue;
@@ -229,6 +289,7 @@ export class FormSession {
   }
 
   async submit(timedOut = this.#meta.timedOut === true): Promise<boolean> {
+    if (this.#imageReads.size && !await this.waitForImages()) return false;
     if (this.#meta.phase !== "open" || !this.form) return false;
     if (timedOut && this.declinable) return this.cancel();
     const surface = this.#responseSurface();
@@ -261,6 +322,7 @@ export class FormSession {
     if (this.#meta.phase === "closed") return;
     this.#stopCountdown();
     this.#readAbort.abort();
+    this.#imageReads.clear();
     this.#reader = undefined;
     this.#pendingTimeout = undefined;
     this.#loading = undefined;
@@ -323,6 +385,7 @@ export class FormSession {
     this.#tick = window.setInterval(() => {
       const left = this.#deadline - Date.now();
       if (left <= 0) {
+        if (this.#imageReads.size) { this.touch(); return; }
         this.#stopCountdown();
         this.#pendingTimeout = this.declinable ? { action: "cancel", timedOut: true } : this.payload(true);
         this.#setMeta({ remaining: 0, timedOut: true });
@@ -345,9 +408,10 @@ export class FormSession {
 const liveSessions = new Map<string, FormSession>();
 const interactionKey = (interaction: Pick<FormInteraction, "sessionId" | "interactionId" | "leaseGeneration">) => `${interaction.sessionId}:${interaction.interactionId}:${interaction.leaseGeneration}`;
 
-export function partialFormResponse(interaction: FormInteraction): FormSubmitValue | undefined {
+export async function partialFormResponse(interaction: FormInteraction): Promise<FormSubmitValue | undefined | null> {
   const session = liveSessions.get(interactionKey(interaction));
-  return interaction.declinable || session?.declinable ? undefined : session?.payload();
+  if (interaction.declinable || !session || session.declinable) return undefined;
+  return await session.waitForImages() ? session.payload() : null;
 }
 
 export function closeFormSession(interaction: Pick<FormInteraction, "sessionId" | "interactionId" | "leaseGeneration">): void {

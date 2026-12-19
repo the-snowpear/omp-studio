@@ -98,6 +98,14 @@ it("keeps a generation draft while switching workspaces and does not call Host f
   expect(client.query).not.toHaveBeenCalled();
 });
 
+it("opens the Live controls without starting a call when the shortcut is used", () => {
+  setMediaIntent("live");
+  const client = open();
+  expect(screen.getByRole("tab", { name: "Live" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("region", { name: "Live 实时语音" })).toBeTruthy();
+  expect(client.command).not.toHaveBeenCalled();
+});
+
 it("routes a transcription shortcut to voice and releases the Live surface when leaving it", () => {
   setMediaIntent("transcription");
   open();

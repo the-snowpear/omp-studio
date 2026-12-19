@@ -14,6 +14,7 @@ import type {
   StateVersion,
 } from "./ids";
 import type { StudioPendingInteraction } from "./interactions";
+import type { ModelPresetEdits } from "./session-options";
 import type { SessionTelemetrySnapshot } from "./telemetry";
 import type {
   StudioCompactionSpeculation,
@@ -91,6 +92,7 @@ export const SESSION_THINKING_LEVELS = [
   "high",
   "xhigh",
   "max",
+  "persistent",
 ] as const;
 
 export type SessionThinkingLevel = (typeof SESSION_THINKING_LEVELS)[number];
@@ -111,6 +113,7 @@ export interface SessionModelState {
   configuredThinking?: SessionThinkingSelector;
   /** Selected native tier, refreshed even when only a :speed suffix changes. */
   speed?: "normal" | "fast" | "ultrafast" | "slow";
+  preferredSpeed?: "ultrafast" | "fast";
 }
 
 export interface PauseState {
@@ -147,7 +150,23 @@ export interface SessionBuildProvenance {
   history: Array<SessionBuildIdentity | null>;
 }
 
+/** Deferred until the next user turn. Its id only cancels this branch and model's preview. */
+export interface PendingCompaction {
+  readonly id: string;
+  readonly method: string;
+  readonly reason: "expired" | "refresh-missed" | "idle-timeout" | "model-switch";
+  readonly contextTokens: number;
+  readonly thresholdTokens: number;
+  readonly targetTokens?: number;
+}
+
 export interface SessionEnabledCapabilities {
+  readonly pendingCompaction?: PendingCompaction;
+  /** Present only while an authored user prompt is still waiting for its first output. */
+  readonly withdrawablePromptId?: string;
+  readonly unsavedPreset?: ModelPresetEdits;
+  readonly steeringTarget?: "steer" | "aside";
+  readonly usageItems?: readonly string[];
   readonly browser?: { readonly active: boolean; readonly pageCount?: number; readonly mode?: "managed" | "relay" };
   readonly computer?: { readonly active: boolean; readonly observing?: boolean };
   readonly integrations?: readonly {
@@ -205,7 +224,7 @@ export interface OperatorStateSnapshot {
   isCompacting: boolean;
   compactionMode?: "normal" | "handoff";
   hintCompression?: { skills: number; mcp: number };
-  activeMode: "normal" | "plan" | "goal" | "vibe";
+  activeMode: "normal" | "plan" | "goal" | "vibe" | "precise";
   /** Effective tool approval mode of the Runtime (override layer first). */
   approvalMode: ApprovalMode;
   plan?: PlanState;

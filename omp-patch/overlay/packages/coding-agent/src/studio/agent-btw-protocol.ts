@@ -1,5 +1,6 @@
 import type { StudioBtwSnapshot as BtwSnapshot } from "./services/btw-service";
 import type { ImageContent as BtwImage } from "@oh-my-pi/pi-ai";
+import type { BtwConversation } from "./generated/contracts/runtime-upgrade";
 import type { BtwHistoryTurn, BtwTopicSummary } from "./runtime-upgrade-protocol";
 
 /** Child BTW is bound to its target incarnation and never uses the main BTW slot. */
@@ -22,6 +23,7 @@ export interface AgentBtwState {
 	snapshot: BtwSnapshot | null;
 	topics: BtwTopicSummary[];
 	turns: BtwHistoryTurn[];
+	conversation?: BtwConversation;
 }
 export interface AgentBtwResultMap {
 	"agent.btw.read": AgentBtwState;

@@ -14,6 +14,8 @@ import { presentHtmlForm } from "./form-presentation";
 import { runtimeText } from "../locale";
 import { askTimeoutMs } from "../../modes/settings";
 import { editorImagesFrom } from "./fork-service";
+import { unansweredPromptId } from "./session-notices";
+import { isUserRequestEntry } from "../../session/transcript/transcript-entry";
 import { publicRichText } from "./session-transcript-service";
 import type { SessionManager } from "../../session/session-manager";
 
@@ -94,6 +96,35 @@ export class StudioTreeService {
 			leafId: this.session.sessionManager.getLeafId(),
 			roots: this.session.sessionManager.getTree().map(projectNode),
 		};
+	}
+
+	/** Esc may take back a prompt, but never edit a different session, newer input, or an answered turn. */
+	async interrupt(
+		commandId: string,
+		target: { sessionId: string; promptId: string },
+		abort: () => Promise<{ aborted: true }>,
+	) {
+		const { session } = this;
+		if (
+			session.sessionId !== target.sessionId ||
+			session.sessionManager.getBranchView().findLast(isUserRequestEntry)?.id !== target.promptId
+		)
+			throw new StudioTreeError(
+				"INTERACTION_STALE",
+				runtimeText("当前对话轮次已变化。", "The active turn changed."),
+			);
+		const eligible = session.isStreaming && unansweredPromptId(session) === target.promptId;
+		const result = await abort();
+		if (
+			!eligible ||
+			session.isStreaming ||
+			session.sessionId !== target.sessionId ||
+			unansweredPromptId(session) !== target.promptId
+		)
+			return result;
+		const moved = await this.navigate(commandId, { targetId: target.promptId, reopenAsk: false });
+		if (moved.cancelled || moved.aborted) return result;
+		return { ...result, withdrawn: moved };
 	}
 
 	async navigate(

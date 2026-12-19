@@ -134,7 +134,7 @@ export function editQueuedRichText(parts: readonly RichTextPart[], text: string)
 		written = at + width;
 	};
 	const keepMedia = (part: RichTextAtom, at: number) => {
-		if (part.type === "image" || part.type === "video") append(part, at, 0);
+		if (part.type === "image" || part.type === "video" || part.type === "audio") append(part, at, 0);
 		else if (part.type === "paste") {
 			for (const child of flattenRichText(part.content)) if (isRichTextAtom(child)) keepMedia(child, at);
 		}

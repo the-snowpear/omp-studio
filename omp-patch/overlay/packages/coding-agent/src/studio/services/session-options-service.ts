@@ -1,10 +1,5 @@
-import { isAnthropicFastModeFallbackDisabled } from "@oh-my-pi/pi-ai/providers/anthropic-state";
-import {
-	realizesPriorityServiceTier,
-	serviceTierFamily,
-	serviceTierOffersByAccount,
-	shouldSendServiceTier,
-} from "@oh-my-pi/pi-ai/types";
+import { serviceTierFamily } from "@oh-my-pi/pi-ai/types";
+import { readSessionSpeed } from "./session-speed";
 import {
 	applyModelPreset,
 	deleteModelPreset,
@@ -12,8 +7,10 @@ import {
 	getModelPreset,
 	getModelPresetNames,
 	modelPresetShadowOwner,
-	saveModelPreset,
+	saveSessionModelPreset,
 } from "../../config/model-presets";
+import { cfgModelPreset } from "../../config/model-settings";
+import { unsavedPresetEdits } from "./session-notices";
 import type { AgentSession } from "../../session/agent-session";
 import { cfgProvidersCacheWarming, cfgSessionWarnCost, cfgSessionMaxCost } from "../../session/settings";
 import type {
@@ -23,7 +20,6 @@ import type {
 	SessionOptionsOperation,
 	SessionSpeedState,
 	SessionWarmingState,
-	StudioSpeed,
 } from "../session-options-protocol";
 import { SessionControlError } from "./session-control-service";
 
@@ -32,62 +28,7 @@ export class StudioSessionOptionsService {
 	constructor(readonly session: AgentSession) {}
 
 	speed(): SessionSpeedState {
-		const session = this.session;
-		const model = session.model;
-		const supported: StudioSpeed[] = ["normal"];
-		if (model && serviceTierFamily(model) && realizesPriorityServiceTier("priority", model)) supported.push("fast");
-		if (model && serviceTierFamily(model) === "openai" && shouldSendServiceTier("ultrafast", model))
-			supported.push("ultrafast");
-		if (
-			session.isSlowModeSupported() &&
-			model &&
-			(serviceTierFamily(model) === "anthropic" || shouldSendServiceTier("flex", model))
-		)
-			supported.push("slow");
-		const effectiveTier = model ? session.effectiveServiceTier(model) : undefined;
-		const slowEnabled = session.isSlowModeEnabled();
-		const slowScope = session.getSlowModeScope();
-		const usageLimit = session.getUsageLimitState();
-		const fast = session.isFastModeEnabled();
-		const active = session.isFastModeActive();
-		const offers = model
-			? serviceTierOffersByAccount(model, session.isUltrafastModeEnabled() ? "ultrafast" : "priority")
-			: undefined;
-		const fastStatus =
-			!supported.includes("fast") && !supported.includes("ultrafast")
-				? "unsupported"
-				: !fast
-					? "off"
-					: active
-						? "active"
-						: model && isAnthropicFastModeFallbackDisabled(session.providerSessionState, model)
-							? "provider-fallback"
-							: "credential-unavailable";
-		return {
-			model: model ? model.provider + "/" + model.id : null,
-			selected: session.isUltrafastModeEnabled()
-				? "ultrafast"
-				: session.isFastModeEnabled()
-					? "fast"
-					: slowEnabled
-						? "slow"
-						: "normal",
-			supported,
-			fastActive: active,
-			fastStatus,
-			...(offers
-				? {
-						fastAccounts: {
-							eligible: Object.values(offers).filter(Boolean).length,
-							total: Object.keys(offers).length,
-						},
-					}
-				: {}),
-			slowEnabled,
-			...(effectiveTier ? { effectiveTier } : {}),
-			...(slowScope ? { slowScope } : {}),
-			...(usageLimit ? { usageLimit: { ...usageLimit } } : {}),
-		};
+		return readSessionSpeed(this.session);
 	}
 
 	warming(): SessionWarmingState {
@@ -196,12 +137,17 @@ export class StudioSessionOptionsService {
 						...(lookup.kind === "invalid" ? { error: lookup.reason } : {}),
 					};
 				});
-			return { presets };
+			const unsavedPreset = unsavedPresetEdits(settings.sessionModelPreset);
+			return {
+				presets,
+				canClear: !!settings.sessionModelPreset || !!cfgModelPreset.get(settings),
+				...(unsavedPreset && { unsavedPreset }),
+			};
 		}
 		if (session.isStreaming || session.isCompacting)
 			throw new SessionControlError("COMMAND_BLOCKED", "Wait for the current turn before changing model presets");
 		if (operation.kind === "models.presets.save") {
-			saveModelPreset(settings, operation.name);
+			saveSessionModelPreset(settings, session, operation.name);
 			await settings.flush();
 			const shadowOwner = modelPresetShadowOwner(settings, operation.name);
 			return { outcome: "saved", ...(shadowOwner ? { shadowOwner } : {}) } satisfies ModelPresetResult;
@@ -211,20 +157,21 @@ export class StudioSessionOptionsService {
 			await settings.flush();
 			return { outcome } satisfies ModelPresetResult;
 		}
-		const result = await applyModelPreset(settings, session, operation.name);
+		const result = await applyModelPreset(
+			settings,
+			session,
+			operation.kind === "models.presets.apply" ? operation.name : undefined,
+		);
 		await settings.flush();
 		if (result.kind === "switched")
 			return {
 				outcome: result.kind,
 				model: result.model.provider + "/" + result.model.id,
 				...(result.thinkingLevel ? { thinking: result.thinkingLevel } : {}),
-				shadowed: result.shadowed,
-				...(result.shadowedThinking ? { shadowedThinking: result.shadowedThinking } : {}),
 			} satisfies ModelPresetResult;
 		return {
 			outcome: result.kind,
 			...("reason" in result ? { reason: result.reason } : {}),
-			...("shadowed" in result ? { shadowed: result.shadowed } : {}),
 		} satisfies ModelPresetResult;
 	}
 }

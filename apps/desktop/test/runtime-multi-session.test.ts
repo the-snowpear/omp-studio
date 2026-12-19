@@ -1121,7 +1121,8 @@ test("maintenance stops every idle worker, restores session cwd and selects the 
     await port.rebind?.(WORKSPACE_B);
     await port.rebind?.(WORKSPACE_A);
     const result = await port.withRuntimeMaintenance?.(async () => {
-      assert.deepEqual(state.stopped.sort(), ["fresh-1", "fresh-2"]);
+      // Reselecting the first Worker must not shut down its shared daemon ahead of the second.
+      assert.deepEqual(state.stopped, ["fresh-2", "fresh-1"]);
       assert.equal(port.listResidents?.().residents.length, 0);
       state.runtimeVersion = "2.0.0";
       return "installed";

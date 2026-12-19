@@ -54,7 +54,11 @@ function setup(root: string) {
 		runEphemeralTurn: async args => {
 			calls.push(args);
 			args.onTextDelta?.("answer");
-			return { replyText: "answer " + calls.length, assistantMessage: answer("answer " + calls.length) };
+			return {
+				messages: [],
+				replyText: "answer " + calls.length,
+				assistantMessage: answer("answer " + calls.length),
+			};
 		},
 		branchFromBtw: async () => ({ cancelled: false }),
 	};

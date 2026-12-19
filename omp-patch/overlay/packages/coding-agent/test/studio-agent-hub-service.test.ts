@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
+import { TempDir } from "@oh-my-pi/pi-utils";
+import { StudioComposerAttachments } from "../src/studio/services/composer-attachment-service";
 import type { AgentRef, AgentStatus, RegistryEvent } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import type { TaskStepState } from "@oh-my-pi/pi-coding-agent/task/task-details";
@@ -267,6 +270,7 @@ function makeTelemetry(
 
 function makeHub(
 	options: {
+		session?: AgentSession;
 		gate?: StudioConfirmationGate;
 		activeJobIdsFor?: (agentId: string) => string[];
 		messages?: StudioMessage[];
@@ -287,6 +291,7 @@ function makeHub(
 		spawner.spawner,
 		transcript.reader,
 		{
+			session: options.session,
 			confirmationGate: options.gate,
 			activeJobIdsFor: options.activeJobIdsFor,
 			...(options.taskProgressFor === undefined ? {} : { taskProgressFor: options.taskProgressFor }),
@@ -465,6 +470,76 @@ describe("WP-050/051/053 StudioAgentHubService", () => {
 				operation: { kind: "agent.send", agentId: "Idle-1", expectedGeneration: 1, text: "", mode: "prompt" },
 			}),
 		).toThrow(StudioFrameError);
+	});
+
+	test("a running remote agent receives follow-ups using its actual session handle", async () => {
+		const { service, registry } = makeHub();
+		const sent: unknown[] = [];
+		const child = {
+			isStreaming: true,
+			prompt: async (text: string, options: unknown) => {
+				sent.push({ text, options });
+				return true;
+			},
+		};
+		registry.register(makeRef("Remote", { parentId: "Main", session: child as unknown as AgentSession }));
+		const request = { agentId: "Remote", expectedGeneration: 1, text: "Continue", callerAgentId: "Main" };
+		for (const mode of ["followUp", "prompt"] as const) {
+			expect(await service.send({ ...request, mode })).toMatchObject({ outcome: "queued" });
+			expect(sent.at(-1)).toMatchObject({ text: "Continue", options: { streamingBehavior: "followUp" } });
+		}
+	});
+
+	test("agent audio uses the sender's attachment and the recipient's model for every delivery path", async () => {
+		using dir = TempDir.createSync("studio-agent-audio-");
+		const session = {
+			sessionId: "parent",
+			sessionManager: { getArtifactsDir: () => dir.path() },
+		} as unknown as AgentSession;
+		const { service, registry } = makeHub({ session });
+		const input = new StudioComposerAttachments(session);
+		const sent: unknown[] = [];
+		const child = {
+			...makeLiveAgent(),
+			model: getBundledModels("stencil").find(model => model.input.includes("audio")),
+			prompt: async (_: string, options: unknown) => {
+				sent.push(options);
+				return true;
+			},
+			steer: async (_: string, _images: unknown, options: unknown) => {
+				sent.push(options);
+			},
+			followUp: async (_: string, _images: unknown, options: unknown) => {
+				sent.push(options);
+			},
+		};
+		registry.register(makeRef("Listener", { parentId: "Main", session: child as unknown as AgentSession }));
+		try {
+			const data = Buffer.from(
+				"524946462800000057415645666d74201000000001000100803e0000007d000002001000646174610400000000000000",
+				"hex",
+			).toString("base64");
+			const { uri } = await input.import({ name: "recording.wav", data });
+			const request = {
+				agentId: "Listener",
+				expectedGeneration: 1,
+				text: "Listen",
+				callerAgentId: "Main",
+				richText: ["Listen ", { type: "audio", n: 1, link: uri }] as const,
+			};
+			for (const mode of ["prompt", "steer", "followUp"] as const) {
+				await service.send({ ...request, mode });
+				expect(sent.at(-1)).toMatchObject({
+					audios: [{ type: "audio", data, mimeType: "audio/wav" }],
+					richText: request.richText,
+				});
+			}
+			child.model = undefined;
+			await expect(service.send({ ...request, mode: "prompt" })).rejects.toThrow();
+			expect(sent).toHaveLength(3);
+		} finally {
+			await input.dispose();
+		}
 	});
 
 	test("send forwards optional images to prompt, steer, and followUp", async () => {

@@ -1,4 +1,4 @@
-import { cleanup,fireEvent,render,screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach,expect,it,vi } from "vitest";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
@@ -29,8 +29,12 @@ it("preview import creates only a local result and does not open a real session"
  expect(await screen.findByText("Imported. The source file is unchanged.")).toBeTruthy();
  fireEvent.click(screen.getByRole("button",{name:"Open"}));expect(open).not.toHaveBeenCalled();
 });
-it("credential preview uses masked input and clears entered keys after local save",async()=>{
- render(<I18nProvider forcedLanguage="en"><RuntimeCredentials client={null} preview/></I18nProvider>);
- const input=await screen.findByLabelText("TypeSafe API key") as HTMLInputElement;expect(input.type).toBe("password");
- fireEvent.change(input,{target:{value:"demo-key"}});fireEvent.click(screen.getAllByRole("button",{name:"Save"})[0]!);expect(input.value).toBe("");
+it("credential preview uses masked input and clears entered keys after local save", async () => {
+  render(<I18nProvider forcedLanguage="en"><RuntimeCredentials client={null} preview /></I18nProvider>);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const input = screen.getByLabelText<HTMLInputElement>("TypeSafe API key");
+  expect(input.type).toBe("password");
+  fireEvent.change(input, { target: { value: "demo-key" } });
+  fireEvent.click(within(input.parentElement!).getByRole("button", { name: "Save" }));
+  expect(input.value).toBe("");
 });

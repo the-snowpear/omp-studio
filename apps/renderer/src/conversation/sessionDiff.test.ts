@@ -182,7 +182,7 @@ describe("sessionFileDiffs", () => {
   it("uses the native final move destination even when no text hunk was produced", () => {
     const tool = nativeResult({ perFileResults: [{ path: "src/old.ts", move: "src/moved.ts", sourcePath: "src/old.ts", op: "update", diff: "" }] });
     expect([...sessionFileDiffs(segments(tool)).keys()]).toEqual(["src/moved.ts"]);
-    expect(sessionFileDiffs(segments(tool)).get("src/moved.ts")?.hunks).toEqual([]);
-    expect(collectTurnFileChanges(segments(tool))).toMatchObject([{ path: "src/moved.ts", add: 0, del: 0, status: "modified" }]);
+    expect(sessionFileDiffs(segments(tool)).get("src/moved.ts")?.hunks).toMatchObject([{ operation: "move", sourcePath: "src/old.ts", lines: [] }]);
+    expect(collectTurnFileChanges(segments(tool))).toMatchObject([{ path: "src/moved.ts", sourcePath: "src/old.ts", add: 0, del: 0, status: "renamed" }]);
   });
 });

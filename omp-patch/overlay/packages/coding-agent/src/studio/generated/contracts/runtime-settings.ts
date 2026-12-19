@@ -7,9 +7,6 @@ import type { SessionId } from "./ids";
 
 type ContractType_STUDIO_RUNTIME_SETTING_KEYS = readonly [
 	...(
-		| "disassembler.backend"
-		| "disassembler.maxOpen"
-		| "disassembler.idleCloseSec"
 		| "providers.cacheWarming"
 		| "task.speculativeLaunch"
 		| "providers.openaiLiveSteering"
@@ -28,6 +25,9 @@ type ContractType_STUDIO_RUNTIME_SETTING_KEYS = readonly [
 		| "codexResets.minBlockedMinutes"
 		| "codexResets.keepCredits"
 		| "codexResets.salvageHorizonHours"
+		| "disassembler.backend"
+		| "disassembler.maxOpen"
+		| "disassembler.idleCloseSec"
 		| "spelling.autocomplete"
 		| "steeringMode"
 		| "followUpMode"
@@ -207,6 +207,7 @@ export interface StudioRuntimeSettingsSnapshot extends GuiSettingsSnapshot, Part
 export type StudioRuntimeSettingValue = Exclude<StudioRuntimeSettingsSnapshot[StudioRuntimeSettingKey], undefined>;
 
 export interface StudioRuntimeSettingsActivation {
+	providerPlanLimits?: Record<string, number>;
 	sources?: Partial<Record<StudioRuntimeSettingKey, "env" | "runtime" | "overlay" | "project" | "global" | "default">>;
 	configured: Partial<StudioRuntimeSettingsSnapshot>;
 	restartRequired: StudioRuntimeSettingKey[];

@@ -6,7 +6,7 @@ import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer"
 import { DictationControl } from "../composer/DictationControl";
 import type { ComposerSnapshot } from "../composer/types";
 import { emptySnapshot, IMAGE_MIME_TYPES } from "../composer/types";
-import { snapshotIsEmpty, snapshotFromTextAndImages } from "../composer/serialize";
+import { sideQuestionInput, snapshotIsEmpty, snapshotFromTextAndImages } from "../composer/serialize";
 import type { BtwHistoryTurn, PromptImageInput } from "@omp-studio/client-contract";
 import { Icon } from "../icons";
 import { ContentView, UserContentView } from "../content";
@@ -14,6 +14,7 @@ import { MessageCopyButton } from "../conversation/ConversationItemView";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { BtwSessionApi } from "./useBtwSession";
+import { BtwConversationActions } from "./BtwConversationActions";
 import { BtwStatusLine } from "./BtwStatusLine";
 import { useWideLayout } from "../layout/useWideLayout";
 
@@ -42,7 +43,7 @@ export function BtwPanel({ session, demo, onDemoNext, onClose, visible = true }:
   const question = snapshot?.title && (snapshot.turnIndex ?? 0) === 0 ? snapshot.title : session.question;
   const historyTurns = session.turns?.filter((turn, index, turns) => snapshot?.turnIndex !== undefined ? index < snapshot.turnIndex : index !== turns.length - 1 || turn.answer !== snapshot?.text || turn.question !== session.question) ?? [];
   useEffect(() => { followRef.current = !roundId?.startsWith("history:"); if (!followRef.current && bodyRef.current) bodyRef.current.scrollTop = 0; }, [roundId]);
-  useEffect(() => { const node = bodyRef.current; if (node && followRef.current) node.scrollTop = node.scrollHeight; }, [text]);
+  useEffect(() => { const node = bodyRef.current; if (node && followRef.current) node.scrollTop = node.scrollHeight; }, [text, session.conversation?.revision]);
   const onScroll = () => { const node = bodyRef.current; if (node) followRef.current = node.scrollHeight - node.scrollTop - node.clientHeight <= FOLLOW_SLACK_PX; };
   const shortcuts = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey && event.key.toLowerCase() === "i" && snapshot?.injection?.state === "ready" && session.inject) { event.preventDefault(); void session.inject(snapshot.injection.id); return; }
@@ -104,6 +105,7 @@ export function BtwPanel({ session, demo, onDemoNext, onClose, visible = true }:
               {session.branchAvailable !== false ? <button type="button" className="ev-msg-copy" aria-label={t("btw.branchToNewSession")} disabled={!session.canBranch || session.pending} data-tip={session.branchBlockedReason ?? t("btw.branchHint")} onClick={() => void session.branch()}><Icon name="branch" extra="sm" /></button> : null}
             </div> : null}
           </div>
+          <BtwConversationActions key={session.conversation?.revision} session={session} />
           {snapshot.error ? <div role="alert" className="ev-provider-error"><p className="ev-provider-error-text">{snapshot.error.message}</p></div> : null}
         </div>
       </article>}
@@ -166,7 +168,7 @@ function HistoryStatus({ status }: { status: BtwHistoryTurn["status"] }) {
 }
 
 function BtwComposer({ session, visible, composer, onCancel }: { session: BtwSessionApi; visible: boolean; composer: RefObject<ChipComposerHandle | null>; onCancel: () => void }) {
-  const { t } = useI18n(); const inputId = useId();
+  const { t, resolvedLanguage } = useI18n(); const inputId = useId();
   const [fallbackDraft, setFallbackDraft] = useState<ComposerSnapshot>(emptySnapshot);
   const [inputError, setInputError] = useState<string>();
   const [preparing, setPreparing] = useState(false);
@@ -193,12 +195,18 @@ function BtwComposer({ session, visible, composer, onCancel }: { session: BtwSes
       const api = latestSession.current;
       const current = composer.current?.getSnapshot() ?? draft;
       if (snapshotIsEmpty(current) || api.pending || api.running || api.canAsk === false) return;
-      if (await api.ask(current.text, false, [...current.images])) { composer.current?.clear(); api.setDraft(""); }
+      const input = sideQuestionInput(current.doc, resolvedLanguage === "zh");
+      if ("error" in input) { setInputError(input.error); return; }
+      const submitted = localDraft.current;
+      if (await api.ask(input.text, false, input.images) && localDraft.current === submitted) {
+        composer.current?.clear();
+        api.setDraft("");
+      }
     } finally { submitting.current = false; setPreparing(false); }
   };
   const onSubmit = (event: FormEvent) => { event.preventDefault(); void submit(); };
   return <><form className="composer btw-composer" onSubmit={onSubmit}>
-    <ChipComposer id={inputId} ariaLabel={t("btw.questionLabel")} {...(inputStatus ? { describedBy: `${inputId}-status` } : {})} fileAccept={BTW_IMAGE_ACCEPT} resolveImagePaste={session.resolveImagePaste} ref={composer} compact disabled={session.pending || preparing} secrets={false} slashCatalog={[]} placeholder={running ? t("btw.draftWhileRunning") : topic ? t("btw.followPlaceholder") : t("btw.inputPlaceholder")} onChange={next => { localDraft.current = next; setInputError(undefined); setFallbackDraft(next); if (session.setComposerDraft) session.setComposerDraft(next); else session.setDraft(next.text); }} onSubmit={() => void submit()} onEscape={cancel} onError={setInputError} />
+    <ChipComposer dialogFiles id={inputId} ariaLabel={t("btw.questionLabel")} {...(inputStatus ? { describedBy: `${inputId}-status` } : {})} imageAccept={BTW_IMAGE_ACCEPT} resolveImagePaste={session.resolveImagePaste} ref={composer} compact disabled={session.pending || preparing} secrets={false} slashCatalog={[]} placeholder={running ? t("btw.draftWhileRunning") : topic ? t("btw.followPlaceholder") : t("btw.inputPlaceholder")} onChange={next => { localDraft.current = next; setInputError(undefined); setFallbackDraft(next); if (session.setComposerDraft) session.setComposerDraft(next); else session.setDraft(next.text); }} onSubmit={() => void submit()} onEscape={cancel} onError={setInputError} />
     <div className="composer-bar">
       <button type="button" className="btn ghost small btw-image-button" aria-label={t("btw.attachImages")} data-tip={t("btw.imageHint")} disabled={session.pending} onClick={() => composer.current?.openFilePicker()}><Icon name="image" extra="sm" />{t("btw.images")}</button>
       <span className="spacer" />

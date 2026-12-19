@@ -793,3 +793,23 @@ test("Chat → Agent fork resolves the project privately and keeps the source bo
   }, "managed-target" as CommandRequestId), { code: "INVALID_ARGUMENT" });
   assert.equal(requests.length, 1);
 });
+
+test("core.abort with withdraw tolerates a missing receipt result and forwards withdrawn restore data", async () => {
+  const snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 4 };
+  let receiptResult: unknown = undefined;
+  const session = { hello: () => ({}), controller: {
+    publication: () => ({ snapshot }),
+    resetConversationReplay: () => {},
+    invoke: async () => ({ status: "completed", result: receiptResult }),
+  } } as unknown as DesktopRuntimeSession;
+  const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session } });
+  assert.deepEqual(
+    await commands.invoke!({ kind: "core.abort", withdraw: true }, "abort-empty" as CommandRequestId),
+    snapshot,
+  );
+  receiptResult = { withdrawn: editorRestore };
+  assert.deepEqual(
+    await commands.invoke!({ kind: "core.abort", withdraw: true }, "abort-withdrawn" as CommandRequestId),
+    { snapshot, withdrawn: editorRestore },
+  );
+});

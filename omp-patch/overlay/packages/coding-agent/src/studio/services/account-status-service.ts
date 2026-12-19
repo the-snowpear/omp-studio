@@ -304,7 +304,7 @@ export class StudioAccountStatusService {
 		for (const provider of providers) {
 			const native = auth.oauth.accounts(provider, this.session.sessionId);
 			const model = this.session.model?.provider === provider ? this.session.model : undefined;
-			const tier = this.session.isUltrafastModeEnabled?.() ? ("ultrafast" as const) : ("priority" as const);
+			const tier = model && this.session.effectiveServiceTier?.(model) === "ultrafast" ? "ultrafast" : "priority";
 			const fastOffers = model ? serviceTierOffersByAccount(model, tier) : undefined;
 			const sticky = auth.sessions?.sticky?.(provider, this.session.sessionId);
 			const stickyId = sticky?.credentialId;

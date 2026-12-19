@@ -167,7 +167,7 @@ export class StudioDictationCapture {
 
 	async #start(mode: "click" | "hold" | "toggle" | "retry"): Promise<void> {
 		this.#patch({ phase: "preparing" });
-		const controller = new STTController(onAudio => {
+		const controller = new STTController(async onAudio => {
 			if (!this.#current()) throw new Error("Dictation capture closed while preparing");
 			if (this.configuration.configurationId !== this.options.currentConfigurationId()) {
 				this.fail("CONFIGURATION_CHANGED", "Voice configuration changed while preparing; open a new channel");
