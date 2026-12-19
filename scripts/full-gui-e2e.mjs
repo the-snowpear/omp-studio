@@ -11,6 +11,7 @@ import {moveToApplicationsMarkerPath} from '../apps/desktop/dist/src/platform/ap
 import {homedir,tmpdir} from 'node:os';
 import {join,relative} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {RUNTIME_QUEUE_KINDS} from '@omp-studio/studio-protocol';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const require=createRequire(import.meta.url);
 const { _electron }=require(process.env.PLAYWRIGHT_MODULE??'playwright');
@@ -27,16 +28,16 @@ const query=async(name,input={})=>{const r=await page.evaluate(async({name,input
  finally{clearTimeout(timer);}
 },{name,input});if(!r.ok)throw Error(JSON.stringify(r.error));return r.result;};
 async function until(read,accept,label,timeoutMs=90000){const end=Date.now()+timeoutMs;let last;while(Date.now()<end){try{const value=await read();if(accept(value))return value;}catch(e){last=e;}await new Promise(r=>setTimeout(r,300));}throw Error(label+': '+last);}
-const command=async(name,input={},timeoutMs=45000)=>page.evaluate(({name,input,timeoutMs})=>{
+const command=async(name,input={},timeoutMs=45000,contextId)=>page.evaluate(({name,input,timeoutMs,contextId})=>{
  const requestId=crypto.randomUUID();return new Promise((resolve,reject)=>{
   const timer=setTimeout(()=>{off();reject(Error('Receipt timeout: '+name));},timeoutMs);
   const off=window.ompStudio.subscribe({scope:'command',requestId},event=>{
    if(event.kind!=='command.receipt'||!['completed','failed','rejected','outcome_unknown'].includes(event.receipt.status))return;
    clearTimeout(timer);off();if(event.receipt.status==='completed')resolve(event.receipt.result);else reject(Error(JSON.stringify(event.receipt)));
-  });
-  window.ompStudio.command({commandName:name,input,requestId,idempotencyKey:requestId}).catch(error=>{clearTimeout(timer);off();reject(error);});
+  },contextId);
+  window.ompStudio.command({commandName:name,input,requestId,idempotencyKey:requestId},contextId).catch(error=>{clearTimeout(timer);off();reject(error);});
  });
-},{name,input,timeoutMs});
+},{name,input,timeoutMs,contextId});
 async function waitForStartup() {
  // Startup can navigate away from the boot screen. Read each snapshot in the current document.
  const snapshot = await until(
@@ -105,7 +106,7 @@ async function run(){
  ].join('\n'));
  await writeFile(join(temp,'package.json'),JSON.stringify({name:'omp-gui-acceptance',version:'0.1.7',main:'bootstrap.cjs'}));
  const env={...process.env,HOME:isolatedHome,USERPROFILE:isolatedHome,APPDATA:roaming,LOCALAPPDATA:local,PI_CONFIG_DIR:relative(isolatedHome,join(temp,'native-config')),XDG_CONFIG_HOME:join(temp,'xdg-config'),XDG_DATA_HOME:join(temp,'xdg-data'),XDG_CACHE_HOME:join(temp,'xdg-cache'),XDG_STATE_HOME:join(temp,'xdg-state'),OMP_ARTIFACT_DIR:process.env.OMP_ARTIFACT_DIR??join(root,'packages/runtime-installer/dist/artifacts',platform,runtime),OMP_RUNTIME_TRUSTED_PUBLIC_KEY:trustedPublicKey,OMP_RUNTIME_SIGNING_KEY_ID:signingKeyId,DO_NOT_TRACK:'1'};
- for(const key of ['ELECTRON_RUN_AS_NODE','OMP_SIGNING_SECRET','OMP_RUNTIME_SIGNING_KEY','OMP_RUNTIME_SIGNING_PRIVATE_KEY','GH_TOKEN','GITHUB_TOKEN','OMP_RENDERER_DEV_URL','PI_CODING_AGENT_DIR'])delete env[key];
+ for(const key of ['ELECTRON_RUN_AS_NODE','OMP_SIGNING_SECRET','OMP_RUNTIME_SIGNING_KEY','OMP_RUNTIME_SIGNING_PRIVATE_KEY','GH_TOKEN','GITHUB_TOKEN','OMP_RENDERER_DEV_URL','PI_CODING_AGENT_DIR','OMP_DAEMON_DIR','OMP_DAEMON_TCP'])delete env[key];
  env.OMP_WORKTREE_DIR=join(temp,'worktrees');
  // Populate a disposable native transcript without making a model request.
  const seedSource=[
@@ -130,7 +131,7 @@ async function run(){
   dialog.showOpenDialog=async(...args)=>({canceled:false,filePaths:[args.at(-1)?.properties?.includes('openDirectory')?workspace:transferFile]});
   dialog.showSaveDialog=async()=>({canceled:false,filePath:transferFile});
  },{workspace,transferFile});
- await page.waitForFunction(()=>!!window.ompStudio);
+ await page.waitForFunction(()=>!!window.ompStudio&&document.readyState==='complete'&&!!document.getElementById('root'));
  await page.evaluate(()=>{localStorage.setItem('omp.appSettings',JSON.stringify({language:'zh',startupPage:'home'}));localStorage.setItem('omp.previewMode','0');localStorage.setItem('omp.startupNotice.dismissed','incomplete-v1');localStorage.setItem('omp.onboarding.completed','workbench-0.2.0');});
  await page.reload();
  // The workbench can be interactive while the bundled Runtime is still being verified.
@@ -161,15 +162,12 @@ async function run(){
   return;
  }
  const session=await query('session.state');
- const invoke=(name,input={})=>command(name,{sessionId:session.sessionId,...input});
- await invoke('preferences.features.set',{key:'worktree.onStart',value:'ask',scope:'global'});
- await invoke('preferences.features.set',{key:'worktree.onExit',value:'remove',scope:'global'});
- report.worktreeStartPolicy = (await invoke('worktrees.session.startPolicy')).result;
- if (report.worktreeStartPolicy.policy !== 'ask') throw Error('Could not enable new session worktree prompt');
+ const forSession=(sessionId,contextId)=>(name,input={})=>command(name,{sessionId,...input},undefined,contextId);
+ const invoke=forSession(session.sessionId);
  if(process.env.OMP_E2E_WORKTREE_ONLY!=='1'){
  const caps=await query('capabilities.get');
  const required = [
-  'disassembler.status', 'resource.read', 'session.queue.get', 'session.queue.restore', 'session.tier.get', 'session.skills.list', 'agent.btw.read',
+  'disassembler.status', 'resource.read', ...RUNTIME_QUEUE_KINDS, 'session.tier.get', 'session.skills.list', 'agent.btw.read',
   'preferences.features.get', 'accounts.pool.options', 'models.compaction.preview', 'session.portability.prepare', 'maintenance.compression.scan',
   'worktrees.session.create', 'mode.plan.review.details', 'composer.predictions',
   'mode.precise.enter', 'mode.precise.exit', 'composer.audio', 'composer.attachment.read', 'btw.aside', 'models.presets.clear',
@@ -338,6 +336,9 @@ async function run(){
  // Preview project selections are UI-only. Select the real fixture workspace again.
  await page.getByRole('button',{name:/打开本地文件夹|Open local folder/i}).first().click();
  await until(()=>query('projects.list'),value=>value.workspaces.some(row=>row.active&&row.name==='workspace'),'real workspace selection');
+ await invoke('preferences.features.set',{key:'worktree.onStart',value:'ask',scope:'global'});
+ report.worktreeStartPolicy=(await invoke('worktrees.session.startPolicy')).result;
+ if(report.worktreeStartPolicy.policy!=='ask')throw Error('Worktree start policy did not persist');
  const project = page.locator('#projectList .project-head-row').filter({ has: page.locator('.p-name', { hasText: /^workspace$/ }) });
  // A new chat stays a local draft until it needs a session. Attaching a
  // short silent WAV binds it to the Runtime without submitting a model request.
@@ -371,10 +372,27 @@ async function run(){
  const created = await invoke('worktrees.session.list');
  const owned = created.result.worktrees.find(row => !row.missing && row.branch.startsWith('wt/'));
  if (!owned || owned.dirty || !existsSync(owned.directory)) throw Error('New worktree session is not an isolated clean checkout');
- const registered = (await query('projects.list')).workspaces.find(row => row.root === owned.directory);
+ const registered = (await query('projects.list')).workspaces.find(row => relative(row.root,owned.directory) === '');
  if (!registered) throw Error('New worktree was not registered as a workspace');
  await page.locator('.ctx-project-switch:visible').filter({hasText:registered.name}).waitFor();
  await page.locator('.ctx-git-switch:visible').filter({hasText:owned.branch}).waitFor();
+ // The original project can list the worktree without owning its active session.
+ const resident = await until(
+  async () => (await query('residents.list')).residents.find(row => row.workspaceId === registered.workspaceId),
+  row => row?.phase === 'idle', 'idle worktree session',
+ );
+ const {workspaceId,sessionId} = resident;
+ const contextId = await page.evaluate(scope => window.ompStudio.openContext(scope), {workspaceId,sessionId});
+ try {
+  await page.evaluate(id => window.ompStudio.bootstrap(id), contextId);
+  const inWorktree = forSession(sessionId,contextId);
+  const current = (await inWorktree('worktrees.session.list')).result;
+  if (!current.worktrees.some(row => row.current && row.id === owned.id && !row.dirty)) throw Error('Active session does not own the new worktree');
+  if ((await inWorktree('worktrees.session.startPolicy')).result.eligible) throw Error('New worktree would recursively create another worktree');
+  await inWorktree('preferences.features.set',{key:'worktree.onExit',value:'remove',scope:'global'});
+ } finally {
+  await page.evaluate(id => window.ompStudio.close(id), contextId);
+ }
  report.checks.push('worktree project selection and branch display match the active Runtime workspace');
  report.worktreeExitPath=owned.directory;
  await capture('real-worktree-session');
