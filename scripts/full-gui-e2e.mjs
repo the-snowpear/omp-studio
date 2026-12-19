@@ -6,10 +6,11 @@ import {findBun} from './omp-tooling.mjs';
 import {defaultRuntimeKeysDirectory} from './runtime-signing-keys.mjs';
 import {resolveTargetPlatform} from './target-platform.mjs';
 import {mkdir,mkdtemp,readFile,writeFile,appendFile,readdir,realpath} from 'node:fs/promises';
+import {isHostLogBasename} from '../apps/desktop/dist/src/chrome-logs-shared.js';
 import {resolveDesktopPaths} from '../apps/desktop/dist/src/platform/desktop-paths.js';
 import {moveToApplicationsMarkerPath} from '../apps/desktop/dist/src/platform/app-lifecycle.js';
 import {homedir,tmpdir} from 'node:os';
-import {join,relative} from 'node:path';
+import {dirname,join,relative} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {RUNTIME_QUEUE_KINDS} from '@omp-studio/studio-protocol';
 const root=fileURLToPath(new URL('..',import.meta.url));
@@ -20,8 +21,10 @@ const temp=await mkdtemp(join(process.platform==='darwin'?'/tmp':tmpdir(),proces
 const output=process.env.OMP_E2E_OUTPUT_DIR??join(root,'outputs','full-gui-e2e');
 const startupOnly=process.argv.includes('--startup-only');
 const earlySession=process.argv.includes('--early-session');
+const dirtyWorktree=process.argv.includes('--dirty-worktree');
+const worktreeOnly=dirtyWorktree||process.env.OMP_E2E_WORKTREE_ONLY==='1';
 const report={status:'running',modelCalls:0,checks:[],profile:temp};
-let app,page;
+let app,page,logsRoot;
 const query=async(name,input={})=>{const r=await page.evaluate(async({name,input})=>{
  let timer;
  try{return await Promise.race([window.ompStudio.query({queryName:name,input}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Query timeout: '+name)),45000);})]);}
@@ -62,6 +65,27 @@ async function predictionDiagnostics(directory,depth=0){
   }
  }
  return lines.slice(-20);
+}
+
+const dirtyFile = 'uncommitted-review.md';
+const dirtyText = 'Preserve this uncommitted change on shutdown.\n';
+async function checkWorktreeExit(directory) {
+ if (!dirtyWorktree) {
+  if (existsSync(directory)) throw Error('Native clean-worktree exit policy did not remove the isolated checkout');
+  report.checks.push('native clean-worktree exit cleanup');
+  return;
+ }
+ if (await readFile(join(directory,dirtyFile),'utf8') !== dirtyText) throw Error('Worktree changes were lost on exit');
+ // Forced termination preserves the file too. Require an orderly exit from every resident.
+ const files=(await readdir(logsRoot)).filter(isHostLogBasename).sort();
+ const logs=await Promise.all(files.map(file=>readFile(join(logsRoot,file),'utf8')));
+ const lines=logs.join('\n').split(/\r?\n/);
+ const stops=lines.filter(line=>line.includes(' runtime.stop ') && line.includes('alive=true reason=host-stop'));
+ const exits=lines.filter(line=>line.includes(' runtime.process.exit ') && line.includes('afterReady=true'));
+ if (!stops.length || exits.length<stops.length || exits.some(line=>!line.includes('code=0 signal=none'))) {
+  throw Error('A resident Runtime did not exit cleanly with a modified worktree');
+ }
+ report.checks.push('changed worktree preserved and all resident Runtimes exited normally');
 }
 
 async function run(){
@@ -107,7 +131,9 @@ async function run(){
  await writeFile(join(temp,'package.json'),JSON.stringify({name:'omp-gui-acceptance',version:'0.1.7',main:'bootstrap.cjs'}));
  const env={...process.env,HOME:isolatedHome,USERPROFILE:isolatedHome,APPDATA:roaming,LOCALAPPDATA:local,PI_CONFIG_DIR:relative(isolatedHome,join(temp,'native-config')),XDG_CONFIG_HOME:join(temp,'xdg-config'),XDG_DATA_HOME:join(temp,'xdg-data'),XDG_CACHE_HOME:join(temp,'xdg-cache'),XDG_STATE_HOME:join(temp,'xdg-state'),OMP_ARTIFACT_DIR:process.env.OMP_ARTIFACT_DIR??join(root,'packages/runtime-installer/dist/artifacts',platform,runtime),OMP_RUNTIME_TRUSTED_PUBLIC_KEY:trustedPublicKey,OMP_RUNTIME_SIGNING_KEY_ID:signingKeyId,DO_NOT_TRACK:'1'};
  for(const key of ['ELECTRON_RUN_AS_NODE','OMP_SIGNING_SECRET','OMP_RUNTIME_SIGNING_KEY','OMP_RUNTIME_SIGNING_PRIVATE_KEY','GH_TOKEN','GITHUB_TOKEN','OMP_RENDERER_DEV_URL','PI_CODING_AGENT_DIR','OMP_DAEMON_DIR','OMP_DAEMON_TCP'])delete env[key];
+ delete env.OMP_PRODUCTION_PREVIEW_STATE;
  env.OMP_WORKTREE_DIR=join(temp,'worktrees');
+ logsRoot=resolveDesktopPaths({platform:process.platform,homedir:isolatedHome,env}).logsRoot;
  // Populate a disposable native transcript without making a model request.
  const seedSource=[
   'import {SessionManager} from '+JSON.stringify(pathToFileURL(join(root,'omp-patch/vendor/oh-my-pi/packages/coding-agent/src/session/session-manager.ts')).href)+';',
@@ -164,7 +190,7 @@ async function run(){
  const session=await query('session.state');
  const forSession=(sessionId,contextId)=>(name,input={})=>command(name,{sessionId,...input},undefined,contextId);
  const invoke=forSession(session.sessionId);
- if(process.env.OMP_E2E_WORKTREE_ONLY!=='1'){
+ if(!worktreeOnly){
  const caps=await query('capabilities.get');
  const required = [
   'disassembler.status', 'resource.read', ...RUNTIME_QUEUE_KINDS, 'session.tier.get', 'session.skills.list', 'agent.btw.read',
@@ -328,14 +354,12 @@ async function run(){
  await removeImage.click();
  await removeImage.waitFor({state:'hidden'});
  await capture('preview-ask-images');report.checks.push('Electron form image paste, file completion, per-question notes, navigation and removal');
- }
- // Exercise the real fresh-session policy without sending any prompt.
  await page.evaluate(()=>localStorage.setItem('omp.previewMode','0'));
- const realUrl=new URL(page.url());realUrl.search='';await page.goto(realUrl.href);await page.waitForFunction(()=>!!window.ompStudio);
+ const realUrl=new URL(page.url());realUrl.search='';await page.goto(realUrl.href);
  await page.locator('html:not([data-preview="on"])').waitFor({state:'attached'});
- // Preview project selections are UI-only. Select the real fixture workspace again.
- await page.getByRole('button',{name:/打开本地文件夹|Open local folder/i}).first().click();
- await until(()=>query('projects.list'),value=>value.workspaces.some(row=>row.active&&row.name==='workspace'),'real workspace selection');
+ }
+ // The original workspace is already registered, including when startup restored the workbench.
+ await page.locator('.app-rail-btn[data-route="workbench"]').first().click();
  await invoke('preferences.features.set',{key:'worktree.onStart',value:'ask',scope:'global'});
  report.worktreeStartPolicy=(await invoke('worktrees.session.startPolicy')).result;
  if(report.worktreeStartPolicy.policy!=='ask')throw Error('Worktree start policy did not persist');
@@ -388,16 +412,21 @@ async function run(){
   const inWorktree = forSession(sessionId,contextId);
   const current = (await inWorktree('worktrees.session.list')).result;
   if (!current.worktrees.some(row => row.current && row.id === owned.id && !row.dirty)) throw Error('Active session does not own the new worktree');
-  if ((await inWorktree('worktrees.session.startPolicy')).result.eligible) throw Error('New worktree would recursively create another worktree');
+  if ((await inWorktree('worktrees.session.startPolicy')).result.eligible !== false) throw Error('New worktree would recursively create another worktree');
   await inWorktree('preferences.features.set',{key:'worktree.onExit',value:'remove',scope:'global'});
  } finally {
   await page.evaluate(id => window.ompStudio.close(id), contextId);
  }
  report.checks.push('worktree project selection and branch display match the active Runtime workspace');
+ if (dirtyWorktree) {
+  const target = await realpath(owned.directory);
+  if (dirname(target) !== await realpath(env.OMP_WORKTREE_DIR)) throw Error('Expected an isolated test worktree');
+  await writeFile(join(target,dirtyFile),dirtyText,{flag:'wx'});
+ }
  report.worktreeExitPath=owned.directory;
  await capture('real-worktree-session');
  report.checks.push('fresh-session worktree prompt, continue-here choice, create/open flow, audio draft and recursion guard');
- if(process.env.OMP_E2E_WORKTREE_ONLY!=='1')report.imeScope='CDP composition integration; physical OS IME not manually tested';
+ if(!worktreeOnly)report.imeScope='CDP composition integration; physical OS IME not manually tested';
 }
 try{
  await run();
@@ -405,7 +434,10 @@ try{
 }catch(error){report.status='failed';report.error=String(error);process.exitCode=1;if(page)await capture('failure').catch(()=>{});}
 finally{
  if(app){let timer;const child=app.process();try{await Promise.race([app.close().catch(error=>{report.status='failed';report.cleanupError=String(error);process.exitCode=1;}),new Promise(resolve=>{timer=setTimeout(()=>{report.status='failed';report.cleanupError='Electron did not close within 10 seconds';process.exitCode=1;child.kill('SIGKILL');resolve();},10000);})]);}finally{clearTimeout(timer);}}
- if(report.status==='passed'&&report.worktreeExitPath){if(existsSync(report.worktreeExitPath)){report.status='failed';report.cleanupError='Native clean-worktree exit policy did not remove the isolated checkout';process.exitCode=1;}else report.checks.push('native clean-worktree exit cleanup');}
+ if(report.status==='passed'&&report.worktreeExitPath) {
+  try { await checkWorktreeExit(report.worktreeExitPath); }
+  catch(error) { report.status='failed';report.cleanupError=String(error);process.exitCode=1; }
+ }
  if(report.status==='failed')report.predictionDiagnostics=await predictionDiagnostics(temp);
  await writeFile(join(output,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
 }
