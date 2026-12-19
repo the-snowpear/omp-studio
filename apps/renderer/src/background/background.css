@@ -148,8 +148,8 @@ body {
 }
 
 /* ---------- 结构壳透出 ----------
-   只给「每个区域最外层」那一层底色：.app-body / .topbar / .composer-region 都是
-   嵌套在 .main-col 里的实心底，若也上色会叠成两三层白纱，把壁纸洗到看不见。 */
+   只给「每个区域最外层」那一层底色：.app-body / .conversation-workspace / .topbar / .composer-region，
+   以及会盖住整个工作区的二级页与最大化会话窗口都是实心底，若也上色会叠成两三层白纱，把壁纸洗到看不见。 */
 
 :root[data-backdrop="on"] .app-body {
   background: transparent;
@@ -159,6 +159,9 @@ body {
   background: color-mix(in srgb, var(--bg) var(--bd-shell, 100%), transparent);
 }
 
+:root[data-backdrop="on"] .conversation-workspace,
+:root[data-backdrop="on"] .cw-page-slot.is-open,
+:root[data-backdrop="on"] .cw-main-conversation.is-maximized,
 :root[data-backdrop="on"] .topbar,
 :root[data-backdrop="on"] .cw-tab-strip,
 :root[data-backdrop="on"] .composer-region,

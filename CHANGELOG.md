@@ -5,6 +5,13 @@ All notable changes to OMP Studio are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- 修复启用背景（预设、图片或视频）后，持久工作台外壳与二级页面的不透明底色遮挡背景层的问题。
+  Fixed enabled backgrounds (presets, images or videos) being covered by opaque surfaces in the persistent workspace shell and secondary pages.
+
 ## [0.2.20] - 2026-12-19
 
 ### Added
