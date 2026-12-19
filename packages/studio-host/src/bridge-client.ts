@@ -24,6 +24,7 @@ import {
   type DecodedFrame,
   type RuntimeEpoch,
   type RuntimeInstanceId,
+  type RuntimeLifecycleEvent,
   type StudioEventEnvelope,
   type StudioHelloRequest,
   type StudioHelloResponse,
@@ -751,14 +752,25 @@ export class StudioBridgeClient {
       onResync = finish;
       socket.once("close", onSocketClose);
       this.#resyncListeners.add(onResync);
-      unsubscribe = this.onEvent(event => {
-        if (
-          event.event === null ||
-          typeof event.event !== "object" ||
-          !("kind" in event.event) ||
-          event.event.kind !== "runtime.shutdownComplete"
-        ) return;
-        finish();
+      let quiescing = false;
+      unsubscribe = this.onEvent(envelope => {
+        const event = envelope.event as RuntimeLifecycleEvent;
+        if (event?.kind === "runtime.shutdownComplete") return finish();
+        if (event?.kind === "runtime.quiescing") quiescing = true;
+        if (!quiescing || event?.kind !== "interaction.required" || event.owner !== "gui") return;
+        // The GUI has detached by the final drain. Decline destructive cleanup
+        // instead of leaving the Runtime waiting for consent until forced exit.
+        const { request, leaseGeneration } = event;
+        if (request.kind !== "confirm" || !request.destructive) return;
+        void this.invoke({
+          type: "studio.request",
+          requestId: (this.options.createRequestId ?? randomUUID)() as RequestId,
+          runtimeEpoch,
+          operation: {
+            kind: "interaction.respond", decision: "cancel", leaseGeneration,
+            interactionId: request.interactionId, commandId: request.commandId,
+          },
+        }).catch(error => this.#report(error, "event"));
       });
     });
     try {

@@ -629,6 +629,54 @@ test("PR-010 Bridge shutdown waits for the terminal receipt and shutdownComplete
   }
 });
 
+test("shutdown declines destructive GUI cleanup only after quiescing, leaving terminal prompts alone", async () => {
+  const token = "bridge-shutdown-worktree";
+  const replies: StudioRequest["operation"][] = [];
+  let shutdownId: RequestId;
+  const bridge = await listenForHello(hello => {
+    const response = helloResponse(hello, token);
+    response.capabilityManifest.capabilities.push({ id: "remoteUi.leaseGeneration", grade: "stable", version: 1, evidence: "lease" });
+    return response;
+  }, {
+    onRequest(request, socket, { runtimeEpoch }) {
+      const event = (eventSeq: number, payload: unknown) => encodeFrame(`event:${eventSeq}`, runtimeEpoch, {
+        type: "studio.event", runtimeEpoch, eventSeq, stateVersion: 0, occurredAt: "2026-08-12T00:00:00.000Z", event: payload,
+      });
+      const prompt = (id: string, owner: "gui" | "tui") => ({
+        kind: "interaction.required", owner, leaseGeneration: 7,
+        request: { kind: "confirm", interactionId: id, commandId: "cleanup", title: "Remove worktree?", message: "Unsaved changes", destructive: true },
+      });
+      if (request.operation.kind === "runtime.shutdown") {
+        shutdownId = request.requestId;
+        socket.write(Buffer.concat([
+          event(1, prompt("before-drain", "gui")),
+          event(2, { kind: "runtime.quiescing" }),
+          event(3, prompt("terminal", "tui")),
+          event(4, prompt("worktree", "gui")),
+        ]));
+        return;
+      }
+      replies.push(request.operation);
+      const complete = (requestId: RequestId) => encodeFrame(`receipt:${requestId}`, runtimeEpoch, {
+        type: "studio.receipt", requestId, runtimeEpoch, status: "completed", stateVersion: 0,
+      });
+      socket.write(Buffer.concat([complete(request.requestId), complete(shutdownId), event(5, { kind: "runtime.shutdownComplete" })]));
+    },
+  });
+  const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token, requestTimeoutMs: 2000 });
+  try {
+    await client.connect();
+    await client.requestSnapshot();
+    assert.equal((await client.shutdown()).status, "completed");
+    assert.deepEqual(replies, [{
+      kind: "interaction.respond", decision: "cancel", interactionId: "worktree", commandId: "cleanup", leaseGeneration: 7,
+    }]);
+  } finally {
+    client.close();
+    await bridge.close();
+  }
+});
+
 for (const supported of [false, true]) {
   test(`language sync preserves the Bridge with ${supported ? "current" : "legacy"} Runtime`, async () => {
     const token = "bridge-token-locale";
