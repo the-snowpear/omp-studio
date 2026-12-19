@@ -34,6 +34,54 @@ it("activates the viewed archive before reading or asking, without borrowing the
  expect(client.command).toHaveBeenCalledWith("btw.ask", { question });
 });
 
+it("uses the negotiated BTW read path, including after reconnecting to an older runtime", async () => {
+  const { invokeUpgrade: invoke } = await vi.importActual<typeof import("./runtimeUpgrade")>("./runtimeUpgrade");
+  const history = { sessionId: "parent", topicId: "topic", turns: [] };
+  let version = 2;
+  const client = {
+    query: vi.fn().mockResolvedValue(history),
+    command: vi.fn().mockResolvedValue({ requestId: "read" }),
+    getState: () => ({ connection: { capabilityManifest: { capabilities: [{ id: "runtime.views.workbenchRead", grade: "stable", version }] } } }),
+  } as unknown as StudioClient;
+  const read = () => invoke(client, "btw.history.read", { topicId: "topic" });
+  expect(await read()).toEqual(history);
+  expect(client.command).not.toHaveBeenCalled();
+  version = 1;
+  vi.mocked(waitReceipt).mockResolvedValue({ result: history });
+  expect(await read()).toEqual(history);
+  expect(client.query).toHaveBeenCalledTimes(1);
+  expect(client.command).toHaveBeenCalledWith("btw.history.read", { topicId: "topic" });
+});
+
+it("stages large BTW images only when the runtime can resolve them", async () => {
+  const image = { type: "image" as const, mimeType: "image/png" as const, data: "YWJj".repeat(360_000) };
+  let version = 1;
+  const uploads: { uploadId: string; sessionId: string; data: string; final: boolean }[] = [];
+  const client = {
+    command: vi.fn().mockResolvedValue({ requestId: "ask" }),
+    query: vi.fn(async (kind, input) => {
+      if (kind === "capabilities.get") return { capabilities: [{ id: "composer.image.stage", grade: "implemented", version }] };
+      if (kind === "composer.image.stage") { uploads.push(input); return { staged: input.final }; }
+      throw Error(kind);
+    }),
+  } as unknown as StudioClient;
+  vi.mocked(waitReceipt).mockResolvedValue({ ephemeralId: "question", status: "running" });
+  const { result } = renderHook(() => useBtwSession({ snapshot: null, client, preview: false, sessionId: "parent", canCommand: true }));
+  await act(async () => { expect(await result.current.ask("compare", true, [image])).toBe(false); });
+  expect(result.current.error).toContain("1 MiB");
+  expect(uploads).toHaveLength(0);
+  expect(client.command).not.toHaveBeenCalled();
+
+  version = 2;
+  await act(async () => { expect(await result.current.ask("compare", true, [image])).toBe(true); });
+  expect(uploads.length).toBeGreaterThan(1);
+  expect(uploads.map(chunk => chunk.data).join("") === image.data).toBe(true);
+  expect(uploads.at(-1)).toMatchObject({ sessionId: "parent", final: true });
+  expect(client.command).toHaveBeenCalledWith("btw.ask", {
+    question: "compare", images: [{ type: "stagedImage", uploadId: uploads[0]!.uploadId, mimeType: "image/png" }],
+  });
+});
+
 it("keeps a receipt-ahead BTW running and cancellable while browsing another topic", async () => {
  vi.mocked(invokeUpgrade).mockImplementation(async (_client, kind) => {
   if (kind === "btw.history.list") return { sessionId: "parent", topics: [] };

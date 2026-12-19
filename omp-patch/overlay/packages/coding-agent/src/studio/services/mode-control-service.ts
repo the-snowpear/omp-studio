@@ -487,10 +487,16 @@ export class StudioModeControlService {
 		mode: "plan" | "goal" | "vibe" | "precise" | undefined,
 		text: string,
 		applyModel: (configured?: string) => Promise<void>,
-		manual: boolean,
+		{ manual, setGoal }: { manual?: boolean; setGoal?: boolean } = {},
 	) {
 		const active = this.#committedKind();
-		if (mode && mode !== active) this.#assertNoOtherMode(mode);
+		if (mode && (mode !== active || setGoal)) this.#assertNoOtherMode(mode);
+		const goal = setGoal ? this.session.getGoalModeState() : undefined;
+		if (goal && !goal.enabled && goal.goal.status !== "complete")
+			throw new StudioModeError(
+				"COMMAND_BLOCKED",
+				runtimeText("目标已暂停，请先恢复或放弃原目标。", "Resume or drop the paused goal first."),
+			);
 		const previous = this.session.model;
 		const thinkingLevel = this.session.configuredThinkingLevel();
 		// A cold Composer may send before the model catalog arrives. Read only an explicit role.
@@ -502,7 +508,9 @@ export class StudioModeControlService {
 		if (mode === "plan" && active !== "plan") {
 			await this.enterPlan(undefined, true);
 			if (!manual && previous) this.#planPreviousModelState = { model: previous, thinkingLevel };
-		} else if (mode === "goal" && active !== "goal") await this.createGoal(text);
+		} else if (mode === "goal" && (active !== "goal" || goal?.goal.status === "complete"))
+			await this.createGoal(text);
+		else if (mode === "goal" && setGoal) await this.replaceGoal(text);
 		else if (mode === "vibe" && active !== "vibe") await this.enterVibe();
 		else if (mode === "precise" && active !== "precise") await this.setPrecise(true);
 		if (manual && this.session.getPlanModeState()?.enabled) this.#planPreviousModelState = undefined;

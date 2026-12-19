@@ -10,6 +10,17 @@ import { SessionArchiveCacheBudget, SessionArchiveError, StudioSessionArchiveRea
 
 const HEADER = { type: "session", version: 3, id: "session-a", cwd: "", timestamp: "2026-08-16T10:00:00.000Z" };
 
+test("archived usage retains the original prompt clock even when the agent posted an assignment", async () => {
+  const line = (entry: unknown) => JSON.stringify(entry) + "\n";
+  const { reader } = await fixture([
+    line({ type: "custom_message", id: "skill", parentId: null, timestamp: HEADER.timestamp, customType: "skill-prompt", attribution: "user", display: true, content: "review" }),
+    line({ type: "message", id: "agent", parentId: "skill", timestamp: HEADER.timestamp, message: { role: "user", attribution: "agent", content: "assignment", timestamp: 2000 } }),
+    line({ type: "message", id: "ask", parentId: "agent", timestamp: HEADER.timestamp, message: { role: "user", content: "next", timestamp: 3000 } }),
+  ]);
+  const page = await reader.readPage({ sessionId: "session-a" });
+  assert.deepEqual(page.items.map(item => item.kind === "message" && item.turnStartedAt), [Date.parse(HEADER.timestamp), null, 3000]);
+});
+
 test("voice transcript and call usage survive archive paging without becoming another prompt", async () => {
   const voice = (id: string, parentId: string, customType: string, data: unknown) =>
     JSON.stringify({ id, parentId, type: "custom", customType, data, timestamp: HEADER.timestamp }) + "\n";

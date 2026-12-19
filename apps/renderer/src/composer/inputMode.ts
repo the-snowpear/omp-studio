@@ -11,3 +11,8 @@ export function inputMode(text: string, sessionKind: SessionKind = "agent") {
   if (prefix === "$" && /^(?:\.{0,2}\/|~\/|(?:cd|sudo|git|bun|npm|pnpm|yarn|node|python\d*|cargo|go|make|docker|kubectl)(?:\s|$))/u.test(body)) return undefined;
   return { kind: prefix.startsWith("!") ? "bash" : "python", prefix, body } as const;
 }
+
+/** A returned user message must stay prose while its leading text could trigger a composer action. */
+export function hasCommandPrefix(text: string): boolean {
+  return text.trimStart().startsWith("/") || inputMode(text) !== undefined;
+}

@@ -45,6 +45,7 @@ export type CoreOperation =
 			images?: unknown[];
 			richText?: readonly import("./conversation").RichTextPart[];
 			mode?: "plan" | "goal" | "vibe" | "precise";
+			setGoal?: true;
 			model?: string;
 			thinking?: string;
 			manual?: boolean;
@@ -76,6 +77,7 @@ export type CoreOperation =
 	| {
 			kind: "runtime.snapshot";
 			timeTravelCapture?: boolean;
+			replyParts?: true;
 	  }
 	| {
 			kind: "runtime.pause";
@@ -346,7 +348,7 @@ export type CompositeOperation =
 			kind: "btw.ask";
 			question: string;
 			working?: true;
-			images?: import("./runtime-upgrade.js").BtwImage[];
+			images?: readonly import("./runtime-upgrade.js").BtwInputImage[];
 			command?: {
 				name: string;
 				arguments: string;

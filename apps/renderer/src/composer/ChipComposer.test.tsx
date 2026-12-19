@@ -6,6 +6,7 @@ import { Runtime195Provider } from "../client/Runtime195Context";
 import { resolveRuntimeCapabilities } from "../client/runtimeCapabilities";
 import { filePanelDrop } from "../files/fileCapsule";
 import { inputMode } from "./inputMode";
+import { snapshotFromEditorFill } from "../conversation/userMessageRestore";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
@@ -21,6 +22,17 @@ import { dragComposerCapsule } from "./capsuleDrag";
 import { SpatialHitIndex } from "../dock/interaction/SpatialHitIndex";
 import { PreviewFileTree } from "../preview/surfaces";
 import { DEFAULT_INPUT_PREFERENCES, InputPreferencesContext } from "./InputPreferences";
+
+it.each(["!example", "$ example", "? question", "/clear"])("keeps restored prose %s literal until the control prefix is removed", text => {
+  const ref = createRef<ChipComposerHandle>();
+  render(<ChipComposer ref={ref} />);
+  act(() => ref.current!.setSnapshot(snapshotFromEditorFill({ text }, "session", false)));
+  expect(ref.current!.getSnapshot().doc.literal).toBe(true);
+  const editor = editorOf();
+  editor.textContent = "plain text";
+  fireEvent.input(editor);
+  expect(ref.current!.getSnapshot().doc.literal).toBeUndefined();
+});
 
 it.each(["wrapped", "inline", "editable", "file"])("large paste supports %s after secret detection", async choice => {
   const ref = createRef<ChipComposerHandle>();

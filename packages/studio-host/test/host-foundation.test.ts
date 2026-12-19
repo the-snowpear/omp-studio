@@ -9,6 +9,7 @@ import type { ChildProcess, spawn } from "node:child_process";
 import { test } from "node:test";
 import {
   FrameDecoder,
+  STUDIO_REPLY_LIMITS,
   encodeFrame,
   parseStudioHelloRequest,
   type StudioHelloResponse,
@@ -137,7 +138,7 @@ async function listenForHello(
   hooks: {
     afterHello?: (response: StudioHelloResponse) => Buffer[];
     afterSnapshot?: (response: StudioSnapshotResponse) => Buffer[];
-    snapshot?: (requestId: string, hello: StudioHelloResponse) => StudioSnapshotResponse;
+    snapshot?: (requestId: string, hello: StudioHelloResponse, request: StudioRequest) => StudioSnapshotResponse;
     onRequest?: (request: StudioRequest, socket: Socket, hello: StudioHelloResponse) => void;
     onComputerQuery?: (request: StudioComputerQueryRequest, socket: Socket, hello: StudioHelloResponse) => void;
     onForkGrants?: (request: StudioForkGrantRequest, socket: Socket, hello: StudioHelloResponse) => void;
@@ -202,7 +203,7 @@ async function listenForHello(
             hooks.onRequest(request, socket, negotiated);
             continue;
           }
-          const response = hooks.snapshot?.(request.requestId, negotiated) ?? snapshotResponse(request.requestId, negotiated);
+          const response = hooks.snapshot?.(request.requestId, negotiated, request) ?? snapshotResponse(request.requestId, negotiated);
           socket.write(
             Buffer.concat([
               encodeFrame(`snapshot-result:${request.requestId}`, response.snapshot.runtimeEpoch, response),
@@ -227,6 +228,56 @@ async function listenForHello(
     },
   };
 }
+
+test("only negotiated peers receive replyParts and multi-frame receipts restore images across a refresh", async () => {
+  const token = "bridge-reply-test";
+  const data = "YWJj".repeat(390_000);
+  const editor = { editorImages: [{ type: "image", mimeType: "image/png", data }], editorText: "合并后的草稿" };
+  const snapshots: StudioRequest["operation"][] = [];
+  for (const supported of [false, true]) {
+    const bridge = await listenForHello(hello => {
+      const response = helloResponse(hello, token);
+      if (supported) response.capabilityManifest.capabilities.push({
+        id: "bridge.replyParts", grade: "stable", version: 1, evidence: "test",
+      });
+      return response;
+    }, {
+      snapshot: (requestId, hello, request) => {
+        snapshots.push(request.operation);
+        return snapshotResponse(requestId, hello);
+      },
+      onRequest: (request, socket, hello) => {
+        const bytes = Buffer.from(JSON.stringify({
+          type: "studio.receipt", requestId: request.requestId, commandId: "withdraw", runtimeEpoch: hello.runtimeEpoch,
+          stateVersion: 1, status: "completed", result: { withdrawn: editor },
+        }));
+        for (let offset = 0; offset < bytes.length; offset += STUDIO_REPLY_LIMITS.partBytes) {
+          const end = Math.min(bytes.length, offset + STUDIO_REPLY_LIMITS.partBytes);
+          socket.write(encodeFrame("reply", hello.runtimeEpoch, {
+            type: "studio.reply.part", offset, data: bytes.toString("base64", offset, end), final: end === bytes.length,
+          }));
+        }
+      },
+    });
+    const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token });
+    try {
+      await client.connect();
+      await client.requestSnapshot();
+      assert.deepEqual(snapshots.at(-1), supported ? { kind: "runtime.snapshot", replyParts: true } : { kind: "runtime.snapshot" });
+      if (supported) {
+        const reply = client.invoke(request({ kind: "core.abort", withdraw: { sessionId: "session-1", promptId: "prompt" } }));
+        await client.requestSnapshot();
+        const receipt = await reply;
+        assert.equal(receipt.status, "completed");
+        assert.deepEqual(receipt.result, { withdrawn: editor });
+        assert.equal(client.state, "ready");
+      }
+    } finally {
+      client.close();
+      await bridge.close();
+    }
+  }
+});
 
 test("oversized requests report readable sizes and old Runtimes never receive image chunks", async () => {
   const token = "bridge-token-images";

@@ -312,8 +312,9 @@ function liveAskValue(
   return submitSelectValue(view, answers[view.question.id] ?? NO_ASK_ANSWER, interaction.multiple);
 }
 
-export function InteractionDeck({ client, interaction, onRespond, onRefresh, disabled, leaving, readForm, partialAsk, externalResolution }: {
+export function InteractionDeck({ client, interaction, onRespond, onRefresh, disabled, leaving, readForm, partialAsk, externalResolution, visible = true }: {
   client?: StudioClient;
+  visible?: boolean;
   interaction: ClientInteraction | null;
   externalResolution?: ExternalApprovalResolution | null | undefined;
   onRespond: (decision: "submit" | "cancel", value?: InteractionResponseValue) => void | Promise<boolean>;
@@ -345,6 +346,8 @@ export function InteractionDeck({ client, interaction, onRespond, onRefresh, dis
   if (interaction === null || externalApprovalMatches(interaction, externalResolution)) {
     return <>{resolutionNotice}<div className="deck" role="region" aria-label={zh ? "待处理的审批与提问" : "Pending approvals & questions"} /></>;
   }
+  // A hidden workbench stays mounted beneath secondary pages. Only the visible chooser owns the search cursor.
+  if (interaction.kind === "select" && interaction.search && (!visible || leaving)) return null;
   if (interaction.kind === "ask" || (interaction.kind === "select" && !interaction.search)) {
     return (
       <>{resolutionNotice}<LiveAskQueue partialAsk={partialAsk}

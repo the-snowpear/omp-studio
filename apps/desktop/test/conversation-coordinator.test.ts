@@ -95,6 +95,19 @@ function fixture(options: { streaming?: boolean; pending?: boolean; foreign?: bo
 
 const worktree = { mode: "create", base: { kind: "remote", name: "origin/feature", expectedOid: "a".repeat(40) }, branch: "new", keepChanges: false } as const;
 
+test("an explicit goal change travels with its first prompt and stays unsent on older runtimes", async t => {
+  for (const turnVersion of [3, 4]) {
+    const { coordinator, owner, calls, reached } = fixture({ turnVersion });
+    t.after(() => coordinator.close());
+    coordinator.submit(owner, { ...message("set-goal"), prompt: { text: "finish it" }, preferences: { mode: "goal", setGoal: true } });
+    await reached("set-goal", turnVersion < 4 ? "failed" : "submitted");
+    const turns = calls.filter(row => row.name === "turn.submit");
+    assert.deepEqual(turns.map(call => call.input), turnVersion < 4 ? [] : [
+      { sessionId, text: "finish it", mode: "goal", setGoal: true, clientSubmissionId: "set-goal" },
+    ]);
+  }
+});
+
 test("literal slash text reaches only a Runtime that can suppress expansion", async t => {
   for (const turnVersion of [1, 2]) {
     const { coordinator, owner, calls, reached } = fixture({ turnVersion });

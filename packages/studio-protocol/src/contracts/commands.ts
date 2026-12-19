@@ -24,12 +24,12 @@ export interface LoopLimit {
 }
 
 export type CoreOperation =
-  | { kind: "turn.submit"; clientSubmissionId?: string; sessionId: string; text: string; literal?: true; images?: unknown[]; richText?: readonly import("./conversation").RichTextPart[]; mode?: "plan" | "goal" | "vibe" | "precise"; model?: string; thinking?: string; manual?: boolean }
+  | { kind: "turn.submit"; clientSubmissionId?: string; sessionId: string; text: string; literal?: true; images?: unknown[]; richText?: readonly import("./conversation").RichTextPart[]; mode?: "plan" | "goal" | "vibe" | "precise"; setGoal?: true; model?: string; thinking?: string; manual?: boolean }
   | { kind: "core.prompt"; clientSubmissionId?: string; text: string; images?: unknown[] }
   | { kind: "core.steer"; clientSubmissionId?: string; text: string; images?: unknown[] }
   | { kind: "core.followUp"; text: string; images?: unknown[] }
   | { kind: "core.abort"; withdraw?: { sessionId: string; promptId: string } }
-  | { kind: "runtime.snapshot"; timeTravelCapture?: boolean }
+  | { kind: "runtime.snapshot"; timeTravelCapture?: boolean; replyParts?: true }
   | { kind: "runtime.pause" }
   | { kind: "runtime.resume"; expectedPauseEpoch: number }
   | { kind: "runtime.settings.get"; keys?: readonly StudioRuntimeSettingKey[]; checkHindsight?: boolean }
@@ -173,7 +173,7 @@ export type ModeOperation =
   | { kind: "loop.disable" };
 
 export type CompositeOperation =
-  | { kind: "btw.ask"; question: string; working?: true; images?: import("./runtime-upgrade.js").BtwImage[]; command?: { name: string; arguments: string } }
+  | { kind: "btw.ask"; question: string; working?: true; images?: readonly import("./runtime-upgrade.js").BtwInputImage[]; command?: { name: string; arguments: string } }
   | { kind: "btw.abort"; ephemeralId: string }
   | { kind: "btw.branch"; branchToken: string }
   | { kind: "tan.start"; work: string; name?: string }

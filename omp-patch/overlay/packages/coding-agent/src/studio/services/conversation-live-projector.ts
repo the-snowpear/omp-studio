@@ -58,7 +58,7 @@ import {
 } from "./conversation-sanitizer";
 import {
 	isHarnessInjectedUserMessage,
-	noticeOrigin,
+	messageOrigin,
 	projectRequestUsage,
 	publicConversationRole,
 } from "../generated/contracts/transcript-projection";
@@ -1419,7 +1419,7 @@ export class ConversationLiveProjector {
 			...(message && "excludeFromContext" in message && message.excludeFromContext
 				? { excludeFromContext: true }
 				: {}),
-			...(message?.role === "custom" && noticeOrigin(message.customType)),
+			...messageOrigin(message),
 		};
 		if (message && (open.role === "user" || open.role === "assistant")) {
 			const branchNav = this.#options.branchNav?.(open.messageId, message);

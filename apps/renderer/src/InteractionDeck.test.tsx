@@ -33,6 +33,33 @@ function select(title: string, options: string[]): ClientInteraction {
   };
 }
 
+it("keeps search on the visible deck and refreshes an expired result without losing the query", async () => {
+  const query = vi.fn(async (_name, { query }) => ({ options: query ? [{ id: "direct", label: "Issue 12" }] : [], more: false, searchFailed: true }));
+  const client = { query } as unknown as StudioClient;
+  const respond = vi.fn(async () => false);
+  const interaction = { ...select("Choose an issue", []), search: { debounceMs: 0 } };
+  const page = (main: boolean) => <I18nProvider forcedLanguage="en">
+    <InteractionDeck client={client} visible={main} interaction={interaction} disabled={false} onRespond={respond} />
+    {!main && <InteractionDeck client={client} interaction={interaction} disabled={false} onRespond={respond} />}
+  </I18nProvider>;
+  const view = render(page(false));
+  await screen.findByRole("button", { name: "Retry" });
+  expect(query).toHaveBeenCalledTimes(1);
+  view.rerender(page(true));
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "#12" } });
+  fireEvent.click(await screen.findByRole("option", { name: "Issue 12" }));
+  expect(respond).toHaveBeenCalledWith("submit", "direct");
+  const refresh = await screen.findByRole("button", { name: "Refresh options" });
+  query.mockResolvedValueOnce({ options: [{ id: "new", label: "Issue 12" }], more: false, searchFailed: false });
+  respond.mockResolvedValueOnce(true);
+  fireEvent.click(refresh);
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(4));
+  expect(query).toHaveBeenLastCalledWith("interaction.search.read", expect.objectContaining({ query: "#12", more: false }));
+  fireEvent.click(await screen.findByRole("option", { name: "Issue 12" }));
+  expect(respond).toHaveBeenLastCalledWith("submit", "new");
+});
+
 it("ignores late extension results and keeps the query and paged selection through a language switch", async () => {
   let finish!: () => void;
   const slow = new Promise(resolve => { finish = () => resolve({ options: [{ id: "old", label: "Stale" }], more: false }); });

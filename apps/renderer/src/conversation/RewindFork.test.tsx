@@ -169,6 +169,15 @@ describe("fork confirmation and transcript controls", () => {
     expect(chips.find(chip => chip.kind === "secret")?.sessionRef?.sessionId).toBe("fork-1");
     expect(draft.images).toEqual([REWIND_SVG]);
   });
+  it("resends the returned image bytes when an old local link is also present", () => {
+    const draft = snapshotFromEditorFill({ richText: [
+      "review ", { type: "image", n: 1, link: "local://old.svg" },
+    ], images: [REWIND_SVG] }, "child", true);
+    expect(draft.images).toEqual([REWIND_SVG]);
+    expect(draft.text).toContain("[图1]");
+    expect(draft.text).not.toContain("@local://");
+  });
+
   it("restores an unanswered prompt before newer typing and keeps both attachment identities", () => {
     const original = snapshotFromEditorFill({ richText: REWIND_RICH, images: [REWIND_SVG] }, "one", false);
     const second = { type: "image" as const, mimeType: "image/png" as const, data: "new" };

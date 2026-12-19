@@ -159,7 +159,7 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 			async configured => {
 				expect(configured).toBeUndefined();
 			},
-			true,
+			{ manual: true },
 		);
 		session.settings.setModelRole("plan", "anthropic/claude-sonnet-4-6");
 		expect(session.model?.id).toBe(picked.id);
@@ -169,14 +169,9 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 
 	test("an unselected turn uses only an explicit Plan role", async () => {
 		session.settings.setModelRole("plan", "anthropic/claude-opus-4-6");
-		await service.prepareTurn(
-			"plan",
-			"inspect",
-			async configured => {
-				expect(configured).toBe("anthropic/claude-opus-4-6");
-			},
-			false,
-		);
+		await service.prepareTurn("plan", "inspect", async configured => {
+			expect(configured).toBe("anthropic/claude-opus-4-6");
+		});
 		expect(service.state().plan?.status).toBe("active");
 	});
 
@@ -312,6 +307,21 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		expect(abort).toHaveBeenCalledTimes(1);
 	});
 
+	test("an explicit goal set replaces only the active goal and never resumes a paused one", async () => {
+		const select = mock(async () => {});
+		const set = (text: string) => service.prepareTurn("goal", text, select, { setGoal: true });
+		await set("first");
+		await service.setGoalBudget(1000);
+		await service.prepareTurn("goal", "normal continuation", select);
+		expect(service.state().goal).toMatchObject({ objective: "first", tokenBudget: 1000 });
+		await set("replacement");
+		expect(service.state().goal).toMatchObject({ status: "active", objective: "replacement", tokensUsed: 0 });
+		expect(service.state().goal?.tokenBudget).toBeUndefined();
+		await service.pauseGoal();
+		await expect(set("not resumed")).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+		expect(service.state().goal).toMatchObject({ status: "paused", objective: "replacement" });
+		expect(select).toHaveBeenCalledTimes(3);
+	});
 	test("Goal create, budget, pause, resume, and drop preserve one state source", async () => {
 		await service.createGoal("ship the backend", 1_000);
 		expect(service.state().goal).toMatchObject({

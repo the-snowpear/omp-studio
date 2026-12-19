@@ -1,16 +1,11 @@
 import { stat } from "node:fs/promises";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
+import type { RichText } from "@oh-my-pi/pi-wire";
 import type { StudioForkGrantsService } from "./fork-grants-service";
 import type { AgentSession } from "../../session/agent-session";
 import { expandModelMentionTags } from "../../session/model-mention-syntax";
-import { readMessageRichText } from "../../session/queued-messages";
+import { userTurnForRewind } from "../../session/user-turn-rewind";
 import { isTranscriptEntry } from "../../session/session-context";
-import {
-	imageContent,
-	isUserRequestEntry,
-	transcriptEntryMessage,
-	userTurnDraft,
-} from "../../session/transcript/transcript-entry";
+import { isUserRequestEntry } from "../../session/transcript/transcript-entry";
 import { StudioDomainError } from "../domain-error";
 import type {
 	SessionEditorImage,
@@ -70,7 +65,7 @@ export class StudioForkService {
 		const sourceSessionId = manager.getSessionId();
 		let leafId = manager.getLeafId();
 		let editor: SessionEditorRestore = {};
-		let editorRichText: readonly RichTextPart[] | undefined;
+		let editorRichText: RichText | undefined;
 		if (mode !== "head") {
 			const target = input.targetId ? manager.getEntry(input.targetId) : undefined;
 			if (
@@ -85,19 +80,16 @@ export class StudioForkService {
 				);
 			}
 			if (mode === "before-user" && isTranscriptEntry(target)) {
-				leafId = target.parentId;
-				const message = transcriptEntryMessage(target);
-				const rich = message && readMessageRichText(message);
-				editorRichText = rich;
+				const draft = userTurnForRewind(manager, target);
+				leafId = draft.parentId;
+				editorRichText = draft.richText;
 				const selectors = new Map(
 					(this.session.modelMentions ?? []).map(mention => [mention.agent, mention.selector]),
 				);
 				editor = {
-					editorText: expandModelMentionTags(userTurnDraft(target) ?? "", agent => selectors.get(agent)),
-					...(rich === undefined ? {} : { editorRichText: publicRichText(rich) }),
-					...(message && (message.role === "user" || message.role === "custom")
-						? { editorImages: editorImagesFrom(imageContent(message.content)) }
-						: {}),
+					editorText: expandModelMentionTags(draft.text, agent => selectors.get(agent)),
+					...(editorRichText === undefined ? {} : { editorRichText: publicRichText(editorRichText) }),
+					...(draft.images.length && { editorImages: editorImagesFrom(draft.images) }),
 				};
 			} else {
 				leafId = this.session.resolveForkLeaf(target.id);

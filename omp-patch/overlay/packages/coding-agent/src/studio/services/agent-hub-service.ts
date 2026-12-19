@@ -18,13 +18,15 @@ import type { StudioProtocolError } from "../bridge-protocol";
  */
 
 import { logger } from "@oh-my-pi/pi-utils";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
+import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import * as path from "node:path";
 import { agentMesh } from "../../irc/mesh";
 import type { MeshPeer } from "../../irc/mesh-protocol";
 import type { AgentKind, AgentRef, RegistryEvent } from "../../registry/agent-registry";
 import type { AgentSession } from "../../session/agent-session";
-import { isAgentViewSession, isLocalAgentSession } from "../../session/agent-session-handle";
+import { type AgentSessionHandle, isAgentViewSession, isLocalAgentSession } from "../../session/agent-session-handle";
 import { extractSessionInit } from "../../session/session-manager";
 import { SUBAGENT_COMMANDS } from "../../slash-commands/subagent-commands";
 import { cfgTaskCrossInstance, cfgTaskPeerMessaging, taskEffortCeiling } from "../../task/settings";
@@ -36,6 +38,8 @@ import type {
 } from "../agent-subcommands-protocol";
 import { runtimeText } from "../locale";
 import { executeSubagentCommand } from "./agent-subcommands";
+import { preparePromptAudio } from "./prompt-audio";
+import { captureStudioSessionInput } from "./session-control-service";
 
 const DEFAULT_LIST_LIMIT = 200;
 const MAX_LIST_LIMIT = 500;
@@ -181,17 +185,9 @@ export interface StudioAgentTranscriptPage {
 	eof: boolean;
 }
 
-/**
- * Live agent delivery surface. Structurally compatible with the native
- * AgentSession (prompt/steer/followUp/abort/isStreaming).
- */
-export interface StudioLiveAgentPort {
-	readonly isStreaming: boolean;
-	prompt(text: string, options?: { images?: readonly unknown[]; richText?: readonly unknown[] }): Promise<boolean>;
-	steer(text: string, images?: readonly unknown[], options?: { richText?: readonly unknown[] }): Promise<void>;
-	followUp(text: string, images?: readonly unknown[], options?: { richText?: readonly unknown[] }): Promise<void>;
-	abort(options?: { reason?: string }): Promise<void>;
-}
+/** Worker-backed handles queue follow-ups through prompt. Only local sessions expose followUp directly. */
+export type StudioLiveAgentPort = Pick<AgentSessionHandle, "isStreaming" | "prompt" | "steer" | "abort"> &
+	Partial<Pick<AgentSession, "followUp" | "model">>;
 
 /**
  * Roster port. Structurally compatible with the native AgentRegistry; the
@@ -688,7 +684,7 @@ export class StudioAgentHubService {
 		text: string;
 		mode: StudioAgentSendMode;
 		callerAgentId: string;
-		richText?: readonly unknown[];
+		richText?: readonly RichTextPart[];
 		images?: readonly unknown[];
 	}): Promise<{
 		outcome: StudioAgentDeliveryOutcome;
@@ -749,31 +745,45 @@ export class StudioAgentHubService {
 		if (!live) {
 			throw new StudioAgentHubError("LIFECYCLE_ERROR", `Agent "${args.agentId}" has no live session`);
 		}
+		const images = args.images as ImageContent[] | undefined;
+		let document: { richText: readonly RichTextPart[]; audios?: AudioContent[] } | undefined = richText && {
+			richText,
+		};
+		if (richText?.some(part => typeof part !== "string" && part.type === "audio")) {
+			const owner = this.#owner();
+			if (!owner)
+				throw new StudioAgentHubError(
+					"DELIVERY_FAILED",
+					runtimeText("找不到音频所属会话。", "The session that owns this audio is unavailable."),
+				);
+			const checkOwner = captureStudioSessionInput(owner);
+			document = await preparePromptAudio(
+				{ sessionId: owner.sessionId, sessionManager: owner.sessionManager, model: live.model },
+				richText,
+			);
+			checkOwner();
+			if (this.#registry.get(args.agentId)?.session !== live)
+				throw new StudioAgentHubError(
+					"AGENT_GENERATION_CONFLICT",
+					runtimeText("接收代理已变更，请刷新后重试。", "The recipient changed. Refresh and try again."),
+				);
+		}
 		const wasStreaming = live.isStreaming;
-		const images = args.images;
-		const richOptions = richText === undefined ? undefined : { richText };
 		try {
-			if (args.mode === "prompt") {
-				const submitted =
-					images === undefined && richText === undefined
-						? await live.prompt(text)
-						: await live.prompt(text, {
-								...(images === undefined ? {} : { images }),
-								...(richText === undefined ? {} : { richText }),
-							});
+			if (args.mode === "steer") {
+				await live.steer(text, images, document);
+			} else if (args.mode === "followUp" && live.followUp) {
+				await live.followUp(text, images, document);
+			} else {
+				const submitted = await live.prompt(text, {
+					...document,
+					images,
+					streamingBehavior: "followUp",
+					throwOnDrop: true,
+				});
 				if (submitted === false) {
 					throw new StudioAgentHubError("DELIVERY_FAILED", `Message to "${args.agentId}" was not accepted`);
 				}
-			} else if (args.mode === "steer") {
-				if (images === undefined && richOptions === undefined) await live.steer(text);
-				else if (richOptions === undefined) await live.steer(text, images);
-				else await live.steer(text, images, richOptions);
-			} else if (images === undefined && richOptions === undefined) {
-				await live.followUp(text);
-			} else if (richOptions === undefined) {
-				await live.followUp(text, images);
-			} else {
-				await live.followUp(text, images, richOptions);
 			}
 		} catch (error) {
 			if (error instanceof StudioAgentHubError) throw error;
@@ -1344,7 +1354,7 @@ export class StudioAgentHubService {
 		} finally {
 			this.#reviving.delete(agentId);
 		}
-		const live = this.#registry.get(agentId)?.session as unknown as StudioLiveAgentPort | null;
+		const live = this.#registry.get(agentId)?.session;
 		if (!live) {
 			throw new StudioAgentHubError("LIFECYCLE_ERROR", `Agent "${agentId}" has no live session after revival`);
 		}
@@ -1356,7 +1366,7 @@ export class StudioAgentHubService {
 	}
 
 	#livePort(ref: AgentRef): StudioLiveAgentPort | undefined {
-		return (ref.session as unknown as StudioLiveAgentPort | null) ?? undefined;
+		return ref.session ?? undefined;
 	}
 
 	#assertScope(callerAgentId: string, targetAgentId: string, entry: StudioEntry): void {

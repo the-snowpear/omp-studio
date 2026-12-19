@@ -81,11 +81,14 @@ export function richTextToComposerDoc(
         chip = { id: newChipId(), kind: "audio", label: `${zh ? "音频" : "Audio"}${part.n}`,
           atom: part, ...(sessionRef ? { sessionRef } : {}), ...(part.link ? { path: part.link } : {}) };
         break;
-      case "image": case "video":
+      case "image": case "video": {
+        // Native rewind can return both a source link and the image it originally carried.
+        // Keep the bytes authoritative even when the old session's local path is unavailable.
+        const image = part.type === "image" ? images?.[part.n - 1] : undefined;
         chip = { id: newChipId(), kind: part.type, label: part.type === "image" ? defaultImageChipLabel(part.n, zh) : `${zh ? "视频" : "Video"}${part.n}`,
-          atom: part, ...(sessionRef ? { sessionRef } : {}), ...(part.link ? { path: part.link } : {}),
-          ...(part.type === "image" && images?.[part.n - 1] ? { image: images[part.n - 1] } : {}) };
+          atom: part, ...(sessionRef && { sessionRef }), ...(image ? { image } : part.link ? { path: part.link } : {}) };
         break;
+      }
       case "paste": chip = { id: newChipId(), kind: "paste", label: `${zh ? "粘贴" : "Paste"}${part.n}`, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
       case "model": chip = { id: newChipId(), kind: "model", label: part.name, name: part.selector, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
       case "skill": chip = { id: newChipId(), kind: "skill", label: part.name, name: part.name, ...(part.path ? { path: part.path } : {}), atom: part }; break;

@@ -1,3 +1,4 @@
+import type { ClientState } from "@omp-studio/client";
 import { invokeUpgrade, useUpgradeAvailable } from "../runtimeUpgrade";
 import type { BtwConversation } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
@@ -16,6 +17,7 @@ import type {
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { emptySnapshot, type ComposerSnapshot } from "../composer/types";
 import { snapshotFromText } from "../composer/serialize";
+import { sendBtwQuestion } from "../composer/promptImages";
 
 export interface BtwSessionInput {
   /** Live snapshot from `clientState.entities.btw`; null before the first ask. */
@@ -81,6 +83,23 @@ export interface BtwSessionApi {
   dismissNotice(): void;
 }
 
+export function btwInputServices(
+  client: (StudioClient & { getState?: () => ClientState }) | null | undefined,
+  sessionId: string | undefined,
+  preview: boolean,
+): Pick<BtwSessionApi, "dictation" | "resolveImagePaste"> {
+  if (!client || !sessionId) return {};
+  const manifest = client.getState?.()?.connection?.capabilityManifest;
+  const supports = (id: CommandName) => manifest?.capabilities.some(row => row.id === id && row.grade !== "unavailable");
+  return {
+    ...(!preview && supports("btw.images.resolve") && {
+      resolveImagePaste: async (text: string) => (await invokeUpgrade(client, "btw.images.resolve", { text })).images,
+    }),
+    // Voice input uses the connected session in both modes, including older clients without getState.
+    ...((!manifest || supports("dictation.inspect")) && { dictation: { client, sessionId, available: true } }),
+  };
+}
+
 /**
  * Data and actions for the BTW side channel.
  *
@@ -123,7 +142,6 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   const pendingRef = useRef(false);
 
   const historyAvailable = useUpgradeAvailable(input.client, input.preview, "btw.history.list");
-  const imagePathsAvailable = useUpgradeAvailable(input.client, input.preview, "btw.images.resolve");
   const [topics, setTopics] = useState<readonly BtwTopicSummary[]>([]);
   const [turns, setTurns] = useState<readonly BtwHistoryTurn[]>([]);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
@@ -359,7 +377,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         setTopics(previous => [{ topicId, question: rows[0]!.question, status: "complete", updatedAt: Date.now(), turnCount: rows.length }, ...previous.filter(row => row.topicId !== topicId)]);
         return true;
       }
-      if (!input.canCommand) {
+      if (!input.canCommand || !input.client) {
         setError(zhRef.current ? "当前会话不支持 BTW" : "BTW is not supported in this session");
         return false;
       }
@@ -375,10 +393,13 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         if (generation !== selectionGeneration.current) return false;
         if (input.targetActive !== false && snapshotRef.current?.status === "running" && !(working && snapshotRef.current.working)) throw new Error(tRef.current("runtimeUpgrade.btwWait"));
         setNewTopicDraft(false);
-        if (!forceNewTopic && selectedTopicId && historyAvailable && input.client) {
+        const client = input.client;
+        const currentSession = () => generation === selectionGeneration.current ? input.sessionId : undefined;
+        if (!forceNewTopic && selectedTopicId && historyAvailable) {
           const previous = snapshot;
           if (!previous || previous.status === "running") throw new Error(tRef.current("runtimeUpgrade.btwWait"));
-          const outcome = await invokeUpgrade(input.client, "btw.followUp", { topicId: selectedTopicId, question: trimmed, ...(images?.length ? { images } : {}) });
+          const outcome = await sendBtwQuestion(client, trimmed, images, currentSession, zhRef.current,
+            message => invokeUpgrade(client, "btw.followUp", { topicId: selectedTopicId, ...message }));
           if (generation !== selectionGeneration.current) return owner === sessionGeneration.current;
           const previousIndex = previous.turnIndex ?? Math.max(0, turns.length - (turns.at(-1)?.answer === previous.text ? 1 : 0));
           const previousTurns = [...turns.slice(0, previousIndex), { question: previous.question ?? question, images: questionImages, answer: previous.text, status: (previous.ephemeralId.startsWith("history:") ? turns[previousIndex]?.status : undefined) ?? (previous.status === "completed" ? "complete" as const : previous.status === "failed" ? "error" as const : "cancelled" as const), createdAt: turns[previousIndex]?.createdAt ?? startedAt ?? Date.now(), updatedAt: turns[previousIndex]?.updatedAt ?? Date.now(), ...(previous.error ? { error: previous.error.message } : {}) }];
@@ -387,7 +408,8 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
           setHistorySnapshot({ ephemeralId: outcome.ephemeralId, topicId: selectedTopicId, question: trimmed, status: "running", text: "", turnIndex: previousTurns.length });
           return true;
         }
-        const outcome = await dispatch<BtwAskOutcome>("btw.ask", { question: working ? text : trimmed, ...(working && {working: true as const}), ...(images?.length ? { images } : {}), ...(command ? { command } : {}) });
+        const outcome = await sendBtwQuestion(client, working ? text : trimmed, images, currentSession, zhRef.current,
+          message => dispatch<BtwAskOutcome>("btw.ask", { ...message, ...(working && { working: true }), ...(command && { command }) }));
         if (owner !== sessionGeneration.current) return false;
         const topicId = outcome.topicId ?? outcome.ephemeralId;
         onTopic?.(topicId);
@@ -563,13 +585,12 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   const dismissNotice = useCallback(() => setNotice(undefined), []);
 
   return {
-    ...(!input.preview && input.client && imagePathsAvailable ? { resolveImagePaste: async (text: string) => (await invokeUpgrade(input.client!, "btw.images.resolve", { text })).images } : {}),
+    ...(input.canCommand && input.targetActive !== false && btwInputServices(input.client, input.sessionId, input.preview)),
     draftScope: "btw:" + (input.sessionId ?? "new"),
     ...(snapshot?.ephemeralId.startsWith("history:") && turns.at(-1) ? { historyStatus: turns.at(-1)!.status } : {}),
     running, canAsk: (input.preview || input.canCommand) && !pending && !running && !historyLoading,
     canCopy: !!(snapshot?.text.trim() || turns.some(turn => turn.answer.trim())),
     ...(live?.topicId ? { activeTopicId: live.topicId } : {}), historyLoading, questionImages,
-    ...(input.client && input.sessionId ? { dictation: { client: input.client, sessionId: input.sessionId, available: input.canCommand && input.targetActive !== false } } : {}),
     historyAvailable, topics, turns, selectedTopicId, selectTopic, newTopic, refreshHistory,
     snapshot,
     question: snapshot?.question ?? (question !== "" ? question : (input.preview ? (input.previewQuestion ?? "") : "")),

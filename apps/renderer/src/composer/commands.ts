@@ -5,7 +5,7 @@
  */
 
 import type { CommandName, ThreadId } from "@omp-studio/client-contract";
-import type { CommandSource, OperatorCommandManifest, OperatorCommandManifestEntry } from "@omp-studio/studio-protocol";
+import type { CommandSource, OperatorCommandManifest, OperatorCommandManifestEntry, SamplingParameter } from "@omp-studio/studio-protocol";
 
 import { sideQuestionInput, snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import { argumentProblem, parseSlashDraft, slashArguments } from "./slashDraft";
@@ -83,6 +83,7 @@ export type StudioSlashCommand = {
 };
 
 export type SlashExecute =
+  | { readonly kind: "sampling-status"; readonly parameter: SamplingParameter }
   | { readonly kind: "native-ui"; readonly ui: SlashNativeUi }
   | { readonly kind: "typed"; readonly name: CommandName; readonly input: Record<string, unknown> }
   | { readonly kind: "invoke"; readonly commandId: string; readonly arguments: string }
@@ -833,7 +834,7 @@ function resolveModeControl(command: StudioSlashCommand, args: string, zh: boole
     if (verb === "budget") {
       if (tail.toLowerCase() === "off") return { kind: "typed", name: "goal.setBudget", input: {} };
       const tokens = Number(tail);
-      if (!tail || !Number.isFinite(tokens)) {
+      if (!/^\d+$/u.test(tail) || !Number.isSafeInteger(tokens) || tokens < 1) {
         return { kind: "error", error: zh ? "用法 /goal budget <数量|off>" : "Usage /goal budget <tokens|off>" };
       }
       return { kind: "typed", name: "goal.setBudget", input: { tokenBudget: tokens } };
@@ -867,29 +868,31 @@ export function resolveSlashExecute(command: StudioSlashCommand, args: string, z
     if (trimmed && command.invokeId) return { kind: "invoke", commandId: command.invokeId, arguments: trimmed };
   }
   if (command.name === "schedule" && command.typed?.name === "session.schedule.list") {
-    const [verb = "", ...rest] = trimmed.split(/\s+/u);
+    const [when = ""] = trimmed.split(/\s+/u, 1);
+    const rest = trimmed.slice(when.length).trim();
+    const verb = when.toLowerCase();
     if (!verb || verb === "list") return { kind: "native-ui", ui: "scheduled-prompts" };
     if (verb === "cancel") {
-      if (rest[0] === "all") return { kind: "typed", name: "session.schedule.cancelAll", input: {} };
-      const raw = rest[0]?.replace(/^#/u, "");
-      const id = Number(raw);
-      if (!raw || !Number.isSafeInteger(id) || id < 1) return {
+      if (rest === "all") return { kind: "typed", name: "session.schedule.cancelAll", input: {} };
+      const id = Number(/^#?(\d+)$/u.exec(rest)?.[1]);
+      if (!Number.isSafeInteger(id) || id < 1) return {
         kind: "error",
-        error: zh ? "/schedule cancel 需要有效的正整数定时 ID" : "/schedule cancel requires a valid positive integer schedule ID",
+        error: zh ? "用法 /schedule cancel <定时 ID|all>" : "Usage /schedule cancel <id|all>",
       };
       return { kind: "typed", name: "session.schedule.cancel", input: { id } };
     }
-    return { kind: "typed", name: "session.schedule.add", input: { when: verb, text: trimmed.slice(verb.length).trimStart() } };
+    if (!rest) return { kind: "error", error: zh ? "用法 /schedule <时间> <提示词>" : "Usage /schedule <when> <prompt>" };
+    return { kind: "typed", name: "session.schedule.add", input: { when, text: rest } };
   }
   if (command.name === "sampling" && command.typed?.name === "session.sampling.get" && trimmed) {
-    const [key, value] = trimmed.split(/\s+/u);
-    if (value === undefined) return {
-      kind: "error",
-      error: zh ? "/sampling 需要参数名和数值（或 default / reset）" : "/sampling requires a parameter and a number (or default / reset)",
-    };
+    const [key, value, extra] = trimmed.split(/\s+/u, 3);
     const parameter = key === "top_p" ? "topP" : key === "top_k" ? "topK" : key;
-    const parsed = value === "default" || value === "reset" ? null : Number(value);
-    if (parsed !== null && !Number.isFinite(parsed)) return {
+    if (extra || (parameter !== "temperature" && parameter !== "topP" && parameter !== "topK")) {
+      return { kind: "error", error: `${zh ? "用法" : "Usage"} /sampling [temperature|top_p|top_k] [value|default]` };
+    }
+    if (value === undefined) return { kind: "sampling-status", parameter };
+    const parsed = /^(?:default|reset)$/iu.test(value) ? null : Number(value);
+    if (parsed !== null && (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(value) || !Number.isFinite(parsed))) return {
       kind: "error",
       error: zh ? "/sampling 需要有限数值，或 default / reset" : "/sampling requires a finite number, or default / reset",
     };
@@ -989,6 +992,7 @@ export type SlashSendPlan =
   | { readonly kind: "execute"; readonly command: StudioSlashCommand; readonly args: string; readonly prompt?: ComposerSnapshot; readonly images?: ComposerSnapshot["images"] }
   | {
       readonly kind: "apply-then-prompt";
+      readonly setGoal?: true;
       readonly apply: readonly SlashApply[];
       readonly snapshot: ComposerSnapshot;
     };
@@ -1043,6 +1047,19 @@ function modeApply(command: StudioSlashCommand, objective: string): SlashApply {
   return { command, args: command.name === "goal" ? objective : "" };
 }
 
+/** /goal set is a task. Strip just the authored verb so uploads and rich text travel in the same turn. */
+function goalTask(command: StudioSlashCommand, prompt: ComposerSnapshot): SlashSendPlan | undefined {
+  if (command.name !== "goal") return;
+  const [first, ...rest] = prompt.doc.nodes;
+  if (first?.type !== "text") return;
+  const prefix = /^\s*set(?:\s+|$)/iu.exec(first.value);
+  if (!prefix) return;
+  const value = first.value.slice(prefix[0].length);
+  const snapshot = snapshotFromDoc({ nodes: value ? [{ type: "text", value }, ...rest] : rest });
+  if (snapshotIsEmpty(snapshot)) return;
+  return { kind: "apply-then-prompt", setGoal: true, apply: [modeApply(command, snapshot.text.trim())], snapshot };
+}
+
 /** Decide whether sending a composer snapshot runs a builtin, applies a mode then prompts, or goes to the LLM. */
 export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly StudioSlashCommand[] | undefined, zh: boolean, draftCanStart?: boolean): SlashSendPlan {
   if (snapshot.doc.literal) return { kind: "prompt", snapshot };
@@ -1067,6 +1084,8 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
     if (!chip) continue;
     if (chip.availability === "disabled") return { kind: "execute", command: chip, args: "" };
     if (!draft && (chip.name === "prewalk" || isModeControlArgs(chip, authored))) {
+      const task = goalTask(chip, peeled.snapshot);
+      if (task && peeled.names.length === 1) return task;
       if (peeled.names.length > 1 || peeled.snapshot.doc.nodes.some(node => node.type === "chip")) {
         return { kind: "blocked", reason: zh
           ? "请单独发送控制指令，先移除其他模式或附件。"
@@ -1097,6 +1116,10 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
       return { kind: "execute", command, args, prompt: stripLeadingSlashCommand(peeled.snapshot, draft.name) };
     }
     const control = isModeControlArgs(command, draft.args);
+    if (control && command.name === "goal") {
+      const task = goalTask(command, stripLeadingSlashCommand(peeled.snapshot, draft.name));
+      if (task) return task;
+    }
     const consumesPrompt = command.select === "chip" && !control;
     if (references.length && (command.typed?.name === "btw.ask" || command.side)) {
       const question = sideQuestionInput(peeled.snapshot.doc, zh);

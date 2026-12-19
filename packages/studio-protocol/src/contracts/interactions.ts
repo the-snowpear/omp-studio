@@ -23,6 +23,8 @@ export interface InteractionSearch {
 export interface InteractionSearchPage {
   options: InteractionOption[];
   more: boolean;
+  /** The source failed, but the typed query resolved to direct choices. */
+  searchFailed?: true;
 }
 
 export type RemoteInteractionRequest =

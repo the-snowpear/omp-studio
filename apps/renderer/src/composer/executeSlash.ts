@@ -90,6 +90,29 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     }
     return context.onPreview(command, args);
   }
+  if (execute.kind === "sampling-status" ||
+      (execute.kind === "typed" && (execute.name === "session.speed.get" || execute.name === "goal.show"))) {
+    const sessionId = await context.prepareSession?.() ?? context.sessionId;
+    if (!sessionId) { context.onUnavailable(command); return false; }
+    try {
+      if (execute.kind === "sampling-status") {
+        const model = await readWorkbench(context.client, "session.sampling.get", { sessionId });
+        const value = model[execute.parameter].effective;
+        context.onStatus(`${args.trim()} = ${value ?? (context.zh ? "服务商默认值" : "Provider default")}`);
+      } else if (execute.name === "session.speed.get") {
+        const speed = await readWorkbench(context.client, execute.name, { sessionId });
+        context.onStatus(serviceSpeedStatus(speed, context.zh));
+      } else {
+        const handle = await context.client.command("goal.show", {});
+        const snapshot = await waitReceipt<CommandResultMap["goal.show"]>(context.client, handle.requestId);
+        context.onStatus(goalStatus(snapshot.goal, context.zh));
+      }
+      return true;
+    } catch (error) {
+      context.onInvokeError(command, error);
+      return false;
+    }
+  }
   if (execute.kind === "typed") {
     const bound = bindSlashTypedCommand(
       execute,
@@ -105,23 +128,6 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
       ]);
       if (!hasAvailableBuiltin(manifest, command) || !capabilities.capabilities.some(entry => entry.id === bound.name && entry.grade !== "unavailable")) {
         context.onUnavailable(command);
-        return false;
-      }
-    }
-    if (bound.name === "session.speed.get" || bound.name === "goal.show") {
-      if (!sessionId) { context.onUnavailable(command); return false; }
-      try {
-        if (bound.name === "session.speed.get") {
-          const speed = await readWorkbench(context.client, bound.name, { sessionId });
-          context.onStatus(serviceSpeedStatus(speed, context.zh));
-        } else {
-          const handle = await context.client.command(bound.name, {});
-          const snapshot = await waitReceipt<CommandResultMap["goal.show"]>(context.client, handle.requestId);
-          context.onStatus(goalStatus(snapshot.goal, context.zh));
-        }
-        return true;
-      } catch (error) {
-        context.onInvokeError(command, error);
         return false;
       }
     }

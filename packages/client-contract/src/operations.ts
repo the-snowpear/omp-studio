@@ -609,7 +609,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
     };
   };
   /** Side-channel question that does not enter the main transcript. */
-  "btw.ask": { readonly question: string; readonly working?: true; readonly images?: PromptImageInput[]; readonly command?: { name: string; arguments: string } };
+  "btw.ask": { readonly question: string; readonly working?: true; readonly images?: readonly SubmittedImage[]; readonly command?: { name: string; arguments: string } };
   /** Cancel the in-flight BTW answer. The id fences a stale abort against a newer ask. */
   "btw.abort": { readonly ephemeralId: string };
   /**
@@ -669,6 +669,8 @@ export type InteractionResponseValue =
 
 export interface TurnPreferences {
   readonly mode?: "plan" | "goal" | "vibe" | "precise";
+  /** Explicit /goal set starts a new objective even if Goal mode is already active (turn.submit v4). */
+  readonly setGoal?: true;
   readonly model?: string;
   readonly thinking?: string;
   readonly manual?: boolean;

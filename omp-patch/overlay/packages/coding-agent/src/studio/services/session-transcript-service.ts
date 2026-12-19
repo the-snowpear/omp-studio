@@ -79,7 +79,7 @@ import {
 } from "./conversation-sanitizer";
 import {
 	isHarnessInjectedUserMessage,
-	noticeOrigin,
+	messageOrigin,
 	projectLiveNotice,
 	projectRequestUsage,
 	publicConversationRole,
@@ -209,7 +209,7 @@ function mapMessageEntry(
 		createdAt,
 		role,
 		content,
-		...(message.role === "custom" && noticeOrigin(message.customType)),
+		...messageOrigin(message),
 		...(message.excludeFromContext === true ? { excludeFromContext: true } : {}),
 	};
 }
@@ -271,7 +271,7 @@ function projectEntry({ entry, role }: IndexedConversationItem): ConversationIte
 			role: role!,
 			content,
 			...(entry.excludeFromContext ? { excludeFromContext: true } : {}),
-			...noticeOrigin(entry.customType),
+			...messageOrigin(entry),
 		};
 	}
 	if (entry.type === "message") return mapMessageEntry(entry, role!);

@@ -1,4 +1,5 @@
 import { capabilityVersion } from "./bridge-capabilities";
+import { StudioDomainError } from "./domain-error";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as net from "node:net";
@@ -20,6 +21,7 @@ import { StudioBridgeDispatcher } from "./bridge-dispatcher";
 import {
 	createChallengeProof,
 	encodeStudioFrame,
+	writeStudioReply,
 	parseStudioHelloRequest,
 	parseStudioRequest,
 	STUDIO_IMPLEMENTED_CAPABILITIES,
@@ -28,6 +30,8 @@ import {
 	StudioFrameDecoder,
 	StudioFrameError,
 	type StudioHelloResponse,
+	type StudioRequest,
+	type StudioReceipt,
 	stableImplementedManifestHash,
 } from "./bridge-protocol";
 import { StudioStateProjector } from "./state-projector";
@@ -297,6 +301,7 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 		this.#sockets.add(socket);
 		const decoder = new StudioFrameDecoder();
 		let authenticated = false;
+		let replyParts = false;
 		const timeout = setTimeout(() => socket.destroy(), this.#handshakeTimeoutMs);
 		socket.once("close", () => {
 			clearTimeout(timeout);
@@ -440,16 +445,38 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 								});
 							continue;
 						}
-						const request = parseStudioRequest(frame.body);
+						let request: StudioRequest;
+						try {
+							request = parseStudioRequest(frame.body);
+						} catch (error) {
+							// Domain input errors occur after envelope validation. Leave malformed frames fatal.
+							if (!(error instanceof StudioDomainError)) throw error;
+							const { requestId, runtimeEpoch } = frame.body as StudioRequest;
+							if (runtimeEpoch !== runtime.runtimeEpoch) throw error;
+							const receipt: StudioReceipt = {
+								type: "studio.receipt",
+								requestId,
+								runtimeEpoch,
+								stateVersion: this.#projector!.stateVersion,
+								status: "rejected",
+								error: error.toProtocolError(),
+							};
+							socket.write(encodeStudioFrame(`receipt-rejected:${requestId}`, runtimeEpoch, receipt));
+							continue;
+						}
 						activeRequestId = request.requestId;
 						if (request.runtimeEpoch !== runtime.runtimeEpoch) throw new Error("Stale Runtime epoch");
-						if (request.operation.kind === "runtime.snapshot")
+						if (request.operation.kind === "runtime.snapshot") {
 							this.#timeTravelCapture = request.operation.timeTravelCapture === true;
+							replyParts = request.operation.replyParts === true;
+						}
 						const dispatch = () =>
 							dispatcher.dispatch(request, (frameId, body) => {
 								if (socket.destroyed || this.#authenticatedSocket !== socket) return;
-								socket.write(encodeStudioFrame(frameId, runtime.runtimeEpoch, body), () => {
-									if (body.type === "studio.snapshot") this.#firstSnapshot?.resolve("ready");
+								writeStudioReply(frameId, runtime.runtimeEpoch, body, replyParts, (frame, final) => {
+									if (final && body.type === "studio.snapshot") {
+										socket.write(frame, () => this.#firstSnapshot?.resolve("ready"));
+									} else socket.write(frame);
 								});
 							});
 						if (

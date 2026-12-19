@@ -7,11 +7,13 @@ import { RUNTIME_VIEW_KINDS } from "./generated/contracts/runtime-views";
 import { WORKBENCH_OPERATION_KINDS } from "./workbench-protocol";
 
 export function capabilityVersion(id: string): number {
-	return id === "turn.submit" ? 3 : id.startsWith("dictation.") ? 2 : 1;
+	if (id === "turn.submit") return 4;
+	return id === "runtime.views.workbenchRead" || id === "composer.image.stage" || id.startsWith("dictation.") ? 2 : 1;
 }
 
 export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"timeTravel.capture",
+	"bridge.replyParts",
 	"session.rewind.fineGrained",
 	"session.handoff.local",
 	...COMPUTER_WORKSPACE_QUERY_KINDS,

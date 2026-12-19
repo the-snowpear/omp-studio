@@ -1,3 +1,4 @@
+import { StudioDomainError } from "./domain-error";
 import { runtimeText } from "./locale";
 
 /** A native /schedule time expression, resolved in the Runtime's local timezone. */
@@ -51,7 +52,8 @@ export function validateScheduledPromptsOperation(value: unknown): void {
 		throw new Error(runtimeText("需要定时提示词标识", "Scheduled prompt identity required"));
 	if (input.kind !== "session.schedule.add") return;
 	if (typeof input.text !== "string" || !input.text.trim() || input.text.length > 32768 || input.text.includes("\0"))
-		throw new Error(
+		throw new StudioDomainError(
+			"INVALID_ARGUMENT",
 			runtimeText(
 				"需要不超过 32768 字符的纯文本提示词",
 				"A plain-text prompt of up to 32768 characters is required",
@@ -69,7 +71,8 @@ export function validateScheduledPromptsOperation(value: unknown): void {
 						: undefined
 				: undefined;
 	if (typeof expression !== "string" || !expression.trim() || expression.length > 128 || /\s/.test(expression.trim()))
-		throw new Error(
+		throw new StudioDomainError(
+			"INVALID_ARGUMENT",
 			runtimeText(
 				"请使用时长（2h30m）、本地时间（14:05）或 reset",
 				"Use a duration (2h30m), a clock time (14:05), or reset",

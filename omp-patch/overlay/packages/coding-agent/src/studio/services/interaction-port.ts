@@ -750,6 +750,11 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 		if (operation.leaseGeneration !== undefined && operation.leaseGeneration !== pending.leaseGeneration) {
 			throw new StudioInteractionError("INTERACTION_STALE", "Interaction lease is stale");
 		}
+		if (pending.search && operation.decision === "submit" && !pending.search.has(operation.value))
+			throw new StudioInteractionError(
+				"INTERACTION_STALE",
+				runtimeText("搜索结果已更新，请重新选择。", "Search results changed. Select an option again."),
+			);
 		const elicitation = pending.request.kind === "form" && pending.form?.declinable === true;
 		const formValue = operation.value as { action?: string; timedOut?: boolean; abandoned?: boolean } | undefined;
 		// A timeout/abandon is never consent, even if an old client sends a submit with data.

@@ -2077,6 +2077,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return true;
     }
     let intent = turn.intent;
+    const setGoal = plan.kind === "apply-then-prompt" && plan.setGoal;
     if (plan.kind === "apply-then-prompt") {
       for (const step of plan.apply) {
         if (isSessionModeCommand(step.command)) intent = step.command.name as TurnPreferences["mode"];
@@ -2086,7 +2087,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     const body = plan.kind === "prompt" ? payload : plan.snapshot;
     if (snapshotIsEmpty(body)) return false;
     const prompt = options?.literal ? { ...promptInputFromSnapshot(body), text: body.text } : promptInputOf(body);
-    if (options?.asFollowUp || plan.kind === "follow-up") {
+    if ((options?.asFollowUp && !setGoal) || plan.kind === "follow-up") {
       try {
         const handle = await submitPromptWithImages(client, prompt, () => uploadSession(composerOwner), zh,
           input => client.command("core.followUp", input));
@@ -2125,7 +2126,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     }
     const id = "prompt-" + createDraftId();
     const sessionId = (selectedSessionId ?? composerOwner) as SessionId | undefined;
-    const preferences = turn.freeze(intent);
+    const preferences = { ...turn.freeze(intent), ...(setGoal && { setGoal: true as const }) };
     const input = {
       id, workspaceId: welcomeWorkspaceId as WorkspaceId, prompt, preferences, ...(worktree && { worktree }),
       ...(options?.literal && { literal: true as const }),
@@ -2137,7 +2138,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   };
   const hintCompression = preview ? (previewThreadId === "t1" ? previewHintCompression : undefined) : snapshot?.hintCompression;
   const [btwAnchors, setBtwAnchors] = useOwnerState<BtwAnchor[]>(scope, []);
-  const mode = inputMode(draft.text, sessionKind);
+  const mode = draft.doc.literal ? undefined : inputMode(draft.text, sessionKind);
   const btwMode = mode?.kind === "btw";
   const asideEnabled = composerRunning && !pendingInteraction && !pureChat &&
     (preview ? previewQueueActive : snapshot?.sessionCapabilities?.steeringTarget === "aside" && can("btw.aside"));
@@ -2295,7 +2296,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       pendingInteraction?.kind === "approval" &&
       steerNowEnabled &&
       !snapshotIsEmpty(payload) &&
-      slash === undefined
+      plan.kind === "prompt"
     ) {
       void sessionAction(() => steerPastApproval(payload));
       return;
@@ -2567,7 +2568,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (ui === "context-viewer") { openContextInspector(); return; }
     if (ui === "local-files") { openLocalFiles(args); return; }
     if (ui === "scheduled-prompts") {
-      setScheduleOpen({ view: args === "list" ? "list" : "add" });
+      setScheduleOpen({ view: args?.toLowerCase() === "list" ? "list" : "add" });
       return;
     }
     if (ui === "model-picker") {
@@ -2988,7 +2989,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
               onReveal={(toolCallId, wait) => preview ? revealConversationTarget(convoScrollerRef.current, { toolCallId }) : revealComputerAction({ sessionId: wait.sourceSessionId ?? wait.sessionId, toolCallId, ...(wait.sourceSessionId && wait.sourceSessionId !== wait.sessionId && wait.ownerAgentId ? { agentId: wait.ownerAgentId } : {}) })} /> : null}
             {/* 真实 pending Interaction 永远优先；预览关时 Plan Review 走 snapshot；预览开才用演示 Deck。 */}
             {deckInteraction ? (
-              <InteractionDeck client={client} partialAsk={partialAsk}
+              <InteractionDeck client={client} partialAsk={partialAsk} visible={workbenchVisible}
                 interaction={deckInteraction}
                 externalResolution={externalApprovalResolution}
                 onRespond={respondInDeck}

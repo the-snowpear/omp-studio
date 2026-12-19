@@ -275,6 +275,10 @@ const BRANCH_LEAVES = [
 ];
 
 const QUERY_INPUTS = {
+  "btw.history.list": {},
+  "btw.history.read": { topicId: "side-a" },
+  "btw.images.resolve": { text: "sample.png" },
+  "agent.btw.read": { sessionId: SESSION_ID, agentId: "child-a" },
   "worktrees.session.create.status": { sessionId: SESSION_ID, operationId: "00000000-0000-4000-8000-000000000001" },
   "extensions.layers.get": { sessionId: SESSION_ID },
   "secrets.session.list": { sessionId: SESSION_ID },
@@ -473,6 +477,10 @@ const QUERY_INPUTS = {
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
+  "btw.history.list": { ok: true, queryName: "btw.history.list", result: { sessionId: SESSION_ID, topics: [] } },
+  "btw.history.read": { ok: true, queryName: "btw.history.read", result: { sessionId: SESSION_ID, topicId: "side-a", turns: [] } },
+  "btw.images.resolve": { ok: true, queryName: "btw.images.resolve", result: { images: [] } },
+  "agent.btw.read": { ok: true, queryName: "agent.btw.read", result: { agentId: "child-a", targetSessionId: "child-session", binding: "child-binding", topics: [], turns: [], snapshot: null } },
   "worktrees.session.create.status": { ok: true, queryName: "worktrees.session.create.status", result: { operationId: "00000000-0000-4000-8000-000000000001", phase: "checking-out" } },
   "extensions.layers.get": { ok: true, queryName: "extensions.layers.get", result: {
     activeScope: "project", projectAvailable: true,

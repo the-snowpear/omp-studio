@@ -5,9 +5,9 @@ import type { ContextViewOperation, ContextViewResultMap, ComputerWorkspaceQuery
 import { randomBytes, randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import {
-  FrameDecoder,
   FrameSizeError,
   STUDIO_PROTOCOL_VERSION,
+  workbenchViewVersion,
   encodeFrame,
   parseAgentTranscriptPage,
   parseConversationTranscriptPage,
@@ -35,6 +35,7 @@ import {
   type SessionTranscriptReadBlockInput, type SessionTranscriptReadBlockResult, type TranscriptContentCursor,
 } from "@omp-studio/studio-protocol";
 import { verifyChallengeProof } from "./bridge-auth.js";
+import { BridgeReplyDecoder } from "./bridge-replies.js";
 import { StudioHostError } from "./command-arbiter.js";
 import { RuntimeProjection } from "./runtime-projection.js";
 import { hostText } from "./locale.js";
@@ -139,7 +140,7 @@ export class StudioBridgeClient {
   #runtimeEpoch: RuntimeEpoch | undefined;
   #hello: StudioHelloResponse | undefined;
   #readyDataListener: ((chunk: Buffer) => void) | undefined;
-  #readyDecoder: FrameDecoder | undefined;
+  #readyDecoder: BridgeReplyDecoder | undefined;
   #snapshotPromise: Promise<StudioSnapshotResponse> | undefined;
   readonly #pendingRequests = new Map<string, PendingRequest>();
   readonly #pendingComputerQueries = new Map<string, PendingComputerQuery>();
@@ -254,12 +255,18 @@ export class StudioBridgeClient {
     const requestId = (this.options.createRequestId ?? randomUUID)();
     // A gap can leave the beginning of the next frame buffered. Snapshot
     // recovery changes the listener, not the authenticated byte stream.
-    const decoder = this.#readyDecoder ?? new FrameDecoder();
+    const decoder = this.#readyDecoder ?? new BridgeReplyDecoder();
+    const supports = (id: string) => hello.capabilityManifest.capabilities.some(row => row.id === id && row.grade !== "unavailable");
+    decoder.replyParts = supports("bridge.replyParts");
     const request: StudioRequest = {
       type: "studio.request",
       requestId: requestId as RequestId,
       runtimeEpoch,
-      operation: { kind: "runtime.snapshot", ...(this.options.onTimeTravelCapture && this.#hello?.capabilityManifest.capabilities.some(capability => capability.id === "timeTravel.capture" && capability.grade !== "unavailable") ? { timeTravelCapture: true } : {}) },
+      operation: {
+        kind: "runtime.snapshot",
+        ...(decoder.replyParts && { replyParts: true }),
+        ...(this.options.onTimeTravelCapture && supports("timeTravel.capture") && { timeTravelCapture: true }),
+      },
     };
 
     const pending = new Promise<StudioSnapshotResponse>((resolve, reject) => {
@@ -427,12 +434,12 @@ export class StudioBridgeClient {
     )) {
       throw new StudioHostError("CAPABILITY_UNAVAILABLE", hostText("请升级 Runtime 后再发送大图。", "Upgrade the Runtime to send large images."));
     }
-    const supportsReads = this.#hello?.capabilityManifest.capabilities.some(row => row.id === "runtime.views.workbenchRead" && row.grade !== "unavailable");
-    if (operation.kind === "runtime.views.workbenchRead" && !supportsReads) {
-      throw new StudioHostError("CAPABILITY_UNAVAILABLE", "Runtime workbench queries are unavailable");
+    const view = operation as RuntimeViewOperation;
+    const supportsReads = this.#hello?.capabilityManifest.capabilities.find(row => row.id === "runtime.views.workbenchRead" && row.grade !== "unavailable");
+    if (view.kind === "runtime.views.workbenchRead" && (!supportsReads || supportsReads.version < workbenchViewVersion(view.read.kind))) {
+      throw new StudioHostError("CAPABILITY_UNAVAILABLE", hostText("当前 Runtime 不支持此查询。", "This Runtime does not support this query."));
     }
     // Old snapshot readers only accept a bare cursor, even for a generation check.
-    const view = operation as RuntimeViewOperation;
     const wire = view.kind === "models.available.read" && view.limit === 0 && !supportsReads
       ? { kind: view.kind, sessionId: view.sessionId, cursor: view.cursor! } as const : view;
     const receipt = await this.invoke({ type: "studio.request", requestId: (this.options.createRequestId ?? randomUUID)() as RequestId, runtimeEpoch: this.#runtimeEpoch, operation: wire });
@@ -790,7 +797,7 @@ export class StudioBridgeClient {
     ];
     const challenge = (this.options.createChallenge ?? (() => randomBytes(32).toString("base64url")))();
     const requestId = (this.options.createRequestId ?? randomUUID)();
-    const decoder = new FrameDecoder();
+    const decoder = new BridgeReplyDecoder();
 
     return new Promise<StudioHelloResponse>((resolve, reject) => {
       let settled = false;
@@ -906,7 +913,7 @@ export class StudioBridgeClient {
     });
   }
 
-  #attachReadyListener(socket: Socket, decoder = new FrameDecoder()): void {
+  #attachReadyListener(socket: Socket, decoder = new BridgeReplyDecoder()): void {
     this.#readyDecoder = decoder;
     const listener = (chunk: Buffer): void => {
       try {

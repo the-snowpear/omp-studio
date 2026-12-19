@@ -1,5 +1,7 @@
 import type { BtwInjection } from "./btw.js";
 export interface BtwImage { type: "image"; mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml"; data: string }
+/** Only submissions may refer to staged bytes. The runtime returns complete images in history. */
+export type BtwInputImage = BtwImage | import("./commands.js").StagedPromptImage;
 /** Typed capabilities added with the OMP 18.2 migration. Kept wire-only. */
 export type ForeignSource = "claude" | "codex" | "agy";
 export type RuntimeAuthProvider = "typesafe" | "exa" | "ollama-cloud";
@@ -8,7 +10,7 @@ export type UpgradeOperation =
  | { kind: "btw.images.resolve"; text: string }
  | { kind: "btw.history.read"; topicId: string }
  | { kind: "btw.history.steer"; sessionId: string; topicId: string; revision: string }
- | { kind: "btw.followUp"; topicId: string; question: string; images?: BtwImage[] }
+ | { kind: "btw.followUp"; topicId: string; question: string; images?: readonly BtwInputImage[] }
  | { kind: "session.models.mentions" }
  | { kind: "session.import.list"; source: ForeignSource; scope?: "project" | "all" }
  | { kind: "session.import.preview"; source: ForeignSource; sourceId: string }

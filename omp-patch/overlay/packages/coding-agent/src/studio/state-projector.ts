@@ -565,7 +565,9 @@ export class StudioStateProjector {
 
 	recordTerminalReceipt(receipt: StudioReceipt): void {
 		if (receipt.status !== "completed" && receipt.status !== "failed" && receipt.status !== "rejected") return;
-		this.#terminalReceipts.push(structuredClone(receipt));
+		// Resync only reconciles command state. The dispatcher owns exact replay, including editor attachments.
+		const { result: _result, ...terminal } = receipt;
+		this.#terminalReceipts.push(structuredClone(terminal));
 		if (this.#terminalReceipts.length > 128) this.#terminalReceipts.shift();
 	}
 

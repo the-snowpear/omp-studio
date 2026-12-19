@@ -1,4 +1,5 @@
 import type { CoreOperation } from "./commands.js";
+import type { UpgradeOperation, UpgradeResultMap } from "./runtime-upgrade.js";
 import type { StudioRuntimeSettingsGetResult } from "./runtime-settings.js";
 import type { WorkbenchOperation, WorkbenchResultMap } from "./workbench.js";
 import type { TanSessionView } from "./tan.js";
@@ -81,8 +82,16 @@ export interface SessionRewindPreview extends SessionRewindTargetOptions {
   readonly previewToken: string;
 }
 
+/** These reads can carry whole images. Keep them out of command history and replay caches. */
+const BTW_VIEW_KINDS = ["btw.history.list", "btw.history.read", "btw.images.resolve", "agent.btw.read"] as const;
+
+export function workbenchViewVersion(kind: WorkbenchViewKind): number {
+  return (BTW_VIEW_KINDS as readonly string[]).includes(kind) ? 2 : 1;
+}
+
 /** Distinct wire kind keeps old command clients on their original receipt path. */
 export const WORKBENCH_VIEW_KINDS = [
+  ...BTW_VIEW_KINDS,
   "runtime.settings.get", "settings.registry.read", "accounts.status", "accounts.status.details",
   "session.speed.get", "session.warming.get", "models.presets.list", "search.credentials.list",
   "worktrees.session.create.status",
@@ -97,8 +106,8 @@ export const WORKBENCH_VIEW_KINDS = [
   "advisors.config.get", "benchmarks.accounts.read", "live.audio.status", "preferences.features.get",
 ] as const;
 export type WorkbenchViewKind = typeof WORKBENCH_VIEW_KINDS[number];
-export type WorkbenchView = Extract<WorkbenchOperation | CoreOperation, { kind: WorkbenchViewKind }>;
-export type WorkbenchViewResults = Pick<WorkbenchResultMap, Exclude<WorkbenchViewKind, "runtime.settings.get">> & {
+export type WorkbenchView = Extract<WorkbenchOperation | CoreOperation | UpgradeOperation, { kind: WorkbenchViewKind }>;
+export type WorkbenchViewResults = Pick<WorkbenchResultMap & UpgradeResultMap, Exclude<WorkbenchViewKind, "runtime.settings.get">> & {
   "runtime.settings.get": StudioRuntimeSettingsGetResult;
 };
 export function isWorkbenchViewKind(kind: string): kind is WorkbenchViewKind {

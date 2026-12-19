@@ -573,13 +573,16 @@ export class ConversationCoordinator {
       if (lane.paused || !active()) return;
       const manifest = await client.query("capabilities.get", {});
       const supports = (id: string) => manifest.capabilities.some(row => row.id === id && row.grade !== "unavailable");
-      if (!supports("turn.submit")) throw new Error(desktopText("请升级 Runtime 后重试", "Upgrade the Runtime and retry."));
-      const exact = manifest.capabilities.some(row => row.id === "turn.submit" && row.version >= 3 && row.grade !== "unavailable");
+      const turnVersion = manifest.capabilities.find(row => row.id === "turn.submit" && row.grade !== "unavailable")?.version;
+      if (!turnVersion) throw new Error(desktopText("请升级 Runtime 后重试", "Upgrade the Runtime and retry."));
+      const exact = turnVersion >= 3;
+      if (job.input.preferences?.setGoal && turnVersion < 4)
+        throw new Error(desktopText("当前 Runtime 不支持 /goal set。消息已保留，请升级后重试。", "Upgrade the Runtime to use /goal set. Your message is saved."));
       if (job.input.preferences?.mode === "precise" && !supports("mode.precise.enter"))
         throw new Error(desktopText("请升级 Runtime 后再进入 Precise 模式。消息已保留。", "Upgrade the Runtime to use Precise mode. Your message is saved."));
       if (job.input.steer && !supports("core.steer"))
         throw new Error(desktopText("当前会话不支持纠偏。", "This conversation does not support steering."));
-      if (job.input.literal && !manifest.capabilities.some(row => row.id === "turn.submit" && row.version >= 2)) {
+      if (job.input.literal && turnVersion < 2) {
         throw new Error(desktopText("请升级 Runtime 后再作为正文发送。消息已保留。", "Upgrade the Runtime to send as text. Your message is saved."));
       }
       if (lane.paused || !active()) return;

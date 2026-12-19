@@ -203,11 +203,27 @@ export function projectLiveNotice(
 	return undefined;
 }
 
-export function noticeOrigin(customType: unknown) {
-	if (customType === "async-notify") return { asyncNotify: true as const };
-	if (customType === "btw-inject") return { forwardedBy: "btw" as const };
-	if (customType === "live-delegation") return { forwardedBy: "live" as const };
-	return {};
+/** OMP starts its turn clock on user prompts and explicitly user-invoked custom messages. */
+export function messageOrigin(
+	value: unknown,
+): Pick<ConversationMessageItem, "asyncNotify" | "forwardedBy" | "turnStartedAt"> {
+	const message = record(value);
+	if (!message) return {};
+	const { customType, attribution, timestamp } = message;
+	if (customType === "async-notify") return { asyncNotify: true };
+	if (customType === "live-delegation") return { forwardedBy: "live" };
+	const btw = customType === "btw-inject";
+	const origin = btw ? { forwardedBy: "btw" as const } : {};
+	if (attribution === "agent" && (message.role === "user" || btw)) {
+		return { ...origin, turnStartedAt: null };
+	}
+	if (
+		message.role !== "user" &&
+		!(attribution === "user" && (btw || customType === "skill-prompt" || customType === "collab-prompt"))
+	)
+		return origin;
+	const start = typeof timestamp === "string" ? Date.parse(timestamp) : timestamp;
+	return typeof start === "number" && Number.isFinite(start) ? { ...origin, turnStartedAt: start } : origin;
 }
 
 export function publicConversationRole(role: unknown, message?: unknown): ConversationRole | undefined {

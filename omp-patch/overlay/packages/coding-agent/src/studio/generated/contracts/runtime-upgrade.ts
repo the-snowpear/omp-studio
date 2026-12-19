@@ -7,6 +7,9 @@ export interface BtwImage {
 	data: string;
 }
 
+/** Only submissions may refer to staged bytes. The runtime returns complete images in history. */
+export type BtwInputImage = BtwImage | import("./commands.js").StagedPromptImage;
+
 /** Typed capabilities added with the OMP 18.2 migration. Kept wire-only. */
 export type ForeignSource = "claude" | "codex" | "agy";
 
@@ -34,7 +37,7 @@ export type UpgradeOperation =
 			kind: "btw.followUp";
 			topicId: string;
 			question: string;
-			images?: BtwImage[];
+			images?: readonly BtwInputImage[];
 	  }
 	| {
 			kind: "session.models.mentions";

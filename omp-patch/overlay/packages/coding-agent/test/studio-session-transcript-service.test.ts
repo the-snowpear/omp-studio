@@ -73,6 +73,18 @@ function serviceFor(manager: SessionManager, runtimeEpoch = 3) {
 }
 
 describe("StudioSessionTranscriptService", () => {
+	test("usage starts at an invoked skill, not at a later agent-loaded one", async () => {
+		const manager = SessionManager.inMemory();
+		try {
+			manager.appendCustomMessageEntry("skill-prompt", "review", true, undefined, "user", 1000);
+			manager.appendCustomMessageEntry("skill-prompt", "auto", true, undefined, "agent", 2000);
+			const items = projectConversationBranch(manager.getBranch());
+			expect(items[0]).toMatchObject({ role: "extension", turnStartedAt: 1000 });
+			expect(items[1]).not.toHaveProperty("turnStartedAt");
+		} finally {
+			await manager.close();
+		}
+	});
 	test("voice turns and reported call duration replay as display-only notices", async () => {
 		const manager = SessionManager.inMemory();
 		try {

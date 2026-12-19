@@ -18,8 +18,15 @@ function usageLines(rows: readonly TimelineRow[], items: Set<string>, zh: boolea
   let start: number | undefined;
   let turn: Turn | undefined;
   for (const row of rows) {
-    if (row.type === "user" || (row.type === "extension" && row.forwardedBy)) {
-      start = Date.parse(row.createdAt);
+    if (row.type === "resetBoundary") {
+      turn = undefined;
+      start = undefined;
+    }
+    if (row.type === "user" || row.type === "extension") {
+      // Older peers omit turnStartedAt. Live delegations and agent assignments do not restart the clock.
+      const legacyPrompt = row.type === "user" || row.forwardedBy === "btw";
+      if (row.turnStartedAt === null || (row.turnStartedAt === undefined && !legacyPrompt)) continue;
+      start = row.turnStartedAt ?? Date.parse(row.createdAt);
       turn = { input: 0, output: 0, cost: 0 };
     }
     if (row.type !== "assistant") continue;

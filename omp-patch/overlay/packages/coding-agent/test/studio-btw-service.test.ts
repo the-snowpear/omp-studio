@@ -64,6 +64,44 @@ function fixture() {
 	};
 }
 
+test("a session switch during a history read cannot relabel the previous session's topics", async () => {
+	const { service, session } = fixture();
+	const pending = service.historyList();
+	session.sessionManager.getSessionId = () => "next-session";
+	await expect(pending).rejects.toMatchObject({ code: "INTERACTION_STALE" });
+	expect(await service.historyList()).toEqual({ sessionId: "next-session", topics: [] });
+});
+
+test("sending a previous topic's offer keeps that turn's images after another question", async () => {
+	const { session } = fixture();
+	const original = { type: "image" as const, mimeType: "image/png", data: "YWJj" };
+	const sent: unknown[] = [];
+	const service = new StudioBtwService(session, {
+		injectEnabled: () => true,
+		sendInjection: async (_text, _id, images) => {
+			sent.push(images);
+		},
+	});
+	session.runEphemeralTurn = async () => {
+		const replyText = "<inject>Use it.</inject>";
+		return { replyText, assistantMessage: assistant(replyText), messages: [assistant(replyText)] };
+	};
+	const ask = async (data: string) => {
+		const answer = Promise.withResolvers<StudioBtwSnapshot>();
+		const off = service.onChange(state => {
+			if (state.status === "completed") answer.resolve(state);
+		});
+		service.ask("look here", [{ ...original, data }]);
+		const snapshot = await answer.promise;
+		off();
+		return snapshot;
+	};
+	const first = await ask(original.data);
+	await ask("ZGVm");
+	await service.inject(first.injection!.id);
+	expect(sent).toEqual([[original]]);
+});
+
 test("ordinary BTW history copies the displayed questions and steers one confirmed revision only once", async () => {
 	const { session } = fixture();
 	const answers = ["First answer", "Second answer", "Third answer"];

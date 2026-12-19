@@ -47,6 +47,7 @@ export function SearchPicker({ title, search, read, disabled, retryNote, onSelec
   const current = page.options[selected];
   const searchPage = useCallback(async (more: boolean) => {
     const generation = ++sequence.current;
+    if (!more) { setPage(empty); setSelected(0); }
     setLoading(true);
     setError(undefined);
     try {
@@ -99,14 +100,17 @@ export function SearchPicker({ title, search, read, disabled, retryNote, onSelec
         {i === selected && <Icon name="arrow-r" extra="sm" />}
       </button>)}
     </div>
-    {loading || error || !current ? <div className="extension-search-note" role="status">
+    {loading || error || page.searchFailed || !current ? <div className="extension-search-note" role="status">
       {loading ? (zh ? "正在搜索…" : "Searching…") : error ? hostErrorMessage(error, zh ? "搜索失败" : "Search failed")
+        : page.searchFailed ? (zh ? "搜索暂不可用，仍可选择直接匹配的选项。" : "Search is unavailable. Direct matches are still selectable.")
         : (zh ? "没有匹配的选项" : "No matching options")}
     </div> : null}
     {retryNote}
     <div className="dk-actions">
-      {page.more || error ? <button type="button" className="btn small ghost" disabled={disabled || loading}
-        onClick={() => void searchPage(page.more)}>{error ? zh ? "重试" : "Retry" : zh ? "加载更多" : "Load more"}</button> : null}
+      {retryNote ? <button type="button" className="btn small ghost" disabled={disabled || loading}
+        onClick={() => void searchPage(false)}>{zh ? "刷新选项" : "Refresh options"}</button> : null}
+      {page.more || (!retryNote && (error || page.searchFailed)) ? <button type="button" className="btn small ghost" disabled={disabled || loading}
+        onClick={() => void searchPage(page.more)}>{error || page.searchFailed ? zh ? "重试" : "Retry" : zh ? "加载更多" : "Load more"}</button> : null}
       <span className="spacer" />
       <button type="button" className="btn outline" disabled={disabled} onClick={onCancel}>{zh ? "取消" : "Cancel"}</button>
       <button type="button" className="btn primary" disabled={disabled || loading || !current} onClick={() => current && onSelect(current.id)}>{zh ? "选择" : "Select"}</button>

@@ -10,7 +10,7 @@ import {
   readSessionCompactionThreshold,
   type SessionCompactionRead,
   archiveAtomResolver, projectArchiveBodyAtoms, type RichText, projectUserMessageBlocks, unavailableBinaryImageBlock,
-  projectConversationJson, isExecutionMessageRole, isReplyWriteCall, isHarnessInjectedUserMessage, noticeOrigin, projectLiveNotice, projectRequestUsage, publicConversationRole,
+  projectConversationJson, isExecutionMessageRole, isReplyWriteCall, isHarnessInjectedUserMessage, messageOrigin, projectLiveNotice, projectRequestUsage, publicConversationRole,
   projectAdvisorContent, shortenHomePath as shorten,
   publicConversationToolCallId, indexToolHistory, mcpName, toolOwnerKey, nativeJobId, normalizePendingAsyncJob, type NativeToolOwner,
   type ConversationContentBlock,
@@ -1791,7 +1791,7 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
       role,
       content: role === "advisor" ? projectAdvisorContent(entry.details, entry.content, homedir()) : projectContent(entry.content, `extension:${entry.id}`),
       ...(entry.excludeFromContext === true ? { excludeFromContext: true } : {}),
-      ...noticeOrigin(entry.customType),
+      ...messageOrigin(entry),
     };
   }
   if (entry.type === "message") {
@@ -1819,7 +1819,7 @@ function projectEntry(entry: ArchiveEntry, sessionId?: string): ConversationItem
         : role === "user" ? projectUserMessageBlocks(message.content, { homeDir: homedir() })
           : projectContent(execution ? sessionExecutionText(message) : message.content, `tool:${entry.id}`),
       ...((execution || message.role === "custom") && message.excludeFromContext === true ? { excludeFromContext: true } : {}),
-      ...(message.role === "custom" && noticeOrigin(message.customType)),
+      ...messageOrigin(message),
     };
   }
   if (entry.type === "compaction" && typeof entry.summary === "string" && entry.summary.trim().length > 0) {

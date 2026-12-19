@@ -136,6 +136,17 @@ describe("mergeSlashCatalogWithManifest", () => {
     },
   );
 
+  it("submits the explicit goal objective as one turn with its attachments, including the menu chip form", () => {
+    const image = { type: "chip", chip: { kind: "image", label: "图1", id: "pic", image: { type: "image", data: "YWJj", mimeType: "image/png" } } } as const;
+    const mode = { type: "chip", chip: { kind: "mode", id: "mode", name: "goal", label: "/goal" } } as const;
+    for (const prefix of [[{ type: "text" as const, value: "/goal SET compare " }], [mode, { type: "text" as const, value: "set compare " }]]) {
+      const plan = planComposerSend(snapshotFromDoc({ nodes: [...prefix, image] }), undefined, false);
+      expect(plan).toMatchObject({ kind: "apply-then-prompt", setGoal: true, apply: [{ command: { name: "goal" } }], snapshot: { images: [image.chip.image] } });
+      if (plan.kind === "apply-then-prompt") expect(plan.snapshot.text).toMatch(/^compare /);
+    }
+    expect(planComposerSend(snapshotFromText("/goal continue"), undefined, false)).not.toHaveProperty("setGoal");
+  });
+
   it("requires confirmation to drop a goal and only removes a budget on an explicit off", async () => {
     const goal = visibleSlashCatalog(false).find(item => item.name === "goal")!;
     const onTyped = vi.fn(async () => true);
@@ -307,6 +318,14 @@ describe("mergeSlashCatalogWithManifest", () => {
     ["sampling", "temperature abc"],
     ["sampling", "top_p Infinity"],
     ["sampling", "temperature 1e309"],
+    ["sampling", "top_k reset later"],
+    ["sampling", "top_p 0.6 unexpected"],
+    ["sampling", "unavailable 2"],
+    ["sampling", "top_k 0xff"],
+    ["schedule", "cancel all except #3"],
+    ["schedule", "cancel #7 #8"],
+    ["schedule", "cancel 0x10"],
+    ["schedule", "2h"],
     ["schedule", "cancel foo"],
     ["schedule", "cancel Infinity"],
     ["schedule", "cancel #"],
@@ -326,6 +345,20 @@ describe("mergeSlashCatalogWithManifest", () => {
     expect(onTyped).not.toHaveBeenCalled();
     expect(onSchedule).not.toHaveBeenCalled();
     expect(bootstrap).not.toHaveBeenCalled();
+  });
+
+  it("reads one sampling override without writing or prompting, and accepts native parameter aliases", async () => {
+    const sampling = visibleSlashCatalog(false).find(row => row.name === "sampling")!;
+    const query = vi.fn(async () => ({ topP: { effective: 0, inherited: null, authored: 0 } }));
+    const command = vi.fn();
+    const onStatus = vi.fn();
+    const getState = () => ({ connection: { capabilityManifest: { capabilities: [{ id: "runtime.views.workbenchRead", version: 1, grade: "stable" }] } } });
+    const context = { client: { getState, query, command }, sessionId: "active", preview: false, zh: false, onStatus, onBindError: vi.fn() } as unknown as SlashExecution;
+    expect(await executeSlashCommand(sampling, "top_p", context)).toBe(true);
+    expect(query).toHaveBeenCalledWith("session.sampling.get", { sessionId: "active" });
+    expect(onStatus).toHaveBeenCalledWith("top_p = 0");
+    expect(command).not.toHaveBeenCalled();
+    expect(resolveSlashExecute(sampling, "topK DEFAULT", false)).toMatchObject({ name: "session.sampling.set", input: { parameter: "topK", value: null } });
   });
 
   it("keeps reset explicit and passes the caller session into the schedule consumer", async () => {

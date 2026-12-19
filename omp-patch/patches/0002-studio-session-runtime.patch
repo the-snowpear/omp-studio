@@ -5218,14 +5218,14 @@ index bdc30045f3..132f320e5e 100644
  	}
  
 diff --git a/packages/coding-agent/src/session/session-manager.ts b/packages/coding-agent/src/session/session-manager.ts
-index 51207fe475..8d72f8320a 100644
+index 51207fe475..0ed791358c 100644
 --- a/packages/coding-agent/src/session/session-manager.ts
 +++ b/packages/coding-agent/src/session/session-manager.ts
 @@ -35,6 +35,7 @@ import { isTaskToolDetails } from "../task/task-details";
  import { isUserRequestEntry } from "./transcript/transcript-entry";
  import { sessionHeaderFromPrefix } from "./session-header-id";
  import { type AiuCall, callAiu, sessionAiu } from "./aiu-billing";
-+import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE } from "./artifacts-dir-entries";
++import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE, LOCAL_ROOT_DIR } from "./artifacts-dir-entries";
  import type { SessionTreePosition } from "../modes/view-model/status-line/host";
  import * as snapcompact from "@oh-my-pi/snapcompact";
  import { moveFileAcrossDevices } from "../utils/atomic-file";
@@ -5637,7 +5637,7 @@ index 51207fe475..8d72f8320a 100644
  			// Keep the source's cache affinity, as full forks do; a Task sibling candidate is
  			// discarded on partial sessions (see the catalog rules README).
  			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
-@@ -5531,6 +5752,117 @@ export class SessionManager {
+@@ -5531,6 +5752,131 @@ export class SessionManager {
  		return newSessionFile;
  	}
  
@@ -5725,28 +5725,42 @@ index 51207fe475..8d72f8320a 100644
 +		manager.#header.forkBaseline = manager.#forkBaseline(subagentTree ?? { cost: 0 });
 +		manager.#forceFileCreation = true;
 +		const destinationArtifacts = manager.getArtifactsDir()!;
++		const sourceLocal = resolveLocalRoot(this);
++		const destinationLocal = resolveLocalRoot(manager);
++		let externalLocalCreated = false;
 +		try {
-+			if (sourceArtifacts) {
-+				let exists = false;
++			// On Windows either local:// root may be outside the journal directory. Copy the
++			// active root exactly once and keep partial attachment uploads with their owner.
++			const copy = async (from: string, to: string, include: (relative: string) => boolean) => {
 +				try {
-+					exists = (await fs.promises.stat(sourceArtifacts)).isDirectory();
++					if (!(await fs.promises.lstat(from)).isDirectory()) return;
 +				} catch (error) {
-+					if (!isEnoent(error)) throw error;
++					if (isEnoent(error)) return;
++					throw error;
 +				}
-+				if (exists)
-+					await fs.promises.cp(sourceArtifacts, destinationArtifacts, {
-+						recursive: true,
-+						force: false,
-+						errorOnExist: true,
-+						filter: file =>
-+							![CHANGE_JOURNAL_FILE, CHANGE_BLOBS_DIR, "rewind-undo"].includes(
-+								path.relative(sourceArtifacts, file),
-+							),
-+					});
++				if (to === destinationLocal && !pathIsWithin(destinationArtifacts, to)) {
++					// Reserve a new external root for rollback. Never merge into an existing session.
++					await fs.promises.mkdir(path.dirname(to), { recursive: true });
++					await fs.promises.mkdir(to);
++					externalLocalCreated = true;
++				}
++				await fs.promises.cp(from, to, {
++					recursive: true,
++					force: false,
++					errorOnExist: !externalLocalCreated,
++					filter: file => include(path.relative(from, file)),
++				});
++			};
++			if (sourceArtifacts) {
++				const skip = [CHANGE_JOURNAL_FILE, CHANGE_BLOBS_DIR, "rewind-undo", LOCAL_ROOT_DIR];
++				await copy(sourceArtifacts, destinationArtifacts, relative => !skip.includes(relative));
 +			}
++			await copy(sourceLocal, destinationLocal, relative => !/^\.upload-[0-9a-f-]{36}\.tmp$/i.test(relative));
 +			await manager.#rewriteAtomically();
 +			return manager;
 +		} catch (error) {
++			if (externalLocalCreated && path.basename(destinationLocal) === manager.getSessionId())
++				await fs.promises.rm(destinationLocal, { recursive: true, force: true });
 +			await fs.promises.rm(destinationArtifacts, { recursive: true, force: true });
 +			throw error;
 +		}
@@ -5755,7 +5769,7 @@ index 51207fe475..8d72f8320a 100644
  	/** Resolve the canonical default session directory for a cwd. */
  	static getDefaultSessionDir(
  		cwd: string,
-@@ -5559,10 +5891,11 @@ export class SessionManager {
+@@ -5559,10 +5905,11 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
@@ -5768,7 +5782,7 @@ index 51207fe475..8d72f8320a 100644
  		manager.#resetToNewSession(options);
  		return manager;
  	}
-@@ -5609,6 +5942,7 @@ export class SessionManager {
+@@ -5609,6 +5956,7 @@ export class SessionManager {
  			copyArtifacts?: boolean;
  			suppressBreadcrumb?: boolean;
  			sessionFile?: string;
@@ -5776,7 +5790,7 @@ index 51207fe475..8d72f8320a 100644
  			resetInheritedCost?: boolean;
  			repairInterruptedTail?: boolean;
  			/** Id of the fork in place of a minted one (see {@link NewSessionOptions.sessionId}). */
-@@ -5618,6 +5952,7 @@ export class SessionManager {
+@@ -5618,6 +5966,7 @@ export class SessionManager {
  		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
  		const manager = new SessionManager(cwd, dir, true, storage);
  		manager.#suppressBreadcrumb = options?.suppressBreadcrumb === true;
@@ -5784,7 +5798,7 @@ index 51207fe475..8d72f8320a 100644
  
  		// A missing source must fail instead of forking an empty parentless session:
  		// the loader swallows ENOENT by default for fresh-session opens, so fork opts out.
-@@ -5666,6 +6001,11 @@ export class SessionManager {
+@@ -5666,6 +6015,11 @@ export class SessionManager {
  				providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(sourceHeader),
  				taskPromptCacheKey: sourceHeader?.taskPromptCacheKey,
  				sessionId: options?.sessionId,
@@ -5796,7 +5810,7 @@ index 51207fe475..8d72f8320a 100644
  			},
  			options?.sessionFile,
  		);
-@@ -5821,6 +6161,38 @@ export class SessionManager {
+@@ -5821,6 +6175,38 @@ export class SessionManager {
  		return manager;
  	}
  
@@ -5835,7 +5849,7 @@ index 51207fe475..8d72f8320a 100644
  	/**
  	 * Whether `session` is filed under `cwd` (its cwd-derived session directory,
  	 * or a worktree sibling's) while the directory it recorded no longer exists:
-@@ -5929,7 +6301,10 @@ export class SessionManager {
+@@ -5929,7 +6315,10 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
@@ -5847,7 +5861,7 @@ index 51207fe475..8d72f8320a 100644
  	): Promise<SessionManager> {
  		const dir = sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd, undefined, storage));
  		const resolvedCwd = path.resolve(cwd);
-@@ -5950,7 +6325,8 @@ export class SessionManager {
+@@ -5950,7 +6339,8 @@ export class SessionManager {
  				(!sessionDir || pathIsWithin(dir, path.dirname(breadcrumb.sessionFile)))
  			) {
  				const manager = new SessionManager(cwd, dir, true, storage);
@@ -5857,7 +5871,7 @@ index 51207fe475..8d72f8320a 100644
  				return manager;
  			}
  		} else if (breadcrumb) {
-@@ -6065,8 +6441,9 @@ export class SessionManager {
+@@ -6065,8 +6455,9 @@ export class SessionManager {
  		}
  
  		const manager = new SessionManager(cwd, dir, true, storage);
@@ -5868,7 +5882,7 @@ index 51207fe475..8d72f8320a 100644
  		return manager;
  	}
  
-@@ -6077,7 +6454,7 @@ export class SessionManager {
+@@ -6077,7 +6468,7 @@ export class SessionManager {
  	static inMemory(
  		cwd: string = getProjectDir(),
  		storage: SessionStorage = new MemorySessionStorage(),

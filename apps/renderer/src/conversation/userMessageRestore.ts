@@ -1,5 +1,6 @@
 import type { RichTextPart } from "@omp-studio/studio-protocol";
 import { needsChipSpacer } from "../composer/editorDom";
+import { hasCommandPrefix } from "../composer/inputMode";
 import { snapshotFromRichText } from "../composer/richTextAdapter";
 import { defaultImageChipLabel, displayDocFromSerializedText, snapshotFromDoc, snapshotIsEmpty } from "../composer/serialize";
 import { newChipId, type ComposerNode, type ComposerSnapshot } from "../composer/types";
@@ -17,13 +18,15 @@ export function snapshotFromEditorFill(fill: UserMessageEditorFill, sessionId: s
   }
   const editable = nodes.flatMap<ComposerNode>((node, index) =>
     needsChipSpacer(node, nodes[index + 1]) ? [node, { type: "text", value: " " }] : [node]);
-  return snapshotFromDoc({ nodes: editable });
+  const first = editable[0];
+  const literal = first?.type === "text" && hasCommandPrefix(first.value);
+  return snapshotFromDoc({ nodes: editable, ...(literal && { literal: true }) });
 }
 
 /** Put the original turn before text typed since Enter. Re-serialize so the two sets of images keep distinct slots. */
 export function mergeWithdrawnPrompt(restored: ComposerSnapshot, later: ComposerSnapshot): ComposerSnapshot {
   if (snapshotIsEmpty(restored)) return later;
-  const literal = restored.doc.literal || later.doc.literal || restored.text.trimStart().startsWith("/");
+  const literal = restored.doc.literal || later.doc.literal;
   return snapshotFromDoc({
     ...(literal && { literal: true }),
     nodes: snapshotIsEmpty(later) ? restored.doc.nodes :

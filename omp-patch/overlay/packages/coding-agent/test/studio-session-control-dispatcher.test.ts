@@ -533,6 +533,67 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 		expect(session.steerCalls).toBe(1);
 	});
 
+	test("replaying a large fork receipt restores its image without forking twice", async () => {
+		const { runtime, dispatcher, request, frames } = fixture();
+		const data = "YWJj".repeat(360_000);
+		let forks = 0;
+		Object.assign(runtime.services.fork, {
+			fork: async () => {
+				forks++;
+				return { forked: true, editorImages: [{ type: "image", mimeType: "image/png", data }] };
+			},
+		});
+		try {
+			const fork = (id: string) =>
+				dispatcher.dispatch(request(id, { kind: "session.fork" }, { idempotencyKey: "same-fork" }));
+			await fork("fork-1");
+			await fork("fork-2");
+			const reply = frames.at(-1)!.body as StudioReceipt<{ editorImages: { data: string }[] }>;
+			expect(reply.requestId).toBe("fork-2");
+			expect(reply.result?.editorImages[0]?.data === data).toBe(true);
+			expect(forks).toBe(1);
+		} finally {
+			dispatcher.dispose();
+		}
+	});
+
+	test("a staged BTW question delivers the original image exactly once", async () => {
+		const { runtime, session, dispatcher, request, frames } = fixture();
+		const ask = spyOn(runtime.services.btw, "ask");
+		try {
+			const uploadId = "btw-image";
+			await dispatcher.dispatch(
+				request("stage", {
+					kind: "composer.image.stage",
+					sessionId: session.sessionId,
+					uploadId,
+					offset: 0,
+					data: "YWJj",
+					final: true,
+				}),
+			);
+			const send = (id: string) =>
+				dispatcher.dispatch(
+					parseStudioRequest({
+						...request(id, { kind: "btw.ask", question: "what?" }),
+						operation: {
+							kind: "btw.ask",
+							question: "what?",
+							images: [{ type: "stagedImage", uploadId, mimeType: "image/png" }],
+						},
+					}),
+				);
+			await send("ask");
+			expect(ask).toHaveBeenCalledWith("what?", [{ type: "image", mimeType: "image/png", data: "YWJj" }], undefined);
+			await send("retry");
+			expect(frames.at(-1)!.body).toMatchObject({ status: "failed", error: { code: "COMMAND_BLOCKED" } });
+			expect(ask).toHaveBeenCalledTimes(1);
+		} finally {
+			ask.mockRestore();
+			dispatcher.dispose();
+		}
+	});
+
 	test("three clipboard PNGs reach the session in order through bounded frames and cannot be reused", async () => {
 		const { session, dispatcher, request, frames } = fixture();
 		const prompt = spyOn(session, "prompt");

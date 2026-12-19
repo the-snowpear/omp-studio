@@ -408,6 +408,67 @@ describe("WP-011 Studio Bridge runtime server", () => {
 			else process.env.OMP_STUDIO_LOCALE = previous;
 		}
 	});
+	test("forking with a large draft image returns the complete editor without breaking the next snapshot", async () => {
+		const fixture = await bridgeFixture();
+		const runtime = fakeRuntime();
+		const data = "YWJj".repeat(360_000);
+		const result = {
+			forked: true,
+			editorText: "草稿",
+			editorImages: [{ type: "image", mimeType: "image/png", data }],
+		};
+		Object.assign(runtime.services.fork, { fork: async () => result });
+		const server = new StudioBridgeServer(fixture.endpoint, fixture.tokenFile);
+		servers.push(server);
+		const started = server.start(runtime);
+		await waitForTokenConsumption(fixture.tokenFile);
+		const socket = await connect(fixture.endpoint);
+		const hello = receiveFrame(socket);
+		sendHello(socket, "large-draft");
+		const { capabilityManifest } = (await hello).body as StudioHelloResponse;
+		expect(capabilityManifest.capabilities.some(row => row.id === "bridge.replyParts")).toBe(true);
+		const snapshot = receiveFrame(socket);
+		socket.write(
+			encodeStudioFrame("start", 7, {
+				type: "studio.request",
+				requestId: "initial",
+				runtimeEpoch: 7,
+				operation: { kind: "runtime.snapshot", replyParts: true },
+			}),
+		);
+		await snapshot;
+		await started;
+		const received = collectFramesUntil(
+			socket,
+			frames =>
+				frames.some(frame => {
+					const event = frame.body as { status?: string; type?: string; final?: boolean };
+					return event.final === true || (!!event.status && event.status !== "accepted");
+				}),
+			2000,
+		);
+		socket.write(
+			encodeStudioFrame("fork", 7, {
+				type: "studio.request",
+				requestId: "fork",
+				runtimeEpoch: 7,
+				operation: { kind: "session.fork", mode: "before-user", targetId: "prompt" },
+			}),
+		);
+		const frames = await received;
+		expect(frames.some(frame => frameStatus(frame) === "failed")).toBe(false);
+		const parts = frames
+			.map(frame => frame.body as { type?: string; data: string })
+			.filter(body => body.type === "studio.reply.part");
+		expect(parts.length).toBeGreaterThan(1);
+		const reply = JSON.parse(Buffer.concat(parts.map(part => Buffer.from(part.data, "base64"))).toString());
+		expect(reply.result.editorImages[0].data === data).toBe(true);
+		expect(reply.result.editorText).toBe("草稿");
+		const after = await exchangeSnapshot(socket, "after");
+		expect(after.terminalReceipts.map(row => row.status)).toEqual(["completed"]);
+		expect(JSON.stringify(after).includes("editorImages")).toBe(false);
+	});
+
 	test("workbench views return one terminal result without publishing or recording a command", async () => {
 		const fixture = await bridgeFixture();
 		const runtime = fakeRuntime();
@@ -442,6 +503,68 @@ describe("WP-011 Studio Bridge runtime server", () => {
 			);
 			expect((await received).body).toMatchObject({ type: "studio.receipt", status: "completed", result });
 		}
+		const turns = [
+			{ question: "describe", answer: "a", images: [{ type: "image", mimeType: "image/png", data: "YWJj" }] },
+		];
+		Object.assign(runtime.services, {
+			upgrade: { execute: async ({ topicId }: { topicId: string }) => ({ topicId, turns }) },
+		});
+		// Values from the sampling editor are checked once by the Runtime. A rejected edit
+		// is recoverable on this same connection, like a failed service call.
+		const invalid = receiveFrame(socket);
+		socket.write(
+			encodeStudioFrame("sampling", 7, {
+				type: "studio.request",
+				requestId: "sampling",
+				runtimeEpoch: 7,
+				operation: { kind: "session.sampling.set", sessionId: "session-test", parameter: "topP", value: 2 },
+			}),
+		);
+		expect((await invalid).body).toMatchObject({
+			requestId: "sampling",
+			type: "studio.receipt",
+			status: "rejected",
+			error: { code: "INVALID_ARGUMENT" },
+		});
+		const topic = receiveFrame(socket);
+		socket.write(
+			encodeStudioFrame("topic-view", 7, {
+				type: "studio.request",
+				requestId: "topic-view",
+				runtimeEpoch: 7,
+				operation: {
+					kind: "runtime.views.workbenchRead",
+					sessionId: "session-test",
+					read: { kind: "btw.history.read", topicId: "topic" },
+				},
+			}),
+		);
+		expect((await topic).body).toMatchObject({
+			type: "studio.receipt",
+			status: "completed",
+			result: { topicId: "topic", turns },
+		});
+		// A legacy reader never negotiates reply parts. Its next read must still work.
+		Object.assign(runtime.services.workbench, { execute: async () => ({ presets: ["x".repeat(1_048_576)] }) });
+		const oversized = receiveFrame(socket);
+		socket.write(
+			encodeStudioFrame("large-view", 7, {
+				type: "studio.request",
+				requestId: "large-view",
+				runtimeEpoch: 7,
+				operation: {
+					kind: "runtime.views.workbenchRead",
+					sessionId: "session-test",
+					read: { kind: "models.presets.list", sessionId: "session-test" },
+				},
+			}),
+		);
+		expect((await oversized).body).toMatchObject({
+			type: "studio.receipt",
+			requestId: "large-view",
+			status: "outcome_unknown",
+			error: { code: "OUTCOME_UNKNOWN", retryable: false },
+		});
 		const rejected = receiveFrame(socket);
 		socket.write(
 			encodeStudioFrame("stale-view", 7, {

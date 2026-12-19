@@ -217,8 +217,14 @@ describe("WP-041 Studio Remote Extension UI", () => {
 						await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
 					}
 					return cursor === "private-cursor"
-						? { items: [{ label: "Issue 12", value: selected, icon: "file" }] }
-						: { items: [{ label: "Another issue", value: { privateId: "other" } }], next: "private-cursor" };
+						? { items: [{ label: "Issue 12", value: selected, icon: "file", description: "Backend" }] }
+						: {
+								items: [
+									{ label: "Another issue", value: { privateId: "other" } },
+									{ label: "Issue 12", value: { privateId: "duplicate" } },
+								],
+								next: "private-cursor",
+							};
 				},
 			});
 			const pending = port.pending()!;
@@ -241,6 +247,39 @@ describe("WP-041 Studio Remote Extension UI", () => {
 			expect(await choice).toBe(selected);
 		} finally {
 			setStudioThreadInteraction(undefined);
+			gateway.unbind(port);
+		}
+	});
+
+	test("stale search choices keep the dialog open and direct choices survive an unavailable backend", async () => {
+		const { port, gateway } = fixture();
+		try {
+			const choice = gateway.searchSelect("review", "Choose an issue", {
+				direct: query => (query === "#42" ? [{ label: "Issue 42", value: 42 }] : []),
+				search: async query => {
+					if (query === "#42") throw new Error("Service offline");
+					return { items: [{ label: "Issue 7", value: 7 }] };
+				},
+			});
+			const pending = port.pending()!;
+			const request = {
+				kind: "interaction.search.read",
+				sessionId: "s",
+				interactionId: pending.request.interactionId,
+				leaseGeneration: pending.leaseGeneration,
+				query: "",
+			} as const;
+			const initial = await gateway.readSearch(request);
+			const next = await gateway.readSearch({ ...request, query: "different" });
+			expect(() => respond(port, initial.options[0]!.id)).toThrow();
+			expect(port.pending()?.request.interactionId).toBe(pending.request.interactionId);
+			expect(next.options[0]!.label).toBe("Issue 7");
+			const direct = await gateway.readSearch({ ...request, query: "#42" });
+			expect(direct.options[0]!.label).toBe("Issue 42");
+			expect(direct.searchFailed).toBe(true);
+			respond(port, direct.options[0]!.id);
+			expect(await choice).toBe(42);
+		} finally {
 			gateway.unbind(port);
 		}
 	});

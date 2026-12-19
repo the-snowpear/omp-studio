@@ -109,7 +109,7 @@ async function formatter() {
 
 // Keep shared runtime values explicit. Other constants used only in types become type aliases.
 const sharedConstants = new Map([
-  ["protocol.ts", /^STUDIO_RUNTIME_READY_TIMEOUT_MS$/u],
+  ["protocol.ts", /^STUDIO_(?:RUNTIME_READY_TIMEOUT_MS|REPLY_LIMITS)$/u],
   ["state.ts", /^SESSION_THINKING_(LEVELS|SELECTORS)$/u],
   ["feature-settings.ts", /^FEATURE_SETTING_KEYS$/u],
   ["conversation.ts", /^(?:CONVERSATION_LIMITS|CONTENT_PARTS|READ_BLOCK_.*_ENCODED_BYTES)$/u],

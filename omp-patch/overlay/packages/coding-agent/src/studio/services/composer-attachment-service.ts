@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { audioMimeForPath, isAudioPath } from "../../utils/audio-preview";
 import { videoMimeForPath } from "../../utils/video";
 import { resolveLocalRoot, resolveLocalUrlToPath } from "../../internal-urls/local-protocol";
@@ -37,6 +37,7 @@ export async function resolveImportedMedia(session: Owner, uri?: string, audioOn
 }
 
 interface StagedUpload {
+	readonly sessionId: string;
 	readonly tempPath: string;
 	readonly extension: string;
 	bytes: number;
@@ -87,6 +88,7 @@ export class StudioComposerAttachments {
 	}
 
 	import(input: AttachmentImport): Promise<{ uri: string; path: string; pending?: boolean }> {
+		const sessionId = this.session.sessionId;
 		const result = this.#pending
 			.catch(() => {})
 			.then(() => {
@@ -95,19 +97,30 @@ export class StudioComposerAttachments {
 						"COMMAND_BLOCKED",
 						runtimeText("附件导入已关闭。", "Attachment imports are closed"),
 					);
-				return this.#import(input);
+				return this.#import(input, sessionId);
 			});
 		this.#pending = result;
 		return result;
 	}
 
-	async #import(input: AttachmentImport): Promise<{ uri: string; path: string; pending?: boolean }> {
+	async #import(
+		input: AttachmentImport,
+		sessionId: string,
+	): Promise<{ uri: string; path: string; pending?: boolean }> {
 		const root = resolveLocalRoot({
 			getArtifactsDir: () => this.session.sessionManager.getArtifactsDir(),
-			getSessionId: () => this.session.sessionId,
+			getSessionId: () => sessionId,
 		});
+		let staged = input.uploadId ? this.#staged.get(input.uploadId) : undefined;
+		if (
+			sessionId !== this.session.sessionId ||
+			(staged && (staged.sessionId !== sessionId || dirname(staged.tempPath) !== root))
+		)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("附件所属会话已变更。", "The attachment session changed."),
+			);
 		if (input.abort && input.uploadId) {
-			const staged = this.#staged.get(input.uploadId);
 			if (staged) {
 				this.#staged.delete(input.uploadId);
 				await rm(staged.tempPath, { force: true }).catch(() => {});
@@ -129,7 +142,6 @@ export class StudioComposerAttachments {
 			await writeFile(destination, bytes, { flag: "wx", mode: 0o600 });
 			return { uri: `local://${file}`, path: destination };
 		}
-		let staged = this.#staged.get(input.uploadId);
 		if (!staged) {
 			if (this.#staged.size >= MAX_STAGED_UPLOADS) {
 				throw new SessionControlError(
@@ -140,7 +152,7 @@ export class StudioComposerAttachments {
 			await mkdir(root, { recursive: true });
 			const tempPath = join(root, `.upload-${randomUUID()}.tmp`);
 			await writeFile(tempPath, Buffer.alloc(0), { flag: "wx", mode: 0o600 });
-			staged = { tempPath, extension, bytes: 0 };
+			staged = { sessionId, tempPath, extension, bytes: 0 };
 			this.#staged.set(input.uploadId, staged);
 		}
 		if (staged.bytes + bytes.byteLength > MAX_ATTACHMENT_BYTES) {

@@ -9,9 +9,10 @@ import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { emptySnapshot, type ComposerSnapshot } from "../composer/types";
 import { snapshotFromText } from "../composer/serialize";
+import { sendBtwQuestion } from "../composer/promptImages";
+import { readWorkbench } from "../workbenchRead";
 import { BtwPanel } from "./BtwPanel";
-import type { BtwSessionApi } from "./useBtwSession";
-import { invokeUpgrade } from "../runtimeUpgrade";
+import { btwInputServices, type BtwSessionApi } from "./useBtwSession";
 import type { SubagentBtwViewState } from "../conversation/subagentViewState";
 
 export function AgentBtwPane({ client, sessionId, agentId, available, visible = true, viewState, showTarget = true }: {
@@ -64,6 +65,7 @@ export function AgentBtwPane({ client, sessionId, agentId, available, visible = 
   const execute = useCallback(async (operation: AgentBtwOperation) => {
     if (!client) throw Error("Host unavailable");
     const { kind, ...input } = operation;
+    if (kind === "agent.btw.read") return readWorkbench(client, kind, input);
     const handle = await client.command(kind, input as never);
     return (await waitReceipt<{ result: AgentBtwState }>(client, handle.requestId)).result;
   }, [client]);
@@ -221,11 +223,17 @@ export function AgentBtwPane({ client, sessionId, agentId, available, visible = 
       setState(current => ({ ...current!, snapshot: { ephemeralId: "demo-child-" + now, topicId, question, text: answer, status: "completed", turnIndex: turns.length - 1 }, topics: [{ topicId, question: turns[0]!.question, status: "complete", updatedAt: now, turnCount: turns.length }, ...current!.topics.filter(item => item.topicId !== topicId)], turns }));
       setTopic(topicId); return true;
     }
-    if (!available || !sessionId || !binding.current || stopped.current) return false;
+    const target = binding.current;
+    if (!client || !available || !sessionId || !target || stopped.current) return false;
     const generation = epoch.current;
+    const currentSession = () => generation === epoch.current && target === binding.current ? sessionId : undefined;
+    let sent = false;
     action.current = true; setBusy(true); setError(undefined);
     try {
-      const result = await execute({ kind: "agent.btw.ask", sessionId, agentId, binding: binding.current, question: question.trim(), ...(topic ? { topicId: topic } : {}), ...(images?.length ? { images } : {}) });
+      const result = await sendBtwQuestion(client, question.trim(), images, currentSession, zh, message => {
+        sent = true;
+        return execute({ kind: "agent.btw.ask", sessionId, agentId, binding: target, ...(topic && { topicId: topic }), ...message });
+      });
       if (generation !== epoch.current) return false;
       setState(result); setTopic(result.snapshot?.topicId ?? topic); setLoading(false);
       if (result.snapshot?.status === "running" && availableRef.current && isShown() && !stopped.current) {
@@ -237,7 +245,7 @@ export function AgentBtwPane({ client, sessionId, agentId, available, visible = 
       }
       return true;
     } catch (cause) {
-      if (generation === epoch.current) { stopped.current = true; setError(hostErrorMessage(cause, zh ? "目标失效或回执不确定，请检查后重新打开" : "Target invalid or outcome uncertain; reopen it")); }
+      if (generation === epoch.current) { stopped.current = sent; setError(hostErrorMessage(cause, zh ? "目标失效或回执不确定，请检查后重新打开" : "Target invalid or outcome uncertain; reopen it")); }
       return false;
     } finally { if (generation === epoch.current) { action.current = false; setBusy(false); } }
   };
@@ -279,8 +287,7 @@ export function AgentBtwPane({ client, sessionId, agentId, available, visible = 
     canCopy: !!copyText, copy: async () => { try { await navigator.clipboard.writeText(copyText); setNotice(zh ? "已复制答案" : "Answer copied"); } catch { setError(zh ? "剪贴板不可用" : "Clipboard unavailable"); } },
     branch: async () => {}, dismissNotice: () => setNotice(undefined),
     draftScope: "agent-btw:" + agentId,
-    ...(!preview && client && available ? { resolveImagePaste: async (text: string) => (await invokeUpgrade(client, "btw.images.resolve", { text })).images } : {}),
-    ...(client && sessionId ? { dictation: { client, sessionId, available } } : {}),
+    ...(available && btwInputServices(client, sessionId, preview)),
   };
   const paneVisible = visible && docVisible && (preview || available || rootRef.current?.closest("[hidden]") === null);
   return <section ref={rootRef} className="btw-child-pane" aria-label={zh ? "子代理 BTW" : "Child agent BTW"}>

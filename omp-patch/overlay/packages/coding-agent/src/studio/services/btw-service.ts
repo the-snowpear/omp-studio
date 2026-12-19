@@ -163,10 +163,19 @@ export class StudioBtwService {
 		}
 	}
 
+	#assertSession(sessionId: string): void {
+		if (this.session.sessionManager.getSessionId() !== sessionId)
+			throw new StudioBtwError(
+				"INTERACTION_STALE",
+				runtimeText("会话已切换，请重新打开话题。", "The session changed. Reopen the BTW topic."),
+			);
+	}
+
 	async #historyStore(fresh = false): Promise<BtwHistoryStore> {
 		const sessionId = this.session.sessionManager.getSessionId();
 		const artifacts = this.session.sessionManager.getArtifactsDir?.() ?? undefined;
 		await this.flush();
+		this.#assertSession(sessionId);
 		if (this.#storeSession === sessionId && this.#storeArtifacts === artifacts) {
 			if (this.#storePromise) return this.#storePromise;
 			if (this.#store && (!fresh || this.#isRunning() || artifacts === undefined)) return this.#store;
@@ -191,10 +200,12 @@ export class StudioBtwService {
 	}
 
 	async historyList(): Promise<{ sessionId: string; topics: BtwTopicSummary[] }> {
+		const sessionId = this.session.sessionManager.getSessionId();
 		const store = await this.#historyStore(true);
 		await this.flush();
+		this.#assertSession(sessionId);
 		return {
-			sessionId: this.session.sessionManager.getSessionId(),
+			sessionId,
 			topics: [...store.getRecords()]
 				.sort((a, b) => b.updatedAt - a.updatedAt)
 				.map(record => {
@@ -215,8 +226,9 @@ export class StudioBtwService {
 		const sessionId = this.session.sessionManager.getSessionId();
 		const store = await this.#historyStore(true);
 		await this.flush();
+		this.#assertSession(sessionId);
 		const record = store.getRecords().find(record => record.id === topicId);
-		if (!record || this.session.sessionManager.getSessionId() !== sessionId)
+		if (!record)
 			throw new StudioBtwError(
 				"INTERACTION_STALE",
 				runtimeText("该旁路话题已不可用。", "This BTW topic is no longer available."),
@@ -297,7 +309,8 @@ export class StudioBtwService {
 	async followUp(topicId: string, question: string, images?: ImageContent[]) {
 		if (this.#isRunning()) throw new StudioBtwError("BUSY_STREAMING", "A BTW answer is running");
 		if (!question.trim()) throw new StudioBtwError("INVALID_ARGUMENT", "Invalid BTW question");
-		const { record: prior } = await this.#readTopic(topicId);
+		const { sessionId, record: prior } = await this.#readTopic(topicId);
+		this.#assertSession(sessionId);
 		if (this.#isRunning() || getBtwLatestTurn(prior).status === "running")
 			throw new StudioBtwError("BUSY_STREAMING", "This BTW topic is still running");
 		const { ephemeralId, status } = this.#start({ question: question.trim(), images }, prior);
@@ -608,12 +621,13 @@ export class StudioBtwService {
 		};
 		change("sending");
 		entry.pending = (async () => {
-			const saved = (await this.#historyStore(true)).getRecords().find(record => record.id === entry.topicId);
-			if (!saved || getBtwTurns(saved).length - 1 !== entry.turn)
+			const { record: saved } = await this.#readTopic(entry.topicId);
+			this.#assertSession(entry.sessionId);
+			if (getBtwTurns(saved).length - 1 !== entry.turn)
 				throw new StudioBtwError("INTERACTION_STALE", "A newer follow-up replaced this injection");
-			const current = this.#current?.ephemeralId === entry.ephemeralId ? this.#current : undefined;
+			const images = getBtwLatestTurn(saved).images;
 			signal?.throwIfAborted();
-			await send(entry.value.text, entry.sessionId, current?.images, signal);
+			await send(entry.value.text, entry.sessionId, images?.slice(), signal);
 			change("sent");
 			return { sent: true as const };
 		})()
@@ -638,12 +652,14 @@ export class StudioBtwService {
 	async #run(record: StudioBtwRecord): Promise<void> {
 		try {
 			await this.session.sessionManager.ensureOnDisk();
+			this.#assertSession(record.originalSessionId);
 			const store = await this.#historyStore();
 			await this.#save(record, store);
 			if (record.abortController.signal.aborted || record.status !== "running") {
 				await this.#save(record, store);
 				return;
 			}
+			this.#assertSession(record.originalSessionId);
 			const result = await runBtwTurn(this.session, {
 				inject: record.injectEnabled,
 				working: record.span !== undefined,

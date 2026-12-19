@@ -78,7 +78,7 @@ import {
 import { useSlashMenu } from "./useSlashMenu";
 import { ImageAnnotatorModal } from "./ImageAnnotatorModal";
 import { ImagePreview, type ImagePreviewSubject } from "./ImagePreview";
-import { inputMode } from "./inputMode";
+import { hasCommandPrefix, inputMode } from "./inputMode";
 import { MentionMenu } from "./MentionMenu";
 import { DialogFileMenu } from "./DialogFiles";
 import { CompletionList } from "./CompletionList";
@@ -203,7 +203,7 @@ type PasteSnapshot = {
 
 function snapshotOf(editor: HTMLElement, images: Map<string, PromptImage>): ComposerSnapshot {
   const snapshot = snapshotFromDoc(readDoc(editor, images));
-  if (!editor.hasAttribute("data-literal") || !snapshot.text.trimStart().startsWith("/")) return snapshot;
+  if (!editor.hasAttribute("data-literal") || !hasCommandPrefix(snapshot.text)) return snapshot;
   return { ...snapshot, doc: { ...snapshot.doc, literal: true } };
 }
 
@@ -1953,7 +1953,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       const first = event.currentTarget.firstChild;
       if (selection?.isCollapsed && first?.nodeType === Node.TEXT_NODE && first === selection.anchorNode) {
         const text = first as Text;
-        const mode = inputMode(text.data, sessionKind);
+        const mode = !event.currentTarget.hasAttribute("data-literal") && inputMode(text.data, sessionKind);
         const offset = selection.anchorOffset;
         if (mode && offset <= mode.prefix.length + 1 && !text.data.slice(mode.prefix.length, offset).trim()) {
           event.preventDefault();

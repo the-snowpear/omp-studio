@@ -21,6 +21,17 @@ it("preview child BTW and composition keys never reach Host",async()=>{
  const input=typeDraft("子任务问题");fireEvent.keyDown(input,{key:"Enter",isComposing:true});expect(screen.queryByText(/演示：本话题/)).toBeNull();
  fireEvent.click(screen.getByRole("button",{name:"发送"}));expect(await screen.findByText(/演示：本话题/)).toBeTruthy();expect(client.command).not.toHaveBeenCalled();
 });
+it("loads child BTW outside command history when the current runtime supports BTW views", async () => {
+  const query = vi.fn(async () => ({ ...agentBtwPreview("child-a"), binding: "child" }));
+  const client = {
+    query, command: vi.fn(),
+    getState: () => ({ connection: { capabilityManifest: { capabilities: [{ id: "runtime.views.workbenchRead", version: 2, grade: "stable" }] } } }),
+  } as unknown as StudioClient;
+  mount(client);
+  await screen.findByText(/demo-child-session/);
+  expect(query).toHaveBeenCalledWith("agent.btw.read", { sessionId: "main", agentId: "child-a" });
+  expect(client.command).not.toHaveBeenCalled();
+});
 it("pins child commands to the returned binding and stops after an uncertain receipt without main fallback",async()=>{
  const command=vi.fn(async(kind:string)=>{if(kind==="agent.btw.ask")throw Error("outcome unknown");return {requestId:"read"};});
  const client={command,subscribe:(_filter:unknown,callback:(value:unknown)=>void)=>{queueMicrotask(()=>callback({kind:"command.receipt",receipt:{requestId:"read",status:"completed",result:{result:{...agentBtwPreview("child-a"),binding:"native-binding"}}}}));return ()=>{};}} as unknown as StudioClient;

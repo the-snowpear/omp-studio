@@ -269,6 +269,8 @@ export type ConversationMessageItem = {
   atomReferences?: ConversationAtomReferences;
   excludeFromContext?: boolean;
   asyncNotify?: boolean;
+  /** Native prompt time in ms. Null excludes agent-attributed prompts. Missing on older projections. */
+  turnStartedAt?: number | null;
   /** A request routed into this session by a side conversation. */
   forwardedBy?: "btw" | "live";
   liveNotice?: LiveNotice;

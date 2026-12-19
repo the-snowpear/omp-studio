@@ -35,6 +35,16 @@ type ContractType_STUDIO_PROTOCOL_VERSION = 1;
 /** Cold executable launch, Bridge negotiation and initial state. Per-socket authentication has its own deadline. */
 export const STUDIO_RUNTIME_READY_TIMEOUT_MS = 40000;
 
+/** Only authenticated, negotiated replies can span frames. Allow one 64 MiB image batch plus Base64 and metadata. */
+export const STUDIO_REPLY_LIMITS = { partBytes: 512 * 1024, maxBytes: 96 * 1024 * 1024 } as const;
+
+export interface StudioReplyPart {
+	type: "studio.reply.part";
+	offset: number;
+	data: string;
+	final: boolean;
+}
+
 export interface StudioHelloRequest {
 	type: "studio.hello";
 	requestId: RequestId;

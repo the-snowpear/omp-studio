@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import type { StudioClient, CommandName, CommandInput, UpgradeOperation, UpgradeResultMap } from "@omp-studio/client-contract";
 import { waitReceipt } from "./hostError";
+import { isWorkbenchViewKind } from "@omp-studio/studio-protocol";
+import { readWorkbench } from "./workbenchRead";
 export async function invokeUpgrade<K extends UpgradeOperation["kind"]>(
  client: StudioClient, kind: K, input: CommandInput<K>,
 ): Promise<UpgradeResultMap[K]> {
+ if (isWorkbenchViewKind(kind)) return readWorkbench(client, kind, input as never) as Promise<UpgradeResultMap[K]>;
  const accepted = await client.command(kind, input as never);
  const outcome = await waitReceipt<{ snapshot: unknown; result: UpgradeResultMap[K] }>(client, accepted.requestId);
  return outcome.result;
