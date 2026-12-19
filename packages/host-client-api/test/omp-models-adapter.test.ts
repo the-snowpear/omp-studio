@@ -10,9 +10,11 @@ import { join } from "node:path";
 import {
   clampRoleThinking,
   parseCacheThinkingEfforts,
+  providerModelYamlNode,
   roleThinkingControl,
 } from "@omp-studio/client-contract";
 import {
+  applyOverrideToCatalog,
   authProbeUrl,
   availableFromCacheModel,
   availableFromCatalogEntry,
@@ -119,6 +121,40 @@ test("editing a discovered model preserves audio input on disk and in overrides"
     assert.deepEqual(config.models[0].input, ["text", "audio"]);
     assert.deepEqual(config.modelOverrides.remote.input, ["text", "image", "audio"]);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("sparse model overrides preserve omitted input modalities and providerModelYamlNode respects top-level audio", () => {
+  const visionModel = {
+    id: "vision-base",
+    name: "Vision Base",
+    selector: "gateway/vision-base",
+    image: true,
+    reasoning: false,
+    tools: true,
+    status: "available" as const,
+    source: "catalog" as const,
+    input: ["text", "image"] as const,
+  };
+  const withAudio = applyOverrideToCatalog(visionModel, { audio: true });
+  assert.equal(withAudio.image, true);
+  assert.equal(withAudio.audio, true);
+  assert.deepEqual(withAudio.input, ["text", "image", "audio"]);
+
+  const audioModel = { ...visionModel, id: "audio-base", image: false, audio: true, input: ["text", "audio"] as const };
+  const withImage = applyOverrideToCatalog(audioModel, { image: true });
+  assert.equal(withImage.image, true);
+  assert.equal(withImage.audio, true);
+  assert.deepEqual(withImage.input, ["text", "image", "audio"]);
+
+  const fromInputOnly = applyOverrideToCatalog({ ...visionModel, image: false, input: ["text", "audio"] as const }, { image: true });
+  assert.equal(fromInputOnly.image, true);
+  assert.equal(fromInputOnly.audio, true);
+  assert.deepEqual(fromInputOnly.input, ["text", "image", "audio"]);
+
+  const yamlRow = providerModelYamlNode({ id: "voice-top", image: true, audio: true }, undefined);
+  assert.deepEqual(yamlRow.input, ["text", "image", "audio"]);
+  const audioOnlyRow = providerModelYamlNode({ id: "audio-top", audio: true }, undefined);
+  assert.deepEqual(audioOnlyRow.input, ["text", "audio"]);
 });
 
 test("only the Runtime snapshot authorizes configured models and invalid saved roles are not reassigned", async () => {

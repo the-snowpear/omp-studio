@@ -1,5 +1,5 @@
 import { LiveUsage } from "./LiveUsage";
-import { openWebRtcCapture } from "./webrtcCapture";
+import { LiveCaptureError, openWebRtcCapture, type LiveCaptureFaultCode } from "./webrtcCapture";
 import { AppSelect } from "../AppSelect";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import "./liveAudio.css";
@@ -25,6 +25,14 @@ const LIVE_AUDIO_ERRORS = {
   mute: ["静音操作失败", "Mute failed"],
   save: ["无法保存设置", "Could not save settings"],
 } satisfies Readonly<Record<string, readonly [string, string]>>;
+const LIVE_CAPTURE_FAULTS = {
+  playback_failed: ["无法开始播放音频", "Audio playback could not start"],
+  disconnected: ["实时语音连接已断开", "Live audio disconnected"],
+  microphone_disconnected: ["麦克风已断开", "Microphone disconnected"],
+  connection_failed: ["实时语音连接失败", "Live audio connection failed"],
+  connection_timed_out: ["实时语音连接超时", "Live audio connection timed out"],
+  connection_cancelled: ["实时语音已取消", "Live audio cancelled"],
+} satisfies Readonly<Record<LiveCaptureFaultCode, readonly [string, string]>>;
 type LiveAudioErrorKind = keyof typeof LIVE_AUDIO_ERRORS;
 class LocalLiveAudioError extends Error {
   constructor(readonly kind: LiveAudioErrorKind) { super(kind); }
@@ -49,10 +57,12 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
   const [review, setReview] = useState(false);
   const [pending, setPending] = useState<"start" | "mute" | "save">();
   const busy = !!pending;
-  const [error, setError] = useState<string | { cause: unknown; kind: LiveAudioErrorKind }>(""); const [micDenied, setMicDenied] = useState(false);
+  const [error, setError] = useState<string | { cause: unknown; kind: LiveAudioErrorKind } | { fault: LiveCaptureFaultCode }>(""); const [micDenied, setMicDenied] = useState(false);
   const generation = useRef(0); const lock = useRef(false); const capture = useRef<{ stop(): void | Promise<LiveAudioState | undefined>; setMuted?(muted: boolean): void } | undefined>(undefined); const abort = useRef<AbortController | undefined>(undefined); const audioId = useRef<string | undefined>(undefined); const confirm = useRef<HTMLButtonElement>(null);
   const zhRef = useRef(zh); zhRef.current = zh;
-  const errorMessage = typeof error === "string" ? error : hostErrorMessage(error.cause, t(...LIVE_AUDIO_ERRORS[error.kind]));
+  const errorMessage = typeof error === "string" ? error
+    : "fault" in error ? t(...LIVE_CAPTURE_FAULTS[error.fault])
+    : hostErrorMessage(error.cause, t(...LIVE_AUDIO_ERRORS[error.kind]));
   const desktop = !remote && !!globalThis.ompStudioChrome?.attachLiveAudio && !!navigator.mediaDevices?.getUserMedia;
   const useWebRtc = preview || webrtcAvailable;
   const supported = useWebRtc || desktop;
@@ -157,7 +167,7 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
     };
     timer = setTimeout(() => void poll(), 1000);
     return () => { alive = false; if (timer !== undefined) clearTimeout(timer); };
-  }, [preview, enabled, active, state?.muted, sessionId, invoke, release, stop]);
+  }, [preview, enabled, active, sessionId, invoke, release, stop]);
   useEffect(() => { if (review) confirm.current?.focus(); }, [review]);
   const start = async () => {
     if (lock.current || startDisabled) return;
@@ -173,10 +183,10 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
     }
     if (epoch !== generation.current) return;
     const controller = new AbortController(); abort.current = controller;
-    const onFault = (message: string) => {
+    const onFault = (message: string, code?: LiveCaptureFaultCode) => {
       if (epoch !== generation.current) return;
       stop();
-      setError(message);
+      setError(code ? { fault: code } : message);
     };
     try {
       if (useWebRtc) {
@@ -207,7 +217,10 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
       const cancelled = controller.signal.aborted;
       if (epoch === generation.current) {
         release();
-        if (!cancelled) setError({ cause: cause instanceof LocalLiveAudioError ? undefined : cause, kind: cause instanceof LocalLiveAudioError ? cause.kind : "start" });
+        if (!cancelled) {
+          if (cause instanceof LiveCaptureError) setError({ fault: cause.code });
+          else setError({ cause: cause instanceof LocalLiveAudioError ? undefined : cause, kind: cause instanceof LocalLiveAudioError ? cause.kind : "start" });
+        }
       }
     }
     finally { if (epoch === generation.current) { setPending(undefined); lock.current = false; } }
@@ -217,7 +230,7 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
   const unsavedConnection = (endpointDraft ?? state?.endpoint ?? "") !== (state?.endpoint ?? "") ||
     (state?.provider !== undefined && provider !== state.provider) || !!keyDraft;
   const startDisabled = !enabled || !state?.available || busy || active || unsavedConnection;
-  const saveDisabled = !visible || (!preview && !available) || !state || busy || active;
+  const saveDisabled = !visible || (!preview && (!available || !sessionId)) || !state || busy || active;
   const ownsCall = preview || !!audioId.current;
   const toggleMute = async () => {
     if (!state || lock.current) return;

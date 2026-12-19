@@ -4,8 +4,9 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import { UserContentView } from "../content";
 import { I18nProvider } from "../i18n";
 import { AttachmentPlayerProvider } from "./AttachmentPlayer";
+import { readMediaBlob } from "./readMediaBlob";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("loads a sent recording only on click and revokes playback when its conversation changes", async () => {
   const uri = "local://attachment-1d183062-a93e-433a-8977-bafef43ccdd1.wav";
@@ -29,4 +30,23 @@ it("loads a sent recording only on click and revokes playback when its conversat
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(revokeObjectURL).toHaveBeenCalledWith("blob:test-recording");
   expect(query).toHaveBeenCalledOnce();
+});
+
+it("aborts cleanly during pending polling and rejects non-advancing offsets", async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const load = vi.fn(async () => ({ pending: true as const }));
+  const pending = readMediaBlob(load, controller.signal);
+  const aborted = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  controller.abort();
+  await aborted;
+
+  await expect(readMediaBlob(async () => ({ data: btoa("ab"), next: 0 }), new AbortController().signal))
+    .rejects.toThrow("Invalid media chunk offset");
+
+  const stuck = readMediaBlob(async () => ({ pending: true }), new AbortController().signal);
+  const timedOut = expect(stuck).rejects.toThrow("Media attachment timed out");
+  for (let i = 0; i < 245; i++) await vi.advanceTimersByTimeAsync(500);
+  await timedOut;
 });

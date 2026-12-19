@@ -16,7 +16,9 @@ import {
 	StudioFrameDecoder,
 	type StudioHelloResponse,
 	type StudioSnapshotResponse,
+	writeStudioReply,
 } from "@oh-my-pi/pi-coding-agent/studio/bridge-protocol";
+import { STUDIO_REPLY_LIMITS } from "../src/studio/generated/contracts/protocol";
 import { StudioBridgeServer } from "@oh-my-pi/pi-coding-agent/studio/bridge-server";
 import type { ComputerWorkspaceChange } from "../src/studio/computer-workspace-protocol";
 import type { SessionWorktreeOperation } from "../src/studio/session-worktrees-protocol";
@@ -712,6 +714,59 @@ describe("WP-011 Studio Bridge runtime server", () => {
 			result: { revision: 99 },
 		});
 	});
+	test("writeStudioReply falls back to outcome_unknown above maxBytes and stops when the socket closes mid-reply", () => {
+		const oversizedFrames: Buffer[] = [];
+		writeStudioReply(
+			"oversized-parts",
+			7,
+			{
+				type: "studio.receipt",
+				requestId: "oversized-parts",
+				runtimeEpoch: 7,
+				stateVersion: 1,
+				status: "completed",
+				result: { payload: "x".repeat(STUDIO_REPLY_LIMITS.maxBytes) },
+			},
+			true,
+			frame => {
+				oversizedFrames.push(frame);
+				return true;
+			},
+		);
+		expect(oversizedFrames).toHaveLength(1);
+		const decoder = new StudioFrameDecoder();
+		const [decoded] = decoder.push(oversizedFrames[0]!);
+		expect(decoded?.body).toMatchObject({
+			type: "studio.receipt",
+			requestId: "oversized-parts",
+			status: "outcome_unknown",
+			error: { code: "OUTCOME_UNKNOWN", retryable: false },
+		});
+		expect(decoded).toBeDefined();
+		const body = decoded!.body as Record<string, unknown>;
+		expect("result" in body).toBe(false);
+
+		const partialFrames: Buffer[] = [];
+		writeStudioReply(
+			"aborted-parts",
+			7,
+			{
+				type: "studio.receipt",
+				requestId: "aborted-parts",
+				runtimeEpoch: 7,
+				stateVersion: 1,
+				status: "completed",
+				result: { payload: "y".repeat(STUDIO_REPLY_LIMITS.partBytes * 3) },
+			},
+			true,
+			frame => {
+				partialFrames.push(frame);
+				return false;
+			},
+		);
+		expect(partialFrames).toHaveLength(1);
+	});
+
 	test("authenticates hello, consumes the token file, and reports only implemented capability grade", async () => {
 		const fixture = await bridgeFixture();
 		const server = new StudioBridgeServer(fixture.endpoint, fixture.tokenFile, {

@@ -107,9 +107,16 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
     });
 
   await t.test("a stopping Host still releases conversation views but refuses to open new ones", async t => {
+    const { StudioHostClientFacade } = await import("@omp-studio/host-client-api");
     const { startSharedHost } = await import("../src/web/daemon.js");
     const host = await startSharedHost({ ...launch, desktopPid: process.pid });
     t.after(() => host.close());
+    const originalClose = StudioHostClientFacade.prototype.close;
+    let closedViews = 0;
+    t.mock.method(StudioHostClientFacade.prototype, "close", async function (this: InstanceType<typeof StudioHostClientFacade>) {
+      closedViews++;
+      return originalClose.call(this);
+    });
     const client = new SharedHostConnection(await connectLocalChannel(state));
     try {
       await client.initialize();
@@ -118,6 +125,9 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
       await host.prepareStop({ force: true });
       await assert.rejects(client.call("context.open", scope), /stopping|正在停止/u);
       await client.call("context.close", undefined, contextId);
+      assert.equal(closedViews, 1);
+      await client.call("context.close", undefined, contextId);
+      assert.equal(closedViews, 1);
     } finally { await client.close(); }
   });
 

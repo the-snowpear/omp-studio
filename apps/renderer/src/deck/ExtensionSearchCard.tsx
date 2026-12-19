@@ -53,7 +53,17 @@ export function SearchPicker({ title, search, read, disabled, retryNote, onSelec
     try {
       const result = await read(query.trim(), more);
       if (generation !== sequence.current) return;
-      setPage(old => more ? { more: result.more, options: [...old.options, ...result.options] } : result);
+      setPage(old => {
+        if (!more) return result;
+        const seen = new Set(old.options.map(option => option.id));
+        const options = [...old.options];
+        for (const option of result.options) {
+          if (seen.has(option.id)) continue;
+          seen.add(option.id);
+          options.push(option);
+        }
+        return { more: result.more, options };
+      });
     } catch (cause) {
       if (generation === sequence.current) setError(cause);
     } finally {

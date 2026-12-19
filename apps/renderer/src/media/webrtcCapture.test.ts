@@ -51,7 +51,7 @@ it("owns microphone tracks in the browser, tolerates brief ICE disconnects, and 
   capture.stop();
   expect(f.track.stop).toHaveBeenCalledOnce(); expect(f.peer().close).toHaveBeenCalledOnce();
   expect(f.query.mock.calls.filter(([kind]) => kind === "live.webrtc.release")).toHaveLength(1);
-  expect(f.fault).toHaveBeenCalledWith("Live audio disconnected");
+  expect(f.fault).toHaveBeenCalledWith("Live audio disconnected", "disconnected");
 });
 
 it("uses the selected microphone, output and processing settings on the calling device", async () => {
@@ -82,4 +82,28 @@ it("cancellation during SDP negotiation releases its allocated id and ignores th
   answer({ audioId: "call", sdpAnswer: "late", state: {} }); await rejected;
   expect(f.query).toHaveBeenCalledWith("live.webrtc.release", { sessionId: "session", audioId: "call" });
   expect(f.peer().setRemoteDescription).not.toHaveBeenCalled(); expect(f.track.stop).toHaveBeenCalledOnce();
+});
+
+it("emits structured fault codes for playback failure and microphone disconnect", async () => {
+  const f = fixture();
+  vi.stubGlobal("Audio", class {
+    autoplay = false; srcObject: unknown; pause() {}
+    play() { return Promise.reject(new Error("autoplay blocked")); }
+  });
+  let onEnded!: () => void;
+  f.track.addEventListener.mockImplementation((event: string, cb: () => void) => {
+    if (event === "ended") onEnded = cb;
+  });
+  const capture = await openWebRtcCapture(f.options);
+  (f.peer().ontrack as (event: { streams: unknown[] }) => void)?.({ streams: [{}] });
+  await vi.waitFor(() => expect(f.fault).toHaveBeenCalledWith("Audio playback could not start", "playback_failed"));
+
+  const f2 = fixture();
+  f2.track.addEventListener.mockImplementation((event: string, cb: () => void) => {
+    if (event === "ended") onEnded = cb;
+  });
+  await openWebRtcCapture(f2.options);
+  onEnded();
+  expect(f2.fault).toHaveBeenCalledWith("Microphone disconnected", "microphone_disconnected");
+  capture.stop();
 });

@@ -49,7 +49,7 @@ export function loadRuntimeSkills(client: StudioClient, sessionId: string): Prom
   return value;
 }
 
-function uniqueLegacySkill<T extends Pick<SkillPreview, "name" | "scope">>(
+function uniqueLegacySkill<T extends { name: string; scope?: string | undefined }>(
   skill: RuntimeSkillIdentity,
   rows: readonly T[],
 ): T | undefined {
@@ -90,12 +90,13 @@ export function mergeRuntimeSkills(
   const configured = model.skills.map(skillToPreview);
   const byFile = new Map(configured.flatMap(row => row.fileId ? [[row.fileId, row] as const] : []));
   const legacy = byFile.size === 0;
+  const legacyIdentities = legacy ? identities.filter(item => !item.conflict && !item.learned) : [];
   const runtimeOnly: SkillPreview[] = [];
   for (const identity of identities) {
     let row: SkillPreview | undefined;
     if (legacy) {
       const match = uniqueLegacySkill(identity, configured);
-      if (match && !match.loaded) row = match;
+      if (match && !match.loaded && uniqueLegacySkill(identity, legacyIdentities)) row = match;
     } else if (identity.path) {
       const fileId = skillFileId(identity.path);
       row = byFile.get(fileId);

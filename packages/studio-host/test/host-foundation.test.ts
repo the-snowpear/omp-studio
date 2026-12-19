@@ -8,6 +8,7 @@ import { EventEmitter, once } from "node:events";
 import type { ChildProcess, spawn } from "node:child_process";
 import { test } from "node:test";
 import {
+  FrameCodecError,
   FrameDecoder,
   STUDIO_REPLY_LIMITS,
   encodeFrame,
@@ -37,6 +38,7 @@ import type {
   WorkspaceId,
 } from "@omp-studio/studio-protocol";
 import { BtwEventFanout } from "../src/btw-events.js";
+import { BridgeReplyDecoder } from "../src/bridge-replies.js";
 import { TelemetryEventFanout } from "../src/telemetry-events.js";
 import {
   CommandArbiter,
@@ -1223,15 +1225,31 @@ test("WP-011 reconnect uses a fresh challenge and requires the same runtime iden
 
 // Time recovery from the operation that introduces the gap. On Windows, opening
 // the test pipe can itself take the entire recovery budget during a parallel run.
-function waitForRecoveredSnapshot(client: StudioBridgeClient, controller: StudioRuntimeSessionController, version: number) {
+function waitForRecoveredSnapshot(
+  t: { after(fn: () => void): void },
+  client: StudioBridgeClient,
+  controller: StudioRuntimeSessionController,
+  version: number,
+) {
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Snapshot ${version} did not recover (${client.state})`)), 2_000);
-    const unsubscribe = controller.onPublication(({ snapshot }) => {
-      if (client.state !== "ready" || snapshot.stateVersion !== version) return;
+    let settled = false;
+    let unsubscribe = () => {};
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       unsubscribe();
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Snapshot ${version} did not recover (${client.state})`));
+    }, 2_000);
+    unsubscribe = controller.onPublication(({ snapshot }) => {
+      if (client.state !== "ready" || snapshot.stateVersion !== version) return;
+      cleanup();
       resolve();
     });
+    t.after(cleanup);
   });
 }
 
@@ -1281,7 +1299,7 @@ for (const recovery of ["split live receipt", "snapshot receipt tail"] as const)
     await client.connect();
     await controller.refresh();
     const [, completed] = await Promise.all([
-      waitForRecoveredSnapshot(client, controller, 2),
+      waitForRecoveredSnapshot(t, client, controller, 2),
       controller.invoke(request({ kind: "core.prompt", text: "keep working" }, "gap-held")),
     ]);
     assert.equal(completed.status, "completed");
@@ -1315,7 +1333,7 @@ test("another gap behind a recovery snapshot starts a subsequent refresh", async
   const controller = new StudioRuntimeSessionController(client, new CommandLedger());
   t.after(async () => { controller.dispose(); client.close(); await bridge.close(); });
   await client.connect();
-  await Promise.all([waitForRecoveredSnapshot(client, controller, 4), controller.refresh()]);
+  await Promise.all([waitForRecoveredSnapshot(t, client, controller, 4), controller.refresh()]);
   assert.equal(snapshots, 3);
   assert.equal(client.state, "ready");
 });
@@ -2657,5 +2675,74 @@ test("Computer stop and observation can run while the session is streaming", asy
     { kind: "computer.frame.capture", sessionId: "session-1", leaseId: "lease-1", targetId: "display-1" },
   ] as const) {
     assert.equal(await arbiter.run(request(operation), () => "executed"), "executed");
+  }
+});
+
+test("BridgeReplyDecoder rejects interrupted, mismatched, and oversized reply parts", () => {
+  const fullData = Buffer.alloc(STUDIO_REPLY_LIMITS.partBytes, 0x61).toString("base64");
+  const makeDecoder = () => {
+    const decoder = new BridgeReplyDecoder();
+    decoder.replyParts = true;
+    return decoder;
+  };
+  const part = (frameId: string, runtimeEpoch: number, offset: number, data: string, final: boolean) =>
+    encodeFrame(frameId, runtimeEpoch as RuntimeEpoch, { type: "studio.reply.part", offset, data, final });
+
+  // Interrupted reply by a non-part frame.
+  {
+    const decoder = makeDecoder();
+    assert.deepEqual(decoder.push(part("reply-1", 1, 0, fullData, false)), []);
+    assert.throws(
+      () => decoder.push(encodeFrame("other", 1 as RuntimeEpoch, { type: "studio.event", event: { kind: "runtime.ready" } })),
+      error => error instanceof FrameCodecError && /Interrupted Studio reply/u.test(error.message),
+    );
+  }
+  // Offset mismatch.
+  {
+    const decoder = makeDecoder();
+    assert.deepEqual(decoder.push(part("reply-1", 1, 0, fullData, false)), []);
+    assert.throws(
+      () => decoder.push(part("reply-1", 1, 1, Buffer.from("b").toString("base64"), true)),
+      error => error instanceof FrameCodecError && /Unexpected Studio reply part/u.test(error.message),
+    );
+  }
+  // Frame ID mismatch.
+  {
+    const decoder = makeDecoder();
+    assert.deepEqual(decoder.push(part("reply-1", 1, 0, fullData, false)), []);
+    assert.throws(
+      () => decoder.push(part("reply-2", 1, STUDIO_REPLY_LIMITS.partBytes, Buffer.from("b").toString("base64"), true)),
+      error => error instanceof FrameCodecError && /Unexpected Studio reply part/u.test(error.message),
+    );
+  }
+  // Runtime epoch mismatch.
+  {
+    const decoder = makeDecoder();
+    assert.deepEqual(decoder.push(part("reply-1", 1, 0, fullData, false)), []);
+    assert.throws(
+      () => decoder.push(part("reply-1", 2, STUDIO_REPLY_LIMITS.partBytes, Buffer.from("b").toString("base64"), true)),
+      error => error instanceof FrameCodecError && /Unexpected Studio reply part/u.test(error.message),
+    );
+  }
+  // Single part exceeding partBytes.
+  {
+    const decoder = makeDecoder();
+    const oversized = Buffer.alloc(STUDIO_REPLY_LIMITS.partBytes + 1, 0x61).toString("base64");
+    assert.throws(
+      () => decoder.push(part("reply-1", 1, 0, oversized, true)),
+      error => error instanceof FrameCodecError && /Invalid Studio reply length/u.test(error.message),
+    );
+  }
+  // Cumulative reply exceeding STUDIO_REPLY_LIMITS.maxBytes.
+  {
+    const decoder = makeDecoder();
+    const maxParts = Math.floor(STUDIO_REPLY_LIMITS.maxBytes / STUDIO_REPLY_LIMITS.partBytes);
+    for (let index = 0; index < maxParts; index++) {
+      assert.deepEqual(decoder.push(part("reply-max", 1, index * STUDIO_REPLY_LIMITS.partBytes, fullData, false)), []);
+    }
+    assert.throws(
+      () => decoder.push(part("reply-max", 1, maxParts * STUDIO_REPLY_LIMITS.partBytes, Buffer.from("x").toString("base64"), true)),
+      error => error instanceof FrameCodecError && /Invalid Studio reply length/u.test(error.message),
+    );
   }
 });

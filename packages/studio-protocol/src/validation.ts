@@ -384,12 +384,28 @@ function checkInteractionRoutingAndBudget(request: Record<string, unknown>, path
       if (!Array.isArray(request.options) || request.options.length > INTERACTION_LIMITS.OPTION_COUNT_MAX) {
         throw new ContractValidationError("expected a bounded list of options", `${path}.options`);
       }
+      if (request.options.length === 0 && request.search === undefined) {
+        throw new ContractValidationError("expected a non-empty list of options", `${path}.options`);
+      }
+      if (request.search !== undefined) {
+        const search = record(request.search, `${path}.search`);
+        if (search.placeholder !== undefined) {
+          boundedOptionalInteractionString(search.placeholder, `${path}.search.placeholder`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
+        }
+        const debounceMs = nonNegativeInteger(search.debounceMs, `${path}.search.debounceMs`);
+        if (debounceMs > 60_000) {
+          throw new ContractValidationError("debounceMs exceeds 60000", `${path}.search.debounceMs`);
+        }
+      }
       for (const [index, value] of request.options.entries()) {
         const option = record(value, `${path}.options[${index}]`);
         boundedInteractionString(option.id, `${path}.options[${index}].id`, INTERACTION_LIMITS.ID_MAX_CHARS);
         boundedInteractionString(option.label, `${path}.options[${index}].label`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
         if (option.description !== undefined) {
           boundedOptionalInteractionString(option.description, `${path}.options[${index}].description`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
+        }
+        if (option.icon !== undefined) {
+          boundedOptionalInteractionString(option.icon, `${path}.options[${index}].icon`, 64);
         }
       }
       return;

@@ -1116,13 +1116,15 @@ function yamlModelOverrides(raw: YamlValue | undefined): ModelProviderRecord["mo
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function applyOverrideToCatalog(
+export function applyOverrideToCatalog(
   model: ModelCatalogEntry,
   override: NonNullable<ModelProviderRecord["modelOverrides"]>[string] | undefined,
 ): ModelCatalogEntry {
   if (!override) return model;
   const base = { ...model };
   if (override.cost !== undefined) delete base.pricing;
+  const image = override.image ?? model.image;
+  const audio = override.audio ?? model.audio ?? model.input?.includes("audio") ?? false;
   return {
     ...base,
     ...(override.name === undefined ? {} : { name: override.name }),
@@ -1134,7 +1136,7 @@ function applyOverrideToCatalog(
     ...(override.thinkingConfig === undefined ? {} : { thinkingConfig: override.thinkingConfig }),
     ...(override.reasoning === undefined ? {} : { reasoning: override.reasoning }),
     ...(override.tools === undefined ? {} : { tools: override.tools }),
-    ...(override.image === undefined && override.audio === undefined ? {} : { image: !!override.image, input: modelInputModalities(override) }),
+    ...(override.image === undefined && override.audio === undefined ? {} : { image, audio, input: modelInputModalities({ image, audio }) }),
     ...(override.cost === undefined ? {} : { cost: override.cost }),
     ...(override.omitMaxOutputTokens === undefined ? {} : { omitMaxOutputTokens: override.omitMaxOutputTokens }),
     ...modelRequestOptions(override),
@@ -1901,6 +1903,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
         }
         if (!Object.hasOwn(row, "input") && (rec.image || rec.audio)) {
           setMissing("input", rec.image ? "image" : "audio", modelInputModalities(rec));
+          if (resolved.sources.image) nextSources.image = resolved.sources.image;
           if (resolved.sources.audio) nextSources.audio = resolved.sources.audio;
         }
         if (!Object.hasOwn(row, "supportsTools") && rec.tools === false) {

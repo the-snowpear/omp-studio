@@ -44,7 +44,7 @@ const UPSTREAM_COMMIT = "e3b95344b3f24c7bbe42c9e482b05419cd337a00";
  * refuses to sign an artifact whose probed identity disagrees with the series,
  * so a stale value here fails the build (see `scripts/build-omp-host.mjs`).
  */
-const PATCHSET_VERSION = "studio.1";
+const PATCHSET_VERSION = "studio.2";
 
 /** Reads and interrupts must not wait for `core.prompt` to finish. Prompt holds
  *  `#dispatchQueue` for the whole turn, including 503 auto-retry backoff. */
@@ -474,9 +474,11 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 							dispatcher.dispatch(request, (frameId, body) => {
 								if (socket.destroyed || this.#authenticatedSocket !== socket) return;
 								writeStudioReply(frameId, runtime.runtimeEpoch, body, replyParts, (frame, final) => {
+									if (socket.destroyed || this.#authenticatedSocket !== socket) return false;
 									if (final && body.type === "studio.snapshot") {
 										socket.write(frame, () => this.#firstSnapshot?.resolve("ready"));
 									} else socket.write(frame);
+									return true;
 								});
 							});
 						if (

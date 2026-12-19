@@ -40,7 +40,9 @@ export function PasteChipPreview({
   async function save() {
     if (draft === undefined || !onSave || saving) return;
     setSaving(true);
-    if (await onSave(draft)) onClose();
+    let ok = false;
+    try { ok = await onSave(draft); } catch { ok = false; }
+    if (ok) onClose();
     else { setSaving(false); setFailed(true); }
   }
   const lines = preview.length === 0 ? 0 : preview.split("\n").length;

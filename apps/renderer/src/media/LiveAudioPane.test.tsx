@@ -6,9 +6,12 @@ import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { LiveAudioPane } from "./LiveAudioPane";
 import { getPreviewLiveAudio } from "../preview/liveAudioPreview";
-import { openWebRtcCapture } from "./webrtcCapture";
+import { LiveCaptureError, openWebRtcCapture } from "./webrtcCapture";
 
-vi.mock("./webrtcCapture", () => ({ openWebRtcCapture: vi.fn() }));
+vi.mock("./webrtcCapture", async importOriginal => {
+  const actual = await importOriginal<typeof import("./webrtcCapture")>();
+  return { ...actual, openWebRtcCapture: vi.fn() };
+});
 const mediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
 afterEach(() => {
   cleanup();
@@ -182,4 +185,32 @@ it("does not promote the effective voice and endpoint to global settings when on
   });
   fireEvent.click(call.button("Review Live call"));
   expect(screen.getByText(/Stencil Cloud bills this call/)).toBeTruthy();
+});
+
+it("localizes WebRTC capture fault codes and LiveCaptureError reactively across zh/en/zh", async () => {
+  const call = liveCall();
+  const client = { query: call.query, command: call.command, getState: () => ({ commands: {} }) } as unknown as StudioClient;
+  const page = (language: "zh" | "en", sessionId?: string) => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled={false}>
+    <LiveAudioPane client={client} available webrtcAvailable sessionId={sessionId} />
+  </PreviewModeProvider></I18nProvider>;
+  const view = render(page("zh", "session"));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "准备开始 Live" }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "准备开始 Live" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认打开麦克风并连接" }));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "静音" }).disabled).toBe(false));
+  const capture = vi.mocked(openWebRtcCapture).mock.calls.at(-1)![0];
+  await act(async () => { capture.onFault("Microphone disconnected", "microphone_disconnected"); });
+  expect(screen.getByRole("alert").textContent).toContain("麦克风已断开");
+  view.rerender(page("en", "session"));
+  expect(screen.getByRole("alert").textContent).toContain("Microphone disconnected");
+  view.rerender(page("zh", "session"));
+  expect(screen.getByRole("alert").textContent).toContain("麦克风已断开");
+
+  vi.mocked(openWebRtcCapture).mockRejectedValueOnce(new LiveCaptureError("connection_timed_out"));
+  fireEvent.click(screen.getByRole("button", { name: "准备开始 Live" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认打开麦克风并连接" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("实时语音连接超时");
+
+  view.rerender(page("zh", undefined));
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "保存连接与音色" }).disabled).toBe(true);
 });

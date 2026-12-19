@@ -6,6 +6,7 @@ import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { previewWrappedDeck } from "../preview/wrappedPreview";
 import { WrappedDialog } from "./WrappedDialog";
+import { playWrappedMusic } from "./wrappedMedia";
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -78,4 +79,69 @@ it("downloads a multi-part GIF only after explicit selection and never sends the
   await waitFor(() => expect(click).toHaveBeenCalledOnce());
   expect(query).toHaveBeenLastCalledWith("stats.wrapped.gif", { sessionId: "s", deckId: "demo", ids: ["hours"], offset: 4 });
   expect(createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: "image/gif", size: 6 }));
+});
+
+it("closes AudioContext and ignores late worker errors when soundtrack setup fails or is disposed", () => {
+  const close = vi.fn(() => Promise.resolve());
+  const terminate = vi.fn();
+  const onError = vi.fn();
+  vi.stubGlobal("AudioContext", class {
+    sampleRate = 48_000;
+    state = "running";
+    createBuffer() { return { copyToChannel: vi.fn() }; }
+    close = close;
+  });
+  let workerInstance!: { onerror?: () => void; onmessageerror?: () => void; postMessage: () => void; terminate: () => void };
+  vi.stubGlobal("Worker", class {
+    onerror?: () => void;
+    onmessageerror?: () => void;
+    postMessage = vi.fn();
+    terminate = terminate;
+    constructor() { workerInstance = this; }
+  });
+  const stop = playWrappedMusic(onError);
+  workerInstance.onmessageerror?.();
+  expect(terminate).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(onError).toHaveBeenCalledOnce();
+  workerInstance.onerror?.();
+  stop();
+  expect(onError).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+
+  const closeOnThrow = vi.fn(() => Promise.resolve());
+  const onThrowError = vi.fn();
+  vi.stubGlobal("AudioContext", class { sampleRate = 48_000; close = closeOnThrow; });
+  vi.stubGlobal("Worker", class { constructor() { throw new Error("worker blocked"); } });
+  const stopThrown = playWrappedMusic(onThrowError);
+  stopThrown();
+  expect(closeOnThrow).toHaveBeenCalledOnce();
+  expect(onThrowError).toHaveBeenCalledOnce();
+});
+
+it("clears a previous session's report on session switch and falls back to entry.title for unknown Chinese card IDs", async () => {
+  const base = previewWrappedDeck(2025, false);
+  const deck = base.available ? {
+    ...base,
+    cards: [{ ...base.cards[0]!, id: "custom-card", title: "Custom Card Title", category: "models" as const }],
+  } : base;
+  const query = vi.fn()
+    .mockResolvedValueOnce(deck)
+    .mockRejectedValueOnce(new Error("boom"));
+  const client = { query } as unknown as StudioClient;
+  const page = (sessionId: string | undefined) => <I18nProvider forcedLanguage="zh">
+    <WrappedDialog client={client} sessionId={sessionId} initialYear="2025" onClose={vi.fn()} />
+  </I18nProvider>;
+  const view = render(page("s1"));
+  expect((await screen.findByRole("img")).getAttribute("alt")).toContain("Custom Card Title");
+  expect(screen.getByRole("button", { name: "收藏 Custom Card Title" })).toBeTruthy();
+
+  view.rerender(page("s2"));
+  const retry = await screen.findByRole("button", { name: "重试" });
+  expect(retry.getAttribute("type")).toBe("button");
+  expect(screen.queryByRole("img")).toBeNull();
+
+  view.rerender(page(undefined));
+  expect(await screen.findByText("请连接支持年度回顾的 Runtime。")).toBeTruthy();
+  expect(screen.queryByRole("img")).toBeNull();
 });

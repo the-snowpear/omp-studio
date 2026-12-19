@@ -521,7 +521,7 @@ export function createSingleDesktopRuntimeSessionPort({
             const current = becameReady && launchGeneration === generation;
             const expected = stopping || draining;
             log?.write(
-              current && (!expected || code !== 0) ? "error" : "info",
+              current && (!expected || (code !== null && code !== 0)) ? "error" : "info",
               "runtime.process.exit",
               `generation=${launchGeneration} code=${code} signal=${signal ?? "none"} afterReady=${becameReady}`,
             );

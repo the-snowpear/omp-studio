@@ -210,3 +210,17 @@ it("clears saved extraBody explicitly and leaves unconfigured requests inherited
   expect(applyOverrideToDraft(host, "example", { ...override, extraBodyText: "" }).parsed?.extraBody).toEqual({});
   expect(entryFromCustomForm("gateway", { ...blankCustomForm(), id: "new" })?.extraBody).toBeUndefined();
 });
+
+it("updates both audio and input modalities when applying an input override", () => {
+  const catalogHost: Draft = {
+    ...host,
+    models: [{ id: "example", selector: "gateway/example", name: "Example", source: "catalog", status: "available", image: true, reasoning: false, tools: true, input: ["text", "image"] }],
+  };
+  const updated = applyOverrideToDraft(catalogHost, "example", { ...blankOverrideForm(), inputMode: "audio" });
+  expect(updated.parsed).toMatchObject({ image: false, audio: true });
+  expect(updated.next.models.find(model => model.id === "example")).toMatchObject({
+    image: false,
+    audio: true,
+    input: ["text", "audio"],
+  });
+});

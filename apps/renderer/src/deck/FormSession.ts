@@ -182,6 +182,7 @@ export class FormSession {
   }
   /** Reads are ordered within a note. Removing the note retires its queue, even if the same option reopens. */
   pasteNoteImages(id: string, index: number, read: () => Promise<AskImage[]>): void {
+    if (this.#meta.phase !== "open") return;
     const key = `${id}:${index}`;
     const notice = (value: "unsupported" | "failed" | "reading" | undefined) =>
       this.#patch(id, { imageNotice: { ...this.getDraft(id).imageNotice, [index]: value } });
@@ -192,9 +193,10 @@ export class FormSession {
     this.#setMeta({ readingImages: true });
     notice("reading");
     const pending = queue.tail.then(async ok => {
-      if (this.#imageReads.get(key) !== queue) return false;
+      // A retired queue (from removeNote) must resolve to true so waitForImages/submit are not blocked.
+      if (this.#imageReads.get(key) !== queue) return true;
       const images = await read().catch(() => undefined);
-      if (this.#imageReads.get(key) !== queue) return false;
+      if (this.#imageReads.get(key) !== queue) return true;
       if (images) this.setNoteImages(id, index, [...(this.getDraft(id).noteImages[index] ?? []), ...images]);
       return !!images && ok;
     });

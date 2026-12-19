@@ -33,7 +33,7 @@ export function conversationTargets(rows: readonly TimelineRow[], only?: Kind): 
         const definitions = new Map<string, string>();
         visit(tree, "definition", node => { definitions.set(node.identifier, node.url); });
         visit(tree, node => {
-          if (node.type === "blockquote") return "skip";
+          if (node.type === "blockquote" && !node.data?.hName) return "skip";
           if (node.type === "code" && node.value.trim()) current.push({ messageId: row.itemId, kind: "code", value: node.value });
           const url = node.type === "link" ? node.url : node.type === "linkReference" ? definitions.get(node.identifier) : undefined;
           if (url && /^https?:\/\//iu.test(url)) current.push({ messageId: row.itemId, kind: "link", value: url });

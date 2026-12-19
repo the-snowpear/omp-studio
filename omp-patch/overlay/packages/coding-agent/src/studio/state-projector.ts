@@ -426,7 +426,11 @@ export class StudioStateProjector {
 		const probe = this.#runtime.session.spotlightAccessProbe?.();
 		if (probe && probe !== this.#watchedSpotlightProbe) {
 			this.#watchedSpotlightProbe = probe;
-			void probe.then(() => this.#scheduleStateCommit());
+			void probe
+				.then(() => {
+					if (!this.#disposed) this.#scheduleStateCommit();
+				})
+				.catch(() => {});
 		}
 		const snapshot: StudioOperatorStateSnapshot = {
 			runtimeId: this.#runtime.runtimeId,

@@ -741,6 +741,7 @@ export interface ModelCatalogEntry extends ModelExecutionMetadata, ModelRequestO
   readonly contextWindow?: number;
   readonly maxTokens?: number;
   readonly image: boolean;
+  readonly audio?: boolean;
   readonly reasoning: boolean;
   readonly tools: boolean;
   readonly cost?: ModelCostMeta;

@@ -1,6 +1,6 @@
 # OMP 19.8.2 迁移与本地验收
 
-在 Windows x64 上把上游从 `v19.5.0` 更新到 [正式标签 v19.8.2](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.2)，固定提交 `e3b95344b3f24c7bbe42c9e482b05419cd337a00`。集成时桌面版本保持 `0.2.19`，发布预览开关关闭。当前 Runtime 为 `19.8.2-studio.1`，已在 Windows x64 上重新构建并验证。当前 Studio 修订与摘要见 [series.json](../../omp-patch/patches/series.json)。本记录只涉及源码集成和隔离验收。若本机曾安装同一上游版本的更高开发修订，安装器不会自动降级到 `studio.1`。
+在 Windows x64 上把上游从 `v19.5.0` 更新到 [正式标签 v19.8.2](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.2)，固定提交 `e3b95344b3f24c7bbe42c9e482b05419cd337a00`。集成时桌面版本保持 `0.2.19`，发布预览开关关闭。当前 Runtime 源码修订为 `19.8.2-studio.2`（`19.8.2-studio.1` 已在 Windows x64 上构建并完成隔离验收；后续复审修复已通过 `omp:verify:patches` 与 `check --production`）。当前 Studio 修订与摘要见 [series.json](../../omp-patch/patches/series.json)。本记录只涉及源码集成和隔离验收。若本机曾安装同一上游版本的更高开发修订，安装器不会自动降级。
 
 开发阶段的集成验收记录保留在下方。本轮补齐的桌面功能、验证结果和保留差异见 [19.8.2 功能对照审查](../reviews/omp-19.8.2-feature-review.md)。
 

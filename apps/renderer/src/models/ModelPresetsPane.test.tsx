@@ -44,6 +44,7 @@ it.each([false, true])("leaves the preset without deleting it and keeps confirma
     expect(command).not.toHaveBeenCalled();
   } else {
     expect(command).toHaveBeenCalledExactlyOnceWith("models.presets.clear", { sessionId: "s" });
+    expect(query).toHaveBeenCalledTimes(2);
   }
 });
 
@@ -62,12 +63,13 @@ it("does not repeat a completed preset change if the list refresh fails or an ol
     query, command,
     getState: () => ({ commands: { clear: { requestId: "clear", status: "completed", result: { result: { outcome: "switched" } } } } }),
   } as unknown as StudioClient;
-  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled>
-    <ModelPresetsPane client={client} sessionId="s" available capabilities={capabilities} />
+  const page = (language: "zh" | "en", visible = true) => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled>
+    <ModelPresetsPane client={client} sessionId="s" available visible={visible} capabilities={capabilities} />
   </PreviewModeProvider></I18nProvider>;
   const view = render(page("zh"));
   fireEvent.click(await screen.findByRole("button", { name: "停用预设" }));
-  view.rerender(page("en"));
+  view.rerender(page("en", false));
+  view.rerender(page("en", true));
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Reload interrupted");
   expect(screen.getByText("Model configuration updated")).toBeTruthy();

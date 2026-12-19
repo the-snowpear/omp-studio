@@ -87,7 +87,6 @@ export interface AppSettings {
   readonly dictationToggleShortcut: string;
   readonly showThinkingSummary: boolean;
   readonly showToolIntent: boolean;
-  /** 预留：对话内 Token 用量视图尚未实现，控件显示「尚未接入」。 */
 }
 
 export type ConversationWidthPreferences = Pick<AppSettings, typeof CONVERSATION_WIDTH_KEYS[number]>;

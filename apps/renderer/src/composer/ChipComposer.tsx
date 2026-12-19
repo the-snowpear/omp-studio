@@ -929,16 +929,19 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           const data = await fileToBase64(file, {
             onProgress: percent => updateLoadingChipProgress(loading.element, Math.round(percent * 0.5)), signal,
           });
-          if (signal.aborted || !current()) { finishLoadingChip(loading.element); continue; }
+          if (signal.aborted) { finishLoadingChip(loading.element); continue; }
+          if (!current()) { finishLoadingChip(loading.element); return false; }
           const imported = await upload(name, data, {
             onProgress: percent => updateLoadingChipProgress(loading.element, 50 + Math.round(percent * 0.5)), signal,
           });
-          if (signal.aborted || !current()) { finishLoadingChip(loading.element); continue; }
+          if (signal.aborted) { finishLoadingChip(loading.element); continue; }
+          if (!current()) { finishLoadingChip(loading.element); return false; }
           landChipIntoLoading(loading.element, mediaChip(imported.uri), file);
           continue;
         } catch (cause) {
           finishLoadingChip(loading.element);
-          if (signal.aborted || !current()) continue;
+          if (signal.aborted) continue;
+          if (!current()) return false;
           onError?.(cause instanceof Error ? cause.message : (zh ? "媒体导入失败" : "Media import failed"));
           return false;
         }
@@ -1585,7 +1588,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   };
 
   const editPaste = (id: string, text: string) => enqueueAttachment(async current => {
-    let channel = secretChannel;
+    let channel = secretScopeRef.current.channel;
     let content: readonly RichTextPart[] = [text];
     if (!previewMode && secrets !== false) {
       if (!channel && await pasteNeedsSecrets(text, null)) {

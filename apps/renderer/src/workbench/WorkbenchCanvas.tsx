@@ -3383,10 +3383,14 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 {...(!preview && (!composerOwner || can("composer.audio")) ? {
                   importAudio: async (name, data, options) => {
                     const signal = options?.signal ?? new AbortController().signal;
+                    const supportsAudio = (m: typeof capabilities) =>
+                      !!m?.capabilities.some(row => row.id === "composer.audio" && row.grade !== "unavailable");
+                    if (!composerOwner && capabilities && !supportsAudio(capabilities))
+                      throw new Error(zhRef.current ? "请升级 Runtime 后再添加音频。" : "Upgrade the Runtime to attach audio.");
                     const sessionId = composerOwner ?? await sessionWait(() => prepareComposerSession(signal, true));
                     const manifest = composerOwner ? capabilities : await client.query("capabilities.get", {});
                     signal.throwIfAborted();
-                    if (!manifest?.capabilities.some(row => row.id === "composer.audio" && row.grade !== "unavailable"))
+                    if (!supportsAudio(manifest))
                       throw new Error(zhRef.current ? "请升级 Runtime 后再添加音频。" : "Upgrade the Runtime to attach audio.");
                     return importComposerAttachment(client, sessionId, name, data, options);
                   },

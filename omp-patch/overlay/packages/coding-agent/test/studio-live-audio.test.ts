@@ -92,6 +92,24 @@ it("derives the same socket name as the desktop Host", () => {
 	expect(liveAudioSocketName("00000000-0000-4000-8000-000000000000")).toBe("a-db8055e0e0307d5a.sock");
 });
 
+it("reports live.audio.status unavailable when initialized without an audio root or socket directory", async () => {
+	const previousRoot = process.env.OMP_STUDIO_MEDIA_ROOT;
+	const previousSocketDir = process.env.OMP_STUDIO_SOCKET_DIR;
+	delete process.env.OMP_STUDIO_MEDIA_ROOT;
+	delete process.env.OMP_STUDIO_SOCKET_DIR;
+	const audio = new StudioLiveAudioService({ sessionId: "one", settings: Settings.isolated() } as AgentSession);
+	try {
+		const state = await audio.execute({ kind: "live.audio.status", sessionId: "one" });
+		expect(state.available).toBe(false);
+	} finally {
+		audio.dispose();
+		if (previousRoot === undefined) delete process.env.OMP_STUDIO_MEDIA_ROOT;
+		else process.env.OMP_STUDIO_MEDIA_ROOT = previousRoot;
+		if (previousSocketDir === undefined) delete process.env.OMP_STUDIO_SOCKET_DIR;
+		else process.env.OMP_STUDIO_SOCKET_DIR = previousSocketDir;
+	}
+});
+
 it("loads all 26 native Live voice IDs without display-label translation", async () => {
 	const audio = new StudioLiveAudioService({ sessionId: "one", settings: Settings.isolated() } as AgentSession);
 	try {

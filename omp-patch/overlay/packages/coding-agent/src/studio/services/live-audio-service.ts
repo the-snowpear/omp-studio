@@ -369,7 +369,7 @@ export class StudioLiveAudioService {
 
 	/** An idle panel follows the selected branch and never reuses another session's audio state. */
 	#recentCall(): LiveAudioState {
-		const state = blank(true);
+		const state = blank(this.#available);
 		const branch = this.session.sessionManager?.getBranchView?.() ?? [];
 		for (let i = branch.length - 1; i >= 0 && state.transcripts.length < 40; --i) {
 			const entry = branch[i]!;

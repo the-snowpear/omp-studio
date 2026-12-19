@@ -192,3 +192,48 @@ it("aborts a transient read and never installs its late body or reopens a termin
   expect(active.session.getMeta().error).toBeUndefined();
   expect(active.session.form).toBeUndefined();
 });
+
+it("lets submit proceed when a pending note image read is retired by removeNote and ignores the late image", async () => {
+  const dto: InteractionForm = { ...form([choices("choice", "choice", false, false)]), acceptImages: true };
+  const { session, respond } = await opened(dto);
+  session.choose("choice", 0);
+  session.openNote("choice", 0);
+  const pendingRead = Promise.withResolvers<Array<{ type: "image"; data: string; mimeType: "image/png" }>>();
+  session.pasteNoteImages("choice", 0, () => pendingRead.promise);
+  expect(session.getMeta().readingImages).toBe(true);
+
+  const waiting = session.waitForImages();
+  const submitting = session.submit();
+  session.removeNote("choice", 0);
+  expect(session.getMeta().readingImages).toBe(false);
+  pendingRead.resolve([{ type: "image", data: "aW1hZ2U=", mimeType: "image/png" }]);
+
+  expect(await waiting).toBe(true);
+  expect(await submitting).toBe(true);
+  expect(respond).toHaveBeenCalledExactlyOnceWith("submit", { data: { choice: "a" } });
+  expect(session.getDraft("choice").noteImages[0]).toEqual([]);
+  expect(session.getDraft("choice").imageNotice?.[0]).toBeUndefined();
+});
+
+it("ignores pasteNoteImages while submitting or after closed", async () => {
+  const dto: InteractionForm = { ...form([choices("choice", "choice", false, false)]), acceptImages: true };
+  const { session, key } = await opened(dto);
+  session.choose("choice", 0);
+  const pendingResponse = Promise.withResolvers<boolean>();
+  session.updateSurface(key, () => pendingResponse.promise, false);
+  const readWhileSubmitting = vi.fn(async () => [{ type: "image" as const, data: "aW1hZ2U=", mimeType: "image/png" as const }]);
+
+  const submitting = session.submit();
+  expect(session.getMeta().phase).toBe("submitting");
+  session.pasteNoteImages("choice", 0, readWhileSubmitting);
+  expect(readWhileSubmitting).not.toHaveBeenCalled();
+  expect(session.getDraft("choice").imageNotice?.[0]).toBeUndefined();
+
+  pendingResponse.resolve(true);
+  await submitting;
+  expect(session.getMeta().phase).toBe("closed");
+
+  const readWhileClosed = vi.fn(async () => [{ type: "image" as const, data: "aW1hZ2U=", mimeType: "image/png" as const }]);
+  session.pasteNoteImages("choice", 0, readWhileClosed);
+  expect(readWhileClosed).not.toHaveBeenCalled();
+});

@@ -34,8 +34,7 @@ export function WrappedDialog({ client, sessionId, initialYear, onClose }: Props
   const { preview, marks } = usePreviewMode();
   const [year, setYear] = useState(initialYear || (preview ? String(new Date().getFullYear()) : ""));
   const [request, setRequest] = useState({ year: initialYear });
-  const [report, setReport] = useState<WrappedDeck>();
-  const [failure, setFailure] = useState<unknown>();
+  const [loaded, setLoaded] = useState<{ client: StudioClient; sessionId: string; report?: WrappedDeck; failure?: unknown }>();
   const [index, setIndex] = useState(0);
   const [stars, setStars] = useState<string[]>([]);
   const [playing, setPlaying] = useState(false);
@@ -46,23 +45,27 @@ export function WrappedDialog({ client, sessionId, initialYear, onClose }: Props
   const exportRef = useRef<AbortController | null>(null);
   const current = useRef<HTMLButtonElement>(null);
   const previewYear = Number(request.year) || new Date().getFullYear();
+  const scoped = loaded && loaded.client === client && loaded.sessionId === sessionId ? loaded : undefined;
+  const report = scoped?.report;
+  const failure = scoped?.failure;
   const deck = preview ? previewWrappedDeck(previewYear, zh) : report;
   const cards = deck?.available ? deck.cards : [];
-  const card = cards[index];
-  const label = (entry: WrappedCardView) => zh && !preview ? cardTitles[entry.id] ?? chapters[entry.category][0] : entry.title;
+  const safeIndex = index < cards.length ? index : 0;
+  const card = cards[safeIndex];
+  const label = (entry: WrappedCardView) => zh && !preview ? cardTitles[entry.id] ?? entry.title : entry.title;
 
   useEffect(() => {
     if (preview || !sessionId) return;
     let active = true;
     void client.query("stats.wrapped.read", { sessionId, ...(request.year && { year: request.year }) }).then(value => {
       if (!active) return;
-      setReport(value);
+      setLoaded({ client, sessionId, report: value });
       setYear(draft => draft === request.year ? String(value.year) : draft);
-    }, error => { if (active) setFailure(error); });
+    }, error => { if (active) setLoaded({ client, sessionId, failure: error }); });
     return () => { active = false; };
   }, [client, preview, sessionId, request]);
 
-  useEffect(() => () => exportRef.current?.abort(), []);
+  useEffect(() => () => exportRef.current?.abort(), [client, sessionId]);
   useEffect(() => {
     if (!music) return;
     const failed = () => { setMusic(false); setMusicError(true); };
@@ -73,12 +76,12 @@ export function WrappedDialog({ client, sessionId, initialYear, onClose }: Props
   useEffect(() => {
     if (!playing || !duration) return;
     const timer = setTimeout(() => {
-      if (index + 1 === cards.length) setPlaying(false);
-      else setIndex(index + 1);
+      if (safeIndex + 1 === cards.length) setPlaying(false);
+      else setIndex(safeIndex + 1);
     }, duration);
     return () => clearTimeout(timer);
-  }, [index, playing, duration, cards.length]);
-  useEffect(() => { current.current?.scrollIntoView?.({ block: "nearest" }); }, [index, card?.id]);
+  }, [safeIndex, playing, duration, cards.length]);
+  useEffect(() => { current.current?.scrollIntoView?.({ block: "nearest" }); }, [safeIndex, card?.id]);
 
   function load(next: string) {
     setPlaying(false);
@@ -86,8 +89,7 @@ export function WrappedDialog({ client, sessionId, initialYear, onClose }: Props
     setSaveError(false);
     setStars([]);
     setIndex(0);
-    setFailure(undefined);
-    setReport(undefined);
+    setLoaded(undefined);
     setYear(next);
     setRequest({ year: next });
   }
@@ -98,7 +100,7 @@ export function WrappedDialog({ client, sessionId, initialYear, onClose }: Props
     setStars(previous => previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id]);
   }
   function togglePlay() {
-    if (!playing && index === cards.length - 1) setIndex(0);
+    if (!playing && safeIndex === cards.length - 1) setIndex(0);
     setPlaying(!playing);
   }
   async function download() {
@@ -130,8 +132,8 @@ export function WrappedDialog({ client, sessionId, initialYear, onClose }: Props
     <ComposerDialog className="wrapped-dialog" aria-label={title} onDismiss={onClose}
       onKey={event => {
         if (!card || event.altKey || event.ctrlKey || event.metaKey || (event.target as Element)?.tagName === "INPUT") return;
-        if (event.key === "ArrowLeft") go(index - 1);
-        else if (event.key === "ArrowRight") go(index + 1);
+        if (event.key === "ArrowLeft") go(safeIndex - 1);
+        else if (event.key === "ArrowRight") go(safeIndex + 1);
         else if (event.key === " " && (event.target as Element)?.tagName !== "BUTTON") togglePlay();
         else return;
         event.preventDefault();
@@ -152,19 +154,19 @@ export function WrappedDialog({ client, sessionId, initialYear, onClose }: Props
           <img key={card.id} alt={`${label(card)} · ${card.description}`}
             src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(card.svg)}`} draggable={false} />
           <div className="wrapped-player">
-            <button type="button" aria-label={zh ? "上一张" : "Previous card"} disabled={index === 0} onClick={() => go(index - 1)}><Icon name="chevron-l" /></button>
+            <button type="button" aria-label={zh ? "上一张" : "Previous card"} disabled={safeIndex === 0} onClick={() => go(safeIndex - 1)}><Icon name="chevron-l" /></button>
             <button type="button" aria-label={playLabel} data-tip={playLabel} aria-pressed={playing} onClick={togglePlay}><Icon name={playing ? "pause" : "play"} /></button>
-            <span aria-live="polite">{String(index + 1).padStart(2, "0")} / {cards.length}</span>
+            <span aria-live="polite">{String(safeIndex + 1).padStart(2, "0")} / {cards.length}</span>
             <button type="button" aria-label={musicLabel} data-tip={musicLabel} aria-pressed={music} onClick={() => { setMusicError(false); setMusic(!music); }}><Icon name="speaker" /></button>
-            <button type="button" aria-label={zh ? "下一张" : "Next card"} disabled={index + 1 === cards.length} onClick={() => go(index + 1)}><Icon name="chevron-r" /></button>
+            <button type="button" aria-label={zh ? "下一张" : "Next card"} disabled={safeIndex + 1 === cards.length} onClick={() => go(safeIndex + 1)}><Icon name="chevron-r" /></button>
           </div>
         </section>
         <div className="wrapped-side">
           <div className="wrapped-list" role="list" aria-label={zh ? "卡片目录" : "Cards"}>
             {cards.map((entry, n) => <div key={entry.id} role="listitem">
               {entry.category !== cards[n-1]?.category && <h3>{chapters[entry.category][zh ? 0 : 1]}</h3>}
-              <div className="wrapped-row" data-current={n === index}>
-                <button type="button" ref={n === index ? current : undefined} aria-current={n === index} onClick={() => go(n)}>
+              <div className="wrapped-row" data-current={n === safeIndex}>
+                <button type="button" ref={n === safeIndex ? current : undefined} aria-current={n === safeIndex} onClick={() => go(n)}>
                   <span>{String(n + 1).padStart(2, "0")}</span>{label(entry)}
                 </button>
                 <button type="button" className="wrapped-star" aria-pressed={stars.includes(entry.id)} disabled={saving}
@@ -188,7 +190,7 @@ export function WrappedDialog({ client, sessionId, initialYear, onClose }: Props
         </div>
       </div> : <div className="wrapped-empty" role="status">
         <Icon name="chart" /><p>{empty}</p>
-        {failure ? <button className="btn outline small" onClick={() => load(year)}>{zh ? "重试" : "Retry"}</button> : null}
+        {failure ? <button type="button" className="btn outline small" onClick={() => load(year)}>{zh ? "重试" : "Retry"}</button> : null}
       </div>}
     </ComposerDialog>
   );

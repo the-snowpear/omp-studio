@@ -204,7 +204,11 @@ export function applyOverrideToDraft(host: Draft, modelId: string, form: DraftOv
       ...(parsed.maxTokens === undefined ? {} : { maxTokens: parsed.maxTokens }),
       ...(parsed.reasoning === undefined ? {} : { reasoning: parsed.reasoning }),
       ...(parsed.tools === undefined ? {} : { tools: parsed.tools }),
-      ...(parsed.image === undefined ? {} : { image: parsed.image, input: modelInputModalities(parsed) }),
+      ...(parsed.image === undefined && parsed.audio === undefined ? {} : (() => {
+        const image = parsed.image ?? model.image;
+        const audio = parsed.audio ?? model.audio ?? model.input?.includes("audio") ?? false;
+        return { image, audio, input: modelInputModalities({ image, audio }) };
+      })()),
       ...(parsed.cost === undefined ? {} : { cost: parsed.cost }),
       ...(parsed.thinking === undefined ? {} : { thinking: parsed.thinking }),
       ...(parsed.thinkingConfig === undefined ? {} : { thinkingConfig: parsed.thinkingConfig }),

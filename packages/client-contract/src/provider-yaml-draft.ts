@@ -189,7 +189,7 @@ export function providerModelYamlNode(model: ModelCatalogEntry | ModelProviderMo
   if (parameters.maxTokens !== undefined) row.maxTokens = parameters.maxTokens;
   if (parameters.reasoning !== undefined) row.reasoning = parameters.reasoning;
   const image = model.image ?? parameters.image ?? false;
-  const audio = parameters.audio ?? false;
+  const audio = model.audio ?? parameters.audio ?? false;
   if (image || audio || Array.isArray(previous?.input)) row.input = modelInputModalities({ image, audio });
   const effectiveTools = model.tools !== undefined ? model.tools : parameters.tools;
   if (effectiveTools === false) row.supportsTools = false;

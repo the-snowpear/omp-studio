@@ -10,6 +10,7 @@ import { snapshotFromEditorFill } from "../conversation/userMessageRestore";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
+import { PasteChipPreview } from "./PasteChipPreview";
 import { CHIP_SCROLL_FADE_PX, CHIP_SCROLL_PX_PER_SEC, chipScrollMotion, insertPlainText } from "./editorDom";
 import { DICTATION_HOLD_DELAY_MS } from "./dictationKeyboard";
 import type { ComposerDictationBinding } from "./dictationTypes";
@@ -1762,4 +1763,37 @@ it("distinguishes native cells from shell variables and copied shell prompts", (
   expect(inputMode("$ git status")).toBeUndefined();
   expect(inputMode("$ print(42)")).toMatchObject({ kind: "python", body: "print(42)" });
   expect(inputMode("!!echo ok")).toMatchObject({ kind: "bash", prefix: "!!", body: "echo ok" });
+});
+
+it("recovers from a rejected PasteChipPreview save so retry and cancel remain usable", async () => {
+  const onClose = vi.fn();
+  const onSave = vi.fn()
+    .mockRejectedValueOnce(new Error("boom"))
+    .mockResolvedValueOnce(true);
+  render(
+    <I18nProvider forcedLanguage="en">
+      <PasteChipPreview
+        label="Paste1"
+        atom={{ type: "paste", n: 1, content: ["original text"], wrapped: false }}
+        onSave={onSave}
+        onClose={onClose}
+      />
+    </I18nProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Edit text/ }));
+  const editor = screen.getByRole("textbox", { name: "Pasted text" });
+  fireEvent.change(editor, { target: { value: "updated text" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  const saveButton = screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
+  const cancelButton = screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+  expect(saveButton.disabled).toBe(false);
+  expect(cancelButton.disabled).toBe(false);
+  expect(onClose).not.toHaveBeenCalled();
+
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(onSave).toHaveBeenCalledTimes(2);
+  expect(onSave).toHaveBeenLastCalledWith("updated text");
 });

@@ -279,9 +279,9 @@ export async function startSharedHost(
           if (!composition.transport.openContext)
             throw new Error("Contexts are unavailable");
           const context = await composition.transport.openContext(input);
-          if (disconnected) {
+          if (disconnected || stopping) {
             await context.close();
-            throw new Error("Client disconnected");
+            throw new Error(stopping ? desktopText("Host 正在停止", "Host is stopping") : "Client disconnected");
           }
           const contextId = randomUUID();
           contexts.set(contextId, context);

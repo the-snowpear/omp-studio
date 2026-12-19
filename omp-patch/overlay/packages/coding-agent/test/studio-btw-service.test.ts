@@ -242,6 +242,38 @@ describe("Aside while main works", () => {
 		service.dispose();
 	});
 
+	test("re-queues a failed Aside question when automatic steering failed", async () => {
+		const { session, run, modelStarted, runArgs } = fixture();
+		const steerAttempted = Promise.withResolvers<void>();
+		const failed = Promise.withResolvers<void>();
+		const returned: string[] = [];
+		const service = new StudioBtwService(session, {
+			asideEnabled: () => true,
+			sendInjection: async () => {
+				steerAttempted.resolve();
+				throw new Error("main refused injection");
+			},
+			returnQuestions: async (_id, pending, stopped) => {
+				expect(stopped).toBe(true);
+				returned.push(...pending.map(item => item.question));
+			},
+		});
+		service.onChange(state => {
+			if (state.status === "failed") failed.resolve();
+		});
+		const first = service.askWhileWorking("preserve this question");
+		await modelStarted;
+		service.askWhileWorking("second");
+		runArgs()?.onTextDelta?.("<inject>Try sending</inject>");
+		await steerAttempted.promise;
+		run.reject(new Error("side turn failed"));
+		await failed.promise;
+		await service.settle();
+		expect(service.get(first.ephemeralId).status).toBe("failed");
+		expect(returned).toEqual(["preserve this question", "second"]);
+		service.dispose();
+	});
+
 	test.each([true, false])("hands unanswered questions back once and in order on stop=%s", async stopped => {
 		const { session, run, modelStarted } = fixture();
 		const returned: unknown[] = [];

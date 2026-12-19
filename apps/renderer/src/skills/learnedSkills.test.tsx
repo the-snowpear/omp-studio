@@ -6,7 +6,7 @@ import { SkillsDrawer } from "../SkillsDrawer";
 import { WorkspaceContext, type WorkspaceContextValue } from "../conversationWorkspace/Context";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
-import { loadRuntimeSkills } from "./runtimeSkills";
+import { loadRuntimeSkills, mergeRuntimeSkills } from "./runtimeSkills";
 
 const originalUrl = location.href;
 afterEach(() => { cleanup(); history.replaceState(null, "", originalUrl); });
@@ -99,4 +99,22 @@ it("keeps the Learned drawer open through language changes and forgets the previ
   await waitFor(() => expect(screen.queryByRole("option", { name: /oss-audit/ })).toBeNull());
   expect(query).not.toHaveBeenCalled();
   expect(command).not.toHaveBeenCalled();
+});
+
+it("does not reconcile duplicate non-learned non-conflict runtime skills onto one legacy configured row", () => {
+  const model = {
+    generatedAt: updated,
+    skills: [{ name: "deploy", desc: "Configured", scope: "global" as const, sourceKind: "native" as const, sourceLabel: "Global", enabled: true, hide: false }],
+    managedSkills: [],
+    plugins: [],
+    warnings: [],
+  };
+  const merged = mergeRuntimeSkills(model, [
+    { id: "a", name: "deploy", description: "First", scope: "global", source: "OMP", path: "/a/SKILL.md", conflict: false },
+    { id: "b", name: "deploy", description: "Second", scope: "global", source: "OMP", path: "/b/SKILL.md", conflict: false },
+  ]);
+  expect(merged).toHaveLength(3);
+  expect(merged[0]?.path).toBe("");
+  expect(merged[0]?.loaded).toBe(false);
+  expect(merged.slice(1).map(skill => skill.path)).toEqual(["/a/SKILL.md", "/b/SKILL.md"]);
 });

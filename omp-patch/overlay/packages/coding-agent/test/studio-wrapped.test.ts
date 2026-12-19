@@ -49,3 +49,43 @@ test("Wrapped exposes the native activity thresholds instead of an empty or inve
 	expect(await service.read("2025")).toEqual({ available: false, year: 2025, minimumPrompts: 50, minimumDays: 3 });
 	service.dispose();
 });
+
+test("Wrapped preserves render error details and lets a new deck supersede a hung render", async () => {
+	const report = casualReport();
+	const hung = Promise.withResolvers<Uint8Array>();
+	let renders = 0;
+	const service = new StudioWrappedService(
+		async () => report,
+		async () => {
+			renders += 1;
+			if (renders === 1) return hung.promise;
+			throw new Error("rasterizer crashed");
+		},
+	);
+	const firstDeck = await service.read("2026");
+	if (!firstDeck.available) throw Error("Expected first deck");
+	const firstRequest = {
+		kind: "stats.wrapped.gif",
+		sessionId: "s",
+		deckId: firstDeck.deckId,
+		ids: [firstDeck.cards[0]!.id],
+		offset: 0,
+	} as const;
+	expect(service.gif(firstRequest).pending).toBe(true);
+
+	const secondDeck = await service.read("2026");
+	if (!secondDeck.available) throw Error("Expected second deck");
+	const secondRequest = {
+		kind: "stats.wrapped.gif",
+		sessionId: "s",
+		deckId: secondDeck.deckId,
+		ids: [secondDeck.cards[0]!.id],
+		offset: 0,
+	} as const;
+	expect(service.gif(secondRequest).pending).toBe(true);
+	await Bun.sleep(0);
+	expect(() => service.gif(secondRequest)).toThrow("rasterizer crashed");
+	hung.resolve(new Uint8Array([1, 2, 3]));
+	await Bun.sleep(0);
+	service.dispose();
+});

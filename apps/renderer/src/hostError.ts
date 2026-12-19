@@ -112,7 +112,7 @@ function settleReceipt<T>(receipt: CommandReceipt, resolve: (value: T) => void, 
     if (receipt.commandName === "operator.invoke") {
       const outcome = receipt.result as OperatorInvokeOutcome;
       if ((outcome.result as { failed?: boolean } | undefined)?.failed) {
-        reject(new Error(outcome.output.find(line => line.trim())));
+        reject(new Error(outcome.output.find(line => line.trim()) ?? "Command failed"));
         return;
       }
     }

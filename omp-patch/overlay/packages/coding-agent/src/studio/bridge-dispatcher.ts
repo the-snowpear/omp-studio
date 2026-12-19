@@ -1208,9 +1208,29 @@ export class StudioBridgeDispatcher {
 	}
 
 	#boundedSet(map: Map<string, RememberedReceipt>, key: string, value: RememberedReceipt): void {
+		const previous = map.get(key);
 		map.delete(key);
 		map.set(key, value);
-		if (map.size > 512) map.delete(map.keys().next().value as string);
+		if (map.size > 512) {
+			const oldestKey = map.keys().next().value as string;
+			const evicted = map.get(oldestKey);
+			map.delete(oldestKey);
+			if (evicted !== undefined) this.#releaseLargeReplyIfUnreferenced(evicted);
+		}
+		if (previous !== undefined && previous !== value) this.#releaseLargeReplyIfUnreferenced(previous);
+	}
+
+	#releaseLargeReplyIfUnreferenced(entry: RememberedReceipt): void {
+		const size = this.#largeReplies.get(entry);
+		if (size === undefined) return;
+		for (const current of this.#byRequestId.values()) {
+			if (current === entry) return;
+		}
+		for (const current of this.#byIdempotencyKey.values()) {
+			if (current === entry) return;
+		}
+		this.#largeReplies.delete(entry);
+		this.#largeReplyBytes -= size;
 	}
 
 	#reject(request: StudioRequest, error: StudioProtocolError, send: StudioBridgeSend, remember = true): void {

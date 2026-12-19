@@ -56,3 +56,31 @@ it.each([false, true])("annotates the selected code without copying across langu
   expect(client.command).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("includes code blocks and HTTP(S) links inside OMP directives while skipping regular blockquotes", () => {
+  const rows: TimelineRow[] = [{
+    type: "assistant", status: "completed", itemId: "d", createdAt: "now", segments: [{
+      type: "text", key: "t", text: [
+        ":::note",
+        "See [Guide](https://example.org/guide) and [Mail](mailto:test@example.org).",
+        "",
+        "```ts",
+        "export const inside = true;",
+        "```",
+        ":::",
+        "",
+        "> Quoted [Hidden](https://example.org/quoted).",
+        ">",
+        "> ```ts",
+        "> export const quoted = true;",
+        "> ```",
+      ].join("\n"),
+    }],
+  }];
+  expect(conversationTargets(rows, "link")).toEqual([
+    { messageId: "d", kind: "link", value: "https://example.org/guide" },
+  ]);
+  expect(conversationTargets(rows, "code")).toEqual([
+    { messageId: "d", kind: "code", value: "export const inside = true;" },
+  ]);
+});

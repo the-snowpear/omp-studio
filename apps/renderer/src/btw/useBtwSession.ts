@@ -140,6 +140,8 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   const tRef = useRef(t);
   tRef.current = t;
   const pendingRef = useRef(false);
+  const steeringRef = useRef(new Set<string>());
+  const injectingRef = useRef(new Set<string>());
 
   const historyAvailable = useUpgradeAvailable(input.client, input.preview, "btw.history.list");
   const [topics, setTopics] = useState<readonly BtwTopicSummary[]>([]);
@@ -204,6 +206,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   }, []);
   useEffect(() => {
     pendingRef.current = false; setPending(false);
+    steeringRef.current.clear(); injectingRef.current.clear();
     newTopic(); setTopics([]); setInjectionStates({}); setTransfers({}); setBranchToken(null); setTokenEphemeralId(null);
     setDemoSnapshot(undefined); demoHistory.current = createBtwPreviewHistory(zhRef.current); setNewTopicDraft(false);
     return () => { selectionGeneration.current++; sessionGeneration.current++; };
@@ -363,8 +366,8 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         setError(zhRef.current ? "先写下要问的问题" : "Enter a question first");
         return false;
       }
-      setQuestion(trimmed);
       if (input.preview) {
+        setQuestion(trimmed);
         setError(undefined);
         if (marks) setNotice(zhRef.current ? "演示：未发往 Host" : "Demo: not sent to Host");
         const topicId = !forceNewTopic && selectedTopicId ? selectedTopicId : `demo-topic-${++demoSequence.current}`;
@@ -382,6 +385,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         return false;
       }
       if (pendingRef.current) return false;
+      setQuestion(trimmed);
       const generation = selectionGeneration.current;
       const owner = sessionGeneration.current;
       pendingRef.current = true;
@@ -518,7 +522,8 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   }, [snapshot?.copy, snapshot?.text, turns]);
 
   const inject = async (id = snapshot?.injection?.id) => {
-    if (!id || !injectionAvailable || injectionStates[id] === "sending" || injectionStates[id] === "sent") return;
+    if (!id || !injectionAvailable || injectingRef.current.has(id) || injectionStates[id] === "sending" || injectionStates[id] === "sent") return;
+    injectingRef.current.add(id);
     const generation = selectionGeneration.current;
     const owner = sessionGeneration.current;
     setError(undefined);
@@ -537,6 +542,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
       if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, zhRef.current ? "注入失败，请重试" : "Injection failed; retry"));
     } finally {
       if (owner === sessionGeneration.current) {
+        injectingRef.current.delete(id);
         setInjectionStates(current => ({ ...current, [id]: sent ? "sent" : "ready" }));
         if (sent) setTurns(current => current.map(turn => turn.injection?.id === id ? { ...turn, injection: { ...turn.injection, state: "sent" } } : turn));
       }
@@ -558,6 +564,8 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   const steer = async () => {
     if (!conversation || !snapshot?.topicId || transfer !== "ready" || pending || running) return;
     const { revision } = conversation;
+    if (steeringRef.current.has(revision)) return;
+    steeringRef.current.add(revision);
     const owner = sessionGeneration.current;
     const generation = selectionGeneration.current;
     setError(undefined);
@@ -574,11 +582,14 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         setError(hostErrorMessage(cause, zhRef.current ? "转交失败，请重试" : "Could not send the conversation. Try again."));
       }
     } finally {
-      if (owner === sessionGeneration.current) setTransfers(previous => {
-        if (previous[revision] !== "sending") return previous;
-        const { [revision]: _pending, ...rest } = previous;
-        return rest;
-      });
+      if (owner === sessionGeneration.current) {
+        steeringRef.current.delete(revision);
+        setTransfers(previous => {
+          if (previous[revision] !== "sending") return previous;
+          const { [revision]: _pending, ...rest } = previous;
+          return rest;
+        });
+      }
     }
   };
 

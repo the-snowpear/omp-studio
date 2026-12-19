@@ -21,7 +21,10 @@ export function AttachmentPlayerProvider({ children, client, sessionId, owner }:
   useEffect(() => { setTarget(undefined); }, [owner, sessionId]);
   return <Player.Provider value={open}>
     {children}
-    {target && target.owner === owner && target.sessionId === sessionId && <AttachmentDialog {...target.media} client={client} sessionId={sessionId} onClose={() => setTarget(undefined)} />}
+    {target && target.owner === owner && target.sessionId === sessionId && (
+      <AttachmentDialog key={target.media.atom.link ?? `${target.media.atom.type}:${target.media.atom.n}`}
+        {...target.media} client={client} sessionId={sessionId} onClose={() => setTarget(undefined)} />
+    )}
   </Player.Provider>;
 }
 
@@ -58,8 +61,10 @@ function AttachmentDialog({ atom, file, client, sessionId, onClose }: Target & {
 }) {
   const zh = useI18n().resolvedLanguage === "zh";
   const label = useMediaLabel(atom);
-  const [url, setUrl] = useState<string>();
-  const [failed, setFailed] = useState(false);
+  const [media, setMedia] = useState<{ atom: Media; file: File | undefined; client: StudioClient; sessionId: string | undefined; url?: string; failed?: boolean }>();
+  const current = media && media.atom === atom && media.file === file && media.client === client && media.sessionId === sessionId ? media : undefined;
+  const url = current?.url;
+  const failed = !!current?.failed;
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -70,11 +75,11 @@ function AttachmentDialog({ atom, file, client, sessionId, onClose }: Target & {
         offset => client.query("composer.attachment.read", { sessionId, uri, offset }), signal,
       ) : undefined);
       if (signal.aborted) return;
-      if (!blob) { setFailed(true); return; }
+      if (!blob) { setMedia({ atom, file, client, sessionId, failed: true }); return; }
       objectUrl = URL.createObjectURL(blob);
-      setUrl(objectUrl);
+      setMedia({ atom, file, client, sessionId, url: objectUrl });
     }
-    void load().catch(() => { if (!signal.aborted) setFailed(true); });
+    void load().catch(() => { if (!signal.aborted) setMedia({ atom, file, client, sessionId, failed: true }); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [atom, file, client, sessionId]);
 
@@ -93,7 +98,7 @@ function AttachmentDialog({ atom, file, client, sessionId, onClose }: Target & {
           {atom.type === "audio" && atom.waveform && <span className="attachment-waveform" aria-hidden>
             {atom.waveform.map((value, i) => <i key={i} style={{ height: `${Math.max(4, Math.min(100, value * 100))}%` }} />)}
           </span>}
-          <MediaTag controls preload="metadata" src={url} aria-label={label} onError={() => setFailed(true)} />
+          <MediaTag controls preload="metadata" src={url} aria-label={label} onError={() => setMedia({ atom, file, client, sessionId, failed: true })} />
         </>}
     </div>
   </ComposerDialog>;

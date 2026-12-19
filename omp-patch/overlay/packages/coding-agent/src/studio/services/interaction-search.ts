@@ -11,6 +11,8 @@ function identity(item: ExtensionUISearchItem<unknown>): string {
 	return JSON.stringify([item.label, item.description ?? ""]);
 }
 
+const MAX_CACHED_OPTIONS = 4096;
+
 /** The extension owns values and cursors. The GUI only sees display fields and one-dialog option ids. */
 export class StudioInteractionSearch<T> {
 	readonly #values = new Map<string, T>();
@@ -63,6 +65,10 @@ export class StudioInteractionSearch<T> {
 		const options = [...direct, ...hits].map(({ label, description, icon, value }) => {
 			const id = randomUUID();
 			this.#values.set(id, value);
+			if (this.#values.size > MAX_CACHED_OPTIONS) {
+				const oldest = this.#values.keys().next().value;
+				if (oldest !== undefined) this.#values.delete(oldest);
+			}
 			return { id, label, ...(description && { description }), ...(icon && { icon }) };
 		});
 		return { options, more: !!this.#next, ...(searchFailed && { searchFailed: true as const }) };

@@ -480,8 +480,8 @@ export class StudioBtwService {
 		if (!span) return;
 		this.#span = undefined;
 		const pending = span.queue.splice(0);
-		const active = span.active?.status === "running" ? span.active : undefined;
-		if (active && this.#current === active) this.abort(active.ephemeralId);
+		const active = span.active?.status === "running" || span.active?.status === "failed" ? span.active : undefined;
+		if (active?.status === "running" && this.#current === active) this.abort(active.ephemeralId);
 		// A complete block may still be waiting for admission. Never lose or duplicate its original question.
 		const handBack = async () => {
 			if (active && !(await active.delivery)) pending.unshift({ question: active.question, images: active.images });
@@ -647,6 +647,8 @@ export class StudioBtwService {
 		this.#clearEmitTimer();
 		this.#listeners.clear();
 		this.#injections.clear();
+		this.#steers.clear();
+		this.#asideTopics.clear();
 	}
 
 	async #run(record: StudioBtwRecord): Promise<void> {
@@ -697,12 +699,16 @@ export class StudioBtwService {
 			if (this.#current === record && record.status !== "running") await this.#save(record).catch(() => {});
 			const span = record.span;
 			if (span && this.#span === span && span.active === record) {
-				span.active = undefined;
 				if (record.status !== "completed" || this.#saveError) {
-					if (record.status === "failed" && !record.delivery)
-						span.queue.unshift({ question: record.question, images: record.images });
-					this.endWorkingSpan(true);
+					const delivered = record.status === "failed" && record.delivery ? await record.delivery : false;
+					if (this.#span === span && span.active === record) {
+						span.active = undefined;
+						if (record.status === "failed" && !delivered)
+							span.queue.unshift({ question: record.question, images: record.images });
+						this.endWorkingSpan(true);
+					}
 				} else {
+					span.active = undefined;
 					const next = span.queue.shift();
 					if (next) this.#start(next, span.prior, undefined, span);
 				}

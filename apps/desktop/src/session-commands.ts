@@ -873,7 +873,7 @@ export function createDesktopSemanticCommands(options: {
         };
       }
       if (operation.kind === "core.abort" && operation.withdraw) {
-        const { withdrawn } = receipt.result as { withdrawn?: import("@omp-studio/studio-protocol").SessionEditorRestore };
+        const withdrawn = (receipt.result as { withdrawn?: import("@omp-studio/studio-protocol").SessionEditorRestore } | undefined)?.withdrawn;
         return withdrawn ? { snapshot: latest, withdrawn } : latest;
       }
       if (operation.kind === "session.tree.navigate"

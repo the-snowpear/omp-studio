@@ -15,7 +15,7 @@ import { SessionControlError } from "./session-control-service";
 
 type ExportRequest = Extract<RuntimeViewOperation, { kind: "stats.wrapped.gif" }>;
 type Deck = { id: string; year: number; cards: readonly WrappedCard[] };
-type Gif = { key: string; bytes?: Uint8Array; failed?: boolean };
+type Gif = { key: string; bytes?: Uint8Array; failed?: boolean; error?: string };
 // Independent base64 chunks fit the 1 MiB Bridge frame, including its envelope.
 const CHUNK_BYTES = 512 * 1024;
 
@@ -38,6 +38,7 @@ export class StudioWrappedService {
 		const report = await this.load(year, controller.signal);
 		controller.signal.throwIfAborted();
 		this.#deck = undefined;
+		this.#clearGif();
 		if (!report || !isWrappedEligible(report)) {
 			return { year, available: false, minimumPrompts: WRAPPED_MIN_PROMPTS, minimumDays: WRAPPED_MIN_ACTIVE_DAYS };
 		}
@@ -87,10 +88,14 @@ export class StudioWrappedService {
 			void this.render(cards, deck.year)
 				.then(
 					bytes => {
+						if (this.#gif !== job) return;
 						job.bytes = bytes;
 					},
-					() => {
+					(error: unknown) => {
+						if (this.#gif !== job) return;
 						job.failed = true;
+						const detail = (error instanceof Error ? error.message : String(error)).trim().slice(0, 240);
+						if (detail) job.error = detail;
 					},
 				)
 				.finally(() => {
@@ -98,10 +103,13 @@ export class StudioWrappedService {
 				});
 		}
 		if (this.#gif.failed) {
+			const detail = this.#gif.error;
 			this.#clearGif();
 			throw new SessionControlError(
 				"COMMAND_BLOCKED",
-				runtimeText("动图生成失败，请重试。", "GIF rendering failed. Try again."),
+				detail
+					? runtimeText(`动图生成失败：${detail}`, `GIF rendering failed: ${detail}`)
+					: runtimeText("动图生成失败，请重试。", "GIF rendering failed. Try again."),
 			);
 		}
 		const { bytes } = this.#gif;

@@ -17,7 +17,8 @@ export function effectiveProviderLimits(configured: Record<string, number>): Rec
 
 export function checkProviderLimits(limits: Record<string, number>, providerId?: string): void {
 	for (const [id, cap] of Object.entries(providerPlanLimits)) {
-		if ((providerId === undefined || id === providerId) && limits[id]! > cap)
+		const value = limits[id];
+		if ((providerId === undefined || id === providerId) && value !== undefined && value > cap)
 			throw new SessionControlError(
 				"INVALID_ARGUMENT",
 				runtimeText(

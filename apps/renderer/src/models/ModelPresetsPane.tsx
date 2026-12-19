@@ -107,7 +107,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
       setError({ read: true, cause });
     });
     return () => { active = false; };
-  }, [client, preview, visible, enabled, sessionId, zh, reload]);
+  }, [client, preview, visible, enabled, sessionId, reload]);
 
   const apply = async () => {
     if (!confirm || lock.current || !enabled || !supports(confirm.kind) || !list) return;
@@ -123,6 +123,9 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
           const presets = rows.filter(row => row.name !== confirm.name);
           setList({ ...list, presets, canClear: !!unsavedPreset || presets.some(row => row.active) });
           setResult({ outcome: "deleted" });
+        } else if (confirm.kind === "models.presets.clear") {
+          setList({ presets: rows.map(row => ({ ...row, active: false })), canClear: false });
+          setResult({ outcome: "switched" });
         } else if (confirm.kind === "models.presets.save") {
           const base = rows.find(row => row.active || row.name === unsavedPreset?.name) ?? PREVIEW_MODEL_PRESETS[0]!;
           const presets = rows.filter(row => row.name !== confirm.name).map(row => ({ ...row, active: false }));

@@ -1515,7 +1515,7 @@ export function writeStudioReply(
 	epoch: number,
 	body: StudioReceipt | StudioSnapshotResponse | StudioEventEnvelope,
 	replyParts: boolean,
-	write: (frame: Buffer, final: boolean) => void,
+	write: (frame: Buffer, final: boolean) => boolean | void,
 ) {
 	const bytes = Buffer.from(JSON.stringify(body), "utf8");
 	const single = tryPackFrame(frameId, epoch, bytes);
@@ -1547,7 +1547,7 @@ export function writeStudioReply(
 			data: bytes.toString("base64", offset, end),
 			final: end === bytes.length,
 		};
-		write(encodeStudioFrame(frameId, epoch, part), part.final);
+		if (write(encodeStudioFrame(frameId, epoch, part), part.final) === false) return;
 	}
 }
 

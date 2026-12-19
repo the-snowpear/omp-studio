@@ -8,7 +8,7 @@ export function vendorPrimitivesPlugin(): Plugin {
     enforce: "pre",
     resolveId(source, importer) {
       // Only the secret scanner has a browser equivalent of its native dependency.
-      if (source === "@oh-my-pi/pi-natives" && importer?.endsWith("/coding-agent/src/secrets/detect.ts")) {
+      if (source === "@oh-my-pi/pi-natives" && importer?.replaceAll("\\", "/").endsWith("/coding-agent/src/secrets/detect.ts")) {
         return fileURLToPath(new URL("./vendor-secret-tokens.ts", import.meta.url));
       }
     },
