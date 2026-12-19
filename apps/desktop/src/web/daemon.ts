@@ -172,7 +172,8 @@ export async function startSharedHost(
       contextId,
       version,
     }: HostCall, signal?: AbortSignal): Promise<unknown> => {
-      if (stopping) throw new Error(desktopText("Host 正在停止", "Host is stopping"));
+      // Desktop detach and closing its conversation views can arrive in either order.
+      if (stopping && action !== "context.close") throw new Error(desktopText("Host 正在停止", "Host is stopping"));
       const target = async () => {
         const transport = contextId
           ? contexts.get(contextId)
@@ -286,12 +287,13 @@ export async function startSharedHost(
           contexts.set(contextId, context);
           return { contextId };
         }
-        case "context.close":
+        case "context.close": {
+          const context = contexts.get(contextId!);
+          contexts.delete(contextId!);
           subscriptions.get(contextId!)?.();
           subscriptions.delete(contextId!);
-          await contexts.get(contextId!)?.close();
-          contexts.delete(contextId!);
-          return;
+          return context?.close();
+        }
         case "workspace.path":
           return factory.resolveWorkspaceCwd(input.workspaceId);
         case "language":
