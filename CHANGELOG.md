@@ -5,38 +5,46 @@ All notable changes to OMP Studio are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.20] - 2026-12-19
 
 ### Added
 
-- 新增 Precise 模式、主任务运行时的 Aside 旁路提问、音频附件和回复用量明细。支持直接编辑折叠的粘贴文本，在对话里查看标签页、卡片与步骤。
-  Added Precise mode, Aside questions during active runs, audio attachments and per-reply usage. Edit collapsed pastes in place and view tabs, cards and steps in replies.
-- 首页可查看年度回顾，选择卡片导出 GIF。扩展的搜索选择器支持分页，回答和表单备注可用 `@` 补全文件路径。Live 语音可选择服务和输入输出设备。
-  Open Wrapped from Home and export selected cards as a GIF. Search extension choices across pages, complete file paths with `@` in answers and form notes, and choose a Live provider, microphone and speaker.
-- 会话托盘显示下次发送前的待压缩任务和模型预设中未保存的修改。可复制整段 BTW 问答，确认后转交主会话。Live 转写和计费时长可在会话及归档中查看。
-  The session tray shows pending compaction and unsaved model preset edits. Copy a full BTW conversation or confirm its transfer to the main chat. Live transcripts and billable duration are available in session history and archives.
-- 在首个输出前按 Esc 可撤回问题并恢复附件，保留发送后新写的草稿。Ask 表单支持未选项的附注和图片。
-  Press Esc before the first output to restore the question and attachments alongside your new draft. Ask forms support notes and images on unselected options.
+- 新增 Precise 模式、主任务运行时的 Aside 旁路提问、音频附件和回复用量明细。支持直接编辑折叠的粘贴文本，在对话里查看标签页、卡片、分栏、步骤、统计、树、提示与折叠块。
+  Added Precise mode, Aside questions during active runs, audio attachments and per-reply usage. Edit collapsed pastes in place and view tabs, cards, columns, steps, stats, trees, callouts and collapsible blocks in replies.
+- 首页或 `/wrapped [year]` 可查看年度回顾，支持播放、配乐、收藏并选择卡片导出 GIF（分享前按上游规则脱敏）。扩展的搜索选择器支持检索、分页与图标，回答、表单备注、编辑器和 BTW 可用 `@` 补全文件路径。Live 语音可选择自动、Codex 或 Stencil 服务及客户端麦克风和扬声器。
+  Open Wrapped from Home or `/wrapped [year]` with playback, soundtrack, favorites and redacted GIF export. Search extension choices across pages with icons, complete file paths with `@` in answers, form notes, editors and BTW, and choose a Live provider, microphone and speaker.
+- 会话托盘显示下次发送前的待压缩任务（支持跳过本次压缩并保留新模型）以及模型预设中未保存的角色与默认推理档位。可复制整段 BTW 问答，确认后转交主会话并去重。Live 转写和计费时长可在会话历史及归档中只读查看。
+  The session tray shows pending compaction (with a skip option that keeps the selected model) and unsaved model preset roles and default efforts. Copy a full BTW conversation or confirm its deduplicated transfer to the main chat. Live transcripts and billable duration are available read-only in session history and archives.
+- 在首个输出前按 Esc 可撤回问题并恢复附件，保留发送后新写的草稿。Ask 表单支持未选项的多行附注和图片。新增 `/live`、`/git`、`/hub`、`/skills`、`/copy`、`/open` 与 `/annotate code-review|last|session` 桌面快捷入口。
+  Press Esc before the first output to restore the question and attachments alongside your new draft. Ask forms support multiline notes and images on unselected options. Added desktop shortcuts for `/live`, `/git`, `/hub`, `/skills`, `/copy`, `/open` and `/annotate code-review|last|session`.
+- 为 WSL 项目启用本地文件管理器显示等本地文件操作，在桌面、远端（WSL 仅 `fileReveal`）与 Web 启动引导中显式对齐 `surfaceCapabilities`，并更新中英文提示文案。
+  Enabled local file manager actions for WSL projects, aligned explicit `surfaceCapabilities` across desktop, remote (WSL `fileReveal` only) and Web bootstraps, and updated bilingual SSH-only copy.
 
 ### Changed
 
-- [上游 OMP 升级至 19.8.2](docs/migrations/omp-19.8.2.md)。更新模型目录、设置和预设，支持 `persistent` 思考档位、MiMo 语音合成和恢复默认角色。
-  [Updated OMP to 19.8.2](docs/migrations/omp-19.8.2.md). Refreshed the model catalog, settings and presets, with support for `persistent` effort, MiMo speech synthesis and restoring configured roles.
+- [上游 OMP 升级至 19.8.2](docs/migrations/omp-19.8.2.md)（`e3b95344b3f24c7bbe42c9e482b05419cd337a00`，内置 Runtime `19.8.2-studio.3`）。更新模型目录（6,639 条）和设置目录（580 项，移除 `out.enabled` 与 `provider.appendOnlyContext`），支持 `persistent` 思考档位、`compat.uncachedInstructions`、MiMo `xiaomi-tts` 语音合成、恢复默认角色，以及无提示文本的原生命令参数与 `/reload` / `/refresh` 的 `tree`、`keep`。
+  [Updated OMP to 19.8.2](docs/migrations/omp-19.8.2.md) (`e3b95344b3f24c7bbe42c9e482b05419cd337a00`, bundled Runtime `19.8.2-studio.3`). Refreshed the model catalog (6,639 entries) and settings registry (580 items, removing `out.enabled` and `provider.appendOnlyContext`), with support for `persistent` effort, `compat.uncachedInstructions`, MiMo `xiaomi-tts` speech synthesis, restoring default roles, native command arguments without inline hints, and `tree`/`keep` for `/reload` and `/refresh`.
+- 桌面壳升级至 **Electron 45.8.2**（[#125](https://github.com/the-snowpear/omp-studio/pull/125)），对齐 `node-abi`、`electron-builder`、`electron-updater`、`@electron/asar` 与原生构建工具；剪贴板图片写入和本地加密存储迁移至异步 API；明确 Node.js 要求为 `^22.22.2 || ^24.15.0 || >=26.0.0`。
+  Upgraded the desktop shell to **Electron 45.8.2** ([#125](https://github.com/the-snowpear/omp-studio/pull/125)), aligning `node-abi`, `electron-builder`, `electron-updater`, `@electron/asar` and native tooling; migrated clipboard image writes and encrypted local stores to asynchronous APIs; documented Node.js requirements (`^22.22.2 || ^24.15.0 || >=26.0.0`).
+- macOS Linux 交叉编译所用的 Apple Command Line Tools SDK 从已下架的 Xcode 27.2（`142-50405`）更新至 Xcode 27.3（`142-28105`，`MacOSX27.3.sdk`）。
+  Updated the Apple Command Line Tools SDK pin for Linux-hosted macOS cross-compilation from withdrawn Xcode 27.2 (`142-50405`) to Xcode 27.3 (`142-28105`, `MacOSX27.3.sdk`).
 
 ### Fixed
 
-- 修复 `/prewalk` 和 `/fast` 的控制参数可能被当成提示词发送的问题。支持改写提示词的命令保留富文本和图片。文件移动会显示来源路径。
-  Fixed control arguments for `/prewalk` and `/fast` being sent as prompts. Prompt rewrites keep rich text and images. File moves retain their source paths.
-- 统一实际速度档位和套餐并发上限的显示，补齐 Stencil 评判模型的用量明细。
-  Aligned effective service tiers and plan concurrency limits across views, and included Stencil judges in usage breakdowns.
-- 修复大图导致分叉回执或 BTW 追问失败、切换话题后错用附件，以及快速提交 Ask 时遗漏尚未读完的附图。
-  Fixed large images interrupting forks and BTW follow-ups. Switching topics preserves each turn’s attachments, and Ask waits for pasted images before submitting.
-- `/goal set` 现在随首条任务创建或替换目标。修复定时取消指令忽略多余参数、预设刷新失败时重复确认和旧通话的解除静音回执影响新通话的问题。
-  `/goal set` now creates or replaces the goal with its first prompt. Fixed unintended schedule cancellations, duplicate preset confirmations after refresh failures, and stale Live unmute acknowledgements.
-- 修复 SSH 和 WSL 的模型网关把新上游的首个 Studio 修订误判为旧版的问题。更新远端环境后，授权检查会比较完整版本。
+- 修复 `/prewalk` 和 `/fast` 的控制参数可能被当成提示词发送的问题。支持改写提示词的命令保留富文本和图片。文件移动显示来源和目标路径，相邻未结束的等待轮询合并计数，行内提交哈希附图标。
+  Fixed control arguments for `/prewalk` and `/fast` being sent as prompts. Prompt rewrites keep rich text and images. File moves retain source and target paths, adjacent active wait polls combine counts, and inline commit hashes show an icon.
+- 统一偏好与实际服务档位和套餐并发上限的显示，补齐 `stencil-systemone` 评判模型的用量明细。技能列表在旧 Host 缺少文件标识时兼容按名称与作用域唯一匹配。
+  Aligned effective service tiers and plan concurrency limits across views, and included `stencil-systemone` judges in usage breakdowns. Skills fall back to unique name/scope matching on older Hosts lacking file identities.
+- 修复大图导致分叉回执或 BTW 追问失败（新增双向分块协商与有界重组）、切换话题后错用附件，以及快速提交或跳过 Ask 时遗漏尚未读完的附图。
+  Fixed large images interrupting forks and BTW follow-ups via bidirectional chunking and bounded reassembly. Switching topics preserves each turn’s attachments, and Ask waits for pending pasted images before submitting or skipping.
+- `/goal set` 现在随首条任务创建或替换目标。修复定时取消指令忽略多余参数、采样指令截断尾部参数、预设保存后列表刷新失败重复确认和旧通话解除静音回执影响新通话的问题。
+  `/goal set` now creates or replaces the goal with its first prompt. Fixed unintended schedule cancellations, truncated sampling arguments, duplicate preset confirmations after refresh failures, and stale Live unmute acknowledgements.
+- 修复 Aside 自动注入失败时未等待送达即重排队的问题；如实报告 Live 可用性并本地化采集故障；限制回复与搜索内存；校验选择搜索、图标边界、Wrapped、媒体 Blob 读取与模型音频覆盖项；确保打包 Node 校验器可加载 Runtime 错误类型。
+  Awaited Aside auto-inject delivery before re-queuing failed turns, reported truthful Live availability with localized capture faults, bounded reply and search memory, validated search/icon bounds and hardened Wrapped, media blobs, model audio overrides and Node artifact error imports.
+- 修复 SSH 和 WSL 的本机模型网关把新上游的首个 Studio 修订误判为旧版的问题。更新远端环境后，授权检查会比较完整 Runtime 版本。
   Fixed SSH and WSL model gateways rejecting the first Studio revision of a newer OMP release. Updated remote hosts compare the full Runtime version.
-- 修复应用退出时等待工作树清理确认而超时的问题。桌面已关闭时，待确认的删除会取消，未提交的改动得以保留。
-  Fixed a shutdown timeout when worktree cleanup needed confirmation. If the desktop has closed, Studio cancels the pending removal and keeps uncommitted changes.
+- 修复多会话退出时工作树清理竞争与超时问题：按启动代次从新到旧停止驻留 Runtime；最终退出阶段取消无人值守的破坏性删除确认并保留未提交改动；共享 Host 退出阶段允许释放已有视图且不再误报停止警告。
+  Fixed multi-session shutdown races and timeouts during worktree cleanup by stopping resident Runtimes newest first, cancelling unattended destructive removals during final drain to preserve uncommitted changes, and allowing existing views to close cleanly while the shared Host drains.
 
 ## [0.2.19] - 2026-12-18
 

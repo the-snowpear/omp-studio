@@ -342,6 +342,7 @@ export const SEAM_GROUPS = Object.freeze([
 			"crates/vcs/src/git/mutate.rs",
 			"crates/vcs/src/types.rs",
 			"crates/natives/src/vcs.rs",
+			"bazel/toolchains/darwin/sdk.bzl",
 			"packages/coding-agent/test/extensions-runner.test.ts",
 		],
 	},

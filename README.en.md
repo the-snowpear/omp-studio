@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.19** Grant access to local models per SSH connection or WSL distribution. Browse conversations and branches by project, expand long tool output inline and reopen a pending review from its plan card. Bundled Runtime `19.5.0-studio.39`. [Release notes](docs/releases/v0.2.19.md)
+> **0.2.20** Upgrades upstream OMP to `19.8.2` (bundled Runtime `19.8.2-studio.3`) and the desktop shell to Electron `45.8.2`. Adds Precise mode, Aside questions, audio attachments, MiMo speech synthesis, rich reply directives and usage breakdowns, Wrapped, in-place paste editing, Esc withdrawal, notes and images on unselected Ask options, `@` file completion, paginated extension search and WSL local file actions. [Release notes](docs/releases/v0.2.20.md)
 >
 > Screenshots use this version’s app components with isolated demo data. Accounts, model names and usage figures are examples. Bring your own model accounts; no provider keys are bundled.
 
