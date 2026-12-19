@@ -46,14 +46,18 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
   const [device, setDevice] = useState(""); const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const voiceOptions = state?.voices ?? [];
   const changeVoice = (id: string) => { setVoice(id); setSettingsSaved(false); };
-  const [review, setReview] = useState(false); const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(false);
+  const [pending, setPending] = useState<"start" | "mute" | "save">();
+  const busy = !!pending;
   const [error, setError] = useState<string | { cause: unknown; kind: LiveAudioErrorKind }>(""); const [micDenied, setMicDenied] = useState(false);
   const generation = useRef(0); const lock = useRef(false); const capture = useRef<{ stop(): void | Promise<LiveAudioState | undefined>; setMuted?(muted: boolean): void } | undefined>(undefined); const abort = useRef<AbortController | undefined>(undefined); const audioId = useRef<string | undefined>(undefined); const confirm = useRef<HTMLButtonElement>(null);
   const zhRef = useRef(zh); zhRef.current = zh;
   const errorMessage = typeof error === "string" ? error : hostErrorMessage(error.cause, t(...LIVE_AUDIO_ERRORS[error.kind]));
   const desktop = !remote && !!globalThis.ompStudioChrome?.attachLiveAudio && !!navigator.mediaDevices?.getUserMedia;
-  const useWebRtc = webrtcAvailable || !desktop;
-  const enabled = visible && (preview || ((useWebRtc ? webrtcAvailable && typeof RTCPeerConnection === "function" && !!navigator.mediaDevices?.getUserMedia : desktop) && available && !!sessionId));
+  const useWebRtc = preview || webrtcAvailable;
+  const supported = useWebRtc || desktop;
+  const hasCapture = useWebRtc ? typeof RTCPeerConnection === "function" && !!navigator.mediaDevices?.getUserMedia : desktop;
+  const enabled = visible && (preview || (hasCapture && available && !!sessionId));
   const active = !!state && !["off", "error"].includes(state.phase);
   const invoke = useCallback(async <K extends keyof LiveAudioResultMap>(kind: K, input: CommandInput<K>): Promise<LiveAudioState> => {
     if (useWebRtc) {
@@ -69,6 +73,7 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
   }, [client, useWebRtc]);
   const release = useCallback(() => {
     abort.current?.abort();
+    abort.current = undefined;
     const closed = capture.current?.stop();
     capture.current = undefined;
     const id = audioId.current; audioId.current = undefined;
@@ -80,34 +85,62 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
     const localized = getPreviewLiveAudio(zh);
     setState(previous => previous ? { ...localized, provider: previous.provider ?? "auto", endpoint: previous.endpoint ?? "", voice: previous.voice, phase: previous.phase, attached: previous.attached, muted: previous.muted, inputLevel: previous.inputLevel, outputLevel: previous.outputLevel } : localized);
   }, [preview, zh]);
-  useEffect(() => {
-    generation.current++; lock.current = false; setEndpointDraft(undefined); setProviderDraft(undefined); setKeyDraft(""); setVoice(undefined); setSettingsSaved(false); setBusy(false); setError(""); setReview(false); setState(preview ? getPreviewLiveAudio(zhRef.current) : undefined);
-    let alive = true;
-    const hide = () => { if (document.hidden) { generation.current++; lock.current = false; setBusy(false); release(); setReview(false); setState(previous => previous ? { ...previous, phase: "off", attached: false, inputLevel: 0, outputLevel: 0 } : previous); } };
-    document.addEventListener("visibilitychange", hide);
-    if (!preview && visible && available && sessionId && !document.hidden) {
-      void invoke("live.audio.status", { sessionId })
-        .then(next => {
-          if (alive && !lock.current) {
-            setState(next);
-            if (capture.current && (!next.attached || ["off", "error"].includes(next.phase))) release();
-          }
-        })
-        .catch(cause => {
-          if (alive) { release(); setError({ cause, kind: "disconnected" }); }
-        });
+  const stop = useCallback(() => {
+    const epoch = ++generation.current;
+    lock.current = false;
+    setPending(undefined);
+    setReview(false);
+    const closed = release();
+    setState(previous => previous && { ...previous, phase: "off", attached: false, muted: false, inputLevel: 0, outputLevel: 0 });
+    if (closed) void closed.then(next => {
+      if (next && epoch === generation.current) setState(next);
+    });
+  }, [release]);
+
+  const refresh = useCallback(async () => {
+    if (preview || !visible || !available || !supported || !sessionId || document.hidden) return;
+    const epoch = generation.current;
+    try {
+      const next = await invoke("live.audio.status", { sessionId });
+      if (epoch !== generation.current || lock.current) return;
+      setState(next);
+      setError("");
+    } catch (cause) {
+      if (epoch === generation.current) setError({ cause, kind: "disconnected" });
     }
-    return () => { alive = false; generation.current++; document.removeEventListener("visibilitychange", hide); release(); };
-  }, [preview, enabled, available, sessionId, invoke, release, visible]);
+  }, [preview, visible, available, supported, sessionId, invoke]);
+
+  useEffect(() => {
+    generation.current++;
+    lock.current = false;
+    setEndpointDraft(undefined);
+    setProviderDraft(undefined);
+    setKeyDraft("");
+    setVoice(undefined);
+    setSettingsSaved(false);
+    setPending(undefined);
+    setError("");
+    setReview(false);
+    setState(preview ? getPreviewLiveAudio(zhRef.current) : undefined);
+    const visibilityChanged = () => { if (document.hidden) stop(); else void refresh(); };
+    document.addEventListener("visibilitychange", visibilityChanged);
+    void refresh();
+    return () => {
+      generation.current++;
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      release();
+    };
+  }, [preview, refresh, release, stop]);
   useEffect(() => {
     if (preview || !enabled || !active || !sessionId) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
+      const epoch = generation.current;
       try {
         if (!document.hidden) {
           const next = await invoke("live.audio.status", { sessionId });
-          if (!alive) return;
+          if (!alive || epoch !== generation.current) return;
           if (!lock.current) {
             setState(next);
             if (!next.attached || ["off", "error"].includes(next.phase)) {
@@ -117,36 +150,46 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
           }
         }
       } catch (cause) {
-        if (alive) { release(); setError({ cause, kind: "disconnected" }); }
+        if (alive && epoch === generation.current) { stop(); setError({ cause, kind: "disconnected" }); }
         return;
       }
       if (alive && !document.hidden) timer = setTimeout(() => void poll(), 1000);
     };
     timer = setTimeout(() => void poll(), 1000);
     return () => { alive = false; if (timer !== undefined) clearTimeout(timer); };
-  }, [preview, enabled, active, sessionId, invoke, release]);
+  }, [preview, enabled, active, state?.muted, sessionId, invoke, release, stop]);
   useEffect(() => { if (review) confirm.current?.focus(); }, [review]);
   const start = async () => {
-    if (lock.current || !enabled) return; const epoch = generation.current; lock.current = true; setBusy(true); setError("");
-    if (preview) { setState({ ...getPreviewLiveAudio(zh), ...state, voice, phase: "listening", attached: true, inputLevel: 0.2 }); setReview(false); setBusy(false); lock.current = false; return; }
+    if (lock.current || startDisabled) return;
+    const epoch = ++generation.current;
+    lock.current = true;
+    setPending("start");
+    setError("");
+    if (preview) { setState({ ...getPreviewLiveAudio(zh), ...state, voice, phase: "listening", attached: true, inputLevel: 0.2 }); setReview(false); setPending(undefined); lock.current = false; return; }
     const access = ensureMicrophoneAccess(zh);
     if (access) {
-      try { await access; setMicDenied(false); }
-      catch (cause) { if (epoch === generation.current) { setMicDenied(cause instanceof MicrophoneDeniedError); setError(cause instanceof Error ? cause.message : String(cause)); setBusy(false); lock.current = false; } return; }
+      try { await access; if (epoch === generation.current) setMicDenied(false); }
+      catch (cause) { if (epoch === generation.current) { setMicDenied(cause instanceof MicrophoneDeniedError); setError(cause instanceof Error ? cause.message : String(cause)); setPending(undefined); lock.current = false; } return; }
     }
     if (epoch !== generation.current) return;
     const controller = new AbortController(); abort.current = controller;
+    const onFault = (message: string) => {
+      if (epoch !== generation.current) return;
+      stop();
+      setError(message);
+    };
     try {
       if (useWebRtc) {
         const id = crypto.randomUUID(); audioId.current = id;
-        const input = await openWebRtcCapture({ client, sessionId: sessionId!, audioId: id, voice, processing: state?.processing, ...(speaker ? { speakerId: speaker } : {}), ...(device ? { deviceId: device } : {}), signal: controller.signal, onFault: message => { if (epoch === generation.current) { release(); setError(message); } } });
+        const input = await openWebRtcCapture({ client, sessionId: sessionId!, audioId: id, voice, processing: state?.processing, ...(speaker ? { speakerId: speaker } : {}), ...(device ? { deviceId: device } : {}), signal: controller.signal, onFault });
+        if (epoch !== generation.current || controller.signal.aborted) { void input.stop(); return; }
         capture.current = input;
-        if (epoch === generation.current && !controller.signal.aborted) { setState(input.state); setReview(false); }
-        else input.stop();
+        setState(input.state);
+        setReview(false);
         return;
       }
       const input = await openLiveCapture({ ...(device ? { deviceId: device } : {}), signal: controller.signal,
-        onFault: message => { if (epoch === generation.current) { release(); setError(message); } },
+        onFault,
         attach: async () => {
           const next = await invoke("live.audio.prepare", { sessionId: sessionId!, voice });
           if (!next.audioId) throw new LocalLiveAudioError("input");
@@ -156,7 +199,8 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
           if (!result.ok) throw result.message ? new Error(result.message) : new LocalLiveAudioError("attach"); return next.audioId;
         },
       });
-      capture.current = input; controller.signal.throwIfAborted();
+      if (epoch !== generation.current || controller.signal.aborted) { input.stop(); return; }
+      capture.current = input;
       const next = await invoke("live.audio.start", { sessionId: sessionId!, audioId: input.audioId });
       if (epoch === generation.current && !controller.signal.aborted) { setState(next); setReview(false); }
     } catch (cause) {
@@ -166,26 +210,45 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
         if (!cancelled) setError({ cause: cause instanceof LocalLiveAudioError ? undefined : cause, kind: cause instanceof LocalLiveAudioError ? cause.kind : "start" });
       }
     }
-    finally { if (epoch === generation.current) { setBusy(false); lock.current = false; } }
-  };
-  const stop = () => {
-    const epoch = ++generation.current;
-    lock.current = false; setBusy(false); setReview(false);
-    const closed = release();
-    setState(previous => previous ? { ...previous, phase: "off", attached: false, muted: false, inputLevel: 0, outputLevel: 0 } : previous);
-    if (closed) void closed.then(next => {
-      if (next && epoch === generation.current) setState(next);
-    });
+    finally { if (epoch === generation.current) { setPending(undefined); lock.current = false; } }
   };
   const level = Math.max(state?.inputLevel ?? 0, state?.outputLevel ?? 0);
   const phase = state?.phase ?? "off";
   const unsavedConnection = (endpointDraft ?? state?.endpoint ?? "") !== (state?.endpoint ?? "") ||
     (state?.provider !== undefined && provider !== state.provider) || !!keyDraft;
-  const startDisabled = !enabled || busy || active || unsavedConnection;
-  const muteButton = <button type="button" className="btn small outline" disabled={!active || busy || state?.phase === "prepared" || state?.phase === "connecting"} onClick={() => {
-      if (!state) return; if (preview) { setState({ ...state, muted: !state.muted, phase: state.muted ? "listening" : "muted" }); return; }
-      const id = audioId.current; const epoch = generation.current; capture.current?.setMuted?.(!state.muted); if (id && sessionId) void invoke("live.audio.mute", { sessionId, audioId: id, muted: !state.muted }).then(next => {if(epoch===generation.current)setState(next);}).catch(cause => {if(epoch===generation.current)setError({ cause, kind: "mute" });});
-    }}><Icon name={state?.muted ? "mic" : "speaker"} extra="sm" />{state?.muted ? t("取消静音", "Unmute") : t("静音", "Mute")}</button>;
+  const startDisabled = !enabled || !state?.available || busy || active || unsavedConnection;
+  const saveDisabled = !visible || (!preview && !available) || !state || busy || active;
+  const ownsCall = preview || !!audioId.current;
+  const toggleMute = async () => {
+    if (!state || lock.current) return;
+    const muted = !state.muted;
+    if (preview) { setState({ ...state, muted, phase: muted ? "muted" : "listening" }); return; }
+    const id = audioId.current;
+    if (!id || !sessionId) return;
+    const epoch = generation.current;
+    lock.current = true;
+    setPending("mute");
+    setError("");
+    // Silence immediately. Only the current call's successful acknowledgement may reopen the track.
+    if (muted) capture.current?.setMuted?.(true);
+    try {
+      const next = await invoke("live.audio.mute", { sessionId, audioId: id, muted });
+      if (epoch !== generation.current) return;
+      if (!muted && !next.muted) capture.current?.setMuted?.(false);
+      setState(next);
+    } catch (cause) {
+      if (epoch !== generation.current) return;
+      stop();
+      setError({ cause, kind: "mute" });
+    } finally {
+      if (epoch === generation.current) { lock.current = false; setPending(undefined); }
+    }
+  };
+  const muteButton = <button type="button" className="btn small outline"
+    disabled={!ownsCall || !active || busy || state?.phase === "prepared" || state?.phase === "connecting"}
+    onClick={() => void toggleMute()}>
+    <Icon name={state?.muted ? "mic" : "speaker"} extra="sm" />{state?.muted ? t("取消静音", "Unmute") : t("静音", "Mute")}
+  </button>;
   const meter = (label: string, value: number, tone: "in" | "out") => <div className="la-level" data-tone={tone}>
     <span className="la-level-head"><span>{label}</span><span className="la-level-value">{Math.round(value * 100)}</span></span>
     <span className="la-bars" aria-hidden="true">{LEVEL_BARS.map(bar => <i key={bar} data-on={bar < Math.ceil(value * LEVEL_BARS.length) || undefined} style={{ "--i": bar } as CSSProperties} />)}</span>
@@ -211,7 +274,7 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
           <div className="la-actions">
             <button type="button" className="btn primary la-go" disabled={startDisabled} aria-expanded={review} onClick={() => setReview(true)}><Icon name="zap" extra="sm" />{t("准备开始 Live", "Review Live call")}</button>
             {muteButton}
-            <button type="button" className="btn small outline" disabled={!active && !busy} onClick={stop}><Icon name="stop" extra="sm" />{t("停止 Live", "Stop Live")}</button>
+            <button type="button" className="btn small outline" disabled={pending !== "start" && (!active || !ownsCall)} onClick={stop}><Icon name="stop" extra="sm" />{t("停止 Live", "Stop Live")}</button>
           </div>
           {unsavedConnection ? <p className="mw-review-note">{t("请先保存连接设置，再开始通话。", "Save connection changes before starting a call.")}</p> : null}
           {review && !unsavedConnection ? (
@@ -226,11 +289,12 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
               </span></p>
               <div className="mw-review-actions">
                 <button type="button" className="btn small" disabled={busy} onClick={() => setReview(false)}>{t("返回", "Back")}</button>
-                <button type="button" ref={confirm} className="btn primary mw-go" disabled={busy || !enabled} onClick={() => void start()}><Icon name="mic" extra="sm" />{t("确认打开麦克风并连接", "Open microphone and connect")}</button>
+                <button type="button" ref={confirm} className="btn primary mw-go" disabled={startDisabled} onClick={() => void start()}><Icon name="mic" extra="sm" />{t("确认打开麦克风并连接", "Open microphone and connect")}</button>
               </div>
             </section>
           ) : null}
           {state?.error || error ? <p role="alert" className="media-error mw-callout tone-red la-callout"><Icon name="alert" extra="sm" /><span>{errorMessage || state?.error}</span></p> : null}
+          {error && !state && supported ? <button className="btn small outline" type="button" onClick={() => void refresh()}>{t("重试", "Retry")}</button> : null}
           {micDenied ? <MicrophoneSettingsButton zh={zh} /> : null}
         </div>
         {state ? <div className="la-transcript-card">
@@ -270,26 +334,37 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
         </div>
     <form className="live-connection" aria-label={t("服务端连接", "Server connection")} onSubmit={async event => {
       event.preventDefault();
-      if (lock.current) return;
+      if (lock.current || saveDisabled) return;
       lock.current = true;
-      const endpoint = endpointDraft ?? state?.endpoint ?? "";
-      const epoch = generation.current; setBusy(true); setError("");
+      const endpoint = (endpointDraft ?? state.endpoint ?? "").trim();
+      const epoch = ++generation.current; setPending("save"); setError("");
       try {
         if (!preview) {
-          const settings: ["live.endpoint" | "live.voice" | "live.apiKey" | "live.provider", string][] = [["live.endpoint", endpoint], ["live.voice", voice]];
-          if (state?.provider !== undefined && state.provider !== provider) settings.push(["live.provider", provider]);
+          const settings: ["live.endpoint" | "live.voice" | "live.apiKey" | "live.provider", string][] = [];
+          if (endpoint !== (state.endpoint ?? "")) settings.push(["live.endpoint", endpoint]);
+          if (voice !== state.voice) settings.push(["live.voice", voice]);
+          if (state.provider !== undefined && state.provider !== provider) settings.push(["live.provider", provider]);
           if (keyDraft) settings.push(["live.apiKey", keyDraft]);
           for (const [key, value] of settings) {
+            if (epoch !== generation.current) return;
             const handle = await client.command("preferences.features.set", { sessionId: sessionId!, key, value, scope: "global" });
             await waitReceipt(client, handle.requestId);
           }
+          if (epoch !== generation.current) return;
+          // Read back the effective settings. A session override can still take precedence.
+          const effective = await invoke("live.audio.status", { sessionId: sessionId! });
+          if (epoch !== generation.current) return;
+          setState(effective);
+        } else {
+          setState({ ...state, endpoint, voice, provider, apiKeyConfigured: !!keyDraft || !!state.apiKeyConfigured });
         }
-        if (epoch === generation.current) {
-          setState(old => old ? { ...old, endpoint, voice, ...(old.provider !== undefined ? { provider } : {}), apiKeyConfigured: !!keyDraft || !!old.apiKeyConfigured } : old);
-          setKeyDraft(""); setSettingsSaved(true);
-        }
+        setEndpointDraft(undefined);
+        setProviderDraft(undefined);
+        setVoice(undefined);
+        setKeyDraft("");
+        setSettingsSaved(true);
       } catch (cause) { if (epoch === generation.current) setError({ cause, kind: "save" }); }
-      finally { if (epoch === generation.current) { setBusy(false); lock.current = false; } }
+      finally { if (epoch === generation.current) { setPending(undefined); lock.current = false; } }
     }}>
       <div className="live-connection-head">
         <Icon name="server" extra="sm" />
@@ -311,7 +386,7 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
         <label><span className="live-connection-label">API Key{state?.apiKeyConfigured ? <span className="chip green xs">{t("已配置", "Configured")}</span> : null}</span><input className="input mono" type="password" autoComplete="off" value={keyDraft} disabled={active || busy} placeholder={state?.apiKeyConfigured ? "••••••••" : t("密钥、环境变量名或 !command", "Key, environment variable or !command")} onChange={event => { setKeyDraft(event.target.value); setSettingsSaved(false); }} /><small>{t("留空保留已保存的密钥", "Leave empty to keep the saved key")}</small></label>
       </div>
       {(endpointDraft ?? state?.endpoint) || provider === "stencil" ? <label>{t("服务端音色 ID", "Endpoint voice ID")}<input className="input mono" value={voice} disabled={active || busy} onChange={event => changeVoice(event.target.value)} /></label> : null}
-      <div className="live-connection-foot"><button className="btn small" disabled={!enabled || busy || active}><Icon name="save" extra="sm" />{t("保存连接与音色", "Save connection and voice")}</button></div>
+      <div className="live-connection-foot"><button className="btn small" disabled={saveDisabled}><Icon name="save" extra="sm" />{t("保存连接与音色", "Save connection and voice")}</button></div>
     </form>
       </aside>
     </div>
