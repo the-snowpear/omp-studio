@@ -190,3 +190,51 @@ test("renderer navigation aborts a running connect and a later request is indepe
   assert.equal(f.calls.connect, 2);
   f.ipc.dispose();
 });
+
+test("remote IPC bootstrap grants terminalAttach for SSH and adds fileReveal only for WSL", async () => {
+  const profiles: Record<string, { id: string; name: string; kind: "ssh" | "wsl" }> = {
+    ssh: { id: "ssh", name: "Build", kind: "ssh" },
+    wsl: { id: "wsl", name: "Ubuntu", kind: "wsl" },
+  };
+  const boots = {
+    ssh: {
+      selected: {},
+      surface: { terminalAttach: false, fileReveal: true, previewInput: false, openExternal: false },
+    },
+    wsl: {
+      selected: {},
+      surface: { terminalAttach: false, fileReveal: false, previewInput: false, openExternal: false },
+    },
+  };
+  const live = Object.fromEntries(Object.entries(boots).map(([id, boot]) => [id, {
+    generation: 1,
+    transport: { bootstrap: async () => boot },
+  }]));
+  const manager = {
+    list: async () => ({ profiles: Object.values(profiles), statuses: [] }),
+    profile: (id: string) => profiles[id]!,
+    get: (id: string) => live[id as keyof typeof live],
+    cancelPending: async () => {},
+    onEvent: () => () => {},
+    onChanged: () => () => {},
+  } as unknown as RemoteConnectionManager;
+  const f = fixture(manager);
+  try {
+    const ssh = await f.invoke(REMOTE_CHANNELS.bootstrap, "ssh") as { surface: Record<string, boolean> };
+    assert.deepEqual(ssh.surface, {
+      terminalAttach: true,
+      fileReveal: false,
+      previewInput: false,
+      openExternal: true,
+    });
+    const wsl = await f.invoke(REMOTE_CHANNELS.bootstrap, "wsl") as { surface: Record<string, boolean> };
+    assert.deepEqual(wsl.surface, {
+      terminalAttach: true,
+      fileReveal: true,
+      previewInput: false,
+      openExternal: true,
+    });
+  } finally {
+    f.ipc.dispose();
+  }
+});

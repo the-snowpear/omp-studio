@@ -156,7 +156,22 @@ export function registerRemoteIpc(options: { ipc: Ipc; manager: RemoteConnection
     const entry = contexts.get(String(contextId)); if (!entry || entry.id !== idOf(id)) return;
     contexts.delete(String(contextId)); entry.off(); await entry.transport.close();
   });
-  handle(REMOTE_CHANNELS.bootstrap, (id, contextId) => read(id, () => target(idOf(id), contextId).bootstrap()));
+  handle(REMOTE_CHANNELS.bootstrap, (id, contextId) => read(id, async () => {
+    const name = idOf(id);
+    const bootstrap = await target(name, contextId).bootstrap();
+    const wsl = typeof manager.profile === "function" && manager.profile(name).kind === "wsl";
+    const surface = bootstrap.surface && typeof bootstrap.surface === "object" ? bootstrap.surface : undefined;
+    return {
+      ...bootstrap,
+      surface: {
+        previewInput: false,
+        ...surface,
+        terminalAttach: true,
+        fileReveal: wsl,
+        openExternal: true,
+      },
+    };
+  }));
   forSender(REMOTE_CHANNELS.cancelQuery, (sender, id) => reads.cancel(sender, id));
   forSender(REMOTE_CHANNELS.query, (sender, id, request, contextId, readId) => {
     const name = idOf(id);

@@ -70,6 +70,16 @@ test("paired devices survive Host restart, transfer control and revoke a live co
   };
   const first = await pair("Laptop"),
     second = await pair("Phone");
+  const boot = await fetch(`${server.origin}/api/v1/bootstrap`, {
+    headers: { Cookie: first.Cookie, Origin: server.origin },
+  });
+  assert.equal(boot.status, 200);
+  assert.deepEqual(((await boot.json()) as { surface?: unknown }).surface, {
+    terminalAttach: true,
+    fileReveal: false,
+    previewInput: false,
+    openExternal: true,
+  });
   const post = (
     headers: Record<string, string>,
     path: string,

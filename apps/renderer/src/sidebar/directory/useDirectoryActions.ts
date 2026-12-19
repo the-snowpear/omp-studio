@@ -96,7 +96,7 @@ export function useDirectoryActions(options: Options): DirectoryActions {
     if (action === "forget") { chrome.onForgetRemoteProject?.(item); return; }
     if (action === "open") { chrome.onOpenUnifiedProject?.(item); return; }
     if (action === "reveal" || action === "openEditor") {
-      if (row.capabilities.localFiles && targetId === null) options.localFiles(action, row);
+      if (row.capabilities.localFiles && (targetId === null || row.project.targetKind === "wsl")) options.localFiles(action, row);
       return;
     }
     if (targetId === documentTarget) {

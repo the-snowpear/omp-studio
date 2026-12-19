@@ -139,6 +139,7 @@ export async function startWebServer(options: WebServerOptions) {
     ...(options.openView ? { openView: options.openView } : {}),
     host: options.host,
     origins: [origin],
+    surface: { terminalAttach: true, fileReveal: false, openExternal: true },
     secure,
     cookieName: `studio_web_${createHash("sha256").update(options.stateDirectory).digest("hex").slice(0, 12)}`,
     sessionTtlMs: 400 * 24 * 60 * 60 * 1000,

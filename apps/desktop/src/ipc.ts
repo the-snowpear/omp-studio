@@ -392,7 +392,17 @@ export function registerDesktopIpc(options: DesktopIpcOptions): DesktopIpcHandle
       if (!isPlainObject(bootstrap)) {
         throw new Error("desktop ipc: invalid bootstrap response");
       }
-      return bootstrap;
+      const surface = isPlainObject(bootstrap.surface) ? bootstrap.surface : {};
+      return {
+        ...bootstrap,
+        surface: {
+          previewInput: false,
+          ...surface,
+          terminalAttach: true,
+          fileReveal: true,
+          openExternal: true,
+        },
+      };
     } catch (error) {
       throwIpcError(error);
     }

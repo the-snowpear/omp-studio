@@ -3605,10 +3605,11 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       || !globalThis.ompStudioChrome.openProjectDirectory ? t("sidebar.desktopOnly") : undefined,
     localFiles: (action, row) => {
       const desktop = globalThis.ompStudioChrome;
+      const targetId = row.targetId ?? undefined;
       if (action === "openEditor" && desktop?.openProjectInEditor) {
-        void runProjectShellAction("editor", () => desktop.openProjectInEditor!(row.workspaceId));
+        void runProjectShellAction("editor", () => desktop.openProjectInEditor!(row.workspaceId, targetId));
       } else if (action === "reveal" && desktop?.openProjectDirectory) {
-        void runProjectShellAction("directory", async () => { await desktop.openProjectDirectory!(row.workspaceId); return { status: "opened" }; });
+        void runProjectShellAction("directory", async () => { await desktop.openProjectDirectory!(row.workspaceId, targetId); return { status: "opened" }; });
       }
     },
     openBound: openBoundSession,

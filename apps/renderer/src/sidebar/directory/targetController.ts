@@ -229,6 +229,7 @@ class ProjectReader {
 }
 
 export interface TargetOptions {
+  readonly targetKind?: "local" | "ssh" | "wsl";
   readonly language: Locale;
   readonly now?: () => number;
   readonly batch?: (update: () => void) => void;
@@ -246,6 +247,7 @@ export class TargetDirectoryController {
   private readonly stores = new Map<WorkspaceId, ProjectDirectoryStore>();
   private readonly readers = new Map<WorkspaceId, ProjectReader>();
   private readonly now: () => number;
+  private targetKind: "local" | "ssh" | "wsl";
   private language: Locale;
   private target: DirectoryClient | undefined;
   private connection: Connection | undefined;
@@ -264,6 +266,7 @@ export class TargetDirectoryController {
 
   constructor(readonly targetId: TargetId, private readonly options: TargetOptions) {
     this.now = options.now ?? Date.now;
+    this.targetKind = targetId === null ? "local" : options.targetKind ?? "ssh";
     this.language = options.language;
     this.memory = options.memory ?? new ForkTreeMemory(false);
     this.identities = new RowIdentityRegistry(targetId, this.now, (ws, key) => this.stores.get(ws)?.isVisible(key) ?? false);
@@ -300,8 +303,15 @@ export class TargetDirectoryController {
       source: "real", generation: this.generation,
       connection: boot ? "connected" : cached ? "offline-cached" : "offline-empty",
       ...(boot && { surface: boot.surface, manifest: boot.capabilityManifest }),
-      localFiles: this.targetId === null && !!boot?.surface.fileReveal,
+      localFiles: this.targetKind !== "ssh" && !!boot?.surface.fileReveal,
     };
+  }
+
+  setTargetKind(kind: "local" | "ssh" | "wsl") {
+    const next = this.targetId === null ? "local" : kind;
+    if (this.targetKind === next) return;
+    this.targetKind = next;
+    for (const store of this.stores.values()) store.setCapabilities(this.capabilities(store.hasCatalog));
   }
 
   project(input: Omit<DirectoryProject, "targetId">) {

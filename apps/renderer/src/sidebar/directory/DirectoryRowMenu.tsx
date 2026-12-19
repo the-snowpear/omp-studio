@@ -91,8 +91,9 @@ export function DirectoryRowMenu({ anchor, anchorStart, row, memory, events, act
   function content() {
     if (row.kind === "project-head") {
       const remote = row.targetId !== null;
+      const ssh = remote && row.project.targetKind !== "wsl";
       const blocked = previewReason ?? offlineReason ?? (row.project.unavailable ? t("sidebar.projectUnavailable") : undefined);
-      const files = blocked ?? (remote ? t("sidebar.remoteFilesUnavailable") : actions.desktopReason
+      const files = blocked ?? (ssh ? t("sidebar.remoteFilesUnavailable") : actions.desktopReason
         ?? (!row.capabilities.localFiles ? unsupported : undefined));
       return <>
         <div className="menu-label">{row.workspaceName}</div>

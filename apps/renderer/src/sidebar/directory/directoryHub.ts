@@ -201,22 +201,22 @@ export class ConversationDirectoryHub extends DirectoryCollection {
     }
     const projects: DirectoryProject[] = [];
     for (const targetId of [null, ...profiles.keys()]) {
+      const profile = targetId === null ? undefined : profiles.get(targetId);
+      const targetKind = targetId === null ? "local" : profile?.kind ?? "ssh";
       let controller = this.controllers.get(targetId);
       if (!controller) {
         const outbox = this.options.outbox?.(targetId);
         controller = new TargetDirectoryController(targetId, {
-          language: this.language, memory: this.memory, now: this.now, batch: this.batch,
+          targetKind, language: this.language, memory: this.memory, now: this.now, batch: this.batch,
           book: this.options.draftBook?.(targetId) ?? sessionComposerDraftBook(targetId, false),
           ...(outbox && { outbox }),
         });
         this.controllers.set(targetId, controller);
-      }
+      } else controller.setTargetKind(targetKind);
       const link = connected.get(targetId);
       if (!link) controller.disconnect();
       const model = targetCatalogs.get(targetId);
-      const profile = targetId === null ? undefined : profiles.get(targetId);
       const current = new Map<WorkspaceId, DirectoryProject>();
-      const targetKind = targetId === null ? "local" : profile?.kind ?? "ssh";
       const badge = profile && buildRemoteHostBadge(profile, inventory.statuses.find(item => item.id === targetId), this.language === "zh");
       if (targetId === null && model?.chatWorkspaceId) {
         current.set(model.chatWorkspaceId, {

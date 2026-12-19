@@ -4336,7 +4336,7 @@ export const en: LocaleDictionary = {
     "reconnect": "Reconnect",
     "disconnected": "Disconnected",
     "reconnectHost": "Reconnect to {host} and open the project",
-    "remoteFilesUnavailable": "The system file manager and external editor are available only for local projects.",
+    "remoteFilesUnavailable": "The system file manager and external editor are not available for SSH projects.",
     "requiresConnection": "Reconnect to this host first.",
     "unsupported": "This host does not support this action.",
     "moveProject": "Move Project Folder...",

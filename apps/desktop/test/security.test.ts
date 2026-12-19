@@ -414,12 +414,21 @@ describe("registerDesktopIpc: valid named-method routes", () => {
     handle.dispose();
   });
 
-  test("bootstrap returns only plain-object responses", async () => {
+  test("bootstrap returns only plain-object responses and grants desktop surface capabilities", async () => {
     const { invoke, facade, handle } = registerIpc();
     const sender = makeSender(1);
-    facade.bootstrapResult = { ok: true } as unknown as ClientBootstrap;
-    const result = await invoke(DESKTOP_IPC_CHANNELS.bootstrap, sender);
-    assert.equal((result as { ok: boolean }).ok, true);
+    facade.bootstrapResult = {
+      ok: true,
+      surface: { terminalAttach: false, fileReveal: false, previewInput: false, openExternal: false },
+    } as unknown as ClientBootstrap;
+    const result = await invoke(DESKTOP_IPC_CHANNELS.bootstrap, sender) as { ok: boolean; surface: ClientBootstrap["surface"] };
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.surface, {
+      terminalAttach: true,
+      fileReveal: true,
+      previewInput: false,
+      openExternal: true,
+    });
     facade.bootstrapResult = "leaked-secret" as unknown as ClientBootstrap;
     await assert.rejects(() => invoke(DESKTOP_IPC_CHANNELS.bootstrap, sender), /invalid bootstrap response/);
     handle.dispose();

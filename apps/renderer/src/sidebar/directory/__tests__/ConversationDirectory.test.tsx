@@ -5,6 +5,8 @@ import { sessionComposerDraftBook } from "../../../composer/draftStore";
 import { snapshotFromText } from "../../../composer/serialize";
 import { ConversationWorkspaceStore } from "../../../conversationWorkspace/store";
 import { I18nProvider, type Locale } from "../../../i18n";
+import { zh } from "../../../i18n/locales/zh";
+import { PLATFORM } from "../../../platform";
 import { MOTION_MS, MOTION_SLACK_MS } from "../../../motion";
 import { clearPreviewConversationTrees, getPreviewConversationTree } from "../../../preview/conversationFixtures";
 import { PreviewDirectorySource } from "../../../preview/directoryPreview";
@@ -14,6 +16,7 @@ import type { ExecutionInventorySnapshot } from "../../../workspaces/ExecutionTa
 import { ConversationDirectory } from "../ConversationDirectory";
 import { ConversationDirectoryHub } from "../directoryHub";
 import type { DirectoryActions } from "../view";
+import { useDirectoryActions } from "../useDirectoryActions";
 import type { DirectoryCatalog, TargetId } from "../types";
 import { A, B, delivery, draft, entry, host, id, page, resident, threads, time, track } from "./fixture";
 import { mountSidebar, setupDirectory } from "./sidebarFixture";
@@ -287,29 +290,42 @@ describe("one virtualized conversation directory", () => {
 });
 
 async function remoteDirectory() {
-  const local = host(), remote = host(), scoped = host();
+  const local = host(), remote = host(), wsl = host(), scoped = host();
+  local.bootstrap({ ...local.boot, surface: { ...local.boot.surface, fileReveal: true, terminalAttach: true } });
+  remote.bootstrap({ ...remote.boot, surface: { ...remote.boot.surface, fileReveal: false, terminalAttach: true } });
+  wsl.bootstrap({ ...wsl.boot, surface: { ...wsl.boot.surface, fileReveal: true, terminalAttach: true } });
   scoped.bootstrap({ ...scoped.boot, snapshot: { ...scoped.boot.snapshot!, sessionId: id("shared") },
     selected: { workspaceId: A, sessionId: id("shared") } });
   const listeners = new Set<() => void>();
   const index = (title: string) => page(A, 1, [entry("shared", 3, { title })]);
   local.index.mockReturnValue(index("Local"));
   remote.index.mockReturnValue(index("Remote"));
+  wsl.index.mockReturnValue(index("WSL"));
   const workspaces = { workspaces: [projects[0]!] };
   let online = true;
   let generation = 1;
   const connected = () => [{ targetId: null, client: local.client, generation: 0 },
-    ...(online ? [{ targetId: "ssh", client: remote.client, generation }] : [])];
+    ...(online ? [{ targetId: "ssh", client: remote.client, generation }] : []),
+    { targetId: "wsl", client: wsl.client, generation: 1 }];
   const inventory = (): ExecutionInventorySnapshot => ({
     inventory: {
-      profiles: ["ssh", "cold"].map(id => ({ id, name: id, host: id, kind: "ssh",
-        workspaces: [{ workspaceId: A, name: id + " project", root: "/project" }] })),
-      statuses: [{ id: "ssh", state: online ? "connected" : "disconnected", generation }, { id: "cold", state: "disconnected" }],
+      profiles: [
+        ...(["ssh", "cold"].map(id => ({ id, name: id, host: id, kind: "ssh" as const,
+          workspaces: [{ workspaceId: A, name: id + " project", root: "/project" }] }))),
+        { id: "wsl", name: "Ubuntu", host: "wsl://Ubuntu", kind: "wsl" as const, distro: "Ubuntu",
+          workspaces: [{ workspaceId: A, name: "wsl project", root: "/home/project" }] },
+      ],
+      statuses: [
+        { id: "ssh", state: online ? "connected" : "disconnected", generation },
+        { id: "cold", state: "disconnected" },
+        { id: "wsl", state: "connected", generation: 1 },
+      ],
     },
     targetCatalogs: new Map([[null, workspaces]]), connected: connected(),
   });
   const update = (value: boolean) => { online = value; generation++; for (const notify of listeners) notify(); };
   const connect = vi.fn(async () => update(true));
-  const readyClient = vi.fn(async (target: TargetId): Promise<StudioClient> => target === "ssh" ? remote.client : local.client);
+  const readyClient = vi.fn(async (target: TargetId): Promise<StudioClient> => target === "ssh" ? remote.client : target === "wsl" ? wsl.client : local.client);
   vi.spyOn(remote.client, "supportsContexts", "get").mockReturnValue(true);
   const open = vi.spyOn(remote.client, "openContext").mockResolvedValue(scoped.client);
   const localOpen = vi.spyOn(local.client, "openContext");
@@ -432,5 +448,59 @@ describe("host and language isolation", () => {
     expect(hub.getSnapshot()).toBe(real);
     expect(server.index).toHaveBeenCalledTimes(reads);
     expect(actions.run).not.toHaveBeenCalled();
+  });
+
+  it("enables editor, terminal and file manager for local and WSL projects while disabling SSH file actions in zh and en", async () => {
+    const { hub } = await remoteDirectory();
+    const localFiles = vi.fn();
+    const onOpenProjectTerminal = vi.fn();
+    function Harness({ language }: { language: Locale }) {
+      const actions = useDirectoryActions({
+        directory: hub, workspace: undefined, targetId: null,
+        chrome: { onOpenProjectTerminal } as never,
+        go: noop, beginNavigation: () => () => true, openRemoteSession: async () => false,
+        desktopReason: undefined, localFiles, openBound: noop,
+        rename: noop, archive: noop, remove: noop, discard: noop, pinChanged: noop,
+      });
+      return <ConversationDirectory directory={hub} actions={actions} />;
+    }
+    const wrap = (language: Locale) => <I18nProvider forcedLanguage={language}>
+      <PreviewModeProvider switchEnabled><Harness language={language} /></PreviewModeProvider>
+    </I18nProvider>;
+    const view = render(wrap("zh"));
+
+    fireEvent.contextMenu(screen.getByText("wsl project"));
+    const wslEditor = screen.getByRole("menuitem", { name: "在外部编辑器中打开项目" }) as HTMLButtonElement;
+    const wslTerminal = screen.getByRole("menuitem", { name: "在终端中打开" }) as HTMLButtonElement;
+    expect(wslEditor.disabled).toBe(false);
+    expect(wslTerminal.disabled).toBe(false);
+    fireEvent.click(wslEditor);
+    expect(localFiles).toHaveBeenCalledWith("openEditor", expect.objectContaining({ targetId: "wsl", workspaceId: A }));
+
+    fireEvent.contextMenu(screen.getByText("wsl project"));
+    const fileManager = PLATFORM === "darwin" ? zh.shell.fileManagerMac : PLATFORM === "linux" ? zh.shell.fileManagerLinux : zh.shell.fileManagerWindows;
+    const explorerLabel = zh.shell.openInExplorer.replace("{fileManager}", fileManager);
+    const wslReveal = screen.getByRole("menuitem", { name: explorerLabel }) as HTMLButtonElement;
+    expect(wslReveal.disabled).toBe(false);
+    fireEvent.click(wslReveal);
+    expect(localFiles).toHaveBeenCalledWith("reveal", expect.objectContaining({ targetId: "wsl", workspaceId: A }));
+
+    fireEvent.contextMenu(screen.getByText("ssh project"));
+    const sshEditorZh = screen.getByRole("menuitem", { name: "在外部编辑器中打开项目" }) as HTMLButtonElement;
+    const sshTerminalZh = screen.getByRole("menuitem", { name: "在终端中打开" }) as HTMLButtonElement;
+    expect(sshEditorZh.disabled).toBe(true);
+    expect(sshEditorZh.getAttribute("data-tip")).toBe("SSH 项目不支持在本机文件管理器或外部编辑器中打开。");
+    expect(sshTerminalZh.disabled).toBe(false);
+
+    act(() => hub.setLanguage("en"));
+    view.rerender(wrap("en"));
+    const sshEditorEn = screen.getByRole("menuitem", { name: "Open in External Editor" }) as HTMLButtonElement;
+    expect(sshEditorEn.disabled).toBe(true);
+    expect(sshEditorEn.getAttribute("data-tip")).toBe("The system file manager and external editor are not available for SSH projects.");
+
+    act(() => hub.setLanguage("zh"));
+    view.rerender(wrap("zh"));
+    expect((screen.getByRole("menuitem", { name: "在外部编辑器中打开项目" }) as HTMLButtonElement).getAttribute("data-tip"))
+      .toBe("SSH 项目不支持在本机文件管理器或外部编辑器中打开。");
   });
 });

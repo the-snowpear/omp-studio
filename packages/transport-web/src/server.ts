@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import type {
   ClientBootstrap, ClientCommandRequest, ClientQueryRequest, ClientQueryResponse,
-  ClientCommandAccepted, ClientEvent, CommandRequestId, SubscribeOptions, SubscriptionScope, QueryName, CommandName, ThreadId, WorkspaceId,
+  ClientCommandAccepted, ClientEvent, CommandRequestId, SubscribeOptions, SubscriptionScope, SurfaceCapabilities, QueryName, CommandName, ThreadId, WorkspaceId,
 } from "@omp-studio/client-contract";
 
 export interface WebAdapterHost {
@@ -23,6 +23,7 @@ export interface WebAdapterOptions {
   maxBodyBytes?: number;
   maxOutstandingCommands?: number;
   now?: () => number;
+  surface?: Partial<SurfaceCapabilities>;
   mobile?: { workspaceName: string; workspaceId: WorkspaceId };
   secure?: boolean;
   cookieName?: string;
@@ -244,7 +245,25 @@ export class LoopbackWebAdapter {
         await this.closeContext(a[1], id); return json(res,200,{closed:true});
       }
       if (path === "/api/v1/session/revoke" && req.method === "POST") { const a = this.auth(req,true); if (!a) return json(res,401,{error:"unauthenticated"}); await this.revoke(a[0], a[1]); return json(res,200,{ok:true}); }
-      if (path === "/api/v1/bootstrap" && req.method === "GET") { const a=this.auth(req); if(!a) return json(res,401,{error:"unauthenticated"}); return json(res,200,await this.target(req,a[1]).bootstrap()); }
+      if (path === "/api/v1/bootstrap" && req.method === "GET") {
+        const a = this.auth(req);
+        if (!a) return json(res, 401, { error: "unauthenticated" });
+        const boot = await this.target(req, a[1]).bootstrap();
+        const surface = this.#options.surface;
+        return json(res, 200, surface
+          ? {
+              ...boot,
+              surface: {
+                terminalAttach: false,
+                fileReveal: false,
+                previewInput: false,
+                openExternal: false,
+                ...(boot.surface && typeof boot.surface === "object" ? boot.surface : {}),
+                ...surface,
+              },
+            }
+          : boot);
+      }
       if (path === "/api/v1/query" && req.method === "POST") { const a=this.auth(req, !!this.#options.mobile); if(!a) return json(res,401,{error:"unauthenticated"}); return json(res,200,await this.target(req,a[1]).query(await this.body(req) as ClientQueryRequest)); }
       if (path === "/api/v1/command" && req.method === "POST") {
         const a = this.auth(req, true);

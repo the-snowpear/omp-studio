@@ -4336,7 +4336,7 @@ const zhRaw = {
     "reconnect": "重新连接",
     "disconnected": "已断开",
     "reconnectHost": "重新连接到 {host} 并打开项目",
-    "remoteFilesUnavailable": "仅本机项目可使用本机文件管理器和外部编辑器。",
+    "remoteFilesUnavailable": "SSH 项目不支持在本机文件管理器或外部编辑器中打开。",
     "requiresConnection": "请先重新连接到所属主机。",
     "unsupported": "此主机不支持该操作。",
     "moveProject": "移动项目文件夹…",

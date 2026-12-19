@@ -12,33 +12,44 @@ import type { TargetId } from "../types";
 import { A, B, delivery, draft, entry, host, id, page, threads, time, titles, track } from "./fixture";
 
 async function inventory(bookmarked = true) {
-  const local = host(), remote = host(), scoped = host();
+  const local = host(), remote = host(), wsl = host(), scoped = host();
   local.index.mockImplementation(({ workspaceId }) => page(workspaceId, 1, [entry("s", 1000, { title: "Local" })]));
   remote.index.mockReturnValue(page(A, 1, [entry("s", 1000, { title: "Remote" })]));
+  wsl.index.mockReturnValue(page(A, 1, [entry("s", 1000, { title: "WSL" })]));
   remote.bootstrap({ ...remote.boot, surface: { ...remote.boot.surface, fileReveal: true } });
+  wsl.bootstrap({ ...wsl.boot, surface: { ...wsl.boot.surface, fileReveal: true, terminalAttach: true } });
   const listeners = new Set<() => void>();
   const workspaces = [{ workspaceId: A, name: "A", lastOpenedAt: time(0), active: true }];
   const snapshot = (online: boolean, generation: number): ExecutionInventorySnapshot => ({
     inventory: {
-      profiles: [{ id: "ssh", name: "remote", host: "example", workspaces: bookmarked ? [{ workspaceId: A, name: "A", root: "/a" }] : [] }],
-      statuses: [{ id: "ssh", state: online ? "connected" : "disconnected", generation }],
+      profiles: [
+        { id: "ssh", name: "remote", host: "example", kind: "ssh", workspaces: bookmarked ? [{ workspaceId: A, name: "A", root: "/a" }] : [] },
+        { id: "wsl", name: "Ubuntu", host: "wsl://Ubuntu", kind: "wsl", distro: "Ubuntu", workspaces: [{ workspaceId: A, name: "WSL A", root: "/home/a" }] },
+      ],
+      statuses: [
+        { id: "ssh", state: online ? "connected" : "disconnected", generation },
+        { id: "wsl", state: "connected", generation: 1 },
+      ],
     },
     targetCatalogs: new Map([[null, { workspaces: [...workspaces,
       { workspaceId: B, name: "Worktree", lastOpenedAt: time(0), active: false }],
-      chatWorkspaceId: CHAT_WORKSPACE_ID }], ["ssh", { workspaces }]]),
+      chatWorkspaceId: CHAT_WORKSPACE_ID }], ["ssh", { workspaces }], ["wsl", { workspaces }]]),
     connected: [{ targetId: null, client: local.client, generation: 0 },
-      ...(online ? [{ targetId: "ssh", client: remote.client, generation }] : [])],
+      ...(online ? [{ targetId: "ssh", client: remote.client, generation }] : []),
+      { targetId: "wsl", client: wsl.client, generation: 1 }],
   });
   let state = snapshot(true, 1);
   const update = (online: boolean, generation = 1) => {
     state = snapshot(online, generation);
     for (const listener of listeners) listener();
   };
-  const readyClient = vi.fn(async (target: TargetId): Promise<StudioClient> => target === null ? local.client : remote.client);
+  const readyClient = vi.fn(async (target: TargetId): Promise<StudioClient> => target === null ? local.client : target === "wsl" ? wsl.client : remote.client);
   const connect = vi.fn(async (_id: string) => { update(true, 2); });
   const open = vi.fn(), archive = vi.fn(), reveal = vi.fn();
   vi.spyOn(remote.client, "supportsContexts", "get").mockReturnValue(true);
+  vi.spyOn(wsl.client, "supportsContexts", "get").mockReturnValue(true);
   const context = vi.spyOn(remote.client, "openContext").mockResolvedValue(scoped.client);
+  vi.spyOn(wsl.client, "openContext").mockResolvedValue(scoped.client);
   const localContext = vi.spyOn(local.client, "openContext");
   const close = vi.spyOn(scoped.client, "close");
   const hub = track(new ConversationDirectoryHub({
@@ -53,7 +64,7 @@ async function inventory(bookmarked = true) {
   }));
   await Promise.all(state.connected.map(link => hub.getTarget(link.targetId)!.connect(link.client, link.generation)));
   const project = hub.getProject("ssh", A)!;
-  return { hub, project, update, local, remote, scoped, readyClient, context, localContext, connect, close, open, archive, reveal, listeners };
+  return { hub, project, update, local, remote, wsl, scoped, readyClient, context, localContext, connect, close, open, archive, reveal, listeners };
 }
 
 describe("cross-target routing", () => {
@@ -83,11 +94,15 @@ describe("cross-target routing", () => {
     expect(row.capabilities.localFiles).toBe(false);
     expect(await hub.dispatch("reveal", row)).toBe(false);
     expect(reveal).not.toHaveBeenCalled();
+    const wslRow = hub.getProject("wsl", A)!.getSnapshot().headerRow;
+    expect(wslRow.capabilities.localFiles).toBe(true);
+    expect(await hub.dispatch("reveal", wslRow)).toBe(true);
+    expect(reveal).toHaveBeenCalledWith(wslRow, scoped.client);
     expect(await hub.dispatch("archive", row)).toBe(true);
     expect(readyClient).toHaveBeenCalledWith("ssh");
     expect(context).toHaveBeenCalledWith({ workspaceId: A, sessionId: "s" });
     expect(archive).toHaveBeenCalledWith(row, scoped.client);
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(2);
     expect(localContext).not.toHaveBeenCalled();
     expect(await hub.dispatch("archive", { ...row, workspaceId: B })).toBe(false);
     expect(await hub.dispatch("archive", { ...row, historyId: "wrong" as never })).toBe(false);
@@ -136,7 +151,7 @@ describe("cross-target routing", () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(tick).toHaveBeenCalledTimes(1);
     expect(hub.getTime() - timestamp).toBe(30_000);
-    expect(collectRendererResources()["stores.directoryProjects"]).toBe(4);
+    expect(collectRendererResources()["stores.directoryProjects"]).toBe(5);
     hub.dispose();
     expect(listeners.size).toBe(0);
     expect(collectRendererResources()["stores.active"]).toBe(before);
