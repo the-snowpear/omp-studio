@@ -62,10 +62,13 @@ const TONE_ICON: Record<Tone, IconName> = { success: "check", warn: "alert", err
 
 export function ModelPresetsPane({ client, sessionId, available, visible = true, capabilities }: SessionOptionsProps) {
   const { preview, marks } = usePreviewMode(); const { resolvedLanguage, t } = useI18n(); const zh = resolvedLanguage === "zh";
-  const [list, setList] = useState<SessionOptionsResultMap["models.presets.list"]>({ presets: [] });
-  const { presets: rows, canClear, unsavedPreset } = list;
+  const [list, setList] = useState<SessionOptionsResultMap["models.presets.list"]>();
+  const { presets: rows, canClear, unsavedPreset } = list ?? { presets: [] };
+  const [reload, setReload] = useState(0);
   const [selected, setSelected] = useState<string>();
-  const [name, setName] = useState(""); const [error, setError] = useState(""); const [result, setResult] = useState<ModelPresetResult>();
+  const [name, setName] = useState("");
+  const [error, setError] = useState<{ read: boolean; cause: unknown }>();
+  const [result, setResult] = useState<ModelPresetResult>();
   const [busy, setBusy] = useState(false); const [confirm, setConfirm] = useState<PresetAction>();
   const epoch = useRef(0); const lock = useRef(false); const inputId = useId(); const hintId = useId();
   const supports = (id: string) => preview || capabilities?.capabilities.some(item => item.id === id && item.grade !== "unavailable") === true;
@@ -73,14 +76,47 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
   const invoke = useCallback(async <K extends keyof SessionOptionsResultMap>(kind: K, input: CommandInput<K>): Promise<SessionOptionsResultMap[K]> => {
     const handle = await client.command(kind, input); return (await waitReceipt<{ result: SessionOptionsResultMap[K] }>(client, handle.requestId)).result;
   }, [client]);
-  useEffect(() => { epoch.current++; lock.current = false; setBusy(false); setError(""); setResult(undefined); setConfirm(undefined); setSelected(undefined); setList(preview ? { presets: PREVIEW_MODEL_PRESETS.map(row => ({ ...row, active: false })), canClear: true, unsavedPreset: PREVIEW_PRESET_EDITS } : { presets: [] }); return () => { epoch.current++; }; }, [sessionId, preview]);
   useEffect(() => {
-    if (preview || !visible || !enabled || !sessionId) return; let active = true;
-    void readWorkbench(client, "models.presets.list", { sessionId }, capabilities).then(value => { if (active) setList(value); }).catch(cause => { if (active) setError(hostErrorMessage(cause, zh ? "预设读取失败" : "Cannot read presets")); });
+    lock.current = false;
+    setBusy(false);
+    setError(undefined);
+    setResult(undefined);
+    setConfirm(undefined);
+    setSelected(undefined);
+    setList(preview ? {
+      presets: PREVIEW_MODEL_PRESETS.map(row => ({ ...row, active: false })),
+      canClear: true, unsavedPreset: PREVIEW_PRESET_EDITS,
+    } : undefined);
+    return () => { epoch.current++; };
+  }, [client, sessionId, preview, enabled]);
+
+  useEffect(() => {
+    if (preview || !visible || !enabled || !sessionId || lock.current) return;
+    const generation = epoch.current;
+    let active = true;
+    void readWorkbench(client, "models.presets.list", { sessionId }, capabilities).then(value => {
+      if (!active || generation !== epoch.current) return;
+      setBusy(false);
+      setList(value);
+      setError(previous => previous?.read ? undefined : previous);
+    }, cause => {
+      if (!active || generation !== epoch.current) return;
+      setBusy(false);
+      setList(undefined);
+      setConfirm(undefined);
+      setError({ read: true, cause });
+    });
     return () => { active = false; };
-  }, [preview, visible, enabled, sessionId, invoke, zh]);
+  }, [client, preview, visible, enabled, sessionId, zh, reload]);
+
   const apply = async () => {
-    if (!confirm || lock.current || !enabled) return; const generation = epoch.current; lock.current = true; setBusy(true); setError(""); setResult(undefined);
+    if (!confirm || lock.current || !enabled || !supports(confirm.kind) || !list) return;
+    // Invalidate any list request started before the user confirmed this change.
+    const generation = ++epoch.current;
+    lock.current = true;
+    setBusy(true);
+    setError(undefined);
+    setResult(undefined);
     try {
       if (preview) {
         if (confirm.kind === "models.presets.delete") {
@@ -104,13 +140,23 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
         const outcome = confirm.kind === "models.presets.clear"
           ? await invoke(confirm.kind, { sessionId: sessionId! })
           : await invoke(confirm.kind, { sessionId: sessionId!, name: confirm.name });
-        if (generation !== epoch.current) return; setResult(outcome);
-        if (confirm.kind === "models.presets.save") setName("");
-        const value = await readWorkbench(client, "models.presets.list", { sessionId: sessionId! }, capabilities); if (generation === epoch.current) setList(value);
+        if (generation !== epoch.current) return;
+        setResult(outcome);
+        if (outcome.outcome === "saved") setName("");
+        // Keep the last list visible but disabled until the refresh completes. Retry only the read.
+        setReload(value => value + 1);
       }
       if (generation === epoch.current) { setSelected(confirm.kind === "models.presets.delete" ? undefined : confirm.name); setConfirm(undefined); }
-    } catch (cause) { if (generation === epoch.current) setError(hostErrorMessage(cause, zh ? "预设操作失败" : "Preset operation failed")); }
-    finally { if (generation === epoch.current) { lock.current = false; setBusy(false); } }
+    } catch (cause) {
+      if (generation !== epoch.current) return;
+      setError({ read: false, cause });
+      setBusy(false);
+    } finally {
+      if (generation === epoch.current) {
+        lock.current = false;
+        if (preview) setBusy(false);
+      }
+    }
   };
 
   const picked = rows.find(row => row.name === selected) ?? rows.find(row => row.active) ?? rows[0];
@@ -118,7 +164,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
   const trimmed = name.trim();
   const nameValid = NAME_PATTERN.test(trimmed);
   const existing = nameValid ? rows.find(row => row.name === trimmed) : undefined;
-  const canSave = enabled && !busy && supports("models.presets.save") && nameValid;
+  const canSave = enabled && !!list && !busy && supports("models.presets.save") && nameValid;
   const saveHint: { tone?: "warn" | "error"; text: string } = trimmed && !nameValid
     ? { tone: "error", text: zh ? "名称需以字母开头，只能包含字母、数字、- 与 _。" : "Start with a letter; use letters, digits, - or _ only." }
     : existing && existing.source !== "global"
@@ -156,7 +202,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
       <div className="mp-confirm-body"><strong>{title}{confirm.name && <> · <span className="mono">{confirm.name}</span></>}</strong><p>{body}</p></div>
       <div className="mp-confirm-actions">
         <button type="button" className="btn outline" disabled={busy} onClick={() => setConfirm(undefined)}>{zh ? "取消" : "Cancel"}</button>
-        <button type="button" className={danger ? "btn danger solid" : "btn primary"} disabled={busy} onClick={() => void apply()}>{zh ? "确认" : "Confirm"}</button>
+        <button type="button" className={danger ? "btn danger solid" : "btn primary"} disabled={busy || !supports(confirm.kind)} onClick={() => void apply()}>{zh ? "确认" : "Confirm"}</button>
       </div>
     </div>;
   };
@@ -205,7 +251,10 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
         <label htmlFor={inputId}>{zh ? "保存当前配置为" : "Save current setup as"}</label>
         <div className="mp-save-field" data-invalid={trimmed && !nameValid ? "" : undefined}>
           <Icon name="save" extra="sm" />
-          <input id={inputId} className="mp-save-input" value={name} maxLength={128} spellCheck={false} autoComplete="off" aria-describedby={hintId} aria-invalid={trimmed && !nameValid ? true : undefined} disabled={!enabled} onChange={event => setName(event.target.value)} placeholder={zh ? "名称：以字母开头" : "Name: start with a letter"} />
+          <input id={inputId} className="mp-save-input" value={name} maxLength={128} spellCheck={false} autoComplete="off" aria-describedby={hintId} aria-invalid={trimmed && !nameValid ? true : undefined} disabled={!enabled || busy} onChange={event => {
+              setName(event.target.value);
+              if (confirm?.kind === "models.presets.save") setConfirm(undefined);
+            }} placeholder={zh ? "名称：以字母开头" : "Name: start with a letter"} />
           <button type="submit" className="btn primary" disabled={!canSave}>{zh ? "保存预设" : "Save preset"}</button>
         </div>
         <p id={hintId} className="mp-save-hint" data-tone={saveHint.tone}>{saveHint.text}</p>
@@ -221,7 +270,15 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
       </div>
     </div>}
     {!enabled ? <div className="mp-callout" data-tone="neutral" role="status"><span className="mp-callout-glyph"><Icon name="plug" /></span><div className="mp-callout-body"><strong>{zh ? "连接支持模型预设的 Runtime 后可管理预设。" : "Connect a Runtime with model preset support to manage presets."}</strong></div></div> : null}
-    {error ? <div className="mp-callout" data-tone="error" role="alert"><span className="mp-callout-glyph"><Icon name="alert-c" /></span><div className="mp-callout-body"><strong>{error}</strong></div><button type="button" className="mp-callout-close" aria-label={zh ? "关闭提示" : "Dismiss"} onClick={() => setError("")}><Icon name="x" extra="sm" /></button></div> : null}
+    {error && <div className="mp-callout" data-tone="error" role="alert">
+      <span className="mp-callout-glyph"><Icon name="alert-c" /></span>
+      <div className="mp-callout-body"><strong>{hostErrorMessage(error.cause, error.read
+        ? zh ? "预设读取失败" : "Cannot read presets"
+        : zh ? "预设操作失败" : "Preset operation failed")}</strong></div>
+      {error.read
+        ? <button type="button" className="btn small outline" onClick={() => { setError(undefined); setReload(value => value + 1); }}>{t("common.retry")}</button>
+        : <button type="button" className="mp-callout-close" aria-label={zh ? "关闭提示" : "Dismiss"} onClick={() => setError(undefined)}><Icon name="x" extra="sm" /></button>}
+    </div>}
     {confirmPanel("save")}
     {resultCallout}
 
@@ -232,7 +289,10 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
           const lead = row.roles.default ?? Object.values(row.roles)[0];
           const roleCount = Object.keys(row.roles).length;
           return <li key={row.name}>
-            <button type="button" className="mp-card" aria-pressed={row.name === picked.name} data-active={row.active ? "" : undefined} data-invalid={row.error ? "" : undefined} aria-label={row.active ? `${row.name} ${zh ? "生效中" : "Active"}` : row.name} onClick={() => setSelected(row.name)}>
+            <button type="button" className="mp-card" aria-pressed={row.name === picked.name} data-active={row.active ? "" : undefined} data-invalid={row.error ? "" : undefined} aria-label={row.active ? `${row.name} ${zh ? "生效中" : "Active"}` : row.name} disabled={busy} onClick={() => {
+              setSelected(row.name);
+              if (confirm?.kind === "models.presets.apply" || confirm?.kind === "models.presets.delete") setConfirm(undefined);
+            }}>
               <span className="mp-card-top">
                 <b className="mp-card-name">{row.name}</b>
                 {row.active ? <span className="mp-live"><span className="mp-live-dot" />{zh ? "生效中" : "Active"}</span> : null}
@@ -286,6 +346,6 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
           ? zh ? "应用后，当前会话切换到预设的默认模型，新会话也会沿用该预设。" : "Applying switches this session to the preset’s default model and makes the preset the default for new sessions."
           : zh ? `此预设来自${sourceLabel(picked.source, zh)}，可以应用，但只能在该配置中修改或删除。` : `This preset comes from the ${sourceLabel(picked.source, zh).toLowerCase()}; it can be applied but only edited or removed there.`}</p>
       </section>
-    </div> : <WorkspaceEmpty icon="layers" title={zh ? "还没有模型预设" : "No model presets"}>{zh ? "配置好角色后保存，以便在不同任务之间切换。" : "Save configured roles to switch between tasks."}</WorkspaceEmpty>}
+    </div> : !list ? null : <WorkspaceEmpty icon="layers" title={zh ? "还没有模型预设" : "No model presets"}>{zh ? "配置好角色后保存，以便在不同任务之间切换。" : "Save configured roles to switch between tasks."}</WorkspaceEmpty>}
   </div>;
 }

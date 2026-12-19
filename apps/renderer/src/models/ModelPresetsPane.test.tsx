@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ClientBootstrap, StudioClient } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
@@ -45,4 +45,52 @@ it.each([false, true])("leaves the preset without deleting it and keeps confirma
   } else {
     expect(command).toHaveBeenCalledExactlyOnceWith("models.presets.clear", { sessionId: "s" });
   }
+});
+
+it("does not repeat a completed preset change if the list refresh fails or an older list arrives late", async () => {
+  const capabilities = {
+    capabilities: ["models.presets.list", "models.presets.clear", "runtime.views.workbenchRead"].map(id => ({ id, grade: "stable", version: 1 })),
+  } as ClientBootstrap["capabilityManifest"];
+  const initial = { presets: [{ name: "work", active: true, source: "global", roles: { default: "a/b" } }], canClear: true };
+  let resolveOlder!: (list: typeof initial) => void;
+  const older = new Promise<typeof initial>(resolve => { resolveOlder = resolve; });
+  const query = vi.fn().mockResolvedValueOnce(initial).mockReturnValueOnce(older)
+    .mockRejectedValueOnce(new Error("Reload interrupted"))
+    .mockResolvedValue({ presets: [{ ...initial.presets[0], active: false }], canClear: false });
+  const command = vi.fn(async () => ({ requestId: "clear" }));
+  const client = {
+    query, command,
+    getState: () => ({ commands: { clear: { requestId: "clear", status: "completed", result: { result: { outcome: "switched" } } } } }),
+  } as unknown as StudioClient;
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled>
+    <ModelPresetsPane client={client} sessionId="s" available capabilities={capabilities} />
+  </PreviewModeProvider></I18nProvider>;
+  const view = render(page("zh"));
+  fireEvent.click(await screen.findByRole("button", { name: "停用预设" }));
+  view.rerender(page("en"));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Reload interrupted");
+  expect(screen.getByText("Model configuration updated")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Current setup matches no preset")).toBeTruthy();
+  await act(async () => { resolveOlder(initial); await older; });
+  expect(screen.queryByRole("button", { name: "Stop using preset" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(command).toHaveBeenCalledExactlyOnceWith("models.presets.clear", { sessionId: "s" });
+});
+
+it("invalidates the pending save confirmation when the preset name changes", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const client = { command: vi.fn() } as unknown as StudioClient;
+  render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+    <ModelPresetsPane client={client} sessionId="s" available />
+  </PreviewModeProvider></I18nProvider>);
+  const name = screen.getByRole("textbox");
+  fireEvent.change(name, { target: { value: "everyday" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存预设" }));
+  expect(screen.getByRole("dialog").textContent).toContain("everyday");
+  fireEvent.change(name, { target: { value: "weekend" } });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(client.command).not.toHaveBeenCalled();
 });
