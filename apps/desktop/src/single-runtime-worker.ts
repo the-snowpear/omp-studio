@@ -493,7 +493,7 @@ export function createSingleDesktopRuntimeSessionPort({
         commandManifestHash: installed.manifest.commandManifestHash,
       };
 
-      const modelAccess = await options.remoteModels?.launch(resumeSessionId, installed.manifest.patchsetVersion);
+      const modelAccess = await options.remoteModels?.launch(resumeSessionId, installed.manifest.runtimeVersion);
       // Catalog and plugin discovery are part of the same startup budget as the handshake.
       const readyTimeoutMs = options.handshakeTimeoutMs ?? STUDIO_RUNTIME_READY_TIMEOUT_MS;
       const port = new NodeRuntimeProcessPort({

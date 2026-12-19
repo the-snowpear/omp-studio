@@ -229,8 +229,10 @@ test(
     });
     assert.equal(summary.status, 200);
     assert.doesNotMatch(await summary.text(), /magpie|secret-native|local-only/);
-    await assert.rejects(provisioning.access.launch(undefined, "studio.38"), /Runtime/);
-    const launchA = await provisioning.access.launch(undefined, "studio.39");
+    for (const version of ["19.4.3-studio.50", "19.5.0-studio.38", "19.8.2", "studio.39"]) {
+      await assert.rejects(provisioning.access.launch(undefined, version), /Runtime/);
+    }
+    const launchA = await provisioning.access.launch(undefined, "19.5.0-studio.39");
     await provisioning.access.remember("retained", launchA.OMP_STUDIO_MODEL_OWNER);
     const mtime = (await stat(targetModels)).mtimeMs;
     const count = receipts.length;
@@ -264,11 +266,11 @@ test(
     const baseB = parse(await readFile(targetModels, "utf8")).providers.magpie.baseUrl;
     assert.notEqual(baseB, baseA);
     assert.equal(
-      (await provisioning.access.launch("retained", "studio.39")).OMP_STUDIO_MODEL_OWNER,
+      (await provisioning.access.launch("retained", "19.8.2-studio.1")).OMP_STUDIO_MODEL_OWNER,
       launchA.OMP_STUDIO_MODEL_OWNER,
     );
     assert.notEqual(
-      (await provisioning.access.launch(undefined, "studio.39")).OMP_STUDIO_MODEL_OWNER,
+      (await provisioning.access.launch(undefined, "19.8.2-studio.1")).OMP_STUDIO_MODEL_OWNER,
       launchA.OMP_STUDIO_MODEL_OWNER,
     );
     assert.equal(await catalog(network.modelProxyUrl, baseA), 403);
