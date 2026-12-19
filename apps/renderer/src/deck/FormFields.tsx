@@ -204,7 +204,6 @@ function ChoiceFormField({ field, session, disabled, inputId, errorId }: {
     session.choose(field.id, index);
     host.current?.querySelector<HTMLButtonElement>(`[data-form-option="${index}"]`)?.focus();
   };
-  const [pasteError, setPasteError] = useState("");
   const anyOption = session.form?.acceptUnchosenNotes;
   const showNote = (index: number) => {
     session.openNote(field.id, index);
@@ -215,6 +214,7 @@ function ChoiceFormField({ field, session, disabled, inputId, errorId }: {
     const selected = picked.includes(index);
     if (field.options[index]?.disabled || (!selected && !anyOption)) return null;
     const label = optionLabel(index);
+    const notice = draft.imageNotice?.[index];
     if (!draft.noteOpen[index]) {
       const add = zh ? `添加附注：${label}` : `Add note: ${label}`;
       return <button type="button" className="icon-btn small form-add-note" aria-label={add} data-tip={add} disabled={disabled}
@@ -228,19 +228,18 @@ function ChoiceFormField({ field, session, disabled, inputId, errorId }: {
           <button type="button" className="icon-btn small" disabled={disabled} aria-label={remove} data-tip={remove}
             onClick={() => session.removeNote(field.id, index)}><Icon name="x" extra="sm" /></button>
         </div>
-        <DialogText as="textarea" {...videoTextDrop(value => session.setNote(field.id, index, value))} className="input form-textarea form-note-input" rows={2} value={draft.notes[index] ?? ""} data-form-note={index} aria-label={zh ? `附注：${label}` : `Note: ${label}`} disabled={disabled} placeholder={zh ? "补充这个选项的细节…" : "Add details for this option…"} onText={value => session.setNote(field.id, index, value)} onPaste={async event => {
+        <DialogText as="textarea" {...videoTextDrop(value => session.setNote(field.id, index, value))} className="input form-textarea form-note-input" rows={2} value={draft.notes[index] ?? ""} data-form-note={index} aria-label={zh ? `附注：${label}` : `Note: ${label}`} disabled={disabled} placeholder={zh ? "补充这个选项的细节…" : "Add details for this option…"} onText={value => session.setNote(field.id, index, value)} onPaste={event => {
           const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith("image/"));
           if (!files.length) return;
           event.preventDefault();
-          if (!session.form?.acceptImages) { setPasteError("unsupported"); return; }
-          try {
-            const images = await Promise.all(files.map(file => askImage(file, zh)));
-            const current = session.getDraft(field.id);
-            if (current.noteOpen[index]) session.setNoteImages(field.id, index, [...(current.noteImages[index] ?? []), ...images]);
-            setPasteError("");
-          } catch (cause) { setPasteError(String(cause)); }
+          session.pasteNoteImages(field.id, index, () => Promise.all(files.map(file => askImage(file, zh))));
         }} />
-        {pasteError && <small className={`form-note-paste${pasteError === "unsupported" ? "" : " is-error"}`} role="status"><Icon name={pasteError === "unsupported" ? "info" : "alert-c"} extra="xs" />{pasteError === "unsupported" ? zh ? "此提问不接受图片，附注只保留文字" : "This question does not accept images. Notes keep text only." : pasteError}</small>}
+        {notice && <small className={`form-note-paste${notice === "failed" ? " is-error" : ""}`} role="status">
+          <Icon name={notice === "failed" ? "alert-c" : "info"} extra="xs" />
+          {notice === "reading" ? (zh ? "正在读取图片…" : "Reading images…")
+            : notice === "unsupported" ? (zh ? "此提问不接受图片，附注只保留文字" : "This question does not accept images. Notes keep text only.")
+            : (zh ? "图片读取失败，请重新粘贴 20 MB 以内的 PNG、JPEG、GIF 或 WebP 图片。" : "Image import failed. Paste a PNG, JPEG, GIF or WebP image under 20 MB.")}
+        </small>}
         {draft.noteImages[index]?.length ? <span className="form-note-images">{draft.noteImages[index]!.map((image, at) => <button key={at} type="button" className="form-note-thumbnail" aria-label={zh ? `移除图片 ${at + 1}` : `Remove image ${at + 1}`} data-tip={zh ? "移除图片" : "Remove image"} disabled={disabled} onClick={() => session.setNoteImages(field.id, index, draft.noteImages[index]!.filter((_, n) => n !== at))}><img alt="" width="44" height="44" src={`data:${image.mimeType};base64,${image.data}`} /><span className="form-note-thumbnail-x" aria-hidden><Icon name="x" extra="xs" /></span></button>)}</span> : null}
     </div>;
   };

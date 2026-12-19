@@ -118,6 +118,7 @@ export function FormCard({ session, title, summary, meta, demo, queue, disabled,
 }
 
 function FormReview({ session }: { session: FormSession }) {
+  useSyncExternalStore(session.subscribeMeta, () => session.getMeta().readingImages);
   const { resolvedLanguage } = useI18n();
   const form = session.form!;
   const named = form.fields.filter(field => field.name);
@@ -156,6 +157,7 @@ function FormSummary({ session, compact }: { session: FormSession; compact?: boo
   const state = useSyncExternalStore(session.subscribeMeta, session.getMeta, session.getMeta);
   return <span className={`form-summary${compact ? " is-compact" : ""}`}>
     <span>{state.filled}/{state.total} {zh ? "已填" : "filled"}</span>
+    {state.readingImages && <span role="status">{zh ? "正在读取附图…" : "Reading attachments…"}</span>}
     {state.remaining === undefined ? null : <span className="form-countdown" data-tip={session.declinable ? t("mcpRuntime.formCountdown") : (zh ? "输入会重置闲置倒计时；超时提交当前值" : "Typing resets the idle timer; submitting current values on timeout")}><Icon name="clock" extra="sm" />{state.remaining}s</span>}
     {state.phase === "submitting" ? <span role="status">{state.timedOut ? (session.declinable ? t("mcpRuntime.formTimedOut") : (zh ? "超时提交当前值…" : "Timed out; submitting current values…")) : (zh ? "提交中…" : "Submitting…")}</span> : state.timedOut && !state.error && state.phase === "open" ? <span role="status">{session.declinable ? t("mcpRuntime.formTimeoutWait") : (zh ? "闲置超时，等待连接后提交当前值" : "Idle timeout; waiting to submit current values once connected")}</span> : null}
   </span>;

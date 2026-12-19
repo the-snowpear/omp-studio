@@ -2281,9 +2281,12 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return;
     }
     if (skipAsk && !snapshotIsEmpty(payload) && !preview && pendingInteraction) {
-      const value = pendingInteraction.kind === "form" ? partialFormResponse(pendingInteraction) : partialAsk.current;
+      const revision = draftLive.current;
+      const value = pendingInteraction.kind === "form"
+        ? await sessionWait(() => partialFormResponse(pendingInteraction)) : partialAsk.current;
+      if (value === null) return;
       if (!await sessionWait(() => respond("cancel", value))) return;
-      await sessionWait(() => dispatchPrompt(payload, { asFollowUp: composerRunning, clearComposer: true }));
+      await sessionWait(() => dispatchPrompt(payload, { asFollowUp: composerRunning, clearComposer: revision === draftLive.current }));
       return;
     }
     // OMP 18.11: typing while a tool approval waits denies that call and steers the turn.
