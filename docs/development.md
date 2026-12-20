@@ -21,7 +21,7 @@ Bun is needed only for Runtime work.
 | `packaging/` | electron-builder / NSIS installer; macOS entitlements in `packaging/mac/` |
 | [Feature index](../doc/feature-index.md) | Feature → file map |
 | [Conversation architecture](architecture/conversations/README.md) | Host lifecycle, message delivery, rendering, directory updates, tool projections and regression tests |
-| [Design proposals](../doc/README.md#proposals) | Planned work on Studio Connect and the SSH / WSL model gateway |
+| [Design proposals](../doc/README.md#proposals) | Planned work on the file workbench, Studio Connect and the SSH / WSL model gateway |
 
 `backup/` is a local snapshot directory. It is gitignored. Do not send it
 in a pull request.

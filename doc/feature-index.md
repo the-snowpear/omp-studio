@@ -6,7 +6,7 @@
 
 路径约定：未写包前缀时，Renderer 路径相对 `apps/renderer/src/`，Desktop 路径相对 `apps/desktop/src/`，Host 路径相对 `packages/studio-host/src/`，overlay 路径相对 `omp-patch/overlay/packages/coding-agent/src/studio/`，契约 `contracts/*` 位于 `packages/studio-protocol/src/contracts/`。
 
-当前上游固定为 [OMP 19.8.2](../docs/migrations/omp-19.8.2.md)，Studio 修订以 [series.json](../omp-patch/patches/series.json) 为准。对话跨层改动先查[架构与验收导航](../docs/architecture/conversations/README.md)。Connect 与模型网关见[待实施方案](README.md#proposals)。
+当前上游固定为 [OMP 19.8.2](../docs/migrations/omp-19.8.2.md)，Studio 修订以 [series.json](../omp-patch/patches/series.json) 为准。对话跨层改动先查[架构与验收导航](../docs/architecture/conversations/README.md)。文件工作台升级、Connect 与模型网关见[待实施方案](README.md#proposals)。
 
 ## OMP 19.4.3 适配入口
 
