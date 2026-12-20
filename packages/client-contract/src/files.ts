@@ -36,6 +36,8 @@ export interface WorkspaceFileText {
   readonly encoding: FileEncoding;
   readonly bom: boolean;
   readonly lineEnding: "lf" | "crlf";
+  /** The editor normalizes mixed LF/CRLF on write. */
+  readonly mixedLineEndings?: true;
 }
 export interface WorkspaceFileChunkInput extends WorkspaceFileTarget {
   readonly version: string;

@@ -11,7 +11,8 @@ import { useI18n } from "../i18n";
 import { hostErrorMessage } from "../hostError";
 import { ToastHost } from "../ToastHost";
 import { previewFile } from "../preview/filesPreview";
-import { getFileDocument, isUnresolved, releaseFileDocument, type FileDocument, type FileDocumentIdentity } from "./fileDocuments";
+import { getFileDocument, releaseFileDocument } from "./documentStore";
+import { isUnresolved, type FileDocument, type FileDocumentIdentity } from "./fileDocuments";
 import { listenFileEvents, notifyFileEvent } from "./fileChangeCoordinator";
 import { fileConnection, inspectForOpen } from "./fileConnection";
 import { resolveWorkspacePaths } from "./fileBackend";
@@ -26,8 +27,8 @@ const FilePane = lazy(() => import("./FilePane"));
 type Catalog = { store: DockStore; preview: boolean; documents: Map<string, FileDocument>; ownerId: string; actions: FileViewerActions | undefined };
 const catalogs = new Set<Catalog>();
 const closingFiles = new Set<FilePanelId>();
-const catalogBufferKey = (item: Pick<FilePanelDescriptor, "targetId" | "workspaceId" | "fileId" | "source" | "installation">) =>
-  JSON.stringify([item.targetId, item.workspaceId, item.source ?? "workspace", item.fileId, item.installation]);
+const catalogBufferKey = (panel: string, item: Pick<FilePanelDescriptor, "targetId" | "workspaceId" | "fileId" | "source" | "installation">) =>
+  JSON.stringify([panel, item.targetId, item.workspaceId, item.source ?? "workspace", item.fileId, item.installation]);
 const isSessionReferenced = (session: FileDocument, preview: boolean) =>
   [...catalogs].some(value => value.preview === preview && [...value.documents.values()].includes(session));
 function releaseOrInterceptOrphan(session: FileDocument, fallbackDescriptor: FilePanelDescriptor | undefined, preview: boolean, doc: Document) {
@@ -47,7 +48,7 @@ function releaseOrInterceptOrphan(session: FileDocument, fallbackDescriptor: Fil
     const panel: FilePanelId = `file-view:${crypto.randomUUID()}`;
     const snap = session.getSnapshot().file;
     const reopened: FilePanelDescriptor = { ...fallbackDescriptor, fileId: snap.id, path: snap.path || fallbackDescriptor.path };
-    host.documents.set(catalogBufferKey(reopened), session);
+    host.documents.set(catalogBufferKey(panel, reopened), session);
     host.store.dispatch({ type: "file-open", panel, descriptor: reopened });
     host.store.dispatch({ type: "open", panel });
   });
@@ -66,28 +67,28 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
   const [openError, setOpenError] = useState<{ cause: unknown }>();
   const catalog = useMemo<Catalog>(() => ({ store, preview, documents: new Map(), ownerId: view?.document.id ?? "standalone", actions }), [store, preview, view?.document.id]);
   catalog.actions = actions;
-  const descriptorBySession = useRef(new Map<FileDocument, FilePanelDescriptor>());
+  const descriptorBySession = useRef(new WeakMap<FileDocument, FilePanelDescriptor>());
   // Files belong to the Host target, so shared buffers outlive a conversation's Runtime client.
   const resolveClient = useCallback((id: string | null) => targets.readyClient(id), [targets]);
   const latest = useRef({ workspaceId, targetId, resolveClient, view, actions }); latest.current = { workspaceId, targetId, resolveClient, view, actions };
   const descriptors = Object.entries(fileViews) as [FilePanelId, FilePanelDescriptor][];
 
-  const sessionFor = (descriptor: FilePanelDescriptor) => {
-    const key = catalogBufferKey(descriptor);
+  const sessionFor = (panel: FilePanelId, descriptor: FilePanelDescriptor) => {
+    const key = catalogBufferKey(panel, descriptor);
     let session = catalog.documents.get(key);
     if (!session) {
       const identity = preview ? previewFile(descriptor.path, descriptor.workspaceId) : { id: descriptor.fileId, path: descriptor.path, name: descriptor.title, workspaceId: descriptor.workspaceId as WorkspaceId };
       const info: FileDocumentIdentity = { ...identity, ...(descriptor.source ? { source: descriptor.source } : {}) };
       const known = !preview && targets.existingClient?.(descriptor.targetId);
       const connection = known ? fileConnection(known, descriptor.targetId) : undefined;
-      const binding = descriptor.installation ?? (connection?.available ? connection.installation : undefined);
+      const binding = descriptor.installation ?? (connection?.available ? connection.key : undefined);
       session = getFileDocument(descriptor.targetId, info, () => latest.current.resolveClient(descriptor.targetId), preview, binding);
       catalog.documents.set(key, session);
     }
     descriptorBySession.current.set(session, descriptor);
     return session;
   };
-  for (const [, descriptor] of descriptors) sessionFor(descriptor);
+  for (const [panel, descriptor] of descriptors) sessionFor(panel, descriptor);
 
   // Register the replacement before the old view's passive cleanup can release its buffer.
   useLayoutEffect(() => { catalogs.add(catalog); }, [catalog]);
@@ -101,14 +102,14 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
       }
     };
   }, [catalog, preview]);
-  const descriptorSignature = descriptors.map(([id, item]) => `${id}:${catalogBufferKey(item)}`).join("|");
+  const descriptorSignature = descriptors.map(([id, item]) => catalogBufferKey(id, item)).join("|");
   useEffect(() => {
-    const keys = new Set(descriptors.map(([, item]) => catalogBufferKey(item)));
+    const keys = new Set(descriptors.map(([id, item]) => catalogBufferKey(id, item)));
     for (const [key, session] of catalog.documents) if (!keys.has(key)) {
       catalog.documents.delete(key);
       releaseOrInterceptOrphan(session, descriptorBySession.current.get(session), preview, document);
     }
-    const sessions = new Set(descriptors.map(([, descriptor]) => sessionFor(descriptor)));
+    const sessions = new Set(descriptors.map(([id, descriptor]) => sessionFor(id, descriptor)));
     const off = [...sessions].map(session => session.subscribeStatus(() => update(value => value + 1)));
     return () => off.forEach(stop => stop());
   }, [catalog, preview, descriptorSignature]);
@@ -147,16 +148,16 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
           line: undefined, column: undefined, endLine: undefined, endColumn: undefined } : {};
     for (const other of catalogs) {
       if (other.preview !== preview) continue;
-      const found = Object.entries(other.store.getSnapshot().layout.fileViews ?? {}).find(([, item]) => {
+      const found = Object.entries(other.store.getSnapshot().layout.fileViews ?? {}).find(([panel, item]) => {
         if (item.workspaceId !== workspace || item.targetId !== target || (item.source ?? undefined) !== (intent.source ?? undefined)) return false;
         if (!(other.store === store || (item.scope === "workspace" && scope === "workspace"))) return false;
-        const existing = other.documents.get(catalogBufferKey(item));
+        const existing = other.documents.get(catalogBufferKey(panel, item));
         if (existing?.getSnapshot().blocked || (existing?.bindingKey && !preview && existing.bindingKey !== binding)) return false;
         return (existing?.getSnapshot().file.id ?? item.fileId) === file.id;
       });
       if (found) {
         const [panel, existingDescriptor] = found as [FilePanelId, FilePanelDescriptor];
-        const existingSession = other.documents.get(catalogBufferKey(existingDescriptor));
+        const existingSession = other.documents.get(catalogBufferKey(panel, existingDescriptor));
         existingSession?.syncIdentity(file);
         const patch: Partial<FilePanelDescriptor> = {
           ...(existingDescriptor.fileId !== file.id ? { fileId: file.id } : {}),
@@ -188,7 +189,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
         return;
       }
     }
-    catalog.documents.set(catalogBufferKey(descriptor), session);
+    catalog.documents.set(catalogBufferKey(panel, descriptor), session);
     const rect = intent.rect ?? current.view?.store.nextWindowRect({ width: 900, height: 680 });
     store.dispatch({ type: "file-open", panel, descriptor, ...(rect ? { rect } : {}), ...(intent.region ? { region: intent.region } : {}) });
     if (scope === "workspace") {
@@ -250,13 +251,13 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
   });
 
   const definitions = descriptors.map(([id, descriptor]): PanelDefinition => {
-    const session = sessionFor(descriptor), state = session.getSnapshot();
+    const session = sessionFor(id, descriptor), state = session.getSnapshot();
     return { id, title: `${descriptor.title}${state.dirty ? " •" : ""}`, icon: "file", detail: descriptor.path, minHeight: 260, initialHeight: 500,
       glyph: { state: state.loading || state.saving ? "busy" : state.error ? "error" : undefined },
       close: { label: zh ? `关闭 ${descriptor.title}` : `Close ${descriptor.title}`, tip: zh ? "关闭文件" : "Close file", pending: closingFiles.has(id), run: () => {
         if (closingFiles.has(id)) return;
         closingFiles.add(id);
-        const views = () => [...catalogs].filter(value => value.preview === preview).flatMap(value => Object.entries(value.store.getSnapshot().layout.fileViews ?? {}).filter(([, item]) => value.documents.get(catalogBufferKey(item)) === session));
+        const views = () => [...catalogs].filter(value => value.preview === preview).flatMap(value => Object.entries(value.store.getSnapshot().layout.fileViews ?? {}).filter(([panel, item]) => value.documents.get(catalogBufferKey(panel, item)) === session));
         const remaining = views().filter(([panel]) => !closingFiles.has(panel as FilePanelId));
         const surfaceDoc = hosts?.get(id).surfaceSnapshot();
         const targetDoc = surfaceDoc && !surfaceDoc.defaultView?.closed ? surfaceDoc : document;
@@ -265,7 +266,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
           if (!remaining.length && isUnresolved(session.getSnapshot())) return;
           session.closeView(id);
           store.dispatch({ type: "file-close", panels: [id] });
-          if (!Object.values(store.getSnapshot().layout.fileViews).some(item => catalogBufferKey(item) === catalogBufferKey(descriptor))) catalog.documents.delete(catalogBufferKey(descriptor));
+          catalog.documents.delete(catalogBufferKey(id, descriptor));
           if (!views().length) releaseFileDocument(session);
         }).finally(() => { closingFiles.delete(id); if (store.getSnapshot().layout.fileViews[id]) update(value => value + 1); });
       } },
@@ -273,7 +274,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
   });
   useLayoutEffect(() => { setFileViewDefinitions(definitions); });
   useLayoutEffect(() => () => setFileViewDefinitions([]), [setFileViewDefinitions]);
-  return <>{descriptors.map(([id, descriptor]) => <DockPanel key={id} id={id}>{visibility => <Suspense fallback={<div className="file-empty">{zh ? "正在打开文件…" : "Opening file…"}</div>}><FilePane id={id} descriptor={descriptor} session={sessionFor(descriptor)} visible={visibility.visible} onSettings={onSettings} onViewState={patch => store.dispatch({ type: "file-state", panel: id, patch })} actions={viewerActions(descriptor)} /></Suspense>}</DockPanel>)}
+  return <>{descriptors.map(([id, descriptor]) => <DockPanel key={id} id={id}>{visibility => <Suspense fallback={<div className="file-empty">{zh ? "正在打开文件…" : "Opening file…"}</div>}><FilePane id={id} descriptor={descriptor} session={sessionFor(id, descriptor)} visible={visibility.visible} onSettings={onSettings} onViewState={patch => store.dispatch({ type: "file-state", panel: id, patch })} actions={viewerActions(descriptor)} /></Suspense>}</DockPanel>)}
     <ToastHost message={openError ? hostErrorMessage(openError.cause, zh ? "无法打开此文件" : "Unable to open this file") : null} icon="alert-c" onDismiss={() => setOpenError(undefined)} />
   </>;
 }

@@ -83,7 +83,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   }, [session, preview, active, editable, previewLocale]);
   useEffect(() => {
     setError(""); setResource(null);
-    if (!active || !needsResource || state.blocked) return;
+    if (!active || !needsResource || state.blocked || !preview && (!state.bound || !state.file.version)) return;
     let alive = true, lease: string | undefined, blob: string | undefined;
     if (preview) {
       const fixture = previewFile(descriptor.path, descriptor.workspaceId);
@@ -96,7 +96,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       void globalThis.ompStudioChrome.files.open({ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, path: descriptor.path, ...(descriptor.source ? { source: descriptor.source } : {}) }).then(result => { lease = result.id; if (alive) setResource(result); else void globalThis.ompStudioChrome?.files?.release(result.id); }).catch(error => { if (alive) setError(error instanceof Error ? error.message : String(error)); });
     } else setError(zh ? "此连接没有桌面文件资源通道" : "Desktop file resource channel unavailable on this connection");
     return () => { alive = false; if (lease) void globalThis.ompStudioChrome?.files?.release(lease); if (blob) URL.revokeObjectURL(blob); };
-  }, [descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, state.file.version, preview, reload, active, needsResource, state.blocked]);
+  }, [descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, state.file.version, preview, reload, active, needsResource, state.blocked, state.bound]);
   useEffect(() => { const element = pane.current; if (!element) return; const observer = new ResizeObserver(([entry]) => { if (entry) setWidth(entry.contentRect.width); }); observer.observe(element); return () => observer.disconnect(); }, []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 1800); return () => clearTimeout(timer); }, [notice]);
 
@@ -182,6 +182,9 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const menu: FileMenuEntry[] = [
     ...(editable && state.loaded ? [{ kind: "item", id: "language", icon: "code",
       label: (zh ? "选择语言 · " : "Language · ") + languageLabel, run: () => setLanguageOpen(true) }] as FileMenuEntry[] : []),
+    ...(preview && editable && state.loaded ? [{ kind: "item", id: "simulate", icon: "refresh",
+      label: zh ? "演示磁盘变更" : "Simulate disk edit", disabled: !!state.write,
+      run: () => session.simulateDiskChange(zh) }] as FileMenuEntry[] : []),
     ...(narrow ? [
       ...(showsEditor ? [{ kind: "item", id: "search", label: zh ? "查找 / 替换" : "Find / Replace", icon: "search", kbd: `${MOD_KEY} F`, run: () => controller.current?.search() }, { kind: "item", id: "wrap", label: prefs.wrap ? (zh ? "关闭自动换行" : "Disable word wrap") : (zh ? "自动换行" : "Word wrap"), icon: "wrap", kbd: "Alt Z", run: toggleWrap }] as FileMenuEntry[] : []),
       { kind: "item", id: "refresh", label: zh ? "从磁盘刷新" : "Reload from disk", icon: "refresh", run: refresh }, { kind: "sep", id: "s0" },
@@ -254,6 +257,9 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       modes={modes} mode={view} onMode={changeMode} tools={tools} menu={menu} onCopyPath={() => copy(relativePath, descriptor.source === "system" ? (zh ? "已复制路径" : "Copied path") : (zh ? "已复制相对路径" : "Copied relative path"))}
       save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || !!recovery || !!state.write || state.blocked || !!state.external || !state.file.writable, run: () => { void session.save(); } } : null}
       extra={kind === "image" && source ? <ImageHeaderTools url={source} name={name} jpeg={jpeg} view={imageView} onView={setImageView} preview={preview} marks={marks} onNotice={setNotice} /> : null} />
+    {state.mixedLineEndings && <div className="file-banner" role="status"><Icon name="info" extra="sm" />
+      <span>{zh ? "文件混用了 LF 和 CRLF，保存时将统一为 CRLF。" : "This file mixes LF and CRLF. Saving will normalize line breaks to CRLF."}</span>
+    </div>}
     {showsEditor && syntaxStatus === "failed" && <div className="file-banner" role="status">
       <Icon name="alert" extra="sm" /><span>{zh ? "语法加载失败，仍可编辑原文。" : "Syntax failed to load. Plain text editing is still available."}</span>
       <button className="btn small outline" onClick={() => retrySyntax(value => value + 1)}>{zh ? "重试" : "Retry"}</button>

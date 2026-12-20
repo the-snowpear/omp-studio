@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import type { StudioClient, WorkspaceFileInfo, WorkspaceFileText } from "@omp-studio/client-contract";
+import { fileConnection } from "./fileConnection";
 import { ChangeSet } from "@codemirror/state";
 import { initialDocument, reduceDocument, validConfirmation, type DocumentEvent } from "./documentReducer";
-import { FileDocument, dirtyFileDocuments, getFileDocument, releaseFileDocument } from "./fileDocuments";
+import { dirtyFileDocuments, getFileDocument, releaseFileDocument } from "./documentStore";
+import { FileDocument } from "./fileDocuments";
 
 const file: WorkspaceFileInfo = { workspaceId: "workspace" as WorkspaceFileInfo["workspaceId"], id: "file", name: "README.md", path: "README.md", mime: "text/markdown", size: 4, version: "v1", writable: true };
 const read = (text = "base", version = "v1"): WorkspaceFileText => ({ file: { ...file, version }, text, encoding: "utf8", bom: false, lineEnding: "lf" });
@@ -233,6 +235,37 @@ describe("file editing", () => {
     expect(document.getSnapshot().dirty).toBe(false); expect(document.getSnapshot().error).toBe(""); expect(source.command).toHaveBeenCalledTimes(1);
     document.dispose();
   });
+  it("upgrades an offline placeholder after the first authenticated connection", async () => {
+    const source = backend();
+    const listeners = new Set<() => void>();
+    let ready = false;
+    const client = Object.assign(source.client, {
+      currentBootstrap: () => ready ? { fileInstallationId: "real", authority: { authorityEpoch: 7, authorityId: "host" } } : undefined,
+      getState: () => ({ connection: { phase: ready ? "bootstrapped" : "initial", resyncRequired: !ready } }),
+      onState: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+    });
+    const document = new FileDocument(file, async () => client, false, "ssh");
+    expect(fileConnection(client as StudioClient, "ssh").available).toBe(false);
+    document.setVisible("a", true); await document.load();
+    expect(document.getSnapshot().blocked).toBe(true);
+    expect(source.query).not.toHaveBeenCalled();
+    ready = true;
+    for (const fn of listeners) fn();
+    await vi.waitFor(() => expect(document.getSnapshot().loaded).toBe(true));
+    expect(document.getSnapshot()).toMatchObject({ installation: "target:real", text: "base", blocked: false });
+    document.dispose();
+  });
+  it("freezes a changed canonical identity even if its version appears unchanged", async () => {
+    const source = backend(), document = new FileDocument(file, async () => source.client);
+    await document.load(); document.edit("original draft");
+    source.disk({ ...read(), file: { ...file, id: "different" } });
+    await document.refresh();
+    expect(document.getSnapshot().blocked).toBe(true);
+    expect(await document.save()).toBe(false);
+    expect(source.command).not.toHaveBeenCalled();
+    expect(document.getSnapshot().text).toBe("original draft");
+    document.dispose();
+  });
   it.each(["same", "new", "legacy"])("rechecks file identity across a %s installation reconnect", async scenario => {
     const source = backend();
     let installation = scenario === "legacy" ? undefined : "one", online = true, epoch = 1;
@@ -271,6 +304,23 @@ describe("file editing", () => {
     const old = open("first", "target:one"), replacement = open("first", "target:two"), samePath = open("second", "target:one");
     expect(new Set([old, replacement, samePath]).size).toBe(3);
     for (const item of [old, replacement, samePath]) releaseFileDocument(item);
+  });
+  it("does not attach a stale client when an abandoned read acquires its connection last", async () => {
+    const old = backend(), current = backend();
+    let acquire!: (client: StudioClient) => void;
+    const stale = new Promise<StudioClient>(resolve => { acquire = resolve; });
+    const doc = new FileDocument(file, () => stale);
+    const abandoned = doc.refresh();
+    doc.client = async () => current.client;
+    await doc.load();
+    doc.edit("keep this edit");
+    acquire(old.client); await abandoned;
+    expect(old.query).not.toHaveBeenCalled();
+    expect(doc.getSnapshot()).toMatchObject({ blocked: false, bound: true, text: "keep this edit" });
+    expect(current.query).toHaveBeenCalledTimes(1);
+    expect(await doc.save()).toBe(true);
+    expect(current.command).toHaveBeenCalledOnce();
+    doc.dispose();
   });
   it("only cancels a shared text read once the last consumer leaves and ignores late legacy results", async () => {
     const source = backend(), doc = new FileDocument(file, async () => source.client);

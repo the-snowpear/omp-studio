@@ -1,12 +1,12 @@
 import { ChangeSet, type Text } from "@codemirror/state";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { initialDocument, isUnresolved, reduceDocument, validConfirmation, type Confirmation, type DocumentEvent, type DocumentState, type FileDocumentIdentity } from "./documentReducer";
+import { PreviewFileDisk } from "../preview/filesPreview";
 import { inspectFileBackend } from "./fileBackend";
 import { watchVisibleDocument } from "./fileChangeCoordinator";
 import { fileConnection, watchFileConnection } from "./fileConnection";
 import { runDocumentEffect } from "./documentEffects";
 
-export { dirtyFileDocuments, fileDocumentKey, getFileDocument, releaseFileDocument, subscribeDirtyFiles } from "./documentStore";
 export { isUnresolved, type FileDocumentIdentity, type TextFormat } from "./documentReducer";
 
 function snapshot(state: DocumentState) {
@@ -29,6 +29,7 @@ function subscribe<T>(listeners: Set<T>, listener: T) {
 }
 
 export class FileDocument {
+  private readonly demo?: PreviewFileDisk;
   private state: DocumentState;
   private current: FileDocumentSnapshot;
   private listeners = new Set<Listener>();
@@ -66,6 +67,7 @@ export class FileDocument {
   private visible = new Set<string>();
 
   constructor(file: FileDocumentIdentity, public client: () => Promise<StudioClient>, readonly preview = false, readonly target: string | null = null, binding?: string) {
+    if (preview) this.demo = new PreviewFileDisk(file.path, file.workspaceId);
     this.binding = preview ? "preview" : binding;
     this.state = initialDocument(file);
     this.current = snapshot(this.state);
@@ -81,6 +83,7 @@ export class FileDocument {
     this.connection = { client, generation, stop };
     if (!first || !available || (this.binding && this.binding !== key)) {
       void this.dispatch({ type: "reset", id: this.nextId(), blocked: true });
+      if (available && !this.binding && !this.state.loaded && !isUnresolved(this.state)) this.binding = key;
       if (available && this.binding === key) void this.reconnect();
       return false;
     }
@@ -117,6 +120,7 @@ export class FileDocument {
     if (state === previous) return Promise.resolve();
     this.state = state;
     const before = this.current, next = this.current = snapshot(state);
+    if (next.blocked && !before.blocked) this.stopWatching();
     if (state.reads !== previous.reads) {
       for (const [key, read] of previous.reads) {
         if (state.reads.get(key) !== read && (!("read" in event) || event.read !== read)) {
@@ -138,7 +142,7 @@ export class FileDocument {
     const controller = effect.kind === "write" ? undefined : new AbortController();
     if (controller) this.reads.set(effect.id, controller);
     return runDocumentEffect({
-      client: this.client, preview: this.preview, signal: controller?.signal, attach: this.attach,
+      client: this.client, preview: this.demo, signal: controller?.signal, attach: this.attach,
       state: () => this.state, dispatch: this.dispatch, nextId: this.nextId,
     }, effect).finally(() => this.reads.delete(effect.id));
   };
@@ -152,7 +156,10 @@ export class FileDocument {
     this.apply("external", this.state.revision, ChangeSet.of({ from: 0, to: this.state.draft.length, insert: text }, this.state.draft.length));
   }
   load(discard = false, zh?: boolean) { return this.dispatch({ type: "load", id: this.nextId(), discard, zh }); }
-  refresh() { return this.preview ? Promise.resolve() : this.dispatch({ type: "refresh", id: this.nextId() }); }
+  simulateDiskChange(zh: boolean) {
+    if (this.demo && !this.state.write) void this.dispatch({ type: "identity", id: this.nextId(), file: this.demo.change(zh) });
+  }
+  refresh() { return this.preview && !this.state.write?.verifying ? Promise.resolve() : this.dispatch({ type: "refresh", id: this.nextId() }); }
   compare(view: string) { return this.dispatch({ type: "compare", view, id: this.nextId() }); }
   hideComparison(view: string) { void this.dispatch({ type: "hide", view, id: this.nextId() }); }
   confirmation(view: string): Confirmation | undefined {
@@ -188,7 +195,7 @@ export class FileDocument {
   }
   discard(revision = this.state.revision) { void this.dispatch({ type: "discard", revision }); }
   syncIdentity(file: FileDocumentIdentity) {
-    if (file.id !== this.state.file.id || file.workspaceId !== this.state.file.workspaceId || file.source !== this.state.file.source) return;
+    if (this.preview || file.id !== this.state.file.id || file.workspaceId !== this.state.file.workspaceId || file.source !== this.state.file.source) return;
     void this.dispatch({ type: "identity", id: this.nextId(), file });
   }
   private startWatching(client: StudioClient) {

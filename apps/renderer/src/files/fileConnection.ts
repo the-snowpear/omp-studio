@@ -20,10 +20,23 @@ function stamp(client: Client) {
 }
 function connectionFor(client: Client): Connection {
   const entry = connections.get(client);
-  if (entry) return entry;
+  if (entry) {
+    // A restored placeholder can be created before the client has a bootstrap or a state listener.
+    if (!entry.stop) advance(client, entry);
+    return entry;
+  }
   const connection = { stamp: stamp(client), generation: ++generation, listeners: new Set<Listener>(), opening: new Map() };
   connections.set(client, connection);
   return connection;
+}
+
+function advance(client: Client, connection: Connection) {
+  const current = stamp(client);
+  if (current === connection.stamp) return;
+  connection.stamp = current;
+  connection.generation = ++generation;
+  connection.opening.clear();
+  for (const listener of connection.listeners) listener();
 }
 
 export function installationKey(target: string | null, id?: string) {
@@ -47,18 +60,10 @@ export function watchFileConnection(client: Client, listener: Listener) {
   const connection = connectionFor(client);
   connection.listeners.add(listener);
   if (!connection.stop) {
-    const changed = () => {
-      const current = stamp(client);
-      if (current === connection.stamp) return;
-      connection.stamp = current;
-      connection.generation = ++generation;
-      connection.opening.clear();
-      for (const notify of connection.listeners) notify();
-    };
+    const changed = () => advance(client, connection);
     const offState = client.onState?.(changed);
     const offReset = client.onState && typeof client.subscribe === "function" ? onAuthorityReset(client, changed) : undefined;
     connection.stop = () => { offState?.(); offReset?.(); };
-    changed();
   }
   return () => {
     connection.listeners.delete(listener);

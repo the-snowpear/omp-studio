@@ -46,7 +46,9 @@ export async function readFileText<F extends SystemFileInfo>(target: string, ins
     catch { throw new Error(desktopText("当前支持 UTF-8 和带 BOM 的 UTF-16 文本；请使用外部编辑器转换编码", "Only UTF-8 and UTF-16 with BOM text are supported; use an external editor to convert the encoding")); }
     const file = await inspect();
     if (file.version !== versionOf(before)) throw new Error(desktopText("文件在读取时发生变化，请重新加载", "File changed while reading; reload and try again"));
-    return { file, text: text.replace(/\r\n/g, "\n"), encoding, bom, lineEnding: text.includes("\r\n") ? "crlf" : "lf" };
+    const crlf = text.includes("\r\n");
+    return { file, text: text.replace(/\r\n/g, "\n"), encoding, bom, lineEnding: crlf ? "crlf" : "lf",
+      ...(crlf && /(?:^|[^\r])\n/u.test(text) ? { mixedLineEndings: true } : {}) };
   } finally { await handle.close(); }
 }
 

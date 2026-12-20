@@ -8,14 +8,15 @@ import type { FileDocument } from "./fileDocuments";
 type Review = { kind: "loading" | "unavailable" } | { kind: "ready"; diff: GitDiffReadModel } | { kind: "failed"; cause: unknown };
 
 export function useFileReview(session: FileDocument, active: boolean, reload: number, zh: boolean): Review {
-  const { file, blocked } = session.getSnapshot();
+  const { file, external, blocked, bound } = session.getSnapshot();
+  const diskVersion = external?.version ?? file.version;
   const [review, setReview] = useState<Review>({ kind: "loading" });
   const generation = useSyncExternalStore(session.onGitChange, session.gitRevision);
   const locale = session.preview && zh;
   useEffect(() => {
-    if (!active) return;
+    if (!active || !session.preview && !bound && !blocked) return;
     if (file.source === "system" || blocked) { setReview({ kind: "unavailable" }); return; }
-    if (session.preview) { setReview({ kind: "ready", diff: previewDiskDiff(file, locale) }); return; }
+    if (session.preview) { setReview(previewDiskDiff(file, locale)); return; }
     let current = true;
     setReview({ kind: "loading" });
     const load = async (): Promise<Review> => {
@@ -26,11 +27,11 @@ export function useFileReview(session: FileDocument, active: boolean, reload: nu
         return repository.unavailableReason ? { kind: "failed", cause: new Error(repository.unavailableReason) } : { kind: "unavailable" };
       }
       const path = repositoryPathForWorkspaceFile(file.path, repository.workspacePrefix);
-      const version = JSON.stringify([generation, file.version, reload]);
+      const version = JSON.stringify([generation, diskVersion, reload]);
       return { kind: "ready", diff: await readGitPatch(client, workspaceId, path, "working", version) };
     };
     void load().then(value => { if (current) setReview(value); }, cause => { if (current) setReview({ kind: "failed", cause }); });
     return () => { current = false; };
-  }, [session, file.workspaceId, file.path, file.version, file.source, blocked, generation, active, reload, locale]);
+  }, [session, file.workspaceId, file.path, diskVersion, file.source, blocked, bound, generation, active, reload, locale]);
   return review;
 }

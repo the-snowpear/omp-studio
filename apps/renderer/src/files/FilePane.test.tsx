@@ -41,6 +41,48 @@ it("updates a preview Markdown fixture with the mounted language while retaining
   view.unmount(); source.session.dispose();
 });
 
+it("expires a demo comparison on a second disk edit and reloads the explicitly saved draft", async () => {
+  const source = setup("src/main.ts", true), view = render(source.pane(true));
+  const click = (name: string) => fireEvent.click(screen.getByText(name));
+  await screen.findByTestId("text-view");
+  act(() => source.session.edit("draft"));
+  const simulate = () => {
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    click("演示磁盘变更");
+  };
+  simulate();
+  click("比较");
+  expect(await screen.findByText("demo-2")).toBeTruthy();
+  click("用草稿覆盖");
+  expect(screen.getByText("确认覆盖")).toBeTruthy();
+  simulate();
+  expect(screen.queryByText("确认覆盖")).toBeNull();
+  expect(screen.getByText("demo-2")).toBeTruthy();
+  view.rerender(source.pane(true, "en"));
+  expect(screen.getByText(/Comparison out of date/)).toBeTruthy();
+  view.rerender(source.pane(true));
+  click("更新比较");
+  expect(await screen.findByText("demo-3")).toBeTruthy();
+  click("用草稿覆盖"); click("确认覆盖");
+  await waitFor(() => expect(source.session.getSnapshot().dirty).toBe(false));
+  await act(() => source.session.load());
+  expect(source.session.getSnapshot().text).toBe("draft");
+  expect(source.query).not.toHaveBeenCalled();
+  view.unmount(); source.session.dispose();
+});
+
+it("recovers an unknown demo save by reading its disk once the connection returns", async () => {
+  const source = setup("lost-receipt.ts", true), view = render(source.pane(true));
+  await screen.findByTestId("text-view");
+  act(() => source.session.edit("submitted"));
+  await act(async () => { await source.session.save(); });
+  expect(source.session.getSnapshot().verifying).toBe(true);
+  fireEvent.click(screen.getByText("重新核对"));
+  await waitFor(() => expect(source.session.getSnapshot()).toMatchObject({ verifying: false, dirty: false, text: "submitted" }));
+  expect(source.query).not.toHaveBeenCalled();
+  view.unmount(); source.session.dispose();
+});
+
 it("opens a Markdown fragment in preview and keeps the reading position through language changes", async () => {
   const source = setup("README.md"), file = source.session.getSnapshot().file;
   source.descriptor.fragment = "installation-1";
@@ -184,5 +226,12 @@ it("reads a file gutter diff using the repository path for a subdirectory worksp
   const view = render(source.pane(true));
   await waitFor(() => expect(source.query).toHaveBeenCalledWith("git.diff.get", { workspaceId: "workspace", path: "src/notes.txt", target: "working" }));
   await waitFor(() => expect(screen.getByTestId("text-view").getAttribute("data-git-additions")).toBe("1"));
+  const patches = () => source.query.mock.calls.filter(([name]) => name === "git.diff.get").length;
+  const initialReads = patches();
+  act(() => source.session.edit("mine"));
+  expect(patches()).toBe(initialReads);
+  act(() => source.session.syncIdentity({ ...file, version: "v2" }));
+  await waitFor(() => expect(patches()).toBe(initialReads + 1));
+  expect(source.session.getSnapshot().text).toBe("mine");
   view.unmount(); source.session.dispose();
 });

@@ -30,6 +30,7 @@ export interface DocumentState {
   loaded: boolean;
   dirty: boolean;
   format: TextFormat;
+  mixedLineEndings?: boolean;
   error: string;
   frame?: "write" | "read" | undefined;
   external: DocumentFileInfo | undefined;
@@ -42,6 +43,7 @@ export interface DocumentState {
   queued: SavePoint | undefined;
   blocked: boolean;
   installation: string | undefined;
+  bound: boolean;
 }
 
 export const isUnresolved = (state: DocumentState) => state.dirty || !!state.write || state.recovery.length > 0;
@@ -51,7 +53,7 @@ export function initialDocument(file: FileDocumentIdentity): DocumentState {
     file, base: Text.empty, draft: Text.empty, recovery: [], mapping: unchanged(Text.empty), revision: 0,
     loaded: false, dirty: false, format: { encoding: "utf8", bom: false, lineEnding: "lf" },
     error: "", external: undefined, observedAt: 0, epoch: 0, comparisons: new Map(),
-    reads: new Map(), write: undefined, queued: undefined, blocked: false, installation: undefined,
+    reads: new Map(), write: undefined, queued: undefined, blocked: false, installation: undefined, bound: false,
   };
 }
 
@@ -103,7 +105,7 @@ function accept(s: DocumentState, disk: DocumentFileText, id: number): Transitio
   const { encoding, bom, lineEnding } = disk;
   return done({
     ...s, base: draft, draft, file: disk.file, loaded: true, dirty: false, revision: s.revision + 1,
-    mapping: unchanged(draft), format: { encoding, bom, lineEnding }, external: undefined, error: "",
+    mapping: unchanged(draft), format: { encoding, bom, lineEnding }, mixedLineEndings: !!disk.mixedLineEndings, external: undefined, error: "",
     observedAt: id, epoch: s.epoch + 1, reads: new Map(), comparisons: new Map(),
   });
 }
@@ -130,7 +132,7 @@ function commit(s: DocumentState, write: Write, file: DocumentFileInfo, id: numb
   const dirty = !s.draft.eq(write.draft);
   const later = s.observedAt > id && s.external?.version !== file.version ? s.external : undefined;
   const next: DocumentState = {
-    ...s, file, base: write.draft, dirty, mapping: dirty ? write.after : unchanged(s.draft),
+    ...s, file, base: write.draft, dirty, mixedLineEndings: false, mapping: dirty ? write.after : unchanged(s.draft),
     external: later, error: "", write: undefined, queued: undefined, observedAt: Math.max(s.observedAt, id),
     reads: new Map(), comparisons: new Map(), epoch: s.epoch + 1,
   };
@@ -141,7 +143,7 @@ function received(s: DocumentState, read: Read, disk: DocumentFileText): Transit
   const write = s.write;
   if (read.kind === "verify" && write?.verifying) {
     const { encoding, bom, lineEnding } = write.format;
-    if (disk.encoding === encoding && disk.bom === bom && disk.lineEnding === lineEnding && disk.text === write.draft.toString()) {
+    if (!disk.mixedLineEndings && disk.encoding === encoding && disk.bom === bom && disk.lineEnding === lineEnding && disk.text === write.draft.toString()) {
       return commit(s, write, disk.file, read.id, false);
     }
     return done({ ...observe(s, disk.file, read.id), write: undefined, queued: undefined, error: s.error });
@@ -207,6 +209,10 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
       const next = { ...s, reads: without(s.reads, read.key) };
       if (read.id < s.observedAt) return done(next);
       if (event.type === "readFailed") return done({ ...next, error: event.error, frame: event.frame ? "read" : undefined, epoch: s.epoch + 1 });
+      const file = event.type === "observed" ? event.file : event.disk.file;
+      if (s.loaded && (file.id !== s.file.id || file.workspaceId !== s.file.workspaceId || file.source !== s.file.source)) {
+        return reduceDocument(next, { type: "reset", id: read.id, blocked: true });
+      }
       if (event.type === "observed") return observeIdentity(next, event.file, read.id);
       return received(next, read, event.disk);
     }
@@ -237,9 +243,9 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
       return startRead({ ...next, write: { ...s.write, verifying: true } }, "verify", event.checkId);
     }
     case "bound":
-      return done({ ...s, installation: event.installation });
+      return done({ ...s, bound: true, installation: event.installation });
     case "reset":
-      return done({ ...s, blocked: event.blocked, installation: undefined, epoch: s.epoch + 1, observedAt: event.id, reads: new Map(),
+      return done({ ...s, blocked: event.blocked, bound: false, installation: undefined, epoch: s.epoch + 1, observedAt: event.id, reads: new Map(),
         queued: undefined, write: s.write?.sent ? { ...s.write, verifying: true } : undefined });
   }
 }

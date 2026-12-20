@@ -46,6 +46,43 @@ export function previewFileText(file: WorkspaceFileInfo, zh = isZh()): Workspace
   const text = (Object.hasOwn(SOURCE_EXAMPLES, file.name) ? SOURCE_EXAMPLES[file.name] : undefined) ?? (/\.[ct]sv$/i.test(file.name) ? CSV : /\.md$/i.test(file.name) ? buildReadme(zh) : /\.json$/i.test(file.name) ? '{\n  "name": "omp-studio",\n  "private": true\n}\n' : "// OMP Studio\nexport function hello(name: string) {\n  return `Hello, ${name}`;\n}\n");
   return { file, text, encoding: "utf8", bom: false, lineEnding: "lf" };
 }
+/** A demo document owns its disk, including edits made from other views. No Host or persistent storage. */
+export class PreviewFileDisk {
+  private version = 1;
+  private saved?: WorkspaceFileText;
+  private offline = false;
+  constructor(private path: string, private workspaceId: string) {}
+  read(zh = isZh()) {
+    if (this.offline) {
+      this.offline = false;
+      throw new Error(zh ? "模拟断线" : "Simulated disconnect");
+    }
+    return this.saved ?? previewFileText(previewFile(this.path, this.workspaceId, zh), zh);
+  }
+  private replace(disk: WorkspaceFileText, text: string) {
+    const file = { ...disk.file, size: new TextEncoder().encode(text).length, version: "demo-" + ++this.version };
+    this.saved = { ...disk, file, text };
+    return file;
+  }
+  change(zh: boolean) {
+    const disk = this.read(zh);
+    const note = zh ? "演示磁盘修改" : "Demo disk edit";
+    return this.replace(disk, disk.text + "\n// " + note + " " + (this.version + 1) + "\n");
+  }
+  async write(text: string, expectedVersion: string) {
+    const name = this.read().file.name;
+    if (name === "slow-save.ts") await new Promise(resolve => setTimeout(resolve, 1200));
+    const disk = this.read();
+    if (disk.file.version !== expectedVersion) return { saved: false, file: disk.file };
+    const file = this.replace(disk, text);
+    if (name === "lost-receipt.ts") {
+      this.offline = true;
+      throw new Error(isZh() ? "演示保存回执丢失" : "Simulated lost save receipt");
+    }
+    return { saved: true, file };
+  }
+}
+
 /** Demo working-tree patches so the Git gutter and Diff view have something to show; other files read as clean. */
 export function previewFilePatch(path: string, zh = isZh()): string {
   const name = path.replaceAll("\\", "/");
@@ -55,13 +92,15 @@ export function previewFilePatch(path: string, zh = isZh()): string {
     : [`diff --git a/${name} b/${name}`, `--- a/${name}`, `+++ b/${name}`, "@@ -5,4 +5,5 @@", " ## File windows", " ", " - Click a file in the tree to open", " - Drag the title bar to dock", "+- Ctrl / Cmd + S to save text", ""].join("\n");
   return "";
 }
-export function previewDiskDiff(file: Pick<WorkspaceFileInfo, "path" | "workspaceId">, zh: boolean): GitDiffReadModel {
+export function previewDiskDiff(file: Pick<WorkspaceFileInfo, "path" | "workspaceId">, zh: boolean):
+  { kind: "ready"; diff: GitDiffReadModel } | { kind: "failed"; cause: unknown } {
   const { path, workspaceId } = file;
+  if (/(?:^|\/)oversize\.patch$/i.test(path)) return { kind: "failed", cause: { reason: "diffTooLarge" } };
   const binary = /\.(?:png|jpg|pdf|xlsx|mp4)$/i.test(path);
   const mode = /(?:^|\/)build\.sh$/i.test(path);
   const truncated = /(?:^|\/)partial\.ts$/i.test(path);
   const patch = mode ? "old mode 100644\nnew mode 100755\n" : previewFilePatch(truncated ? "main.ts" : path, zh);
-  return { workspaceId, path, target: "working", patch, binary, truncated, revision: "demo" };
+  return { kind: "ready", diff: { workspaceId, path, target: "working", patch, binary, truncated, revision: "demo" } };
 }
 export const PREVIEW_OFFICE_COMPONENT = { id: "office-preview" as const, status: "not-installed" as const, availableVersion: "26.8.2", downloadBytes: 350 * 1024 * 1024 };
 let officeInstalled = false;
