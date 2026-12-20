@@ -27,8 +27,12 @@ test("curated release notes cannot advertise an unbuilt platform", () => {
 });
 
 test("release preparation checks desktop and remote downloads without blocking historical references", () => {
+  // A historical note written before darwin-x64 joined UPDATE_PLATFORMS: the table is
+  // derived from the current platform list, so pin this fixture to the platforms it
+  // actually advertised instead of re-pinning the note every time one is added.
   const notes = readFileSync(new URL("../docs/releases/v0.2.18.md", import.meta.url), "utf8");
-  const check = text => assertReleaseNotePlatforms(text, "the-snowpear/omp-studio", "v0.2.18", "0.2.18", UPDATE_PLATFORMS);
+  const historicalPlatforms = UPDATE_PLATFORMS.filter(platform => platform !== "darwin-x64");
+  const check = text => assertReleaseNotePlatforms(text, "the-snowpear/omp-studio", "v0.2.18", "0.2.18", historicalPlatforms);
   const historical = "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.17/OMP-Studio-Setup-0.2.17-windows-x64.exe";
   check(notes + "\n## History\n" + historical);
   assert.throws(() => check(notes.split("| Windows ARM64")[0]), /Missing release downloads.*windows-arm64/u);
