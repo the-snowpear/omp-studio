@@ -335,6 +335,9 @@ function ActionItem({ tool, open, onToggle, slot, earlierWaits, showDetail = tru
   const fileLink = useToolFileLink({
     path: fileTarget?.openablePath,
     line: fileTarget?.line,
+    column: fileTarget?.column,
+    endLine: fileTarget?.endLine,
+    endColumn: fileTarget?.endColumn,
     defaultRegion: "right",
   });
   const running = tool.status === "running";

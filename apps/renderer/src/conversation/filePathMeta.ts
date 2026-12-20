@@ -1,3 +1,4 @@
+import { lineAnchor, referenceLocation } from "../files/references";
 import { type FileTypeId, fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { type IconName } from "../icons";
 import { type ToolView, jsonRecord, jsonString } from "./conversationViewModel";
@@ -30,7 +31,7 @@ export type FileIconMeta = {
 
 const HASHLINE_TAG_RE = /#[0-9A-Fa-f]{4}$/;
 
-const LINE_ANCHOR_RE = /#L\d+(?:C\d+)?(?:-L?\d+)?$/i;
+const LINE_ANCHOR_RE = lineAnchor;
 
 const READ_SELECTOR_RE = /^(?:raw|conflicts|img|(?:-\d+|\d+(?:[-+:]\d+)?)(?:,:?(?:-\d+|\d+(?:[-+:]\d+)?))*)$/i;
 
@@ -256,11 +257,8 @@ function isVirtualNonDiskScheme(rawPath: string): boolean {
 
 export function extractFileLineNumber(rawPath: string): number | undefined {
   const trimmed = unwrapQuotes(rawPath.trim()).replace(HASHLINE_TAG_RE, "");
-  const hashLine = /#L(\d+)(?:C\d+)?(?:-L?\d+)?$/i.exec(trimmed);
-  if (hashLine) {
-    const line = Number(hashLine[1]);
-    return Number.isInteger(line) && line >= 1 ? line : undefined;
-  }
+  const location = referenceLocation(trimmed);
+  if (location) return location.line >= 1 ? location.line : undefined;
   const base = trimmed.replace(LINE_ANCHOR_RE, "");
   const schemeIndex = base.indexOf("://");
   const minColon = schemeIndex >= 0 ? schemeIndex + 3 : 1;
@@ -295,6 +293,9 @@ export type ToolHeaderFileTarget = {
   readonly meta: FileIconMeta;
   readonly openablePath: string | undefined;
   readonly line?: number;
+  readonly column?: number;
+  readonly endLine?: number;
+  readonly endColumn?: number;
 };
 
 export function toolHeaderFileTarget(tool: ToolView): ToolHeaderFileTarget | undefined {
@@ -338,10 +339,12 @@ export function toolHeaderFileTarget(tool: ToolView): ToolHeaderFileTarget | und
   const meta = resolveFileIconMeta(candidate, { allowBareName });
   if (!meta) return undefined;
   const openablePath = isVirtualNonDiskScheme(candidate) ? undefined : meta.path;
+  const location = referenceLocation(unwrapQuotes(candidate.trim()).replace(HASHLINE_TAG_RE, "").replace(/:(?:raw|conflicts|img)$/i, ""));
   const line = extractFileLineNumber(candidate) ?? fallbackLine;
   return {
     meta,
     openablePath,
+    ...location,
     ...(line === undefined ? {} : { line }),
   };
 }

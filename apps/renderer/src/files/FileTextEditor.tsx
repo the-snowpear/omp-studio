@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type EditorSelection, type Extension } from "@codemirror/state";
 import { EditorView, keymap, showTooltip, type Tooltip } from "@codemirror/view";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
-import { languages } from "@codemirror/language-data";
+import { editorRange } from "./references";
+import { resolveLanguage } from "../languages/resolve";
+import { editorSyntax } from "../languages/editorSyntax";
 import { coreEditorExtensions } from "../structured-editor/extensions";
 import type { FileDocument } from "./fileDocuments";
 import type { FilePanelDescriptor } from "../dock/types";
@@ -22,6 +24,7 @@ export interface EditorCommands {
   /** Present when the selection can be sent to the Composer. */
   onAddSelection?: (selection: { text: string; from: number; to: number }) => void;
   onCopy?: (text: string) => void;
+  onNavigation?: (exact: boolean) => void;
 }
 
 const editorStates = new WeakMap<FileDocument, Map<string, { state: EditorState; navigation?: string | undefined }>>();
@@ -41,7 +44,7 @@ const searchPhrases = {
   "replaced match on line $": "已替换第 $ 行的匹配项", "replaced $ matches": "已替换 $ 个匹配项",
 };
 export default function FileTextEditor({ session, descriptor, onViewState, readOnly = false, value, onChange, onSave, label, viewId = "default", wrap = true, fontSize, gitMarks, commands, onScrollRatio, displayExtension }: EditorSource & {
-  descriptor: Pick<FilePanelDescriptor, "path" | "line" | "column" | "jump" | "scroll">; onViewState?: (patch: Partial<FilePanelDescriptor>) => void; readOnly?: boolean; label?: string; viewId?: string;
+  descriptor: Pick<FilePanelDescriptor, "path" | "line" | "column" | "endLine" | "endColumn" | "jump" | "scroll">; onViewState?: (patch: Partial<FilePanelDescriptor>) => void; readOnly?: boolean; label?: string; viewId?: string;
   wrap?: boolean; fontSize?: number | undefined; gitMarks?: PatchMarks | undefined; commands?: EditorCommands | undefined;
   /** Split view: reports the proportional scroll position so the paired preview can follow. */
   onScrollRatio?: ((ratio: number) => void) | undefined;
@@ -172,11 +175,10 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
     editor.scrollDOM.scrollLeft = scrollLeft;
   }, [zh]);
   useEffect(() => {
-    const name = descriptor.path.split(/[\\/]/).pop() ?? descriptor.path;
-    const match = languages.find(language => language.filename?.test(name) || language.extensions.includes(name.split(".").pop()?.toLowerCase() ?? ""));
+    const match = editorSyntax(resolveLanguage(descriptor.path).language);
     let active = true;
     view.current?.dispatch({ effects: language.current.reconfigure([]) });
-    if (match) void match.load().then(extension => { if (active) view.current?.dispatch({ effects: language.current.reconfigure(extension) }); });
+    if (match) void match.load().then(extension => { if (active) view.current?.dispatch({ effects: language.current.reconfigure(extension) }); }).catch(() => { /* Leave the source readable. */ });
     return () => { active = false; };
   }, [descriptor.path, session, viewId, controlled]);
   useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }); }, [wrap, session, viewId, controlled]);
@@ -185,13 +187,13 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
   useEffect(() => { if (view.current) { view.current.setRoot(surface); view.current.requestMeasure(); } }, [surface]);
   useEffect(() => {
     const editor = view.current;
-    if (!editor || !descriptor.line) return;
-    const key = JSON.stringify([descriptor.line, descriptor.column, descriptor.jump]);
+    if (!editor || descriptor.line === undefined) return;
+    const key = JSON.stringify([descriptor.line, descriptor.column, descriptor.endLine, descriptor.endColumn, descriptor.jump]);
     if (navigation.current === key) return;
     navigation.current = key;
-    const line = editor.state.doc.line(Math.min(Math.max(1, descriptor.line), editor.state.doc.lines));
-    const position = Math.min(line.to, line.from + Math.max(0, (descriptor.column ?? 1) - 1));
-    editor.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: "center" }) });
-  }, [descriptor.line, descriptor.column, descriptor.jump, session]);
+    const selection = editorRange(editor.state.doc, descriptor);
+    latest.current.commands?.onNavigation?.(!!selection);
+    if (selection) editor.dispatch({ selection, effects: EditorView.scrollIntoView(selection.anchor, { y: "center" }) });
+  }, [descriptor.line, descriptor.column, descriptor.endLine, descriptor.endColumn, descriptor.jump, session]);
   return <div className="file-text-editor" ref={host} style={fontSize ? { ["--file-editor-fs" as string]: `${fontSize}px` } : undefined} />;
 }

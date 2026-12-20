@@ -144,6 +144,11 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     setOpenError(undefined);
     if (intent.source) file = { ...file, source: intent.source };
     const scope = readFileScope(preview);
+    const navigation: Partial<FilePanelDescriptor> = intent.line !== undefined
+      ? { line: intent.line, column: intent.column ?? 1, endLine: intent.endLine, endColumn: intent.endColumn,
+          fragment: undefined, mode: "source", jump: Date.now() }
+      : intent.fragment ? { fragment: intent.fragment, mode: "preview", jump: Date.now(),
+          line: undefined, column: undefined, endLine: undefined, endColumn: undefined } : {};
     for (const other of catalogs) {
       if (other.preview !== preview) continue;
       const found = Object.entries(other.store.getSnapshot().layout.fileViews ?? {}).find(([, item]) => {
@@ -159,8 +164,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
         existingSession?.syncIdentity(file);
         const patch: Partial<FilePanelDescriptor> = {
           ...(existingDescriptor.fileId !== file.id ? { fileId: file.id } : {}),
-          ...(intent.line ? { line: intent.line, column: intent.column ?? 1, jump: Date.now() } : {}),
-          ...(intent.fragment ? { fragment: intent.fragment, mode: "preview", jump: Date.now() } : {}),
+          ...navigation,
         };
         if (Object.keys(patch).length > 0) other.store.dispatch({ type: "file-state", panel, patch });
         if (intent.forceRegion && intent.region) {
@@ -178,7 +182,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
       }
     }
     const panel: FilePanelId = `file-view:${crypto.randomUUID()}`;
-    const descriptor: FilePanelDescriptor = { ...(installation ? { installation } : {}), ...(intent.source ? { source: intent.source } : {}), targetId: target, workspaceId: workspace, path: file.path, fileId: file.id, title: file.name, scope, ...(intent.line ? { line: intent.line } : {}), ...(intent.column ? { column: intent.column } : {}), ...(intent.fragment ? { fragment: intent.fragment, mode: "preview" } : {}) };
+    const descriptor: FilePanelDescriptor = { ...(installation ? { installation } : {}), ...(intent.source ? { source: intent.source } : {}), targetId: target, workspaceId: workspace, path: file.path, fileId: file.id, title: file.name, scope, ...navigation };
     const session = getFileDocument(target, file, () => latest.current.resolveClient(target), preview, binding);
     if (intent.onUnavailable && !session.getSnapshot().loaded) {
       await session.load();

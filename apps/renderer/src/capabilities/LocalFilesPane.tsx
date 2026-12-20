@@ -1,3 +1,4 @@
+import { resolveLanguage } from "../languages/resolve";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { LocalResourceResultMap, LocalResourceRow } from "@omp-studio/studio-protocol";
@@ -23,8 +24,8 @@ function fileSize(bytes: number): string {
 
 const localFileUri = (name: string) => name.startsWith("local://") ? name : `local://${name}`;
 
-export function resourceLanguage(uri: string): "python" | "markdown" | "cpp" | "text" {
-  return /\.md$/i.test(uri) ? "markdown" : /\.py$/i.test(uri) ? "python" : /\.(?:c|cpp|cc|h|hpp)$/i.test(uri) ? "cpp" : "text";
+export function resourceLanguage(uri: string): string {
+  return resolveLanguage(uri).language?.id ?? "text";
 }
 
 /** The capability workspace and the conversation's /local window share one editor. */

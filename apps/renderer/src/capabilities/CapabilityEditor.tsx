@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Annotation, Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, keymap, placeholder as editorPlaceholder } from "@codemirror/view";
-import { languages } from "@codemirror/language-data";
+import { languageById } from "../languages/catalog";
+import { editorSyntax } from "../languages/editorSyntax";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { coreEditorExtensions } from "../structured-editor/extensions";
 import "./capabilityEditor.css";
@@ -15,7 +16,7 @@ export function CapabilityEditor({
   value: string;
   onChange?: (value: string) => void;
   label: string;
-  language?: "python" | "markdown" | "cpp" | "text";
+  language?: string;
   readOnly?: boolean;
   placeholder?: string;
   onSubmit?: () => void;
@@ -89,7 +90,7 @@ export function CapabilityEditor({
 
   useEffect(() => {
     let active = true;
-    const description = languages.find(item => item.name === ({ python: "Python", markdown: "Markdown", cpp: "C++", text: "" }[language]));
+    const description = editorSyntax(languageById(language));
     editor.current?.dispatch({ effects: languageConfig.current.reconfigure([]) });
     if (description) void description.load().then(extension => {
       if (active) editor.current?.dispatch({ effects: languageConfig.current.reconfigure(extension) });

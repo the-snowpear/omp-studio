@@ -50,6 +50,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const controller = useRef<EditorController | null>(null), pane = useRef<HTMLElement>(null);
   const { markdownRef, followEditor, previewScroll } = useMarkdownScroll(controller);
   const fragmentNavigation = useRef("");
+  const [invalidPosition, setInvalidPosition] = useState(false);
   useEffect(() => { session.setVisible(id, active); if (active) void session.refresh(); return () => session.setVisible(id, false); }, [id, session, active]);
   useEffect(() => {
     if (!preview && state.installation && !descriptor.installation) onViewState({ installation: state.installation });
@@ -93,7 +94,10 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     mode === "split" ? (canSplit ? "split" : "preview") : kind === "text" ? "source" : mode === "diff" ? fallback : mode;
   const showsEditor = editable && state.loaded && (view === "source" || view === "split");
   const changeMode = (next: FileViewMode) => { setMode(next); onViewState({ mode: next }); };
-  useEffect(() => { if (kind === "markdown" && descriptor.fragment) setMode("preview"); }, [kind, descriptor.fragment, descriptor.jump]);
+  useEffect(() => {
+    if (descriptor.line !== undefined) setMode("source");
+    else if (kind === "markdown" && descriptor.fragment) { setInvalidPosition(false); setMode("preview"); }
+  }, [kind, descriptor.line, descriptor.fragment, descriptor.jump]);
   useEffect(() => {
     const navigation = `${descriptor.fragment}:${descriptor.jump ?? ""}`;
     if (!descriptor.fragment || !active || !state.loaded || view !== "preview" && view !== "split" || fragmentNavigation.current === navigation || !markdownRef.current) return;
@@ -138,6 +142,10 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   };
   const refresh = () => { if (editable && !state.dirty && !state.write) void session.load(false, previewLocale); else void session.refresh(); setReload(value => value + 1); };
   const commands: EditorCommands = {
+    onNavigation: exact => {
+      setInvalidPosition(!exact);
+      if (exact && state.dirty) setNotice(zh ? "草稿有未保存的修改，引用行号可能已偏移。" : "Unsaved edits may have shifted the referenced lines.");
+    },
     onCursor: setCursor, onReady: value => { controller.current = value; if (!value) setCursor(null); },
     onToggleWrap: toggleWrap, onFontSize: setFont, onCopy: text => copy(text, zh ? "已复制选区" : "Copied selection"),
     ...(actions ? { onAddSelection: (selection: { from: number; to: number }) => addContext([selection.from, selection.to]) } : {}),
@@ -218,6 +226,10 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       modes={modes} mode={view} onMode={changeMode} tools={tools} menu={menu} onCopyPath={() => copy(relativePath, descriptor.source === "system" ? (zh ? "已复制路径" : "Copied path") : (zh ? "已复制相对路径" : "Copied relative path"))}
       save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || !!state.write || state.blocked || !!state.external || !state.file.writable, run: () => { void session.save(); } } : null}
       extra={kind === "image" && source ? <ImageHeaderTools url={source} name={name} jpeg={jpeg} view={imageView} onView={setImageView} preview={preview} marks={marks} onNotice={setNotice} /> : null} />
+    {invalidPosition && <div className="file-banner" role="status"><Icon name="alert" extra="sm" />
+      <span>{zh ? "引用范围超出当前文本或顺序有误，无法准确定位。" : "The referenced range is outside this text or reversed."}</span>
+      <button className="icon-btn" aria-label={zh ? "关闭提示" : "Dismiss"} onClick={() => setInvalidPosition(false)}><Icon name="x" extra="sm" /></button>
+    </div>}
     <FileConflict session={session} state={state} view={id} showDraft={() => changeMode("source")} copy={() => copy(state.text, zh ? "已复制草稿" : "Draft copied")} />
     {(error || fileError) && !state.verifying ? <div className="file-banner is-error" role="alert"><Icon name="alert-c" extra="sm" /><span>{error || fileError}</span><span className="file-banner-actions">
       {state.dirty && <button className="btn small outline" onClick={() => copy(state.text, zh ? "已复制草稿" : "Draft copied")}>{zh ? "复制草稿" : "Copy draft"}</button>}

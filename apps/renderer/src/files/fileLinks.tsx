@@ -77,6 +77,8 @@ export function useToolFileLink({
   path,
   line,
   column,
+  endLine,
+  endColumn,
   allowDirectory = false,
   probe = true,
   defaultRegion = "right",
@@ -84,6 +86,8 @@ export function useToolFileLink({
   path: string | undefined;
   line?: number | undefined;
   column?: number | undefined;
+  endLine?: number | undefined;
+  endColumn?: number | undefined;
   allowDirectory?: boolean | undefined;
   probe?: boolean | undefined;
   defaultRegion?: "right" | "float" | undefined;
@@ -143,6 +147,8 @@ export function useToolFileLink({
           path: cleanPath,
           ...(line !== undefined ? { line } : {}),
           ...(column !== undefined ? { column } : {}),
+          ...(endLine !== undefined ? { endLine } : {}),
+          ...(endColumn !== undefined ? { endColumn } : {}),
           ...(workspaceId === undefined ? {} : { workspaceId }),
           targetId,
           ...(system ? { source: "system" } : {}),
@@ -153,7 +159,7 @@ export function useToolFileLink({
     } finally {
       setOpening(false);
     }
-  }, [cleanPath, column, defaultRegion, kind, line, openBrowser, openFile, openable, opening, owner, preview, system, target, targetId, workspaceId]);
+  }, [cleanPath, column, endLine, endColumn, defaultRegion, kind, line, openBrowser, openFile, openable, opening, owner, preview, system, target, targetId, workspaceId]);
 
   const onContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     if (!openable) return;

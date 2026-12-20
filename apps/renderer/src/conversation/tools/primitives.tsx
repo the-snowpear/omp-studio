@@ -1,3 +1,4 @@
+import { referenceLocation } from "../../files/references";
 import { useInlineDiff } from "./useInlineDiff";
 import type { LocaleDictionary } from "../../i18n/locales/zh";
 import { publicResultData } from "./cardText";
@@ -166,6 +167,7 @@ export function ToolFileRow({ path, link = path, suffix, allowDirectory = false,
 }) {
   const meta = resolveFileIconMeta(path, { allowBareName: true, allowDirectory });
   const fileLink = useToolFileLink({
+    ...(link && referenceLocation(link)),
     path: openableToolFilePath(link ?? undefined, { allowBareName: true, allowDirectory }),
     allowDirectory,
     probe,
