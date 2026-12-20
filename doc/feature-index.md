@@ -6,7 +6,7 @@
 
 路径约定：未写包前缀时，Renderer 路径相对 `apps/renderer/src/`，Desktop 路径相对 `apps/desktop/src/`，Host 路径相对 `packages/studio-host/src/`，overlay 路径相对 `omp-patch/overlay/packages/coding-agent/src/studio/`，契约 `contracts/*` 位于 `packages/studio-protocol/src/contracts/`。
 
-当前上游固定为 [OMP 19.8.2](../docs/migrations/omp-19.8.2.md)，Studio 修订以 [series.json](../omp-patch/patches/series.json) 为准。对话跨层改动先查[架构与验收导航](../docs/architecture/conversations/README.md)。文件工作台升级、Connect 与模型网关见[待实施方案](README.md#proposals)。
+当前上游固定为 [OMP 19.8.2](../docs/migrations/omp-19.8.2.md)，Studio 修订以 [series.json](../omp-patch/patches/series.json) 为准。对话跨层改动先查[架构与验收导航](../docs/architecture/conversations/README.md)。文件工作台先看[架构与验收记录](../docs/architecture/file-workbench.md)。Connect 与模型网关见[架构方案](README.md#proposals)。
 
 ## OMP 19.4.3 适配入口
 
@@ -259,6 +259,10 @@ Git **不走 Runtime Bridge**，由桌面主进程实现、Facade 转调。
 | 工作区注册 / 移动 / 移除 / 失效恢复 | `workbench/{MoveProjectDialog,RemoveProjectDialog}.tsx`、`diagnostics/WorkspaceRecoveryPane.tsx`、`preview/fixtures.ts` | Host `workspace-registry.ts`、`workspace-move.ts`、`omp-workspace-adapter.ts`；Runtime `project-move-worker.ts`；`workspace.open/pick/openPath/move/remove/forgetUnavailable` |
 | 文件树与 Explorer 活动/菜单 | `sidebar/WorkspaceTree.tsx`、`sidebar/treeKeyboard.ts`、`conversation/explorerFileActivity.ts`、`menus.tsx`（`FileRowMenu`） | `workspace.fileTree` → Desktop `workspace-files.ts`、`workspace-shell-ipc.ts`、`workspace-shell-shared.ts`、`external-editor.ts`、`dropped-paths.ts` |
 | 全机文件浏览器与无覆盖重命名 | `fileBrowser/{FileBrowserDock,FileBrowserPanel,FileBrowserChrome,FileBrowserViews,VirtualFileRows}.tsx`、`fileBrowser/{useFileBrowser,fileBrowserSource,fileBrowserLinks}.ts`、`preview/fileBrowserPreview.ts` | `fs.places/list/file.*/directory.*` → Desktop/SSH 共用 `system-files.ts`、`file-io.ts`、`platform/windows-volumes.ts`、`platform/file-rename.ts`；说明 `docs/file-browser.md`，验收 `apps/renderer/file-browser-harness.html` |
+| 文件类型、语法与项目关联 | `files/{formats,references,fileLanguage}.ts`、`languages/{catalog,resolve,editorSyntax,codeMirrorMetadata}.ts`、`languages/associations.tsx`、`files/{FileLanguageMenu,HighlightedSource}.tsx` | `apps/renderer/scripts/generate-file-languages.mjs` 生成内置语言元数据。项目规则按安装、目标和工作区隔离，演示只存内存 |
+| 文档、冲突与双视图 | `files/{documentStore,fileDocuments,documentReducer,documentEffects,editorBinding,fileChangeCoordinator,fileConnection}.ts`、`files/{FileConflict,FileCloseDialog}.tsx` | `apps/desktop/src/{file-io,file-installation,remote/traffic}.ts`、`packages/client-contract/src/files.ts`。保存以磁盘版本为条件，断线先核对。见[工作台实现](../docs/architecture/file-workbench.md) |
+| Git 审阅与工具变更 | `git/{parsePatch,patchReads}.ts`、`git/{GitPatch,GitDiffBody}.tsx`、`review/{DiffLine,ReviewRows}.tsx`、`files/{fileReview,gitMarks}.ts` | `apps/desktop/src/{git-process,git-service}.ts` 限制补丁字节数。工作区、提交和工具结果各自标明来源 |
+| 选区加入对话 | `files/{FileSelectionDialog.tsx,selectionContext.ts,fileActions.ts}`、`composer/{fileContext.ts,ChipComposer.tsx}` | 映射磁盘位置或附上带来源的粘贴片段，沿用 `secrets.detectPaste`。不保存、不发送 |
 | 通用文件窗口 / 路径链接 / Office 预览 | `files/{FileDockInstances,FilePane,FileTextEditor,ImagePane,PdfPane,SpreadsheetPane,OfficePane,FileHeader,FileStatusBar,FileViewerSettings,fileLinks}.tsx`、`files/{imageEdit,fileDocuments,fileTypes,pathResolution,fileBackend,gitMarks,fileActions,filePreferences}.ts`、`preview/filesPreview.ts` | `workspace.file.*`、`workspace.paths.resolve`；Desktop `file-resources.ts`（`omp-file:` Range）、`office-component{,-manifest}.ts`、`office-process.ts`、`file-viewer-ipc.ts`；打包 `scripts/office-component.mjs`、`scripts/office-component-smoke.mjs`、`.github/workflows/office-component.yml`；说明 `docs/file-viewer.md` |
 
 ## 终端、窗口铬、设置、诊断

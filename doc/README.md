@@ -10,13 +10,13 @@
 
 <a id="proposals"></a>
 
-## 待实施方案
+## 架构方案与实施进度
 
-以下方案记录产品目标和验收条件，尚未作为现有功能交付。工作树、行号和“尚未纳入 Git”等表述对应各自的审查快照。
+下表保留设计原文。文件工作台已有[首轮实现和验证记录](../docs/architecture/file-workbench.md)，Studio Connect 和本机模型网关仍在规划中。工作树、行号和“尚未纳入 Git”等表述对应各自的审查快照。
 
 | 方案 | 要解决的问题 | 开发前先看 | 已有功能 |
 | --- | --- | --- | --- |
-| [文件工作台架构升级](file-workbench-architecture-plan.md) | 统一语法识别、共享编辑、版本冲突、差异审阅与选区引用 | [保存与冲突](file-workbench-architecture-plan.md#saving)、[施工与回退](file-workbench-architecture-plan.md#delivery)、[联合验收](file-workbench-architecture-plan.md#acceptance) | [文件查看器](../docs/file-viewer.md)、[文件浏览器](../docs/file-browser.md) |
+| [文件工作台架构升级](file-workbench-architecture-plan.md) · [首轮实现](../docs/architecture/file-workbench.md) | 统一语法识别、共享编辑、版本冲突、差异审阅与选区引用 | [保存与冲突](file-workbench-architecture-plan.md#saving)、[施工与回退](file-workbench-architecture-plan.md#delivery)、[联合验收](file-workbench-architecture-plan.md#acceptance) | [文件查看器](../docs/file-viewer.md)、[文件浏览器](../docs/file-browser.md) |
 | [OMP Studio Connect](omp-studio-connect-plan.md) | 多端工作台、共享会话与真人协作 | [状态分区](omp-studio-connect-plan.md#state-scope)、[授权矩阵](omp-studio-connect-plan.md#policy)、[分阶段实施](omp-studio-connect-plan.md#slices) | [Web 工作台与控制权](../docs/web-ui.md) |
 | [SSH 与 WSL 本机模型网关](remote-model-gateway.md) | 让获准的远端 Runtime 使用工作主机上的回环模型服务 | 先验证第 9 节列出的六项原型门禁，再接入目标配置和凭据授权 | [SSH 工作区](../docs/ssh-workspaces.md)、[WSL 工作区](../docs/wsl-workspaces.md) |
 
