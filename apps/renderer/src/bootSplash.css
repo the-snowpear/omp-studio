@@ -372,3 +372,13 @@ html:lang(zh) .boot-status[lang="en"], html:lang(en) .boot-status[lang="zh"] { d
 
 #omp-boot-splash.is-leaving { opacity: 0; pointer-events: none; }
 #omp-boot-splash.is-leaving .boot-stage { scale: 1.7; opacity: 0; }
+
+/* Low tier / reduced motion: hold the still picture. motion.css applies the
+   same policy to the workbench, but it has not loaded yet while the splash is
+   on screen, so the startup surface repeats it here (every L2/L3 value
+   includes L1). */
+:root[data-perf-tier~="L1"] #omp-boot-splash *,
+:root[data-perf-tier~="L1"] #omp-boot-splash *::before,
+:root[data-perf-tier~="L1"] #omp-boot-splash *::after {
+  animation: none !important;
+}
