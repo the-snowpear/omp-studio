@@ -15,6 +15,7 @@ export interface FileLinkMenuTarget {
   readonly name: string;
   readonly kind: "file" | "directory" | "deferred";
   readonly line?: number;
+  readonly endLine?: number;
   readonly system: boolean;
   readonly workspaceId: string | undefined;
   readonly targetId: string | null;
@@ -235,10 +236,11 @@ export function FileLinkContextMenu({
         title={actions ? undefined : (zh ? "此窗口没有关联的对话" : "No conversation linked to this window")}
         onClick={() => {
           onClose();
-          actions?.addContext({
+          void actions?.addContext({
+            kind: "location", targetId: target.targetId,
             path: target.path,
             label: target.name,
-            ...(target.line !== undefined ? { lines: [target.line, target.line] as const } : {}),
+            ...(target.line !== undefined ? { lines: [target.line, target.endLine ?? target.line] as const } : {}),
           });
         }}
       >

@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { EditorSelection } from "@codemirror/state";
@@ -9,6 +9,10 @@ import { languageById } from "../languages/catalog";
 import { editorSyntax } from "../languages/editorSyntax";
 import { FileDocument } from "./fileDocuments";
 import FileTextEditor from "./FileTextEditor";
+import FilePane from "./FilePane";
+import { PreviewSurface } from "../preview/PreviewContext";
+import { diskLines } from "./selectionContext";
+import type { ContextInsert, FileViewerActions } from "./fileActions";
 
 const file: WorkspaceFileInfo = { id: "example", workspaceId: "w" as WorkspaceFileInfo["workspaceId"], name: "example.lua", path: "example.lua", size: 4, writable: true, version: "one", mime: "text/plain" };
 const sessions: FileDocument[] = [];
@@ -38,6 +42,90 @@ function mount(session: FileDocument, viewId: string) {
   const view = render(<FileTextEditor session={session} viewId={viewId} descriptor={file} syntax={null} />);
   return { editor: EditorView.findFromDOM(view.container.querySelector<HTMLElement>(".cm-content")!)!, unmount: view.unmount };
 }
+
+async function openSelectionPane() {
+  const { session, query } = await createDocument("zero\n  aa\n  bb\ntail");
+  let disk = file;
+  query.mockImplementation(async (name?: string) => (name === "workspace.file.inspect" ? disk : { isRepository: false }) as never);
+  let destination = "a";
+  const addContext = vi.fn(async (_request: ContextInsert) => "inserted" as const);
+  const actions: FileViewerActions = {
+    openers: [], runShell: vi.fn(), addContext,
+    destination: () => ({ owner: destination, title: "Conversation A", targetId: null, workspaceId: file.workspaceId }),
+  };
+  const descriptor = { path: file.path, title: file.name, targetId: null, scope: "conversation" as const, fileId: file.id, workspaceId: file.workspaceId };
+  const view = render(<I18nProvider forcedLanguage="en"><PreviewSurface preview={false}>
+    <FilePane id="a" descriptor={descriptor} visible session={session} onSettings={() => {}} actions={actions} onViewState={() => {}} />
+  </PreviewSurface></I18nProvider>);
+  const editor = await waitFor(() => {
+    const root = view.container.querySelector<HTMLElement>(".cm-content");
+    if (!root) throw new Error("Editor has not mounted");
+    return EditorView.findFromDOM(root)!;
+  });
+  act(() => editor.dispatch({ changes: { from: 0, insert: "x\ny\n" }, selection: { anchor: 11, head: 19 } }));
+  const shortcut = () => fireEvent.keyDown(editor.contentDOM, { key: "L", code: "KeyL", ctrlKey: true, shiftKey: true, keyCode: 76 });
+  return { session, editor, shortcut, addContext, changeOwner: () => { destination = "b"; }, changeDisk: () => { disk = { ...file, version: "two" }; } };
+}
+
+it("maps only unchanged contiguous excerpts, including follow-up edits made during a save", async () => {
+  const { session } = await createDocument("alpha\nbeta\ngamma");
+  const mapped = (start: number, end: number) => diskLines(session.getSnapshot(), { start, end, text: "", multiple: false, from: 1, to: 1 });
+  const editor = mount(session, "one").editor;
+  editor.dispatch({ changes: { from: 0, insert: "new\n" } });
+  expect(mapped(0, 4)).toBeUndefined();
+  expect(mapped(4, 10)).toEqual([1, 1]);
+  editor.dispatch({ changes: { from: 7, to: 8, insert: "replacement" } });
+  expect(mapped(4, 22)).toBeUndefined();
+  editor.dispatch({ changes: { from: 5, to: 7 } });
+  expect(mapped(4, 7)).toBeUndefined();
+});
+
+it("offers both choices once, maps a shifted range, and cancels without losing the editor selection", async () => {
+  const { editor, shortcut, addContext, session } = await openSelectionPane();
+  const selection = editor.state.selection;
+  shortcut(); shortcut();
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(screen.getByText("Conversation A")).toBeTruthy();
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  expect(addContext).not.toHaveBeenCalled();
+  expect(editor.state.selection.eq(selection)).toBe(true);
+  shortcut();
+  fireEvent.click(screen.getByRole("button", { name: /Reference disk location · L2–L3/ }));
+  await waitFor(() => expect(addContext).toHaveBeenCalledTimes(1));
+  expect(addContext.mock.calls[0]![0]).toMatchObject({ kind: "location", path: file.path, lines: [2, 3] });
+  expect(session.getSnapshot().dirty).toBe(true);
+  expect(session.getSnapshot().baseline).toBe("zero\n  aa\n  bb\ntail");
+});
+
+it("attaches only the exact characters with their draft lines through the selection toolbar", async () => {
+  const { editor, addContext, session } = await openSelectionPane();
+  const excerpt = editor.state.sliceDoc(11, 19);
+  const button = await screen.findByRole("button", { name: /@ Add to conversation/ });
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("button", { name: /Attach current selection/ }));
+  await waitFor(() => expect(addContext).toHaveBeenCalledTimes(1));
+  expect(addContext.mock.calls[0]![0]).toMatchObject({ kind: "selection", text: excerpt, lines: [4, 5], source: "draft" });
+  expect(session.getSnapshot().dirty).toBe(true);
+});
+
+it("keeps new lines ineligible for location and never delivers to a switched destination", async () => {
+  const { editor, shortcut, addContext, changeOwner } = await openSelectionPane();
+  act(() => editor.dispatch({ selection: { anchor: 0, head: 2 } }));
+  shortcut();
+  expect((screen.getByRole("button", { name: /Reference disk location/ }) as HTMLButtonElement).disabled).toBe(true);
+  changeOwner();
+  fireEvent.click(screen.getByRole("button", { name: /Attach current selection/ }));
+  await screen.findByText(/Selection or destination changed/);
+  expect(addContext).not.toHaveBeenCalled();
+});
+
+it("rejects a version that changed after the location dialog opened", async () => {
+  const { shortcut, changeDisk, addContext } = await openSelectionPane();
+  shortcut(); changeDisk();
+  fireEvent.click(screen.getByRole("button", { name: /Reference disk location/ }));
+  await screen.findByText(/Original disk version unverified/);
+  expect(addContext).not.toHaveBeenCalled();
+});
 
 it("maps a second view's multiple selections and keeps independent undo stacks without flattening the draft", async () => {
   const { session, query } = await createDocument();

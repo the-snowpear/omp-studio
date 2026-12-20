@@ -45,6 +45,9 @@ import { PasteChipPreview } from "./PasteChipPreview";
 import { previewNamedSecrets } from "../preview/secretsPreview";
 import { richPasteFromHtml, richPasteHasText, readRichClipboard, writeRichClipboard, type RichPaste } from "./richPaste";
 import { secretsCommandClient, useSecretsChannel, type SecretsChannel } from "./useSecretsChannel";
+import type { ContextInsert, InsertOutcome } from "../files/fileActions";
+import { editedSelectionText } from "../files/selectionContext";
+import { captureInsertion, protectSelection } from "./fileContext";
 import { pasteNeedsSecrets, protectPasteText, richPasteContent } from "./secretPaste";
 import { SecretNamePopover } from "./SecretNamePopover";
 import { waitReceipt } from "../hostError";
@@ -100,6 +103,7 @@ export type ChipComposerHandle = ComposerDictationHandle & {
   clear(): void;
   getSnapshot(): ComposerSnapshot;
   setSnapshot(snapshot: ComposerSnapshot, options?: { preserveFocus?: boolean }): void;
+  insertFileContext(input: ContextInsert, current: () => boolean): Promise<InsertOutcome>;
   insertChip(chip: Omit<ComposerChip, "id"> & { id?: string }): void;
   /** Inserts text at the last caret (or the end), keeping serialized references as capsules. Never sends. */
   insertText(text: string): void;
@@ -122,6 +126,7 @@ function guardedComposerHandle(handle: ChipComposerHandle, current: () => boolea
       return (...args: unknown[]) => {
         if (current()) return Reflect.apply(method, target, args);
         if (key === "getSnapshot") return emptySnapshot();
+        if (key === "insertFileContext") return Promise.resolve("cancelled");
         if (key === "waitForAttachments") return Promise.resolve(false);
         if (key === "beginDictation") return false;
         if (key === "commitDictation") return { applied: false, unchanged: false };
@@ -364,6 +369,9 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const excerptAttempts = useRef(new WeakMap<HTMLElement, string>());
   const previousKind = useRef(sessionKind);
   const savedCaret = useRef<Range | null>(null);
+  const draftRevision = useRef(0);
+  const insertionDisabled = useRef(!!disabled);
+  insertionDisabled.current = !!disabled;
   useEffect(() => {
     const remember = () => {
       const selection = window.getSelection();
@@ -504,6 +512,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const commandOpen = slashMenu.open;
 
   const emit = (notifyChange = true, typing = false): ComposerSnapshot => {
+    draftRevision.current++;
     dictationEditorRef.current?.noteEdit();
     const editor = editorRef.current;
     if (!editor) return emptySnapshot();
@@ -1080,6 +1089,51 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   }, [ownerKey]);
   useEditorFocus(editorRef, ownerKey, focusDestination);
 
+  const insertFileContext = async (input: ContextInsert, ownsDestination: () => boolean): Promise<InsertOutcome> => {
+    const editor = editorRef.current;
+    if (!editor || !ownsDestination()) return "cancelled";
+    if (insertionDisabled.current || composingRef.current) return "blocked";
+    const point = captureInsertion(editor, savedCaret.current);
+    const revision = draftRevision.current;
+    const scope = secretScopeRef.current;
+    const current = () => committedOwner.current === ownerToken && editorRef.current === editor && editor.isConnected
+      && !insertionDisabled.current && !composingRef.current && draftRevision.current === revision
+      && point.current(savedCaret.current) && ownsDestination();
+    const insert = (chip: ComposerChip, suffix?: string): InsertOutcome => {
+      if (!current()) return "cancelled";
+      const element = createChipElement(chip, editor.ownerDocument, zh);
+      const tail = suffix ? editor.ownerDocument.createTextNode(suffix) : undefined;
+      dictationEditorRef.current?.beforeEdit();
+      insertNodesAtRange(editor, point.range, tail ? [element, tail] : [element]);
+      emit();
+      editor.focus();
+      placeCaretAfter(tail ?? element);
+      return "inserted";
+    };
+    if (input.kind === "location") {
+      const { path, label, lines } = input;
+      const suffix = lines ? " L" + lines[0] + (lines[1] === lines[0] ? "" : "-L" + lines[1]) : undefined;
+      return insert({ id: newChipId(), kind: /\.(png|jpe?g|gif|webp)$/iu.test(path) ? "image" : "file", label, path }, suffix);
+    }
+    let outcome: InsertOutcome = "cancelled";
+    await enqueueAttachment(async valid => {
+      const active = () => valid() && current() && (!scope.channel || secretScopeRef.current.version === scope.version);
+      if (!active()) return false;
+      const online = !previewMode && secrets !== false;
+      const protectedText = await protectSelection(input, zh, active, online ? scope.channel : undefined,
+        online ? prepareSecretsRef.current : undefined);
+      if (typeof protectedText === "string") { outcome = protectedText; return false; }
+      const { content, channel } = protectedText;
+      const latest = secretScopeRef.current.channel;
+      if (!active() || latest && (channel?.sessionId !== latest.sessionId || channel.client !== latest.client)) return false;
+      outcome = insert({ id: newChipId(), kind: "paste", label: zh ? "粘贴1" : "Paste1",
+        atom: { type: "paste", n: 1, content, wrapped: false },
+        ...(channel && { sessionRef: { sessionId: channel.sessionId } }) });
+      return outcome === "inserted";
+    });
+    return outcome;
+  };
+
   useImperativeHandle(ref, () => guardedComposerHandle({
     setDictationBinding(binding) {
       dictationBindingRef.current = binding;
@@ -1143,6 +1197,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       if (!options?.preserveFocus || editor.ownerDocument.activeElement === editor) placeCaretAtEnd(editor);
     },
     insertChip,
+    insertFileContext,
     insertText: text => insertAtSavedCaret(text, false),
     insertHistoryText: text => insertAtSavedCaret(text, true),
     removeSkillChip(name) {
@@ -1587,7 +1642,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     refreshMention();
   };
 
-  const editPaste = (id: string, text: string) => enqueueAttachment(async current => {
+  const editPaste = (id: string, edited: string) => enqueueAttachment(async current => {
+    const text = editedSelectionText(edited, zh);
     let channel = secretScopeRef.current.channel;
     let content: readonly RichTextPart[] = [text];
     if (!previewMode && secrets !== false) {

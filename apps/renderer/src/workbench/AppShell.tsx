@@ -3007,9 +3007,13 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
 
   // Explorer 文件「更多」菜单：本机编辑器清单只在真实 workspace 且桌面 chrome 可用时拉取一次。
   const { fileOpeners, fileShellUnavailable, runFileShellAction } = useWorkspaceFileActions({ workspace: realActiveWorkspace, remote: executionTarget.kind === "local" ? false : executionTarget.kind, targetId: executionTarget.id, onNotice: setShellNotice, onOpenDisassembler: absolute => { setCapIntent("disassembler", absolute); setCapNonce(value => value + 1); go("capabilities"); } });
-  // File windows reuse the Explorer shell actions and the Composer capsule chain; a line range follows the capsule as plain text.
+  const contextOwner = JSON.stringify([executionTarget.id, realActiveWorkspace?.workspaceId, mdi?.document.id,
+    composerDraftOwner, activeComposerOwner, previewMode.preview]);
+  const contextRef = useRef(contextOwner);
+  useLayoutEffect(() => { contextRef.current = contextOwner; }, [contextOwner]);
   const fileViewerActions: FileViewerActions = {
-    contextWorkspaceId: realActiveWorkspace?.workspaceId,
+    destination: () => composerRef.current ? { owner: contextOwner, title: threadTitle,
+      targetId: executionTarget.id, workspaceId: realActiveWorkspace?.workspaceId } : undefined,
     openers: fileOpeners,
     runShell: runFileShellAction,
     openProjectPath: async (path, targetId) => {
@@ -3031,20 +3035,13 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       dock.store.dispatch({ type: "open", panel: "files" });
       revealWorkspaceFile(mdi?.document.id ?? "standalone", executionTarget.id, workspaceId, path);
     },
-    addContext: ({ path, label, lines }) => {
+    addContext: async (input, current = () => true) => {
       const composer = composerRef.current;
-      if (!composer) return;
-      const id = `file-context-${createDraftId()}`;
-      composer.insertChip({ id, kind: /\.(png|jpe?g|gif|webp)$/iu.test(path) ? "image" : "file", label, path });
-      if (lines) {
-        const snapshot = composer.getSnapshot(), nodes = [...snapshot.doc.nodes];
-        const index = nodes.findIndex((node) => node.type === "chip" && node.chip.id === id);
-        if (index >= 0) {
-          nodes.splice(index + 1, 0, { type: "text", value: ` L${lines[0]}${lines[1] === lines[0] ? "" : `-L${lines[1]}`} ` });
-          composer.setSnapshot({ ...snapshot, doc: { nodes } });
-        }
-      }
-      composer.focus();
+      if (!composer || !sessionCurrent() || !current()) return "cancelled";
+      if (input.targetId !== executionTarget.id) return "blocked";
+      const owns = () => contextRef.current === contextOwner && sessionCurrent() && current();
+      try { return await composer.insertFileContext(input, owns); }
+      catch { return "failed"; }
     },
   };
 

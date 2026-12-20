@@ -228,6 +228,24 @@
 .file-language-trigger{min-width:0;max-width:210px}
 .file-language-trigger span{overflow:hidden;text-overflow:ellipsis}
 .file-language-trigger .icon{flex:none;color:var(--text-faint)}
+.file-selection-backdrop{position:absolute;inset:0;z-index:16;display:grid;place-items:center;overflow:auto;padding:12px;background:color-mix(in srgb,var(--bg) 36%,transparent)}
+.file-selection-dialog{width:min(420px,100%);min-width:0;padding:14px;background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--r-10,10px);box-shadow:0 10px 32px #0003,0 1px 5px #0001;color:var(--text);font-size:var(--fs-12)}
+.file-selection-dialog header,.file-selection-dialog p,.file-selection-action{display:flex;align-items:center;gap:8px}
+.file-selection-dialog header{justify-content:space-between;font-size:var(--fs-14)}
+.file-selection-dialog p{margin:4px 0 12px;color:var(--text-3);line-height:1.6}
+.file-selection-dialog p>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.file-selection-dialog p>span:first-child{font:var(--fs-11) var(--font-mono)}
+.file-selection-dialog p>.icon{flex:none}
+.file-selection-dialog p[role=alert]{margin:10px 2px 0;color:var(--amber)}
+.file-selection-action{width:100%;align-items:flex-start;padding:12px 10px;gap:12px;border:1px solid var(--border);border-radius:var(--r-8);text-align:left;transition:background var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease)}
+.file-selection-action+.file-selection-action{margin-top:7px}
+.file-selection-action>.icon{margin-top:1px;color:var(--accent);flex:none}
+.file-selection-action strong,.file-selection-action small{display:block;line-height:1.5}
+.file-selection-action strong{font-size:var(--fs-13)}
+.file-selection-action small{margin-top:3px;color:var(--text-3);font-size:var(--fs-12)}
+.file-selection-action:disabled{opacity:.65;cursor:not-allowed}
+.file-selection-action:not(:disabled):is(:hover,:focus-visible){background:var(--accent-soft);border-color:var(--accent-border)}
+.file-selection-dialog footer{margin:11px 2px 0;color:var(--text-3);font-size:var(--fs-11)}
 .file-language-backdrop{position:absolute;inset:0;z-index:15;display:flex;align-items:flex-end;justify-content:flex-end;padding:6px 8px 25px}
 .file-language-menu{display:flex;flex-direction:column;width:min(384px,100%);max-height:min(476px,100%);overflow:auto;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--r-10,10px);box-shadow:0 8px 32px #0002,0 1px 6px #0001;font-size:var(--fs-12)}
 .file-language-menu header,.file-language-filter,.file-language-actions,.file-associations,.file-association-confirm footer{display:flex;align-items:center;gap:8px;flex:none}

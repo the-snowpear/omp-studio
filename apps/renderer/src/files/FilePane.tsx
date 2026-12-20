@@ -24,6 +24,7 @@ import { ProjectLanguages } from "../languages/associations";
 import { languageName } from "../languages/catalog";
 import { useFileLanguage, type SyntaxStatus } from "./fileLanguage";
 import { FileLanguageMenu } from "./FileLanguageMenu";
+import { useFileContextInsert } from "./FileSelectionDialog";
 import { FileConflict } from "./FileConflict";
 import { FileStatusBar } from "./FileStatusBar";
 import { ImageHeaderTools, ImagePane, useImageView } from "./ImagePane";
@@ -150,20 +151,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const name = state.file.name || descriptor.title, relativePath = state.file.path || descriptor.path;
   const mime = resource?.file.mime ?? state.file.mime, jpeg = mime ? mime === "image/jpeg" : ["jpg", "jpeg"].includes(extension(relativePath));
   const copy = (text: string, done: string) => { void (surface.defaultView?.navigator.clipboard ?? navigator.clipboard).writeText(text).then(() => setNotice(done), () => setNotice(zh ? "复制失败" : "Copy failed")); };
-  const addContext = async (lines?: readonly [number, number]) => {
-    if (!actions) return;
-    try {
-      let path = relativePath;
-      if (!preview && descriptor.source !== "system" && actions.contextWorkspaceId !== descriptor.workspaceId) {
-        const projects = await (await session.client()).query("projects.list", {});
-        const root = projects.workspaces.find(project => project.workspaceId === descriptor.workspaceId)?.root;
-        if (!root) throw new Error(zh ? "无法找到文件所属项目" : "Cannot find the file's project");
-        path = `${root.replace(/[\\/]+$/, "")}/${relativePath}`;
-      }
-      actions.addContext({ path, label: name, lines });
-      setNotice(lines ? (zh ? `已添加第 ${lines[0] === lines[1] ? lines[0] : `${lines[0]}–${lines[1]}`} 行到对话` : `Added ${lines[0] === lines[1] ? `line ${lines[0]}` : `lines ${lines[0]}–${lines[1]}`} to conversation`) : (zh ? "已添加到对话" : "Added to conversation"));
-    } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
-  };
+  const { begin: addContext, dialog: selectionDialog } = useFileContextInsert(session, controller, actions, active, setNotice);
   const wsl = inventory.profiles.some(profile => profile.id === descriptor.targetId && profile.kind === "wsl");
   const desktopReason = preview ? (zh ? "预览演示中不可用" : "Unavailable in preview demo") : descriptor.targetId && (!wsl || descriptor.source === "system") ? (zh ? "远程文件请先下载，再用本机应用打开" : "Download remote files before opening with a local app") : !actions || !globalThis.ompStudioChrome?.openFile ? (zh ? "仅桌面工作台可用" : "Available in desktop app only") : undefined;
   const shell = (action: FileMenuAction) => {
@@ -184,7 +172,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     },
     onCursor: setCursor, onReady: value => { controller.current = value; if (!value) setCursor(null); },
     onToggleWrap: toggleWrap, onFontSize: setFont, onCopy: text => copy(text, zh ? "已复制选区" : "Copied selection"),
-    ...(actions ? { onAddSelection: (selection: { from: number; to: number }) => addContext([selection.from, selection.to]) } : {}),
+    ...(actions ? { onAddSelection: addContext } : {}),
   };
 
   const tools: FileTool[] = narrow ? [] : [
@@ -217,7 +205,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     } },
     { kind: "sep", id: "s2" },
     { kind: "item", id: "context", label: zh ? "添加到对话" : "Add to conversation", icon: "at", disabled: !actions, tip: actions ? (zh ? "在对话输入框插入文件引用" : "Insert file reference in composer") : (zh ? "此窗口没有关联的对话" : "No conversation linked to this window"), run: () => addContext() },
-    ...(showsEditor && cursor?.selected ? [{ kind: "item", id: "context-selection", label: zh ? "添加选中行到对话" : "Add selected lines to conversation", icon: "at", kbd: `${MOD_KEY} Shift L`, disabled: !actions, run: () => { const selection = controller.current?.selection(); if (selection) addContext([selection.from, selection.to]); } }] as FileMenuEntry[] : []),
+    ...(showsEditor && cursor?.selected ? [{ kind: "item", id: "context-selection", label: zh ? "添加选中行到对话" : "Add selected lines to conversation", icon: "at", kbd: `${MOD_KEY} Shift L`, disabled: !actions, run: () => { const selection = controller.current?.selection(); if (selection) addContext(selection, true); } }] as FileMenuEntry[] : []),
     ...(showsEditor ? [{ kind: "sep", id: "s3" }, { kind: "zoom", id: "zoom", value: prefs.fontSize, onChange: setFont }] as FileMenuEntry[] : []),
   ];
 
@@ -302,6 +290,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       format={editable && state.loaded ? state.format : undefined} size={size} extra={info && !editable ? <span className="file-status-item">{info}</span> : null}
       fontSize={showsEditor ? prefs.fontSize : undefined} defaultFontSize={DEFAULT_EDITOR_PREFS.fontSize} onResetFont={() => setFont(null)}
       saved={editable && state.loaded ? state.verifying ? "verifying" : state.saving ? "saving" : state.dirty ? "dirty" : "saved" : undefined} />
+    {selectionDialog}
     {active && languageOpen && <FileLanguageMenu key={decision.scope ?? "temporary"} path={relativePath} decision={decision}
       onClose={closeLanguages} onChoose={id => { session.setLanguage(id); closeLanguages(); }}
       onSaved={(persisted, removed) => {

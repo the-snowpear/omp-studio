@@ -5,6 +5,7 @@ import { gotoLine, openSearchPanel } from "@codemirror/search";
 import { editorBinding, externalText, restoreEditor } from "./editorBinding";
 import { editorRange } from "./references";
 import { resolveLanguage } from "../languages/resolve";
+import type { FileSelection } from "./selectionContext";
 import type { Language } from "../languages/catalog";
 import type { SyntaxStatus } from "./fileLanguage";
 import { editorSyntax } from "../languages/editorSyntax";
@@ -18,24 +19,31 @@ import { gitChangeGutter, setGitMarks, draftMarks, type PatchMarks } from "./git
 /** Caret and selection summary for the status bar. */
 export interface EditorCursor { line: number; column: number; selected: number; selectedLines: number }
 /** What the pane can ask of a mounted editor (search, go to line, current selection; `from`/`to` are 1-based lines). */
-export interface EditorController { search(): void; gotoLine(): void; focus(): void; selection(): { text: string; from: number; to: number } | null; scrollToRatio(ratio: number): void }
+export interface EditorController { search(): void; gotoLine(): void; focus(): void; selection(): FileSelection | null; scrollToRatio(ratio: number): void }
 export interface EditorCommands {
   onCursor?: (cursor: EditorCursor) => void;
   onReady?: (controller: EditorController | null) => void;
   onToggleWrap?: () => void;
   onFontSize?: (delta: number | null) => void;
   /** Present when the selection can be sent to the Composer. */
-  onAddSelection?: (selection: { text: string; from: number; to: number }) => void;
+  onAddSelection?: (selection: FileSelection) => void;
   onCopy?: (text: string) => void;
   onNavigation?: (exact: boolean) => void;
   onSyntax?: (status: SyntaxStatus) => void;
 }
 
-const lineRange = (state: EditorState) => { const range = state.selection.main; if (range.empty) return null; const end = range.to > range.from && state.doc.lineAt(range.to).from === range.to ? range.to - 1 : range.to; return { text: state.sliceDoc(range.from, range.to), from: state.doc.lineAt(range.from).number, to: state.doc.lineAt(end).number }; };
+function lineRange(state: EditorState): FileSelection | null {
+  const range = state.selection.main;
+  if (range.empty) return null;
+  return {
+    text: state.sliceDoc(range.from, range.to), start: range.from, end: range.to, multiple: state.selection.ranges.length > 1,
+    from: state.doc.lineAt(range.from).number, to: state.doc.lineAt(range.to - 1).number,
+  };
+}
 function cursorOf(state: EditorState): EditorCursor {
   const range = state.selection.main, line = state.doc.lineAt(range.head);
   const selected = (state.selection as EditorSelection).ranges.reduce((sum, item) => sum + item.to - item.from, 0);
-  return { line: line.number, column: range.head - line.from + 1, selected, selectedLines: selected ? state.doc.lineAt(range.to).number - state.doc.lineAt(range.from).number + 1 : 0 };
+  return { line: line.number, column: range.head - line.from + 1, selected, selectedLines: selected ? state.doc.lineAt(Math.max(range.from, range.to - 1)).number - state.doc.lineAt(range.from).number + 1 : 0 };
 }
 type EditorSource = { session: FileDocument; value?: string; onChange?: never; onSave?: never } |
   { session?: undefined; value: string; onChange?: (text: string) => void; onSave?: () => void };
@@ -86,7 +94,7 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
           const owner = editor.dom.ownerDocument, dom = owner.createElement("div"); dom.className = "file-selection-bar";
           const button = (label: string, tip: string, run: () => void) => { const element = owner.createElement("button"); element.type = "button"; element.textContent = label; element.dataset.tip = tip; element.onmousedown = event => event.preventDefault(); element.onclick = run; dom.append(element); };
           const zh = latest.current.zh;
-          if (latest.current.commands?.onAddSelection) button(zh ? "＠ 添加到对话" : "@ Add to conversation", zh ? "把选中的行作为上下文加入对话（Ctrl Shift L）" : "Add selected lines to conversation context (Ctrl Shift L)", () => { const selection = lineRange(editor.state); if (selection) latest.current.commands?.onAddSelection?.(selection); });
+          if (latest.current.commands?.onAddSelection) button(zh ? "＠ 添加到对话" : "@ Add to conversation", zh ? "将选区加入对话草稿（Ctrl / Cmd Shift L）" : "Add selection to the conversation draft (Ctrl / Cmd Shift L)", () => { const selection = lineRange(editor.state); if (selection) latest.current.commands?.onAddSelection?.(selection); });
           button(zh ? "复制" : "Copy", zh ? "复制选区" : "Copy selection", () => latest.current.commands?.onCopy?.(editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to)));
           return { dom, offset: { x: 0, y: 6 } };
         } };

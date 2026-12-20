@@ -31,7 +31,7 @@ function setupHost(
   const openFile = vi.fn();
   const openBrowser = vi.fn();
   const actions: FileViewerActions = {
-    contextWorkspaceId: "ws-1",
+    destination: () => ({ owner: "test", targetId: null, title: "Test", workspaceId: "ws-1" }),
     openers: [{ id: "vscode", name: "VS Code" }],
     runShell: vi.fn(),
     revealInExplorer: vi.fn(),
@@ -184,6 +184,7 @@ describe("Tool chain clickable files and context menu", () => {
     fireEvent.contextMenu(fileBtn, { clientX: 120, clientY: 160 });
     fireEvent.click(screen.getByRole("menuitem", { name: "添加到对话" }));
     expect(actions.addContext).toHaveBeenCalledWith({
+      kind: "location", targetId: null,
       path: "src/App.tsx",
       label: "App.tsx",
       lines: [42, 42],

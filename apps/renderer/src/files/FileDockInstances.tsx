@@ -235,8 +235,19 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     if (descriptor.scope === "workspace" && active?.ref.workspaceId === descriptor.workspaceId && (active.ref.targetId ?? null) === descriptor.targetId) {
       return [...catalogs].find(value => value.preview === preview && value.ownerId === active.id)?.actions ?? actions;
     }
-    return actions;
+    return latest.current.actions;
   };
+
+  const viewerActions = (descriptor: FilePanelDescriptor): FileViewerActions | undefined => actions && ({
+    openers: actions.openers,
+    destination: () => contextActions(descriptor)?.destination(),
+    addContext: async (input, current) => {
+      const destination = contextActions(descriptor);
+      if (!destination) return "cancelled";
+      return current ? destination.addContext(input, current) : destination.addContext(input);
+    },
+    runShell: (...args) => contextActions(descriptor)?.runShell(...args),
+  });
 
   const definitions = descriptors.map(([id, descriptor]): PanelDefinition => {
     const session = sessionFor(descriptor), state = session.getSnapshot();
@@ -262,7 +273,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
   });
   useLayoutEffect(() => { setFileViewDefinitions(definitions); });
   useLayoutEffect(() => () => setFileViewDefinitions([]), [setFileViewDefinitions]);
-  return <>{descriptors.map(([id, descriptor]) => <DockPanel key={id} id={id}>{visibility => <Suspense fallback={<div className="file-empty">{zh ? "正在打开文件…" : "Opening file…"}</div>}><FilePane id={id} descriptor={descriptor} session={sessionFor(descriptor)} visible={visibility.visible} onSettings={onSettings} onViewState={patch => store.dispatch({ type: "file-state", panel: id, patch })} actions={actions ? { contextWorkspaceId: contextActions(descriptor)?.contextWorkspaceId, openers: actions.openers, addContext: input => contextActions(descriptor)?.addContext(input), runShell: (...args) => contextActions(descriptor)?.runShell(...args) } : undefined} /></Suspense>}</DockPanel>)}
+  return <>{descriptors.map(([id, descriptor]) => <DockPanel key={id} id={id}>{visibility => <Suspense fallback={<div className="file-empty">{zh ? "正在打开文件…" : "Opening file…"}</div>}><FilePane id={id} descriptor={descriptor} session={sessionFor(descriptor)} visible={visibility.visible} onSettings={onSettings} onViewState={patch => store.dispatch({ type: "file-state", panel: id, patch })} actions={viewerActions(descriptor)} /></Suspense>}</DockPanel>)}
     <ToastHost message={openError ? hostErrorMessage(openError.cause, zh ? "无法打开此文件" : "Unable to open this file") : null} icon="alert-c" onDismiss={() => setOpenError(undefined)} />
   </>;
 }

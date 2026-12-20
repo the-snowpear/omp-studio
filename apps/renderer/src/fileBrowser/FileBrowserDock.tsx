@@ -136,5 +136,5 @@ export function FileBrowserDock({ targetId, targetName, workspaceId, actions }: 
   return <PanelInstances base="file-browser">{(id, visibility) => <FileBrowserPanel key={`${scope}:${id}`} panelId={id} source={source} scope={scope} workspaceId={workspaceId} visible={visibility.visible}
     location={id === "file-browser" ? location : undefined} onOpenFile={openFile} openers={actions?.openers}
     {...(!preview ? { onSystemAction: systemAction, availableSystemActions: systemActions } : {})}
-    {...(actions ? { onAddContext: (entry: FsEntry) => actions.addContext({ path: entry.workspace && entry.workspace.workspaceId === workspaceId ? entry.workspace.relativePath : entry.path, label: entry.name }) } : {})} />}</PanelInstances>;
+    {...(actions ? { onAddContext: (entry: FsEntry) => actions.addContext({ kind: "location", targetId: browserTarget, path: entry.workspace && entry.workspace.workspaceId === workspaceId ? entry.workspace.relativePath : entry.path, label: entry.name }) } : {})} />}</PanelInstances>;
 }

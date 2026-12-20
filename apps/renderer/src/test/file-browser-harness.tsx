@@ -39,7 +39,13 @@ function Harness() {
   const [real, setReal] = useState(false);
   const [context, setContext] = useState<string[]>([]);
   const source = useMemo(() => createPreviewFileBrowserSource(), []);
-  const actions: FileViewerActions = { openers: [], runShell: () => {}, addContext: input => setContext(previous => [...previous.slice(-3), input.path]) };
+  const actions: FileViewerActions = {
+    openers: [], runShell: () => {}, destination: () => ({ owner: "demo", targetId: null, workspaceId: undefined, title: "Demo" }),
+    addContext: async input => {
+      if (input.kind !== "location") return "blocked";
+      setContext(previous => [...previous.slice(-3), input.path]); return "inserted";
+    },
+  };
   return <div data-dock-workbench style={{ minHeight: "100vh", background: "var(--bg)", color: "var(--text)", padding: 20, boxSizing: "border-box" }}>
     <header style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 14 }}>
       <strong style={{ marginRight: 8 }}>文件浏览器验收</strong>
@@ -54,7 +60,7 @@ function Harness() {
         <FileBrowserPanel panelId="harness" scope={real ? "harness-real" : "harness-preview"} source={real ? null : source}
           unavailable={{ title: "尚未连接 Host", detail: "此样式验收页只提供演示数据。在桌面应用中打开文件浏览器可浏览本机或 SSH 文件。" }}
           onOpenFile={entry => { openFile(previewProjectFile(entry.path) ?? { source: "system", path: entry.path }); }}
-          onAddContext={entry => actions.addContext({ path: entry.path, label: entry.name })} />
+          onAddContext={entry => actions.addContext({ kind: "location", targetId: null, path: entry.path, label: entry.name })} />
       </PreviewSurface>
     </div>
     <p className="muted small" style={{ marginTop: 8 }}>拖动舞台右下角改变宽度：&lt;480 单树，480–900 位置栏 + 列表，≥900 默认分栏；工具栏右侧可显式切换。</p>

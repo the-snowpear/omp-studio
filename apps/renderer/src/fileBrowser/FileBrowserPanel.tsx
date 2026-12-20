@@ -32,7 +32,7 @@ export interface FileBrowserPanelProps {
   /** 打开文件：交给现有文件窗口。没有接上时菜单项置灰。 */
   onOpenFile?: ((entry: FsEntry, folder: FsDirectory | undefined) => void) | undefined;
   /** 把文件 / 文件夹作为引用插入当前对话的输入框。 */
-  onAddContext?: ((entry: FsEntry) => void) | undefined;
+  onAddContext?: ((entry: FsEntry) => Promise<import("../files/fileActions").InsertOutcome>) | undefined;
   /** 系统程序打开、在资源管理器中显示、设为项目；没有接上时预览里给演示提示，真实里置灰。 */
   onSystemAction?: ((action: FileBrowserSystemAction, entry: FsEntry, openerId?: string) => void | Promise<void>) | undefined;
 }
@@ -83,7 +83,12 @@ export function FileBrowserPanel({ panelId, source, scope, workspaceId, unavaila
   };
   const copyPath = (path: string) => { void (surface.defaultView?.navigator.clipboard ?? navigator.clipboard)?.writeText(path).then(() => say(copy("已复制路径", "Path copied")), () => state.notify("error", copy("无法写入剪贴板", "Couldn't copy"))); };
   const addContext = (entry: FsEntry) => {
-    if (onAddContext) { onAddContext(entry); say(copy(`已把「${entry.name}」加入对话`, `Added "${entry.name}" to the chat`)); }
+    if (onAddContext) {
+      void onAddContext(entry).then(outcome => {
+        if (outcome === "inserted") say(copy(`已把「${entry.name}」加入对话`, `Added "${entry.name}" to the chat`));
+        else if (outcome !== "cancelled") state.notify("error", copy("无法加入当前对话", "Unable to add to this conversation"));
+      });
+    }
     else if (demo) say(copy(`演示：把「${entry.name}」加入对话`, `Demo: add "${entry.name}" to the chat`));
   };
   const openFile = (entry: FsEntry) => {
