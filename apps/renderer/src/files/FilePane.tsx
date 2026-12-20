@@ -50,6 +50,9 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const { markdownRef, followEditor, previewScroll } = useMarkdownScroll(controller);
   const fragmentNavigation = useRef("");
   useEffect(() => { session.setVisible(id, active); if (active) void session.refresh(); return () => session.setVisible(id, false); }, [id, session, active]);
+  useEffect(() => {
+    if (!preview && state.installation && !descriptor.installation) onViewState({ installation: state.installation });
+  }, [preview, state.installation, descriptor.installation]);
   const previewLocale = preview ? zh : undefined;
   useEffect(() => {
     if (active && editable && !state.loaded) void session.load(false, previewLocale);
@@ -59,7 +62,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   }, [session, preview, active, editable, previewLocale]);
   useEffect(() => {
     setError(""); setResource(null);
-    if (!visible || !needsResource) return;
+    if (!visible || !needsResource || state.blocked) return;
     let alive = true, lease: string | undefined, blob: string | undefined;
     if (preview) {
       const fixture = previewFile(descriptor.path, descriptor.workspaceId);
@@ -72,11 +75,11 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       void globalThis.ompStudioChrome.files.open({ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, path: descriptor.path, ...(descriptor.source ? { source: descriptor.source } : {}) }).then(result => { lease = result.id; if (alive) setResource(result); else void globalThis.ompStudioChrome?.files?.release(result.id); }).catch(error => { if (alive) setError(error instanceof Error ? error.message : String(error)); });
     } else setError(zh ? "此连接没有桌面文件资源通道" : "Desktop file resource channel unavailable on this connection");
     return () => { alive = false; if (lease) void globalThis.ompStudioChrome?.files?.release(lease); if (blob) URL.revokeObjectURL(blob); };
-  }, [descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, state.file.version, preview, reload, visible, needsResource]);
+  }, [descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, state.file.version, preview, reload, visible, needsResource, state.blocked]);
   // Working-tree patch for the gutter and Diff view; a non-repository or failed query simply shows nothing.
   useEffect(() => {
     if (!active) return;
-    if (!editable || descriptor.source === "system") { setPatch(""); return; }
+    if (!editable || descriptor.source === "system" || state.blocked) { setPatch(""); return; }
     if (preview) { setPatch(previewFilePatch(descriptor.path, zh)); return; }
     let alive = true;
     void session.client().then(async client => {
@@ -86,7 +89,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       return client.query("git.diff.get", { workspaceId, path: repositoryPathForWorkspaceFile(state.file.path, repository.workspacePrefix), target: "working" });
     }).then(result => { if (alive) setPatch(result && !result.binary ? result.patch : ""); }, () => { if (alive) setPatch(""); });
     return () => { alive = false; };
-  }, [editable, preview, session, descriptor.source, descriptor.path, descriptor.workspaceId, state.file.path, state.file.version, reload, active, preview ? zh : false]);
+  }, [editable, preview, session, descriptor.source, descriptor.path, descriptor.workspaceId, state.file.path, state.file.version, state.blocked, reload, active, preview ? zh : false]);
   useEffect(() => { const element = pane.current; if (!element) return; const observer = new ResizeObserver(([entry]) => { if (entry) setWidth(entry.contentRect.width); }); observer.observe(element); return () => observer.disconnect(); }, []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 1800); return () => clearTimeout(timer); }, [notice]);
 
@@ -182,7 +185,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const markdown = useMemo(() => <FileDocumentContext.Provider value={{ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, basePath: descriptor.path, preview, ...(descriptor.source ? { source: descriptor.source } : {}) }}><ContentView preset="file-preview" text={state.text} /></FileDocumentContext.Provider>,
     [state.text, descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, preview]);
   const editor = (onScrollRatio?: (ratio: number) => void) => state.loaded
-    ? <TextEditor viewId={id} session={session} descriptor={descriptor} onViewState={onViewState} readOnly={!state.file.writable} wrap={prefs.wrap} fontSize={prefs.fontSize} gitMarks={gitMarks} commands={commands} onScrollRatio={onScrollRatio} />
+    ? <TextEditor viewId={id} session={session} descriptor={descriptor} onViewState={onViewState} readOnly={!state.file.writable || state.blocked} wrap={prefs.wrap} fontSize={prefs.fontSize} gitMarks={gitMarks} commands={commands} onScrollRatio={onScrollRatio} />
     : <FileEmpty badge={badge} loading={state.loading} title={state.loading ? (zh ? "正在读取文本…" : "Loading text…") : (zh ? "无法读取此文件" : "Unable to read this file")} />;
 
   let body: ReactNode;
@@ -201,7 +204,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const compared = state.comparisons.get(id);
   const size = formatBytes(resource?.file.size ?? state.file.size);
   return <section ref={pane} className={`file-pane${narrow ? " is-narrow" : ""}`} aria-label={descriptor.title}>
-    <FileHeader outsideProject={descriptor.source === "system"} path={relativePath} badge={badge} dirty={state.dirty} readOnly={editable && state.loaded && !state.file.writable} demo={preview && marks} git={git}
+    <FileHeader outsideProject={descriptor.source === "system"} path={relativePath} badge={badge} dirty={state.dirty} readOnly={editable && state.loaded && (!state.file.writable || state.blocked)} demo={preview && marks} git={git}
       modes={modes} mode={view} onMode={changeMode} tools={tools} menu={menu} onCopyPath={() => copy(relativePath, descriptor.source === "system" ? (zh ? "已复制路径" : "Copied path") : (zh ? "已复制相对路径" : "Copied relative path"))}
       save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || !!state.write || state.blocked || !!state.external || !state.file.writable, run: () => { void session.save(); } } : null}
       extra={kind === "image" && source ? <ImageHeaderTools url={source} name={name} jpeg={jpeg} view={imageView} onView={setImageView} preview={preview} marks={marks} onNotice={setNotice} /> : null} />

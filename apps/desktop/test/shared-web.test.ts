@@ -74,7 +74,9 @@ test("paired devices survive Host restart, transfer control and revoke a live co
     headers: { Cookie: first.Cookie, Origin: server.origin },
   });
   assert.equal(boot.status, 200);
-  assert.deepEqual(((await boot.json()) as { surface?: unknown }).surface, {
+  const baseline = await boot.json() as { fileInstallationId?: string; surface?: unknown };
+  assert.ok(baseline.fileInstallationId);
+  assert.deepEqual(baseline.surface, {
     terminalAttach: true,
     fileReveal: false,
     previewInput: false,
@@ -157,6 +159,10 @@ test("paired devices survive Host restart, transfer control and revoke a live co
     headers: { Cookie: second.Cookie, "Sec-Fetch-Site": "same-origin" },
   });
   assert.equal(restored.status, 200);
+  const restartedBoot = await fetch(`${server.origin}/api/v1/bootstrap`, {
+    headers: { Cookie: second.Cookie, Origin: server.origin },
+  });
+  assert.equal((await restartedBoot.json() as { fileInstallationId?: string }).fileInstallationId, baseline.fileInstallationId);
   const revoked = await fetch(`${server.origin}/api/v1/session`, {
     headers: { Cookie: first.Cookie, "Sec-Fetch-Site": "same-origin" },
   });

@@ -9,6 +9,7 @@ import { parseClientCommandRequest, parseClientQueryRequest, parseSubscriptionSc
 import { createWindowsBridgeAclPort, ensurePrivateSocketDirectory, privateSocketPath } from "@omp-studio/studio-host";
 import type { ClientBootstrap } from "@omp-studio/client-contract";
 import type { RemoteHost } from "./host.js";
+import { fileInstallation } from "../file-installation.js";
 import { remotePlatform, secureRemoteDirectory } from "./platform.js";
 import { RemotePeer, REMOTE_PROTOCOL_VERSION, type RemoteAttachment } from "./wire.js";
 import { RemoteConnectionError } from "./errors.js";
@@ -37,13 +38,7 @@ const ENDPOINT_FILE = "remote-endpoint.json";
 
 export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, onShutdown?: () => void, bundleVersion = "development"): Promise<{ close(): Promise<void> }> {
   await secureRemoteDirectory(stateDirectory);
-  const identityFile = join(stateDirectory, "target-id");
-  const remoteTargetId = await readFile(identityFile, "utf8").catch(async error => {
-    if (error.code !== "ENOENT") throw error;
-    const id = randomUUID();
-    await writeFile(identityFile, id, { flag: "wx", mode: 0o600 });
-    return id;
-  });
+  const remoteTargetId = await fileInstallation(stateDirectory);
   const name = randomBytes(12).toString("hex");
   const endpoint = process.platform === "win32"
     ? `\\\\.\\pipe\\omp-studio-remote-${name}`

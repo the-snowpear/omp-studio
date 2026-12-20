@@ -12,12 +12,12 @@ import { hostErrorMessage } from "../hostError";
 import { ToastHost } from "../ToastHost";
 import { previewFile } from "../preview/filesPreview";
 import { getFileDocument, isUnresolved, releaseFileDocument, type FileDocument, type FileDocumentIdentity } from "./fileDocuments";
-import { inspectFileBackend, resolveWorkspacePaths } from "./fileBackend";
+import { fileConnection, inspectForOpen } from "./fileConnection";
+import { resolveWorkspacePaths } from "./fileBackend";
 import { readFileScope } from "./filePreferences";
 import { registerFileOpener, registerFileOwnerContext, type FileOpenIntent } from "./fileLinks";
 import { invalidateFilePathKinds, registerPathResolver } from "./pathResolution";
 import { requestFileClose } from "./FileCloseDialog";
-import { normalizeFileIdentityPath } from "./fileTypes";
 import type { FileViewerActions } from "./fileActions";
 import "./files.css";
 
@@ -25,8 +25,8 @@ const FilePane = lazy(() => import("./FilePane"));
 type Catalog = { store: DockStore; preview: boolean; documents: Map<string, FileDocument>; ownerId: string; actions: FileViewerActions | undefined };
 const catalogs = new Set<Catalog>();
 const closingFiles = new Set<FilePanelId>();
-const catalogBufferKey = (item: Pick<FilePanelDescriptor, "targetId" | "workspaceId" | "path" | "source">) =>
-  JSON.stringify([item.targetId, item.workspaceId, item.source ?? "workspace", normalizeFileIdentityPath(item.path)]);
+const catalogBufferKey = (item: Pick<FilePanelDescriptor, "targetId" | "workspaceId" | "fileId" | "source" | "installation">) =>
+  JSON.stringify([item.targetId, item.workspaceId, item.source ?? "workspace", item.fileId, item.installation]);
 const isSessionReferenced = (session: FileDocument, preview: boolean) =>
   [...catalogs].some(value => value.preview === preview && [...value.documents.values()].includes(session));
 const affectsFilePaths = (event: ClientEvent) => event.kind === "runtime.changed" || event.kind === "git.repository.changed"
@@ -82,7 +82,10 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     if (!session) {
       const identity = preview ? previewFile(descriptor.path, descriptor.workspaceId) : { id: descriptor.fileId, path: descriptor.path, name: descriptor.title, workspaceId: descriptor.workspaceId as WorkspaceId };
       const info: FileDocumentIdentity = { ...identity, ...(descriptor.source ? { source: descriptor.source } : {}) };
-      session = getFileDocument(descriptor.targetId, info, () => latest.current.resolveClient(descriptor.targetId), preview);
+      const known = !preview && targets.existingClient?.(descriptor.targetId);
+      const connection = known ? fileConnection(known, descriptor.targetId) : undefined;
+      const binding = descriptor.installation ?? (connection?.available ? connection.installation : undefined);
+      session = getFileDocument(descriptor.targetId, info, () => latest.current.resolveClient(descriptor.targetId), preview, binding);
       catalog.documents.set(key, session);
     }
     descriptorBySession.current.set(session, descriptor);
@@ -118,9 +121,22 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     const current = latest.current, workspace = intent.source === "system" ? "" : intent.workspaceId ?? current.workspaceId ?? (preview ? "preview" : undefined);
     const target = intent.targetId === undefined ? current.targetId : intent.targetId;
     if (workspace === undefined) { intent.onUnavailable?.(); return; }
-    let file: FileDocumentIdentity;
-    try { file = preview ? previewFile(intent.path, workspace) : await inspectFileBackend(await current.resolveClient(target), { workspaceId: workspace as WorkspaceId, path: intent.path, ...(intent.source ? { source: intent.source } : {}) }); }
-    catch (cause) {
+    const stillOwned = () => catalogs.has(catalog) && current.view?.document.id === latest.current.view?.document.id
+      && current.targetId === latest.current.targetId && current.workspaceId === latest.current.workspaceId;
+    let file: FileDocumentIdentity, binding: string | undefined, installation: string | undefined;
+    try {
+      if (preview) file = previewFile(intent.path, workspace, zh);
+      else {
+        const root = await current.resolveClient(target);
+        const connection = fileConnection(root, target);
+        if (!stillOwned() || !connection.available) return;
+        binding = connection.key;
+        installation = connection.installation;
+        file = await inspectForOpen(root, { workspaceId: workspace as WorkspaceId, path: intent.path, ...(intent.source ? { source: intent.source } : {}) });
+        if (!stillOwned() || fileConnection(root, target).generation !== connection.generation) return;
+      }
+    } catch (cause) {
+      if (!stillOwned()) return;
       if (intent.onUnavailable) intent.onUnavailable();
       else setOpenError({ cause });
       return;
@@ -128,17 +144,14 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     setOpenError(undefined);
     if (intent.source) file = { ...file, source: intent.source };
     const scope = readFileScope(preview);
-    const normalizedPath = normalizeFileIdentityPath(file.path);
     for (const other of catalogs) {
       if (other.preview !== preview) continue;
       const found = Object.entries(other.store.getSnapshot().layout.fileViews ?? {}).find(([, item]) => {
         if (item.workspaceId !== workspace || item.targetId !== target || (item.source ?? undefined) !== (intent.source ?? undefined)) return false;
         if (!(other.store === store || (item.scope === "workspace" && scope === "workspace"))) return false;
-        const docFile = other.documents.get(catalogBufferKey(item))?.getSnapshot().file;
-        return item.fileId === file.id
-          || docFile?.id === file.id
-          || normalizeFileIdentityPath(item.path) === normalizedPath
-          || (docFile !== undefined && normalizeFileIdentityPath(docFile.path) === normalizedPath);
+        const existing = other.documents.get(catalogBufferKey(item));
+        if (existing?.getSnapshot().blocked || (existing?.bindingKey && !preview && existing.bindingKey !== binding)) return false;
+        return (existing?.getSnapshot().file.id ?? item.fileId) === file.id;
       });
       if (found) {
         const [panel, existingDescriptor] = found as [FilePanelId, FilePanelDescriptor];
@@ -165,13 +178,13 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
       }
     }
     const panel: FilePanelId = `file-view:${crypto.randomUUID()}`;
-    const descriptor: FilePanelDescriptor = { ...(intent.source ? { source: intent.source } : {}), targetId: target, workspaceId: workspace, path: file.path, fileId: file.id, title: file.name, scope, ...(intent.line ? { line: intent.line } : {}), ...(intent.column ? { column: intent.column } : {}), ...(intent.fragment ? { fragment: intent.fragment, mode: "preview" } : {}) };
-    const session = getFileDocument(target, file, () => latest.current.resolveClient(target), preview);
+    const descriptor: FilePanelDescriptor = { ...(installation ? { installation } : {}), ...(intent.source ? { source: intent.source } : {}), targetId: target, workspaceId: workspace, path: file.path, fileId: file.id, title: file.name, scope, ...(intent.line ? { line: intent.line } : {}), ...(intent.column ? { column: intent.column } : {}), ...(intent.fragment ? { fragment: intent.fragment, mode: "preview" } : {}) };
+    const session = getFileDocument(target, file, () => latest.current.resolveClient(target), preview, binding);
     if (intent.onUnavailable && !session.getSnapshot().loaded) {
       await session.load();
-      if (session.getSnapshot().error) {
+      if (!stillOwned() || session.getSnapshot().error || session.getSnapshot().blocked) {
         if (!isSessionReferenced(session, preview)) releaseFileDocument(session);
-        intent.onUnavailable();
+        if (stillOwned()) intent.onUnavailable();
         return;
       }
     }
@@ -184,7 +197,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     }
     store.dispatch({ type: "open", panel });
     intent.onOpened?.();
-  }, [catalog, preview, store]);
+  }, [catalog, preview, store, zh]);
   useEffect(() => registerFileOpener(view?.document.id ?? "standalone", intent => { void open(intent); }), [view?.document.id, open]);
   useLayoutEffect(() => registerFileOwnerContext(view?.document.id ?? "standalone", () => ({
     actions: latest.current.actions,

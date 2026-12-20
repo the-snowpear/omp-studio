@@ -9,6 +9,7 @@ type Runner = {
   preview: boolean;
   client: () => Promise<StudioClient>;
   state: () => DocumentState;
+  attach: (client: StudioClient) => boolean;
   dispatch: (event: DocumentEvent) => Promise<void>;
   nextId: () => number;
 };
@@ -19,6 +20,7 @@ export async function runDocumentEffect(runner: Runner, effect: DocumentEffect):
   const { id, file } = effect;
   try {
     const client = preview ? undefined : await runner.client();
+    if (client && !runner.attach(client)) return;
     if (effect.kind === "write") {
       void dispatch({ type: "sending", id });
       const current = state().write;

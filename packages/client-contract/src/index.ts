@@ -77,6 +77,8 @@ export interface ClientSelection {
  * initial read model snapshot and the resume cursor. Excludes all secrets.
  */
 export interface ClientBootstrap {
+  /** Opaque, persistent file-service installation. Never grants file access. */
+  readonly fileInstallationId?: string;
   readonly historyDirectory?: true;
   readonly conversationSubmit?: true;
   /** Host can atomically arbitrate cancellation by submission id before dispatch. */

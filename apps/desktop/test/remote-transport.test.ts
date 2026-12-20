@@ -52,6 +52,16 @@ function fixture(timeout = 30_000) {
   return { peer, server, transport };
 }
 
+test("file bindings follow the installation reported by the handshake, not the authority", async () => {
+  const f = fixture();
+  f.server.handle(async method => method === "bootstrap" ? { authority: { authorityId: "temporary" } } : {});
+  try {
+    assert.equal((await f.transport.bootstrap()).fileInstallationId, undefined);
+    f.transport.hello = { protocolVersion: REMOTE_PROTOCOL_VERSION, platform: "linux", arch: "x64", bundleVersion: "test", instanceId: "process", remoteTargetId: "installation" };
+    assert.equal((await f.transport.bootstrap()).fileInstallationId, "installation");
+  } finally { await f.transport.close(); f.server.close(); }
+});
+
 test("registering a named workspace still works when an older Host only reads path", async () => {
   const f = fixture();
   const model = { workspaces: [{ workspaceId: "old-project", name: "tools", root: "/src/tools", active: true, lastOpenedAt: "" }] };

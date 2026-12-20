@@ -233,6 +233,45 @@ describe("file editing", () => {
     expect(document.getSnapshot().dirty).toBe(false); expect(document.getSnapshot().error).toBe(""); expect(source.command).toHaveBeenCalledTimes(1);
     document.dispose();
   });
+  it.each(["same", "new", "legacy"])("rechecks file identity across a %s installation reconnect", async scenario => {
+    const source = backend();
+    let installation = scenario === "legacy" ? undefined : "one", online = true, epoch = 1;
+    const observers = new Set<() => void>();
+    const client = Object.assign(source.client, {
+      currentBootstrap: () => online ? { fileInstallationId: installation, authority: { authorityEpoch: epoch, authorityId: "auth" + epoch } } : undefined,
+      getState: () => ({ connection: { phase: "bootstrapped", resyncRequired: !online, authorityId: "auth" + epoch, authorityEpoch: epoch } }),
+      onState: (listener: () => void) => { observers.add(listener); return () => observers.delete(listener); },
+    });
+    const doc = new FileDocument(file, async () => client, false, "ssh");
+    await doc.load(); doc.edit("stay on this host");
+    expect(doc.getSnapshot().installation).toBe(scenario === "legacy" ? undefined : "target:one");
+    online = false; for (const listener of observers) listener();
+    expect(doc.getSnapshot().blocked).toBe(true);
+    if (scenario === "new") installation = "two";
+    epoch++; online = true;
+    source.disk(read("elsewhere", "v2"));
+    for (const listener of observers) listener();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    if (scenario === "same") {
+      await vi.waitFor(() => expect(doc.getSnapshot().blocked).toBe(false));
+      expect(doc.getSnapshot().external?.version).toBe("v2");
+    } else {
+      expect(doc.getSnapshot().blocked).toBe(true);
+      expect(source.query).toHaveBeenCalledTimes(1);
+    }
+    expect(await doc.save()).toBe(false);
+    expect(source.command).not.toHaveBeenCalled();
+    expect(doc.getSnapshot().text).toBe("stay on this host");
+    doc.discard(); doc.dispose();
+    expect(observers.size).toBe(0);
+  });
+  it("separates installations sharing a target profile, and different file IDs at the same path", () => {
+    const source = backend();
+    const open = (id: string, binding: string) => getFileDocument("ssh", { ...file, id }, async () => source.client, false, binding);
+    const old = open("first", "target:one"), replacement = open("first", "target:two"), samePath = open("second", "target:one");
+    expect(new Set([old, replacement, samePath]).size).toBe(3);
+    for (const item of [old, replacement, samePath]) releaseFileDocument(item);
+  });
   it("shares a buffer across conversation views but separates different SSH targets", () => {
     const source = backend(), first = getFileDocument(null, file, async () => source.client, false);
     const same = getFileDocument(null, { ...file, path: "./README.md" }, async () => source.client, false);

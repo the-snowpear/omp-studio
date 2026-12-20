@@ -1,6 +1,8 @@
 import { ChangeSet } from "@codemirror/state";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { initialDocument, isUnresolved, reduceDocument, validConfirmation, type Confirmation, type DocumentEvent, type DocumentState, type FileDocumentIdentity } from "./documentReducer";
+import { inspectFileBackend } from "./fileBackend";
+import { fileConnection, watchFileConnection } from "./fileConnection";
 import { runDocumentEffect } from "./documentEffects";
 
 export { dirtyFileDocuments, fileDocumentKey, getFileDocument, releaseFileDocument, subscribeDirtyFiles } from "./documentStore";
@@ -33,14 +35,50 @@ export class FileDocument {
   private edits = new Set<(event: DocumentChange) => void>();
   private closedViews = new Set<string>();
   private counter = 0;
+  private connection: { client: StudioClient; generation: number; stop: () => void } | undefined;
+  private binding: string | undefined;
+  get bindingKey() { return this.binding; }
   private disposed = false;
   private saving: Promise<void> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private visible = new Set<string>();
 
-  constructor(file: FileDocumentIdentity, public client: () => Promise<StudioClient>, readonly preview = false, readonly target: string | null = null) {
+  constructor(file: FileDocumentIdentity, public client: () => Promise<StudioClient>, readonly preview = false, readonly target: string | null = null, binding?: string) {
+    this.binding = preview ? "preview" : binding;
     this.state = initialDocument(file);
     this.current = snapshot(this.state);
+  }
+  private attach = (client: StudioClient): boolean => {
+    if (this.disposed) return false;
+    const { generation, key, available, installation } = fileConnection(client, this.target);
+    if (this.connection?.client === client && generation === this.connection.generation) return !this.state.blocked;
+    const first = !this.connection;
+    const stop = this.connection?.client === client ? this.connection.stop : watchFileConnection(client, () => this.attach(client));
+    if (this.connection?.client !== client) this.connection?.stop();
+    this.connection = { client, generation, stop };
+    if (!first || !available || (this.binding && this.binding !== key)) {
+      void this.dispatch({ type: "reset", id: this.nextId(), blocked: true });
+      if (available && this.binding === key) void this.reconnect();
+      return false;
+    }
+    this.binding = key;
+    void this.dispatch({ type: "bound", installation });
+    return true;
+  };
+  async reconnect() {
+    const connection = this.connection;
+    if (!connection || this.disposed || !this.state.blocked) return;
+    const { key, available, installation } = fileConnection(connection.client, this.target);
+    if (!available || key !== this.binding) return;
+    try {
+      const file = await inspectFileBackend(connection.client, this.state.file);
+      if (connection !== this.connection || file.id !== this.state.file.id || !this.state.blocked) return;
+      void this.dispatch({ type: "reset", id: this.nextId(), blocked: false });
+      void this.dispatch({ type: "bound", installation });
+      this.syncIdentity(file);
+      if (this.state.write?.verifying) await this.refresh();
+      else if (!this.state.loaded && this.visible.size) await this.load();
+    } catch { /* Keep the original draft frozen until the original source can be verified. */ }
   }
   getSnapshot = () => this.current;
   subscribe = (listener: Listener) => subscribe(this.listeners, listener);
@@ -64,7 +102,7 @@ export class FileDocument {
       for (const listener of this.status) listener();
     }
     if (!effect || this.disposed) return Promise.resolve();
-    return runDocumentEffect({ client: this.client, preview: this.preview, state: () => this.state, dispatch: this.dispatch, nextId: this.nextId }, effect);
+    return runDocumentEffect({ client: this.client, preview: this.preview, attach: this.attach, state: () => this.state, dispatch: this.dispatch, nextId: this.nextId }, effect);
   };
 
   apply(origin: string, revision: number, changes: ChangeSet) {
@@ -124,6 +162,7 @@ export class FileDocument {
   isViewClosed(id: string) { return this.closedViews.has(id); }
   dispose() {
     this.disposed = true;
+    this.connection?.stop();
     clearInterval(this.timer);
     this.listeners.clear();
     this.edits.clear();

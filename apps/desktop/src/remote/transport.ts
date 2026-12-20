@@ -174,7 +174,12 @@ export class SshRemoteTransport implements ClientTransport {
 
   async bootstrap(): Promise<ClientBootstrap> {
     await this.#ensureSubscription();
-    return this.peer.request("bootstrap");
+    return this.#bootstrap();
+  }
+  async #bootstrap(contextId?: string): Promise<ClientBootstrap> {
+    const boot = await this.peer.request<ClientBootstrap>("bootstrap", contextId ? { contextId } : undefined);
+    const installation = this.hello?.remoteTargetId;
+    return installation ? { ...boot, fileInstallationId: installation } : boot;
   }
   async openContext(scope: import("@omp-studio/client-contract").ClientContextScope): Promise<ClientTransport> {
     if (!this.hello?.capabilities?.includes("session.contexts")) throw new Error("Update this remote Host to open concurrent conversations.");
@@ -186,7 +191,7 @@ export class SshRemoteTransport implements ClientTransport {
     });
     await this.peer.request("subscribe", { contextId, input: { scope: "all", historyEvents: true } });
     return {
-      bootstrap: () => this.peer.request("bootstrap", { contextId }),
+      bootstrap: () => this.#bootstrap(contextId),
       query: (input, signal) => this.peer.request("query", { contextId, input }, undefined, signal),
       command: input => this.peer.request("command", { contextId, input }),
       subscribe: (scope, listener) => { const filtered = (event: ClientEvent) => { if (eventMatchesScope(event, scope)) listener(event); }; listeners.add(filtered); return () => { listeners.delete(filtered); }; },

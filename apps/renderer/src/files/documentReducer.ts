@@ -39,6 +39,7 @@ export interface DocumentState {
   write: Write | undefined;
   queued: SavePoint | undefined;
   blocked: boolean;
+  installation: string | undefined;
 }
 
 export const isUnresolved = (state: DocumentState) => state.dirty || !!state.write;
@@ -48,7 +49,7 @@ export function initialDocument(file: FileDocumentIdentity): DocumentState {
     file, base: Text.empty, draft: Text.empty, mapping: unchanged(Text.empty), revision: 0,
     loaded: false, dirty: false, format: { encoding: "utf8", bom: false, lineEnding: "lf" },
     error: "", external: undefined, observedAt: 0, epoch: 0, comparisons: new Map(),
-    reads: new Map(), write: undefined, queued: undefined, blocked: false,
+    reads: new Map(), write: undefined, queued: undefined, blocked: false, installation: undefined,
   };
 }
 
@@ -68,6 +69,7 @@ export type DocumentEvent =
   | { type: "submitted"; id: number; requestId: string }
   | { type: "written"; id: number; saved: boolean; file: DocumentFileInfo }
   | { type: "writeFailed"; id: number; checkId: number; error: string }
+  | { type: "bound"; installation: string | undefined }
   | { type: "reset"; id: number; blocked: boolean };
 
 type Transition = { state: DocumentState; effect?: DocumentEffect };
@@ -222,8 +224,10 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
       if (!s.write.sent) return done({ ...next, write: undefined });
       return startRead({ ...next, write: { ...s.write, verifying: true } }, "verify", event.checkId);
     }
+    case "bound":
+      return done({ ...s, installation: event.installation });
     case "reset":
-      return done({ ...s, blocked: event.blocked, epoch: s.epoch + 1, observedAt: event.id, reads: new Map(),
+      return done({ ...s, blocked: event.blocked, installation: undefined, epoch: s.epoch + 1, observedAt: event.id, reads: new Map(),
         queued: undefined, write: s.write?.sent ? { ...s.write, verifying: true } : undefined });
   }
 }

@@ -16,6 +16,7 @@ export interface WebAdapterHost {
 export interface WebAdapterOptions {
   openView?: () => Promise<import("@omp-studio/client-contract").ClientTransport>;
   host: WebAdapterHost;
+  fileInstallationId?: string;
   origins: readonly string[];
   pairingCode?: string;
   pairingTtlMs?: number;
@@ -248,7 +249,9 @@ export class LoopbackWebAdapter {
       if (path === "/api/v1/bootstrap" && req.method === "GET") {
         const a = this.auth(req);
         if (!a) return json(res, 401, { error: "unauthenticated" });
-        const boot = await this.target(req, a[1]).bootstrap();
+        const baseline = await this.target(req, a[1]).bootstrap();
+        const { fileInstallationId } = this.#options;
+        const boot = fileInstallationId ? { ...baseline, fileInstallationId } : baseline;
         const surface = this.#options.surface;
         return json(res, 200, surface
           ? {

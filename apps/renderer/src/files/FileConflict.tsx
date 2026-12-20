@@ -31,7 +31,7 @@ export function FileConflict({ session, state, view, showDraft, copy }: {
       : (zh ? "尚未确认磁盘是否已更新。草稿已保留。" : "Save not confirmed. Your draft is preserved.")}</span>
     <span className="file-banner-actions">
       {state.loaded && <button className="btn small outline" onClick={copy}>{zh ? "复制草稿" : "Copy draft"}</button>}
-      {!state.blocked && <button className="btn small primary" disabled={state.reads.has("verify")} onClick={() => void session.refresh()}>{zh ? "重新核对" : "Check again"}</button>}
+      <button className="btn small primary" disabled={state.reads.has("verify")} onClick={() => void (state.blocked ? session.reconnect() : session.refresh())}>{zh ? "重新核对" : "Check again"}</button>
     </span>
   </div>;
   if (!state.external && !compared) return null;

@@ -1,3 +1,4 @@
+import { fileInstallation } from "../file-installation.js";
 import {
   LoopbackWebAdapter,
   attachWebEventConnection,
@@ -116,6 +117,7 @@ export async function startWebServer(options: WebServerOptions) {
     throw new Error(desktopText("请选择此主机上的网络地址", "Select an address belonging to this Host"));
   const storage = join(options.stateDirectory, "web");
   await mkdir(storage, { recursive: true, mode: 0o700 });
+  const fileInstallationId = await fileInstallation(storage);
   const material = secure ? await getMobileCertificate(storage, ip) : undefined;
   const server: Server = material
     ? createHttpsServer({ key: material.key, cert: material.cert })
@@ -138,6 +140,7 @@ export async function startWebServer(options: WebServerOptions) {
   const adapter = new LoopbackWebAdapter({
     ...(options.openView ? { openView: options.openView } : {}),
     host: options.host,
+    fileInstallationId,
     origins: [origin],
     surface: { terminalAttach: true, fileReveal: false, openExternal: true },
     secure,

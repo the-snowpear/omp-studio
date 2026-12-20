@@ -8,18 +8,20 @@ export function subscribeDirtyFiles(listener: () => void) {
   dirtyListeners.add(listener);
   return () => { dirtyListeners.delete(listener); };
 }
-export function fileDocumentKey(target: string | null, file: FileDocumentIdentity, preview: boolean) {
-  return JSON.stringify([preview, target, file.workspaceId, file.source ?? "workspace", file.id]);
+export function fileDocumentKey(target: string | null, file: FileDocumentIdentity, preview: boolean, binding?: string) {
+  return JSON.stringify([preview, target, file.workspaceId, file.source ?? "workspace", file.id, preview ? "preview" : binding]);
 }
-export function getFileDocument(target: string | null, file: FileDocumentIdentity, client: () => Promise<StudioClient>, preview: boolean): FileDocument {
-  const key = fileDocumentKey(target, file, preview);
-  const current = documents.get(key);
+export function getFileDocument(target: string | null, file: FileDocumentIdentity, client: () => Promise<StudioClient>, preview: boolean, binding?: string): FileDocument {
+  const key = fileDocumentKey(target, file, preview, binding);
+  const current = documents.get(key) ?? [...documents.values()].find(item => item.target === target && item.preview === preview &&
+    fileDocumentKey(item.target, item.getSnapshot().file, preview, item.bindingKey) === key);
   if (current) {
     current.client = client;
+    documents.set(key, current);
     current.syncIdentity(file);
     return current;
   }
-  const document = new FileDocument(file, client, preview, target);
+  const document = new FileDocument(file, client, preview, target, binding);
   documents.set(key, document);
   if (!preview) document.subscribeStatus(() => { for (const listener of dirtyListeners) listener(); });
   return document;
