@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type EditorSelection, type Extension } from "@codemirror/state";
 import { EditorView, keymap, showTooltip, type Tooltip } from "@codemirror/view";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
@@ -47,6 +47,9 @@ function cursorOf(state: EditorState): EditorCursor {
 }
 type EditorSource = { session: FileDocument; value?: string; onChange?: never; onSave?: never } |
   { session?: undefined; value: string; onChange?: (text: string) => void; onSave?: () => void };
+const SYNTAX_MAX_UNITS = 4 * 1024 * 1024;
+const empty: Extension = [];
+const noDocument = () => () => {};
 const searchPhrases = {
   "Go to line": "跳转到行", go: "跳转", Find: "查找", Replace: "替换", next: "下一个", previous: "上一个",
   all: "全选", "match case": "区分大小写", regexp: "正则表达式", "by word": "全字匹配", replace: "替换",
@@ -72,7 +75,13 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
   const display = useRef(new Compartment());
   const appliedDisplay = useRef(displayExtension);
   const navigation = useRef<string | undefined>(undefined);
-  const wrapRef = useRef(wrap); wrapRef.current = wrap;
+  const wrappingRules = wrap ? EditorView.lineWrapping : empty;
+  const accessRules = useMemo<Extension>(() => [
+    EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly),
+    ...(label ? [EditorView.contentAttributes.of({ role: "textbox", "aria-label": label, "aria-readonly": String(readOnly), "aria-multiline": "true", tabindex: "0" })] : []),
+  ], [readOnly, label]);
+  const overBudget = useSyncExternalStore(session?.subscribe ?? noDocument, () =>
+    (value?.length ?? session?.getSnapshot().draft.length ?? 0) > SYNTAX_MAX_UNITS);
   const following = useRef(false);
   useLayoutEffect(() => {
     const parent = host.current!;
@@ -102,7 +111,7 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
       provide: field => showTooltip.from(field),
     });
     const extensions = [
-      ...coreEditorExtensions({ historySlot: binding?.history }), wrapping.current.of(wrapRef.current ? EditorView.lineWrapping : []), access.current.of([]), language.current.of([]),
+      ...coreEditorExtensions({ historySlot: binding?.history }), wrapping.current.of(wrappingRules), access.current.of(accessRules), language.current.of(empty),
       locale.current.of(EditorState.phrases.of(zh ? searchPhrases : {})), display.current.of(displayExtension ?? []),
       ...(session ? [gitChangeGutter()] : []), ...(!controlled ? [selectionBar] : []),
       Prec.high(keymap.of([
@@ -164,11 +173,13 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
     } else if (effects.length) editor.dispatch({ effects });
   }, [value, displayExtension, session, viewId, controlled]);
   useLayoutEffect(() => {
-    view.current?.dispatch({ effects: access.current.reconfigure([
-      EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly),
-      ...(label ? [EditorView.contentAttributes.of({ role: "textbox", "aria-label": label, "aria-readonly": String(readOnly), "aria-multiline": "true", tabindex: "0" })] : []),
-    ]) });
-  }, [readOnly, label, session, viewId, controlled]);
+    const editor = view.current;
+    if (!editor) return;
+    const effects = [];
+    if (access.current.get(editor.state) !== accessRules) effects.push(access.current.reconfigure(accessRules));
+    if (wrapping.current.get(editor.state) !== wrappingRules) effects.push(wrapping.current.reconfigure(wrappingRules));
+    if (effects.length) editor.dispatch({ effects });
+  }, [accessRules, wrappingRules]);
   useLayoutEffect(() => {
     const editor = view.current;
     if (!editor || editor.state.phrase("Find") === (zh ? searchPhrases.Find : "Find")) return;
@@ -182,12 +193,12 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
     let active = true;
     const editor = view.current;
     if (!editor) return;
-    editor.dispatch({ effects: language.current.reconfigure([]) });
+    if (language.current.get(editor.state) !== empty) editor.dispatch({ effects: language.current.reconfigure(empty) });
     if (!visible || !match) {
       latest.current.commands?.onSyntax?.("none");
       return;
     }
-    if (editor.state.doc.length > 4 * 1024 * 1024) {
+    if (overBudget) {
       latest.current.commands?.onSyntax?.("overBudget");
       return;
     }
@@ -198,8 +209,7 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
       latest.current.commands?.onSyntax?.("active");
     }).catch(() => { if (active) latest.current.commands?.onSyntax?.("failed"); });
     return () => { active = false; };
-  }, [descriptor.path, session, viewId, controlled, syntax, visible, retrySyntax]);
-  useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }); }, [wrap, session, viewId, controlled]);
+  }, [descriptor.path, session, viewId, controlled, syntax, visible, overBudget, retrySyntax]);
   useEffect(() => { view.current?.requestMeasure(); }, [fontSize]);
   useEffect(() => {
     if (!gitMarks || controlled) return;

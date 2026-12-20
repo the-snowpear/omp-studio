@@ -193,6 +193,21 @@ it("keeps the editor and selection while loading a real grammar and switching lo
   expect(session.getSnapshot().dirty).toBe(false);
 });
 
+it("suspends syntax when an edit crosses the size limit and restores it on undo", async () => {
+  const { session } = await createDocument("local x = 42\n");
+  const onSyntax = vi.fn();
+  const view = render(<FileTextEditor session={session} descriptor={file} syntax={languageById("lua")} commands={{ onSyntax }} />);
+  const editor = EditorView.findFromDOM(view.container.querySelector<HTMLElement>(".cm-content")!)!;
+  await waitFor(() => expect(onSyntax).toHaveBeenLastCalledWith("active"));
+  const block = ("--" + "a".repeat(253) + "\n").repeat(16_384);
+  act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: block } }));
+  expect(onSyntax).toHaveBeenLastCalledWith("overBudget");
+  expect(session.getSnapshot().dirty).toBe(true);
+  act(() => { expect(undo(editor)).toBe(true); });
+  await waitFor(() => expect(onSyntax).toHaveBeenLastCalledWith("active"));
+  expect(session.getSnapshot().dirty).toBe(false);
+});
+
 it("ignores a late grammar and leaves failed syntax editable until the user retries", async () => {
   const { session } = await createDocument("local x = 42");
   const syntax = languageById("lua")!, grammar = editorSyntax(syntax)!;

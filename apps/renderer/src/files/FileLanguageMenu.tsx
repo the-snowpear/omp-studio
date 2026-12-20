@@ -54,7 +54,7 @@ export function FileLanguageMenu({ decision, path, onChoose, onClose, onSaved }:
       }
     }}>
       <header>
-        <div><strong>{languageName(language, zh)}</strong><span>{mode}</span></div>
+        <div><strong>{language ? languageName(language, zh) : title}</strong><span>{mode}</span></div>
         <button className="icon-btn" onClick={onClose} aria-label={zh ? "关闭语言菜单" : "Close language menu"}><Icon name="x" extra="sm" /></button>
       </header>
       {pending && scope ? <div className="file-association-confirm">

@@ -44,7 +44,7 @@ const SOURCE_EXAMPLES: Record<string, string> = {
 };
 export function previewFileText(file: WorkspaceFileInfo, zh = isZh()): WorkspaceFileText {
   const text = (Object.hasOwn(SOURCE_EXAMPLES, file.name) ? SOURCE_EXAMPLES[file.name] : undefined) ?? (/\.[ct]sv$/i.test(file.name) ? CSV : /\.md$/i.test(file.name) ? buildReadme(zh) : /\.json$/i.test(file.name) ? '{\n  "name": "omp-studio",\n  "private": true\n}\n' : "// OMP Studio\nexport function hello(name: string) {\n  return `Hello, ${name}`;\n}\n");
-  return { file, text, encoding: "utf8", bom: false, lineEnding: "lf" };
+  return { file: { ...file, size: new TextEncoder().encode(text).length }, text, encoding: "utf8", bom: false, lineEnding: "lf" };
 }
 /** A demo document owns its disk, including edits made from other views. No Host or persistent storage. */
 export class PreviewFileDisk {
