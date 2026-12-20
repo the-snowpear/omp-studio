@@ -37,13 +37,14 @@ export class FileResources {
   activePdfPaths(): ReadonlySet<string> { return new Set([...this.leases.values()].flatMap(lease => lease.pdf ? [resolve(lease.pdf)] : [])); }
   async *bytes(id: string, start = 0, end?: number, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
     const lease = this.get(id), limit = Math.min(end ?? lease.file.size - 1, lease.file.size - 1);
+    const readSignal = signal ? AbortSignal.any([lease.controller.signal, signal]) : lease.controller.signal;
     for (let offset = start; offset <= limit;) {
       lease.controller.signal.throwIfAborted(); signal?.throwIfAborted();
       const transport = this.transport(lease.target.targetId);
       const input = { path: lease.target.path, version: lease.file.version, offset, length: Math.min(CHUNK, limit - offset + 1) };
       const response = lease.target.source === "system"
-        ? await transport.query({ queryName: "fs.file.readChunk", input })
-        : await transport.query({ queryName: "workspace.file.readChunk", input: { ...input, workspaceId: lease.target.workspaceId as WorkspaceId } });
+        ? await transport.query({ queryName: "fs.file.readChunk", input }, readSignal)
+        : await transport.query({ queryName: "workspace.file.readChunk", input: { ...input, workspaceId: lease.target.workspaceId as WorkspaceId } }, readSignal);
       if (!response.ok) throw new Error(response.error.message);
       lease.controller.signal.throwIfAborted(); signal?.throwIfAborted();
       const chunk = response.result as { data: string; bytes: number };

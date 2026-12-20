@@ -30,6 +30,7 @@ export interface DocumentState {
   dirty: boolean;
   format: TextFormat;
   error: string;
+  frame?: "write" | "read" | undefined;
   external: DocumentFileInfo | undefined;
   /** A monotonic local clock. Host versions themselves have no ordering. */
   observedAt: number;
@@ -63,12 +64,13 @@ export type DocumentEvent =
   | { type: "adopt"; id: number; confirmation: Confirmation }
   | { type: "observed"; read: Read; file: DocumentFileInfo }
   | { type: "received"; read: Read; disk: DocumentFileText }
-  | { type: "readFailed"; read: Read; error: string }
+  | { type: "cancelReads" }
+  | { type: "readFailed"; read: Read; error: string; frame?: boolean }
   | { type: "save"; id: number; confirmation?: Confirmation | undefined }
   | { type: "sending"; id: number }
   | { type: "submitted"; id: number; requestId: string }
   | { type: "written"; id: number; saved: boolean; file: DocumentFileInfo }
-  | { type: "writeFailed"; id: number; checkId: number; error: string }
+  | { type: "writeFailed"; id: number; checkId: number; error: string; frame?: boolean }
   | { type: "bound"; installation: string | undefined }
   | { type: "reset"; id: number; blocked: boolean };
 
@@ -189,6 +191,8 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
     case "adopt":
       if (s.write || !validConfirmation(s, event.confirmation)) return done(s);
       return startRead(s, "adopt", event.id, { confirmation: event.confirmation });
+    case "cancelReads":
+      return done({ ...s, reads: new Map([...s.reads].filter(([, read]) => read.kind === "verify")) });
     case "received":
     case "observed":
     case "readFailed": {
@@ -196,7 +200,7 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
       if (s.reads.get(read.key) !== read) return done(s);
       const next = { ...s, reads: without(s.reads, read.key) };
       if (read.id < s.observedAt) return done(next);
-      if (event.type === "readFailed") return done({ ...next, error: event.error, epoch: s.epoch + 1 });
+      if (event.type === "readFailed") return done({ ...next, error: event.error, frame: event.frame ? "read" : undefined, epoch: s.epoch + 1 });
       if (event.type === "observed") return observeIdentity(next, event.file, read.id);
       return received(next, read, event.disk);
     }
@@ -220,7 +224,8 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
         : done({ ...observe(s, event.file, event.id), write: undefined, queued: undefined });
     case "writeFailed": {
       if (s.write?.id !== event.id || s.write.verifying) return done(s);
-      const next = { ...s, error: event.error, queued: undefined };
+      if (event.frame) return done({ ...s, frame: "write", error: event.error, write: undefined, queued: undefined });
+      const next = { ...s, frame: undefined, error: event.error, queued: undefined };
       if (!s.write.sent) return done({ ...next, write: undefined });
       return startRead({ ...next, write: { ...s.write, verifying: true } }, "verify", event.checkId);
     }

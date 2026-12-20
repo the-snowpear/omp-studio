@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
-import { FrameDecoder } from "@omp-studio/studio-protocol";
+import { FrameDecoder, FrameSizeError } from "@omp-studio/studio-protocol";
 import { RemoteConnectionError, sshFailure, type RemoteConnectionErrorCode } from "./errors.js";
 import { desktopText } from "../desktop-language-shared.js";
 
 import { BULK_SLOTS, CONTROL_SLOTS, MAX_FRAME_BYTES, REQUEST_SLOTS, WAITING_BYTES,
-  WireFlow, trafficLane, wireFrame, type Fragment, type Lane } from "./traffic.js";
+  WireFlow, trafficLane, trafficOperation, wireFrame, type Fragment, type Lane } from "./traffic.js";
 
 export const REMOTE_PROTOCOL_VERSION = 3;
 export type RemoteMethod = "host.call" | "context.open" | "context.close" | "hello" | "ping" | "bootstrap" | "query" | "command" | "subscribe" | "workspace.register" | "workspace.path" | "directories" | "shutdown" | "network.open" | "network.configure" | "network.reset" | "provisioning.apply" | "memory.credentials.replace" | "timeTravel.settings.sync" | "desktop.language.set";
@@ -73,7 +73,17 @@ export class RemotePeer {
     const id = randomUUID(), lane = trafficLane(method, input);
     return new Promise<T>((resolve, reject) => {
       signal?.throwIfAborted();
-      const frame = wireFrame({ type: "request", id, method, input, ...(method === "hello" && { slices: 1 as const }) } satisfies Message);
+      let frame: Buffer;
+      try {
+        frame = wireFrame({ type: "request", id, method, input, ...(method === "hello" && { slices: 1 as const }) } satisfies Message);
+      } catch (error) {
+        const name = trafficOperation(method, input);
+        if (error instanceof FrameSizeError && (name === "workspace.file.writeText" || name === "fs.file.writeText")) {
+          throw Object.assign(new RemoteOperationError(desktopText("草稿编码后超过传输上限，未发送。请复制草稿后分开保存。", "Encoded draft exceeds the transport limit. Nothing was sent. Copy your draft to save it separately.")),
+            { code: "INVALID_ARGUMENT", reason: "fileFrameTooLarge" });
+        }
+        throw error;
+      }
       const canSend = this.#available(lane);
       if (!canSend && (lane !== "bulk" || this.#waitingBytes + frame.length > WAITING_BYTES || this.#pending.size >= 512))
         throw new RemoteOperationError(desktopText("请求队列已满，请稍后重试", "The request queue is full. Try again shortly."));
@@ -242,6 +252,13 @@ export class RemotePeer {
       if (negotiate) this.#flow.enabled = true;
     }).catch(error => {
       if (this.#closed) return;
+      const queryName = trafficOperation(message.method, message.input);
+      if (error instanceof FrameSizeError && (queryName === "workspace.file.readText" || queryName === "fs.file.readText")) {
+        const result = { ok: false, queryName, error: { code: "INVALID_ARGUMENT", reason: "fileFrameTooLarge",
+          message: desktopText("文本编码后超过传输上限，请下载原件或使用外部编辑器。", "Encoded text exceeds the transport limit. Download the original or use an external editor.") } };
+        this.#flow.push(wireFrame({ type: "response", id: message.id, ok: true, result }), "control");
+        return;
+      }
       this.#flow.push(wireFrame({ type: "response", id: message.id, ok: false,
         error: error instanceof Error ? error.message : "Remote operation failed",
         ...(error instanceof RemoteConnectionError ? { connectionCode: error.connectionCode }

@@ -272,6 +272,30 @@ describe("file editing", () => {
     expect(new Set([old, replacement, samePath]).size).toBe(3);
     for (const item of [old, replacement, samePath]) releaseFileDocument(item);
   });
+  it("only cancels a shared text read once the last consumer leaves and ignores late legacy results", async () => {
+    const source = backend(), doc = new FileDocument(file, async () => source.client);
+    let finish!: (value: WorkspaceFileText) => void;
+    source.query.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    doc.setVisible("a", true); doc.setVisible("b", true);
+    const pending = doc.load(); await Promise.resolve(); await Promise.resolve();
+    const signal = (source.query.mock.calls[0] as unknown[])[2] as AbortSignal;
+    doc.setVisible("a", false);
+    expect(signal.aborted).toBe(false);
+    doc.setVisible("b", false);
+    expect(signal.aborted).toBe(true);
+    finish(read("late")); await pending;
+    expect(doc.getSnapshot().loaded).toBe(false);
+    doc.dispose();
+  });
+  it("retains the entire draft on a known unsent transport overflow without implicit readback", async () => {
+    const source = backend(), doc = new FileDocument(file, async () => source.client);
+    await doc.load(); doc.edit("draft");
+    source.command.mockRejectedValueOnce({ reason: "fileFrameTooLarge", message: "too large" });
+    expect(await doc.save()).toBe(false);
+    expect(source.query).toHaveBeenCalledTimes(1);
+    expect(doc.getSnapshot()).toMatchObject({ frame: "write", dirty: true, verifying: false, text: "draft" });
+    doc.dispose();
+  });
   it("shares a buffer across conversation views but separates different SSH targets", () => {
     const source = backend(), first = getFileDocument(null, file, async () => source.client, false);
     const same = getFileDocument(null, { ...file, path: "./README.md" }, async () => source.client, false);

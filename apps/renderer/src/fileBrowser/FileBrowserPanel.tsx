@@ -183,11 +183,12 @@ export function FileBrowserPanel({ panelId, source, scope, workspaceId, unavaila
     const entry = picked;
     let active = true, release: (() => void) | undefined;
     setPeeks(new Map([[entry.path, "loading"]]));
-    source.peek(entry).then(value => {
+    const controller = new AbortController();
+    source.peek(entry, controller.signal).then(value => {
       if (!active) { value.release?.(); return; }
       release = value.release; setPeeks(new Map([[entry.path, value]]));
     }, () => { if (active) setPeeks(new Map([[entry.path, {}]])); });
-    return () => { active = false; release?.(); };
+    return () => { active = false; controller.abort(); release?.(); };
   }, [visible, view, source, picked?.path, picked?.modified, state.revision]);
 
   /* ---------- 全局快捷键（焦点在输入框时不接管） ---------- */

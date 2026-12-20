@@ -82,17 +82,18 @@ export function createHostFileBrowserSource(options: {
         };
       } catch (error) { return report(error); }
     },
-    async peek(entry): Promise<FsPeek> {
+    async peek(entry, signal): Promise<FsPeek> {
       const client = await options.client();
+      signal?.throwIfAborted();
       if (fileKind(entry.path) === "image" && globalThis.ompStudioChrome?.files) {
         const api = globalThis.ompStudioChrome.files;
         const resource = await api.open({ targetId: options.targetId, workspaceId: "", path: entry.path, source: "system" });
         return { image: resource.url, release: () => { void api.release(resource.id); } };
       }
       if (!["text", "markdown"].includes(fileKind(entry.path))) return {};
-      const file = await client.query("fs.file.inspect", { path: entry.path });
+      const file = await client.query("fs.file.inspect", { path: entry.path }, signal);
       if (!file.size) return { text: "" };
-      const chunk = await client.query("fs.file.readChunk", { path: file.path, version: file.version, offset: 0, length: Math.min(file.size, 16 * 1024) });
+      const chunk = await client.query("fs.file.readChunk", { path: file.path, version: file.version, offset: 0, length: Math.min(file.size, 16 * 1024) }, signal);
       const bytes = Uint8Array.from(atob(chunk.data), char => char.charCodeAt(0));
       const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" : bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
       if (encoding === "utf-8" && bytes.includes(0)) return {};

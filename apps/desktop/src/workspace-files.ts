@@ -98,9 +98,10 @@ export function createWorkspaceFileService({ registry }: { readonly registry: Wo
     if (!(await lstat(target)).isFile()) throw new Error(desktopText("此路径不是文件", "Path is not a file"));
     return { target, path: relative(root, target).split(sep).join("/") };
   }
-  async function inspect(input: WorkspaceFileTarget): Promise<WorkspaceFileInfo> {
+  async function inspect(input: WorkspaceFileTarget, signal?: AbortSignal): Promise<WorkspaceFileInfo> {
+    signal?.throwIfAborted();
     const { target, path } = await targetFor(input);
-    return { ...await inspectFile(target), workspaceId: input.workspaceId, path };
+    return { ...await inspectFile(target, signal), workspaceId: input.workspaceId, path };
   }
 
   async function resolveAll({ workspaceId, paths, explicit }: WorkspacePathResolveInput) {
@@ -142,13 +143,15 @@ export function createWorkspaceFileService({ registry }: { readonly registry: Wo
       const { target } = await targetFor(input, true);
       return writeFileText(target, input, () => inspect(input));
     },
-    async readText(input) {
+    async readText(input, signal) {
+      signal?.throwIfAborted();
       const { target } = await targetFor(input);
-      return readFileText(target, () => inspect(input));
+      return readFileText(target, () => inspect(input, signal), signal);
     },
-    async readChunk(input) {
+    async readChunk(input, signal) {
+      signal?.throwIfAborted();
       const { target } = await targetFor(input);
-      return readFileChunk(target, input);
+      return readFileChunk(target, input, signal);
     },
     async get(input): Promise<WorkspaceFileTreeReadModel> {
       return { workspaceId: input.workspaceId, nodes: await directory(storedRoot(input.workspaceId), input.path) };

@@ -646,9 +646,9 @@ export interface HostWorkspaceService {
 
 /** Host-owned workspace-relative file tree and mutation adapter. */
 export interface HostWorkspaceFileService {
-  inspect?(input: import("@omp-studio/client-contract").WorkspaceFileTarget): Promise<import("@omp-studio/client-contract").WorkspaceFileInfo>;
-  readText?(input: import("@omp-studio/client-contract").WorkspaceFileTarget): Promise<import("@omp-studio/client-contract").WorkspaceFileText>;
-  readChunk?(input: import("@omp-studio/client-contract").WorkspaceFileChunkInput): Promise<import("@omp-studio/client-contract").WorkspaceFileChunk>;
+  inspect?(input: import("@omp-studio/client-contract").WorkspaceFileTarget, signal?: AbortSignal): Promise<import("@omp-studio/client-contract").WorkspaceFileInfo>;
+  readText?(input: import("@omp-studio/client-contract").WorkspaceFileTarget, signal?: AbortSignal): Promise<import("@omp-studio/client-contract").WorkspaceFileText>;
+  readChunk?(input: import("@omp-studio/client-contract").WorkspaceFileChunkInput, signal?: AbortSignal): Promise<import("@omp-studio/client-contract").WorkspaceFileChunk>;
   /** Classifies path-like transcript text; paths it cannot classify are omitted from the result. */
   resolveAll?(input: import("@omp-studio/client-contract").WorkspacePathResolveInput): Promise<readonly import("@omp-studio/client-contract").WorkspacePathResolution[]>;
   writeText?(input: import("@omp-studio/client-contract").WorkspaceFileWrite): Promise<import("@omp-studio/client-contract").WorkspaceFileSaveResult>;
@@ -661,9 +661,9 @@ export interface HostWorkspaceFileService {
 export interface HostSystemFileService {
   places(): Promise<import("@omp-studio/client-contract").SystemPlaces>;
   list(input: import("@omp-studio/client-contract").SystemListInput): Promise<import("@omp-studio/client-contract").SystemDirectory>;
-  inspect(input: import("@omp-studio/client-contract").SystemFileTarget): Promise<import("@omp-studio/client-contract").SystemFileInfo>;
-  readText(input: import("@omp-studio/client-contract").SystemFileTarget): Promise<import("@omp-studio/client-contract").SystemFileText>;
-  readChunk(input: import("@omp-studio/client-contract").SystemFileChunkInput): Promise<import("@omp-studio/client-contract").WorkspaceFileChunk>;
+  inspect(input: import("@omp-studio/client-contract").SystemFileTarget, signal?: AbortSignal): Promise<import("@omp-studio/client-contract").SystemFileInfo>;
+  readText(input: import("@omp-studio/client-contract").SystemFileTarget, signal?: AbortSignal): Promise<import("@omp-studio/client-contract").SystemFileText>;
+  readChunk(input: import("@omp-studio/client-contract").SystemFileChunkInput, signal?: AbortSignal): Promise<import("@omp-studio/client-contract").WorkspaceFileChunk>;
   /** Absolute-path counterpart of {@link HostWorkspaceFileService.resolveAll}; unclassifiable paths are skipped. */
   resolveAll?(input: Omit<import("@omp-studio/client-contract").WorkspacePathResolveInput, "workspaceId">): Promise<readonly import("@omp-studio/client-contract").WorkspacePathResolution[]>;
   writeText(input: import("@omp-studio/client-contract").SystemFileWrite): Promise<import("@omp-studio/client-contract").SystemFileSaveResult>;

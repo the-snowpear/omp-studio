@@ -63,7 +63,7 @@ function createDynamicPreviewSource(readLanguage: () => "zh" | "en"): FileBrowse
       }
       return base.list(path, showHidden);
     },
-    peek: entry => base.peek(entry),
+    peek: (entry, signal) => base.peek(entry, signal),
     createFolder: (parent, name) => base.createFolder(parent, name),
     rename: (path, name) => base.rename(path, name),
     trashItems: paths => base.trashItems(paths),

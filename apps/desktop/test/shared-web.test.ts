@@ -22,9 +22,17 @@ test("paired devices survive Host restart, transfer control and revoke a live co
     "<!doctype html><title>Workbench</title>",
   );
   let commands = 0;
+  let readStarted!: (signal: AbortSignal) => void;
+  const signalSeen = new Promise<AbortSignal>(resolve => { readStarted = resolve; });
   const host = {
     bootstrap: async () => ({ contractVersion: 2 }),
-    query: async () => ({ ok: true }),
+    query: async (request: { queryName: string }, signal: AbortSignal) => {
+      if (request.queryName === "workspace.file.readText") {
+        readStarted(signal);
+        await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      }
+      return { ok: true };
+    },
     command: async () => {
       commands++;
       return { status: "accepted" };
@@ -92,6 +100,17 @@ test("paired devices survive Host restart, transfer control and revoke a live co
       headers: { ...headers, Origin: server.origin },
       body: JSON.stringify(body),
     });
+  const controller = new AbortController();
+  const flight = fetch(`${server.origin}/api/v1/query`, {
+    method: "POST", headers: first, signal: controller.signal, body: JSON.stringify({ queryName: "workspace.file.readText", input: {} }),
+  });
+  const observed = await signalSeen;
+  assert.ok(observed);
+  const cancelled = new Promise<void>(resolve => observed.addEventListener("abort", () => resolve(), { once: true }));
+  controller.abort();
+  await assert.rejects(flight, { name: "AbortError" });
+  await cancelled;
+  assert.equal(observed.aborted, true);
   const taken = (await (await post(first, "/api/web/control")).json()) as {
     version: string;
     deviceId: string;

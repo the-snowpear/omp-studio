@@ -208,6 +208,10 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   else body = <FileEmpty badge={badge} loading={!error} title={error ? (zh ? "无法在窗口中显示" : "Cannot display in window") : (zh ? "正在读取文件…" : "Loading file…")} detail={error ? (zh ? "可以刷新重试，或下载后用系统应用打开。" : "Try refreshing, or download and open with a system app.") : undefined} />;
 
   const compared = state.comparisons.get(id);
+  const fileError = state.frame && state.error ? state.frame === "write"
+    ? (zh ? "草稿编码后超过传输上限，未写入磁盘。请先复制草稿。" : "Encoded draft exceeds the transfer limit. Nothing was written. Copy your draft first.")
+    : (zh ? "文本编码后超过传输上限，请下载原件或使用外部编辑器。" : "Encoded text exceeds the transfer limit. Download the original or use an external editor.")
+    : state.error;
   const size = formatBytes(resource?.file.size ?? state.file.size);
   return <section ref={pane} className={`file-pane${narrow ? " is-narrow" : ""}`} aria-label={descriptor.title}>
     <FileHeader outsideProject={descriptor.source === "system"} path={relativePath} badge={badge} dirty={state.dirty} readOnly={editable && state.loaded && (!state.file.writable || state.blocked)} demo={preview && marks} git={git}
@@ -215,7 +219,9 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || !!state.write || state.blocked || !!state.external || !state.file.writable, run: () => { void session.save(); } } : null}
       extra={kind === "image" && source ? <ImageHeaderTools url={source} name={name} jpeg={jpeg} view={imageView} onView={setImageView} preview={preview} marks={marks} onNotice={setNotice} /> : null} />
     <FileConflict session={session} state={state} view={id} showDraft={() => changeMode("source")} copy={() => copy(state.text, zh ? "已复制草稿" : "Draft copied")} />
-    {error || state.error ? <div className="file-banner is-error" role="alert"><Icon name="alert-c" extra="sm" /><span>{error || state.error}</span><span className="file-banner-actions"><button className="btn small outline" onClick={refresh}>{zh ? "重试" : "Retry"}</button></span></div> : null}
+    {(error || fileError) && !state.verifying ? <div className="file-banner is-error" role="alert"><Icon name="alert-c" extra="sm" /><span>{error || fileError}</span><span className="file-banner-actions">
+      {state.dirty && <button className="btn small outline" onClick={() => copy(state.text, zh ? "已复制草稿" : "Draft copied")}>{zh ? "复制草稿" : "Copy draft"}</button>}
+      <button className="btn small outline" onClick={refresh}>{zh ? "重试" : "Retry"}</button></span></div> : null}
     <div className="file-content"><Suspense fallback={<FileEmpty badge={badge} loading title={zh ? "正在加载查看器…" : "Loading viewer…"} />}>
       {body}
       {compared ? <section className="file-disk-comparison">

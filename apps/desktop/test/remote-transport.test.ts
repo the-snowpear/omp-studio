@@ -4,6 +4,7 @@ import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { EventEmitter } from "node:events";
 import type { spawn } from "node:child_process";
+import { trafficLane, wireFrame } from "../src/remote/traffic.js";
 import { RemotePeer, REMOTE_PROTOCOL_VERSION } from "../src/remote/wire.js";
 import { SshRemoteTransport } from "../src/remote/transport.js";
 import { getDesktopLanguage, setDesktopLanguage } from "../src/desktop-language-shared.js";
@@ -51,6 +52,61 @@ function fixture(timeout = 30_000) {
   const transport = new SshRemoteTransport(peer);
   return { peer, server, transport };
 }
+
+test("root, context and desktop file reads use bulk slots and leave inspection and control available", async () => {
+  const f = fixture();
+  let started = 0, aborted = 0;
+  f.server.handle(async (method, input, signal) => {
+    if (method === "hello") return {};
+    if (!signal) return "control";
+    started++;
+    await new Promise<void>(resolve => signal.addEventListener("abort", () => { aborted++; resolve(); }, { once: true }));
+    return {};
+  });
+  try {
+    await f.peer.request("hello");
+    for (const source of ["fs", "workspace"]) {
+      for (const op of ["readText", "readChunk", "inspect"]) {
+        const query = { queryName: source + ".file." + op };
+        const lane = op === "inspect" ? "normal" : "bulk";
+        assert.equal(trafficLane("query", query), lane);
+        assert.equal(trafficLane("query", { contextId: "ctx", input: query }), lane);
+        assert.equal(trafficLane("host.call", { action: "query", input: query }), lane);
+      }
+    }
+    const controllers = Array.from({ length: 5 }, () => new AbortController());
+    const pending = controllers.map((controller, index) => {
+      const query = { queryName: "workspace.file.readText", input: {} };
+      const request = index === 1 ? f.peer.request("host.call", { action: "query", input: query }, undefined, controller.signal)
+        : f.peer.request("query", index === 2 ? { contextId: "context", input: query } : query, undefined, controller.signal);
+      return assert.rejects(request, { name: "AbortError" });
+    });
+    assert.equal(await f.peer.request("command", { commandName: "interaction.respond" }), "control");
+    assert.equal(started, 4);
+    controllers.reverse().forEach(controller => controller.abort());
+    await Promise.all(pending);
+    await f.peer.request("ping");
+    assert.equal(started, 4);
+    assert.equal(aborted, 4);
+  } finally { await f.transport.close(); f.server.close(); }
+});
+
+test("frame size is checked after escaping, with explicit file errors on either direction", async () => {
+  const f = fixture();
+  const bytes = 8 * 1024 * 1024;
+  let writes = 0;
+  f.server.handle(async method => {
+    if (method === "command") writes++;
+    return { ok: true, result: { text: String.fromCharCode(1).repeat(bytes) } };
+  });
+  try {
+    assert.ok(wireFrame({ text: "x".repeat(bytes) }).length > bytes);
+    await assert.rejects(f.peer.request("command", { commandName: "fs.file.writeText", input: { text: '"'.repeat(bytes) } }), { reason: "fileFrameTooLarge" });
+    assert.equal(writes, 0);
+    const response = await f.peer.request<{ error: { reason: string } }>("query", { queryName: "workspace.file.readText" });
+    assert.equal(response.error.reason, "fileFrameTooLarge");
+  } finally { await f.transport.close(); f.server.close(); }
+});
 
 test("file bindings follow the installation reported by the handshake, not the authority", async () => {
   const f = fixture();

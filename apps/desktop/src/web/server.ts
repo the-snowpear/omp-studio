@@ -270,9 +270,13 @@ export async function startWebServer(options: WebServerOptions) {
         const workspaceId = query.get("workspaceId")!;
         const filePath = query.get("path")!;
         const system = query.get("source") === "system";
+        const controller = new AbortController();
+        const { signal } = controller;
+        res.once("close", () => { if (!res.writableEnded) controller.abort(); });
         const inspected = system
-          ? await options.host.query({ queryName: "fs.file.inspect", input: { path: filePath } })
-          : await options.host.query({ queryName: "workspace.file.inspect", input: { workspaceId: workspaceId as any, path: filePath } });
+          ? await options.host.query({ queryName: "fs.file.inspect", input: { path: filePath } }, signal)
+          : await options.host.query({ queryName: "workspace.file.inspect", input: { workspaceId: workspaceId as any, path: filePath } }, signal);
+        signal.throwIfAborted();
         if (!inspected.ok) throw new Error(inspected.error.message);
         const file = inspected.result;
         res.writeHead(200, {
@@ -286,17 +290,21 @@ export async function startWebServer(options: WebServerOptions) {
               }
             : {}),
         });
-        for (let offset = 0; offset < file.size; offset += 262144) {
-          if (res.destroyed || !adapter.authorize(req)) break;
+        for (let offset = 0; offset < file.size;) {
+          if (res.destroyed || !adapter.authorize(req)) { res.destroy(); return; }
           const input = { path: filePath, version: file.version, offset, length: Math.min(262144, file.size - offset) };
           const chunk = system
-            ? await options.host.query({ queryName: "fs.file.readChunk", input })
-            : await options.host.query({ queryName: "workspace.file.readChunk", input: { ...input, workspaceId: workspaceId as any } });
+            ? await options.host.query({ queryName: "fs.file.readChunk", input }, signal)
+            : await options.host.query({ queryName: "workspace.file.readChunk", input: { ...input, workspaceId: workspaceId as any } }, signal);
+          signal.throwIfAborted();
           if (!chunk.ok) throw new Error(chunk.error.message);
+          if (chunk.result.bytes === 0) throw new Error(desktopText("文件读取中断，请重新加载", "File read interrupted. Reload and try again."));
+          offset += chunk.result.bytes;
           if (!res.write(Buffer.from(chunk.result.data, "base64")))
             await new Promise<void>((done) => {
-              res.once("drain", done);
-              res.once("close", done);
+              const resume = () => { res.off("close", resume); res.off("drain", resume); done(); };
+              res.once("drain", resume);
+              res.once("close", resume);
             });
         }
         res.end();
@@ -441,6 +449,7 @@ export async function startWebServer(options: WebServerOptions) {
   }
   server.on("request", (req, res) => {
     void handle(req, res).catch((error) => {
+      if (res.destroyed) return;
       if (!res.headersSent)
         sendJson(
           res,

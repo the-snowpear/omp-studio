@@ -47,6 +47,7 @@ export class FileDocument {
   private binding: string | undefined;
   get bindingKey() { return this.binding; }
   private disposed = false;
+  private reads = new Map<number, AbortController>();
   private saving: Promise<void> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private visible = new Set<string>();
@@ -100,6 +101,14 @@ export class FileDocument {
     if (state === previous) return Promise.resolve();
     this.state = state;
     const before = this.current, next = this.current = snapshot(state);
+    if (state.reads !== previous.reads) {
+      for (const [key, read] of previous.reads) {
+        if (state.reads.get(key) !== read && (!("read" in event) || event.read !== read)) {
+          this.reads.get(read.id)?.abort();
+          this.reads.delete(read.id);
+        }
+      }
+    }
     if (previous.revision !== state.revision) {
       const change = event.type === "edit" ? { changes: event.changes, origin: event.origin, revision: state.revision } : { revision: state.revision };
       for (const listener of this.edits) listener(change);
@@ -110,7 +119,12 @@ export class FileDocument {
       for (const listener of this.status) listener();
     }
     if (!effect || this.disposed) return Promise.resolve();
-    return runDocumentEffect({ client: this.client, preview: this.preview, attach: this.attach, state: () => this.state, dispatch: this.dispatch, nextId: this.nextId }, effect);
+    const controller = effect.kind === "write" ? undefined : new AbortController();
+    if (controller) this.reads.set(effect.id, controller);
+    return runDocumentEffect({
+      client: this.client, preview: this.preview, signal: controller?.signal, attach: this.attach,
+      state: () => this.state, dispatch: this.dispatch, nextId: this.nextId,
+    }, effect).finally(() => this.reads.delete(effect.id));
   };
 
   apply(origin: string, revision: number, changes: ChangeSet) {
@@ -165,12 +179,15 @@ export class FileDocument {
     if (visible) this.visible.add(id); else this.visible.delete(id);
     if (this.visible.size && !this.timer && !this.preview) this.timer = setInterval(() => { void this.refresh(); }, 4000);
     if (!this.visible.size && this.timer) { clearInterval(this.timer); this.timer = undefined; }
+    if (!this.visible.size && this.state.reads.size) void this.dispatch({ type: "cancelReads" });
   }
   closeView(id: string) { this.closedViews.add(id); this.hideComparison(id); }
   isViewClosed(id: string) { return this.closedViews.has(id); }
   dispose() {
     this.disposed = true;
     this.connection?.stop();
+    for (const read of this.reads.values()) read.abort();
+    this.reads.clear();
     clearInterval(this.timer);
     this.listeners.clear();
     this.edits.clear();

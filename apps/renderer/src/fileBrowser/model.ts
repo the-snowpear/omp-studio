@@ -74,7 +74,7 @@ export interface FileBrowserSource {
   places(): Promise<FsPlaces>;
   /** `""` 是根层：「此电脑」下的盘符与卷。 */
   list(path: string, showHidden?: boolean): Promise<FsDirectory>;
-  peek(entry: FsEntry): Promise<FsPeek>;
+  peek(entry: FsEntry, signal?: AbortSignal): Promise<FsPeek>;
   createFolder(parent: string, name: string): Promise<string>;
   rename(path: string, name: string): Promise<string>;
   trashItems(paths: readonly string[]): Promise<void>;

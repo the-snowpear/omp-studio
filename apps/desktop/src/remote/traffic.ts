@@ -16,7 +16,7 @@ export type Lane = typeof lanes[number];
 
 const bulkReads = new Set([
   "session.transcript.readPage", "session.transcript.readBlock", "session.transcript.read", "agent.conversation.read",
-  "conversation.image.stage", "workspace.file.read", "fs.file.read", "artifacts.append", "artifacts.readText",
+  "conversation.image.stage", "workspace.file.readText", "fs.file.readText", "workspace.file.readChunk", "fs.file.readChunk", "artifacts.append", "artifacts.readText",
   "terminals.list", "evaluations.rows",
 ]);
 const controls = new Set([
@@ -26,12 +26,16 @@ const controls = new Set([
 ]);
 
 /** Desktop host.call and SSH root/context envelopes share the same policy. */
-export function trafficLane(method: string, raw: unknown): Lane {
+export function trafficOperation(method: string, raw: unknown) {
   const call = raw as { action?: string; input?: unknown; contextId?: string } | null;
   const operation = method === "host.call" ? call?.action : method;
   const request = (method === "host.call" || call?.contextId ? call?.input : raw) as
     { queryName?: string; commandName?: string } | undefined;
-  const name = operation === "query" ? request?.queryName : operation === "command" ? request?.commandName : operation;
+  return operation === "query" ? request?.queryName : operation === "command" ? request?.commandName : operation;
+}
+
+export function trafficLane(method: string, raw: unknown): Lane {
+  const name = trafficOperation(method, raw);
   return name && controls.has(name) ? "control" : name && bulkReads.has(name) ? "bulk" : "normal";
 }
 

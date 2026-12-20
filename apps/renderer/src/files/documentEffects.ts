@@ -7,6 +7,7 @@ import type { DocumentEffect, DocumentEvent, DocumentState } from "./documentRed
 
 type Runner = {
   preview: boolean;
+  signal?: AbortSignal | undefined;
   client: () => Promise<StudioClient>;
   state: () => DocumentState;
   attach: (client: StudioClient) => boolean;
@@ -33,15 +34,16 @@ export async function runDocumentEffect(runner: Runner, effect: DocumentEffect):
     }
     if (state().reads.get(effect.key) !== effect) return;
     if (effect.kind === "inspect" && client) {
-      const info = await inspectFileBackend(client, file);
+      const info = await inspectFileBackend(client, file, runner.signal);
       return dispatch({ type: "observed", read: effect, file: info });
     }
-    const disk = client ? await readFileBackend(client, file) : previewFileText(previewFile(file.path, file.workspaceId, effect.zh), effect.zh);
+    const disk = client ? await readFileBackend(client, file, runner.signal) : previewFileText(previewFile(file.path, file.workspaceId, effect.zh), effect.zh);
     return dispatch({ type: "received", read: effect, disk: file.source ? { ...disk, file: { ...disk.file, source: file.source } } : disk });
   } catch (cause) {
+    const frame = !!cause && typeof cause === "object" && "reason" in cause && cause.reason === "fileFrameTooLarge";
     const error = hostErrorMessage(cause, pickLocale("无法读取或保存文件", "Unable to read or save file"));
     return effect.kind === "write"
-      ? dispatch({ type: "writeFailed", id, checkId: runner.nextId(), error })
-      : dispatch({ type: "readFailed", read: effect, error });
+      ? dispatch({ type: "writeFailed", id, checkId: runner.nextId(), error, frame })
+      : dispatch({ type: "readFailed", read: effect, error, frame });
   }
 }

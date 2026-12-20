@@ -8,7 +8,7 @@ import type {
 export interface WebAdapterHost {
   openContext?(scope: import("@omp-studio/client-contract").ClientContextScope): Promise<import("@omp-studio/client-contract").ClientTransport>;
   bootstrap(): Promise<ClientBootstrap>;
-  query<T extends QueryName>(request: ClientQueryRequest<T>): Promise<ClientQueryResponse<T>>;
+  query<T extends QueryName>(request: ClientQueryRequest<T>, signal?: AbortSignal): Promise<ClientQueryResponse<T>>;
   command<T extends CommandName>(request: ClientCommandRequest<T>): Promise<ClientCommandAccepted<T>>;
   subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void, options?: SubscribeOptions): () => void;
 }
@@ -267,7 +267,18 @@ export class LoopbackWebAdapter {
             }
           : boot);
       }
-      if (path === "/api/v1/query" && req.method === "POST") { const a=this.auth(req, !!this.#options.mobile); if(!a) return json(res,401,{error:"unauthenticated"}); return json(res,200,await this.target(req,a[1]).query(await this.body(req) as ClientQueryRequest)); }
+      if (path === "/api/v1/query" && req.method === "POST") {
+        const auth = this.auth(req, !!this.#options.mobile);
+        if (!auth) return json(res, 401, { error: "unauthenticated" });
+        const controller = new AbortController();
+        res.once("close", () => { if (!res.writableEnded) controller.abort(); });
+        const target = this.target(req, auth[1]);
+        const input = await this.body(req) as ClientQueryRequest;
+        if (controller.signal.aborted) return;
+        const response = await target.query(input, controller.signal);
+        if (!res.destroyed) json(res, 200, response);
+        return;
+      }
       if (path === "/api/v1/command" && req.method === "POST") {
         const a = this.auth(req, true);
         if (!a) return json(res, 401, { error: "unauthenticated" });
@@ -287,6 +298,7 @@ export class LoopbackWebAdapter {
       return json(res,404,{error:"not_found"});
     } catch (e) {
       if (e instanceof Error && "code" in e && e.code === "control_required") return json(res, 409, { error: "control_required", message: e.message });
+      if (res.destroyed) return;
       return json(res,400,{error: e instanceof Error && e.message === "body_too_large" ? "body_too_large" : "bad_request"});
     }
   }

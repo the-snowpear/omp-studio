@@ -6,6 +6,28 @@ import { mkdtemp, readFile, readdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
+test("releasing a lease cancels the in-flight chunk without canceling other consumers", async () => {
+  const signals: AbortSignal[] = [];
+  const resources = new FileResources(() => ({
+    query: async (request: { queryName: string }, signal?: AbortSignal) => {
+      if (request.queryName.endsWith("inspect")) return { ok: true, result: { id: "1", path: "a", size: 1, version: "v1" } };
+      signals.push(signal!);
+      return new Promise((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }));
+    },
+  }) as unknown as Pick<ClientTransport, "query">);
+  const lease = await resources.open({ targetId: "ssh", workspaceId: "ws", path: "a" }, 7);
+  const view = new AbortController();
+  const first = resources.bytes(lease.id, 0, undefined, view.signal).next();
+  const second = resources.bytes(lease.id).next();
+  view.abort();
+  await assert.rejects(first, { name: "AbortError" });
+  assert.equal(signals[1]?.aborted, false);
+  resources.release(lease.id, 7);
+  await assert.rejects(second, { name: "AbortError" });
+  assert.equal(signals.length, 2);
+  resources.dispose();
+});
+
 test("desktop and SSH file URLs stream ranges and retain the originating target", async () => {
   const data = Buffer.from("0123456789abcdefghijklmnopqrstuvwxyz"), targets: (string | null)[] = [];
   const file: WorkspaceFileInfo = { workspaceId: "workspace" as WorkspaceId, id: "same-file", path: "movie.mp4", name: "movie.mp4", version: "one", size: data.length, mime: "video/mp4", writable: true };
