@@ -10,6 +10,7 @@ export interface ParsedPatch {
   rows: readonly PatchRow[];
   marks: PatchMarks;
   headers: ReadonlySet<Change>;
+  originalPath?: string | undefined;
   limited: boolean;
 }
 const MAX_ROWS = 50_000;
@@ -25,6 +26,7 @@ export function patchFor(value: GitDiffReadModel | GitCommitDiffReadModel): Pars
 /** Decode header metadata, side-specific line numbers and gutter marks together. */
 export function parsePatch(patch: string): ParsedPatch {
   const rows: PatchRow[] = [], marks = emptyMarks(), headers = new Set<Change>();
+  let originalPath: string | undefined;
   let oldLine = 0, newLine = 0, inHunk = false, removed = false;
   const inserted: number[] = [];
   const flush = () => {
@@ -56,11 +58,12 @@ export function parsePatch(patch: string): ParsedPatch {
       // A missing terminal newline may sit between the '-' and '+' halves of one edit.
       if (!line.startsWith("\\")) { flush(); inHunk = false; }
     }
+    if (line.startsWith("rename from ")) originalPath = line.slice("rename from ".length);
     if (/^rename (?:from|to) /u.test(line)) headers.add("rename");
     if (/^(?:old|new|new file|deleted file) mode /u.test(line)) headers.add("mode");
     if (/^(?:Binary files |GIT binary patch)/u.test(line)) headers.add("binary");
     rows.push({ kind: "header", text: line });
   }
   flush();
-  return { rows, marks, headers, limited };
+  return { rows, marks, headers, originalPath, limited };
 }

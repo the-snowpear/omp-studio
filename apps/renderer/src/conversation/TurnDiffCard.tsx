@@ -120,6 +120,8 @@ export function TurnDiffCard({
         >
           <Icon name="chevron-r" extra="sm turn-diff-chev" />
           <span className="turn-diff-count">{countLabel}</span>
+          <span className="chip gray xs">{zh ? "本轮 Agent" : "Agent turn"}</span>
+          {files.some(file => file.linesUnknown) && <ChangeCountHint file={{ linesUnknown: true }} />}
           {add || del ? (
             <span className="turn-diff-stats" aria-hidden="true">
               {add ? <span className="add">+{add}</span> : null}

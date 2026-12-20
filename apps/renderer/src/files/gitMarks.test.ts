@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parsePatchMarks } from "./gitMarks";
+import { ChangeSet, Text } from "@codemirror/state";
+import { draftMarks, parsePatchMarks } from "./gitMarks";
 
 describe("parsePatchMarks", () => {
   it("separates added, modified and deleted lines on the working-tree side", () => {
@@ -27,6 +28,11 @@ describe("parsePatchMarks", () => {
     expect(parsePatchMarks(patch)).toEqual({ added: [22], modified: [2, 3], deleted: [5], additions: 3, deletions: 3 });
   });
 
+  it("moves late gutter marks over edits made before a diff arrives", () => {
+    const base = Text.of(["first", "second"]), mapping = ChangeSet.of({ from: 0, insert: "x\ny\n" }, base.length);
+    const marks = parsePatchMarks("@@ -1 +1,2 @@\n first\n+second");
+    expect(draftMarks(marks, { base, draft: mapping.apply(base), mapping }).added).toEqual([4]);
+  });
   it("anchors a deletion at the top of the file to line 1", () => {
     expect(parsePatchMarks("@@ -1,2 +1,1 @@\n-gone\n kept\n").deleted).toEqual([1]);
   });

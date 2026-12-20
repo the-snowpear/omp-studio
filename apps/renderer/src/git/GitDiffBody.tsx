@@ -27,6 +27,6 @@ export function GitDiffBody({ diff, split, untracked }: {
   return <>
     {parsed.headers.has("rename") && <div className="diff-head-row">{zh ? "文件已改名" : "File renamed"}</div>}
     {parsed.headers.has("mode") && <div className="diff-head-row">{zh ? "文件模式变更" : "File mode changed"}</div>}
-    <GitPatch parsed={parsed} split={split} />
+    <GitPatch path={diff.path} parsed={parsed} split={split} />
   </>;
 }

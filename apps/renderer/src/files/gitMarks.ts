@@ -5,6 +5,15 @@ import { parsePatch, type PatchMarks } from "../git/parsePatch";
 export { EMPTY_MARKS, type PatchMarks } from "../git/parsePatch";
 export const parsePatchMarks = (patch: string) => parsePatch(patch).marks;
 
+/** A patch may arrive after the user has started typing. Anchor it against the disk baseline. */
+export function draftMarks(marks: PatchMarks, { base, draft, mapping }: Pick<import("./documentReducer").DocumentState, "base" | "draft" | "mapping">): PatchMarks {
+  const map = (lines: number[]) => lines.flatMap(number => {
+    if (number < 1 || number > base.lines) return [];
+    return [draft.lineAt(mapping.mapPos(base.line(number).from, 1)).number];
+  });
+  return { ...marks, added: map(marks.added), modified: map(marks.modified), deleted: map(marks.deleted) };
+}
+
 class GitMarker extends GutterMarker {
   constructor(readonly kind: "added" | "modified" | "deleted") { super(); }
   override eq(other: GitMarker) { return other.kind === this.kind; }

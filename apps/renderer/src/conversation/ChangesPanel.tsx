@@ -1,7 +1,7 @@
 import { DiffLine, DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
 export { DiffLine, DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChunkedRows } from "./textChunks";
+import { ReviewRows } from "../review/ReviewRows";
 import { GIT_STATUS_META, gitStatusLabel, type TreeGitStatus } from "../git/treeStatus";
 import { Icon } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
@@ -105,17 +105,7 @@ function FileDiff({ file, split, bare = false }: { file: ChangesDiffFile; split:
                 {hunk.sourcePath ? <code>{hunk.sourcePath} → {file.file}</code>
                   : resolvedLanguage === "zh" ? "文件已移动" : "File moved"}
               </div>}
-              <ChunkedRows
-                count={hunk.lines.length}
-                chunkClassName="cv-chunk-rows"
-                renderRow={(lineIndex) => (
-                  <DiffLine
-                    key={`${file.file}-${hunkIndex}-${lineIndex}`}
-                    line={hunk.lines[lineIndex]!}
-                    split={split}
-                  />
-                )}
-              />
+              <ReviewRows rows={hunk.lines} split={split} path={file.file} originalPath={hunk.sourcePath} />
             </div>
           ))
         )}
@@ -218,6 +208,7 @@ export function ChangesPanel({
   return (
     <div className={`changes-panel${wide ? " is-wide" : ""}`} ref={rootRef}>
       <div className="ch-toolbar">
+        <span className="chip gray xs">{resolvedLanguage === "zh" ? "Agent 变更" : "Agent changes"}</span>
         <TurnPicker turns={turns} turnId={turnId} onTurnChange={onTurnChange} />
         {demo === true && marks ? <span className="chip gray xs">{t("common.demo")}</span> : null}
         <span className="spacer" />

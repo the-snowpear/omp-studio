@@ -20,6 +20,7 @@ import type { FileDocument } from "./fileDocuments";
 import type { FileViewerActions } from "./fileActions";
 import { DEFAULT_EDITOR_PREFS, useEditorDisplayPrefs } from "./filePreferences";
 import { FileHeader, MOD_KEY, type FileMenuEntry, type FileModeOption, type FileTool } from "./FileHeader";
+import { ProjectLanguages } from "../languages/associations";
 import { languageName } from "../languages/catalog";
 import { useFileLanguage, type SyntaxStatus } from "./fileLanguage";
 import { FileLanguageMenu } from "./FileLanguageMenu";
@@ -123,7 +124,11 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     setLanguageOpen(false);
     controller.current?.focus();
   };
-  const changeMode = (next: FileViewMode) => { setMode(next); onViewState({ mode: next }); };
+  const changeMode = (next: FileViewMode) => {
+    if (next !== "source" && state.comparisons.has(id)) session.hideComparison(id);
+    setMode(next);
+    onViewState({ mode: next });
+  };
   useEffect(() => {
     if (descriptor.line !== undefined) setMode("source");
     else if (kind === "markdown" && descriptor.fragment) { setInvalidPosition(false); setMode("preview"); }
@@ -219,7 +224,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const markdown = active && state.loaded && kind === "markdown" && (view === "preview" || view === "split")
     ? <MarkdownSource descriptor={descriptor} draft={state.draft} preview={preview} onEdit={() => changeMode("source")} /> : null;
   const editor = (onScrollRatio?: (ratio: number) => void) => state.loaded
-    ? <TextEditor viewId={id} session={session} visible={active} syntax={language ?? null} retrySyntax={syntaxRetry} descriptor={descriptor} onViewState={onViewState} readOnly={!state.file.writable || state.blocked} wrap={prefs.wrap} fontSize={prefs.fontSize} gitMarks={gitMarks} commands={commands} onScrollRatio={onScrollRatio} />
+    ? <TextEditor viewId={id} session={session} visible={active} syntax={language ?? null} retrySyntax={syntaxRetry} descriptor={descriptor} onViewState={onViewState} readOnly={!state.file.writable || state.blocked} wrap={prefs.wrap} fontSize={prefs.fontSize} gitMarks={state.external ? EMPTY_MARKS : gitMarks} commands={commands} onScrollRatio={onScrollRatio} />
     : <FileEmpty badge={badge} loading={state.loading} title={state.loading ? (zh ? "正在读取文本…" : "Loading text…") : (zh ? "无法读取此文件" : "Unable to read this file")} />;
 
   let body: ReactNode;
@@ -235,7 +240,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     </div>
     <div className={`file-diff-body diff-scroll${splitDiff ? " diff-split" : ""}`}>
       {review.kind === "failed" ? <DiffFailure cause={review.cause} retry={() => setReload(value => value + 1)} />
-        : diff ? <GitDiffBody diff={diff} split={splitDiff} /> : <div className="empty">{review.kind === "unavailable"
+        : diff ? <ProjectLanguages scope={decision.scope} insensitive={insensitive}><GitDiffBody diff={diff} split={splitDiff} /></ProjectLanguages> : <div className="empty">{review.kind === "unavailable"
           ? (zh ? "此位置没有可用的 Git 仓库。" : "No Git repository available for this location.") : t("git.readingDiff")}</div>}
     </div>
   </div>;
@@ -281,9 +286,13 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       {state.dirty && <button className="btn small outline" onClick={() => copy(state.text, zh ? "已复制草稿" : "Draft copied")}>{zh ? "复制草稿" : "Copy draft"}</button>}
       <button className="btn small outline" onClick={refresh}>{zh ? "重试" : "Retry"}</button></span></div> : null}
     <div className="file-content"><Suspense fallback={<FileEmpty badge={badge} loading title={zh ? "正在加载查看器…" : "Loading viewer…"} />}>
-      {body}
+      {view === "source" ? <section className="file-compare-draft">
+        {compared && <header><span><Icon name="code" extra="sm" />{zh ? "我的草稿" : "My draft"}</span><code>r{state.revision}</code></header>}
+        {body}
+      </section> : body}
       {compared ? <section className="file-disk-comparison">
         <header><span><Icon name="lock" extra="sm" />{zh ? "磁盘快照（只读）" : "Disk snapshot (read-only)"}</span>
+          <code title={compared.file.version}>{compared.file.version}</code>
           <button className="icon-btn" aria-label={zh ? "关闭比较" : "Close comparison"} data-tip={zh ? "关闭比较" : "Close comparison"} onClick={() => session.hideComparison(id)}><Icon name="x" extra="sm" /></button>
         </header>
         <TextEditor descriptor={descriptor} visible={active} syntax={language ?? null} value={compared.text} readOnly wrap={prefs.wrap} fontSize={prefs.fontSize} />
