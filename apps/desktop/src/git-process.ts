@@ -35,6 +35,7 @@ export class HostProcessError extends Error {
     readonly stdout: string,
     readonly stderr: string,
     readonly kind: "exit" | "timeout" | "overflow" | "cancelled" | "unavailable" = "exit",
+    readonly stream?: "stdout" | "stderr",
   ) {
     super(message);
     this.name = "HostProcessError";
@@ -145,18 +146,18 @@ export class HostProcessRunner {
     const stderr: Buffer[] = [];
     let stdoutBytes = 0;
     let stderrBytes = 0;
-    let overflow = false;
+    let overflow: "stdout" | "stderr" | undefined;
     child.stdin.on("error", () => { /* early child exit can close stdin before end() */ });
     child.stdout.on("error", () => { /* close/error is handled by the child lifecycle */ });
     child.stderr.on("error", () => { /* close/error is handled by the child lifecycle */ });
     child.stdout.on("data", (chunk: Buffer) => {
       stdoutBytes += chunk.byteLength;
-      if (stdoutBytes > outputLimit) { overflow = true; killTree(child); return; }
+      if (stdoutBytes > outputLimit) { overflow ??= "stdout"; killTree(child); return; }
       stdout.push(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderrBytes += chunk.byteLength;
-      if (stderrBytes > outputLimit) { overflow = true; killTree(child); return; }
+      if (stderrBytes > outputLimit) { overflow ??= "stderr"; killTree(child); return; }
       stderr.push(chunk);
     });
     let timedOut = false;
@@ -171,7 +172,7 @@ export class HostProcessRunner {
           const err = Buffer.concat(stderr).toString("utf8");
           const exitCode = code ?? -1;
           if (overflow) {
-            reject(new HostProcessError("process output exceeded the safe limit", code, out, safeTail(err), "overflow"));
+            reject(new HostProcessError("process output exceeded the safe limit", code, out, safeTail(err), "overflow", overflow));
           } else if (options.requestId !== undefined && this.#cancelled.has(options.requestId)) {
             reject(new HostProcessError("process cancelled", code, out, safeTail(err), "cancelled"));
           } else if (timedOut) {

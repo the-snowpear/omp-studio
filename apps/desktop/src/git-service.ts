@@ -31,6 +31,7 @@ import type {
 import type { HostGitService } from "@omp-studio/host-client-api";
 import type { StoredWorkspace, WorkspaceRegistry } from "@omp-studio/studio-host";
 
+import { desktopText } from "./desktop-language-shared.js";
 import { GitWriteQueue, HostProcessError, HostProcessRunner } from "./git-process.js";
 import { LOG_PRETTY_FORMAT, parseLogRecords, parseNameStatus, sanitizeLogText } from "./git-log.js";
 
@@ -785,13 +786,28 @@ export class DesktopGitService implements HostGitService {
     return `rev_${hash.digest("hex").slice(0, 24)}`;
   }
 
+  async #patch(cwd: string, args: string[]) {
+    try {
+      const { stdout: patch } = await this.#runner.run({ command: "git", args, cwd, domain: "git", readOnly: true, outputLimit: DIFF_LIMIT });
+      return { patch, binary: /^(?:Binary files .* differ|GIT binary patch)$/mu.test(patch), truncated: false };
+    } catch (error) {
+      if (error instanceof HostProcessError && error.kind === "overflow" && error.stream === "stdout") {
+        throw { code: "INTERNAL_ERROR", reason: "diffTooLarge",
+          message: desktopText("补丁超过 2 MiB，请在外部 Git 工具中查看。", "Patch exceeds 2 MiB. Open it in an external Git client.") } satisfies ClientError;
+      }
+      throw displayError(error, cwd);
+    }
+  }
+
   async diff(input: { readonly workspaceId: WorkspaceId; readonly path: string; readonly target: "working" | "staged" }): Promise<GitDiffReadModel> {
     const identity = await this.#identity(input.workspaceId);
     const path = normalizeRelativePath(input.path);
     const args = ["diff", "--no-ext-diff", "--no-color", "--unified=3", ...(input.target === "staged" ? ["--cached"] : []), "--", literalPathspec(path)];
-    const result = await this.#git(identity.cwd, args, { readOnly: true, outputLimit: DIFF_LIMIT + 1 });
-    const patch = result.stdout.slice(0, DIFF_LIMIT);
-    return { workspaceId: input.workspaceId, path, target: input.target, patch, binary: /Binary files|GIT binary patch/u.test(patch), truncated: result.stdout.length > DIFF_LIMIT, revision: opaqueId("rev", result.stdout) };
+    const result = await this.#patch(identity.cwd, args);
+    const untracked = !result.patch && input.target === "working" &&
+      Boolean((await this.#git(identity.cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--", literalPathspec(path)], { readOnly: true })).stdout);
+    return { workspaceId: input.workspaceId, path, target: input.target, ...result, ...(untracked ? { untracked } : {}),
+      revision: opaqueId("rev", result.patch) };
   }
 
   async branches(input: { readonly workspaceId: WorkspaceId }): Promise<GitBranchListReadModel> {
@@ -968,9 +984,8 @@ export class DesktopGitService implements HostGitService {
     const identity = await this.#identity(input.workspaceId);
     const oid = assertRef(input.oid);
     const path = normalizeRelativePath(input.path);
-    const result = await this.#git(identity.cwd, ["show", "--no-ext-diff", "--no-color", "--unified=3", "--format=", "--first-parent", oid, "--", literalPathspec(path)], { readOnly: true, outputLimit: DIFF_LIMIT + 1 });
-    const patch = result.stdout.slice(0, DIFF_LIMIT);
-    return { workspaceId: input.workspaceId, oid, path, patch, binary: /Binary files|GIT binary patch/u.test(patch), truncated: result.stdout.length > DIFF_LIMIT };
+    const result = await this.#patch(identity.cwd, ["show", "--no-ext-diff", "--no-color", "--unified=3", "--format=", "--first-parent", oid, "--", literalPathspec(path)]);
+    return { workspaceId: input.workspaceId, oid, path, ...result };
   }
 
   async #assertRevision(workspaceId: WorkspaceId, expected: string): Promise<void> {

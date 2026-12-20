@@ -867,7 +867,8 @@ export function isClientError(value: unknown): value is ClientError {
  */
 export function toClientError(error: unknown, fallbackCode: ClientErrorCode = "INTERNAL_ERROR"): ClientError {
   if (isClientError(error)) {
-    return { code: error.code, message: error.message };
+    return { code: error.code, message: error.message,
+      ...(error.reason === "diffTooLarge" || error.reason === "fileFrameTooLarge" ? { reason: error.reason } : {}) };
   }
   if (error instanceof StudioHostError) {
     return mapStudioHostError(error);
