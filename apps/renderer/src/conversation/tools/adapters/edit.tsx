@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { languageFromFilePath } from "../../../highlight/toolCodeHighlight";
+import { usePathLanguage } from "../../../highlight/toolCodeHighlight";
 import { useI18n } from "../../../i18n";
 import { jsonRecord, jsonString } from "../../conversationViewModel";
 import { toolFilePath } from "../../filePathMeta";
@@ -13,6 +13,7 @@ import { ToolDiagnostics } from "../ToolOutputMetaFooter";
 function Diff({ path, rows, singleGutter = true, skipInline = false }: {
   path?: string | undefined; rows: readonly EditDiffRow[]; singleGutter?: boolean; skipInline?: boolean;
 }) {
+  const languageFromFilePath = usePathLanguage();
   return rows.length ? <DiffRowsView {...capRows(rows)} singleGutter={singleGutter}
     skipInline={skipInline} language={languageFromFilePath(path)} /> : null;
 }

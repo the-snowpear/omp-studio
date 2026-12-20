@@ -35,7 +35,7 @@ export type FilePanelId = `file-view:${string}`;
 export const isFilePanelId = (id: string): id is FilePanelId => id.startsWith("file-view:");
 export type FilePanelDescriptor = { installation?: string; source?: "system"; targetId: string | null; workspaceId: string; path: string; fileId: string; title: string; scope: "conversation" | "workspace"; line?: number | undefined; column?: number | undefined; endLine?: number | undefined; endColumn?: number | undefined; fragment?: string | undefined; jump?: number; page?: number; scroll?: number; mode?: FileViewMode; time?: number };
 /** `preview` renders Markdown or the CSV grid; `split` is Markdown source beside its preview; `diff` is the working-tree patch. */
-export type FileViewMode = "preview" | "source" | "split" | "diff";
+export type FileViewMode = "preview" | "source" | "split" | "diff" | "highlight";
 export type PanelId = FixedPanelId | ScopedPanelId | AgentPanelId | BrowserPagePanelId | ConversationPanelId | FilePanelId | DiagramPanelId | TanPanelId;
 export const isAgentPanelId = (id: string): id is AgentPanelId => id.startsWith("agent-detail:");
 export const isBrowserPagePanelId = (id: string): id is BrowserPagePanelId => id.startsWith("browser-page:");

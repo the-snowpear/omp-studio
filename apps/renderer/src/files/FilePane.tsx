@@ -21,6 +21,9 @@ import type { FileDocument } from "./fileDocuments";
 import type { FileViewerActions } from "./fileActions";
 import { DEFAULT_EDITOR_PREFS, useEditorDisplayPrefs } from "./filePreferences";
 import { FileHeader, MOD_KEY, type FileMenuEntry, type FileModeOption, type FileTool } from "./FileHeader";
+import { languageName } from "../languages/catalog";
+import { useFileLanguage, type SyntaxStatus } from "./fileLanguage";
+import { FileLanguageMenu } from "./FileLanguageMenu";
 import { FileConflict } from "./FileConflict";
 import { FileStatusBar } from "./FileStatusBar";
 import { ImageHeaderTools, ImagePane, useImageView } from "./ImagePane";
@@ -28,6 +31,7 @@ import type { EditorCommands, EditorController, EditorCursor } from "./FileTextE
 import { OfficePane } from "./OfficePane";
 import { MARKDOWN_SPLIT_MIN_WIDTH, markdownModes, revealMarkdownFragment, useMarkdownScroll } from "./markdownView";
 
+const HighlightedSource = lazy(() => import("./HighlightedSource").then(module => ({ default: module.HighlightedSource })));
 const TextEditor = lazy(() => import("./FileTextEditor"));
 const PdfPane = lazy(() => import("./PdfPane"));
 const SpreadsheetPane = lazy(() => import("./SpreadsheetPane"));
@@ -36,6 +40,13 @@ const NARROW_WIDTH = 560;
 export default function FilePane({ id, descriptor, session, visible, onSettings, onViewState, actions }: { id: string; descriptor: FilePanelDescriptor; session: FileDocument; visible: boolean; onSettings: () => void; onViewState: (patch: Partial<FilePanelDescriptor>) => void; actions?: FileViewerActions | undefined }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot), { preview, marks } = usePreviewMode();
   const { t, resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh", surface = useSurfaceDocument();
+  const { inventory } = useExecutionTarget();
+  const insensitive = descriptor.targetId ? inventory.statuses?.find(status => status.id === descriptor.targetId)?.platform === "win32"
+    : !globalThis.OMP_STUDIO_WEB_ENTRY && navigator.platform.startsWith("Win");
+  const decision = useFileLanguage(session, state, insensitive);
+  const { language } = decision;
+  const [languageOpen, setLanguageOpen] = useState(false);
+  const [syntaxStatus, setSyntaxStatus] = useState<SyntaxStatus>("none"), [syntaxRetry, retrySyntax] = useState(0);
   const kind = fileKind(descriptor.path), editable = textEditable(descriptor.path), badge = fileBadge(descriptor.path, zh);
   const surfaceVisible = useSyncExternalStore(useCallback(notify => { surface.addEventListener("visibilitychange", notify); return () => surface.removeEventListener("visibilitychange", notify); }, [surface]), useCallback(() => surface.visibilityState !== "hidden", [surface]));
   const active = visible && surfaceVisible, needsResource = !editable || (kind === "spreadsheet" && !state.loaded && Boolean(state.error));
@@ -90,9 +101,22 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const hasDiff = descriptor.source !== "system" && (review.kind === "ready" || review.kind === "failed" || mode === "diff");
   const narrow = width < NARROW_WIDTH, canSplit = kind === "markdown" && width >= MARKDOWN_SPLIT_MIN_WIDTH;
   const fallback: FileViewMode = kind === "markdown" || kind === "spreadsheet" ? "preview" : "source";
+  const onlyHighlight = editable && state.loaded && !language?.codeMirror && language?.shiki;
   const view: FileViewMode = mode === "diff" && hasDiff ? "diff" : !editable ? "preview" :
+    mode === "highlight" ? (onlyHighlight ? "highlight" : "source") :
     mode === "split" ? (canSplit ? "split" : "preview") : kind === "text" ? "source" : mode === "diff" ? fallback : mode;
   const showsEditor = editable && state.loaded && (view === "source" || view === "split");
+  const languageLabel = !editable ? badge.label : [
+    decision.reason === "ambiguous" ? (zh ? "选择语言" : "Choose language") : languageName(language, zh),
+    onlyHighlight ? (zh ? "仅只读着色" : "Read-only highlight") : !showsEditor ? undefined
+      : syntaxStatus === "loading" ? (zh ? "语法加载中" : "Loading syntax")
+      : syntaxStatus === "failed" ? (zh ? "语法加载失败" : "Syntax failed")
+      : syntaxStatus === "overBudget" ? (zh ? "超出着色范围" : "Highlight limit") : undefined,
+  ].filter(Boolean).join(" · ");
+  const closeLanguages = () => {
+    setLanguageOpen(false);
+    controller.current?.focus();
+  };
   const changeMode = (next: FileViewMode) => { setMode(next); onViewState({ mode: next }); };
   useEffect(() => {
     if (descriptor.line !== undefined) setMode("source");
@@ -108,6 +132,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       : kind === "markdown" ? markdownModes(zh, canSplit)
       : kind === "spreadsheet" ? [{ id: "preview", label: zh ? "表格" : "Table", icon: "table" }, { id: "source", label: zh ? "源码" : "Source", icon: "code" }] as FileModeOption[]
       : [{ id: "source", label: zh ? "编辑" : "Edit", icon: "code" }] as FileModeOption[]),
+    ...(onlyHighlight ? [{ id: "highlight", label: zh ? "只读着色" : "Read-only highlight", icon: "eye" }] as FileModeOption[] : []),
     ...(hasDiff ? [{ id: "diff", label: "Diff", icon: "diff" }] as FileModeOption[] : []),
   ];
 
@@ -128,7 +153,6 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       setNotice(lines ? (zh ? `已添加第 ${lines[0] === lines[1] ? lines[0] : `${lines[0]}–${lines[1]}`} 行到对话` : `Added ${lines[0] === lines[1] ? `line ${lines[0]}` : `lines ${lines[0]}–${lines[1]}`} to conversation`) : (zh ? "已添加到对话" : "Added to conversation"));
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
   };
-  const { inventory } = useExecutionTarget();
   const wsl = inventory.profiles.some(profile => profile.id === descriptor.targetId && profile.kind === "wsl");
   const desktopReason = preview ? (zh ? "预览演示中不可用" : "Unavailable in preview demo") : descriptor.targetId && (!wsl || descriptor.source === "system") ? (zh ? "远程文件请先下载，再用本机应用打开" : "Download remote files before opening with a local app") : !actions || !globalThis.ompStudioChrome?.openFile ? (zh ? "仅桌面工作台可用" : "Available in desktop app only") : undefined;
   const shell = (action: FileMenuAction) => {
@@ -142,6 +166,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   };
   const refresh = () => { if (editable && !state.dirty && !state.write) void session.load(false, previewLocale); else void session.refresh(); setReload(value => value + 1); };
   const commands: EditorCommands = {
+    onSyntax: setSyntaxStatus,
     onNavigation: exact => {
       setInvalidPosition(!exact);
       if (exact && state.dirty) setNotice(zh ? "草稿有未保存的修改，引用行号可能已偏移。" : "Unsaved edits may have shifted the referenced lines.");
@@ -156,6 +181,8 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     { id: "refresh", icon: "refresh", tip: zh ? "从磁盘刷新" : "Reload from disk", run: refresh },
   ];
   const menu: FileMenuEntry[] = [
+    ...(editable && state.loaded ? [{ kind: "item", id: "language", icon: "code",
+      label: (zh ? "选择语言 · " : "Language · ") + languageLabel, run: () => setLanguageOpen(true) }] as FileMenuEntry[] : []),
     ...(narrow ? [
       ...(showsEditor ? [{ kind: "item", id: "search", label: zh ? "查找 / 替换" : "Find / Replace", icon: "search", kbd: `${MOD_KEY} F`, run: () => controller.current?.search() }, { kind: "item", id: "wrap", label: prefs.wrap ? (zh ? "关闭自动换行" : "Disable word wrap") : (zh ? "自动换行" : "Word wrap"), icon: "wrap", kbd: "Alt Z", run: toggleWrap }] as FileMenuEntry[] : []),
       { kind: "item", id: "refresh", label: zh ? "从磁盘刷新" : "Reload from disk", icon: "refresh", run: refresh }, { kind: "sep", id: "s0" },
@@ -186,11 +213,12 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const markdown = useMemo(() => <FileDocumentContext.Provider value={{ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, basePath: descriptor.path, preview, ...(descriptor.source ? { source: descriptor.source } : {}) }}><ContentView preset="file-preview" text={state.text} /></FileDocumentContext.Provider>,
     [state.text, descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, preview]);
   const editor = (onScrollRatio?: (ratio: number) => void) => state.loaded
-    ? <TextEditor viewId={id} session={session} descriptor={descriptor} onViewState={onViewState} readOnly={!state.file.writable || state.blocked} wrap={prefs.wrap} fontSize={prefs.fontSize} gitMarks={gitMarks} commands={commands} onScrollRatio={onScrollRatio} />
+    ? <TextEditor viewId={id} session={session} visible={active} syntax={language ?? null} retrySyntax={syntaxRetry} descriptor={descriptor} onViewState={onViewState} readOnly={!state.file.writable || state.blocked} wrap={prefs.wrap} fontSize={prefs.fontSize} gitMarks={gitMarks} commands={commands} onScrollRatio={onScrollRatio} />
     : <FileEmpty badge={badge} loading={state.loading} title={state.loading ? (zh ? "正在读取文本…" : "Loading text…") : (zh ? "无法读取此文件" : "Unable to read this file")} />;
 
   let body: ReactNode;
-  if (!visible && (view === "preview" || view === "diff")) body = null;
+  if (!active && view === "highlight" || !visible && (view === "preview" || view === "diff")) body = null;
+  else if (view === "highlight" && onlyHighlight) body = <HighlightedSource state={state} grammar={onlyHighlight} wrap={prefs.wrap} fontSize={prefs.fontSize} />;
   else if (view === "diff") body = <div className="file-diff">
     <div className="file-subbar">
       <span className="file-subbar-title"><Icon name="diff" extra="sm" />{zh ? "暂存区 → 磁盘" : "Index → Working tree"}</span>
@@ -226,6 +254,10 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       modes={modes} mode={view} onMode={changeMode} tools={tools} menu={menu} onCopyPath={() => copy(relativePath, descriptor.source === "system" ? (zh ? "已复制路径" : "Copied path") : (zh ? "已复制相对路径" : "Copied relative path"))}
       save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || !!state.write || state.blocked || !!state.external || !state.file.writable, run: () => { void session.save(); } } : null}
       extra={kind === "image" && source ? <ImageHeaderTools url={source} name={name} jpeg={jpeg} view={imageView} onView={setImageView} preview={preview} marks={marks} onNotice={setNotice} /> : null} />
+    {showsEditor && syntaxStatus === "failed" && <div className="file-banner" role="status">
+      <Icon name="alert" extra="sm" /><span>{zh ? "语法加载失败，仍可编辑原文。" : "Syntax failed to load. Plain text editing is still available."}</span>
+      <button className="btn small outline" onClick={() => retrySyntax(value => value + 1)}>{zh ? "重试" : "Retry"}</button>
+    </div>}
     {invalidPosition && <div className="file-banner" role="status"><Icon name="alert" extra="sm" />
       <span>{zh ? "引用范围超出当前文本或顺序有误，无法准确定位。" : "The referenced range is outside this text or reversed."}</span>
       <button className="icon-btn" aria-label={zh ? "关闭提示" : "Dismiss"} onClick={() => setInvalidPosition(false)}><Icon name="x" extra="sm" /></button>
@@ -240,13 +272,20 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
         <header><span><Icon name="lock" extra="sm" />{zh ? "磁盘快照（只读）" : "Disk snapshot (read-only)"}</span>
           <button className="icon-btn" aria-label={zh ? "关闭比较" : "Close comparison"} data-tip={zh ? "关闭比较" : "Close comparison"} onClick={() => session.hideComparison(id)}><Icon name="x" extra="sm" /></button>
         </header>
-        <TextEditor descriptor={descriptor} value={compared.text} readOnly wrap={prefs.wrap} fontSize={prefs.fontSize} />
+        <TextEditor descriptor={descriptor} visible={active} syntax={language ?? null} value={compared.text} readOnly wrap={prefs.wrap} fontSize={prefs.fontSize} />
       </section> : null}
     </Suspense>{notice ? <div className="file-toast" role="status"><Icon name="check" extra="sm" />{notice}</div> : null}</div>
-    <FileStatusBar cursor={showsEditor ? cursor : null} onGoto={() => controller.current?.gotoLine()} git={editable ? git : null} language={badge.label}
+    <FileStatusBar cursor={showsEditor ? cursor : null} onGoto={() => controller.current?.gotoLine()} git={editable ? git : null} language={languageLabel} onLanguage={editable && state.loaded ? () => setLanguageOpen(true) : undefined}
       format={editable && state.loaded ? state.format : undefined} size={size} extra={info && !editable ? <span className="file-status-item">{info}</span> : null}
       fontSize={showsEditor ? prefs.fontSize : undefined} defaultFontSize={DEFAULT_EDITOR_PREFS.fontSize} onResetFont={() => setFont(null)}
       saved={editable && state.loaded ? state.verifying ? "verifying" : state.saving ? "saving" : state.dirty ? "dirty" : "saved" : undefined} />
+    {active && languageOpen && <FileLanguageMenu key={decision.scope ?? "temporary"} path={relativePath} decision={decision}
+      onClose={closeLanguages} onChoose={id => { session.setLanguage(id); closeLanguages(); }}
+      onSaved={(persisted, removed) => {
+        session.setLanguage(); closeLanguages();
+        setNotice(!persisted && !preview ? (zh ? "无法持久保存，关联仅在本次会话生效。" : "Storage unavailable. Change applies to this session only.")
+          : removed ? (zh ? "已移除项目关联" : "Project association removed") : (zh ? "已更新项目关联" : "Project association updated"));
+      }} />}
   </section>;
 }
 

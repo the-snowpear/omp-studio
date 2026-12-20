@@ -4,6 +4,8 @@ import { EditorView, keymap, showTooltip, type Tooltip } from "@codemirror/view"
 import { gotoLine, openSearchPanel } from "@codemirror/search";
 import { editorRange } from "./references";
 import { resolveLanguage } from "../languages/resolve";
+import type { Language } from "../languages/catalog";
+import type { SyntaxStatus } from "./fileLanguage";
 import { editorSyntax } from "../languages/editorSyntax";
 import { coreEditorExtensions } from "../structured-editor/extensions";
 import type { FileDocument } from "./fileDocuments";
@@ -25,6 +27,7 @@ export interface EditorCommands {
   onAddSelection?: (selection: { text: string; from: number; to: number }) => void;
   onCopy?: (text: string) => void;
   onNavigation?: (exact: boolean) => void;
+  onSyntax?: (status: SyntaxStatus) => void;
 }
 
 const editorStates = new WeakMap<FileDocument, Map<string, { state: EditorState; navigation?: string | undefined }>>();
@@ -43,12 +46,15 @@ const searchPhrases = {
   "replace all": "全部替换", close: "关闭", "current match": "当前匹配", "on line": "所在行",
   "replaced match on line $": "已替换第 $ 行的匹配项", "replaced $ matches": "已替换 $ 个匹配项",
 };
-export default function FileTextEditor({ session, descriptor, onViewState, readOnly = false, value, onChange, onSave, label, viewId = "default", wrap = true, fontSize, gitMarks, commands, onScrollRatio, displayExtension }: EditorSource & {
+export default function FileTextEditor({ session, descriptor, onViewState, readOnly = false, value, onChange, onSave, label, viewId = "default", wrap = true, fontSize, gitMarks, commands, onScrollRatio, displayExtension, syntax, retrySyntax, visible = true }: EditorSource & {
   descriptor: Pick<FilePanelDescriptor, "path" | "line" | "column" | "endLine" | "endColumn" | "jump" | "scroll">; onViewState?: (patch: Partial<FilePanelDescriptor>) => void; readOnly?: boolean; label?: string; viewId?: string;
   wrap?: boolean; fontSize?: number | undefined; gitMarks?: PatchMarks | undefined; commands?: EditorCommands | undefined;
   /** Split view: reports the proportional scroll position so the paired preview can follow. */
   onScrollRatio?: ((ratio: number) => void) | undefined;
   displayExtension?: Extension | undefined;
+  syntax?: Language | null | undefined;
+  retrySyntax?: number;
+  visible?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null), view = useRef<EditorView | null>(null), surface = useSurfaceDocument();
   const zh = useI18n().resolvedLanguage === "zh";
@@ -175,12 +181,27 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
     editor.scrollDOM.scrollLeft = scrollLeft;
   }, [zh]);
   useEffect(() => {
-    const match = editorSyntax(resolveLanguage(descriptor.path).language);
+    const match = editorSyntax(syntax === undefined ? resolveLanguage(descriptor.path).language : syntax ?? undefined);
     let active = true;
-    view.current?.dispatch({ effects: language.current.reconfigure([]) });
-    if (match) void match.load().then(extension => { if (active) view.current?.dispatch({ effects: language.current.reconfigure(extension) }); }).catch(() => { /* Leave the source readable. */ });
+    const editor = view.current;
+    if (!editor) return;
+    editor.dispatch({ effects: language.current.reconfigure([]) });
+    if (!visible || !match) {
+      latest.current.commands?.onSyntax?.("none");
+      return;
+    }
+    if (editor.state.doc.length > 4 * 1024 * 1024) {
+      latest.current.commands?.onSyntax?.("overBudget");
+      return;
+    }
+    latest.current.commands?.onSyntax?.("loading");
+    void match.load().then(extension => {
+      if (!active || editor !== view.current) return;
+      editor.dispatch({ effects: language.current.reconfigure(extension) });
+      latest.current.commands?.onSyntax?.("active");
+    }).catch(() => { if (active) latest.current.commands?.onSyntax?.("failed"); });
     return () => { active = false; };
-  }, [descriptor.path, session, viewId, controlled]);
+  }, [descriptor.path, session, viewId, controlled, syntax, visible, retrySyntax]);
   useEffect(() => { view.current?.dispatch({ effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []) }); }, [wrap, session, viewId, controlled]);
   useEffect(() => { view.current?.requestMeasure(); }, [fontSize]);
   useEffect(() => { if (gitMarks) view.current?.dispatch({ effects: setGitMarks.of(gitMarks) }); }, [gitMarks, session, viewId, controlled]);

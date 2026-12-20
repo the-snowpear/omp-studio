@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { normalizeHighlightLanguage } from "./languages";
 export { normalizeHighlightLanguage } from "./languages";
+import { useProjectLanguages } from "../languages/associations";
 import { resolveLanguage, type Association } from "../languages/resolve";
 import { stripFileSelector } from "../conversation/filePathMeta";
 import { performanceOptions } from "../performanceOptions";
@@ -12,13 +13,20 @@ import { useHighlightVisibility } from "./visibility";
 
 export { renderHighlightTokens, splitTokensByLine };
 
-export function languageFromFilePath(rawPath: string | undefined, rules?: readonly Association[]): string | undefined {
+export function languageFromFilePath(rawPath: string | undefined, rules?: readonly Association[], insensitive = false): string | undefined {
   if (!rawPath) return undefined;
   const rightSide = rawPath.includes(" → ") ? rawPath.split(" → ").at(-1)!.trim() : rawPath.trim();
   const withoutCount = rightSide.replace(/\s+\(\+\d+\)$/, "").replace(/^(?:file|local|skill):\/\//i, "");
   const sshStripped = /^ssh:\/\/[^/]+(\/.+)$/i.exec(withoutCount)?.[1] ?? withoutCount;
   const cleaned = stripFileSelector(sshStripped);
-  return resolveLanguage(cleaned, { rules }).language?.shiki;
+  const scoped = !/^(?:[a-z]+:\/\/|[a-z]:[\\/]|[\\/~])/i.test(rightSide);
+  return resolveLanguage(cleaned, { rules: scoped ? rules : undefined, insensitive }).language?.shiki;
+}
+
+/** Only use project preferences when the rendering surface owns the source. */
+export function usePathLanguage() {
+  const { rules, insensitive } = useProjectLanguages();
+  return useCallback((path?: string) => languageFromFilePath(path, rules, insensitive), [rules, insensitive]);
 }
 
 export function useCodeHighlight(

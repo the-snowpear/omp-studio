@@ -26,10 +26,13 @@ function connectionFor(client: Client): Connection {
   return connection;
 }
 
+export function installationKey(target: string | null, id?: string) {
+  return target !== null ? (id && "target:" + id) : globalThis.OMP_STUDIO_WEB_ENTRY ? (id && "web:" + id) : "desktop";
+}
+
 export function fileConnection(client: Client, target: string | null) {
   const connection = connectionFor(client);
-  const id = client.currentBootstrap?.()?.fileInstallationId;
-  const installation = target !== null ? (id && "target:" + id) : globalThis.OMP_STUDIO_WEB_ENTRY ? (id && "web:" + id) : "desktop";
+  const installation = installationKey(target, client.currentBootstrap?.()?.fileInstallationId);
   return {
     generation: connection.generation,
     available: !!connection.stamp,

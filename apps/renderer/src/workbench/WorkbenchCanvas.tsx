@@ -21,6 +21,8 @@ import { DisassemblerDock } from "../capabilities/DisassemblerPane";
 import { useWorkbenchResizers } from "../layout/useWorkbenchResizers";
 import { useWorkbenchBranches } from "../git/useWorkbenchBranches";
 import { WorkbenchBranchMenu } from "../git/WorkbenchBranchMenu";
+import { associationKey, ProjectLanguages } from "../languages/associations";
+import { installationKey } from "../files/fileConnection";
 import { FileDockInstances } from "../files/FileDockInstances";
 import { fileKind, parseFileReference } from "../files/fileTypes";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
@@ -2873,6 +2875,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       sessionId={!preview && executionMatches && can("composer.attachment.read") ? snapshot?.sessionId : undefined}>
     <ComputerLinkProvider onOpen={openComputerFrame}>
     <SelectiveCommitLauncherProvider value={{ open: () => openSelectiveCommit(), blocked: commitBlocked }}>
+    <ProjectLanguages scope={associationKey(installationKey(executionTarget.id, state.bootstrap?.fileInstallationId), executionTarget.id,
+      preview ? previewProjectId : !connection?.resyncRequired && executionMatches ? workspaceId : undefined, preview)}
+      insensitive={executionTarget.id ? executionStatus?.platform === "win32" : !globalThis.OMP_STUDIO_WEB_ENTRY && navigator.platform.startsWith("Win")}>
     <SubagentHoverProvider scope={JSON.stringify([agentScope, viewIdentity, snapshot?.runtimeEpoch])}
       enabled={!pureChat && workbenchVisible && !sessionCreating} client={conversationClient} agents={dockAgents}
       runtimeConnected={runtimeConnected && !connection?.resyncRequired}
@@ -3885,6 +3890,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       {inputConfirmation.dialog}
       {inputConfirmation.repeatHint ? <ToastHost message={inputConfirmation.repeatHint} icon="info" onDismiss={inputConfirmation.dismissRepeatHint} /> : null}
     </SubagentHoverProvider>
+    </ProjectLanguages>
     </SelectiveCommitLauncherProvider>
     </ComputerLinkProvider>
     </AttachmentPlayerProvider>

@@ -34,8 +34,16 @@ export function previewFile(path: string, workspaceId: string, zh = isZh()): Wor
   path = path.replaceAll("\\", "/").split("/").reduce<string[]>((parts, part) => { if (part === "..") parts.pop(); else if (part && part !== ".") parts.push(part); return parts; }, []).join("/");
   return { workspaceId: workspaceId as WorkspaceFileInfo["workspaceId"], path, id: `preview:${path}`, name: path.split(/[\\/]/).pop() ?? path, size: buildReadme(zh).length, version: "demo-1", mime: "text/plain", writable: true };
 }
+const SOURCE_EXAMPLES: Record<string, string> = {
+  "hello.lua": 'local function greet(name)\n  return "Hello, " .. name\nend\n\nprint(greet("Studio"))\n',
+  "solve.m": "function result = solve(x)\n  result = sum(x .^ 2);\nendfunction\n\nsolve([3, 4])\n",
+  "app.cc": "#include <iostream>\n\nint main() {\n  std::cout << 42 << std::endl;\n}\n",
+  "main.zig": 'const std = @import("std");\n\npub fn main() void {\n    std.debug.print("Hello Studio!\\n", .{});\n}\n',
+  "CMakeLists.txt": "cmake_minimum_required(VERSION 3.25)\nproject(Studio)\nadd_executable(studio app.cc)\n",
+  "Widget.svelte": "<script>\n  let value = 42;\n</script>\n\n<output>{value}</output>\n",
+};
 export function previewFileText(file: WorkspaceFileInfo, zh = isZh()): WorkspaceFileText {
-  const text = /\.[ct]sv$/i.test(file.name) ? CSV : /\.md$/i.test(file.name) ? buildReadme(zh) : /\.json$/i.test(file.name) ? '{\n  "name": "omp-studio",\n  "private": true\n}\n' : "// OMP Studio\nexport function hello(name: string) {\n  return `Hello, ${name}`;\n}\n";
+  const text = (Object.hasOwn(SOURCE_EXAMPLES, file.name) ? SOURCE_EXAMPLES[file.name] : undefined) ?? (/\.[ct]sv$/i.test(file.name) ? CSV : /\.md$/i.test(file.name) ? buildReadme(zh) : /\.json$/i.test(file.name) ? '{\n  "name": "omp-studio",\n  "private": true\n}\n' : "// OMP Studio\nexport function hello(name: string) {\n  return `Hello, ${name}`;\n}\n");
   return { file, text, encoding: "utf8", bom: false, lineEnding: "lf" };
 }
 /** Demo working-tree patches so the Git gutter and Diff view have something to show; other files read as clean. */

@@ -137,6 +137,38 @@ it.each(["mode", "binary", "partial", "failed", "large"])("keeps a discoverable 
   view.unmount(); source.session.dispose();
 });
 
+it.each([false, true])("chooses a language with the keyboard and manages project rules across mounted locales (preview %s)", async preview => {
+  const source = setup("solve.m", preview), file = source.session.getSnapshot().file;
+  source.query.mockImplementation(async name => name === "workspace.file.readText"
+    ? { file, text: "solve(x)", encoding: "utf8", bom: false, lineEnding: "lf" }
+    : name === "git.repository.summary" ? { isRepository: false } : file);
+  const view = render(source.pane(true));
+  await screen.findByTestId("text-view");
+  act(() => source.session.edit("my draft"));
+  const menu = () => fireEvent.click(view.container.querySelector(".file-language-trigger")!);
+  menu();
+  const search = screen.getByRole("combobox", { name: "选择文件语言" });
+  fireEvent.change(search, { target: { value: "octav" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(source.session.language()).toBe("octave");
+  menu();
+  view.rerender(source.pane(true, "en"));
+  expect(screen.getByRole("combobox", { name: "Select file language" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Associate *.m" }));
+  expect(screen.getByText("*.m → Octave")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Apply rule" }));
+  expect(source.session.language()).toBeUndefined();
+  expect(view.container.querySelector(".file-language-trigger")!.textContent).toContain("Octave");
+  view.rerender(source.pane(true));
+  menu();
+  fireEvent.click(screen.getByText("移除关联 *.m"));
+  fireEvent.click(screen.getByText("确认移除"));
+  expect(view.container.querySelector(".file-language-trigger")!.textContent).toContain("选择语言");
+  expect(source.session.getSnapshot().text).toBe("my draft");
+  if (preview) expect(source.query).not.toHaveBeenCalled();
+  view.unmount(); source.session.dispose();
+});
+
 it("reads a file gutter diff using the repository path for a subdirectory workspace", async () => {
   const source = setup("notes.txt"), file = source.session.getSnapshot().file;
   source.query.mockImplementation(async (name, input) => {

@@ -32,6 +32,14 @@ export class FileDocument {
   private current: FileDocumentSnapshot;
   private listeners = new Set<Listener>();
   private status = new Set<Listener>();
+  private manualLanguage: string | undefined;
+  private languageListeners = new Set<Listener>();
+  language = () => this.manualLanguage;
+  onLanguageChange = (listener: Listener) => subscribe(this.languageListeners, listener);
+  setLanguage(language?: string) {
+    this.manualLanguage = language;
+    for (const listener of this.languageListeners) listener();
+  }
   private gitListeners = new Set<Listener>();
   private gitGeneration = 0;
   onGitChange = (listener: Listener) => subscribe(this.gitListeners, listener);
@@ -193,5 +201,6 @@ export class FileDocument {
     this.edits.clear();
     this.status.clear();
     this.gitListeners.clear();
+    this.languageListeners.clear();
   }
 }

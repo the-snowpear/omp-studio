@@ -6,10 +6,10 @@ import type { TextFormat } from "./fileDocuments";
 
 const ENCODING = { utf8: "UTF-8", utf16le: "UTF-16 LE", utf16be: "UTF-16 BE" } as const;
 /** Bottom strip: caret / selection, Git delta and file facts, like an editor status bar. */
-export function FileStatusBar({ cursor, onGoto, git, language, format, size, fontSize, defaultFontSize, onResetFont, saved, extra }: {
+export function FileStatusBar({ cursor, onGoto, git, language, onLanguage, format, size, fontSize, defaultFontSize, onResetFont, saved, extra }: {
   cursor?: EditorCursor | null | undefined; onGoto?: (() => void) | undefined;
   git?: { additions: number; deletions: number } | null | undefined;
-  language: string; format?: TextFormat | undefined; size: string; fontSize?: number | undefined; defaultFontSize?: number | undefined; onResetFont?: (() => void) | undefined;
+  language: string; onLanguage?: (() => void) | undefined; format?: TextFormat | undefined; size: string; fontSize?: number | undefined; defaultFontSize?: number | undefined; onResetFont?: (() => void) | undefined;
   saved?: "saved" | "dirty" | "saving" | "verifying" | undefined; extra?: ReactNode;
 }) {
   const { resolvedLanguage } = useI18n();
@@ -22,7 +22,9 @@ export function FileStatusBar({ cursor, onGoto, git, language, format, size, fon
       {extra}
     </div>
     <div className="file-status-group">
-      <span className="file-status-item">{language}</span>
+      {onLanguage ? <button className="file-status-item is-button file-language-trigger" type="button" onClick={onLanguage}
+        aria-haspopup="dialog" data-tip={zh ? "选择文件语言" : "Select file language"}><span>{language}</span><Icon name="chevron-ud" extra="sm" /></button>
+        : <span className="file-status-item">{language}</span>}
       {format ? <span className="file-status-item">{ENCODING[format.encoding]}{format.bom ? " BOM" : ""}</span> : null}
       {format ? <span className="file-status-item">{format.lineEnding === "crlf" ? "CRLF" : "LF"}</span> : null}
       {size ? <span className="file-status-item">{size}</span> : null}
