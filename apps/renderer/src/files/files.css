@@ -91,6 +91,7 @@
 .file-toast .icon{color:var(--green)}
 
 /* ---------- Content ---------- */
+.file-preview-pending{position:absolute;right:10px;top:8px;padding:3px 8px;border-radius:var(--r-6);background:var(--surface-2);color:var(--text-3);font-size:var(--fs-11);z-index:1}
 .file-content{position:relative;display:flex;flex:1;min-height:0;min-width:0;overflow:hidden;background:var(--code-bg,var(--surface))}
 .file-content>*{min-width:0;flex:1}
 .file-empty{display:flex;flex:1;min-height:180px;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:28px;text-align:center;color:var(--text-3);background:var(--surface)}

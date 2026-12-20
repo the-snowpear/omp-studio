@@ -1,4 +1,4 @@
-import { ChangeSet } from "@codemirror/state";
+import { ChangeSet, type Text } from "@codemirror/state";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { initialDocument, isUnresolved, reduceDocument, validConfirmation, type Confirmation, type DocumentEvent, type DocumentState, type FileDocumentIdentity } from "./documentReducer";
 import { inspectFileBackend } from "./fileBackend";
@@ -50,6 +50,10 @@ export class FileDocument {
   }
   private edits = new Set<(event: DocumentChange) => void>();
   private closedViews = new Set<string>();
+  private viewClosures = new Set<(view: string) => void>();
+  onCloseView = (listener: (view: string) => void) => subscribe(this.viewClosures, listener);
+  retainInput(text: Text) { void this.dispatch({ type: "retainInput", text }); }
+  acknowledgeInput(text: Text) { void this.dispatch({ type: "acknowledgeInput", text }); }
   private counter = 0;
   private connection: { client: StudioClient; generation: number; stop: () => void } | undefined;
   private binding: string | undefined;
@@ -122,7 +126,7 @@ export class FileDocument {
       for (const listener of this.edits) listener(change);
     }
     for (const listener of this.listeners) listener();
-    if (before.dirty !== next.dirty || before.saving !== next.saving || before.verifying !== next.verifying ||
+    if (before.recovery !== next.recovery || before.dirty !== next.dirty || before.saving !== next.saving || before.verifying !== next.verifying ||
       before.loading !== next.loading || before.reads.has("verify") !== next.reads.has("verify") || before.error !== next.error || before.blocked !== next.blocked) {
       for (const listener of this.status) listener();
     }
@@ -189,7 +193,11 @@ export class FileDocument {
     if (!this.visible.size && this.timer) { clearInterval(this.timer); this.timer = undefined; }
     if (!this.visible.size && this.state.reads.size) void this.dispatch({ type: "cancelReads" });
   }
-  closeView(id: string) { this.closedViews.add(id); this.hideComparison(id); }
+  closeView(id: string) {
+    this.closedViews.add(id);
+    for (const release of this.viewClosures) release(id);
+    this.hideComparison(id);
+  }
   isViewClosed(id: string) { return this.closedViews.has(id); }
   dispose() {
     this.disposed = true;
@@ -201,6 +209,7 @@ export class FileDocument {
     this.edits.clear();
     this.status.clear();
     this.gitListeners.clear();
+    this.viewClosures.clear();
     this.languageListeners.clear();
   }
 }

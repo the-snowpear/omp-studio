@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import type { WorkspaceId } from "@omp-studio/client-contract";
 import type { FilePanelDescriptor, FileViewMode } from "../dock/types";
 import type { FileResource } from "../../../desktop/src/file-viewer-shared";
-import { ContentView } from "../content";
+import { MarkdownSource } from "./MarkdownSource";
 import { GitDiffBody, DiffFailure } from "../git/GitDiffBody";
 import { DiffDisplayMode } from "../review/DiffLine";
 import { EMPTY_MARKS, patchFor } from "../git/parsePatch";
@@ -15,7 +15,6 @@ import { fileManagerName } from "../platformCopy";
 import type { FileMenuAction } from "../menus";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewFile, previewFileBlob } from "../preview/filesPreview";
-import { FileDocumentContext } from "./fileLinks";
 import { extension, fileBadge, fileKind, formatBytes, textEditable } from "./fileTypes";
 import type { FileDocument } from "./fileDocuments";
 import type { FileViewerActions } from "./fileActions";
@@ -71,11 +70,11 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     if (active && editable && !state.loaded) void session.load(false, previewLocale);
   }, [session, editable, state.file.version, active, previewLocale]);
   useEffect(() => {
-    if (preview && active && editable && state.loaded && !state.dirty) void session.load(false, previewLocale);
+    if (preview && active && kind === "markdown" && state.loaded && !state.dirty && state.file.version === "demo-1") void session.load(false, previewLocale);
   }, [session, preview, active, editable, previewLocale]);
   useEffect(() => {
     setError(""); setResource(null);
-    if (!visible || !needsResource || state.blocked) return;
+    if (!active || !needsResource || state.blocked) return;
     let alive = true, lease: string | undefined, blob: string | undefined;
     if (preview) {
       const fixture = previewFile(descriptor.path, descriptor.workspaceId);
@@ -88,7 +87,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       void globalThis.ompStudioChrome.files.open({ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, path: descriptor.path, ...(descriptor.source ? { source: descriptor.source } : {}) }).then(result => { lease = result.id; if (alive) setResource(result); else void globalThis.ompStudioChrome?.files?.release(result.id); }).catch(error => { if (alive) setError(error instanceof Error ? error.message : String(error)); });
     } else setError(zh ? "此连接没有桌面文件资源通道" : "Desktop file resource channel unavailable on this connection");
     return () => { alive = false; if (lease) void globalThis.ompStudioChrome?.files?.release(lease); if (blob) URL.revokeObjectURL(blob); };
-  }, [descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, state.file.version, preview, reload, visible, needsResource, state.blocked]);
+  }, [descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, state.file.version, preview, reload, active, needsResource, state.blocked]);
   useEffect(() => { const element = pane.current; if (!element) return; const observer = new ResizeObserver(([entry]) => { if (entry) setWidth(entry.contentRect.width); }); observer.observe(element); return () => observer.disconnect(); }, []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 1800); return () => clearTimeout(timer); }, [notice]);
 
@@ -210,14 +209,14 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     ...(showsEditor ? [{ kind: "sep", id: "s3" }, { kind: "zoom", id: "zoom", value: prefs.fontSize, onChange: setFont }] as FileMenuEntry[] : []),
   ];
 
-  const markdown = useMemo(() => <FileDocumentContext.Provider value={{ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, basePath: descriptor.path, preview, ...(descriptor.source ? { source: descriptor.source } : {}) }}><ContentView preset="file-preview" text={state.text} /></FileDocumentContext.Provider>,
-    [state.text, descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, preview]);
+  const markdown = active && state.loaded && kind === "markdown" && (view === "preview" || view === "split")
+    ? <MarkdownSource descriptor={descriptor} draft={state.draft} preview={preview} onEdit={() => changeMode("source")} /> : null;
   const editor = (onScrollRatio?: (ratio: number) => void) => state.loaded
     ? <TextEditor viewId={id} session={session} visible={active} syntax={language ?? null} retrySyntax={syntaxRetry} descriptor={descriptor} onViewState={onViewState} readOnly={!state.file.writable || state.blocked} wrap={prefs.wrap} fontSize={prefs.fontSize} gitMarks={gitMarks} commands={commands} onScrollRatio={onScrollRatio} />
     : <FileEmpty badge={badge} loading={state.loading} title={state.loading ? (zh ? "正在读取文本…" : "Loading text…") : (zh ? "无法读取此文件" : "Unable to read this file")} />;
 
   let body: ReactNode;
-  if (!active && view === "highlight" || !visible && (view === "preview" || view === "diff")) body = null;
+  if (!active && (view === "highlight" || view === "preview" || view === "diff")) body = null;
   else if (view === "highlight" && onlyHighlight) body = <HighlightedSource state={state} grammar={onlyHighlight} wrap={prefs.wrap} fontSize={prefs.fontSize} />;
   else if (view === "diff") body = <div className="file-diff">
     <div className="file-subbar">
@@ -233,7 +232,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
           ? (zh ? "此位置没有可用的 Git 仓库。" : "No Git repository available for this location.") : t("git.readingDiff")}</div>}
     </div>
   </div>;
-  else if (editable && (view === "source" || kind === "text")) body = editor();
+  else if (editable && (view === "source" || kind === "text" || kind === "markdown" && !state.loaded)) body = editor();
   else if (editable && kind === "markdown" && view === "split") body = <div className="file-split">{editor(followEditor)}<div ref={markdownRef} className="file-markdown" onScroll={previewScroll}>{visible ? markdown : null}</div></div>;
   else if (kind === "markdown") body = <div ref={markdownRef} className="file-markdown">{markdown}</div>;
   else if (kind === "office") body = <OfficePane resource={resource} preview={preview} onSettings={onSettings} initialPage={descriptor.page} onPage={page => onViewState({ page })} />;
@@ -244,6 +243,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   else body = <FileEmpty badge={badge} loading={!error} title={error ? (zh ? "无法在窗口中显示" : "Cannot display in window") : (zh ? "正在读取文件…" : "Loading file…")} detail={error ? (zh ? "可以刷新重试，或下载后用系统应用打开。" : "Try refreshing, or download and open with a system app.") : undefined} />;
 
   const compared = state.comparisons.get(id);
+  const recovery = state.recovery[0];
   const fileError = state.frame && state.error ? state.frame === "write"
     ? (zh ? "草稿编码后超过传输上限，未写入磁盘。请先复制草稿。" : "Encoded draft exceeds the transfer limit. Nothing was written. Copy your draft first.")
     : (zh ? "文本编码后超过传输上限，请下载原件或使用外部编辑器。" : "Encoded text exceeds the transfer limit. Download the original or use an external editor.")
@@ -252,7 +252,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   return <section ref={pane} className={`file-pane${narrow ? " is-narrow" : ""}`} aria-label={descriptor.title}>
     <FileHeader outsideProject={descriptor.source === "system"} path={relativePath} badge={badge} dirty={state.dirty} readOnly={editable && state.loaded && (!state.file.writable || state.blocked)} demo={preview && marks} git={git}
       modes={modes} mode={view} onMode={changeMode} tools={tools} menu={menu} onCopyPath={() => copy(relativePath, descriptor.source === "system" ? (zh ? "已复制路径" : "Copied path") : (zh ? "已复制相对路径" : "Copied relative path"))}
-      save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || !!state.write || state.blocked || !!state.external || !state.file.writable, run: () => { void session.save(); } } : null}
+      save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || !!recovery || !!state.write || state.blocked || !!state.external || !state.file.writable, run: () => { void session.save(); } } : null}
       extra={kind === "image" && source ? <ImageHeaderTools url={source} name={name} jpeg={jpeg} view={imageView} onView={setImageView} preview={preview} marks={marks} onNotice={setNotice} /> : null} />
     {showsEditor && syntaxStatus === "failed" && <div className="file-banner" role="status">
       <Icon name="alert" extra="sm" /><span>{zh ? "语法加载失败，仍可编辑原文。" : "Syntax failed to load. Plain text editing is still available."}</span>
@@ -261,6 +261,13 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     {invalidPosition && <div className="file-banner" role="status"><Icon name="alert" extra="sm" />
       <span>{zh ? "引用范围超出当前文本或顺序有误，无法准确定位。" : "The referenced range is outside this text or reversed."}</span>
       <button className="icon-btn" aria-label={zh ? "关闭提示" : "Dismiss"} onClick={() => setInvalidPosition(false)}><Icon name="x" extra="sm" /></button>
+    </div>}
+    {recovery && <div className="file-banner" role="alert">
+      <Icon name="alert" extra="sm" /><span>{zh ? "另一视图有未同步的输入。请先复制并核对副本。" : "Another view has unsynced input. Copy and check that version first."}</span>
+      <span className="file-banner-actions">
+        <button className="btn small outline" onClick={() => copy(recovery.toString(), zh ? "已复制未同步内容" : "Unsynced text copied")}>{zh ? "复制未同步内容" : "Copy unsynced text"}</button>
+        <button className="btn small outline" onClick={() => session.acknowledgeInput(recovery)}>{zh ? "已核对，移除副本" : "Checked, remove copy"}</button>
+      </span>
     </div>}
     <FileConflict session={session} state={state} view={id} showDraft={() => changeMode("source")} copy={() => copy(state.text, zh ? "已复制草稿" : "Draft copied")} />
     {(error || fileError) && !state.verifying ? <div className="file-banner is-error" role="alert"><Icon name="alert-c" extra="sm" /><span>{error || fileError}</span><span className="file-banner-actions">

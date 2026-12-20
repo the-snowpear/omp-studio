@@ -24,6 +24,7 @@ export interface DocumentState {
   file: FileDocumentIdentity;
   base: Text;
   draft: Text;
+  recovery: readonly Text[];
   mapping: ChangeDesc;
   revision: number;
   loaded: boolean;
@@ -43,11 +44,11 @@ export interface DocumentState {
   installation: string | undefined;
 }
 
-export const isUnresolved = (state: DocumentState) => state.dirty || !!state.write;
+export const isUnresolved = (state: DocumentState) => state.dirty || !!state.write || state.recovery.length > 0;
 const unchanged = (text: Text) => ChangeSet.empty(text.length).desc;
 export function initialDocument(file: FileDocumentIdentity): DocumentState {
   return {
-    file, base: Text.empty, draft: Text.empty, mapping: unchanged(Text.empty), revision: 0,
+    file, base: Text.empty, draft: Text.empty, recovery: [], mapping: unchanged(Text.empty), revision: 0,
     loaded: false, dirty: false, format: { encoding: "utf8", bom: false, lineEnding: "lf" },
     error: "", external: undefined, observedAt: 0, epoch: 0, comparisons: new Map(),
     reads: new Map(), write: undefined, queued: undefined, blocked: false, installation: undefined,
@@ -56,6 +57,7 @@ export function initialDocument(file: FileDocumentIdentity): DocumentState {
 
 export type DocumentEvent =
   | { type: "edit"; changes: ChangeSet; revision: number; origin?: string }
+  | { type: "retainInput" | "acknowledgeInput"; text: Text }
   | { type: "discard"; revision: number }
   | { type: "load"; id: number; discard: boolean; zh?: boolean | undefined }
   | { type: "refresh"; id: number }
@@ -169,8 +171,12 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
         write: s.write && advance(s.write), queued: s.queued && advance(s.queued),
       });
     }
+    case "retainInput":
+      return done({ ...s, recovery: [...s.recovery, event.text] });
+    case "acknowledgeInput":
+      return done({ ...s, recovery: s.recovery.filter(text => text !== event.text) });
     case "discard":
-      if (s.write || event.revision !== s.revision) return done(s);
+      if (s.write || s.recovery.length || event.revision !== s.revision) return done(s);
       return done({ ...s, draft: s.base, revision: s.revision + 1, dirty: false, mapping: unchanged(s.base),
         reads: new Map(), comparisons: new Map(), epoch: s.epoch + 1 });
     case "load":
@@ -205,6 +211,7 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
       return received(next, read, event.disk);
     }
     case "save": {
+      if (s.recovery.length) return done(s);
       const point = { id: event.id, revision: s.revision, draft: s.draft, after: unchanged(s.draft) };
       if (s.write) {
         if (s.write.verifying || s.write.revision === s.revision || event.confirmation) return done(s);

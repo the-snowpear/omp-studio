@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type EditorSelection, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type EditorSelection, type Extension } from "@codemirror/state";
 import { EditorView, keymap, showTooltip, type Tooltip } from "@codemirror/view";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
+import { editorBinding, externalText, restoreEditor } from "./editorBinding";
 import { editorRange } from "./references";
 import { resolveLanguage } from "../languages/resolve";
 import type { Language } from "../languages/catalog";
@@ -30,7 +31,6 @@ export interface EditorCommands {
   onSyntax?: (status: SyntaxStatus) => void;
 }
 
-const editorStates = new WeakMap<FileDocument, Map<string, { state: EditorState; navigation?: string | undefined }>>();
 const lineRange = (state: EditorState) => { const range = state.selection.main; if (range.empty) return null; const end = range.to > range.from && state.doc.lineAt(range.to).from === range.to ? range.to - 1 : range.to; return { text: state.sliceDoc(range.from, range.to), from: state.doc.lineAt(range.from).number, to: state.doc.lineAt(end).number }; };
 function cursorOf(state: EditorState): EditorCursor {
   const range = state.selection.main, line = state.doc.lineAt(range.head);
@@ -39,7 +39,6 @@ function cursorOf(state: EditorState): EditorCursor {
 }
 type EditorSource = { session: FileDocument; value?: string; onChange?: never; onSave?: never } |
   { session?: undefined; value: string; onChange?: (text: string) => void; onSave?: () => void };
-const externalText = Annotation.define<boolean>();
 const searchPhrases = {
   "Go to line": "跳转到行", go: "跳转", Find: "查找", Replace: "替换", next: "下一个", previous: "上一个",
   all: "全选", "match case": "区分大小写", regexp: "正则表达式", "by word": "全字匹配", replace: "替换",
@@ -60,8 +59,7 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
   const zh = useI18n().resolvedLanguage === "zh";
   const latest = useRef({ onViewState, commands, onScrollRatio, onChange, onSave, zh }); latest.current = { onViewState, commands, onScrollRatio, onChange, onSave, zh };
   const controlled = value !== undefined;
-  const text = value ?? session!.getSnapshot().text;
-  const synchronized = useRef(text);
+  const synchronized = useRef(value);
   const language = useRef(new Compartment()), wrapping = useRef(new Compartment()), access = useRef(new Compartment()), locale = useRef(new Compartment());
   const display = useRef(new Compartment());
   const appliedDisplay = useRef(displayExtension);
@@ -70,14 +68,12 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
   const following = useRef(false);
   useLayoutEffect(() => {
     const parent = host.current!;
-    synchronized.current = text;
+    synchronized.current = value;
     appliedDisplay.current = displayExtension;
-    let states = session && editorStates.get(session);
-    if (session && !controlled && !states) { states = new Map(); editorStates.set(session, states); }
-    const entry = !controlled ? states?.get(viewId) : undefined;
+    const binding = !controlled && session ? editorBinding(session, viewId) : undefined;
+    const entry = binding && session ? restoreEditor(session, viewId) : undefined;
     navigation.current = entry?.navigation;
-    const remembered = entry?.state;
-    const initial = remembered && remembered.doc.toString() !== text ? remembered.update({ changes: { from: 0, to: remembered.doc.length, insert: text }, annotations: Transaction.addToHistory.of(false) }).state : remembered;
+    const initial = entry?.state;
     const command = (run: (actions: EditorCommands) => void) => () => { const actions = latest.current.commands; if (!actions) return false; run(actions); return true; };
     const selectionBar = StateField.define<Tooltip | null>({
       create: () => null,
@@ -98,7 +94,7 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
       provide: field => showTooltip.from(field),
     });
     const extensions = [
-      ...coreEditorExtensions({}), wrapping.current.of(wrapRef.current ? EditorView.lineWrapping : []), access.current.of([]), language.current.of([]),
+      ...coreEditorExtensions({ historySlot: binding?.history }), wrapping.current.of(wrapRef.current ? EditorView.lineWrapping : []), access.current.of([]), language.current.of([]),
       locale.current.of(EditorState.phrases.of(zh ? searchPhrases : {})), display.current.of(displayExtension ?? []),
       ...(session ? [gitChangeGutter()] : []), ...(!controlled ? [selectionBar] : []),
       Prec.high(keymap.of([
@@ -114,25 +110,21 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
       ])),
       EditorView.updateListener.of(update => {
         if (update.docChanged && !update.state.readOnly && !update.transactions.some(transaction => transaction.annotation(externalText))) {
-          synchronized.current = update.state.doc.toString();
-          if (session) session.edit(synchronized.current);
-          else latest.current.onChange?.(synchronized.current);
+          if (binding) binding.changed(update);
+          else {
+            synchronized.current = update.state.doc.toString();
+            latest.current.onChange?.(synchronized.current);
+          }
         }
         if (update.docChanged || update.selectionSet) latest.current.commands?.onCursor?.(cursorOf(update.state));
       }),
     ];
-    const editor = new EditorView({ parent, state: initial ? initial.update({ effects: StateEffect.reconfigure.of(extensions) }).state : EditorState.create({ doc: text, extensions }) });
+    const editor = new EditorView({ parent, state: initial ? initial.update({ effects: StateEffect.reconfigure.of(extensions) }).state : EditorState.create({ doc: value ?? session!.getSnapshot().draft, extensions }) });
     view.current = editor;
     latest.current.commands?.onCursor?.(cursorOf(editor.state));
     latest.current.commands?.onReady?.({ search: () => { openSearchPanel(editor); }, gotoLine: () => { gotoLine(editor); }, focus: () => editor.focus(), selection: () => lineRange(editor.state),
       scrollToRatio: ratio => { const element = editor.scrollDOM, top = Math.round(ratio * (element.scrollHeight - element.clientHeight)); if (Math.abs(element.scrollTop - top) > 1) { following.current = true; element.scrollTop = top; } } });
-    const subscription = !controlled && session?.subscribe(() => {
-      const next = session.getSnapshot().text;
-      if (synchronized.current !== next) {
-        synchronized.current = next;
-        editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: next }, annotations: [externalText.of(true), Transaction.addToHistory.of(false)] });
-      }
-    });
+    const detach = binding?.attach(editor);
     let scrollTimer: ReturnType<typeof setTimeout> | undefined;
     const scroll = () => {
       if (latest.current.onViewState) { clearTimeout(scrollTimer); scrollTimer = setTimeout(() => latest.current.onViewState?.({ scroll: editor.scrollDOM.scrollTop }), 200); }
@@ -147,11 +139,8 @@ export default function FileTextEditor({ session, descriptor, onViewState, readO
     return () => {
       clearTimeout(scrollTimer);
       latest.current.commands?.onReady?.(null);
-      if (session && states && !controlled) {
-        if (session.isViewClosed(viewId)) states.delete(viewId);
-        else { states.set(viewId, { state: editor.state, navigation: navigation.current }); latest.current.onViewState?.({ scroll: editor.scrollDOM.scrollTop }); }
-      }
-      if (subscription) subscription();
+      detach?.(navigation.current);
+      if (binding && !session?.isViewClosed(viewId)) latest.current.onViewState?.({ scroll: editor.scrollDOM.scrollTop });
       observer.disconnect(); editor.destroy(); view.current = null;
     };
   }, [session, viewId, controlled]);
