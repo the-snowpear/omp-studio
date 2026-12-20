@@ -11,7 +11,7 @@ import { useI18n } from "../i18n";
 import { hostErrorMessage } from "../hostError";
 import { ToastHost } from "../ToastHost";
 import { previewFile } from "../preview/filesPreview";
-import { getFileDocument, releaseFileDocument, type FileDocument, type FileDocumentIdentity } from "./fileDocuments";
+import { getFileDocument, isUnresolved, releaseFileDocument, type FileDocument, type FileDocumentIdentity } from "./fileDocuments";
 import { inspectFileBackend, resolveWorkspacePaths } from "./fileBackend";
 import { readFileScope } from "./filePreferences";
 import { registerFileOpener, registerFileOwnerContext, type FileOpenIntent } from "./fileLinks";
@@ -36,13 +36,12 @@ const affectsFilePaths = (event: ClientEvent) => event.kind === "runtime.changed
 
 function releaseOrInterceptOrphan(session: FileDocument, fallbackDescriptor: FilePanelDescriptor | undefined, preview: boolean, doc: Document) {
   if (isSessionReferenced(session, preview)) return;
-  if (!session.getSnapshot().dirty) {
+  if (!isUnresolved(session.getSnapshot())) {
     releaseFileDocument(session);
     return;
   }
   void requestFileClose([session], doc).then(allow => {
-    if (allow) {
-      if (session.getSnapshot().dirty) session.discard();
+    if (allow && !isUnresolved(session.getSnapshot())) {
       if (!isSessionReferenced(session, preview)) releaseFileDocument(session);
       return;
     }
@@ -111,7 +110,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
       releaseOrInterceptOrphan(session, descriptorBySession.current.get(session), preview, document);
     }
     const sessions = new Set(descriptors.map(([, descriptor]) => sessionFor(descriptor)));
-    const off = [...sessions].map(session => session.subscribe(() => update(value => value + 1)));
+    const off = [...sessions].map(session => session.subscribeStatus(() => update(value => value + 1)));
     return () => off.forEach(stop => stop());
   }, [catalog, preview, descriptorSignature]);
 
@@ -238,7 +237,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
         const targetDoc = surfaceDoc && !surfaceDoc.defaultView?.closed ? surfaceDoc : document;
         void requestFileClose(remaining.length ? [] : [session], targetDoc).then(allow => {
           if (!allow) return;
-          if (!remaining.length && session.getSnapshot().dirty) session.discard();
+          if (!remaining.length && isUnresolved(session.getSnapshot())) return;
           session.closeView(id);
           store.dispatch({ type: "file-close", panels: [id] });
           if (!Object.values(store.getSnapshot().layout.fileViews).some(item => catalogBufferKey(item) === catalogBufferKey(descriptor))) catalog.documents.delete(catalogBufferKey(descriptor));

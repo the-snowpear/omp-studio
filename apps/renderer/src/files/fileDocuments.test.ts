@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import type { StudioClient, WorkspaceFileInfo, WorkspaceFileText } from "@omp-studio/client-contract";
-import { FileDocument, getFileDocument, releaseFileDocument } from "./fileDocuments";
+import { ChangeSet } from "@codemirror/state";
+import { initialDocument, reduceDocument, validConfirmation, type DocumentEvent } from "./documentReducer";
+import { FileDocument, dirtyFileDocuments, getFileDocument, releaseFileDocument } from "./fileDocuments";
 
 const file: WorkspaceFileInfo = { workspaceId: "workspace" as WorkspaceFileInfo["workspaceId"], id: "file", name: "README.md", path: "README.md", mime: "text/markdown", size: 4, version: "v1", writable: true };
 const read = (text = "base", version = "v1"): WorkspaceFileText => ({ file: { ...file, version }, text, encoding: "utf8", bom: false, lineEnding: "lf" });
@@ -17,6 +19,35 @@ function backend() {
   return { client, query, command, disk: (value: WorkspaceFileText) => { disk = value; } };
 }
 describe("file editing", () => {
+  it("replays every ordering of a new observation, edit/undo and overwrite before submission", () => {
+    const orders = (items: string[]): string[][] => items.length
+      ? items.flatMap(item => orders(items.filter(other => item !== other)).map(tail => [item, ...tail]))
+      : [[]];
+    const sequences = orders(["observe", "edit", "undo", "confirm"]).filter(o => o.indexOf("edit") < o.indexOf("undo"));
+    for (const sequence of sequences) {
+      let state = initialDocument(file), id = 0;
+      const send = (event: DocumentEvent) => { state = reduceDocument(state, event).state; };
+      const edit = (insert: string) => send({ type: "edit", revision: state.revision,
+        changes: ChangeSet.of({ from: 0, to: state.draft.length, insert }, state.draft.length) });
+      send({ type: "load", id: ++id, discard: false });
+      send({ type: "received", read: state.reads.get("load")!, disk: read() });
+      edit("mine");
+      send({ type: "compare", view: "a", id: ++id });
+      send({ type: "received", read: state.reads.get("comparison:a")!, disk: read("two", "v2") });
+      const confirmation = { snapshot: state.comparisons.get("a")!, revision: state.revision, view: "a" };
+      expect(validConfirmation(state, confirmation)).toBe(true);
+      for (const step of sequence) {
+        if (step === "observe") send({ type: "identity", id: ++id, file: read("three", "v3").file });
+        if (step === "edit") edit("mine+");
+        if (step === "undo") edit("mine");
+        if (step === "confirm") send({ type: "save", id: ++id, confirmation });
+      }
+      if (state.write) send({ type: "sending", id: state.write.id });
+      expect(state.write, sequence.join(" ")).toBeUndefined();
+      expect(state.base.toString()).toBe("base");
+      expect(state.draft.toString()).toBe("mine");
+    }
+  });
   it("uses the system backend throughout load, conflict detection and save", async () => {
     const source = backend(), system = { ...file, workspaceId: "" as WorkspaceFileInfo["workspaceId"], path: "/tmp/README.md", source: "system" as const };
     const document = new FileDocument(system, async () => source.client);
@@ -26,7 +57,8 @@ describe("file editing", () => {
     expect(document.getSnapshot().file.source).toBe("system");
     expect(document.getSnapshot().text).toBe("outside draft");
     expect(await document.save()).toBe(false);
-    expect(await document.save(true)).toBe(true);
+    await document.compare("one");
+    expect(await document.save(document.confirmation("one")!)).toBe(true);
     expect(document.getSnapshot().file.source).toBe("system");
     expect(source.query.mock.calls.every(([name]) => name.startsWith("fs.file."))).toBe(true);
     expect(source.command).toHaveBeenLastCalledWith("fs.file.writeText", expect.objectContaining({ text: "outside draft", expectedVersion: "external" }));
@@ -39,8 +71,116 @@ describe("file editing", () => {
     await document.refresh();
     expect(document.getSnapshot().text).toBe("my draft"); expect(document.getSnapshot().external?.version).toBe("agent");
     expect(await document.save()).toBe(false); expect(document.getSnapshot().dirty).toBe(true);
-    expect(await document.save(true)).toBe(true); expect(document.getSnapshot().dirty).toBe(false);
+    await document.compare("one");
+    expect(await document.save(document.confirmation("one")!)).toBe(true); expect(document.getSnapshot().dirty).toBe(false);
     expect(source.command).toHaveBeenLastCalledWith("workspace.file.writeText", expect.objectContaining({ text: "my draft", expectedVersion: "agent" }));
+    document.dispose();
+  });
+  it.each(["inspect", "syncIdentity", "other view"])("never overwrites or adopts a stale comparison after %s", async observation => {
+    const source = backend(), document = new FileDocument(file, async () => source.client);
+    await document.load(); document.edit("mine");
+    source.disk(read("agent 1", "v2"));
+    await document.compare("left");
+    const confirmation = document.confirmation("left")!;
+    expect(confirmation.snapshot.text).toBe("agent 1");
+    source.disk(read("agent 2", "v3"));
+    if (observation === "inspect") await document.refresh();
+    if (observation === "syncIdentity") document.syncIdentity(read("", "v3").file);
+    if (observation === "other view") await document.compare("right");
+    expect(document.getSnapshot().comparisons.get("left")?.text).toBe("agent 1");
+    expect(document.confirmation("left")).toBeUndefined();
+    expect(await document.save(confirmation)).toBe(false);
+    await document.adopt(confirmation);
+    expect(document.getSnapshot().text).toBe("mine");
+    expect(source.command).not.toHaveBeenCalled();
+    await document.compare("left");
+    expect(await document.save(document.confirmation("left")!)).toBe(true);
+    expect(source.command).toHaveBeenCalledWith("workspace.file.writeText", expect.objectContaining({ expectedVersion: "v3", text: "mine" }));
+    document.dispose();
+  });
+  it("lets the Host reject an unseen change and rechecks an explicit adoption", async () => {
+    const source = backend(), document = new FileDocument(file, async () => source.client);
+    await document.load(); document.edit("mine"); source.disk(read("agent", "v2"));
+    await document.compare("a");
+    const confirmation = document.confirmation("a")!;
+    source.disk(read("unseen", "v3"));
+    expect(await document.save(confirmation)).toBe(false);
+    expect(source.command).toHaveBeenCalledWith("workspace.file.writeText", expect.objectContaining({ expectedVersion: "v2" }));
+    await document.compare("a");
+    source.disk(read("newer", "v4"));
+    await document.adopt(document.confirmation("a")!);
+    expect(document.getSnapshot().text).toBe("mine");
+    expect(document.getSnapshot().external?.version).toBe("v4");
+    await document.compare("a"); await document.adopt(document.confirmation("a")!);
+    expect(document.getSnapshot().text).toBe("newer");
+    expect(source.command).toHaveBeenCalledTimes(1);
+    document.dispose();
+  });
+  it("invalidates overwrite while waiting for the client even when typing is undone", async () => {
+    const source = backend(), document = new FileDocument(file, async () => source.client);
+    await document.load(); document.edit("mine"); source.disk(read("agent", "v2"));
+    await document.compare("a");
+    const pending = document.save(document.confirmation("a")!);
+    document.edit("transient"); document.edit("mine");
+    expect(await pending).toBe(false);
+    expect(source.command).not.toHaveBeenCalled();
+    document.dispose();
+  });
+  it("ignores out-of-order reads and edits undone during a reload", async () => {
+    const source = backend(), document = new FileDocument(file, async () => source.client);
+    await document.load(); document.edit("mine"); source.disk(read("agent 1", "v2"));
+    let finish!: (value: WorkspaceFileText) => void;
+    source.query.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const loading = document.load(true); await Promise.resolve(); await Promise.resolve();
+    document.edit("new"); document.edit("mine"); finish(read("agent 1", "v2")); await loading;
+    expect(document.getSnapshot().text).toBe("mine");
+    source.query.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const first = document.compare("a"); await Promise.resolve(); await Promise.resolve();
+    source.disk(read("agent 2", "v3"));
+    await document.compare("a"); finish(read("agent 1", "v2")); await first;
+    expect(document.confirmation("a")?.snapshot.file.version).toBe("v3");
+    document.discard(); document.dispose();
+  });
+  it("keeps a pending write in the close list even after undo to the old baseline", async () => {
+    const source = backend(), document = getFileDocument("remote", file, async () => source.client, false);
+    await document.load(); document.edit("sent");
+    const saving = document.save();
+    document.edit("base");
+    expect(document.getSnapshot().dirty).toBe(false);
+    expect(dirtyFileDocuments()).toContain(document);
+    releaseFileDocument(document);
+    expect(dirtyFileDocuments()).toContain(document);
+    expect(await saving).toBe(false);
+    expect(document.getSnapshot().baseline).toBe("sent");
+    expect(document.getSnapshot().text).toBe("base");
+    document.discard(); releaseFileDocument(document);
+  });
+  it("does not treat different encoding as an acknowledged save or retry an uncertain write", async () => {
+    const source = backend(), document = new FileDocument(file, async () => source.client);
+    await document.load(); document.edit("mine");
+    source.command.mockImplementationOnce(async () => { throw new Error("lost"); });
+    source.query.mockRejectedValueOnce(new Error("offline"));
+    expect(await document.save()).toBe(false);
+    expect(document.getSnapshot().verifying).toBe(true);
+    document.discard();
+    expect(document.getSnapshot().text).toBe("mine");
+    source.disk({ ...read("mine", "v2"), encoding: "utf16le", bom: true });
+    expect(await document.save()).toBe(false);
+    expect(document.getSnapshot()).toMatchObject({ verifying: false, dirty: true, external: { version: "v2" } });
+    expect(source.command).toHaveBeenCalledTimes(1);
+    document.discard(); document.dispose();
+  });
+  it("coalesces a reentrant save and writes only an explicitly queued revision", async () => {
+    const source = backend(), document = new FileDocument(file, async () => source.client);
+    await document.load(); document.edit("first");
+    let reentrant: Promise<boolean> | undefined;
+    const stop = document.subscribeStatus(() => { if (document.getSnapshot().saving) reentrant = document.save(); });
+    const first = document.save();
+    stop(); document.edit("second"); const second = document.save();
+    document.edit("later");
+    expect(await Promise.all([first, reentrant, second])).toEqual([false, false, false]);
+    expect(source.command.mock.calls.map(([, input]) => [input.expectedVersion, input.text])).toEqual([["v1", "first"], ["saved", "second"]]);
+    expect(document.getSnapshot()).toMatchObject({ baseline: "second", text: "later", dirty: true });
     document.dispose();
   });
   it("resolves a lost acknowledgement by reading back without replaying the write", async () => {

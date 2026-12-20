@@ -20,12 +20,14 @@ export async function readFileBackend(client: StudioClient, target: FileBackendT
   const value = await client.query("fs.file.readText", { path: target.path });
   return { ...value, file: systemInfo(value.file, target) };
 }
-export async function writeFileBackend(client: StudioClient, target: FileBackendTarget, input: Omit<WorkspaceFileWrite, "workspaceId" | "path">): Promise<WorkspaceFileSaveResult & { file: DocumentFileInfo }> {
+export async function writeFileBackend(client: StudioClient, target: FileBackendTarget, input: Omit<WorkspaceFileWrite, "workspaceId" | "path">, submitted?: (requestId: string) => void): Promise<WorkspaceFileSaveResult & { file: DocumentFileInfo }> {
   if (target.source === "system") {
     const handle = await client.command("fs.file.writeText", { path: target.path, ...input });
+    submitted?.(handle.requestId);
     const result = await waitReceipt<SystemFileSaveResult>(client, handle.requestId);
     return { ...result, file: systemInfo(result.file, target) };
   }
   const handle = await client.command("workspace.file.writeText", { workspaceId: target.workspaceId, path: target.path, ...input });
+  submitted?.(handle.requestId);
   return waitReceipt<WorkspaceFileSaveResult>(client, handle.requestId);
 }

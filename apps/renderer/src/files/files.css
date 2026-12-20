@@ -80,7 +80,12 @@
 .file-banner>.icon{color:var(--tone);flex-shrink:0}
 .file-banner>span:not(.file-banner-actions){flex:1;min-width:180px}
 .file-banner.is-error{--tone:var(--red)}
-.file-banner-actions{display:inline-flex;gap:6px;align-items:center;flex-shrink:0}
+.file-banner-actions{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+@container file-pane (max-width: 660px){
+  .file-content:has(>.file-disk-comparison){flex-direction:column}
+  .file-content>.file-disk-comparison{border-left:none;border-top:1px solid var(--border-strong);min-height:0}
+  .file-content:has(>.file-disk-comparison)>.file-text-editor{min-height:0}
+}
 .file-error{margin:0;padding:10px 14px;color:var(--red);font-size:var(--fs-12)}
 .file-toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;font-size:var(--fs-11);color:var(--text);background:var(--surface);border:1px solid var(--border-strong);box-shadow:0 6px 24px rgba(0,0,0,.14);pointer-events:none;z-index:5;animation:var(--motion-reveal)}
 .file-toast .icon{color:var(--green)}

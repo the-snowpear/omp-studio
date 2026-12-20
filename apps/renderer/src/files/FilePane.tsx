@@ -21,6 +21,7 @@ import type { FileViewerActions } from "./fileActions";
 import { DEFAULT_EDITOR_PREFS, useEditorDisplayPrefs } from "./filePreferences";
 import { EMPTY_MARKS, parsePatchMarks } from "./gitMarks";
 import { FileHeader, MOD_KEY, type FileMenuEntry, type FileModeOption, type FileTool } from "./FileHeader";
+import { FileConflict } from "./FileConflict";
 import { FileStatusBar } from "./FileStatusBar";
 import { ImageHeaderTools, ImagePane, useImageView } from "./ImagePane";
 import type { EditorCommands, EditorController, EditorCursor } from "./FileTextEditor";
@@ -139,7 +140,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       : action.type === "reveal" ? chrome.systemFileReveal({ path: relativePath }) : undefined;
     void operation?.then(result => { if (result.status === "failed") setNotice(result.message); }).catch(error => setNotice(String(error)));
   };
-  const refresh = () => { if (editable && !state.dirty) void session.load(false, previewLocale); else void session.refresh(); setReload(value => value + 1); };
+  const refresh = () => { if (editable && !state.dirty && !state.write) void session.load(false, previewLocale); else void session.refresh(); setReload(value => value + 1); };
   const commands: EditorCommands = {
     onCursor: setCursor, onReady: value => { controller.current = value; if (!value) setCursor(null); },
     onToggleWrap: toggleWrap, onFontSize: setFont, onCopy: text => copy(text, zh ? "已复制选区" : "Copied selection"),
@@ -197,22 +198,28 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   else if (kind === "spreadsheet" && ((editable && state.loaded) || source)) body = <SpreadsheetPane {...(editable && state.loaded ? { text: state.text } : { url: source })} />;
   else body = <FileEmpty badge={badge} loading={!error} title={error ? (zh ? "无法在窗口中显示" : "Cannot display in window") : (zh ? "正在读取文件…" : "Loading file…")} detail={error ? (zh ? "可以刷新重试，或下载后用系统应用打开。" : "Try refreshing, or download and open with a system app.") : undefined} />;
 
+  const compared = state.comparisons.get(id);
   const size = formatBytes(resource?.file.size ?? state.file.size);
   return <section ref={pane} className={`file-pane${narrow ? " is-narrow" : ""}`} aria-label={descriptor.title}>
     <FileHeader outsideProject={descriptor.source === "system"} path={relativePath} badge={badge} dirty={state.dirty} readOnly={editable && state.loaded && !state.file.writable} demo={preview && marks} git={git}
       modes={modes} mode={view} onMode={changeMode} tools={tools} menu={menu} onCopyPath={() => copy(relativePath, descriptor.source === "system" ? (zh ? "已复制路径" : "Copied path") : (zh ? "已复制相对路径" : "Copied relative path"))}
-      save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || state.saving || !state.file.writable, run: () => { void session.save(); } } : null}
+      save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || !!state.write || state.blocked || !!state.external || !state.file.writable, run: () => { void session.save(); } } : null}
       extra={kind === "image" && source ? <ImageHeaderTools url={source} name={name} jpeg={jpeg} view={imageView} onView={setImageView} preview={preview} marks={marks} onNotice={setNotice} /> : null} />
-    {state.external ? <div className="file-banner is-warning" role="status"><Icon name="alert" extra="sm" /><span>{zh ? "磁盘上的文件已被修改，你的本地修改已保留。" : "File changed on disk. Your local edits are preserved."}</span><span className="file-banner-actions"><button className="btn small outline" onClick={() => { void session.compare(); }}>{zh ? "比较" : "Compare"}</button><button className="btn small outline" onClick={() => { void session.load(true); }}>{zh ? "重新加载" : "Reload"}</button><button className="btn small primary" onClick={() => { void session.save(true); }}>{zh ? "用本地修改覆盖" : "Overwrite with mine"}</button></span></div> : null}
+    <FileConflict session={session} state={state} view={id} showDraft={() => changeMode("source")} copy={() => copy(state.text, zh ? "已复制草稿" : "Draft copied")} />
     {error || state.error ? <div className="file-banner is-error" role="alert"><Icon name="alert-c" extra="sm" /><span>{error || state.error}</span><span className="file-banner-actions"><button className="btn small outline" onClick={refresh}>{zh ? "重试" : "Retry"}</button></span></div> : null}
     <div className="file-content"><Suspense fallback={<FileEmpty badge={badge} loading title={zh ? "正在加载查看器…" : "Loading viewer…"} />}>
       {body}
-      {state.diskText !== undefined ? <div className="file-disk-comparison"><header><span><Icon name="lock" extra="sm" />{zh ? "磁盘版本（只读）" : "Disk version (read-only)"}</span><span className="file-banner-actions"><button className="btn small outline" onClick={() => { void session.load(true); }}>{zh ? "采用磁盘版本" : "Use disk version"}</button><button className="icon-btn" aria-label={zh ? "关闭比较" : "Close comparison"} data-tip={zh ? "关闭比较" : "Close comparison"} onClick={() => session.hideComparison()}><Icon name="x" extra="sm" /></button></span></header><TextEditor session={session} descriptor={descriptor} value={state.diskText} onViewState={() => {}} readOnly wrap={prefs.wrap} fontSize={prefs.fontSize} /></div> : null}
+      {compared ? <section className="file-disk-comparison">
+        <header><span><Icon name="lock" extra="sm" />{zh ? "磁盘快照（只读）" : "Disk snapshot (read-only)"}</span>
+          <button className="icon-btn" aria-label={zh ? "关闭比较" : "Close comparison"} data-tip={zh ? "关闭比较" : "Close comparison"} onClick={() => session.hideComparison(id)}><Icon name="x" extra="sm" /></button>
+        </header>
+        <TextEditor descriptor={descriptor} value={compared.text} readOnly wrap={prefs.wrap} fontSize={prefs.fontSize} />
+      </section> : null}
     </Suspense>{notice ? <div className="file-toast" role="status"><Icon name="check" extra="sm" />{notice}</div> : null}</div>
     <FileStatusBar cursor={showsEditor ? cursor : null} onGoto={() => controller.current?.gotoLine()} git={editable ? git : null} language={badge.label}
       format={editable && state.loaded ? state.format : undefined} size={size} extra={info && !editable ? <span className="file-status-item">{info}</span> : null}
       fontSize={showsEditor ? prefs.fontSize : undefined} defaultFontSize={DEFAULT_EDITOR_PREFS.fontSize} onResetFont={() => setFont(null)}
-      saved={editable && state.loaded ? state.saving ? "saving" : state.dirty ? "dirty" : "saved" : undefined} />
+      saved={editable && state.loaded ? state.verifying ? "verifying" : state.saving ? "saving" : state.dirty ? "dirty" : "saved" : undefined} />
   </section>;
 }
 
