@@ -2,6 +2,7 @@ import { ChangeSet, type Text } from "@codemirror/state";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { initialDocument, isUnresolved, reduceDocument, validConfirmation, type Confirmation, type DocumentEvent, type DocumentState, type FileDocumentIdentity } from "./documentReducer";
 import { inspectFileBackend } from "./fileBackend";
+import { watchVisibleDocument } from "./fileChangeCoordinator";
 import { fileConnection, watchFileConnection } from "./fileConnection";
 import { runDocumentEffect } from "./documentEffects";
 
@@ -61,7 +62,7 @@ export class FileDocument {
   private disposed = false;
   private reads = new Map<number, AbortController>();
   private saving: Promise<void> | undefined;
-  private timer: ReturnType<typeof setInterval> | undefined;
+  private watching: ReturnType<typeof watchVisibleDocument> | undefined;
   private visible = new Set<string>();
 
   constructor(file: FileDocumentIdentity, public client: () => Promise<StudioClient>, readonly preview = false, readonly target: string | null = null, binding?: string) {
@@ -74,6 +75,7 @@ export class FileDocument {
     const { generation, key, available, installation } = fileConnection(client, this.target);
     if (this.connection?.client === client && generation === this.connection.generation) return !this.state.blocked;
     const first = !this.connection;
+    this.stopWatching();
     const stop = this.connection?.client === client ? this.connection.stop : watchFileConnection(client, () => this.attach(client));
     if (this.connection?.client !== client) this.connection?.stop();
     this.connection = { client, generation, stop };
@@ -84,6 +86,7 @@ export class FileDocument {
     }
     this.binding = key;
     void this.dispatch({ type: "bound", installation });
+    this.startWatching(client);
     return true;
   };
   async reconnect() {
@@ -97,6 +100,7 @@ export class FileDocument {
       void this.dispatch({ type: "reset", id: this.nextId(), blocked: false });
       void this.dispatch({ type: "bound", installation });
       this.syncIdentity(file);
+      this.startWatching(connection.client);
       if (this.state.write?.verifying) await this.refresh();
       else if (!this.state.loaded && this.visible.size) await this.load();
     } catch { /* Keep the original draft frozen until the original source can be verified. */ }
@@ -126,7 +130,7 @@ export class FileDocument {
       for (const listener of this.edits) listener(change);
     }
     for (const listener of this.listeners) listener();
-    if (before.recovery !== next.recovery || before.dirty !== next.dirty || before.saving !== next.saving || before.verifying !== next.verifying ||
+    if (before.comparisons.size !== next.comparisons.size || before.recovery !== next.recovery || before.dirty !== next.dirty || before.saving !== next.saving || before.verifying !== next.verifying ||
       before.loading !== next.loading || before.reads.has("verify") !== next.reads.has("verify") || before.error !== next.error || before.blocked !== next.blocked) {
       for (const listener of this.status) listener();
     }
@@ -187,11 +191,29 @@ export class FileDocument {
     if (file.id !== this.state.file.id || file.workspaceId !== this.state.file.workspaceId || file.source !== this.state.file.source) return;
     void this.dispatch({ type: "identity", id: this.nextId(), file });
   }
+  private startWatching(client: StudioClient) {
+    if (this.visible.size && !this.watching && !this.preview && !this.state.blocked) {
+      this.watching = watchVisibleDocument(this, client);
+    }
+  }
+  private stopWatching() {
+    this.watching?.release();
+    this.watching = undefined;
+  }
+  focus = () => this.watching?.focus();
   setVisible(id: string, visible: boolean) {
+    const wasVisible = this.visible.size > 0;
     if (visible) this.visible.add(id); else this.visible.delete(id);
-    if (this.visible.size && !this.timer && !this.preview) this.timer = setInterval(() => { void this.refresh(); }, 4000);
-    if (!this.visible.size && this.timer) { clearInterval(this.timer); this.timer = undefined; }
-    if (!this.visible.size && this.state.reads.size) void this.dispatch({ type: "cancelReads" });
+    if (this.preview || this.disposed || wasVisible === (this.visible.size > 0)) return;
+    if (this.visible.size) {
+      if (this.connection) {
+        if (this.state.blocked) void this.reconnect();
+        else this.startWatching(this.connection.client);
+      } else void this.refresh();
+    } else {
+      this.stopWatching();
+      if (this.state.reads.size) void this.dispatch({ type: "cancelReads" });
+    }
   }
   closeView(id: string) {
     this.closedViews.add(id);
@@ -204,7 +226,7 @@ export class FileDocument {
     this.connection?.stop();
     for (const read of this.reads.values()) read.abort();
     this.reads.clear();
-    clearInterval(this.timer);
+    this.stopWatching();
     this.listeners.clear();
     this.edits.clear();
     this.status.clear();

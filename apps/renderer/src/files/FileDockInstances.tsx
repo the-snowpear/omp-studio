@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ClientEvent, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { DockPanel, useDockEngine } from "../dock/DockContext";
 import { locatePanel } from "../dock/model";
 import type { DockStore } from "../dock/store";
@@ -12,6 +12,7 @@ import { hostErrorMessage } from "../hostError";
 import { ToastHost } from "../ToastHost";
 import { previewFile } from "../preview/filesPreview";
 import { getFileDocument, isUnresolved, releaseFileDocument, type FileDocument, type FileDocumentIdentity } from "./fileDocuments";
+import { listenFileEvents, notifyFileEvent } from "./fileChangeCoordinator";
 import { fileConnection, inspectForOpen } from "./fileConnection";
 import { resolveWorkspacePaths } from "./fileBackend";
 import { readFileScope } from "./filePreferences";
@@ -29,11 +30,6 @@ const catalogBufferKey = (item: Pick<FilePanelDescriptor, "targetId" | "workspac
   JSON.stringify([item.targetId, item.workspaceId, item.source ?? "workspace", item.fileId, item.installation]);
 const isSessionReferenced = (session: FileDocument, preview: boolean) =>
   [...catalogs].some(value => value.preview === preview && [...value.documents.values()].includes(session));
-const affectsFilePaths = (event: ClientEvent) => event.kind === "runtime.changed" || event.kind === "git.repository.changed"
-  || event.kind === "command.receipt" && /^(?:workspace\.file\.|fs\.)/.test(event.receipt.commandName)
-  || event.kind === "conversation.changed" && (event.update.kind === "conversation.turn.completed"
-    || event.update.kind === "conversation.tool.completed" && !/^(?:read|grep|glob|find|ast_grep|web|web_search|think|todo)$/.test(event.update.result.toolName ?? ""));
-
 function releaseOrInterceptOrphan(session: FileDocument, fallbackDescriptor: FilePanelDescriptor | undefined, preview: boolean, doc: Document) {
   if (isSessionReferenced(session, preview)) return;
   if (!isUnresolved(session.getSnapshot())) {
@@ -215,9 +211,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
       const rootClient = await latest.current.resolveClient(target.targetId);
       // File viewers and the system browser use the Host's root client, whose
       // file receipts need not appear on a conversation-bound client.
-      if (active && !preview && !subscriptions.has(rootClient)) subscriptions.set(rootClient, rootClient.subscribe({ scope: "all" }, event => {
-        if (affectsFilePaths(event)) invalidateFilePathKinds(target.targetId);
-      }));
+      if (active && !preview && !subscriptions.has(rootClient)) subscriptions.set(rootClient, listenFileEvents(rootClient, () => invalidateFilePathKinds(target.targetId)));
       return (await resolveWorkspacePaths(rootClient, target.workspaceId as WorkspaceId, paths, explicit)).resolutions;
     });
     return () => { active = false; off(); for (const stop of subscriptions.values()) stop(); };
@@ -225,7 +219,10 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
   useEffect(() => {
     if (preview) return;
     const invalidate = () => invalidateFilePathKinds(targetId, workspaceId);
-    const off = client?.subscribe({ scope: "all" }, event => { if (affectsFilePaths(event)) invalidate(); });
+    const off = client && listenFileEvents(client, event => {
+      invalidate();
+      notifyFileEvent(targetId, workspaceId, event, client);
+    });
     const surface = view?.surface ?? document, window = surface.defaultView;
     const reveal = () => { if (surface.visibilityState !== "hidden") invalidate(); };
     window?.addEventListener("focus", reveal);

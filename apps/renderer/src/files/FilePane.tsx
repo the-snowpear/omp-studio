@@ -61,7 +61,14 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const { markdownRef, followEditor, previewScroll } = useMarkdownScroll(controller);
   const fragmentNavigation = useRef("");
   const [invalidPosition, setInvalidPosition] = useState(false);
-  useEffect(() => { session.setVisible(id, active); if (active) void session.refresh(); return () => session.setVisible(id, false); }, [id, session, active]);
+  useEffect(() => {
+    session.setVisible(id, active);
+    if (active) surface.defaultView?.addEventListener("focus", session.focus);
+    return () => {
+      surface.defaultView?.removeEventListener("focus", session.focus);
+      session.setVisible(id, false);
+    };
+  }, [id, session, surface, active]);
   useEffect(() => {
     if (!preview && state.installation && !descriptor.installation) onViewState({ installation: state.installation });
   }, [preview, state.installation, descriptor.installation]);
