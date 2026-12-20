@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StudioClient, WorkspaceFileInfo } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
@@ -104,6 +104,36 @@ it("pauses background polling when the native document is minimized without dest
   view.rerender(source.pane(false));
   expect(source.release).toHaveBeenCalledWith("lease");
   expect(viewer.stop).toHaveBeenCalledTimes(1);
+  view.unmount(); source.session.dispose();
+});
+
+it.each(["mode", "binary", "partial", "failed", "large"])("keeps a discoverable and localized Diff view for %s results", async kind => {
+  const source = setup(kind === "binary" ? "report.pdf" : "notes.txt"), file = source.session.getSnapshot().file;
+  source.query.mockImplementation(async name => {
+    if (name === "workspace.file.readText") return { file, text: "draft", encoding: "utf8", bom: false, lineEnding: "lf" };
+    if (name === "git.repository.summary") return { isRepository: true };
+    if (name !== "git.diff.get") return file;
+    if (kind === "failed") throw new Error("Permission denied");
+    if (kind === "large") throw { code: "INTERNAL_ERROR", reason: "diffTooLarge", message: "large" };
+    return { patch: kind === "mode" ? "old mode 100644\nnew mode 100755\n" : "@@ -1 +1 @@\n-old\n+new",
+      binary: kind === "binary", truncated: kind === "partial" };
+  });
+  const view = render(source.pane(true));
+  fireEvent.click(await screen.findByRole("radio", { name: "Diff" }));
+  expect(await screen.findByText("暂存区 → 磁盘")).toBeTruthy();
+  if (kind === "mode") expect(screen.getByText("new mode 100755")).toBeTruthy();
+  if (kind === "binary") expect(screen.getByText(/二进制文件/)).toBeTruthy();
+  if (kind === "partial") {
+    expect(screen.getByText("new")).toBeTruthy();
+    expect(view.container.querySelector(".file-delta")).toBeNull();
+  }
+  if (kind === "failed") expect(screen.getByText("Permission denied")).toBeTruthy();
+  if (kind === "large") expect(screen.getByText(/2 MiB/)).toBeTruthy();
+  view.rerender(source.pane(true, "en"));
+  expect(screen.getByText("Index → Working tree")).toBeTruthy();
+  if (kind === "failed" || kind === "large") expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  view.rerender(source.pane(true));
+  expect(screen.getByText("暂存区 → 磁盘")).toBeTruthy();
   view.unmount(); source.session.dispose();
 });
 

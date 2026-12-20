@@ -33,6 +33,17 @@ it("switches Git patches between unified and split views while keeping text and 
   expect(oldRow().querySelector(".half")).toBeNull();
 });
 
+it("bounds the mounted lines and preserves the current page while switching modes", () => {
+  const patch = "@@ -0,0 +1,1500 @@\n" + Array.from({ length: 1500 }, (_, index) => "+added-" + index).join("\n");
+  const pane = (split: boolean) => <I18nProvider forcedLanguage="en"><GitPatch patch={patch} split={split} /></I18nProvider>;
+  const view = render(pane(false));
+  expect(view.container.querySelectorAll(".dl").length).toBeLessThan(700);
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  view.rerender(pane(true));
+  expect(screen.getByText("added-700").closest(".half")?.textContent).toBe("701added-700");
+  expect(screen.queryByText("added-1")).toBeNull();
+});
+
 it("keeps old and new line numbers aligned across empty context lines inside a hunk", () => {
   const patch = "@@ -10,3 +10,3 @@\n before\n\n-after-old\n+after-new\n";
   render(<I18nProvider forcedLanguage="en"><GitPatch patch={patch} split={false} /></I18nProvider>);

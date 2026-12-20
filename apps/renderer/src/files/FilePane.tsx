@@ -5,21 +5,21 @@ import type { WorkspaceId } from "@omp-studio/client-contract";
 import type { FilePanelDescriptor, FileViewMode } from "../dock/types";
 import type { FileResource } from "../../../desktop/src/file-viewer-shared";
 import { ContentView } from "../content";
-import { GitPatch } from "../git/GitPatch";
-import { repositoryPathForWorkspaceFile } from "../git/workspacePaths";
-import { DiffDisplayMode } from "../conversation/ChangesPanel";
+import { GitDiffBody, DiffFailure } from "../git/GitDiffBody";
+import { DiffDisplayMode } from "../review/DiffLine";
+import { EMPTY_MARKS, patchFor } from "../git/parsePatch";
+import { useFileReview } from "./fileReview";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { fileManagerName } from "../platformCopy";
 import type { FileMenuAction } from "../menus";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { previewFile, previewFileBlob, previewFilePatch } from "../preview/filesPreview";
+import { previewFile, previewFileBlob } from "../preview/filesPreview";
 import { FileDocumentContext } from "./fileLinks";
 import { extension, fileBadge, fileKind, formatBytes, textEditable } from "./fileTypes";
 import type { FileDocument } from "./fileDocuments";
 import type { FileViewerActions } from "./fileActions";
 import { DEFAULT_EDITOR_PREFS, useEditorDisplayPrefs } from "./filePreferences";
-import { EMPTY_MARKS, parsePatchMarks } from "./gitMarks";
 import { FileHeader, MOD_KEY, type FileMenuEntry, type FileModeOption, type FileTool } from "./FileHeader";
 import { FileConflict } from "./FileConflict";
 import { FileStatusBar } from "./FileStatusBar";
@@ -44,7 +44,8 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const { prefs, setFont, toggleWrap } = useEditorDisplayPrefs(preview);
   const [cursor, setCursor] = useState<EditorCursor | null>(null), [info, setInfo] = useState("");
   const [imageView, setImageView] = useImageView(`${descriptor.path}\u0000${state.file.version}`);
-  const [patch, setPatch] = useState(""), [splitDiff, setSplitDiff] = useState(false);
+  const [splitDiff, setSplitDiff] = useState(false);
+  const review = useFileReview(session, active, reload, zh);
   const [notice, setNotice] = useState(""), [width, setWidth] = useState(900);
   const controller = useRef<EditorController | null>(null), pane = useRef<HTMLElement>(null);
   const { markdownRef, followEditor, previewScroll } = useMarkdownScroll(controller);
@@ -76,29 +77,20 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     } else setError(zh ? "此连接没有桌面文件资源通道" : "Desktop file resource channel unavailable on this connection");
     return () => { alive = false; if (lease) void globalThis.ompStudioChrome?.files?.release(lease); if (blob) URL.revokeObjectURL(blob); };
   }, [descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, state.file.version, preview, reload, visible, needsResource, state.blocked]);
-  // Working-tree patch for the gutter and Diff view; a non-repository or failed query simply shows nothing.
-  useEffect(() => {
-    if (!active) return;
-    if (!editable || descriptor.source === "system" || state.blocked) { setPatch(""); return; }
-    if (preview) { setPatch(previewFilePatch(descriptor.path, zh)); return; }
-    let alive = true;
-    void session.client().then(async client => {
-      const workspaceId = descriptor.workspaceId as WorkspaceId;
-      const repository = await client.query("git.repository.summary", { workspaceId });
-      if (!alive || !repository.isRepository) return undefined;
-      return client.query("git.diff.get", { workspaceId, path: repositoryPathForWorkspaceFile(state.file.path, repository.workspacePrefix), target: "working" });
-    }).then(result => { if (alive) setPatch(result && !result.binary ? result.patch : ""); }, () => { if (alive) setPatch(""); });
-    return () => { alive = false; };
-  }, [editable, preview, session, descriptor.source, descriptor.path, descriptor.workspaceId, state.file.path, state.file.version, state.blocked, reload, active, preview ? zh : false]);
   useEffect(() => { const element = pane.current; if (!element) return; const observer = new ResizeObserver(([entry]) => { if (entry) setWidth(entry.contentRect.width); }); observer.observe(element); return () => observer.disconnect(); }, []);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 1800); return () => clearTimeout(timer); }, [notice]);
 
   const source = resource?.url;
-  const gitMarks = useMemo(() => patch ? parsePatchMarks(patch) : EMPTY_MARKS, [patch]);
-  const git = gitMarks.additions || gitMarks.deletions ? { additions: gitMarks.additions, deletions: gitMarks.deletions } : null;
+  const diff = review.kind === "ready" ? review.diff : undefined;
+  const parsed = diff && !diff.binary ? patchFor(diff) : undefined;
+  const gitMarks = parsed?.marks ?? EMPTY_MARKS;
+  const git = !diff?.truncated && !parsed?.limited && (gitMarks.additions || gitMarks.deletions)
+    ? { additions: gitMarks.additions, deletions: gitMarks.deletions } : null;
+  const hasDiff = descriptor.source !== "system" && (review.kind === "ready" || review.kind === "failed" || mode === "diff");
   const narrow = width < NARROW_WIDTH, canSplit = kind === "markdown" && width >= MARKDOWN_SPLIT_MIN_WIDTH;
   const fallback: FileViewMode = kind === "markdown" || kind === "spreadsheet" ? "preview" : "source";
-  const view: FileViewMode = !editable ? "preview" : mode === "diff" ? (git ? "diff" : fallback) : mode === "split" ? (canSplit ? "split" : "preview") : kind === "text" ? "source" : mode;
+  const view: FileViewMode = mode === "diff" && hasDiff ? "diff" : !editable ? "preview" :
+    mode === "split" ? (canSplit ? "split" : "preview") : kind === "text" ? "source" : mode === "diff" ? fallback : mode;
   const showsEditor = editable && state.loaded && (view === "source" || view === "split");
   const changeMode = (next: FileViewMode) => { setMode(next); onViewState({ mode: next }); };
   useEffect(() => { if (kind === "markdown" && descriptor.fragment) setMode("preview"); }, [kind, descriptor.fragment, descriptor.jump]);
@@ -107,11 +99,12 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     if (!descriptor.fragment || !active || !state.loaded || view !== "preview" && view !== "split" || fragmentNavigation.current === navigation || !markdownRef.current) return;
     if (revealMarkdownFragment(markdownRef.current, descriptor.fragment)) fragmentNavigation.current = navigation;
   }, [descriptor.fragment, descriptor.jump, state.loaded, view, active, markdownRef]);
-  const modes: FileModeOption[] | null = !editable ? null : [
-    ...(kind === "markdown" ? markdownModes(zh, canSplit)
+  const modes: FileModeOption[] = [
+    ...(!editable ? [{ id: "preview", label: zh ? "预览" : "Preview", icon: "file" }] as FileModeOption[]
+      : kind === "markdown" ? markdownModes(zh, canSplit)
       : kind === "spreadsheet" ? [{ id: "preview", label: zh ? "表格" : "Table", icon: "table" }, { id: "source", label: zh ? "源码" : "Source", icon: "code" }] as FileModeOption[]
       : [{ id: "source", label: zh ? "编辑" : "Edit", icon: "code" }] as FileModeOption[]),
-    ...(git ? [{ id: "diff", label: "Diff", icon: "diff" }] as FileModeOption[] : []),
+    ...(hasDiff ? [{ id: "diff", label: "Diff", icon: "diff" }] as FileModeOption[] : []),
   ];
 
   const name = state.file.name || descriptor.title, relativePath = state.file.path || descriptor.path;
@@ -190,7 +183,20 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
 
   let body: ReactNode;
   if (!visible && (view === "preview" || view === "diff")) body = null;
-  else if (view === "diff") body = <div className="file-diff"><div className="file-subbar"><span className="file-subbar-title"><Icon name="diff" extra="sm" />{zh ? "工作区改动" : "Working-tree changes"}</span><span className="file-delta"><b className="add">+{gitMarks.additions}</b><b className="del">−{gitMarks.deletions}</b></span><span className="file-subbar-spacer" /><DiffDisplayMode split={splitDiff} onSplit={setSplitDiff} /></div><div className={`file-diff-body diff-scroll${splitDiff ? " diff-split" : ""}`}><GitPatch patch={hunksOnly(patch)} split={splitDiff} /></div></div>;
+  else if (view === "diff") body = <div className="file-diff">
+    <div className="file-subbar">
+      <span className="file-subbar-title"><Icon name="diff" extra="sm" />{zh ? "暂存区 → 磁盘" : "Index → Working tree"}</span>
+      {diff?.truncated && <span className="chip gray xs">{t("common.truncated")}</span>}
+      {git && <span className="file-delta"><b className="add">+{git.additions}</b><b className="del">−{git.deletions}</b></span>}
+      <span className="file-subbar-spacer" />
+      {parsed?.rows.length ? <DiffDisplayMode split={splitDiff} onSplit={setSplitDiff} /> : null}
+    </div>
+    <div className={`file-diff-body diff-scroll${splitDiff ? " diff-split" : ""}`}>
+      {review.kind === "failed" ? <DiffFailure cause={review.cause} retry={() => setReload(value => value + 1)} />
+        : diff ? <GitDiffBody diff={diff} split={splitDiff} /> : <div className="empty">{review.kind === "unavailable"
+          ? (zh ? "此位置没有可用的 Git 仓库。" : "No Git repository available for this location.") : t("git.readingDiff")}</div>}
+    </div>
+  </div>;
   else if (editable && (view === "source" || kind === "text")) body = editor();
   else if (editable && kind === "markdown" && view === "split") body = <div className="file-split">{editor(followEditor)}<div ref={markdownRef} className="file-markdown" onScroll={previewScroll}>{visible ? markdown : null}</div></div>;
   else if (kind === "markdown") body = <div ref={markdownRef} className="file-markdown">{markdown}</div>;
@@ -225,9 +231,6 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
       saved={editable && state.loaded ? state.verifying ? "verifying" : state.saving ? "saving" : state.dirty ? "dirty" : "saved" : undefined} />
   </section>;
 }
-
-/** The window already names the file, so the `diff --git` / `---` / `+++` preamble is noise. */
-const hunksOnly = (patch: string) => { const start = patch.search(/^@@ /mu); return start > 0 ? patch.slice(start) : patch; };
 
 function FileEmpty({ badge, title, detail, loading = false }: { badge: { badge: string; tone: string }; title: string; detail?: string | undefined; loading?: boolean }) {
   return <div className="file-empty"><span className={`file-badge is-large tone-${badge.tone}${loading ? " is-loading" : ""}`} aria-hidden="true">{badge.badge}</span><h3>{title}</h3>{detail ? <p>{detail}</p> : null}</div>;

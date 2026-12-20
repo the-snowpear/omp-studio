@@ -1,3 +1,5 @@
+import { DiffLine, DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
+export { DiffLine, DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChunkedRows } from "./textChunks";
 import { GIT_STATUS_META, gitStatusLabel, type TreeGitStatus } from "../git/treeStatus";
@@ -11,10 +13,6 @@ import { SelectiveCommitButton } from "../commit/SelectiveCommitLauncher";
 
 /** From this body width the panel reads like a review page: file list beside one file's diff. */
 const CHANGES_WIDE_MIN = 820;
-
-export type ChangesDiffLine =
-  | { readonly kind: "row"; readonly mark: "+" | "-" | " "; readonly oldLn: string; readonly newLn: string; readonly text: string }
-  | { readonly kind: "collapse"; readonly label: string };
 
 export type ChangesDiffHunk = {
   readonly hunkLabel: string;
@@ -85,43 +83,6 @@ export function ChangeDelta({ add, del }: { add: number; del: number }) {
       {del > 0 ? <span className="ch-del">−{del}<span className="sr-only">{t("changes.linesDeleted")}</span></span> : null}
     </span>
   );
-}
-
-export function DiffLine({ line, split }: { line: ChangesDiffLine; split: boolean }) {
-  if (line.kind === "collapse") {
-    return <div className="dl collapse"><Icon name="chevron-ud" extra="sm" /> {line.label}</div>;
-  }
-  const cls = line.mark === "+" ? "add" : line.mark === "-" ? "del" : "";
-  const mark = line.mark === "+" ? "+" : line.mark === "-" ? "−" : " ";
-  if (split) {
-    const left = line.mark !== "+"
-      ? <div className="half"><span className="ln">{line.oldLn}</span><span className="lc">{line.text}</span></div>
-      : <div className="half"><span className="ln" /><span className="lc" /></div>;
-    const right = line.mark !== "-"
-      ? <div className="half"><span className="ln">{line.newLn}</span><span className="lc">{line.text}</span></div>
-      : <div className="half"><span className="ln" /><span className="lc" /></div>;
-    return <div className={`dl ${cls}`}>{left}{right}</div>;
-  }
-  return (
-    <div className={`dl ${cls}`}>
-      <span className="ln">{line.oldLn}</span>
-      <span className="ln">{line.newLn}</span>
-      <span className="dm" aria-hidden="true">{mark}</span>
-      <span className="lc">{line.text}</span>
-    </div>
-  );
-}
-
-export function DiffDisplayMode({ split, onSplit }: { split: boolean; onSplit: (next: boolean) => void }) {
-  const { t } = useI18n();
-  return <span className="seg" role="radiogroup" aria-label={t("changes.diffDisplayMode")}>
-    <button type="button" role="radio" aria-checked={!split} aria-label={t("changes.unifiedDiff")} data-tip={t("changes.unified")} className={split ? "" : "active"} onClick={() => onSplit(false)}>
-      <Icon name="rows" extra="sm" />
-    </button>
-    <button type="button" role="radio" aria-checked={split} aria-label={t("changes.splitDiff")} data-tip={t("changes.split")} className={split ? "active" : ""} onClick={() => onSplit(true)}>
-      <Icon name="columns" extra="sm" />
-    </button>
-  </span>;
 }
 
 /** `bare`: the wide detail pane shows the truncation chip in its own header. */

@@ -32,6 +32,14 @@ export class FileDocument {
   private current: FileDocumentSnapshot;
   private listeners = new Set<Listener>();
   private status = new Set<Listener>();
+  private gitListeners = new Set<Listener>();
+  private gitGeneration = 0;
+  onGitChange = (listener: Listener) => subscribe(this.gitListeners, listener);
+  gitRevision = () => this.gitGeneration;
+  invalidateGit() {
+    this.gitGeneration++;
+    for (const listener of this.gitListeners) listener();
+  }
   private edits = new Set<(event: DocumentChange) => void>();
   private closedViews = new Set<string>();
   private counter = 0;
@@ -167,5 +175,6 @@ export class FileDocument {
     this.listeners.clear();
     this.edits.clear();
     this.status.clear();
+    this.gitListeners.clear();
   }
 }

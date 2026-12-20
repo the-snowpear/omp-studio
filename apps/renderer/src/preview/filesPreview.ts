@@ -1,4 +1,4 @@
-import type { WorkspaceFileInfo, WorkspaceFileText, WorkspacePathKind } from "@omp-studio/client-contract";
+import type { GitDiffReadModel, WorkspaceFileInfo, WorkspaceFileText, WorkspacePathKind } from "@omp-studio/client-contract";
 import { isZh } from "../i18n";
 import { normalizeFileIdentityPath } from "../files/fileTypes";
 import { demoPath } from "./demoPaths";
@@ -46,6 +46,14 @@ export function previewFilePatch(path: string, zh = isZh()): string {
     ? [`diff --git a/${name} b/${name}`, `--- a/${name}`, `+++ b/${name}`, "@@ -5,4 +5,5 @@", " ## 文件窗口", " ", " - 文件树单击打开", " - 拖动标题栏停靠", "+- Ctrl / Cmd + S 保存文本", ""].join("\n")
     : [`diff --git a/${name} b/${name}`, `--- a/${name}`, `+++ b/${name}`, "@@ -5,4 +5,5 @@", " ## File windows", " ", " - Click a file in the tree to open", " - Drag the title bar to dock", "+- Ctrl / Cmd + S to save text", ""].join("\n");
   return "";
+}
+export function previewDiskDiff(file: Pick<WorkspaceFileInfo, "path" | "workspaceId">, zh: boolean): GitDiffReadModel {
+  const { path, workspaceId } = file;
+  const binary = /\.(?:png|jpg|pdf|xlsx|mp4)$/i.test(path);
+  const mode = /(?:^|\/)build\.sh$/i.test(path);
+  const truncated = /(?:^|\/)partial\.ts$/i.test(path);
+  const patch = mode ? "old mode 100644\nnew mode 100755\n" : previewFilePatch(truncated ? "main.ts" : path, zh);
+  return { workspaceId, path, target: "working", patch, binary, truncated, revision: "demo" };
 }
 export const PREVIEW_OFFICE_COMPONENT = { id: "office-preview" as const, status: "not-installed" as const, availableVersion: "26.8.2", downloadBytes: 350 * 1024 * 1024 };
 let officeInstalled = false;
