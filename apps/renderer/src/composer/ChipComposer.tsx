@@ -2396,7 +2396,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
             const nodes: Node[] = [];
             for (const node of doc.nodes) {
               if (node.type === "text") {
-                const lines = node.value.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
+                const text = node === doc.nodes[0] ? editedSelectionText(node.value, zh) : node.value;
+                const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
                 lines.forEach((line, index) => {
                   if (line.length > 0) nodes.push(document.createTextNode(line));
                   if (index < lines.length - 1) nodes.push(document.createElement("br"));
