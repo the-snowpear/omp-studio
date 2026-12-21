@@ -29,13 +29,13 @@
 
 用户正编辑 v1，在窗口甲看到磁盘 v2。确认绑定甲的只读快照、观察代次和草稿修订。此后任何视图观察到 v3，或者用户输入再撤销，先前确认都会失效。获取客户端是异步操作，发出请求前还要再验证一次。即便 v3 没有通知客户端，写入仍携带 v2 的 `expectedVersion`，由 Host 核对。选择采用磁盘版本时也要重读核对。版本字符串只做相等判断，不能据此推导跨进程写入的原子性。
 
-保存持有提交时的正文、格式和修订。完成后以实际写入的文本更新基线，后续输入继续留在草稿里。重复请求合并，只有明确请求的后续修订才可排队。回执丢失时回读并核对正文、编码、BOM 及换行，不能确认就继续保护草稿。[关闭流程](../../apps/renderer/src/files/FileCloseDialog.tsx) 同时考虑草稿、在途写入、核对中写入与未同步输入。Web 使用浏览器离开提醒。草稿在内存中，强杀进程不保证恢复。
+保存持有提交时的正文、格式和修订。完成后以实际写入的文本更新基线，后续输入继续留在草稿里。重复请求合并，只有明确请求的后续修订才可排队。回执丢失时回读并核对正文、编码和 BOM。正文有换行时还需核对 LF / CRLF，并排除混合换行。空文件和没有行尾换行的单行文件无法区分 LF 与 CRLF，核对通过后保留原换行偏好。不能确认就继续保护草稿。[关闭流程](../../apps/renderer/src/files/FileCloseDialog.tsx) 同时考虑草稿、在途写入、核对中写入与未同步输入。Web 使用浏览器离开提醒。草稿在内存中，强杀进程不保证恢复。
 
 ### 磁盘变化与传输
 
 [协调器](../../apps/renderer/src/files/fileChangeCoordinator.ts) 按目标和根客户端维护一个队列，每队列最多 4 个并发检查。工具完成、Git 变化、写入回执、重新获焦和恢复可见只提供核对线索。精确命中优先，宽泛事件在 150 ms 窗口内合并。在途检查收到新提示后补查。安静文档每 15 秒兜底，编辑或比较时约 4 秒。最后一个视图隐藏后停止调度，普通读取取消，未确认的写入继续受保护。这些间隔受事件循环和网络耗时影响。
 
-[远程分流](../../apps/desktop/src/remote/traffic.ts) 解开根查询、上下文查询和 `host.call` 三种信封。`workspace.file` 和 `fs.file` 下的 `readText`、`readChunk` 共用 bulk 槽，`inspect` 走 normal，控制请求保留通路。支持取消的本机 IPC、远端和 Web 读取沿用现有信号，旧端至少丢弃迟到结果。已发送写入不按普通读取取消。8 MiB 是文本编辑的字节上限，JSON 转义后的消息仍可能超过远程 16 MiB 帧限制。失败时提供保留或复制草稿的路径。未增加分段编辑协议。
+[远程分流](../../apps/desktop/src/remote/traffic.ts) 解开根查询、上下文查询和 `host.call` 三种信封。`workspace.file` 和 `fs.file` 下的 `readText`、`readChunk` 共用 bulk 槽，`inspect` 走 normal，控制请求保留通路。支持取消的本机 IPC、远端和 Web 读取沿用现有信号，旧端至少丢弃迟到结果。已发送写入不按普通读取取消。8 MiB 是文本编辑的字节上限，JSON 转义后的消息仍可能超过远程 16 MiB 帧限制。在编码阶段就超限的写入尚未发送。[远端 IPC](../../apps/desktop/src/remote/ipc.ts) 将错误转换为普通对象，保留 `INVALID_ARGUMENT` 和 `fileFrameTooLarge`。编辑器提示复制草稿，跳过全量回读。已发出但丢失回执的写入仍需核对。
 
 ## 区分审阅和提交
 
@@ -59,11 +59,11 @@
 | --- | --- | --- |
 | A01–A04、A20 | [状态机与 Runner](../../apps/renderer/src/files/fileDocuments.test.ts) 重放观察、编辑、撤销和确认的 12 种有效顺序，另测双窗、迟到读取、重入、失联回读和待核对写入。[关闭测试](../../apps/renderer/src/files/FileCloseDialog.test.tsx) 覆盖关闭队列。Electron 中 v3 到达后仍显示 v2 且确认失效 | 真实 SSH 写入中途断网、安装更新时的系统级退出 |
 | A05、A07、A17 | [文档](../../apps/renderer/src/files/fileDocuments.test.ts)、[Dock](../../apps/renderer/src/files/FileDockInstances.test.tsx) 和[关联测试](../../apps/renderer/src/languages/associations.test.ts) 覆盖不同来源、安装变化、旧端、存储失败。实际 Web 服务测试覆盖文件与中止路径 | 两台 Web 主机轮换、SSH 换机与 WSL 原生重连、实际撤销授权 |
-| A06、A08、A14 | [目录与匹配](../../apps/renderer/src/languages/resolve.test.ts)、[链接](../../apps/renderer/src/files/fileLinks.test.tsx)、[工具位置](../../apps/renderer/src/conversation/ToolFileLinks.test.tsx) 和[编辑器](../../apps/renderer/src/files/FileTextEditor.test.tsx) 覆盖候选、语法加载与过期结果。演示在 `solve.m` 选择 Octave，在 `main.zig` 看到 Shiki 词元 | 没有对目录的每种语言逐一做实屏检查 |
+| A06、A08、A14 | [目录与匹配](../../apps/renderer/src/languages/resolve.test.ts)、[链接](../../apps/renderer/src/files/fileLinks.test.tsx)、[工具位置](../../apps/renderer/src/conversation/ToolFileLinks.test.tsx) 和[编辑器](../../apps/renderer/src/files/FileTextEditor.test.tsx) 覆盖候选、语法加载、过期结果和编辑越过着色上限后的撤销恢复。演示在 `solve.m` 选择 Octave，在 `main.zig` 看到 Shiki 词元 | 没有对目录的每种语言逐一做实屏检查 |
 | A09、A18 | 真实 CodeMirror 双视图检查多光标、重叠替换和独立撤销。离屏 Electron 通过 Chromium 输入事件组合“工作台”，把编辑器移动到同源子窗口再移回，核对根节点与两边的文本。演示和非演示组件测试覆盖同页中英切换 | 实体输入法、完整 Dock Pin 拖放、跨屏缩放、macOS / Linux 桌面与多浏览器界面 |
 | A10、A11、A22 | [解析与展示](../../apps/renderer/src/git/GitPatch.test.tsx)、[行号](../../apps/renderer/src/files/gitMarks.test.ts) 和[真实 Git 进程](../../apps/desktop/test/git-service.test.ts) 检查子目录、元信息、二进制、部分结果。工作区和提交分别测 ASCII 与中文 L−1、L、L+1、L+2 字节及 stderr 溢出，L = 2 MiB | 跨多台旧 Host 的组合 |
 | A12、A13、A24 | [选区](../../apps/renderer/src/files/FileTextEditor.test.tsx) 与[输入框](../../apps/renderer/src/composer/fileContext.test.tsx) 验证行号偏移、仅草稿新增、秘密检测、目标变更、恢复、复制、编辑和重发。本地调用锁定 Runtime 的 `richTextToLlmText`，输出保留来源、换行和前导空格。未向模型发送消息 | 真实第三方模型接收和远程秘密服务中断 |
-| A15、A23 | [远端信封与排队](../../apps/desktop/test/remote-transport.test.ts)、[资源租约](../../apps/desktop/test/file-resources.test.ts)、[Web 文件](../../apps/desktop/test/shared-web.test.ts) 和文档消费者测试区分排队、已发取消、短读、超帧与迟到结果 | 旧版 preload 实物、真实 SSH 带宽竞争与实际最后一块到达时间 |
+| A15、A23 | [远端信封与排队](../../apps/desktop/test/remote-transport.test.ts)、[IPC 写入错误](../../apps/desktop/test/remote-ipc.test.ts)、[资源租约](../../apps/desktop/test/file-resources.test.ts)、[Web 文件](../../apps/desktop/test/shared-web.test.ts) 和文档消费者测试区分排队、已发取消、短读、超帧与迟到结果 | 旧版 preload 实物、真实 SSH 带宽竞争与实际最后一块到达时间 |
 | A16、A19 | [查看器](../../apps/renderer/src/files/FilePane.test.tsx) 检查最小化、媒体位置和 PDF 租约。[调度测试](../../apps/renderer/src/files/fileChangeCoordinator.test.ts) 覆盖 10 个文件、100 次突发、在途补查和无事件变更。Electron 演示页校验真实 Canvas、SVG 预览和向右旋转。双窗口 20 轮重复挂载，每轮 100 次聚焦请求合并为一次，隐藏时无新请求，恢复时核对一次，关闭后无编辑器 DOM | Office 真实组件转换、全量预览器反复切换的内存峰值、远程连续写入 |
 | A21 | 两行相邻修改可复现整块误覆盖，另测同点插入、缺失基线、大块和撤销。产品保留只读快照，无按块动作 | 交互合并未达到启用条件，未对 MergeView 做真实跨窗和输入法验收 |
 
