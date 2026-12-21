@@ -53,6 +53,7 @@ export const CORE_NODE_SUITES = [
   "apps/desktop/dist/test/workspace-files.test.js",
   "apps/desktop/dist/test/system-files.test.js",
   "apps/desktop/dist/test/file-resources.test.js",
+  "apps/desktop/dist/test/remote-ipc.test.js",
   "apps/desktop/dist/test/security.test.js",
   "apps/desktop/dist/test/floating-windows.test.js",
   "apps/desktop/dist/test/renderer-recovery.test.js",
