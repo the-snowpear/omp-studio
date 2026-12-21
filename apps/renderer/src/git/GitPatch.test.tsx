@@ -2,7 +2,7 @@ import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { I18nProvider } from "../i18n";
-import { DiffDisplayMode } from "../conversation/ChangesPanel";
+import { DiffDisplayMode } from "../review/DiffLine";
 import { highlightSources } from "../review/ReviewRows";
 import { parsePatch } from "./parsePatch";
 import { GitPatch } from "./GitPatch";

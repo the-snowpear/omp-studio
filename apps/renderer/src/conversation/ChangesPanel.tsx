@@ -1,5 +1,4 @@
-import { DiffLine, DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
-export { DiffLine, DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
+import { DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ReviewRows } from "../review/ReviewRows";
 import { GIT_STATUS_META, gitStatusLabel, type TreeGitStatus } from "../git/treeStatus";

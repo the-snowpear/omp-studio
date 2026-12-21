@@ -1,6 +1,7 @@
 import type { JsonValue } from "@omp-studio/client-contract";
 
-import type { ChangesDiffHunk, ChangesDiffLine } from "./ChangesPanel";
+import type { ChangesDiffLine } from "../review/DiffLine";
+import type { ChangesDiffHunk } from "./ChangesPanel";
 import type { AssistantSegment } from "./conversationViewModel";
 import { jsonString } from "./conversationViewModel";
 import { astEditDisplayDiffs, normalizedPath } from "./tools/astDiff";

@@ -14,7 +14,8 @@ import type { FileDocument } from "./fileDocuments";
 import type { FilePanelDescriptor } from "../dock/types";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { useI18n } from "../i18n";
-import { gitChangeGutter, setGitMarks, draftMarks, type PatchMarks } from "./gitMarks";
+import type { PatchMarks } from "../git/parsePatch";
+import { gitChangeGutter, setGitMarks, draftMarks } from "./gitMarks";
 
 /** Caret and selection summary for the status bar. */
 export interface EditorCursor { line: number; column: number; selected: number; selectedLines: number }

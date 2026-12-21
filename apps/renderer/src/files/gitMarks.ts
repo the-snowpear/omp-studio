@@ -1,9 +1,6 @@
 import { RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { gutter, GutterMarker } from "@codemirror/view";
-
-import { parsePatch, type PatchMarks } from "../git/parsePatch";
-export { EMPTY_MARKS, type PatchMarks } from "../git/parsePatch";
-export const parsePatchMarks = (patch: string) => parsePatch(patch).marks;
+import type { PatchMarks } from "../git/parsePatch";
 
 /** A patch may arrive after the user has started typing. Anchor it against the disk baseline. */
 export function draftMarks(marks: PatchMarks, { base, draft, mapping }: Pick<import("./documentReducer").DocumentState, "base" | "draft" | "mapping">): PatchMarks {

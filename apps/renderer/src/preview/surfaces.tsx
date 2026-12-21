@@ -29,7 +29,8 @@ import {
   PREVIEW_GIT_LOG,
   type PreviewFileNode,
 } from "./fixtures";
-import { ChangesPanel, DiffDisplayMode, DiffLine, FileStat, type ChangesDiffFile } from "../conversation/ChangesPanel";
+import { ChangesPanel, FileStat, type ChangesDiffFile } from "../conversation/ChangesPanel";
+import { DiffDisplayMode, DiffLine } from "../review/DiffLine";
 import { splitDisplayPath } from "../conversation/filePathMeta";
 import { GIT_STATUS_META } from "../git/treeStatus";
 import { getPreviewFileDiffs } from "./changeDiffsPreview";

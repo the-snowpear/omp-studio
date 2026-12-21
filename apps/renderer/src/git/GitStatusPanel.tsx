@@ -18,7 +18,7 @@ import { Icon } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { useI18n } from "../i18n";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
-import { DiffDisplayMode } from "../conversation/ChangesPanel";
+import { DiffDisplayMode } from "../review/DiffLine";
 import { splitDisplayPath } from "../conversation/filePathMeta";
 
 import { GitCommitGraph } from "./GitCommitGraph";

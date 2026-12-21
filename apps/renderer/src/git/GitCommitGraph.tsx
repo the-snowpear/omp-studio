@@ -6,7 +6,7 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { useWideLayout } from "../layout/useWideLayout";
 import { fileTypeOf, iconNameFor } from "../explorer-types";
-import { DiffDisplayMode } from "../conversation/ChangesPanel";
+import { DiffDisplayMode } from "../review/DiffLine";
 import { splitDisplayPath } from "../conversation/filePathMeta";
 import { GitDiffBody } from "./GitDiffBody";
 
