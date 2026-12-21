@@ -30,7 +30,7 @@
 
 **没有实测真实 Electron 的 GPU 使用率、专用/共享显存、全部进程内存曲线，也没有做 1–8 小时 soak。不能据此声称“没有内存泄漏”“GPU 已稳定”或把某段 CSS 认定为高 GPU 的唯一原因。** 未运行完整 `npm run check`；这次是定向审查，并未实施修复。
 
-原始数据、复现脚本与运行说明：[验证记录](../../output/playwright/review-20260912/README.md)、[浏览器结果](../../output/playwright/review-20260912/streaming-perf.json)、[Store 探针结果](../../output/playwright/review-20260912/store-probes.json)。
+本次验证的原始文件位于当时的本地目录 `output/playwright/review-20260912/`。其中 `README.md` 记录复现方式，`streaming-perf.json` 和 `store-probes.json` 分别保存浏览器与 Store 探针结果。这些文件未纳入仓库。
 
 **二、优先级总览**
 
@@ -84,7 +84,7 @@ P1 = 建议优先修复，影响持续运行可靠性或资源上限；P2 = 随�
 
 **R4：终端自然退出不会移除其全部 Renderer 资源。**
 
-[TerminalPane.tsx:99](../../apps/renderer/src/TerminalPane.tsx#L99) 持续追加 session；[148 行](../../apps/renderer/src/TerminalPane.tsx#L148) 自然退出会 dispose xterm、清 pending/decoder，但保留 ended session、graphics 和 graphicsErrors。每 session 最多 4 张图不能限制历史 session 总数。ended session 仍挂 `XtermScreen`，其 [318 行](../../apps/renderer/src/TerminalPane.tsx#L318) 的 MutationObserver 闭包仍引用 term，直到该 screen 卸载。
+[TerminalPane.tsx:99](https://github.com/the-snowpear/omp-studio/blob/fd51332a215448f4bb22c04ab8f78962be6e21c4/apps/renderer/src/TerminalPane.tsx#L99) 持续追加 session；[148 行](https://github.com/the-snowpear/omp-studio/blob/fd51332a215448f4bb22c04ab8f78962be6e21c4/apps/renderer/src/TerminalPane.tsx#L148) 自然退出会 dispose xterm、清 pending/decoder，但保留 ended session、graphics 和 graphicsErrors。每 session 最多 4 张图不能限制历史 session 总数。ended session 仍挂 `XtermScreen`，其 [318 行](https://github.com/the-snowpear/omp-studio/blob/fd51332a215448f4bb22c04ab8f78962be6e21c4/apps/renderer/src/TerminalPane.tsx#L318) 的 MutationObserver 闭包仍引用 term，直到该 screen 卸载。
 
 Main 已删除退出的 live registry，所以 8 个活动终端上限也不会阻止反复 create → exit 的历史增长。不能据此断言已 dispose 的完整 xterm 缓冲仍存活，但 session、图片和观察器的保留路径确定存在。
 
@@ -92,7 +92,7 @@ Main 已删除退出的 live registry，所以 8 个活动终端上限也不会�
 
 **R5：终端输出缺少端到端背压。**
 
-[terminal-pty.ts:278](../../apps/desktop/src/terminal-pty.ts#L278) → [terminal-ipc.ts:44](../../apps/desktop/src/terminal-ipc.ts#L44) → [TerminalPane.tsx:128](../../apps/renderer/src/TerminalPane.tsx#L128) 每 chunk 立即 IPC、图像解析和 `term.write`，没有消费完成 ACK 或信用窗口。
+[terminal-pty.ts:278](../../apps/desktop/src/terminal-pty.ts#L278) → [terminal-ipc.ts:44](../../apps/desktop/src/terminal-ipc.ts#L44) → [TerminalPane.tsx:128](https://github.com/the-snowpear/omp-studio/blob/fd51332a215448f4bb22c04ab8f78962be6e21c4/apps/renderer/src/TerminalPane.tsx#L128) 每 chunk 立即 IPC、图像解析和 `term.write`，没有消费完成 ACK 或信用窗口。
 
 1000 行 scrollback 只限制已解析屏幕；64 KiB pending 只保护尚未挂载屏幕；两者不约束正常运行中的 IPC/解析积压。安装的 xterm 内部有 `DISCARD_WATERMARK=50_000_000`，因此不能称其完全无界，但可积压到数十 MB/终端，超阈值会抛错并丢弃数据。
 
@@ -114,9 +114,9 @@ Runtime：[conversation-live-projector.ts:681](../../omp-patch/overlay/packages/
 
 **R8：流式显示设置与数据生命周期耦合，另有昂贵的 Markdown 尾部。**
 
-[ConversationItemView.tsx:243](../../apps/renderer/src/conversation/ConversationItemView.tsx#L243) 只有 `showStreaming && segment.streaming` 才把 streaming 传给 Markdown。开关关闭后 Store 仍发布增量；[markdown.tsx:133](../../apps/renderer/src/conversation/markdown.tsx#L133) 则切到整篇 ReactMarkdown，并对适用大小启用高亮。因此仅隐藏流式光标的设置会撤掉增量解析优化。
+[ConversationItemView.tsx:243](../../apps/renderer/src/conversation/ConversationItemView.tsx#L243) 只有 `showStreaming && segment.streaming` 才把 streaming 传给 Markdown。开关关闭后 Store 仍发布增量；[markdown.tsx:133](https://github.com/the-snowpear/omp-studio/blob/fd51332a215448f4bb22c04ab8f78962be6e21c4/apps/renderer/src/conversation/markdown.tsx#L133) 则切到整篇 ReactMarkdown，并对适用大小启用高亮。因此仅隐藏流式光标的设置会撤掉增量解析优化。
 
-即使开启流式，[markdownBlocks.ts:124](../../apps/renderer/src/conversation/markdownBlocks.ts#L124) 为引用定义保留整体解析域；长单段、大表格等没有安全切点的内容也会保留较大 tail。Store 单 block 256 KiB 限制能约束空间，却不保证每帧解析时间恒定。
+即使开启流式，[markdownBlocks.ts:124](https://github.com/the-snowpear/omp-studio/blob/fd51332a215448f4bb22c04ab8f78962be6e21c4/apps/renderer/src/conversation/markdownBlocks.ts#L124) 为引用定义保留整体解析域；长单段、大表格等没有安全切点的内容也会保留较大 tail。Store 单 block 256 KiB 限制能约束空间，却不保证每帧解析时间恒定。
 
 建议分离 `isStreaming` 与 `showCursor`，任何显示偏好都不改变解析优化所需的真实生命周期。对超大 pending tail 使用字节/时间预算，必要时临时纯文本或低频解析，完成再正式解析；不要破坏引用链接、列表和围栏语义。增加开关两态、长单段、引用定义、大表格和代码围栏闭合测试。
 

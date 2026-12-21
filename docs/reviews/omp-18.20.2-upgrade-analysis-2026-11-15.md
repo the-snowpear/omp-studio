@@ -23,7 +23,7 @@
 | 本机默认 profile 的 current.json | `18.13.2-studio.44` | 只是该目录的激活记录；没有读取正在运行进程的认证 Hello，**不能据此断定当前窗口使用此版**，也不覆盖其他 profile／开发预览 |
 | 最新正式版 | `18.20.2`，`7c49c11aa5bbaf3f418406583096168ad5b8c6dc` | 只在独立分析检出中获取，未激活 |
 
-固定记录见 [upstream.json](omp-patch/upstream.json)、[series.json](omp-patch/patches/series.json) 和 [Bridge 身份](omp-patch/overlay/packages/coding-agent/src/studio/bridge-server.ts:26)。
+固定记录见 [upstream.json](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/upstream.json)、[series.json](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/patches/series.json) 和 [Bridge 身份](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/bridge-server.ts#L26)。
 
 **下一轮升级不能直接覆盖当前脏 vendor，也不能把活动 18.18 当作已完成的 18.19 基线。** 应先保留并核对未回收改动，再从主仓库保存的 overlay／接缝重建新版。当前构建包装器已经检查 source／identity／series 一致性；按其条件，现有错位状态会先被拦住，而不是可靠地产出新版包。
 
@@ -120,8 +120,8 @@
 
 ### 已定位的接口与语义事项
 
-- **生产 overlay：Seance 的 `includeGlobal` 已移除。** [现调用](omp-patch/overlay/packages/coding-agent/src/studio/services/seance-service.ts:34) 仍在 object literal 传旧字段；[新版签名](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/coding-agent/src/task/seance.ts#L110-L153) 已无该字段、全局短 ID 查找无条件执行。静态确认需要修正，不是新增一层校验。
-- **测试／SDK：`advisorTools` 从数组改为 `AdvisorToolFactory`。** [现有 export 测试](omp-patch/overlay/packages/coding-agent/test/studio-session-export-native.test.ts:30) 仍传数组。新版每个 Advisor 使用独立工具 slate，不能为兼容旧接口重新共享有状态工具。
+- **生产 overlay：Seance 的 `includeGlobal` 已移除。** [现调用](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/services/seance-service.ts#L34) 仍在 object literal 传旧字段；[新版签名](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/coding-agent/src/task/seance.ts#L110-L153) 已无该字段、全局短 ID 查找无条件执行。静态确认需要修正，不是新增一层校验。
+- **测试／SDK：`advisorTools` 从数组改为 `AdvisorToolFactory`。** [现有 export 测试](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/test/studio-session-export-native.test.ts#L30) 仍传数组。新版每个 Advisor 使用独立工具 slate，不能为兼容旧接口重新共享有状态工具。
 - **语音：新增 active-provider getter 是行为依赖。** 可选参数可能不造成类型错误，却使保留的 Studio 固定配置与 offline 政策不一致；见下一节。
 - **新提交：Slash 返回 `{prompt}` 不是新契约，但新 `/commit` 使用了它。** 现有 GUI 路由只消费 output/toast，升级后会暴露原有结果处理缺口。
 - **原生 ABI：** typeText/axType 的结果、lsTree 的 entry 对象、新 commit options 与平台接口要通过同源 addon／二进制验收。对 Studio 自有 overlay 和 Desktop 的直接调用检索未发现 lsTree/typeText/axType 调用；未逐一审完全部原生消费者，不能虚构一批 Studio Git 重写任务。
@@ -139,12 +139,12 @@ Bun 最低／固定构建线仍是 **1.4.4**，Rust 仍为 **nightly-2026-11-08*
 | --- | --- | --- |
 | 固定版本／活动检出错位 | 主仓库保存 18.19，vendor 仍为 18.18，直接覆盖会损失未回收工作 | 保留差异，重建新版；统一 gitlink、upstream.json、series、两处 UPSTREAM_COMMIT／版本常量、目录 provenance |
 | 接缝／SDK | 24 个普通 apply 拒绝，且 Seance 参数、Advisor 工厂等不能只靠三方文本合并 | 在 vendor 修源码，再用 regen 生成四组接缝；不手写 patch |
-| **模型缓存多策略** | 新缓存主键是 `(provider_id, materialization_policy)`，最多保留三个策略，freshness／authority 在侧表。Host 仍 `SELECT ... WHERE authoritative=1`，不筛策略、不合并 freshness | 改 [getAvailable](packages/host-client-api/src/omp-models-adapter.ts:1656)，优先使用原生有效、凭据作用域快照；不能把所有版本行混作当前真值 |
-| **OpenRouter 授权目录** | 原生已按 key＋endpoint 隔离且 authoritative；Studio 内置目录仍 `credentialScoped:false`，过滤还固定取 BUILTIN_MODEL_CATALOG | 重生成原生目录并修 [过滤边界](packages/host-client-api/src/omp-models-adapter.ts:2162)；在线推荐目录刷新不能替代这项修正 |
-| **Provider/API 分类** | 无 preset 的 Runtime provider 在 [providersFromAvailable](packages/host-client-api/src/omp-models-adapter.ts:1170) 默认成 openai-completions，普通 probe 拼 HTTP /models | 托管 ACP 必须独立、真实分类。`antigravity-acp` 不在 models.yml ApiSchema，不能简单塞进 HTTP 下拉再保存 |
+| **模型缓存多策略** | 新缓存主键是 `(provider_id, materialization_policy)`，最多保留三个策略，freshness／authority 在侧表。Host 仍 `SELECT ... WHERE authoritative=1`，不筛策略、不合并 freshness | 改 [getAvailable](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/packages/host-client-api/src/omp-models-adapter.ts#L1656)，优先使用原生有效、凭据作用域快照；不能把所有版本行混作当前真值 |
+| **OpenRouter 授权目录** | 原生已按 key＋endpoint 隔离且 authoritative；Studio 内置目录仍 `credentialScoped:false`，过滤还固定取 BUILTIN_MODEL_CATALOG | 重生成原生目录并修 [过滤边界](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/packages/host-client-api/src/omp-models-adapter.ts#L2162)；在线推荐目录刷新不能替代这项修正 |
+| **Provider/API 分类** | 无 preset 的 Runtime provider 在 [providersFromAvailable](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/packages/host-client-api/src/omp-models-adapter.ts#L1170) 默认成 openai-completions，普通 probe 拼 HTTP /models | 托管 ACP 必须独立、真实分类。`antigravity-acp` 不在 models.yml ApiSchema，不能简单塞进 HTTP 下拉再保存 |
 | **Google Decisions 探测** | 有效 YAML API 为 google-decisions，原生用 x-goog-api-key；Host 现有探测分类可能发 Bearer | 对齐执行服务中的探测和认证分类；Nace 的 nace-systemone 也需正确呈现为 Judge |
 
-缓存混读风险来自静态源码比较：有共存旧／新策略或不同凭据缓存时，可能展示旧能力、价格、可用状态。**不代表原生 Runtime 会越权派发请求。** 证据：[原生 cache](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/catalog/src/model-cache.ts#L80-L137)、[OpenRouter scope](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/catalog/src/provider-models/cache-provider-id.ts)、[Studio catalog](catalog/model-catalog-v1.json:111837)。
+缓存混读风险来自静态源码比较：有共存旧／新策略或不同凭据缓存时，可能展示旧能力、价格、可用状态。**不代表原生 Runtime 会越权派发请求。** 证据：[原生 cache](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/catalog/src/model-cache.ts#L80-L137)、[OpenRouter scope](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/catalog/src/provider-models/cache-provider-id.ts)、[Studio catalog](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/catalog/model-catalog-v1.json#L111837)。
 
 ### P1：需要修正现有接入、补到 GUI 的功能
 
@@ -158,7 +158,7 @@ Bun 最低／固定构建线仍是 **1.4.4**，Rust 仍为 **nightly-2026-11-08*
 
 原生 Eval commit namespace 已能经现有 Eval 卡承载，所以没有 Commit 专属 ToolBody 不意味着不可执行。旧普通 Git 提交保持 Host 自有操作，不另建提交执行器。
 
-证据：[真实菜单](apps/renderer/src/workbench/WorkbenchCanvas.tsx:506)、[传给 Composer](apps/renderer/src/workbench/WorkbenchCanvas.tsx:2623)、[忽略结果的处理](apps/renderer/src/workbench/WorkbenchCanvas.tsx:2063)、[overlay invoke](omp-patch/overlay/packages/coding-agent/src/studio/services/command-manifest-service.ts:151)、[原生 selective 目录](https://github.com/can1357/oh-my-pi/tree/v18.20.2/packages/coding-agent/src/commit/selective)。
+证据：[真实菜单](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/apps/renderer/src/workbench/WorkbenchCanvas.tsx#L506)、[传给 Composer](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/apps/renderer/src/workbench/WorkbenchCanvas.tsx#L2623)、[忽略结果的处理](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/apps/renderer/src/workbench/WorkbenchCanvas.tsx#L2063)、[overlay invoke](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/services/command-manifest-service.ts#L151)、[原生 selective 目录](https://github.com/can1357/oh-my-pi/tree/v18.20.2/packages/coding-agent/src/commit/selective)。
 
 #### 2. 模型政策、暂停与托管 Provider 就绪
 
@@ -170,19 +170,19 @@ Bun 最低／固定构建线仍是 **1.4.4**，Rust 仍为 **nightly-2026-11-08*
 - 新模型、Judge、价格／限额从固定原生 catalog 重生成。补 google-decisions／nace-systemone 的 API／快捷凭据呈现，保持 Judge kind／角色，不当作普通聊天表单。
 - 新 CLI 没有对应内置账户 usage adapter：显示未知，不能借用旧 Antigravity 配额，也不能把目录零价格当作免费承诺。
 
-落点：[feature 白名单](omp-patch/overlay/packages/coding-agent/src/studio/feature-settings-protocol.ts)、[NativeModelAccessPane](apps/renderer/src/models/NativeModelAccessPane.tsx)、[useModelAuth 超时](apps/renderer/src/models/useModelAuth.ts:69)、[RuntimeCredentials](apps/renderer/src/models/RuntimeCredentials.tsx)、Host 模型适配与构建／供给链。
+落点：[feature 白名单](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/feature-settings-protocol.ts)、[NativeModelAccessPane](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/apps/renderer/src/models/NativeModelAccessPane.tsx)、[useModelAuth 超时](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/apps/renderer/src/models/useModelAuth.ts#L69)、[RuntimeCredentials](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/apps/renderer/src/models/RuntimeCredentials.tsx)、Host 模型适配与构建／供给链。
 
 #### 3. 语音：固定配置也必须遵守活动 Provider 限制
 
-新版 STT 在 offline 下依赖 getSessionProvider。纯原生 resolver 缺 getter 会筛空；Studio 保留的固定配置分支先取 configuration.model，却总在 [准备语音](omp-patch/overlay/packages/coding-agent/src/studio/services/live-audio-service.ts:465) 只传 sessionId／configuration，不传 provider。
+新版 STT 在 offline 下依赖 getSessionProvider。纯原生 resolver 缺 getter 会筛空；Studio 保留的固定配置分支先取 configuration.model，却总在 [准备语音](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/services/live-audio-service.ts#L465) 只传 sessionId／configuration，不传 provider。
 
 按新版代码与现有分支静态比对：本地路径最终拒绝启动；云路径可能先开始录音，但上传前仍会拒绝。**没有证据声称已经跨 Provider 上传。** 下一轮要接入活动 provider，并使 inspectDictationConfiguration 的可用性、配置身份与固定配置遵守同一原生政策，而不是只修类型或把 UI 报为 ready。
 
 #### 4. 恢复／删除／流式分叉
 
-- **已删除／移动 cwd：** 原生可在当前目录恢复，但 Studio resume.prepare 仍返回保存的 selected.cwd，Desktop 启动前拒绝缺失目录。必须区分历史记录 cwd 与操作者选定的有效执行 cwd；不能宣称跨工作区恢复已经自动继承。落点：[session-worktrees-service](omp-patch/overlay/packages/coding-agent/src/studio/services/session-worktrees-service.ts:205)、[runtime-session](apps/desktop/src/runtime-session.ts:1403)。
-- **删除 native 索引：** 上游删除清 history／recap／title／stats 等；Host 自己 unlink/rm，Desktop 清 Studio telemetry／绑定／租约／pin，尚未接原生 purge。已有 native 索引行的会话从 GUI 删除后可能留统计／记忆残留。需要把原生索引清理纳入既有删除流程，不在 Host 再复制一套 Runtime DB 政策。落点：[SessionDeleteService](packages/studio-host/src/session-delete-service.ts:150)、[原生 purge](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/coding-agent/src/session/session-db-purge.ts#L168-L183)。
-- **流式 fork：** 新能力在原生 TUI controller 中先 await abort、再 fork；底层 fork 并不会自动中止。Studio 服务和菜单仍拒绝 busy。若跟进，应实现有序中止→settle→分叉及正确 rebind，**不能只删 guard**。旧 idle fork 并非因为此次升级坏掉。落点：[ForkService](omp-patch/overlay/packages/coding-agent/src/studio/services/fork-service.ts:17)、[菜单](apps/renderer/src/workbench/menus.tsx:288)。
+- **已删除／移动 cwd：** 原生可在当前目录恢复，但 Studio resume.prepare 仍返回保存的 selected.cwd，Desktop 启动前拒绝缺失目录。必须区分历史记录 cwd 与操作者选定的有效执行 cwd；不能宣称跨工作区恢复已经自动继承。落点：[session-worktrees-service](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/services/session-worktrees-service.ts#L205)、[runtime-session](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/apps/desktop/src/runtime-session.ts#L1403)。
+- **删除 native 索引：** 上游删除清 history／recap／title／stats 等；Host 自己 unlink/rm，Desktop 清 Studio telemetry／绑定／租约／pin，尚未接原生 purge。已有 native 索引行的会话从 GUI 删除后可能留统计／记忆残留。需要把原生索引清理纳入既有删除流程，不在 Host 再复制一套 Runtime DB 政策。落点：[SessionDeleteService](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/packages/studio-host/src/session-delete-service.ts#L150)、[原生 purge](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/coding-agent/src/session/session-db-purge.ts#L168-L183)。
+- **流式 fork：** 新能力在原生 TUI controller 中先 await abort、再 fork；底层 fork 并不会自动中止。Studio 服务和菜单仍拒绝 busy。若跟进，应实现有序中止→settle→分叉及正确 rebind，**不能只删 guard**。旧 idle fork 并非因为此次升级坏掉。落点：[ForkService](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/services/fork-service.ts#L17)、[菜单](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/apps/renderer/src/workbench/menus.tsx#L288)。
 
 #### 5. 电脑面板的真实安全／可用状态
 
@@ -190,7 +190,7 @@ Bun 最低／固定构建线仍是 **1.4.4**，Rust 仍为 **nightly-2026-11-08*
 
 新版 Windows 已有 WTS／input desktop 的锁定、断连、安全桌面识别。GUI 应展示 **effective Escape、Secure Input 持有应用、输入未确认／焦点归还**，并拆分锁屏可靠性与休眠未知；不能继续笼统说 Windows 完全无法检测，也不能把 displayAsleep:false 当作已证实醒着。Native 是实际控制／安全状态 owner，不把原生权限开关交给假 capability。
 
-落点：[computer-workspace-service](omp-patch/overlay/packages/coding-agent/src/studio/services/computer-workspace-service.ts:358)、[ComputerWorkspace](apps/renderer/src/computer/ComputerWorkspace.tsx:203)、[原生警告](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/coding-agent/src/tools/computer/protocol.ts#L75-L77)。真实 macOS Secure Input／Windows 锁屏与焦点行为未在本轮设备上验收。
+落点：[computer-workspace-service](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/services/computer-workspace-service.ts#L358)、[ComputerWorkspace](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/apps/renderer/src/computer/ComputerWorkspace.tsx#L203)、[原生警告](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/coding-agent/src/tools/computer/protocol.ts#L75-L77)。真实 macOS Secure Input／Windows 锁屏与焦点行为未在本轮设备上验收。
 
 #### 6. 新增设置／Benchmark
 
@@ -198,7 +198,7 @@ Bun 最低／固定构建线仍是 **1.4.4**，Rust 仍为 **nightly-2026-11-08*
 - grep.contextBefore／After 是既有键默认改成零；Spotlight 的现有原生读值可继承 med，但说明／演示不要留 low 或错误费用预期。
 - Benchmark 指定账户不仅是 UI 选框：上游 --account 是 provider 内的一基 OAuth 账户位置，使用结构化 apiKey。Studio BenchmarkSpec、评测转换和裁剪 registry 都未接，需要同步契约、Runtime 注入、账户选择及既有付费确认。priority 拒绝的结果可沿现有失败投影继承。
 
-落点：[BenchmarkSpec](packages/studio-protocol/src/contracts/benchmarks.ts)、[benchmark-service](omp-patch/overlay/packages/coding-agent/src/studio/services/benchmark-service.ts:157)、[evaluation-workspace-service](omp-patch/overlay/packages/coding-agent/src/studio/services/evaluation-workspace-service.ts:54)、[原生 bench](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/coding-agent/src/cli/bench-cli.ts)。
+落点：[BenchmarkSpec](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/packages/studio-protocol/src/contracts/benchmarks.ts)、[benchmark-service](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/services/benchmark-service.ts#L157)、[evaluation-workspace-service](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/omp-patch/overlay/packages/coding-agent/src/studio/services/evaluation-workspace-service.ts#L54)、[原生 bench](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/coding-agent/src/cli/bench-cli.ts)。
 
 ### P2：可在底座完成后补全
 
@@ -350,4 +350,4 @@ npm run check -- --only renderer
 - [辅助请求政策真实定义](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/coding-agent/src/config/auxiliary-model-policy.ts)、[Google Antigravity 暂停政策](https://github.com/can1357/oh-my-pi/blob/v18.20.2/packages/catalog/src/compat/rules/auth/google-antigravity.kdl)。
 - [selective commit 引入](https://github.com/can1357/oh-my-pi/commit/e8bcbd6a3a)、[Bash／辅助调用政策](https://github.com/can1357/oh-my-pi/commit/8b9b1ad22f)。
 - [ABKit 0.1.1](https://github.com/can1357/oh-my-pi/commit/2b562c5b7e)、[240s wait](https://github.com/can1357/oh-my-pi/commit/545b727cdd)、[native DB purge](https://github.com/can1357/oh-my-pi/commit/5040aec096)、[ACP lazy successor](https://github.com/can1357/oh-my-pi/commit/8b87fec7d9)、[Wire 附件 blob](https://github.com/can1357/oh-my-pi/commit/f834b06135)。
-- Studio 上一次已完成的范围和验收限制见 [18.19 迁移报告](docs/migrations/omp-18.19.0.md)。该记录的既有 canary／GUI 验收不等于此次新版验收。
+- Studio 上一次已完成的范围和验收限制见 [18.19 迁移报告](https://github.com/the-snowpear/omp-studio/blob/210356b0e455fe0d85231586475f1d70559bd55f/docs/migrations/omp-18.19.0.md)。该记录的既有 canary／GUI 验收不等于此次新版验收。

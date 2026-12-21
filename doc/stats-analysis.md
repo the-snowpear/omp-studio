@@ -6,7 +6,7 @@
 
 本文回答三个问题：**上游 omp 的"统计"到底做了什么**、**旧统计页当时为什么是半成品**、**要真正接进来需要适配什么**。
 
-证据全部来自本仓库代码与一次在本机真实 `~/.omp/stats.db`（10,443 条请求）上的实测，不是设计推测。上游包逐项清单见 [`tmp/stats-upstream-inventory.md`](../tmp/stats-upstream-inventory.md)（草稿，不入库）。
+证据全部来自本仓库代码与一次在本机真实 `~/.omp/stats.db`（10,443 条请求）上的实测，不是设计推测。上游包逐项清单保存在当时的本地草稿 `tmp/stats-upstream-inventory.md`，未纳入仓库。
 
 ---
 
