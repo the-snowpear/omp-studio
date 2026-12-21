@@ -159,6 +159,7 @@ import { wslLinuxPath, wslUncPath } from "./remote/wsl-paths.js";
 import { registerWorkspaceShellIpc } from "./workspace-shell-ipc.js";
 import type {
   FileOpener,
+  FileOpenerChoice,
   WorkspaceFileActionResult,
   WorkspaceFileTargetInput,
   WorkspaceShellEditorResult,
@@ -637,7 +638,7 @@ export async function main(): Promise<void> {
   const openAbsoluteFileWith = async (
     absolute: string,
     kind: "file" | "dir",
-    openerId: string,
+    openerId: FileOpenerChoice,
     distro?: string,
   ): Promise<WorkspaceFileActionResult> => {
     if (openerId === "choose") {
@@ -691,7 +692,7 @@ export async function main(): Promise<void> {
   };
 
   const listFileOpeners = async (): Promise<ReadonlyArray<FileOpener>> =>
-    listExternalEditorCommands().map((command): FileOpener => ({ id: command.id ?? command.label, name: command.label }));
+    listExternalEditorCommands().flatMap(({ id, label }) => id ? [{ id, name: label }] : []);
 
   // Close-to-tray: closing the window only hides it once the tray exists;
   // without a tray the close keeps the legacy destroy-and-quit behavior.

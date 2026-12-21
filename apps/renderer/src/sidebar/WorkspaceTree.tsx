@@ -11,7 +11,8 @@ import type { CSSProperties, FormEvent as ReactFormEvent, KeyboardEvent as React
 import type { StudioClient, WorkspaceId, WorkspaceFileNode, WorkspaceFileTreeReadModel } from "@omp-studio/client-contract";
 import { Icon } from "../icons";
 import { fileTypeOf, iconNameFor, isNoiseDir, isSensitive } from "../explorer-types";
-import { FileRowMenu, type FileMenuAction, type FileMenuController, type FileMenuTarget, type FileOpenerOption } from "../menus";
+import type { FileOpener } from "../../../desktop/src/workspace-shell-shared";
+import { FileRowMenu, type FileMenuAction, type FileMenuController, type FileMenuTarget } from "../menus";
 import { useI18n } from "../i18n";
 import { hostErrorMessage } from "../hostError";
 import { explorerRowActivity, EMPTY_EXPLORER_FILE_ACTIVITY, type ExplorerFileActivity } from "../conversation/explorerFileActivity";
@@ -287,7 +288,7 @@ function WorkspaceTreeNodes({
   </>;
 }
 
-const EMPTY_FILE_OPENERS: ReadonlyArray<FileOpenerOption> = [];
+const EMPTY_FILE_OPENERS: ReadonlyArray<FileOpener> = [];
 
 export function RealFileTree({ client, workspaceId, label, refreshToken, search, gitStatus, fileActivity = EMPTY_EXPLORER_FILE_ACTIVITY, createKind, createParentPath, createName, createBusy, createError, createInputRef, onCreateNameChange, onCreateSubmit, onCreateCancel, onSelectionChange, onAddContext, fileOpeners = EMPTY_FILE_OPENERS, fileShellUnavailable, onFileAction }: {
   client: StudioClient;
@@ -309,7 +310,7 @@ export function RealFileTree({ client, workspaceId, label, refreshToken, search,
   onSelectionChange?: (node: WorkspaceFileNode | undefined) => void;
   onAddContext?: (path: string, kind: "file" | "dir") => void;
   /** 「打开方式」子菜单的已安装编辑器清单（App 侧拉取）。 */
-  fileOpeners?: ReadonlyArray<FileOpenerOption>;
+  fileOpeners?: ReadonlyArray<FileOpener>;
   /** undefined = 文件级桌面动作可用；否则为禁用原因（非桌面端）。 */
   fileShellUnavailable?: string | undefined;
   /** 除「目录展开 / 添加上下文」外的菜单动作分发（App 侧统一 toast 与桌面调用）。 */

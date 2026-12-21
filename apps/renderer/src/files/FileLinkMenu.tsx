@@ -99,7 +99,7 @@ export function FileLinkContextMenu({
       const chrome = globalThis.ompStudioChrome;
       if (!chrome) return;
       if (action.type === "openSystem") void chrome.systemFileOpen({ path: target.path }).catch(() => undefined);
-      else if (action.type === "openWith") void chrome.systemFileOpenWith({ path: target.path, openerId: action.openerId as "vscode" | "cursor" | "windsurf" | "choose" }).catch(() => undefined);
+      else if (action.type === "openWith") void chrome.systemFileOpenWith({ path: target.path, openerId: action.openerId }).catch(() => undefined);
       else if (action.type === "reveal") void chrome.systemFileReveal({ path: target.path }).catch(() => undefined);
       return;
     }

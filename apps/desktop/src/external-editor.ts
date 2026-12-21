@@ -14,9 +14,10 @@ import { basename, dirname, join, posix } from "node:path";
 
 import { wslLinuxPath } from "./remote/wsl-paths.js";
 import { resolveCommandOnPath } from "./platform/developer-tools.js";
+import type { FileOpener } from "./workspace-shell-shared.js";
 import { desktopText } from "./desktop-language-shared.js";
 
-export type ExternalEditorId = "vscode" | "cursor" | "windsurf";
+type ExternalEditorId = FileOpener["id"];
 
 export interface ExternalEditorCommand {
   readonly label: string;

@@ -1,4 +1,5 @@
-import type { FileMenuAction, FileMenuTarget, FileOpenerOption } from "../menus";
+import type { FileOpener } from "../../../desktop/src/workspace-shell-shared";
+import type { FileMenuAction, FileMenuTarget } from "../menus";
 
 export type LineRange = readonly [number, number];
 export type InsertOutcome = "inserted" | "cancelled" | "blocked" | "failed";
@@ -13,7 +14,7 @@ export type ContextDestination = {
 export interface FileViewerActions {
   destination(): ContextDestination | undefined;
   /** Installed editors for 「打开方式」; local files only. */
-  openers: readonly FileOpenerOption[];
+  openers: readonly FileOpener[];
   runShell(workspaceId: string, action: FileMenuAction, target: FileMenuTarget, targetId?: string | null): void;
   openProjectPath?(path: string, targetId: string | null): Promise<void>;
   revealInExplorer?(workspaceId: string, path: string): void;

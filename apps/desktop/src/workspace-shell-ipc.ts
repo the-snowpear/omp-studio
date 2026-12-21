@@ -16,6 +16,7 @@ import {
   parseWorkspaceFileTargetInput,
   parseWorkspaceShellInput,
   type FileOpener,
+  type FileOpenerChoice,
   type PlanSavePathPickResult,
   type ResolvedDroppedPath,
   type WorkspaceFileActionResult,
@@ -50,7 +51,7 @@ export interface WorkspaceShellActions {
   /** Open a workspace file with the OS default association. */
   openFile(cwd: string, target: WorkspaceFileTargetInput): Promise<WorkspaceFileActionResult>;
   /** Open a workspace file or directory with a chosen editor / system picker. */
-  openFileWith(cwd: string, target: WorkspaceFileTargetInput, openerId: string): Promise<WorkspaceFileActionResult>;
+  openFileWith(cwd: string, target: WorkspaceFileTargetInput, openerId: FileOpenerChoice): Promise<WorkspaceFileActionResult>;
   /** Reveal a workspace file (select it) or directory (open it) in the OS file manager. */
   revealFileInFileManager(cwd: string, target: WorkspaceFileTargetInput): Promise<WorkspaceFileActionResult>;
   /** Resolve a workspace-relative path to its absolute form (existence-checked). */

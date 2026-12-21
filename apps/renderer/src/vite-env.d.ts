@@ -1,6 +1,12 @@
 /// <reference types="vite/client" />
 
 import type { StudioClient } from "@omp-studio/client-contract";
+import type { ServiceDefinitionResult, ServiceDefinitionsInput } from "../../desktop/src/chrome-services-shared";
+import type { ArtifactDesktopApi } from "../../desktop/src/chrome-artifacts-shared";
+import type {
+  FileOpener, FileOpenWithInput, PlanSavePathPickResult, ResolvedDroppedPath,
+  SystemFileOpenWithInput, SystemFileTargetInput, WorkspaceFileActionResult, WorkspaceFileTargetInput, WorkspaceShellEditorResult,
+} from "../../desktop/src/workspace-shell-shared";
 import type { OmpStudioStartupApi } from "../../desktop/src/startup-progress-shared";
 import type { OmpStudioDesktopApi, MobileAccessApi } from "@omp-studio/transport-desktop";
 
@@ -37,33 +43,11 @@ declare global {
 
   /**
    * Window-chrome helpers (not the Host transport). Theme sync talks to the
-   * native caption buttons; workspace actions resolve paths in Main and never
-   * send a filesystem path back to the Renderer.
+   * native caption buttons. Workspace and system file actions use distinct
+   * input types so only explicit system actions accept absolute paths.
    */
-  type WorkspaceShellEditorResult =
-    | { readonly status: "opened"; readonly editorName?: string }
-    | { readonly status: "cancelled" };
-
-  /** Explorer 文件树单个节点的桌面定位（工作区相对路径 + 节点类型）。 */
-  type WorkspaceFileTargetInput = {
-    readonly targetId?: string;
-    readonly workspaceId: string;
-    readonly path: string;
-    readonly kind: "file" | "dir";
-  };
-
-  type WorkspaceFileActionResult =
-    | { readonly status: "opened" }
-    | { readonly status: "cancelled" }
-    | { readonly status: "failed"; readonly message: string };
-
-  type StudioServiceDefinition = { id: string; revision: number; workspaceId: string; updatedAt: string; spec: import("@omp-studio/studio-protocol").StudioServiceSpec };
-  type StudioServiceDefinitionsInput = { workspaceId: string; id?: string; revision?: number; spec?: import("@omp-studio/studio-protocol").StudioServiceSpec };
-  type StudioServiceDefinitionResult = { ok: true; definitions: StudioServiceDefinition[] } | { ok: false; message: string };
-  type StudioArtifactFileResult = { ok: true; cancelled: boolean; artifact?: import("@omp-studio/studio-protocol").ArtifactRecord; storage?: import("@omp-studio/studio-protocol").ArtifactStorageState } | { ok: false; message: string };
-
   var ompStudioChrome:
-    | (Partial<import("../../desktop/src/dictation-audio-shared").DictationAudioApi> & {
+    | (Partial<import("../../desktop/src/dictation-audio-shared").DictationAudioApi> & Partial<ArtifactDesktopApi> & {
         files?: import("../../desktop/src/file-viewer-shared").FileViewerDesktopApi;
         readonly supportsFloatTopmost?: boolean;
         prepareFloatWindow?(input: import("../../desktop/src/floating-windows-shared").FloatWindowPrepare): Promise<import("../../desktop/src/floating-windows-shared").FloatWindowTicket>;
@@ -89,15 +73,12 @@ declare global {
         appendMediaUpload?(input: { uploadId: string; sequence: number; bytes: ArrayBuffer }): Promise<{ ok: boolean; message?: string }>;
         finishMediaUpload?(input: { uploadId: string }): Promise<{ ok: boolean; artifact?: import("@omp-studio/studio-protocol").ArtifactRecord; message?: string }>;
         abortMediaUpload?(input: { uploadId: string }): Promise<{ ok: boolean; message?: string }>;
-        listServiceDefinitions?(input: StudioServiceDefinitionsInput): Promise<StudioServiceDefinitionResult>;
+        listServiceDefinitions?(input: ServiceDefinitionsInput): Promise<ServiceDefinitionResult>;
         memoryCredentialStatus?(input: import("../../desktop/src/memory-credentials-shared").MemoryCredentialInput): Promise<import("../../desktop/src/memory-credentials-shared").MemoryCredentialResult>;
         setMemoryCredential?(input: import("../../desktop/src/memory-credentials-shared").MemoryCredentialInput & { token: string }): Promise<import("../../desktop/src/memory-credentials-shared").MemoryCredentialResult>;
         removeMemoryCredential?(input: import("../../desktop/src/memory-credentials-shared").MemoryCredentialInput): Promise<import("../../desktop/src/memory-credentials-shared").MemoryCredentialResult>;
-        saveServiceDefinition?(input: StudioServiceDefinitionsInput): Promise<StudioServiceDefinitionResult>;
-        removeServiceDefinition?(input: StudioServiceDefinitionsInput): Promise<StudioServiceDefinitionResult>;
-        chooseArtifactDirectory?(): Promise<StudioArtifactFileResult>;
-        importArtifact?(input: { kind: import("@omp-studio/studio-protocol").ArtifactKind; sessionId?: string; workspaceId?: string }): Promise<StudioArtifactFileResult>;
-        exportArtifact?(input: { artifactId: string }): Promise<StudioArtifactFileResult>;
+        saveServiceDefinition?(input: ServiceDefinitionsInput): Promise<ServiceDefinitionResult>;
+        removeServiceDefinition?(input: ServiceDefinitionsInput): Promise<ServiceDefinitionResult>;
         /** Initial workbench health; absent on older installed main/preload versions. */
         reportPayloadHealth?(status: "ready" | "failed"): Promise<boolean>;
         reportPerformanceSample?(sample: import("@omp-studio/studio-protocol").MemorySample): Promise<boolean>;
@@ -156,47 +137,25 @@ declare global {
          * `scope: "workspace"` → `path` is workspace-relative;
          * `scope: "absolute"` → the drop came from elsewhere on the machine.
          */
-        resolveDroppedPaths(
-          workspaceId: string,
-          paths: readonly string[],
-        ): Promise<
-          ReadonlyArray<
-            | {
-                readonly ok: true;
-                readonly kind: "file" | "dir" | "image";
-                readonly scope: "workspace" | "absolute";
-                readonly path: string;
-                readonly name: string;
-              }
-            | { readonly ok: false; readonly reason: "missing" | "invalid" }
-          >
-        >;
+        resolveDroppedPaths(workspaceId: string, paths: readonly string[]): Promise<ReadonlyArray<ResolvedDroppedPath>>;
         /**
          * 原生另存为对话框选计划保存位置（Main 弹窗，默认 `<工作区>/PLAN.md`）。
          * `picked` 回传工作区相对路径（正斜杠）；`outside-workspace` = 选到工作区外。
          */
-        pickPlanSavePath(input: { workspaceId: string }): Promise<
-          | { readonly status: "picked"; readonly relativePath: string }
-          | { readonly status: "cancelled" }
-          | { readonly status: "outside-workspace"; readonly fileName: string }
-        >;
+        pickPlanSavePath(input: { workspaceId: string }): Promise<PlanSavePathPickResult>;
         /** 用系统默认关联程序打开工作区文件（Main 解析绝对路径并校验）。 */
         openFile(input: WorkspaceFileTargetInput): Promise<WorkspaceFileActionResult>;
-        systemFileOpen(input: { readonly path: string }): Promise<WorkspaceFileActionResult>;
-        systemFileOpenWith(input: { readonly path: string; readonly openerId: "vscode" | "cursor" | "windsurf" | "choose" }): Promise<WorkspaceFileActionResult>;
-        systemFileReveal(input: { readonly path: string }): Promise<WorkspaceFileActionResult>;
+        systemFileOpen(input: SystemFileTargetInput): Promise<WorkspaceFileActionResult>;
+        systemFileOpenWith(input: SystemFileOpenWithInput): Promise<WorkspaceFileActionResult>;
+        systemFileReveal(input: SystemFileTargetInput): Promise<WorkspaceFileActionResult>;
         /** 用所选编辑器 / 系统「打开方式」打开文件或目录。 */
-        openFileWith(
-          input: WorkspaceFileTargetInput & { readonly openerId: "vscode" | "cursor" | "windsurf" | "choose" },
-        ): Promise<WorkspaceFileActionResult>;
+        openFileWith(input: FileOpenWithInput): Promise<WorkspaceFileActionResult>;
         /** 文件在资源管理器中选中 / 目录在资源管理器中打开。 */
         revealFileInFileManager(input: WorkspaceFileTargetInput): Promise<WorkspaceFileActionResult>;
         /** 解析工作区相对路径为绝对路径（Main 校验存在性与包含性后回传）。 */
         resolveFileAbsolutePath(input: WorkspaceFileTargetInput): Promise<string>;
         /** 本机已安装编辑器清单（「打开方式」子菜单数据）。 */
-        listFileOpeners(input: { workspaceId: string }): Promise<
-          ReadonlyArray<{ readonly id: string; readonly name: string }>
-        >;
+        listFileOpeners(input: { workspaceId: string }): Promise<ReadonlyArray<FileOpener>>;
         /**
          * 一次进程内存采样（Main 投影自 `app.getAppMetrics()`）。
          * 不含 pid 与可执行路径；不可用时返回 null。

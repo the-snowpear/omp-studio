@@ -11,7 +11,7 @@ import { useOpenFile } from "../files/fileLinks";
 import type { FileViewerActions } from "../files/fileActions";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { createPreviewFileBrowserSource, previewProjectFile } from "../preview/fileBrowserPreview";
-import { FileBrowserPanel, type FileBrowserSystemAction } from "./FileBrowserPanel";
+import { FileBrowserPanel, type FileBrowserSystemAction, type FileBrowserSystemArgs } from "./FileBrowserPanel";
 import { createHostFileBrowserSource, systemFileReference } from "./fileBrowserSource";
 import { registerFileBrowser } from "./fileBrowserLinks";
 import type { FsEntry } from "./model";
@@ -71,12 +71,12 @@ export function FileBrowserDock({ targetId, targetName, workspaceId, actions }: 
     ...(actions?.revealInExplorer ? ["revealExplorer" as const] : []),
     ...(globalThis.ompStudioChrome?.systemFileOpen ? ["openSystem", "openWith", "reveal"] as const : []),
   ];
-  const systemAction = async (action: FileBrowserSystemAction, entry: FsEntry, openerId?: string) => {
+  const systemAction = async (...[action, entry, openerId]: FileBrowserSystemArgs) => {
     if (action === "openAsProject") { await actions?.openProjectPath?.(entry.path, browserTarget); return; }
     if (action === "revealExplorer") { if (entry.workspace) actions?.revealInExplorer?.(entry.workspace.workspaceId, entry.workspace.relativePath); return; }
     const chrome = globalThis.ompStudioChrome!;
     const result = await (action === "openSystem" ? chrome.systemFileOpen({ path: entry.path }) : action === "openWith"
-      ? chrome.systemFileOpenWith({ path: entry.path, openerId: openerId as "vscode" | "cursor" | "windsurf" | "choose" }) : chrome.systemFileReveal({ path: entry.path }));
+      ? chrome.systemFileOpenWith({ path: entry.path, openerId }) : chrome.systemFileReveal({ path: entry.path }));
     if (result.status === "failed") throw new Error(result.message);
   };
   return <PanelInstances base="file-browser">{(id, visibility) => <FileBrowserPanel key={`${scope}:${id}`} panelId={id} source={source} scope={scope} workspaceId={workspaceId} visible={visibility.visible}

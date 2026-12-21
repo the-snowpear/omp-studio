@@ -189,6 +189,19 @@ describe("file browser", () => {
     fireEvent.keyDown(row("/"), { key: "F5" });
     await waitFor(() => expect(placeReads()).toBe(2));
   });
+  it("sends the installed editor id or the system picker choice for the selected file", async () => {
+    const run = vi.fn();
+    mount({ openers: [{ id: "vscode", name: "Visual Studio Code - Insiders" }], onSystemAction: run }, false);
+    fireEvent.doubleClick(await screen.findByText("Desktop", { selector: ".fb-name .ellipsis" }));
+    await screen.findByText("待办.txt", { selector: ".fb-name .ellipsis" });
+    for (const [label, choice] of [["Visual Studio Code - Insiders", "vscode"], ["选择其他应用…", "choose"]] as const) {
+      fireEvent.contextMenu(row("待办.txt"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "打开方式" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: label }));
+      await waitFor(() => expect(run).toHaveBeenLastCalledWith("openWith", expect.objectContaining({ name: "待办.txt" }), choice));
+    }
+    expect(run).toHaveBeenCalledTimes(2);
+  });
   it("disables local shell and recycling for remote files", async () => {
     const source = { ...createPreviewFileBrowserSource("win32"), local: false, trash: false, label: "SSH · dev" };
     const run = vi.fn(); mount({ source, onSystemAction: run }, false);

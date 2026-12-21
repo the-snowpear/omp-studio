@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
-import { OpenWithZone, type FileOpenerOption } from "../menus";
+import type { FileOpener, FileOpenerChoice } from "../../../desktop/src/workspace-shell-shared";
+import { OpenWithZone } from "../menus";
 import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
@@ -14,13 +15,16 @@ import { MenuEntries, PlacesList, PlacesSidebar, Popover, StatusBar, Toolbar, Tr
 import "./fileBrowser.css";
 
 export type FileBrowserSystemAction = "openSystem" | "openWith" | "reveal" | "openAsProject" | "revealExplorer";
+export type FileBrowserSystemArgs =
+  | [action: "openWith", entry: FsEntry, openerId: FileOpenerChoice]
+  | [action: Exclude<FileBrowserSystemAction, "openWith">, entry: FsEntry];
 
 export interface FileBrowserPanelProps {
   /** Dock 实例 id（`file-browser` / `file-browser@2`），每个实例各自记住位置与视图。 */
   panelId: string;
   visible?: boolean;
   location?: { revision: number; path?: string; error?: string } | undefined;
-  openers?: readonly FileOpenerOption[] | undefined;
+  openers?: readonly FileOpener[] | undefined;
   availableSystemActions?: readonly FileBrowserSystemAction[] | undefined;
   /** null = 当前没有可用的数据来源（真实模式下 Host 尚未提供全机文件读模型）。 */
   source: FileBrowserSource | null;
@@ -34,7 +38,7 @@ export interface FileBrowserPanelProps {
   /** 把文件 / 文件夹作为引用插入当前对话的输入框。 */
   onAddContext?: ((entry: FsEntry) => Promise<import("../files/fileActions").InsertOutcome>) | undefined;
   /** 系统程序打开、在资源管理器中显示、设为项目；没有接上时预览里给演示提示，真实里置灰。 */
-  onSystemAction?: ((action: FileBrowserSystemAction, entry: FsEntry, openerId?: string) => void | Promise<void>) | undefined;
+  onSystemAction?: ((...args: FileBrowserSystemArgs) => void | Promise<void>) | undefined;
 }
 
 type MenuState = { kind: "context"; entry: FsEntry | null; point: { x: number; y: number } } | { kind: "places" | "more"; anchor: HTMLElement };
@@ -81,8 +85,9 @@ export function FileBrowserPanel({ panelId, source, scope, workspaceId, unavaila
     }
     return preview ? undefined : copy("此版本尚未接入", "Not available in this build");
   };
-  const runSystem = (action: FileBrowserSystemAction, entry: FsEntry, openerId?: string) => {
-    if (onSystemAction) { void Promise.resolve().then(() => onSystemAction(action, entry, openerId)).catch(error => state.notify("error", hostErrorMessage(error, copy("操作失败", "Operation failed")))); return; }
+  const runSystem = (...args: FileBrowserSystemArgs) => {
+    if (onSystemAction) { void Promise.resolve().then(() => onSystemAction(...args)).catch(error => state.notify("error", hostErrorMessage(error, copy("操作失败", "Operation failed")))); return; }
+    const [action, entry] = args;
     if (demo) say((action === "openSystem" || action === "openWith") ? copy(`演示：用系统程序打开「${entry.name}」`, `Demo: open "${entry.name}" with the system app`) : action === "reveal" ? copy(`演示：在${fileManager}中显示「${entry.name}」`, `Demo: reveal "${entry.name}" in ${fileManager}`) : copy(`演示：把「${entry.name}」设为项目`, `Demo: open "${entry.name}" as a project`));
   };
   const copyPath = (path: string) => { void (surface.defaultView?.navigator.clipboard ?? navigator.clipboard)?.writeText(path).then(() => say(copy("已复制路径", "Path copied")), () => state.notify("error", copy("无法写入剪贴板", "Couldn't copy"))); };

@@ -162,7 +162,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     if (descriptor.source !== "system") { actions?.runShell(descriptor.workspaceId, action, { path: relativePath, name, kind: "file" }, descriptor.targetId ?? null); return; }
     const chrome = globalThis.ompStudioChrome!;
     const operation = action.type === "openSystem" ? chrome.systemFileOpen({ path: relativePath })
-      : action.type === "openWith" ? chrome.systemFileOpenWith({ path: relativePath, openerId: action.openerId as "vscode" | "cursor" | "windsurf" | "choose" })
+      : action.type === "openWith" ? chrome.systemFileOpenWith({ path: relativePath, openerId: action.openerId })
       : action.type === "reveal" ? chrome.systemFileReveal({ path: relativePath }) : undefined;
     void operation?.then(result => { if (result.status === "failed") setNotice(result.message); }).catch(error => setNotice(String(error)));
   };

@@ -160,11 +160,11 @@ export interface WorkspaceFileTargetInput {
  * independent of any workspace.
  */
 export interface FileOpener {
-  readonly id: string;
+  readonly id: "vscode" | "cursor" | "windsurf";
   readonly name: string;
 }
 
-export type FileOpenerChoice = "vscode" | "cursor" | "windsurf" | "choose";
+export type FileOpenerChoice = FileOpener["id"] | "choose";
 
 export interface FileOpenWithInput extends WorkspaceFileTargetInput {
   readonly openerId: FileOpenerChoice;
