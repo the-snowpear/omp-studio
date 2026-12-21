@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { ResourceTextView } from "./ResourceTextView";
+import "./ResourceMarkdown";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class {

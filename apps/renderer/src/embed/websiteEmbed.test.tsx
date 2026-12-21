@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
 import { createContractFixtureApi } from "@omp-studio/testkit";
 import { App } from "../App";
+import "../HomePage";
 import "../SettingsPage";
 import { __resetAppSettingsForTests, updateAppSettings } from "../settings/appSettings";
 import { setModelConfigDirty } from "../models/modelConfigState";

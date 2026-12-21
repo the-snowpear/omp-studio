@@ -4,6 +4,7 @@ import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientContextScope, ClientEvent, ClientTransport, SessionId, WorkspaceId } from "@omp-studio/client-contract";
 import { App } from "./App";
+import "./HistoryPage";
 import { DockStore } from "./dock/store";
 import { locatePanel } from "./dock/model";
 import { __resetAppSettingsForTests } from "./settings/appSettings";

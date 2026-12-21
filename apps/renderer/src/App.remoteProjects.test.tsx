@@ -5,6 +5,7 @@ import type { ClientCommandRequest, ClientEvent, ClientTransport, EventCursor, M
 import { contractFixtures } from "@omp-studio/testkit";
 import type { RemoteApi, RemoteConnectionProfile, RemoteInventory } from "../../desktop/src/remote/shared";
 import { App } from "./App";
+import "./HomePage";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
