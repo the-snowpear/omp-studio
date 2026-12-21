@@ -1,4 +1,4 @@
-import { ChangeSet, type Text } from "@codemirror/state";
+import type { ChangeSet, Text } from "@codemirror/state";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { initialDocument, isUnresolved, reduceDocument, validConfirmation, type Confirmation, type DocumentEvent, type DocumentState, type FileDocumentIdentity } from "./documentReducer";
 import { PreviewFileDisk } from "../preview/filesPreview";
@@ -14,7 +14,6 @@ function snapshot(state: DocumentState) {
   return {
     ...state,
     get text() { return text ??= state.draft.toString(); },
-    get baseline() { return state.base.toString(); },
     loading: state.reads.has("load") || state.reads.has("adopt"),
     saving: !!state.write && !state.write.verifying,
     verifying: !!state.write?.verifying,
@@ -151,9 +150,6 @@ export class FileDocument {
     if (revision !== this.state.revision || this.disposed) return false;
     void this.dispatch({ type: "edit", changes, revision, origin });
     return true;
-  }
-  edit(text: string) {
-    this.apply("external", this.state.revision, ChangeSet.of({ from: 0, to: this.state.draft.length, insert: text }, this.state.draft.length));
   }
   load(discard = false, zh?: boolean) { return this.dispatch({ type: "load", id: this.nextId(), discard, zh }); }
   simulateDiskChange(zh: boolean) {

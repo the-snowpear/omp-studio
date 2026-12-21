@@ -6,6 +6,7 @@ import { I18nProvider } from "../i18n";
 import type { FilePanelDescriptor } from "../dock/types";
 import { PreviewSurface } from "../preview/PreviewContext";
 import FilePane from "./FilePane";
+import { replaceDraft } from "../test/fileDraft";
 import { FileDocument } from "./fileDocuments";
 
 const viewer = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
@@ -45,7 +46,7 @@ it("expires a demo comparison on a second disk edit and reloads the explicitly s
   const source = setup("src/main.ts", true), view = render(source.pane(true));
   const click = (name: string) => fireEvent.click(screen.getByText(name));
   await screen.findByTestId("text-view");
-  act(() => source.session.edit("draft"));
+  act(() => replaceDraft(source.session, "draft"));
   const simulate = () => {
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     click("演示磁盘变更");
@@ -74,7 +75,7 @@ it("expires a demo comparison on a second disk edit and reloads the explicitly s
 it("recovers an unknown demo save by reading its disk once the connection returns", async () => {
   const source = setup("lost-receipt.ts", true), view = render(source.pane(true));
   await screen.findByTestId("text-view");
-  act(() => source.session.edit("submitted"));
+  act(() => replaceDraft(source.session, "submitted"));
   await act(async () => { await source.session.save(); });
   expect(source.session.getSnapshot().verifying).toBe(true);
   fireEvent.click(screen.getByText("重新核对"));
@@ -186,7 +187,7 @@ it.each([false, true])("chooses a language with the keyboard and manages project
     : name === "git.repository.summary" ? { isRepository: false } : file);
   const view = render(source.pane(true));
   await screen.findByTestId("text-view");
-  act(() => source.session.edit("my draft"));
+  act(() => replaceDraft(source.session, "my draft"));
   const menu = () => fireEvent.click(view.container.querySelector(".file-language-trigger")!);
   menu();
   const search = screen.getByRole("combobox", { name: "选择文件语言" });
@@ -228,7 +229,7 @@ it("reads a file gutter diff using the repository path for a subdirectory worksp
   await waitFor(() => expect(screen.getByTestId("text-view").getAttribute("data-git-additions")).toBe("1"));
   const patches = () => source.query.mock.calls.filter(([name]) => name === "git.diff.get").length;
   const initialReads = patches();
-  act(() => source.session.edit("mine"));
+  act(() => replaceDraft(source.session, "mine"));
   expect(patches()).toBe(initialReads);
   act(() => source.session.syncIdentity({ ...file, version: "v2" }));
   await waitFor(() => expect(patches()).toBe(initialReads + 1));

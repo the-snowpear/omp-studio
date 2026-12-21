@@ -4,6 +4,7 @@ import { fileConnection } from "./fileConnection";
 import { ChangeSet } from "@codemirror/state";
 import { initialDocument, reduceDocument, validConfirmation, type DocumentEvent } from "./documentReducer";
 import { dirtyFileDocuments, getFileDocument, releaseFileDocument } from "./documentStore";
+import { replaceDraft } from "../test/fileDraft";
 import { FileDocument } from "./fileDocuments";
 
 const file: WorkspaceFileInfo = { workspaceId: "workspace" as WorkspaceFileInfo["workspaceId"], id: "file", name: "README.md", path: "README.md", mime: "text/markdown", size: 4, version: "v1", writable: true };
@@ -54,7 +55,7 @@ describe("file editing", () => {
     const source = backend(), system = { ...file, workspaceId: "" as WorkspaceFileInfo["workspaceId"], path: "/tmp/README.md", source: "system" as const };
     const document = new FileDocument(system, async () => source.client);
     source.disk({ ...read(), file: { ...file, path: system.path } });
-    await document.load(); document.edit("outside draft"); source.disk({ ...read("external edit", "external"), file: { ...file, path: system.path, version: "external" } });
+    await document.load(); replaceDraft(document, "outside draft"); source.disk({ ...read("external edit", "external"), file: { ...file, path: system.path, version: "external" } });
     await document.refresh();
     expect(document.getSnapshot().file.source).toBe("system");
     expect(document.getSnapshot().text).toBe("outside draft");
@@ -69,7 +70,7 @@ describe("file editing", () => {
   });
   it("retains a draft when the Agent edits the file and only overwrites after an explicit choice", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("my draft"); source.disk(read("agent edit", "agent"));
+    await document.load(); replaceDraft(document, "my draft"); source.disk(read("agent edit", "agent"));
     await document.refresh();
     expect(document.getSnapshot().text).toBe("my draft"); expect(document.getSnapshot().external?.version).toBe("agent");
     expect(await document.save()).toBe(false); expect(document.getSnapshot().dirty).toBe(true);
@@ -80,7 +81,7 @@ describe("file editing", () => {
   });
   it.each(["inspect", "syncIdentity", "other view"])("never overwrites or adopts a stale comparison after %s", async observation => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("mine");
+    await document.load(); replaceDraft(document, "mine");
     source.disk(read("agent 1", "v2"));
     await document.compare("left");
     const confirmation = document.confirmation("left")!;
@@ -102,7 +103,7 @@ describe("file editing", () => {
   });
   it("lets the Host reject an unseen change and rechecks an explicit adoption", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("mine"); source.disk(read("agent", "v2"));
+    await document.load(); replaceDraft(document, "mine"); source.disk(read("agent", "v2"));
     await document.compare("a");
     const confirmation = document.confirmation("a")!;
     source.disk(read("unseen", "v3"));
@@ -120,21 +121,21 @@ describe("file editing", () => {
   });
   it("invalidates overwrite while waiting for the client even when typing is undone", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("mine"); source.disk(read("agent", "v2"));
+    await document.load(); replaceDraft(document, "mine"); source.disk(read("agent", "v2"));
     await document.compare("a");
     const pending = document.save(document.confirmation("a")!);
-    document.edit("transient"); document.edit("mine");
+    replaceDraft(document, "transient"); replaceDraft(document, "mine");
     expect(await pending).toBe(false);
     expect(source.command).not.toHaveBeenCalled();
     document.dispose();
   });
   it("ignores out-of-order reads and edits undone during a reload", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("mine"); source.disk(read("agent 1", "v2"));
+    await document.load(); replaceDraft(document, "mine"); source.disk(read("agent 1", "v2"));
     let finish!: (value: WorkspaceFileText) => void;
     source.query.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const loading = document.load(true); await Promise.resolve(); await Promise.resolve();
-    document.edit("new"); document.edit("mine"); finish(read("agent 1", "v2")); await loading;
+    replaceDraft(document, "new"); replaceDraft(document, "mine"); finish(read("agent 1", "v2")); await loading;
     expect(document.getSnapshot().text).toBe("mine");
     source.query.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const first = document.compare("a"); await Promise.resolve(); await Promise.resolve();
@@ -145,21 +146,21 @@ describe("file editing", () => {
   });
   it("keeps a pending write in the close list even after undo to the old baseline", async () => {
     const source = backend(), document = getFileDocument("remote", file, async () => source.client, false);
-    await document.load(); document.edit("sent");
+    await document.load(); replaceDraft(document, "sent");
     const saving = document.save();
-    document.edit("base");
+    replaceDraft(document, "base");
     expect(document.getSnapshot().dirty).toBe(false);
     expect(dirtyFileDocuments()).toContain(document);
     releaseFileDocument(document);
     expect(dirtyFileDocuments()).toContain(document);
     expect(await saving).toBe(false);
-    expect(document.getSnapshot().baseline).toBe("sent");
+    expect(document.getSnapshot().base.toString()).toBe("sent");
     expect(document.getSnapshot().text).toBe("base");
     document.discard(); releaseFileDocument(document);
   });
   it("does not treat different encoding as an acknowledged save or retry an uncertain write", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("mine");
+    await document.load(); replaceDraft(document, "mine");
     source.command.mockImplementationOnce(async () => { throw new Error("lost"); });
     source.query.mockRejectedValueOnce(new Error("offline"));
     expect(await document.save()).toBe(false);
@@ -174,20 +175,21 @@ describe("file editing", () => {
   });
   it("coalesces a reentrant save and writes only an explicitly queued revision", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("first");
+    await document.load(); replaceDraft(document, "first");
     let reentrant: Promise<boolean> | undefined;
     const stop = document.subscribeStatus(() => { if (document.getSnapshot().saving) reentrant = document.save(); });
     const first = document.save();
-    stop(); document.edit("second"); const second = document.save();
-    document.edit("later");
+    stop(); replaceDraft(document, "second"); const second = document.save();
+    replaceDraft(document, "later");
     expect(await Promise.all([first, reentrant, second])).toEqual([false, false, false]);
     expect(source.command.mock.calls.map(([, input]) => [input.expectedVersion, input.text])).toEqual([["v1", "first"], ["saved", "second"]]);
-    expect(document.getSnapshot()).toMatchObject({ baseline: "second", text: "later", dirty: true });
+    expect(document.getSnapshot().base.toString()).toBe("second");
+    expect(document.getSnapshot()).toMatchObject({ text: "later", dirty: true });
     document.dispose();
   });
   it("resolves a lost acknowledgement by reading back without replaying the write", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("already saved");
+    await document.load(); replaceDraft(document, "already saved");
     source.command.mockImplementationOnce(async () => { source.disk(read("already saved", "saved")); throw new Error("connection lost"); });
     expect(await document.save()).toBe(true); expect(source.command).toHaveBeenCalledTimes(1); expect(document.getSnapshot().dirty).toBe(false);
     document.dispose();
@@ -196,7 +198,7 @@ describe("file editing", () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
     source.disk({ ...read("first\nsecond"), lineEnding: "crlf" });
     await document.load();
-    document.edit(text);
+    replaceDraft(document, text);
     source.command.mockImplementationOnce(async () => {
       source.disk(read(text, "v2")); // With no line break the Host reports its LF default.
       throw new Error("response lost");
@@ -213,7 +215,7 @@ describe("file editing", () => {
     source.disk({ ...read("first\nsecond"), lineEnding: "crlf" });
     await document.load();
     const text = "one\ntwo\nthree";
-    document.edit(text);
+    replaceDraft(document, text);
     source.command.mockImplementationOnce(async () => {
       const disk = read(text, "v2");
       source.disk(format === "lf" ? disk : { ...disk, lineEnding: "crlf", mixedLineEndings: true });
@@ -230,36 +232,36 @@ describe("file editing", () => {
     let finish!: (value: WorkspaceFileText) => void;
     source.query.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const loading = document.load(); await Promise.resolve(); await Promise.resolve();
-    document.edit("new typing"); finish(read("disk change", "new")); await loading;
+    replaceDraft(document, "new typing"); finish(read("disk change", "new")); await loading;
     expect(document.getSnapshot().text).toBe("new typing"); expect(document.getSnapshot().external?.version).toBe("new");
     document.discard(); document.dispose();
   });
   it("keeps typing that began after an explicit discard and reload", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("old draft");
+    await document.load(); replaceDraft(document, "old draft");
     let finish!: (value: WorkspaceFileText) => void;
     source.query.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const loading = document.load(true); await Promise.resolve(); await Promise.resolve();
-    document.edit("typing after reload"); finish({ ...read("disk change", "new"), encoding: "utf16le", bom: true }); await loading;
+    replaceDraft(document, "typing after reload"); finish({ ...read("disk change", "new"), encoding: "utf16le", bom: true }); await loading;
     expect(document.getSnapshot().text).toBe("typing after reload"); expect(document.getSnapshot().dirty).toBe(true);
     expect(document.getSnapshot().format.encoding).toBe("utf8");
     document.discard(); document.dispose();
   });
   it("requires another save before closing if the draft changes during a write", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("first change");
+    await document.load(); replaceDraft(document, "first change");
     let finish!: () => void;
     const written = source.command.getMockImplementation()!;
     source.command.mockImplementationOnce(async (...args) => { await new Promise<void>(resolve => { finish = resolve; }); return written(...args); });
     const saving = document.save(); await Promise.resolve(); await Promise.resolve();
-    document.edit("second change"); finish();
+    replaceDraft(document, "second change"); finish();
     expect(await saving).toBe(false); expect(document.getSnapshot().text).toBe("second change"); expect(document.getSnapshot().dirty).toBe(true);
     expect(await document.save()).toBe(true); expect(document.getSnapshot().dirty).toBe(false);
     document.dispose();
   });
   it("reconciles an uncertain save after the SSH connection returns", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("saved remotely");
+    await document.load(); replaceDraft(document, "saved remotely");
     source.command.mockImplementationOnce(async () => { source.disk(read("saved remotely", "saved")); throw new Error("connection lost"); });
     source.query.mockRejectedValueOnce(new Error("still offline"));
     expect(await document.save()).toBe(false); expect(document.getSnapshot().dirty).toBe(true);
@@ -289,7 +291,7 @@ describe("file editing", () => {
   });
   it("freezes a changed canonical identity even if its version appears unchanged", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
-    await document.load(); document.edit("original draft");
+    await document.load(); replaceDraft(document, "original draft");
     source.disk({ ...read(), file: { ...file, id: "different" } });
     await document.refresh();
     expect(document.getSnapshot().blocked).toBe(true);
@@ -308,7 +310,7 @@ describe("file editing", () => {
       onState: (listener: () => void) => { observers.add(listener); return () => observers.delete(listener); },
     });
     const doc = new FileDocument(file, async () => client, false, "ssh");
-    await doc.load(); doc.edit("stay on this host");
+    await doc.load(); replaceDraft(doc, "stay on this host");
     expect(doc.getSnapshot().installation).toBe(scenario === "legacy" ? undefined : "target:one");
     online = false; for (const listener of observers) listener();
     expect(doc.getSnapshot().blocked).toBe(true);
@@ -345,7 +347,7 @@ describe("file editing", () => {
     const abandoned = doc.refresh();
     doc.client = async () => current.client;
     await doc.load();
-    doc.edit("keep this edit");
+    replaceDraft(doc, "keep this edit");
     acquire(old.client); await abandoned;
     expect(old.query).not.toHaveBeenCalled();
     expect(doc.getSnapshot()).toMatchObject({ blocked: false, bound: true, text: "keep this edit" });
@@ -371,7 +373,7 @@ describe("file editing", () => {
   });
   it("retains the entire draft on a known unsent transport overflow without implicit readback", async () => {
     const source = backend(), doc = new FileDocument(file, async () => source.client);
-    await doc.load(); doc.edit("draft");
+    await doc.load(); replaceDraft(doc, "draft");
     source.command.mockRejectedValueOnce({ reason: "fileFrameTooLarge", message: "too large" });
     expect(await doc.save()).toBe(false);
     expect(source.query).toHaveBeenCalledTimes(1);
@@ -383,7 +385,7 @@ describe("file editing", () => {
     const same = getFileDocument(null, { ...file, path: "./README.md" }, async () => source.client, false);
     const remote = getFileDocument("ssh", file, async () => source.client, false);
     expect(same).toBe(first); expect(remote).not.toBe(first);
-    first.edit("shared"); expect(same.getSnapshot().text).toBe("shared"); expect(remote.getSnapshot().text).toBe("");
+    replaceDraft(first, "shared"); expect(same.getSnapshot().text).toBe("shared"); expect(remote.getSnapshot().text).toBe("");
     first.discard(); releaseFileDocument(first); releaseFileDocument(remote);
   });
   it("keeps system and workspace identities separate when restoring file windows", () => {

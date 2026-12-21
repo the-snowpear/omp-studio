@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ClientEvent, StudioClient, WorkspaceFileInfo } from "@omp-studio/client-contract";
+import { replaceDraft } from "../test/fileDraft";
 import { FileDocument } from "./fileDocuments";
 import { notifyFileEvent } from "./fileChangeCoordinator";
 
@@ -47,7 +48,7 @@ it("uses one subscription and merges repeated precise events without prior path 
   one.setVisible("second", true);
   await advance(1); host.inspect.mockClear();
   expect(host.listeners.size).toBe(1);
-  one.edit("mine"); host.change("a", "v2");
+  replaceDraft(one, "mine"); host.change("a", "v2");
   for (let i = 0; i < 100; i++) host.emit(tool("a"));
   await advance(5);
   expect(host.inspect.mock.calls).toEqual([["a"]]);
@@ -86,7 +87,7 @@ it("discovers external edits without events and avoids hot polling ten quiet fil
   expect(host.inspect.mock.calls.length).toBeLessThanOrEqual(40);
   expect(host.inspect.mock.calls.length).toBeGreaterThanOrEqual(30);
   expect(documents[0]!.getSnapshot().text).toBe("other");
-  documents[0]!.edit("draft");
+  replaceDraft(documents[0]!, "draft");
   host.change("0", "another");
   await advance(4010);
   expect(documents[0]!.getSnapshot().external?.version).toBe("another");

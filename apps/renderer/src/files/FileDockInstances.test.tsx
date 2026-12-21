@@ -10,6 +10,7 @@ import { FileDockInstances } from "./FileDockInstances";
 import { useOpenFile } from "./fileLinks";
 import type { FileViewerActions } from "./fileActions";
 import { PreviewSurface } from "../preview/PreviewContext";
+import { replaceDraft } from "../test/fileDraft";
 import type { FileDocument } from "./fileDocuments";
 
 const engine = createContext<DockStore | null>(null);
@@ -26,7 +27,7 @@ vi.mock("./FilePane", async () => {
     const open = useOpenFile(), { preview } = usePreviewMode();
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     return <section data-testid={descriptor.fileId}>
-      <textarea aria-label="File text" value={snapshot.text} onChange={event => session.edit(event.target.value)} />
+      <textarea aria-label="File text" value={snapshot.text} onChange={event => replaceDraft(session, event.target.value)} />
       <button onClick={() => actions?.addContext({ kind: "location", targetId: descriptor.targetId, path: descriptor.path, label: descriptor.title })}>添加到对话</button>
       <button onClick={() => open({ path: "gone.txt", workspaceId: descriptor.workspaceId, targetId: descriptor.targetId })}>打开已删除文件</button>
       <FileDocumentContext.Provider value={{ basePath: descriptor.path, workspaceId: descriptor.workspaceId, targetId: descriptor.targetId, preview }}>

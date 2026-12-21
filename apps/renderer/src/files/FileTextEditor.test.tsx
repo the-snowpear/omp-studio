@@ -94,7 +94,7 @@ it("offers both choices once, maps a shifted range, and cancels without losing t
   await waitFor(() => expect(addContext).toHaveBeenCalledTimes(1));
   expect(addContext.mock.calls[0]![0]).toMatchObject({ kind: "location", path: file.path, lines: [2, 3] });
   expect(session.getSnapshot().dirty).toBe(true);
-  expect(session.getSnapshot().baseline).toBe("zero\n  aa\n  bb\ntail");
+  expect(session.getSnapshot().base.toString()).toBe("zero\n  aa\n  bb\ntail");
 });
 
 it("attaches only the exact characters with their draft lines through the selection toolbar", async () => {
