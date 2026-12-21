@@ -183,13 +183,23 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
     previousVisibility.current = visibility;
     if (!root || !active) return;
     const focused = document.activeElement;
-    for (const [wasShown, shown, selector, trigger] of [
-      [previous.sidebarShown, visibility.sidebarShown, "#sidebar", '[aria-controls="sidebar"]'],
-      [previous.sideShown, visibility.sideShown, "#sidePanel", '[aria-controls="sidePanel"]'],
-      [previous.bottomVisible && previous.bottomOpen, visibility.bottomVisible && visibility.bottomOpen, "#bottomPanel .bp-body", '[aria-controls="bottomPanel"]'],
+    if (!focused) return;
+    // Dock panel contents live in a separate host layer. Tab strips stay visible when folded.
+    const hostRegion = focused.closest<HTMLElement>(".dock-panel-content")?.dataset.dockRegion;
+    const folded = previous.bottomOpen && !visibility.bottomOpen;
+    for (const [closed, id, region] of [
+      [previous.sidebarShown && !visibility.sidebarShown, "sidebar", "left"],
+      [previous.sideShown && !visibility.sideShown, "sidePanel", "right"],
+      [previous.bottomVisible && (!visibility.bottomVisible || folded), "bottomPanel", "bottom"],
     ] as const) {
-      if (wasShown && !shown && focused && root.querySelector(selector)?.contains(focused)) {
-        document.querySelector<HTMLElement>(trigger)?.focus({ preventScroll: true });
+      if (!closed) continue;
+      const panel = root.querySelector(`#${id}`);
+      if (!panel) continue;
+      const inPanel = panel.contains(focused) && (region !== "bottom" || !visibility.bottomVisible ||
+        focused.closest(".dock-group-body, .dock-launcher-body"));
+      if (inPanel || hostRegion === region) {
+        document.querySelector<HTMLElement>(`[aria-controls="${id}"]`)?.focus({ preventScroll: true });
+        break;
       }
     }
   }, [root, active, visibility]);

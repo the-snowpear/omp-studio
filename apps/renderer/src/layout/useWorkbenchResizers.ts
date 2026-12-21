@@ -3,8 +3,7 @@ import { useLayoutEffect, useState, type PointerEvent as ReactPointerEvent, type
 import { motionReduced } from "../motion";
 import { useDockEngine } from "../dock/DockContext";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
-import { CONVERSATION_MIN_WIDTH, panelSize, SIDE_PANEL_LIMITS } from "./workbenchLayout";
-import { clampBottomHeight, BOTTOM_PANEL_MAX, BOTTOM_PANEL_MIN } from "../workbench/BottomPanelChrome";
+import { BOTTOM_PANEL_LIMITS, CONVERSATION_MIN_WIDTH, panelSize, SIDE_PANEL_LIMITS } from "./workbenchLayout";
 
 function panelResizeBounds(handle: HTMLElement) {
   const root = handle.closest<HTMLElement>(".conversation-workspace, .adaptive-workbench") ?? handle.ownerDocument.documentElement;
@@ -124,9 +123,9 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
     beforeConversationLayoutChange();
     document.body.classList.add("is-resizing");
     document.body.style.cursor = "row-resize";
-    let latest = startHeight;
+    let latest = panelSize(startHeight, BOTTOM_PANEL_LIMITS);
     const apply = (height: number) => {
-      latest = clampBottomHeight(height);
+      latest = panelSize(height, BOTTOM_PANEL_LIMITS);
       panel.style.height = `${latest}px`;
       root.style.setProperty("--bottom-panel-h", `${latest}px`);
       handle.setAttribute("aria-valuenow", String(latest));
@@ -151,17 +150,17 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
     if (event.key === "ArrowUp") {
       event.preventDefault();
       onBottomOpenChange(true);
-      onResizeBottom(clampBottomHeight(bottomHeight + step));
+      onResizeBottom(panelSize(bottomHeight + step, BOTTOM_PANEL_LIMITS));
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
-      onResizeBottom(clampBottomHeight(bottomHeight - step));
+      onResizeBottom(panelSize(bottomHeight - step, BOTTOM_PANEL_LIMITS));
     } else if (event.key === "Home") {
       event.preventDefault();
       onBottomOpenChange(true);
-      onResizeBottom(BOTTOM_PANEL_MAX);
+      onResizeBottom(BOTTOM_PANEL_LIMITS.max);
     } else if (event.key === "End") {
       event.preventDefault();
-      onResizeBottom(BOTTOM_PANEL_MIN);
+      onResizeBottom(BOTTOM_PANEL_LIMITS.min);
     }
   };
   return { bottomResizing, panelResizerRef, onPanelResizePointerDown, onPanelResizeKeyDown, onBottomResizePointerDown, onBottomResizeKeyDown };

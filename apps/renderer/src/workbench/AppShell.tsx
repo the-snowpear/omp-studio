@@ -20,7 +20,7 @@ import { useDockSelector, useDockEngine } from "../dock/DockContext";
 import { useDockMeters } from "../dock/panelMeters";
 import { DockViewMenu } from "../dock/DockMenus";
 import { locatePanel } from "../dock/model";
-import { type DockScope, type PanelId } from "../dock/types";
+import type { DockRegionId, DockScope, PanelId } from "../dock/types";
 import { DeferredPanel } from "../DeferredPanel";
 import { useModelConnection } from "../models/useModelConnection";
 import { useExecutionTarget, useExecutionTargets, useTargetMemory } from "../workspaces/ExecutionTargets";
@@ -41,7 +41,7 @@ import { MoveProjectDialog } from "./MoveProjectDialog";
 import { applyTypography } from "../settings/typography";
 import { useWorkbenchLayout } from "../layout/useWorkbenchLayout";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
-import { layoutPanelForRegion, type DockRegion } from "../layout/workbenchLayout";
+import { layoutPanelForRegion } from "../layout/workbenchLayout";
 import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
 import type { CommandName, CommandInput, CommandResult, OperatorInvokeOutcome, OutboxEntry, SessionHistoryBranchSummary, SessionHistoryEntry, SessionHistoryReadModel, SessionId, StudioClient, ThreadId, StudioRuntimeSettingKey, StudioRuntimeSettingValue, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import type { ApprovalMode, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
@@ -131,7 +131,6 @@ import { AppSidebar, SidebarFilesPanels } from "../sidebar/AppSidebar";
 import { AppTopbar } from "./AppTopbar";
 import { WorkbenchCanvas } from "./WorkbenchCanvas";
 import { launchDraftWorktree, WorktreeCancelled, type DraftWorktreeChoice } from "../workspaces/draftWorktreeLaunch";
-import { clampBottomHeight } from "./BottomPanelChrome";
 import { useSessionRename } from "../history/useSessionRename";
 import { bestSessionHistoryEntry, sessionHistoryEntryWithPatch, type SessionHistoryMetadataPatch } from "./historyMetadataSync";
 import { DeleteSessionDialog } from "../history/DeleteSessionDialog";
@@ -777,7 +776,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
      机制：可见 → 抢优先级；不可见 → 只释放它自己那一个。 */
   useEffect(() => {
     const region = (event: Event) => {
-      const detail = (event as CustomEvent<{ region?: DockRegion; visible?: boolean }>).detail;
+      const detail = (event as CustomEvent<{ region?: DockRegionId; visible?: boolean }>).detail;
       if (detail === undefined || detail.region === undefined) return;
       if (mdi && detail.region === "left") mdi.store.shared({ sidebarVisible: detail.visible === true });
       const panel = layoutPanelForRegion(detail.region);
@@ -3959,7 +3958,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             bottomVisible={mdi ? bottomVisible : layout.bottomVisible}
             onBottomVisibleChange={changeBottomVisible}
             bottomHeight={bottomHeight}
-            onResizeBottom={(height) => setBottomHeight(clampBottomHeight(height))}
+            onResizeBottom={setBottomHeight}
             onRoute={go}
             onOpenChanges={() => { setSideTab("changes"); }}
             onOpenGit={() => { setSideTab("git"); }}

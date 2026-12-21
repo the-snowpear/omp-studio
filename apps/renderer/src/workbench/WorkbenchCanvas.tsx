@@ -213,7 +213,8 @@ import { type ClientStateSource, type Route, type ViewState } from "./types";
 import { type SelectedProject } from "./sessionSelection";
 import { ComposerShortcuts } from "../composer/ComposerShortcuts";
 import { useComposerCollisionCollapse } from "../composer/useComposerCollisionCollapse";
-import { BOTTOM_PANEL_DEFAULT, BottomPanelChrome } from "./BottomPanelChrome";
+import { BottomPanelChrome } from "./BottomPanelChrome";
+import { BOTTOM_PANEL_LIMITS, SIDE_PANEL_LIMITS } from "../layout/workbenchLayout";
 import { snapshotFrom } from "./shellState";
 import { canStartPlanSaveAndQuit, isLiveSessionPreferenceCommand, planSaveAndQuitNotice } from "./sessionActions";
 import { takeSlashUiIntent, type SlashUiIntent } from "./slashUiIntent";
@@ -3709,7 +3710,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         </div>
         <SharedSurface region="right">
         <aside className={`side-panel${sideOpen ? " open" : ""}`} id="sidePanel" inert={!sideOpen} aria-label={t("shell.rightPanel")}>
-          <div ref={panelResizerRef} className="sp-resizer" id="spResizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t("shell.adjustPanelWidth")} aria-valuenow={panelWidth} onPointerDown={onPanelResizePointerDown} onKeyDown={onPanelResizeKeyDown} onDoubleClick={() => onResizePanel(480)} />
+          <div ref={panelResizerRef} className="sp-resizer" id="spResizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t("shell.adjustPanelWidth")} aria-valuenow={panelWidth} onPointerDown={onPanelResizePointerDown} onKeyDown={onPanelResizeKeyDown} onDoubleClick={() => onResizePanel(SIDE_PANEL_LIMITS.initial)} />
           <DockGroupRegion region="right" visible={sideOpen} />
         </aside>
         </SharedSurface>
@@ -3721,7 +3722,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         resizing={bottomResizing}
         height={bottomHeight}
         onResizePointerDown={onBottomResizePointerDown}
-        onResizeDoubleClick={() => { onBottomOpenChange(true); onResizeBottom(BOTTOM_PANEL_DEFAULT); }}
+        onResizeDoubleClick={() => { onBottomOpenChange(true); onResizeBottom(BOTTOM_PANEL_LIMITS.initial); }}
         onResizeKeyDown={onBottomResizeKeyDown}
       />
       </SharedSurface>

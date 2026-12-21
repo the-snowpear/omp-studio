@@ -10,6 +10,7 @@ import { WorkbenchShellBridge } from "./shellBridge";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { activeLanguage, isZh, translate } from "../i18n";
 import { createDraftId, hasPersistableDraft, sessionComposerDraftBook } from "../composer/draftStore";
+import { BOTTOM_PANEL_LIMITS, SIDEBAR_LIMITS, SIDE_PANEL_LIMITS } from "../layout/workbenchLayout";
 import { snapTree, WINDOW_MINIMUM, type SnapRatios, type SnapNode, type SnapTemplate, type WindowSnapLayout } from "../dock/snap";
 import type { PathRequest } from "../workbench/types";
 import type { SidebarDirectory } from "./useDirectory";
@@ -21,7 +22,11 @@ export type ConversationAction = { id: string; kind: "path"; request: PathReques
   | { id: string; kind: ConversationActionKind; entry: SessionHistoryEntry; workspaceId: string };
 export const WORKSPACE_STORAGE_KEY = "omp.conversation-workspace.v1";
 type WorkspaceMetadata = Omit<ConversationWorkspaceLayout, "views" | "snap" | "snapAssistCell">;
-const initial = (): WorkspaceMetadata => ({ version: 4, coordinateVersion: 1, documents: [], activeViewId: null, activeDocumentId: null, sidebarWidth: 272, sidebarVisible: true, panelWidth: 480, bottomHeight: 240, railCollapsed: false });
+const initial = (): WorkspaceMetadata => ({
+  version: 4, coordinateVersion: 1, documents: [], activeViewId: null, activeDocumentId: null,
+  sidebarWidth: SIDEBAR_LIMITS.initial, sidebarVisible: true, panelWidth: SIDE_PANEL_LIMITS.initial,
+  bottomHeight: BOTTOM_PANEL_LIMITS.initial, railCollapsed: false,
+});
 const viewsByWindow = new WeakMap<WorkbenchWindow, ConversationView>();
 function asView(record: WorkbenchWindow): ConversationView {
   const cached = viewsByWindow.get(record);
