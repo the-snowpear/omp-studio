@@ -1,7 +1,8 @@
 import { DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ReviewRows } from "../review/ReviewRows";
-import { GIT_STATUS_META, gitStatusLabel, type TreeGitStatus } from "../git/treeStatus";
+import type { TreeGitStatus } from "../git/treeStatus";
+import { GitStatusBadge } from "../git/GitStatusBadge";
 import { Icon } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { splitDisplayPath } from "./filePathMeta";
@@ -51,18 +52,6 @@ function observedFileStatus(file: ChangesDiffFile): TreeGitStatus | undefined {
 function PartialEditBadge() {
   const { resolvedLanguage } = useI18n();
   return <span className="ch-partial-tag"><Icon name="alert-c" extra="sm" />{resolvedLanguage === "zh" ? "部分完成" : "Partial"}</span>;
-}
-
-export function FileStat({ status }: { status: TreeGitStatus | undefined }) {
-  const { resolvedLanguage } = useI18n();
-  if (!status) return null;
-  const meta = GIT_STATUS_META[status];
-  return (
-    <span className={`fstat ${meta.className}`}>
-      <span aria-hidden="true">{meta.letter}</span>
-      <span className="sr-only"> {gitStatusLabel(status, resolvedLanguage === "zh")}</span>
-    </span>
-  );
 }
 
 export function ChangeCountHint({ file }: { file: Pick<ChangesDiffFile, "linesUnknown" | "replacements"> }) {
@@ -252,7 +241,7 @@ export function ChangesPanel({
                 </span>
                 <span className="ch-file-meta">
                   <span className="ch-file-name">{display.name}</span>
-                  <FileStat status={observedFileStatus(file)} />
+                  <GitStatusBadge status={observedFileStatus(file)} />
                   {file.partial ? <PartialEditBadge /> : null}
                   {display.dir ? <span className="ch-file-dir">{display.dir}</span> : null}
                 </span>
@@ -322,7 +311,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
               <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(rowType, row.name)} extra="sm" /></span>
               <span className="ch-browser-copy">
                 <span className="ch-browser-name">{row.name}</span>
-                <FileStat status={observedFileStatus(file)} />
+                <GitStatusBadge status={observedFileStatus(file)} />
                 {file.partial ? <PartialEditBadge /> : null}
                 {row.dir ? <span className="ch-browser-dir">{row.dir}</span> : null}
               </span>
@@ -336,7 +325,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
           <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(ftype, display.name)} /></span>
           <span className="ch-detail-title">
             <span className="ch-detail-name">{display.name}</span>
-            <FileStat status={observedFileStatus(selected)} />
+            <GitStatusBadge status={observedFileStatus(selected)} />
             {display.dir ? <span className="ch-detail-dir">{display.dir}</span> : null}
           </span>
           <ChangeCountHint file={selected} /><ChangeDelta add={selected.add} del={selected.del} />

@@ -32,8 +32,6 @@ import { SelectiveCommitButton } from "../commit/SelectiveCommitLauncher";
 import { readGitGraphLayout, writeGitGraphLayout } from "./gitGraphMemory";
 import { useGitWorkspace } from "./GitWorkspaceContext";
 
-export { useGitRepository } from "./useGitRepository";
-
 function ask(label: string, initial = ""): string | undefined {
   const value = window.prompt(label, initial)?.trim();
   return value ? value : undefined;

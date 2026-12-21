@@ -16,7 +16,8 @@ import { useI18n } from "../i18n";
 import { hostErrorMessage } from "../hostError";
 import { explorerRowActivity, EMPTY_EXPLORER_FILE_ACTIVITY, type ExplorerFileActivity } from "../conversation/explorerFileActivity";
 import { readExplorerExpansion, writeExplorerExpansion } from "./expandMemory";
-import { GIT_STATUS_META, gitStatusLabel, type TreeGitStatus } from "../git/treeStatus";
+import { GIT_STATUS_META, type TreeGitStatus } from "../git/treeStatus";
+import { GitStatusBadge } from "../git/GitStatusBadge";
 
 export type WorkspaceCreationKind = "file" | "directory";
 
@@ -73,19 +74,6 @@ function expandedWorkspacePathsForSearch(nodes: ReadonlyArray<WorkspaceFileNode>
   };
   visit(nodes);
   return next;
-}
-
-/** Explorer 行内 git 状态徽章：行尾彩色字母 + 文件名着色双通道，目录显示聚合后的后代状态。 */
-function GitTreeBadge({ status }: { status?: TreeGitStatus | undefined }) {
-  const { resolvedLanguage } = useI18n();
-  if (status === undefined) return null;
-  const meta = GIT_STATUS_META[status];
-  return (
-    <span className={`fstat ${meta.className}`}>
-      <span aria-hidden="true">{meta.letter}</span>
-      <span className="sr-only"> {gitStatusLabel(status, resolvedLanguage === "zh")}</span>
-    </span>
-  );
 }
 
 /** Agent 正在读/写该路径时才出现；平时不占位。红 = Read，绿 = Write/Edit。 */
@@ -201,7 +189,7 @@ function WorkspaceTreeNodes({
             <span className="fi"><Icon name={open ? "folder-open" : "folder"} /></span>
             <span className="fname ellipsis">{node.name}</span>
             <TreeLiveDots reading={live.reading} writing={live.writing} />
-            <GitTreeBadge status={gitStat} />
+            <GitStatusBadge status={gitStat} />
             <span className="fop">
               <button type="button" className="icon-btn" data-tip={t("shell.addContext")} aria-label={`${t("shell.addContext")} ${node.path}`} onClick={(event) => { event.stopPropagation(); onContext(node.path, "dir"); }}><Icon name="at" /></button>
               <FileRowMenu
@@ -257,7 +245,7 @@ function WorkspaceTreeNodes({
         <span className="fi"><Icon name={iconNameFor(ftype, node.name)} /></span>
         <span className="fname ellipsis">{node.name}</span>
         <TreeLiveDots reading={live.reading} writing={live.writing} />
-        <GitTreeBadge status={gitStat} />
+        <GitStatusBadge status={gitStat} />
         <span className="fop">
           <button type="button" className="icon-btn" data-tip={t("shell.addContext")} aria-label={`${t("shell.addContext")} ${node.path}`} onClick={(event) => { event.stopPropagation(); onContext(node.path, "file"); }}><Icon name="at" /></button>
           <FileRowMenu

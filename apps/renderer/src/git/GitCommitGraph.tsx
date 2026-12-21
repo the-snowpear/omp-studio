@@ -159,7 +159,7 @@ export function GitCommitGraph({
                     ? t("git.outgoingChanges")
                     : row.kind === "incoming-changes"
                       ? t("git.incomingChanges")
-                      : row.subject}
+                      : row.commit?.subject}
                 </span>
               </button>
               {pills.length > 0 ? (

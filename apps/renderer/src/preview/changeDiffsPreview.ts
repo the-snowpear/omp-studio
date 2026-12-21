@@ -1,10 +1,16 @@
 import { getPreviewDiff, type PreviewDiffLine } from "./fixtures";
-import { isZh } from "../i18n";
+import type { ChangesDiffLine } from "../review/DiffLine";
 
 type PreviewFileDiff = { add: number; del: number; lines: readonly PreviewDiffLine[]; partial?: boolean };
 
+export function previewReviewRows(lines: readonly PreviewDiffLine[]): ChangesDiffLine[] {
+  return lines.map(([mark, oldLn, newLn, text]) => mark === "collapse"
+    ? { kind: "collapse", label: oldLn }
+    : { kind: "row", mark, oldLn, newLn, text });
+}
+
 /** File-specific excerpts shared by Changes and Git; counts describe the full file change. */
-export function getPreviewFileDiffs(zh = isZh()): Readonly<Record<string, PreviewFileDiff>> {
+export function getPreviewFileDiffs(zh: boolean): Readonly<Record<string, PreviewFileDiff>> {
   const diff = getPreviewDiff(zh);
   return {
     [diff.file]: { ...diff, partial: true },

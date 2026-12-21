@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 export type ChangesDiffLine =
   | { readonly kind: "row"; readonly mark: "+" | "-" | " "; readonly oldLn: string; readonly newLn: string; readonly text: string }
   | { readonly kind: "collapse"; readonly label: string };
+export type ReviewRow = ChangesDiffLine | { readonly kind: "header"; readonly text: string };
 
 export function DiffLine({ line, split, before, after }: { line: ChangesDiffLine; split: boolean; before?: ReactNode; after?: ReactNode }) {
   if (line.kind === "collapse") {

@@ -1,13 +1,12 @@
 import type { GitCommitDiffReadModel, GitDiffReadModel } from "@omp-studio/client-contract";
-import type { ChangesDiffLine } from "../review/DiffLine";
+import type { ReviewRow } from "../review/DiffLine";
 
 export interface PatchMarks { added: number[]; modified: number[]; deleted: number[]; additions: number; deletions: number }
 const emptyMarks = (): PatchMarks => ({ added: [], modified: [], deleted: [], additions: 0, deletions: 0 });
 export const EMPTY_MARKS = emptyMarks();
-type PatchRow = ChangesDiffLine | { kind: "header"; text: string };
 type Change = "rename" | "mode" | "binary";
 export interface ParsedPatch {
-  rows: readonly PatchRow[];
+  rows: readonly ReviewRow[];
   marks: PatchMarks;
   headers: ReadonlySet<Change>;
   originalPath?: string | undefined;
@@ -25,7 +24,7 @@ export function patchFor(value: GitDiffReadModel | GitCommitDiffReadModel): Pars
 
 /** Decode header metadata, side-specific line numbers and gutter marks together. */
 export function parsePatch(patch: string): ParsedPatch {
-  const rows: PatchRow[] = [], marks = emptyMarks(), headers = new Set<Change>();
+  const rows: ReviewRow[] = [], marks = emptyMarks(), headers = new Set<Change>();
   let originalPath: string | undefined;
   let oldLine = 0, newLine = 0, inHunk = false, removed = false;
   const inserted: number[] = [];

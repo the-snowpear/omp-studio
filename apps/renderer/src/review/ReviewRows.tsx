@@ -1,13 +1,12 @@
 import { useMemo, useRef } from "react";
 import { ChunkedRows } from "../conversation/textChunks";
 import { useHighlightedBatch, renderHighlightTokens, splitTokensByLine, usePathLanguage } from "../highlight/toolCodeHighlight";
-import { DiffLine, type ChangesDiffLine } from "./DiffLine";
+import { DiffLine, type ReviewRow } from "./DiffLine";
 
-type Row = ChangesDiffLine | { kind: "header"; text: string };
 type Side = { language: string | undefined; text: string; indices: number[]; side: "before" | "after" };
 
 /** Headers, collapsed sections and gaps end a lexical context. Neither signs nor numbers enter the grammar. */
-export function highlightSources(rows: readonly Row[], oldLanguage?: string, newLanguage?: string) {
+export function highlightSources(rows: readonly ReviewRow[], oldLanguage?: string, newLanguage?: string) {
   const sources: Side[] = [];
   for (const side of ["before", "after"] as const) {
     const language = side === "before" ? oldLanguage : newLanguage;
@@ -31,7 +30,7 @@ export function highlightSources(rows: readonly Row[], oldLanguage?: string, new
 }
 
 export function ReviewRows({ rows, path, originalPath, split }: {
-  rows: readonly Row[]; path?: string | undefined; originalPath?: string | undefined; split: boolean;
+  rows: readonly ReviewRow[]; path?: string | undefined; originalPath?: string | undefined; split: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const language = usePathLanguage();
