@@ -16,19 +16,13 @@ import type { ContextInsert, FileViewerActions } from "./fileActions";
 
 const file: WorkspaceFileInfo = { id: "example", workspaceId: "w" as WorkspaceFileInfo["workspaceId"], name: "example.lua", path: "example.lua", size: 4, writable: true, version: "one", mime: "text/plain" };
 const sessions: FileDocument[] = [];
-const rects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
-const bounds = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
-  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
-  Object.defineProperty(Range.prototype, "getBoundingClientRect", { configurable: true, value: () => new DOMRect() });
 });
 afterEach(() => {
   cleanup();
   sessions.splice(0).forEach(session => session.dispose());
   vi.restoreAllMocks(); vi.unstubAllGlobals();
-  if (rects) Object.defineProperty(Range.prototype, "getClientRects", rects); else Reflect.deleteProperty(Range.prototype, "getClientRects");
-  if (bounds) Object.defineProperty(Range.prototype, "getBoundingClientRect", bounds); else Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
 });
 
 async function createDocument(text = "beta") {

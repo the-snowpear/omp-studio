@@ -10,17 +10,11 @@ import { PreviewModeProvider, PreviewSurface } from "../preview/PreviewContext";
 import { PlanCard, PlanReviewDeck } from "./PlanCard";
 import { QueuedDeck } from "./QueuedDeck";
 
-const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
-const originalBounds = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
-  Object.defineProperty(Range.prototype, "getBoundingClientRect", { configurable: true, value: () => new DOMRect() });
 });
 afterEach(() => {
   cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals();
-  if (originalRects) Object.defineProperty(Range.prototype, "getClientRects", originalRects); else Reflect.deleteProperty(Range.prototype, "getClientRects");
-  if (originalBounds) Object.defineProperty(Range.prototype, "getBoundingClientRect", originalBounds); else Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
 });
 
 const BODY = "## Goal\n\nOriginal plan.\n\n## Steps\n\nKeep these steps.\n";

@@ -15,20 +15,14 @@ import { WORKBENCH_PANELS } from "../panels/registry";
 // Resolve the production lazy module before assertions use Testing Library's timeout.
 import "./AnnotationDialog";
 
-const rects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
-const bounds = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
 const originalUrl = location.pathname + location.search;
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1200, 760));
   vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 1200, 760)] as unknown as DOMRectList);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
-  Object.defineProperty(Range.prototype, "getBoundingClientRect", { configurable: true, value: () => new DOMRect() });
 });
 afterEach(() => {
   cleanup(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();
-  if (rects) Object.defineProperty(Range.prototype, "getClientRects", rects); else Reflect.deleteProperty(Range.prototype, "getClientRects");
-  if (bounds) Object.defineProperty(Range.prototype, "getBoundingClientRect", bounds); else Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
   history.replaceState(null, "", originalUrl);
 });
 const defaultCapture: AnnotationCapture = { kind: "quote", label: "Source", text: "first\nsecond\n" };

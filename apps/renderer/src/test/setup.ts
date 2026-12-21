@@ -17,6 +17,13 @@ if (typeof globalThis.navigator !== "undefined") {
   });
 }
 
+// CodeMirror measures text ranges after paint. jsdom supplies element geometry only.
+if (typeof Range !== "undefined") {
+  const emptyRects = document.createElement("span").getClientRects();
+  Range.prototype.getClientRects ??= () => emptyRects;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+}
+
 // JSDOM has no intersection observer. Keep mounted browser surfaces observable
 // without adding test-only fallbacks to the production components.
 if (typeof globalThis.IntersectionObserver === "undefined") {

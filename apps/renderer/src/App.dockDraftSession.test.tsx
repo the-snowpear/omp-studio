@@ -24,8 +24,6 @@ vi.mock("./composer/DictationControl", () => ({ DictationControl: () => { render
 vi.mock("./TerminalPane", () => ({ TerminalPane: () => null }));
 
 const clients: StudioClientImpl[] = [];
-const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
-const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
 
 afterEach(async () => {
   cleanup();
@@ -39,8 +37,6 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  if (rangeRects) Object.defineProperty(Range.prototype, "getClientRects", rangeRects); else Reflect.deleteProperty(Range.prototype, "getClientRects");
-  if (rangeBounds) Object.defineProperty(Range.prototype, "getBoundingClientRect", rangeBounds); else Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
 });
 
 function freshDraftHost(createReady?: Promise<void>) {
@@ -206,8 +202,6 @@ function setupDomEnv() {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".app-body") ? 1440 : 640; });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) { return new DOMRect(0, 0, this.matches(".app-body") ? 1440 : 640, 760); });
   vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 640, 760)] as unknown as DOMRectList);
-  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
-  Object.defineProperty(Range.prototype, "getBoundingClientRect", { configurable: true, value: () => new DOMRect() });
 }
 
 describe("AppShell draft adoption and formal session switching", () => {

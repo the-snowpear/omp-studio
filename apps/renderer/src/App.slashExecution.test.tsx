@@ -11,8 +11,6 @@ import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { setSlashUiIntent, takeSlashUiIntent } from "./workbench/slashUiIntent";
 
 const clients: StudioClientImpl[] = [];
-const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
-const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
 afterEach(async () => {
   cleanup();
   window.dispatchEvent(new Event("pagehide"));
@@ -23,8 +21,6 @@ afterEach(async () => {
   __resetAppSettingsForTests(null);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  if (rangeRects) Object.defineProperty(Range.prototype, "getClientRects", rangeRects); else Reflect.deleteProperty(Range.prototype, "getClientRects");
-  if (rangeBounds) Object.defineProperty(Range.prototype, "getBoundingClientRect", rangeBounds); else Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
 });
 
 type CommandRequest = ClientCommandRequest<CommandName>;
@@ -146,8 +142,6 @@ async function mountApp(harness: ReturnType<typeof createHarness>) {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".app-body") ? 1440 : 640; });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) { return new DOMRect(0, 0, this.matches(".app-body") ? 1440 : 640, 760); });
   vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 640, 760)] as unknown as DOMRectList);
-  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
-  Object.defineProperty(Range.prototype, "getBoundingClientRect", { configurable: true, value: () => new DOMRect() });
   render(<App client={harness.client} />);
   await waitFor(() => expect(document.querySelector("#composerInput")).not.toBeNull());
   const expandSidebar = screen.queryByRole("button", { name: "Expand Sidebar" });
