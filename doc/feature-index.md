@@ -96,7 +96,7 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 | 分层与 Electron 边界 | `scripts/architecture.test.mjs` | 依赖无环与方向白名单、electron 只在 desktop、react 只在 renderer、renderer 不碰 Node、Host 不 import testkit、预览开关唯一、contracts 不长重复校验器、不写输出校验器；禁止相对导入 vendor TS、禁止新增 Runtime 版本命名文件、冻结上游到 Studio 反向导入 |
 | 选择器规则 | `scripts/check-renderer-selects.mjs` | 普通单选必须用 `AppSelect`，例外在文件内 `allowed` 表 |
 | 动效规则 | `scripts/check-renderer-motion.mjs` | 组件 CSS 不写字面时长 / 裸曲线 / `transition: all` / 自建 reduced-motion；`@keyframes` 不重复不闲置；`motion.ts` 数值与 `tokens.css` 一致；直接查系统偏好限 `REDUCED_QUERY_OWNERS` |
-| 增量编译 | `tsconfig.base.json`（`incremental`） | 缓存落各包 `dist/.tsbuildinfo`；`tsc -p` 单包热编译约 2 秒 |
+| 增量编译 | `tsconfig.base.json`（`incremental`、`noUnusedLocals`） | 缓存落各包 `dist/.tsbuildinfo`；`tsc -p` 单包热编译约 2 秒 |
 | 发布 Runtime 复用 / 远程构建 | `.github/scripts/find-runtime.sh`、`.github/workflows/{runtime-artifacts,runtime-platform,release,release-platform,remote-environments}.yml`、`scripts/release-plan.mjs`；`package.json` 的 `build:remote` | 各平台独立准备签名 Runtime，桌面与 SSH 共用并立即打包；完整 Runtime 命中后在 Linux 搬运，不占目标平台 runner |
 | 发布下载 / 原生编译缓存 | `.github/actions/cache-{release-downloads,desktop-native,runtime-build}/action.yml`、`.github/actions/setup-native-build/action.yml`；`scripts/{native-artifact,find-native-artifact,release-cache,prune-build-cache,prune-release-caches,warm-release-tools,warm-desktop-native}.mjs`；`.github/workflows/release-cache.yml` | Linux 交叉编译 Studio 补丁后的 Rust 并按输入复用 `.node`；仅 main 写共享缓存，四桌面目标预热 Electron/node-pty；见 `docs/releasing.md` |
 | 沙箱 preload 构建回归 | `scripts/preload-bundle.mjs`、`scripts/preload-bundle.test.mjs`；`apps/desktop/src/ipc-validation.ts` | 禁止 bundle 外部加载 Node / Host 模块；production 检查执行 bundle 并验证桌面桥接挂载 |

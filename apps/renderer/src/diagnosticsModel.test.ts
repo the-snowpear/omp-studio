@@ -9,7 +9,7 @@ import {
   type I18nT,
 } from "./diagnosticsModel";
 import { translate } from "./i18n/I18nContext";
-import type { Locale, TranslationParams } from "./i18n/types";
+import type { Locale } from "./i18n/types";
 
 const COMMAND_MANIFEST_DRIFT = "managed runtime command manifest hash drift";
 

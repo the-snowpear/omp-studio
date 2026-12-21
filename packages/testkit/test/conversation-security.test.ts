@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { redactDetail, redactText } from "@omp-studio/host-client-api";
-import { encodeFrame, parseConversationTranscriptPage } from "@omp-studio/studio-protocol";
+import { encodeFrame } from "@omp-studio/studio-protocol";
 
 import { conversationPages, conversationUnsafe } from "../src/conversation-fixtures.js";
 import { assertConversationPublicSafe, findConversationSafetyViolations } from "../src/conversation-safety.js";

@@ -235,7 +235,7 @@ export const nodePathCheckPort: PathCheckPort = {
  */
 export async function validateExecutablePath(
   input: string,
-  platform: NodeJS.Platform = process.platform,
+  _platform: NodeJS.Platform = process.platform,
   pathCheck: PathCheckPort = nodePathCheckPort,
 ): Promise<ExecutablePathCheck> {
   if (!isAbsolute(input)) {

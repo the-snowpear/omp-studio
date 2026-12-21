@@ -4,7 +4,6 @@ import { describe, test } from "node:test";
 import {
   CHROME_APP_UPDATE_CHANNELS,
   RETIRED_APP_UPDATE_CHANNELS,
-  type AppUpdateInfo,
 } from "../src/chrome-app-update-shared.js";
 import {
   checkGitHubReleaseUpdate,

@@ -19,7 +19,6 @@ import {
 import {
   createUpdatePrefsStore,
   DEFAULT_UPDATE_PREFS,
-  parseUpdatePrefs,
 } from "../src/update-prefs-store.js";
 
 const { privateKey: signingKey, publicKey } = generateKeyPairSync("ed25519");

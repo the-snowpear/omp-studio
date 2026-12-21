@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,6 @@ import {
 } from "@omp-studio/runtime-installer";
 import {
   resolveAppResourceLayout,
-  PRELOAD_OUTPUT,
 } from "../src/payload-root.js";
 
 const { privateKey: signingKey, publicKey } = generateKeyPairSync("ed25519");
@@ -371,8 +370,7 @@ test("resolveAppResourceLayout: payloadFormat higher than supported falls back t
   const temp = await mkdtemp(join(tmpdir(), "payload-root-fmt-"));
   try {
     const payloadRoot = join(temp, "payload");
-    const installer = new AppPayloadInstaller(payloadRoot, { trustedKeys });
-    // Note: installer.install rejects format !== 1, so we write directly to simulate future format installed by future tool
+    // Write a future payload format directly because the current installer rejects it.
     const versionDir = join(payloadRoot, "versions", "0.1.4");
     await mkdir(join(versionDir, "renderer"), { recursive: true });
     await writeFile(join(versionDir, "preload.cjs"), "console.log(1);");

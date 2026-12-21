@@ -12,7 +12,6 @@ import type {
   RuntimeInstallationManifest,
   RequestId,
   RuntimeInstanceId,
-  RuntimePreference,
   StateVersion,
   StudioHelloResponse,
 } from "@omp-studio/studio-protocol";
@@ -29,7 +28,6 @@ import {
   type RuntimeProbeContext,
   type RuntimeProbeOutcome,
   type RuntimeProbePort,
-  type RuntimeResolution,
   type RuntimeResolverEnvironment,
 } from "../src/index.js";
 

@@ -1,6 +1,6 @@
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { WorkspaceId } from "@omp-studio/client-contract";
 import type { FilePanelDescriptor, FileViewMode } from "../dock/types";
 import type { FileResource } from "../../../desktop/src/file-viewer-shared";

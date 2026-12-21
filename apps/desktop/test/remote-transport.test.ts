@@ -56,7 +56,7 @@ function fixture(timeout = 30_000) {
 test("root, context and desktop file reads use bulk slots and leave inspection and control available", async () => {
   const f = fixture();
   let started = 0, aborted = 0;
-  f.server.handle(async (method, input, signal) => {
+  f.server.handle(async (method, _input, signal) => {
     if (method === "hello") return {};
     if (!signal) return "control";
     started++;
