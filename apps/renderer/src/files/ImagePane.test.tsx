@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { stubAnnotationCanvas } from "../test/annotationCanvas";
 import { I18nProvider } from "../i18n";
 import { ImageHeaderTools, ImagePane, useImageView, type ImageView } from "./ImagePane";
 import { toSourcePoint } from "./imageEdit";
@@ -10,6 +11,7 @@ class TestPointerEvent extends MouseEvent {
   constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; }
 }
 beforeEach(() => {
+  stubAnnotationCanvas();
   vi.stubGlobal("PointerEvent", TestPointerEvent);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
 });
@@ -105,12 +107,17 @@ it("draws on the image only while a tool is active", () => {
   render(<Harness onView={view => { latest = view; }} />);
   loadImage(200, 100);
   const canvas = document.querySelector(".file-image-canvas")!;
+  const ink = canvas.querySelector("canvas")!.getContext("2d")!;
   const stroke = () => { fireEvent.pointerDown(canvas, { button: 0, clientX: 50, clientY: 25 }); fireEvent.mouseDown(canvas, { button: 0, clientX: 50, clientY: 25 }); fireEvent.pointerMove(canvas, { clientX: 60, clientY: 30 }); fireEvent.pointerUp(canvas, { clientX: 60, clientY: 30 }); };
   stroke();
   expect(latest?.ops).toHaveLength(0);
+  expect(ink.stroke).not.toHaveBeenCalled();
   openEditor();
   fireEvent.click(screen.getByRole("button", { name: "画笔" }));
   stroke();
+  expect(ink.moveTo).toHaveBeenCalledWith(50, 25);
+  expect(ink.lineTo).toHaveBeenCalledWith(60, 30);
+  expect(ink.stroke).toHaveBeenCalled();
   expect(latest?.ops).toEqual([expect.objectContaining({ kind: "pen", points: [{ x: 50, y: 25 }, { x: 60, y: 30 }] })]);
   expect(screen.getByRole("dialog", { name: "编辑图片" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "撤销" }));
@@ -162,5 +169,7 @@ it("keeps a text draft editable and commits the annotation on Enter", () => {
   expect(screen.getByRole("textbox")).toBe(input);
   fireEvent.keyDown(input, { key: "Enter" });
   expect(screen.queryByRole("textbox")).toBeNull();
+  const ink = document.querySelector("canvas")!.getContext("2d")!;
+  expect(ink.fillText).toHaveBeenCalledWith("QA Annotation", 20, 10);
   expect(latest?.ops).toEqual([expect.objectContaining({ kind: "text", x: 20, y: 10, text: "QA Annotation" })]);
 });

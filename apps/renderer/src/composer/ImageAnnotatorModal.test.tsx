@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { stubAnnotationCanvas } from "../test/annotationCanvas";
 import { SurfaceProvider } from "../dock/SurfaceContext";
 import { I18nProvider } from "../i18n";
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
@@ -19,53 +20,10 @@ function png(data: string): PromptImage {
   return { type: "image", mimeType: "image/png", data };
 }
 
-function makeFake2dContext() {
-  const calls: Array<{ fn: string; args: unknown[] }> = [];
-  const ctx = {
-    fillStyle: "",
-    strokeStyle: "",
-    lineWidth: 1,
-    lineCap: "butt",
-    lineJoin: "miter",
-    font: "",
-    textBaseline: "alphabetic",
-    textAlign: "start",
-    save: vi.fn(() => calls.push({ fn: "save", args: [] })),
-    restore: vi.fn(() => calls.push({ fn: "restore", args: [] })),
-    setTransform: vi.fn((...args: unknown[]) => calls.push({ fn: "setTransform", args })),
-    clearRect: vi.fn((...args: unknown[]) => calls.push({ fn: "clearRect", args })),
-    drawImage: vi.fn((...args: unknown[]) => calls.push({ fn: "drawImage", args })),
-    beginPath: vi.fn(() => calls.push({ fn: "beginPath", args: [] })),
-    moveTo: vi.fn((...args: unknown[]) => calls.push({ fn: "moveTo", args })),
-    lineTo: vi.fn((...args: unknown[]) => calls.push({ fn: "lineTo", args })),
-    quadraticCurveTo: vi.fn((...args: unknown[]) => calls.push({ fn: "quadraticCurveTo", args })),
-    arc: vi.fn((...args: unknown[]) => calls.push({ fn: "arc", args })),
-    closePath: vi.fn(() => calls.push({ fn: "closePath", args: [] })),
-    stroke: vi.fn(() => calls.push({ fn: "stroke", args: [] })),
-    fill: vi.fn(() => calls.push({ fn: "fill", args: [] })),
-    strokeRect: vi.fn((...args: unknown[]) => calls.push({ fn: "strokeRect", args })),
-    strokeText: vi.fn((...args: unknown[]) => calls.push({ fn: "strokeText", args })),
-    fillText: vi.fn((...args: unknown[]) => calls.push({ fn: "fillText", args })),
-  };
-  return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
-}
-
-function stubCanvasEnvironment(encodedBase64 = "YW5ub3RhdGVk", options?: { naturalWidth?: number; naturalHeight?: number }) {
-  const naturalWidth = options?.naturalWidth ?? 1200;
-  const naturalHeight = options?.naturalHeight ?? 800;
-  const contexts = new Map<HTMLCanvasElement, ReturnType<typeof makeFake2dContext>>();
+function stubCanvasEnvironment(encodedBase64: string) {
+  stubAnnotationCanvas();
   const exportSizes: Array<{ width: number; height: number }> = [];
-
-  const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
-    let entry = contexts.get(this);
-    if (!entry) {
-      entry = makeFake2dContext();
-      contexts.set(this, entry);
-    }
-    return entry.ctx;
-  });
-
-  const toBlobSpy = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (
     this: HTMLCanvasElement,
     callback: BlobCallback,
     type?: string,
@@ -77,16 +35,7 @@ function stubCanvasEnvironment(encodedBase64 = "YW5ub3RhdGVk", options?: { natur
     callback(new Blob([bytes], { type: type ?? "image/png" }));
   });
 
-  return {
-    naturalWidth,
-    naturalHeight,
-    contexts,
-    exportSizes,
-    restore() {
-      getContextSpy.mockRestore();
-      toBlobSpy.mockRestore();
-    },
-  };
+  return { exportSizes };
 }
 
 function loadDialogImage(width = 1200, height = 800) {
@@ -141,7 +90,7 @@ describe("imageAnnotation engine", () => {
 
   it("renders pen, rect, arrow, and multiline text and composites at original resolution", async () => {
     const stub = stubCanvasEnvironment("Y29tcG9zaXRlZA==");
-    const { ctx, calls } = makeFake2dContext();
+    const ctx = document.createElement("canvas").getContext("2d")!;
     const ops: AnnotationOp[] = [
       { kind: "pen", color: "#ef4444", strokeWidth: 5, points: [{ x: 10, y: 10 }, { x: 40, y: 30 }, { x: 90, y: 60 }] },
       { kind: "rect", color: "#3b82f6", strokeWidth: 4, x: 50, y: 60, width: 140, height: 80 },
@@ -149,9 +98,9 @@ describe("imageAnnotation engine", () => {
       { kind: "text", color: "#111827", fontSize: 24, x: 100, y: 120, text: "Line 1\nLine 2" },
     ];
     renderAnnotations(ctx, ops);
-    expect(calls.some((c) => c.fn === "strokeRect")).toBe(true);
-    expect(calls.some((c) => c.fn === "fill")).toBe(true);
-    expect(calls.filter((c) => c.fn === "fillText")).toHaveLength(2);
+    expect(ctx.strokeRect).toHaveBeenCalledWith(50, 60, 140, 80);
+    expect(ctx.fill).toHaveBeenCalled();
+    expect(ctx.fillText).toHaveBeenCalledTimes(2);
 
     const imgEl = document.createElement("img");
     const result = await compositeImageAnnotations({
