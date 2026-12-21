@@ -792,7 +792,8 @@ test("Node desktop adapter exchanges target navigation and attributed download e
   context.after(() => { child.stdin.end(); child.kill(); });
   const lines = createInterface({ input: child.stdout });
   const port = await new Promise<number>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Upstream relay did not start: ${stderr}`)), 10000);
+    // Cold Bun startup loads the native module before the relay can publish its port.
+    const timer = setTimeout(() => reject(new Error(`Upstream relay did not start: ${stderr}`)), 30_000);
     lines.once("line", line => { clearTimeout(timer); resolve((JSON.parse(line) as { port: number }).port); });
     child.once("error", error => { clearTimeout(timer); reject(error); });
     child.once("exit", code => { clearTimeout(timer); reject(new Error(`Upstream relay exited ${code}: ${stderr}`)); });
