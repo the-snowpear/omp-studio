@@ -21,8 +21,8 @@ import type {
   Unsubscribe,
 } from "@omp-studio/client-contract";
 
+import { eventMatchesScope } from "@omp-studio/client-contract";
 import { toClientError } from "./errors.js";
-import { eventMatchesScope } from "./scope.js";
 
 export interface MemoryTransportHandlers {
   bootstrap?(): ClientBootstrap | Promise<ClientBootstrap>;
