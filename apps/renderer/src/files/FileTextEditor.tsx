@@ -8,7 +8,7 @@ import { resolveLanguage } from "../languages/resolve";
 import type { FileSelection } from "./selectionContext";
 import type { Language } from "../languages/catalog";
 import type { SyntaxStatus } from "./fileLanguage";
-import { editorSyntax } from "../languages/editorSyntax";
+import { editorSyntax, SYNTAX_MAX_UNITS } from "../languages/editorSyntax";
 import { coreEditorExtensions } from "../structured-editor/extensions";
 import type { FileDocument } from "./fileDocuments";
 import type { FilePanelDescriptor } from "../dock/types";
@@ -47,7 +47,6 @@ function cursorOf(state: EditorState): EditorCursor {
 }
 type EditorSource = { session: FileDocument; value?: string; onChange?: never; onSave?: never } |
   { session?: undefined; value: string; onChange?: (text: string) => void; onSave?: () => void };
-const SYNTAX_MAX_UNITS = 4 * 1024 * 1024;
 const empty: Extension = [];
 const noDocument = () => () => {};
 const searchPhrases = {

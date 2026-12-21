@@ -6,7 +6,7 @@ import { undo, redo } from "@codemirror/commands";
 import type { StudioClient, WorkspaceFileInfo } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
 import { languageById } from "../languages/catalog";
-import { editorSyntax } from "../languages/editorSyntax";
+import * as syntaxProvider from "../languages/editorSyntax";
 import { FileDocument } from "./fileDocuments";
 import FileTextEditor from "./FileTextEditor";
 import FilePane from "./FilePane";
@@ -194,13 +194,14 @@ it("keeps the editor and selection while loading a real grammar and switching lo
 });
 
 it("suspends syntax when an edit crosses the size limit and restores it on undo", async () => {
-  const { session } = await createDocument("local x = 42\n");
+  const text = "local x = 42\n";
+  vi.spyOn(syntaxProvider, "SYNTAX_MAX_UNITS", "get").mockReturnValue(text.length);
+  const { session } = await createDocument(text);
   const onSyntax = vi.fn();
   const view = render(<FileTextEditor session={session} descriptor={file} syntax={languageById("lua")} commands={{ onSyntax }} />);
   const editor = EditorView.findFromDOM(view.container.querySelector<HTMLElement>(".cm-content")!)!;
   await waitFor(() => expect(onSyntax).toHaveBeenLastCalledWith("active"));
-  const block = ("--" + "a".repeat(253) + "\n").repeat(16_384);
-  act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: block } }));
+  act(() => editor.dispatch({ changes: { from: text.length, insert: "x" } }));
   expect(onSyntax).toHaveBeenLastCalledWith("overBudget");
   expect(session.getSnapshot().dirty).toBe(true);
   act(() => { expect(undo(editor)).toBe(true); });
@@ -210,7 +211,7 @@ it("suspends syntax when an edit crosses the size limit and restores it on undo"
 
 it("ignores a late grammar and leaves failed syntax editable until the user retries", async () => {
   const { session } = await createDocument("local x = 42");
-  const syntax = languageById("lua")!, grammar = editorSyntax(syntax)!;
+  const syntax = languageById("lua")!, grammar = syntaxProvider.editorSyntax(syntax)!;
   const extension = await grammar.load();
   let deliver!: (value: typeof extension) => void;
   const load = vi.spyOn(grammar, "load").mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))
