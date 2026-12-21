@@ -786,14 +786,18 @@ test("Node desktop adapter exchanges target navigation and attributed download e
     const server = startRelayServer({ port: 0, group: false, studio: { token: ${JSON.stringify(token)}, control: async () => {} } });
     process.stdout.write(JSON.stringify({ port: server.port }) + "\\n");
     process.stdin.resume(); process.stdin.on("end", () => { server.stop(); process.exit(0); });`;
-  const child = spawn(process.env.BUN_EXE ?? "bun", ["--no-install", "--eval", script], { cwd: upstream, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const child = spawn(process.env.BUN_EXE ?? "bun", ["--no-install", "--eval", script], {
+    cwd: upstream, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+    // Native cache maintenance must not touch the developer's installed Runtime.
+    env: { ...process.env, PI_NATIVES_DIR: join(root, "natives") },
+  });
   let stderr = "";
   child.stderr.on("data", data => { stderr += String(data); });
   context.after(() => { child.stdin.end(); child.kill(); });
   const lines = createInterface({ input: child.stdout });
   const port = await new Promise<number>((resolve, reject) => {
     // Cold Bun startup loads the native module before the relay can publish its port.
-    const timer = setTimeout(() => reject(new Error(`Upstream relay did not start: ${stderr}`)), 30_000);
+    const timer = setTimeout(() => reject(new Error(`Upstream relay did not start: ${stderr}`)), 60_000);
     lines.once("line", line => { clearTimeout(timer); resolve((JSON.parse(line) as { port: number }).port); });
     child.once("error", error => { clearTimeout(timer); reject(error); });
     child.once("exit", code => { clearTimeout(timer); reject(new Error(`Upstream relay exited ${code}: ${stderr}`)); });
