@@ -15,7 +15,7 @@ import { fileManagerName } from "../platformCopy";
 import type { FileMenuAction } from "../menus";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewFile, previewFileBlob } from "../preview/filesPreview";
-import { extension, fileBadge, fileKind, formatBytes, textEditable } from "./fileTypes";
+import { extension, fileBadge, fileKind, formatBytes, textEditable } from "./formats";
 import type { FileDocument } from "./fileDocuments";
 import type { FileViewerActions } from "./fileActions";
 import { DEFAULT_EDITOR_PREFS, useEditorDisplayPrefs } from "./filePreferences";

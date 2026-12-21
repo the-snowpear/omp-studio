@@ -1,7 +1,7 @@
 import { BrowserLink } from "../../browser/browserLinks";
 import { OmpResourceChip } from "./OmpResourceChip";
 import { LocalFileImage } from "../../files/fileLinks";
-import { parseFileReference } from "../../files/fileTypes";
+import { parseFileReference } from "../../files/references";
 import { useI18n } from "../../i18n";
 import { Icon } from "../../icons";
 import "../content.css";

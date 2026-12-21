@@ -1,7 +1,7 @@
 import type { StudioClient, SystemFileMutationResult } from "@omp-studio/client-contract";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import type { FileOpenIntent } from "../files/fileLinks";
-import { fileKind } from "../files/fileTypes";
+import { fileKind } from "../files/formats";
 import { COMPUTER, driveDisplayName, samePath, within, type FileBrowserSource, type FsEntry, type FsPlaces, type FsPeek } from "./model";
 
 export function systemFileReference(entry: FsEntry): FileOpenIntent {

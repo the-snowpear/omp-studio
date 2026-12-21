@@ -60,7 +60,7 @@
 | --- | --- | --- |
 | P0 | [compare、refresh 与 save](../apps/renderer/src/files/fileDocuments.ts#L51-L103) 分开读写 `diskText` 和 `external`。[界面](../apps/renderer/src/files/FilePane.tsx#L206-L210) 以布尔值请求覆盖。内存 Host 对照可复现 | 用户看着 v2 能覆盖未展示的 v3。先绑定快照和确认版本 |
 | P0 | [Git 进程](../apps/desktop/src/git-process.ts#L152-L175) 超限拒绝，[文件窗口](../apps/renderer/src/files/FilePane.tsx#L75-L98) 将失败、二进制与空补丁归到空串，成功时也丢掉截断标记 | 用户看不到审阅不完整的原因。先保留结果状态，再重构行展示 |
-| P1 | [窗口标签与路径候选](../apps/renderer/src/files/fileTypes.ts#L18-L61)、[编辑器匹配](../apps/renderer/src/files/FileTextEditor.tsx#L174-L181)、[工具高亮](../apps/renderer/src/highlight/toolCodeHighlight.tsx#L41-L64) 各自推断 | 同一个文件可能显示 TXT、有语法着色、却无法从裸文件名进入点击探测 |
+| P1 | [窗口标签与路径候选（审查基线）](https://github.com/the-snowpear/omp-studio/blob/22f693d88b9606138132003f3ffbb15f784c9dbc/apps/renderer/src/files/fileTypes.ts#L18-L61)、[编辑器匹配](../apps/renderer/src/files/FileTextEditor.tsx#L174-L181)、[工具高亮](../apps/renderer/src/highlight/toolCodeHighlight.tsx#L41-L64) 各自推断 | 同一个文件可能显示 TXT、有语法着色、却无法从裸文件名进入点击探测 |
 | P1 | [编辑事务](../apps/renderer/src/files/FileTextEditor.tsx#L106-L126) 每次转全文，再在其他视图整篇替换 | 选区偏移和输入成本随文件体积上升。改为传播变更 |
 | P1 | [选区回调](../apps/renderer/src/files/FilePane.tsx#L143-L147) 只传行号，[Composer](../apps/renderer/src/workbench/AppShell.tsx#L3034-L3047) 插入路径与文字。链接解析接受范围但丢弃终点 | 当前草稿与模型按路径读取的内容可能不同 |
 | P1 | [流控名单](../apps/desktop/src/remote/traffic.ts#L17-L36) 使用旧的 `*.file.read`，实际 [Host 路由](../packages/host-client-api/src/facade/workspace.ts#L161-L183) 使用 `readText` 和 `readChunk` | 三种请求信封实测都走 normal。仍有控制预留与物理切片，缺少 bulk 专有的并发和读取消能力 |
@@ -120,7 +120,7 @@ flowchart TD
 
 | 责任与所有者 | 原入口 | 目标落点及应删除的重复逻辑 |
 | --- | --- | --- |
-| 来源与定位，Renderer | [fileLinks](../apps/renderer/src/files/fileLinks.tsx)、[fileTypes](../apps/renderer/src/files/fileTypes.ts)、[filePathMeta](../apps/renderer/src/conversation/filePathMeta.ts)、[pathResolution](../apps/renderer/src/files/pathResolution.ts) | `files/references.ts` 负责结构化位置、锚点和普通路径规则。工具专有选择器留在工具适配器，删除通用范围二次拆解 |
+| 来源与定位，Renderer | [fileLinks](../apps/renderer/src/files/fileLinks.tsx)、[formats](../apps/renderer/src/files/formats.ts)、[references](../apps/renderer/src/files/references.ts)、[filePathMeta](../apps/renderer/src/conversation/filePathMeta.ts)、[pathResolution](../apps/renderer/src/files/pathResolution.ts) | `files/references.ts` 负责结构化位置、锚点和普通路径规则。工具专有选择器留在工具适配器，删除通用范围二次拆解 |
 | 格式与语言，Renderer | [Explorer](../apps/renderer/src/explorer-types.ts)、[Shiki](../apps/renderer/src/highlight/languages.ts)、[批注](../apps/renderer/src/annotations/AnnotationSourceView.tsx)、[会话资源](../apps/renderer/src/capabilities/LocalFilesPane.tsx) | `files/formats.ts` 区分视图类型，`languages/catalog.ts` 和 `languages/resolve.ts` 负责轻量元数据与选择。删除各窗口的独立扩展名语法表，保留图标、敏感文件与产品提示策略 |
 | 文档归属，Renderer | [FileDockInstances](../apps/renderer/src/files/FileDockInstances.tsx)、[fileDocuments](../apps/renderer/src/files/fileDocuments.ts) | `files/documentStore.ts` 负责实例、别名、持有与释放。`FileDocument` 保留现有入口，转发事件和发布快照 |
 | 状态转换与执行，Renderer | [FileDocument](../apps/renderer/src/files/fileDocuments.ts#L18-L141)、[关闭确认](../apps/renderer/src/files/FileCloseDialog.tsx) | `files/documentReducer.ts` 决定状态和待执行操作，`files/documentEffects.ts` 执行 I/O 并回送结果。关闭与释放共用同一未决判定 |

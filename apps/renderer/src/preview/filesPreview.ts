@@ -1,6 +1,6 @@
 import type { GitDiffReadModel, WorkspaceFileInfo, WorkspaceFileText, WorkspacePathKind } from "@omp-studio/client-contract";
 import { isZh } from "../i18n";
-import { normalizeFileIdentityPath } from "../files/fileTypes";
+import { normalizeFileIdentityPath } from "../files/references";
 import { demoPath } from "./demoPaths";
 import { getPreviewFileTree, type PreviewFileNode } from "./fixtures";
 import workbookUrl from "./fileAssets/usage.xlsx?url";

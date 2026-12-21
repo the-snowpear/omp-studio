@@ -1,7 +1,8 @@
 import { Text } from "@codemirror/state";
-import { editorRange } from "./references";
 import { describe, it, expect } from "vitest";
-import { fileKind, parseFileReference, relativeFileReference, textEditable } from "./fileTypes";
+import { fileKind, textEditable } from "./formats";
+import { editorRange, parseFileReference, relativeFileReference } from "./references";
+
 describe("file links", () => {
   it("recognizes Windows and workspace links with Chinese names and line locations", () => {
     expect(parseFileReference("D:\\项目\\main.ts:42:8")).toEqual({ path: "D:\\项目\\main.ts", line: 42, column: 8 });

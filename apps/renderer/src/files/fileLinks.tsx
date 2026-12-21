@@ -9,7 +9,7 @@ import { OmpResourceChip } from "../content/inline/OmpResourceChip";
 import { isResourceCitation } from "../content/resourceRoutes";
 import type { FileViewerActions } from "./fileActions";
 import { FileLinkContextMenu } from "./FileLinkMenu";
-import { parseFileReference, relativeFileReference, type FileReference } from "./fileTypes";
+import { parseFileReference, relativeFileReference, type FileReference } from "./references";
 import { hasPathResolver, peekFilePathKind, resolvePathOnOpen, useFilePathKind } from "./pathResolution";
 
 /** `rect`: open a new file window floating there (workbench coordinates), e.g. where an Explorer row was dropped. */

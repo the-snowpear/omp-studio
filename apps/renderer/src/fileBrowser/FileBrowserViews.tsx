@@ -3,7 +3,7 @@ import { VirtualFileRows } from "./VirtualFileRows";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../icons";
 import { fileTypeOf, iconNameFor, isNoiseDir, isSensitive } from "../explorer-types";
-import { fileBadge, fileKind } from "../files/fileTypes";
+import { fileBadge, fileKind } from "../files/formats";
 import { baseName, columnRoot, COMPUTER, driveDisplayName, within, formatModified, formatSize, nameProblem, parentPath, pathSegments, samePath, type FsEntry, type FsPeek, type FsPlaces, type SortKey } from "./model";
 import type { FileBrowserState } from "./useFileBrowser";
 

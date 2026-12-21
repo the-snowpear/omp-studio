@@ -5,7 +5,7 @@ import { BrowserLink } from "../browser/browserLinks";
 import { ExtensionAwareLink } from "../conversation/ExtensionLinks";
 import { TableBlockView } from "./blocks/TableBlockView";
 import { FileLink } from "../files/fileLinks";
-import { parseFileReference } from "../files/fileTypes";
+import { parseFileReference } from "../files/references";
 import { useI18n } from "../i18n";
 import { NoteContext } from "./ContentContext";
 import { CodeBlockView } from "./blocks/CodeBlockView";
