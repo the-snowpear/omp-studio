@@ -72,11 +72,12 @@ async function mount(surface: Document = document, groupedHistory = false) {
   };
 }
 async function open(route: string) {
-  fireEvent.click(screen.getByRole("button", { name: "File" }));
+  const menu = screen.getByRole("navigation", { name: "App Menu" });
+  fireEvent.click(within(menu).getByRole("button", { name: "File" }));
   const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(button => button.textContent?.trim() === route);
   expect(button).toBeTruthy();
   fireEvent.click(button!);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  await act(async () => { await vi.dynamicImportSettled(); });
 }
 
 it("a named session refreshes history once instead of looping after the result commits", async () => {
