@@ -9,6 +9,13 @@ import { previewBrowserFrame, previewBrowserInspection } from "../preview/browse
 import { browserAddress } from "./browserNativeBackend";
 import type { BrowserAction, BrowserPageController, BrowserSession } from "./browserSessions";
 
+const RESUME_EVENT = "omp:browser-resume";
+
+/** Tells any paused same-page observation for this chat/page to resume live frames when reopened. */
+export function resumeNativeBrowserObservation(view: Window, sessionId: string, pageId?: string): void {
+  view.dispatchEvent(new CustomEvent(RESUME_EVENT, { detail: { sessionId, pageId } }));
+}
+
 export type NativeBrowserState = Extract<BrowserObservationEvent, { kind: "state" }>;
 export type NativeBrowserFrame = Extract<BrowserObservationEvent, { kind: "frame" }>;
 /** One window-local frame leaf. High-frequency images do not re-render the toolbar, Dock or shared page model. */
@@ -188,8 +195,8 @@ export function useNativeBrowserObservation(options: { client?: StudioClient | u
       setPaused(false);
       refresh(value => value + 1);
     };
-    view.addEventListener("omp:browser-resume", onResume);
-    return () => view.removeEventListener("omp:browser-resume", onResume);
+    view.addEventListener(RESUME_EVENT, onResume);
+    return () => view.removeEventListener(RESUME_EVENT, onResume);
   }, [document, options.session, options.page?.id]);
   const execute = useCallback(async (action: BrowserAction) => {
     try { await controls.current?.execute(action); } catch (cause) { report(cause); }

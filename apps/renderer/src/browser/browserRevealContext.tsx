@@ -4,6 +4,7 @@ import { useConversationDom } from "../conversationWorkspace/Context";
 import { useDock } from "../dock/DockContext";
 import { browserRevealTarget, locatePanel } from "../dock/model";
 import { browserPagePanelId, type BrowserPagePanelId, type DockLayout } from "../dock/types";
+import { resumeNativeBrowserObservation } from "./useNativeBrowserObservation";
 import { useChatBrowser } from "./ManagedBrowserPane";
 import { supportsNativeBrowser, useManagedBrowserAvailable } from "./BrowserPane";
 
@@ -23,11 +24,6 @@ export function BrowserRevealProvider({ value, children }: { value: BrowserRevea
 }
 
 export const useBrowserReveal = (): BrowserRevealState | null => useContext(BrowserRevealContext);
-
-/** Tells any paused same-page observation for this chat/page to resume live frames when reopened. */
-export function resumeNativeBrowserObservation(view: Window, sessionId: string, pageId?: string): void {
-  view.dispatchEvent(new CustomEvent("omp:browser-resume", { detail: { sessionId, pageId } }));
-}
 
 /** True only when the page tab is actually visible on screen (region visible, group showing it, not minimized/collapsed). */
 export function isBrowserPageVisibleInLayout(layout: DockLayout, panel: BrowserPagePanelId): boolean {

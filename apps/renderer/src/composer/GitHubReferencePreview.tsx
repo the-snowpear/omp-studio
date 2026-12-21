@@ -1,7 +1,7 @@
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ContentView } from "../content";
+import { ContentView } from "../content/ContentView";
 import { useI18n } from "../i18n";
 import type { GitHubReferenceSnapshot } from "./githubReference";
 import type { GitCommitReferenceSnapshot } from "./gitCommitReference";
