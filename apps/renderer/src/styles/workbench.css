@@ -6186,7 +6186,6 @@ dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto;
 .git-notice { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--border); color: var(--text-2); font-size: var(--fs-11); overflow-wrap: anywhere; }
 .git-operation { flex: none; display: flex; align-items: center; gap: var(--sp-6); padding: 7px 12px; border-bottom: 1px solid var(--border); background: var(--warning-soft); font-size: var(--fs-11); }
 .git-actions { flex: none; display: flex; align-items: center; gap: var(--sp-8); padding: 7px 12px; border-bottom: 1px solid var(--border); }
-.git-more { position: relative; flex: none; }
 .git-more-trigger {
   display: inline-flex;
   align-items: center;
@@ -6217,14 +6216,16 @@ dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto;
 .git-more-trigger:disabled { color: var(--text-3); cursor: not-allowed; }
 .menu.rms-pop.git-more-pop {
   max-height: min(360px, 55vh);
-  padding: 0 0 4px;
+  min-width: 0;
+  scroll-padding-top: calc(var(--fs-11) * 1.5 + 14px);
 }
 .git-more-pop .rms-group-label { padding: 6px 10px; }
-.git-more-pop .rms-option.git-more-option {
-  display: block;
+.git-more-pop .menu-item {
+  min-height: 28px;
   padding: 5px 10px 5px 12px;
   font-size: var(--fs-12);
 }
+.git-more-pop .menu-item[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
 .git-change-line { display: flex; align-items: center; gap: 2px; border-radius: var(--r-6); }
 .git-change-line.selected { background: var(--accent-soft); }
 .git-change-line .ch-row { min-width: 0; flex: 1; }
