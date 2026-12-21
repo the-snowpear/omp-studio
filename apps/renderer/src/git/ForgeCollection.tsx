@@ -1,8 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { ForgeItemKind } from "@omp-studio/client-contract";
+import type { ForgeCheck, ForgeItem, ForgeItemKind } from "@omp-studio/client-contract";
 import { Icon, type IconName } from "../icons";
 import { useI18n } from "../i18n";
-import type { ForgeCheck, ForgeItem } from "./forgeTypes";
 
 export function ForgeCollection({ selected, list, detail }: { selected: boolean; list: ReactNode; detail: ReactNode }) {
   const { t } = useI18n();

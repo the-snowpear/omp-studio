@@ -1,4 +1,3 @@
-import type { JsonValue } from "@omp-studio/client-contract";
 import { stripFileSelector } from "./filePathMeta";
 
 export type ExplorerFileActivity = {
@@ -8,20 +7,13 @@ export type ExplorerFileActivity = {
 
 export const EMPTY_EXPLORER_FILE_ACTIVITY: ExplorerFileActivity = { reading: [], writing: [] };
 
-export type ExplorerLiveTool = {
-  readonly toolCallId: string;
-  readonly toolName?: string;
-  readonly status: "started" | "updated" | "completed" | "failed";
-  readonly arguments?: JsonValue;
-};
-
 function normalizePath(path: string): string | undefined {
   const normalized = stripFileSelector(path).replaceAll("\\", "/").trim();
   if (!normalized || normalized.includes(" → ")) return undefined;
   return normalized;
 }
 
-export function fileActivityMatches(
+function fileActivityMatches(
   treePath: string,
   activityPaths: readonly string[],
   isDir: boolean,

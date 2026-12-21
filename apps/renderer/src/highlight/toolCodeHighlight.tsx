@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { normalizeHighlightLanguage } from "./languages";
-export { normalizeHighlightLanguage } from "./languages";
 import { useProjectLanguages } from "../languages/associations";
 import { resolveLanguage, type Association } from "../languages/resolve";
 import { stripFileSelector } from "../conversation/filePathMeta";
@@ -13,7 +12,7 @@ import { useHighlightVisibility } from "./visibility";
 
 export { renderHighlightTokens, splitTokensByLine };
 
-export function languageFromFilePath(rawPath: string | undefined, rules?: readonly Association[], insensitive = false): string | undefined {
+function languageFromFilePath(rawPath: string | undefined, rules?: readonly Association[], insensitive = false): string | undefined {
   if (!rawPath) return undefined;
   const rightSide = rawPath.includes(" → ") ? rawPath.split(" → ").at(-1)!.trim() : rawPath.trim();
   const withoutCount = rightSide.replace(/\s+\(\+\d+\)$/, "").replace(/^(?:file|local|skill):\/\//i, "");

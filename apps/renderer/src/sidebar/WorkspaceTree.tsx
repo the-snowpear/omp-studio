@@ -1,7 +1,8 @@
 import { SidebarFold } from "./SidebarFold";
 import { flattenTree, treeNavigationIndex, treeTypeahead } from "./treeKeyboard";
 import { useOpenFile } from "../files/fileLinks";
-import { dragFile, explorerChip } from "../files/fileDrag";
+import { dragFile } from "../files/fileDrag";
+import { explorerChip } from "../files/fileCapsule";
 import { useConversationView, useConversationWorkspace } from "../conversationWorkspace/Context";
 import { useOpenFileBrowser, useExplorerReveal } from "../fileBrowser/fileBrowserLinks";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";

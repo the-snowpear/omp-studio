@@ -1,13 +1,9 @@
-/**
- * Preview-only skills / plugins, ported from ui_reference/ver1/assets/js/mock-data.js.
- * Used by the sidebar drawer until Host exposes a skills read model.
- */
+/** Skill and plugin display types and the preview-only drawer data. */
 
 import type { IconName } from "./icons";
 import type { ManagedSkillProvenanceView } from "@omp-studio/studio-protocol";
 
 export type SkillScope = "workspace" | "global" | "builtin" | "runtime" | "learned";
-export type DrawerKind = "skill" | "plugin";
 export type DrawerCat = "all" | "skill" | "plugin" | "learned";
 
 export type SkillPreview = {

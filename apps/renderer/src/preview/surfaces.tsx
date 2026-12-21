@@ -1,7 +1,8 @@
 import { SidebarFold } from "../sidebar/SidebarFold";
 import { useOpenFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { useOpenFile } from "../files/fileLinks";
-import { dragFile, explorerChip } from "../files/fileDrag";
+import { dragFile } from "../files/fileDrag";
+import { explorerChip } from "../files/fileCapsule";
 import { useConversationView, useConversationWorkspace } from "../conversationWorkspace/Context";
 import { useEffect, useMemo, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { GitCommitChangesReadModel, GitCommitDiffReadModel, GitLogListReadModel, WorkspaceId } from "@omp-studio/client-contract";

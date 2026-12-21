@@ -1,7 +1,8 @@
 import { useContext, useMemo, useRef } from "react";
 import type { JsonValue } from "@omp-studio/client-contract";
 import { useToolFileLink } from "../../../files/fileLinks";
-import { usePathLanguage, normalizeHighlightLanguage, useHighlightedBatch } from "../../../highlight/toolCodeHighlight";
+import { normalizeHighlightLanguage } from "../../../highlight/languages";
+import { usePathLanguage, useHighlightedBatch } from "../../../highlight/toolCodeHighlight";
 import { Icon } from "../../../icons";
 import { useI18n } from "../../../i18n";
 import { jsonRecord, jsonString } from "../../conversationViewModel";

@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { useI18n } from "../i18n";
 import { dirtyFileDocuments, subscribeDirtyFiles } from "./documentStore";
-import { isUnresolved, type FileDocument } from "./fileDocuments";
+import { isUnresolved } from "./documentReducer";
+import type { FileDocument } from "./fileDocuments";
 
 type Request = { documents: FileDocument[]; resolve: (allow: boolean) => void; doc?: Document | undefined };
 const queue: Request[] = [];

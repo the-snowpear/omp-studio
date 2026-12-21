@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import type { GitDiffTarget, GitHubReference, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { ForgeRepository, GitDiffTarget, GitHubReference, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PreviewGitPanel } from "../preview/surfaces";
@@ -7,7 +7,6 @@ import { GitStatusPanel } from "./GitStatusPanel";
 import { GitHubPanel } from "./GitHubPanel";
 import { GitLabPipelines } from "./GitLabPipelines";
 import { AppSelect } from "../AppSelect";
-import type { ForgeProvider, ForgeRepository } from "./forgeTypes";
 import { PREVIEW_GITLAB_REPOSITORIES } from "../preview/githubPreview";
 import { useOptionalGitWorkspace } from "./GitWorkspaceContext";
 import { WorkspaceTabs } from "../workspaces/Workspace";
@@ -18,6 +17,7 @@ import "./github.css";
 const GIT_WIDE_MIN = 880;
 
 type View = "changes" | "history" | "issue" | "pr" | "ci";
+export type ForgeProvider = "github" | "gitlab";
 export type GitOpenIntent = { key: number; view: View; path?: string; target?: GitDiffTarget; remote?: string; number?: number; search?: string };
 export function GitWorkbench(props: { client: StudioClient; workspaceId?: WorkspaceId; workspaceName?: string; visible: boolean; worktrees: ReactNode; intent?: GitOpenIntent | undefined; onReference: (reference: GitHubReference) => void }) {
   const { preview } = usePreviewMode();

@@ -8,7 +8,7 @@ const inlineSuffixes = new Set((
   "c h cpp hpp cs cc cxx hxx hh rb php sh bash zsh ps1 bat cmd sql html htm css scss less xml vue svelte " +
   "txt log lock env conf lua zig cmake m dart ex exs fs fsx hs scala pl r jl groovy graphql gql"
 ).split(" "));
-export function hasKnownFileExtension(path: string) {
+function hasKnownFileExtension(path: string) {
   const name = basename(path);
   return name.includes(".") && (inlineSuffixes.has(extension(name)) || fileKind(name) !== "text");
 }

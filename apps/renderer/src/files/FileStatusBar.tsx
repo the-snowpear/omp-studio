@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import type { EditorCursor } from "./FileTextEditor";
-import type { TextFormat } from "./fileDocuments";
+import type { TextFormat } from "./documentReducer";
 
 const ENCODING = { utf8: "UTF-8", utf16le: "UTF-16 LE", utf16be: "UTF-16 BE" } as const;
 /** Bottom strip: caret / selection, Git delta and file facts, like an editor status bar. */

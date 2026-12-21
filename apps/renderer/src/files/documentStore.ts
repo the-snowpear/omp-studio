@@ -8,7 +8,7 @@ export function subscribeDirtyFiles(listener: () => void) {
   dirtyListeners.add(listener);
   return () => { dirtyListeners.delete(listener); };
 }
-export function fileDocumentKey(target: string | null, file: FileDocumentIdentity, preview: boolean, binding?: string) {
+function fileDocumentKey(target: string | null, file: FileDocumentIdentity, preview: boolean, binding?: string) {
   return JSON.stringify([preview, target, file.workspaceId, file.source ?? "workspace", file.id, preview ? "preview" : binding]);
 }
 export function getFileDocument(target: string | null, file: FileDocumentIdentity, client: () => Promise<StudioClient>, preview: boolean, binding?: string): FileDocument {

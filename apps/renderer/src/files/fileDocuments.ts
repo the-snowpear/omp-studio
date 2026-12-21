@@ -7,8 +7,6 @@ import { watchVisibleDocument } from "./fileChangeCoordinator";
 import { fileConnection, watchFileConnection } from "./fileConnection";
 import { runDocumentEffect } from "./documentEffects";
 
-export { isUnresolved, type FileDocumentIdentity, type TextFormat } from "./documentReducer";
-
 function snapshot(state: DocumentState) {
   let text: string | undefined;
   return {
