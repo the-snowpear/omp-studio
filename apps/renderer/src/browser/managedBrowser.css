@@ -179,6 +179,7 @@ button.mb-omnibox-chip:hover:not(:disabled) { border-color: var(--border-strong)
 .mb-menu-zoom-value:hover:not(:disabled) { background: var(--surface-hover); }
 .mb-menu-zoom-value:disabled { color: var(--text-3); }
 
+.browser-link-menu .browser-error { font-size: var(--fs-12); color: var(--red); overflow-wrap: anywhere; }
 .browser-link-menu { padding: 5px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 32px #0003; }
 
 /* ---- Native same-page view and adapter choices ---------------------------- */

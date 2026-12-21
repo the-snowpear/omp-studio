@@ -228,7 +228,6 @@
   .subagent-convo .sa-inspect-composer .chip-composer-editor { min-height: 28px; max-height: 56px; }
   .subagent-convo .sa-inspect-composer .composer-bar { grid-column: 2; grid-row: 3; padding: 0; gap: var(--sp-4); }
   .subagent-convo .sa-inspect-composer .composer-bar .cb-group { gap: var(--sp-4); }
-  .subagent-convo .sa-inspect-composer .queue-strip { grid-column: 1 / -1; grid-row: 2; max-height: 72px; overflow: auto; margin: 0; }
   .subagent-convo .sa-inspect-composer > .muted, .subagent-convo .sa-inspect-composer .composer-error { grid-column: 1 / -1; }
 }
 /* Wide (AGENT_DETAIL_WIDE_MIN in AgentDetailPanel.tsx): the conversation keeps its

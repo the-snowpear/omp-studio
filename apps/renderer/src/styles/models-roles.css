@@ -366,9 +366,7 @@ body.is-pv-sorting * {
 .pv-id { font-family: var(--font-mono); color: var(--text-2); flex: none; }
 .pv-sub .pv-id + .pv-url::before { content: "·"; margin-right: var(--sp-8); color: var(--text-faint); }
 .pv-sub .mono { font-size: calc(10.5px * var(--text-font-scale)); }
-/* 第二行 API 地址：纯文字，不要胶囊底。workbench.css 的 .pv-url（预览
-   工具条里的地址栏）带 surface-2 圆角底；这里必须逐项覆盖背景/圆角/内边
-   距/高度，让地址只是与标题左对齐的一行等宽小字。字号比 10.5px 大一档。 */
+/* Provider endpoint below the display name. */
 .pv-url {
   font-family: var(--font-mono); font-size: var(--fs-11); color: var(--text-3);
   max-width: 100%;
@@ -378,10 +376,6 @@ body.is-pv-sorting * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  height: auto;
-  padding: 0;
-  background: transparent;
-  border-radius: 0;
 }
 
 /* 右侧控件区：开关 + 4 个图标按钮 + 展开箭头，三种默认可见性 + 间距

@@ -53,7 +53,12 @@ it.each([false, true])("keeps a bilingual Chat draft while switching its workspa
   await waitFor(() => expect(currentEditor()).toBeTruthy());
   // Chat keeps the bottom-bar reveal in the same place as Agent.
   expect(document.querySelector(".bp-reveal")).not.toBeNull();
-  expect(document.querySelector(".tb-browser-reopen")).toBeNull();
+  const overflow = document.querySelector<HTMLButtonElement>(".tb-overflow > button")!;
+  fireEvent.click(overflow);
+  const commands = within(screen.getByRole("menu", { name: "更多" }));
+  expect(commands.getByRole("menuitem", { name: "会话历史" })).toBeTruthy();
+  expect(commands.queryByRole("menuitem", { name: /重新打开浏览器|定位实时浏览器|终端/ })).toBeNull();
+  fireEvent.click(overflow);
   const bar = within(document.querySelector<HTMLElement>(".cw-main-conversation .composer-bar")!);
   fireEvent.click(bar.getByRole("button", { name: "更多功能" }));
   const tools = within(bar.getByRole("menu"));
