@@ -1,5 +1,6 @@
 import type { RichTextPart } from "@omp-studio/studio-protocol";
-import { composerDocToRichText, richTextToComposerDoc, richTextToPlainCopy } from "../composer/richTextAdapter";
+import { richTextToPlainCopy } from "../composer/richText";
+import { richTextToComposerDoc } from "../composer/richTextAdapter";
 import { copyRichMessage, writeRichClipboard } from "../composer/richPaste";
 import { chipPayload } from "../composer/ingest";
 import { GitHubReferencePreview } from "../composer/GitHubReferencePreview";
@@ -23,7 +24,7 @@ import { MediaCapsule } from "../media/AttachmentPlayer";
 import { PasteChipPreview } from "../composer/PasteChipPreview";
 import { ImagePreview, type ImagePreviewSubject } from "../composer/ImagePreview";
 import { chipIconName, imagePreviewUrl } from "../composer/ingest";
-import { chipCopyToken, displayDocForUserMessage, docHasDisplayChips, serializeDoc } from "../composer/serialize";
+import { composerDocToRichText, chipCopyToken, displayDocForUserMessage, docHasDisplayChips, serializeDoc } from "../composer/serialize";
 import type { ComposerChip, ComposerDoc } from "../composer/types";
 import { splitChipLabel } from "../composer/types";
 import { Icon } from "../icons";

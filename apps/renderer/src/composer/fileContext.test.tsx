@@ -7,7 +7,8 @@ import { I18nProvider } from "../i18n";
 import type { ContextInsert, InsertOutcome } from "../files/fileActions";
 import { SELECTION_LIMIT } from "../files/selectionContext";
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
-import { promptInputFromSnapshot, richTextToPlainCopy, snapshotFromRichText } from "./richTextAdapter";
+import { richTextToPlainCopy } from "./richText";
+import { promptInputFromSnapshot, snapshotFromRichText } from "./richTextAdapter";
 import { sanitizeDraftSnapshot } from "./draftSanitize";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });

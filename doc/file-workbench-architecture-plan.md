@@ -592,7 +592,7 @@ a = 1
 b = 2
 ```
 
-- **显示与恢复。** 允许用文件名与范围作标签，但 [草稿清理](../apps/renderer/src/composer/draftSanitize.ts#L109-L114) 和 [胶囊恢复](../apps/renderer/src/composer/richTextAdapter.ts#L92) 不保证保留额外显示字段，因此不能只写 label。来源头与内容一起检查敏感值，临时秘密仍由锁芯片和净化策略处理。草稿恢复、复制和重发不得恢复应被移除的秘密。编辑已附上的文字时同步标注“已编辑”或取消精确来源声明。
+- **显示与恢复。** 允许用文件名与范围作标签，但 [草稿清理](../apps/renderer/src/composer/draftSanitize.ts#L109-L114) 和 [胶囊恢复](../apps/renderer/src/composer/richTextAdapter.ts#L42-L50) 不保证保留额外显示字段，因此不能只写 label。来源头与内容一起检查敏感值，临时秘密仍由锁芯片和净化策略处理。草稿恢复、复制和重发不得恢复应被移除的秘密。编辑已附上的文字时同步标注“已编辑”或取消精确来源声明。
 - **结果语义。** 目标草稿确认插入成功才返回 inserted。主动取消或目标失效返回 cancelled，策略、权限或内容限制返回 blocked，检测与插入异常返回 failed。失败可给出本地化说明，绝不自动换成另一路径。预览入口、快捷键、浮条与测试替身均接入同一返回契约。
 
 <a id="resources"></a>

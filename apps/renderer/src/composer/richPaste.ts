@@ -1,5 +1,5 @@
 import type { RichText, RichTextPart } from "@omp-studio/studio-protocol";
-import { clipboardRichText, RICH_TEXT_CLIPBOARD_TYPE, richTextToPlainCopy } from "./richTextAdapter";
+import { clipboardRichText, RICH_TEXT_CLIPBOARD_TYPE, richTextToPlainCopy } from "./richText";
 import { isImageMimeType, type PromptImage } from "./types";
 
 export function writeRichClipboard(data: Pick<DataTransfer, "setData">, richText: RichText, sessionId?: string, plain?: string): void {

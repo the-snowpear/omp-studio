@@ -15,9 +15,9 @@ import {
   switchQueueEdit,
   type QueueEditState,
 } from "../composer/queueEdit";
-import { composerDocToRichText } from "../composer/richTextAdapter";
+
 import type { RichTextPart } from "@omp-studio/studio-protocol";
-import { snapshotIsEmpty } from "../composer/serialize";
+import { composerDocToRichText, snapshotIsEmpty } from "../composer/serialize";
 import { emptySnapshot, type ComposerSnapshot, type PromptImage } from "../composer/types";
 import type { ChipComposerHandle } from "../composer/ChipComposer";
 import type { QueuedMessage } from "../MessageQueueBar";

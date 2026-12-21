@@ -38,7 +38,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, MentionScope, PromptImage } from "./types";
 import type { NamedSecretMeta, RichTextAtom, RichTextPart, SecretAtom, SessionKind } from "@omp-studio/studio-protocol";
 import { emptySnapshot, newChipId } from "./types";
-import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, parseFramedReferences, parseSessionText, hasSerializedReference } from "./serialize";
+import { composerDocToRichText, defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, parseFramedReferences, parseSessionText, hasSerializedReference } from "./serialize";
 import { fileToPromptImage, fileToBase64, textToBase64, imagePreviewUrl, isImageFile, isVideoFile, isAudioFile } from "./ingest";
 import { LargePasteMenu, type PasteChoice } from "./LargePasteMenu";
 import { PasteChipPreview } from "./PasteChipPreview";
@@ -51,7 +51,8 @@ import { captureInsertion, protectSelection } from "./fileContext";
 import { pasteNeedsSecrets, protectPasteText, richPasteContent } from "./secretPaste";
 import { SecretNamePopover } from "./SecretNamePopover";
 import { waitReceipt } from "../hostError";
-import { composerDocToRichText, richTextToComposerDoc, secretChip, localizedAtomChipLabel, richTextHasSecret } from "./richTextAdapter";
+import { localizedAtomChipLabel, richTextHasSecret } from "./richText";
+import { richTextToComposerDoc, secretChip } from "./richTextAdapter";
 import {
   chipRemoveTarget,
   findPasteChip,
