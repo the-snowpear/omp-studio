@@ -178,7 +178,16 @@ for (const marks of [true, false]) it(`preview tmux draws panes without terminal
   expect(screen.queryAllByText("Demo pane").length > 0).toBe(marks);
   expect(screen.queryAllByText("Demo").length > 0).toBe(marks);
   expect(api.tmuxAttach).not.toHaveBeenCalled(); expect(api.tmuxSessions).not.toHaveBeenCalled();
+  const panes = () => Array.from(document.querySelectorAll(".tmux-window:not([hidden]) .tmux-pane"), pane => pane.getAttribute("data-pane-id"));
+  expect(panes()).toEqual(["%0", "%1", "%2"]);
   fireEvent.click(screen.getByRole("button", { name: "Split right" }));
+  expect(panes()).toEqual(["%0", "%4", "%1", "%2"]);
+  fireEvent.click(screen.getByRole("button", { name: "Split down" }));
+  expect(panes()).toEqual(["%0", "%4", "%5", "%1", "%2"]);
+  expect(screen.getAllByRole("separator", { name: "Resize pane" })).toHaveLength(4);
+  fireEvent.click(screen.getByRole("button", { name: "End pane" }));
+  expect(panes()).toEqual(["%0", "%4", "%1", "%2"]);
+  expect(screen.getAllByRole("separator", { name: "Resize pane" })).toHaveLength(3);
   expect(api.tmuxCommand).not.toHaveBeenCalled();
 });
 
