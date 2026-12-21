@@ -16,6 +16,8 @@
 
 [生成器](../../apps/renderer/scripts/generate-file-languages.mjs) 从锁定的 `@codemirror/language-data` 提取 143 条语言描述，已逐项核对名称、别名、扩展名和文件名模式。更新依赖时运行 `node apps/renderer/scripts/generate-file-languages.mjs`，随后运行 [语言测试](../../apps/renderer/src/languages/resolve.test.ts)。目录保留别名、文件名模式和冲突候选。文件树、批注、会话资源、工具和代码围栏可以共用语言信息，同时维持各自的路径探测规则。
 
+[计划源码编辑器](../../apps/renderer/src/deck/PlanSourceEditor.tsx) 的内容固定为 Markdown。它按语言 ID 取得同一套内置扩展，不会被项目后缀规则改写。语法加载失败时仍能编辑计划。
+
 [项目关联](../../apps/renderer/src/languages/associations.tsx) 用 `omp.file-viewer.associations.v1.` 前缀，按安装、目标和工作区隔离。写入本地存储失败时降为内存规则。演示使用独立内存域，项目外文件和缺少可靠安装身份的连接只接受临时选择。
 
 ## 文档所有权和写入

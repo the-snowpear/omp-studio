@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
+import { syntaxTree } from "@codemirror/language";
 import { isolateHistory, undo, redo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import type { ComponentProps } from "react";
@@ -237,6 +238,18 @@ describe("plan split editing", () => {
     expect(steps.classList.contains("plan-render-linked")).toBe(true);
     act(() => source().dispatch(source().state.replaceSelection("Updated ")));
     expect(within(rendered()).getByText("Updated Keep these steps.").classList.contains("plan-render-linked")).toBe(true);
+  });
+
+  it("parses plan headings as Markdown and retains the editor across locale changes", async () => {
+    const ui = render(surface()); openEditor();
+    const editor = source();
+    const heading = () => syntaxTree(editor.state).topNode.firstChild?.name;
+    await waitFor(() => expect(heading()).toBe("ATXHeading2"));
+    ui.rerender(surface({}, "en"));
+    expect(source()).toBe(editor);
+    expect(heading()).toBe("ATXHeading2");
+    ui.rerender(surface());
+    expect(source().state.doc.toString()).toBe(BODY);
   });
 
   it("updates an open search panel with the language and keeps the search query and document", () => {

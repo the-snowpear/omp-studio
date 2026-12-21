@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, keymap } from "@codemirror/view";
-import { languages } from "@codemirror/language-data";
 import { closeSearchPanel, getSearchQuery, openSearchPanel, SearchQuery, searchPanelOpen, setSearchQuery } from "@codemirror/search";
 import { useI18n } from "../i18n";
+import { languageById } from "../languages/catalog";
+import { editorSyntax } from "../languages/editorSyntax";
 import { PlanDocument } from "./planDocument";
 
 export type PlanSourceRange = { from: number; to: number };
@@ -119,10 +120,12 @@ export function PlanSourceEditor({ document, disabled, onSave, onPosition, onCar
     }
   }, [document, disabled, zh]);
   useEffect(() => {
+    const markdown = editorSyntax(languageById("markdown"));
+    if (!markdown) return;
     let active = true;
-    void languages.find(language => language.name === "Markdown")!.load().then(extension => {
+    void markdown.load().then(extension => {
       if (active) document.dispatch({ effects: document.language.reconfigure(extension) });
-    });
+    }).catch(() => { /* Keep the plan editable when the grammar chunk is unavailable. */ });
     return () => { active = false; };
   }, [document]);
   return <div ref={host} className="plan-source-editor" />;
