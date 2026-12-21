@@ -98,7 +98,7 @@ describe("RemoteDirectoryPickerDialog", () => {
 
     // Initial folder loaded
     await screen.findByDisplayValue("/home/dev/project");
-    expect(screen.getByRole("option", { name: /omp-studio/ })).toBeTruthy();
+    await screen.findByRole("option", { name: /omp-studio/ });
     expect(screen.getByRole("option", { name: /services-api/ })).toBeTruthy();
     expect(screen.queryByRole("option", { name: /\.git/ })).toBeNull();
 
@@ -177,7 +177,7 @@ describe("RemoteDirectoryPickerDialog", () => {
     );
 
     await screen.findByDisplayValue("/home/dev/project");
-    fireEvent.click(screen.getByRole("button", { name: "home" }));
+    fireEvent.click(await screen.findByRole("button", { name: "home" }));
     await screen.findByDisplayValue("/home");
 
     const pathInput = screen.getByLabelText("Linux 绝对路径");
