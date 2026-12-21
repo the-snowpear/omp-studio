@@ -192,6 +192,38 @@ describe("file editing", () => {
     expect(await document.save()).toBe(true); expect(source.command).toHaveBeenCalledTimes(1); expect(document.getSnapshot().dirty).toBe(false);
     document.dispose();
   });
+  it.each(["one line", ""])("verifies a CRLF save without any remaining line break (%j)", async text => {
+    const source = backend(), document = new FileDocument(file, async () => source.client);
+    source.disk({ ...read("first\nsecond"), lineEnding: "crlf" });
+    await document.load();
+    document.edit(text);
+    source.command.mockImplementationOnce(async () => {
+      source.disk(read(text, "v2")); // With no line break the Host reports its LF default.
+      throw new Error("response lost");
+    });
+    expect(await document.save()).toBe(true);
+    expect(document.getSnapshot()).toMatchObject({
+      dirty: false, verifying: false, error: "", file: { version: "v2" }, format: { lineEnding: "crlf" },
+    });
+    expect(source.command).toHaveBeenCalledOnce();
+    document.dispose();
+  });
+  it.each(["lf", "mixed"])("keeps a CRLF draft when readback has %s line endings", async format => {
+    const source = backend(), document = new FileDocument(file, async () => source.client);
+    source.disk({ ...read("first\nsecond"), lineEnding: "crlf" });
+    await document.load();
+    const text = "one\ntwo\nthree";
+    document.edit(text);
+    source.command.mockImplementationOnce(async () => {
+      const disk = read(text, "v2");
+      source.disk(format === "lf" ? disk : { ...disk, lineEnding: "crlf", mixedLineEndings: true });
+      throw new Error("response lost");
+    });
+    expect(await document.save()).toBe(false);
+    expect(document.getSnapshot()).toMatchObject({ dirty: true, verifying: false, text, external: { version: "v2" } });
+    expect(source.command).toHaveBeenCalledOnce();
+    document.dispose();
+  });
   it("keeps typing that started while a background reload was in flight", async () => {
     const source = backend(), document = new FileDocument(file, async () => source.client);
     await document.load();

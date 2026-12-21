@@ -143,7 +143,9 @@ function received(s: DocumentState, read: Read, disk: DocumentFileText): Transit
   const write = s.write;
   if (read.kind === "verify" && write?.verifying) {
     const { encoding, bom, lineEnding } = write.format;
-    if (!disk.mixedLineEndings && disk.encoding === encoding && disk.bom === bom && disk.lineEnding === lineEnding && disk.text === write.draft.toString()) {
+    // A file without line breaks has no observable LF/CRLF distinction.
+    const sameEndings = !disk.mixedLineEndings && (disk.lineEnding === lineEnding || !disk.text.includes("\n"));
+    if (sameEndings && disk.encoding === encoding && disk.bom === bom && disk.text === write.draft.toString()) {
       return commit(s, write, disk.file, read.id, false);
     }
     return done({ ...observe(s, disk.file, read.id), write: undefined, queued: undefined, error: s.error });
