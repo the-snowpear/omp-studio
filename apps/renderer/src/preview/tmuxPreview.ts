@@ -5,7 +5,7 @@ export const PREVIEW_TMUX_SESSIONS: TmuxSessionSummary[] = [
   { id: "$1", name: "build", windows: 1, attached: 0, createdAt: 1794528000000 },
 ];
 const pane = (paneId: string, cols: number, rows: number, x = 0, y = 0): TmuxLayoutNode => ({ type: "pane", paneId, cols, rows, x, y });
-export const PREVIEW_TMUX_TOPOLOGY: TmuxTopology = {
+const PREVIEW_TMUX_TOPOLOGY: TmuxTopology = {
   connectionId: "preview-tmux", targetId: "preview", workspaceId: "preview", state: "attached", version: "3.7c", session: { id: "$0", name: "studio-workbench" }, activeWindowId: "@0",
   windows: [
     { id: "@0", index: 0, name: "workspace", zoomed: false, cols: 100, rows: 28, layout: { type: "row", x: 0, y: 0, cols: 100, rows: 28, children: [pane("%0", 49, 28), { type: "column", x: 50, y: 0, cols: 50, rows: 28, children: [pane("%1", 50, 13, 50), pane("%2", 50, 14, 50, 14)] }] } },
@@ -18,8 +18,12 @@ export function createPreviewTmux(connectionId: string, name: string): TmuxTopol
   topology.connectionId = connectionId; topology.session = { id: "$0", name };
   return topology;
 }
-function fit(node: TmuxLayoutNode, rect: { x: number; y: number; cols: number; rows: number }): TmuxLayoutNode {
-  if (node.type === "pane") return { ...node, ...rect };
+type Bounds = Pick<TmuxLayoutNode, "x" | "y" | "cols" | "rows">;
+
+function fit(node: TmuxLayoutNode, { x, y, cols, rows }: Bounds): TmuxLayoutNode {
+  // Bounds can come from a parent split. Never copy its children or kind into a pane.
+  if (node.type === "pane") return pane(node.paneId, cols, rows, x, y);
+  const rect = { x, y, cols, rows };
   const horizontal = node.type === "row", axis = horizontal ? "cols" : "rows";
   const available = rect[axis] - node.children.length + 1, total = node.children.reduce((sum, child) => sum + child[axis], 0);
   let offset = 0;
@@ -28,7 +32,7 @@ function fit(node: TmuxLayoutNode, rect: { x: number; y: number; cols: number; r
     const next = fit(child, { ...rect, [axis]: extent, [horizontal ? "x" : "y"]: rect[horizontal ? "x" : "y"] + offset });
     offset += extent + 1; return next;
   });
-  return { ...node, ...rect, children };
+  return { type: node.type, ...rect, children };
 }
 function mapPane(node: TmuxLayoutNode, id: string, transform: (node: Extract<TmuxLayoutNode, { type: "pane" }>) => TmuxLayoutNode | undefined): TmuxLayoutNode | undefined {
   if (node.type === "pane") return node.paneId === id ? transform(node) : node;

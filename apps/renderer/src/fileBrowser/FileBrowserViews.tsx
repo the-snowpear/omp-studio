@@ -3,7 +3,7 @@ import { VirtualFileRows } from "./VirtualFileRows";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../icons";
 import { fileTypeOf, iconNameFor, isNoiseDir, isSensitive } from "../explorer-types";
-import { fileBadge, fileKind } from "../files/fileTypes";
+import { fileBadge, fileKind } from "../files/formats";
 import { baseName, columnRoot, COMPUTER, driveDisplayName, within, formatModified, formatSize, nameProblem, parentPath, pathSegments, samePath, type FsEntry, type FsPeek, type FsPlaces, type SortKey } from "./model";
 import type { FileBrowserState } from "./useFileBrowser";
 
@@ -34,16 +34,17 @@ const isMod = (event: { ctrlKey: boolean; metaKey: boolean }) => event.ctrlKey |
 
 /* ---------- 共用：图标、名称、行内编辑 ---------- */
 
-export function EntryIcon({ entry, open = false }: { entry: FsEntry; open?: boolean }) {
+function EntryIcon({ entry, open = false }: { entry: FsEntry; open?: boolean }) {
   if (entry.type === "dir") return <span className="fb-ico" data-kind="dir"><Icon name={entry.denied ? "lock" : open ? "folder-open" : "folder"} /></span>;
   const ftype = fileTypeOf(entry.name);
   return <span className="fb-ico" data-ftype={ftype ?? undefined} data-secret={isSensitive(entry.name) || undefined}><Icon name={iconNameFor(ftype, entry.name)} /></span>;
 }
 
-export function typeLabel(entry: FsEntry, copy: Copy): string {
-  if (entry.type === "dir") return copy("文件夹", "Folder");
-  if (!entry.name.includes(".") || entry.name.startsWith(".") && entry.name.indexOf(".", 1) < 0) return copy("文件", "File");
-  return fileBadge(entry.name).label;
+function entryType(entry: FsEntry, language: ViewProps["language"]) {
+  const zh = language === "zh";
+  if (entry.type === "dir") return { label: zh ? "文件夹" : "Folder", badge: "" };
+  const { label, badge } = fileBadge(entry.name, zh);
+  return { label: entry.name.lastIndexOf(".") > 0 ? label : zh ? "文件" : "File", badge };
 }
 
 function NameCell({ entry, copy }: { entry: FsEntry; copy: Copy }) {
@@ -54,7 +55,7 @@ function NameCell({ entry, copy }: { entry: FsEntry; copy: Copy }) {
   </span>;
 }
 
-export function EditInput({ state, places, copy, language }: { state: FileBrowserState; places: FsPlaces; copy: Copy; language: "zh" | "en" }) {
+function EditInput({ state, places, copy, language }: { state: FileBrowserState; places: FsPlaces; copy: Copy; language: "zh" | "en" }) {
   const edit = state.edit, input = useRef<HTMLInputElement>(null), handledRef = useRef(false);
   const editTarget = edit?.kind === "rename" ? edit.path : edit?.parent;
   useLayoutEffect(() => {
@@ -94,7 +95,7 @@ export function EditInput({ state, places, copy, language }: { state: FileBrowse
 }
 
 /** 视图之间共用的空态 / 错误态。 */
-export function FolderStatus({ state, path, copy, onUp }: { state: FileBrowserState; path: string; copy: Copy; onUp?: (() => void) | undefined }) {
+function FolderStatus({ state, path, copy, onUp }: { state: FileBrowserState; path: string; copy: Copy; onUp?: (() => void) | undefined }) {
   const dir = state.dirState(path);
   if (!dir || dir.status === "loading" && !dir.dir) return <div className="fb-skeleton" aria-busy="true" aria-label={copy("正在读取", "Loading")}>{Array.from({ length: 7 }, (_, index) => <span key={index} style={{ ["--w" as string]: `${42 + (index * 37) % 46}%` } as CSSProperties} />)}</div>;
   if (dir.status === "error") return <div className="fb-state" role="status">
@@ -193,7 +194,7 @@ export function ListView({ state, places, actions, copy, language }: ViewProps) 
             onContextMenu={(event: MouseEvent) => { event.preventDefault(); if (!selected.has(entry.path)) actions.select(entry, { ctrl: false, shift: false }, entries); actions.context(entry, { x: event.clientX, y: event.clientY }); }}>
             <span className="fb-cell fb-col-name" role="gridcell"><EntryIcon entry={entry} />{renaming ? <EditInput state={state} places={places} copy={copy} language={language} /> : <><NameCell entry={entry} copy={copy} />{current === COMPUTER ? null : <RowTools entry={entry} list={entries} actions={actions} copy={copy} />}</>}</span>
             <span className="fb-cell fb-col-modified" role="gridcell">{formatModified(entry.modified, Date.now(), language)}</span>
-            <span className="fb-cell fb-col-type" role="gridcell">{current === COMPUTER ? copy("磁盘", "Drive") : typeLabel(entry, copy)}</span>
+            <span className="fb-cell fb-col-type" role="gridcell">{current === COMPUTER ? copy("磁盘", "Drive") : entryType(entry, language).label}</span>
             <span className="fb-cell fb-col-size" role="gridcell">{entry.type === "file" ? formatSize(entry.size) : ""}</span>
           </div>;
         }}</VirtualFileRows>}
@@ -321,20 +322,21 @@ export function ColumnsView({ state, places, actions, copy, language, preview }:
     <div className="fb-columns-tail" aria-hidden="true" />
   </div>;
 }
-export type PreviewSlot = (entry: FsEntry) => ReactNode;
+type PreviewSlot = (entry: FsEntry) => ReactNode;
 
 /* ---------- 预览卡（分栏末列） ---------- */
 
 export function PreviewCard({ entry, peek, copy, language, actions }: { entry: FsEntry; peek: FsPeek | "loading" | undefined; copy: Copy; language: "zh" | "en"; actions: { icon: IconName; label: string; primary?: boolean; disabled?: string | undefined; run(): void }[] }) {
   const kind = fileKind(entry.name);
+  const { label, badge } = entryType(entry, language);
   const ftype = fileTypeOf(entry.name);
   return <article className="fb-peek" aria-label={copy(`预览 ${entry.name}`, `Preview ${entry.name}`)}>
     <div className="fb-peek-visual" data-ftype={ftype ?? undefined} data-kind={kind}>
       {peek !== "loading" && peek?.image ? <img src={peek.image} alt="" /> : <Icon name={iconNameFor(ftype, entry.name)} />}
-      <span className="fb-peek-badge">{fileBadge(entry.name).badge}</span>
+      <span className="fb-peek-badge">{badge}</span>
     </div>
     <h3 className="fb-peek-name" title={entry.name}>{entry.name}</h3>
-    <p className="fb-peek-meta">{typeLabel(entry, copy)}{entry.size !== undefined ? ` · ${formatSize(entry.size)}` : ""}</p>
+    <p className="fb-peek-meta">{label}{entry.size !== undefined ? ` · ${formatSize(entry.size)}` : ""}</p>
     <dl className="fb-peek-facts">
       {entry.modified !== undefined ? <><dt>{copy("修改时间", "Modified")}</dt><dd>{formatModified(entry.modified, Date.now(), language)}</dd></> : null}
       <dt>{copy("位置", "Location")}</dt><dd className="fb-peek-path" title={entry.path}>{entry.path}</dd>

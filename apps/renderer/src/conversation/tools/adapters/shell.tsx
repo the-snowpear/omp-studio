@@ -20,13 +20,15 @@ import { commandFileChanges, editDiffRows } from "../extractChanges";
 import { durationText, jsonNumber } from "../values";
 import { openableToolFilePath, resolveFileIconMeta } from "../../filePathMeta";
 import { hasComputerMedia } from "../../toolMedia";
-import { languageFromFilePath, normalizeHighlightLanguage, renderHighlightTokens, useCodeHighlight, useHighlightedBatch } from "../../../highlight/toolCodeHighlight";
+import { normalizeHighlightLanguage } from "../../../highlight/languages";
+import { usePathLanguage, renderHighlightTokens, useCodeHighlight, useHighlightedBatch } from "../../../highlight/toolCodeHighlight";
 import { useBrowserReveal } from "../../../browser/browserRevealContext";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { useToolFileLink } from "../../../files/fileLinks";
 
 function CommandChanges({ tool }: { tool: ToolView }) {
+  const languageFromFilePath = usePathLanguage();
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const { changes, skipInline } = useMemo(() => {
     const changes = commandFileChanges(tool).map(change => ({ ...change, rows: editDiffRows(change.fields.diff) }));
@@ -364,6 +366,7 @@ function LspDiagnosticRow({
 }
 
 export function LspBody({ env }: ToolBodyProps) {
+  const languageFromFilePath = usePathLanguage();
   const { tool } = env;
   const fields = tool.result ? env.result : env.args;
   const rows = Array.isArray(fields.diagnostics) ? fields.diagnostics : Array.isArray(fields.refs) ? fields.refs : [];
@@ -378,7 +381,7 @@ export function LspBody({ env }: ToolBodyProps) {
           text: jsonString(row.msg) ?? jsonString(row.text) ?? "",
         };
       }),
-    [cappedRows.rows],
+    [cappedRows.rows, languageFromFilePath],
   );
   const live = useContext(ToolCardLive);
   const rootRef = useRef<HTMLDivElement>(null);

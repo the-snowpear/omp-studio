@@ -7,7 +7,7 @@ import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { ContentView } from "../content";
+import { ContentView } from "../content/ContentView";
 import { sessionCopyMessage, useSessionReferences, writeSessionId } from "./SessionReferences";
 import { canUseNativeSessionReference, sameSessionMessage, sessionSourceKey, SESSION_REFERENCE_MESSAGE_LIMIT, type SessionReference, type SessionReferenceMessage, type SessionReferenceSource } from "./sessionReference";
 import { hasSessionReadOptions } from "./sessionUri";

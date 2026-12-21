@@ -1,169 +1,238 @@
-import type { StudioClient, WorkspaceFileInfo, WorkspaceFileText } from "@omp-studio/client-contract";
-import { hostErrorMessage } from "../hostError";
-import { inspectFileBackend, readFileBackend, writeFileBackend } from "./fileBackend";
-import { normalizeFileIdentityPath } from "./fileTypes";
-import { pickLocale } from "../i18n";
-import { previewFile, previewFileText } from "../preview/filesPreview";
+import type { ChangeSet, Text } from "@codemirror/state";
+import type { StudioClient } from "@omp-studio/client-contract";
+import { initialDocument, isUnresolved, reduceDocument, validConfirmation, type Confirmation, type DocumentEvent, type DocumentState, type FileDocumentIdentity } from "./documentReducer";
+import { PreviewFileDisk } from "../preview/filesPreview";
+import { inspectFileBackend } from "./fileBackend";
+import { watchVisibleDocument } from "./fileChangeCoordinator";
+import { fileConnection, watchFileConnection } from "./fileConnection";
+import { runDocumentEffect } from "./documentEffects";
 
-/** Persisted identity is enough to reopen a view; size, version and permissions stay unknown until read. */
-export type FileDocumentIdentity = Pick<WorkspaceFileInfo, "workspaceId" | "path" | "id" | "name"> & Partial<Pick<WorkspaceFileInfo, "mime" | "size" | "version" | "writable">> & { source?: "system" };
-
-export interface FileDocumentSnapshot {
-  file: FileDocumentIdentity; text: string; baseline: string; loaded: boolean; loading: boolean; saving: boolean;
-  dirty: boolean; error: string; external?: WorkspaceFileInfo | undefined; diskText?: string | undefined;
-  /** Encoding and line endings of the last read; saves write them back unchanged. */
-  format: TextFormat;
+function snapshot(state: DocumentState) {
+  let text: string | undefined;
+  return {
+    ...state,
+    get text() { return text ??= state.draft.toString(); },
+    loading: state.reads.has("load") || state.reads.has("adopt"),
+    saving: !!state.write && !state.write.verifying,
+    verifying: !!state.write?.verifying,
+  };
 }
-export type TextFormat = Pick<WorkspaceFileText, "encoding" | "bom" | "lineEnding">;
+export type FileDocumentSnapshot = ReturnType<typeof snapshot>;
+type Listener = () => void;
+export type DocumentChange = { revision: number; changes?: ChangeSet; origin?: string | undefined };
+function subscribe<T>(listeners: Set<T>, listener: T) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 export class FileDocument {
-  private state: FileDocumentSnapshot;
-  private listeners = new Set<() => void>();
-  private format: TextFormat = { encoding: "utf8", bom: false, lineEnding: "lf" };
-  private refreshing = false;
-  private pendingSave: string | undefined;
-  private timer: ReturnType<typeof setInterval> | undefined;
-  private visible = new Set<string>();
+  private readonly demo?: PreviewFileDisk;
+  private state: DocumentState;
+  private current: FileDocumentSnapshot;
+  private listeners = new Set<Listener>();
+  private status = new Set<Listener>();
+  private manualLanguage: string | undefined;
+  private languageListeners = new Set<Listener>();
+  language = () => this.manualLanguage;
+  onLanguageChange = (listener: Listener) => subscribe(this.languageListeners, listener);
+  setLanguage(language?: string) {
+    this.manualLanguage = language;
+    for (const listener of this.languageListeners) listener();
+  }
+  private gitListeners = new Set<Listener>();
+  private gitGeneration = 0;
+  onGitChange = (listener: Listener) => subscribe(this.gitListeners, listener);
+  gitRevision = () => this.gitGeneration;
+  invalidateGit() {
+    this.gitGeneration++;
+    for (const listener of this.gitListeners) listener();
+  }
+  private edits = new Set<(event: DocumentChange) => void>();
   private closedViews = new Set<string>();
-  constructor(file: FileDocumentIdentity, public client: () => Promise<StudioClient>, readonly preview = false) {
-    this.state = { file, text: "", baseline: "", loaded: false, loading: false, saving: false, dirty: false, error: "", format: this.format };
+  private viewClosures = new Set<(view: string) => void>();
+  onCloseView = (listener: (view: string) => void) => subscribe(this.viewClosures, listener);
+  retainInput(text: Text) { void this.dispatch({ type: "retainInput", text }); }
+  acknowledgeInput(text: Text) { void this.dispatch({ type: "acknowledgeInput", text }); }
+  private counter = 0;
+  private connection: { client: StudioClient; generation: number; stop: () => void } | undefined;
+  private binding: string | undefined;
+  get bindingKey() { return this.binding; }
+  private disposed = false;
+  private reads = new Map<number, AbortController>();
+  private saving: Promise<void> | undefined;
+  private watching: ReturnType<typeof watchVisibleDocument> | undefined;
+  private visible = new Set<string>();
+
+  constructor(file: FileDocumentIdentity, public client: () => Promise<StudioClient>, readonly preview = false, readonly target: string | null = null, binding?: string) {
+    if (preview) this.demo = new PreviewFileDisk(file.path, file.workspaceId);
+    this.binding = preview ? "preview" : binding;
+    this.state = initialDocument(file);
+    this.current = snapshot(this.state);
   }
-  getSnapshot = () => this.state;
-  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  private patch(patch: Partial<FileDocumentSnapshot>) { const wasDirty = this.state.dirty; this.state = { ...this.state, ...patch }; for (const listener of this.listeners) listener(); if (wasDirty !== this.state.dirty) for (const listener of dirtyListeners) listener(); }
-  edit(text: string) { this.patch({ text, dirty: text !== this.state.baseline }); }
-  private previewText(zh?: boolean) {
-    const value = previewFileText(previewFile(this.state.file.path, this.state.file.workspaceId, zh), zh);
-    return { ...value, file: { ...value.file, ...(this.state.file.source ? { source: this.state.file.source } : {}) } };
-  }
-  async load(discard = false, zh?: boolean): Promise<void> {
-    if (this.state.loading || this.state.dirty && !discard) return;
-    const text = this.state.text;
-    this.patch({ loading: true, error: "" });
+  private attach = (client: StudioClient): boolean => {
+    if (this.disposed) return false;
+    const { generation, key, available, installation } = fileConnection(client, this.target);
+    if (this.connection?.client === client && generation === this.connection.generation) return !this.state.blocked;
+    const first = !this.connection;
+    this.stopWatching();
+    const stop = this.connection?.client === client ? this.connection.stop : watchFileConnection(client, () => this.attach(client));
+    if (this.connection?.client !== client) this.connection?.stop();
+    this.connection = { client, generation, stop };
+    if (!first || !available || (this.binding && this.binding !== key)) {
+      void this.dispatch({ type: "reset", id: this.nextId(), blocked: true });
+      if (available && !this.binding && !this.state.loaded && !isUnresolved(this.state)) this.binding = key;
+      if (available && this.binding === key) void this.reconnect();
+      return false;
+    }
+    this.binding = key;
+    void this.dispatch({ type: "bound", installation });
+    this.startWatching(client);
+    return true;
+  };
+  async reconnect() {
+    const connection = this.connection;
+    if (!connection || this.disposed || !this.state.blocked) return;
+    const { key, available, installation } = fileConnection(connection.client, this.target);
+    if (!available || key !== this.binding) return;
     try {
-      const value = this.preview ? this.previewText(zh) : await readFileBackend(await this.client(), this.state.file);
-      // Reload discards the draft that was present when requested, never typing that began during the read.
-      if (this.state.text !== text || !discard && this.state.dirty) { this.patch({ external: value.file }); return; }
-      this.format = { encoding: value.encoding, bom: value.bom, lineEnding: value.lineEnding };
-      this.patch({ file: value.file, text: value.text, baseline: value.text, loaded: true, dirty: false, external: undefined, diskText: undefined, format: this.format });
-    } catch (error) { this.patch({ error: message(error) }); }
-    finally { this.patch({ loading: false }); }
+      const file = await inspectFileBackend(connection.client, this.state.file);
+      if (connection !== this.connection || file.id !== this.state.file.id || !this.state.blocked) return;
+      void this.dispatch({ type: "reset", id: this.nextId(), blocked: false });
+      void this.dispatch({ type: "bound", installation });
+      this.syncIdentity(file);
+      this.startWatching(connection.client);
+      if (this.state.write?.verifying) await this.refresh();
+      else if (!this.state.loaded && this.visible.size) await this.load();
+    } catch { /* Keep the original draft frozen until the original source can be verified. */ }
   }
-  async refresh(): Promise<void> {
-    if (this.preview || this.refreshing || this.state.loading || this.state.saving) return;
-    this.refreshing = true;
-    try {
-      if (this.pendingSave !== undefined) {
-        const pending = this.pendingSave;
-        const disk = await readFileBackend(await this.client(), this.state.file);
-        this.pendingSave = undefined;
-        if (disk.text === pending) { this.patch({ file: disk.file, baseline: pending, dirty: this.state.text !== pending, external: undefined, error: "" }); return; }
-        if (disk.file.version !== this.state.file.version) this.patch({ external: disk.file });
+  getSnapshot = () => this.current;
+  subscribe = (listener: Listener) => subscribe(this.listeners, listener);
+  subscribeStatus = (listener: Listener) => subscribe(this.status, listener);
+  onChange = (listener: (event: DocumentChange) => void) => subscribe(this.edits, listener);
+  private nextId = () => ++this.counter;
+  private dispatch = (event: DocumentEvent): Promise<void> => {
+    if (this.disposed) return Promise.resolve();
+    const previous = this.state;
+    const { state, effect } = reduceDocument(previous, event);
+    if (state === previous) return Promise.resolve();
+    this.state = state;
+    const before = this.current, next = this.current = snapshot(state);
+    if (next.blocked && !before.blocked) this.stopWatching();
+    if (state.reads !== previous.reads) {
+      for (const [key, read] of previous.reads) {
+        if (state.reads.get(key) !== read && (!("read" in event) || event.read !== read)) {
+          this.reads.get(read.id)?.abort();
+          this.reads.delete(read.id);
+        }
       }
-      const file = await inspectFileBackend(await this.client(), this.state.file);
-      if (file.version !== this.state.file.version) {
-        if (this.state.dirty) this.patch({ external: file });
-        else if (this.state.loaded) await this.load();
-        else this.patch({ file });
-      }
-    } catch (error) { this.patch({ error: message(error) }); }
-    finally { this.refreshing = false; }
+    }
+    if (previous.revision !== state.revision) {
+      const change = event.type === "edit" ? { changes: event.changes, origin: event.origin, revision: state.revision } : { revision: state.revision };
+      for (const listener of this.edits) listener(change);
+    }
+    for (const listener of this.listeners) listener();
+    if (before.comparisons.size !== next.comparisons.size || before.recovery !== next.recovery || before.dirty !== next.dirty || before.saving !== next.saving || before.verifying !== next.verifying ||
+      before.loading !== next.loading || before.reads.has("verify") !== next.reads.has("verify") || before.error !== next.error || before.blocked !== next.blocked) {
+      for (const listener of this.status) listener();
+    }
+    if (!effect || this.disposed) return Promise.resolve();
+    const controller = effect.kind === "write" ? undefined : new AbortController();
+    if (controller) this.reads.set(effect.id, controller);
+    return runDocumentEffect({
+      client: this.client, preview: this.demo, signal: controller?.signal, attach: this.attach,
+      state: () => this.state, dispatch: this.dispatch, nextId: this.nextId,
+    }, effect).finally(() => this.reads.delete(effect.id));
+  };
+
+  apply(origin: string, revision: number, changes: ChangeSet) {
+    if (revision !== this.state.revision || this.disposed) return false;
+    void this.dispatch({ type: "edit", changes, revision, origin });
+    return true;
   }
+  load(discard = false, zh?: boolean) { return this.dispatch({ type: "load", id: this.nextId(), discard, zh }); }
+  simulateDiskChange(zh: boolean) {
+    if (this.demo && !this.state.write) void this.dispatch({ type: "identity", id: this.nextId(), file: this.demo.change(zh) });
+  }
+  refresh() { return this.preview && !this.state.write?.verifying ? Promise.resolve() : this.dispatch({ type: "refresh", id: this.nextId() }); }
+  compare(view: string) { return this.dispatch({ type: "compare", view, id: this.nextId() }); }
+  hideComparison(view: string) { void this.dispatch({ type: "hide", view, id: this.nextId() }); }
+  confirmation(view: string): Confirmation | undefined {
+    const snapshot = this.state.comparisons.get(view);
+    if (!snapshot) return;
+    const confirmation = { view, snapshot, revision: this.state.revision };
+    return validConfirmation(this.state, confirmation) ? confirmation : undefined;
+  }
+  adopt(confirmation: Confirmation) { return this.dispatch({ type: "adopt", id: this.nextId(), confirmation }); }
+  async save(confirmation?: Confirmation): Promise<boolean> {
+    if (this.disposed) return false;
+    if (this.state.write?.verifying) {
+      await this.refresh();
+      return !isUnresolved(this.state);
+    }
+    if (this.state.write && confirmation) return false;
+    const event = { type: "save" as const, id: this.nextId(), confirmation };
+    // Reserve the completion before publishing: a status subscriber may request the same save.
+    if (this.saving && this.state.write) {
+      const task = this.saving;
+      void this.dispatch(event);
+      await task;
+    } else {
+      let finish!: () => void;
+      const task = this.saving = new Promise<void>(resolve => { finish = resolve; });
+      try { await this.dispatch(event); }
+      finally {
+        if (this.saving === task) this.saving = undefined;
+        finish();
+      }
+    }
+    return !isUnresolved(this.state);
+  }
+  discard(revision = this.state.revision) { void this.dispatch({ type: "discard", revision }); }
+  syncIdentity(file: FileDocumentIdentity) {
+    if (this.preview || file.id !== this.state.file.id || file.workspaceId !== this.state.file.workspaceId || file.source !== this.state.file.source) return;
+    void this.dispatch({ type: "identity", id: this.nextId(), file });
+  }
+  private startWatching(client: StudioClient) {
+    if (this.visible.size && !this.watching && !this.preview && !this.state.blocked) {
+      this.watching = watchVisibleDocument(this, client);
+    }
+  }
+  private stopWatching() {
+    this.watching?.release();
+    this.watching = undefined;
+  }
+  focus = () => this.watching?.focus();
   setVisible(id: string, visible: boolean) {
+    const wasVisible = this.visible.size > 0;
     if (visible) this.visible.add(id); else this.visible.delete(id);
-    if (this.visible.size && !this.timer && !this.preview) this.timer = setInterval(() => { void this.refresh(); }, 4000);
-    if (!this.visible.size && this.timer) { clearInterval(this.timer); this.timer = undefined; }
-  }
-  async compare() {
-    try { const value = this.preview ? this.previewText() : await readFileBackend(await this.client(), this.state.file); this.patch({ external: value.file, diskText: value.text }); }
-    catch (error) { this.patch({ error: message(error) }); }
-  }
-  async save(overwrite = false): Promise<boolean> {
-    if (this.pendingSave !== undefined && !this.state.saving) { await this.refresh(); if (this.pendingSave !== undefined) return false; }
-    if (!this.state.dirty) return true;
-    if (this.state.saving || !this.state.loaded || !this.state.file.version) return false;
-    const text = this.state.text;
-    this.patch({ saving: true, error: "" });
-    try {
-      if (this.preview) { this.patch({ baseline: text, dirty: this.state.text !== text }); return !this.state.dirty; }
-      const client = await this.client();
-      const expectedVersion = overwrite && this.state.external ? this.state.external.version : this.state.file.version;
-      this.pendingSave = text;
-      const result = await writeFileBackend(client, this.state.file, { text, expectedVersion, ...this.format });
-      this.pendingSave = undefined;
-      if (!result.saved) { this.patch({ external: result.file }); return false; }
-      this.patch({ file: result.file, baseline: text, dirty: this.state.text !== text, external: undefined, diskText: undefined });
-      return !this.state.dirty;
-    } catch (error) {
-      // A lost SSH acknowledgement is resolved by reading, never by replaying the write.
-      try {
-        const disk = await readFileBackend(await this.client(), this.state.file);
-        this.pendingSave = undefined;
-        if (disk.text === text) { this.patch({ file: disk.file, baseline: text, dirty: this.state.text !== text, external: undefined }); return !this.state.dirty; }
-        if (disk.file.version !== this.state.file.version) this.patch({ external: disk.file });
-      } catch { /* Keep the draft while the connection is unavailable. */ }
-      this.patch({ error: message(error) }); return false;
-    } finally { this.patch({ saving: false }); }
-  }
-  discard() { this.pendingSave = undefined; this.patch({ text: this.state.baseline, dirty: false, external: undefined, diskText: undefined }); }
-  syncIdentity(next: FileDocumentIdentity) {
-    const effectiveVersion = this.state.dirty ? this.state.file.version : (next.version ?? this.state.file.version);
-    const effectiveSource = next.source ?? this.state.file.source;
-    const { version: _dropPrevVersion, source: _dropPrevSource, ...prevRest } = this.state.file;
-    const { version: _dropNextVersion, source: _dropNextSource, ...nextRest } = next;
-    const merged: FileDocumentIdentity = {
-      ...prevRest,
-      ...nextRest,
-      ...(effectiveVersion !== undefined ? { version: effectiveVersion } : {}),
-      ...(effectiveSource !== undefined ? { source: effectiveSource } : {}),
-    };
-    if (this.state.dirty) {
-      const external = next.version && this.state.file.version && next.version !== this.state.file.version
-        ? (next as WorkspaceFileInfo)
-        : this.state.external;
-      if (merged.id !== this.state.file.id || merged.path !== this.state.file.path || external !== this.state.external) {
-        this.patch({ file: merged, external });
-      }
-      return;
-    }
-    if (this.state.loaded && next.version && this.state.file.version && next.version !== this.state.file.version) {
-      this.patch({ file: { ...this.state.file, id: next.id, path: next.path, name: next.name } });
-      void this.load();
-      return;
-    }
-    if (merged.id !== this.state.file.id || merged.path !== this.state.file.path || merged.version !== this.state.file.version) {
-      this.patch({ file: merged });
+    if (this.preview || this.disposed || wasVisible === (this.visible.size > 0)) return;
+    if (this.visible.size) {
+      if (this.connection) {
+        if (this.state.blocked) void this.reconnect();
+        else this.startWatching(this.connection.client);
+      } else void this.refresh();
+    } else {
+      this.stopWatching();
+      if (this.state.reads.size) void this.dispatch({ type: "cancelReads" });
     }
   }
-  hideComparison() { this.patch({ diskText: undefined }); }
-  closeView(id: string) { this.closedViews.add(id); }
+  closeView(id: string) {
+    this.closedViews.add(id);
+    for (const release of this.viewClosures) release(id);
+    this.hideComparison(id);
+  }
   isViewClosed(id: string) { return this.closedViews.has(id); }
-  dispose() { clearInterval(this.timer); this.listeners.clear(); }
-}
-const message = (error: unknown) => hostErrorMessage(error, pickLocale("无法读取或保存文件", "Unable to read or save file"));
-const documents = new Map<string, FileDocument>();
-const dirtyListeners = new Set<() => void>();
-export function subscribeDirtyFiles(listener: () => void) { dirtyListeners.add(listener); return () => { dirtyListeners.delete(listener); }; }
-export function fileDocumentKey(target: string | null, file: FileDocumentIdentity, preview: boolean) { return JSON.stringify([preview, target, file.workspaceId, file.id, file.source ?? "workspace"]); }
-export function getFileDocument(target: string | null, file: FileDocumentIdentity, client: () => Promise<StudioClient>, preview: boolean): FileDocument {
-  const key = fileDocumentKey(target, file, preview);
-  const normalizedPath = normalizeFileIdentityPath(file.path);
-  const expectedSource = file.source ?? "workspace";
-  let value = documents.get(key);
-  if (!value) for (const [storedKey, document] of documents) {
-    const [mode, targetId, workspace, , source] = JSON.parse(storedKey) as [boolean, string | null, string, string, string];
-    const current = document.getSnapshot().file;
-    if (mode === preview && targetId === target && source === expectedSource && workspace === file.workspaceId && (current.id === file.id || normalizeFileIdentityPath(current.path) === normalizedPath)) {
-      value = document;
-      documents.set(key, value);
-      break;
-    }
+  dispose() {
+    this.disposed = true;
+    this.connection?.stop();
+    for (const read of this.reads.values()) read.abort();
+    this.reads.clear();
+    this.stopWatching();
+    this.listeners.clear();
+    this.edits.clear();
+    this.status.clear();
+    this.gitListeners.clear();
+    this.viewClosures.clear();
+    this.languageListeners.clear();
   }
-  if (!value) { value = new FileDocument(file, client, preview); documents.set(key, value); }
-  else { value.client = client; value.syncIdentity(file); }
-  return value;
-}
-export function dirtyFileDocuments() { return [...new Set(documents.values())].filter(item => !item.preview && item.getSnapshot().dirty); }
-export function releaseFileDocument(document: FileDocument) {
-  if (document.getSnapshot().dirty) return;
-  for (const [key, value] of documents) if (value === document) { documents.delete(key); document.dispose(); }
 }

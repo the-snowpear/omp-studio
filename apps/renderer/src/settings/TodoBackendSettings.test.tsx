@@ -31,7 +31,7 @@ it("reads registered backends and saves the exact native backend id and scope", 
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const commands: Record<string, unknown> = {};
   let sequence = 0;
-  const command = vi.fn(async (kind: string, input: { backend?: string }) => {
+  const command = vi.fn(async (_kind: string, input: { backend?: string }) => {
     const requestId = String(++sequence);
     const result = getPreviewTodoBackends(false);
     if (input.backend) { result.selected = input.backend; result.sync = { state: "queued" }; }

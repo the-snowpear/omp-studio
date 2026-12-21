@@ -1,3 +1,4 @@
+import { BOTTOM_PANEL_LIMITS, SIDEBAR_LIMITS, SIDE_PANEL_LIMITS } from "../layout/workbenchLayout";
 import { sameValue as same, shallowEqual } from "./equality";
 import { pickLocale } from "../i18n";
 import { isDiagramPanelId, isTanPanelId, type DiagramPanelId, type TanPanelId } from "./types";
@@ -25,10 +26,10 @@ export function createDefaultLayout(): DockLayout {
   return {
     version: 1,
     floatCoordinateVersion: 1,
-    left: { visible: true, width: 272, ratio: 0.46, panels: ["files"] },
+    left: { visible: true, width: SIDEBAR_LIMITS.initial, ratio: 0.46, panels: ["files"] },
     rail: { mode: "expanded", lastMode: "expanded", width: 320, panels: ["environment", "context", "git-quick", "agents", "jobs"] },
-    right: { visible: false, size: 480, ratio: 0.5, groups: [] },
-    bottom: { visible: false, expanded: false, size: 240, ratio: 0.5, groups: [{ id: "bottom-main", panels: ["terminal", "problems", "tests", "output", "logs", "pvlogs"], active: "logs" }] },
+    right: { visible: false, size: SIDE_PANEL_LIMITS.initial, ratio: 0.5, groups: [] },
+    bottom: { visible: false, expanded: false, size: BOTTOM_PANEL_LIMITS.initial, ratio: 0.5, groups: [{ id: "bottom-main", panels: ["terminal", "problems", "tests", "output", "logs", "pvlogs"], active: "logs" }] },
     floats: [],
     hidden: { changes: { region: "right", groupId: "right-main", index: 0 }, git: { region: "right", groupId: "right-main", index: 1 }, browser: { region: "right", groupId: "right-main", index: 2 }, computer: { region: "right", groupId: "right-main", index: 3 }, commit: { region: "right", groupId: "right-main", index: 4 }, disassembler: { region: "right" }, "disassembler-quick": { region: "rail" }, btw: { region: "float", rect: { ...FLOAT_RECT } }, "agent-detail": { region: "right" }, "context-viewer": { region: "float" }, annotations: { region: "float" }, "local-files": { region: "float" }, "spill-output": { region: "float" }, "token-counter": { region: "float", rect: { x: 120, y: 90, width: 420, height: 460 } }, "file-browser": { region: "float", rect: { x: 96, y: 64, width: 960, height: 600 } }, "request-debug": { region: "float", rect: { x: 120, y: 80, width: 720, height: 520 } } },
     cards: Object.fromEntries(PANEL_IDS.map(id => [id, { collapsed: id === "context" || id === "git-quick" || id === "agents", height: id === "browser" || id === "computer" ? 320 : id === "terminal" ? 240 : null }])) as DockLayout["cards"],
@@ -634,10 +635,10 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       const region = next[action.region];
       if (action.ratio !== undefined && "ratio" in region) region.ratio = clamp(action.ratio, 0.15, 0.85);
       if (action.size !== undefined) {
-        if (action.region === "left") next.left.width = clamp(action.size, 200, 400);
+        if (action.region === "left") next.left.width = clamp(action.size, SIDEBAR_LIMITS.min, SIDEBAR_LIMITS.max);
         else if (action.region === "rail") next.rail.width = clamp(action.size, 280, 480);
         else if (action.region === "right") next.right.size = Math.max(320, action.size);
-        else next.bottom.size = Math.max(120, action.size);
+        else next.bottom.size = Math.max(BOTTOM_PANEL_LIMITS.min, action.size);
       }
       break;
     }
@@ -891,11 +892,11 @@ export function normalizeLayout(value: unknown): DockLayout {
   };
   const left = record(raw.left), rail = record(raw.rail), right = record(raw.right), bottom = record(raw.bottom);
   layout.floatCoordinateVersion = raw.floatCoordinateVersion === 1 ? 1 : undefined;
-  layout.left = { visible: bool(left.visible, true), width: clamp(number(left.width, 272), 200, 400), ratio: clamp(number(left.ratio, 0.46), 0.15, 0.85), panels: panels(left.panels) };
+  layout.left = { visible: bool(left.visible, true), width: clamp(number(left.width, SIDEBAR_LIMITS.initial), SIDEBAR_LIMITS.min, SIDEBAR_LIMITS.max), ratio: clamp(number(left.ratio, 0.46), 0.15, 0.85), panels: panels(left.panels) };
   const mode = rail.mode === "expanded" || rail.mode === "compact" ? rail.mode : "hidden";
   layout.rail = { mode, lastMode: mode !== "hidden" ? mode : rail.lastMode === "compact" ? "compact" : "expanded", width: clamp(number(rail.width, 320), 280, 480), panels: panels(rail.panels) };
-  layout.right = { visible: bool(right.visible, false), size: Math.max(320, number(right.size, 480)), ratio: clamp(number(right.ratio, 0.5), 0.15, 0.85), groups: groups(right.groups, "right") };
-  layout.bottom = { visible: bool(bottom.visible, true), expanded: bool(bottom.expanded, false), size: Math.max(120, number(bottom.size, 240)), ratio: clamp(number(bottom.ratio, 0.5), 0.15, 0.85), groups: groups(bottom.groups, "bottom") };
+  layout.right = { visible: bool(right.visible, false), size: Math.max(320, number(right.size, SIDE_PANEL_LIMITS.initial)), ratio: clamp(number(right.ratio, 0.5), 0.15, 0.85), groups: groups(right.groups, "right") };
+  layout.bottom = { visible: bool(bottom.visible, true), expanded: bool(bottom.expanded, false), size: Math.max(BOTTOM_PANEL_LIMITS.min, number(bottom.size, BOTTOM_PANEL_LIMITS.initial)), ratio: clamp(number(bottom.ratio, 0.5), 0.15, 0.85), groups: groups(bottom.groups, "bottom") };
   layout.floats = [];
   if (Array.isArray(raw.floats)) for (const item of raw.floats) {
     const group = { ...record(item) };

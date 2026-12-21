@@ -20,13 +20,6 @@ import {
 } from "./chrome-notify-shared.js";
 import { DesktopNotificationService } from "./notification-service.js";
 
-export {
-  DesktopNotificationService,
-  type DesktopNotificationServiceOptions,
-  type NotificationCreateOptions,
-  type NotificationLike,
-} from "./notification-service.js";
-
 // Windows can retain native focus while a minimized window is hidden.
 export function isDesktopFocused(): boolean {
   const win = BrowserWindow.getFocusedWindow();

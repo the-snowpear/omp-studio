@@ -11,7 +11,7 @@ import {
 } from "@codemirror/language";
 import { lintGutter, lintKeymap, linter } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { EditorState, Prec, type Extension } from "@codemirror/state";
+import { EditorState, Prec, type Compartment, type Extension } from "@codemirror/state";
 import {
   crosshairCursor,
   drawSelection,
@@ -32,6 +32,7 @@ import { studioEditorTheme } from "./theme";
 
 export function coreEditorExtensions(options: {
   placeholder?: string;
+  historySlot?: Compartment | undefined;
 }): Extension[] {
   const extras: Extension[] = [];
   if (options.placeholder) extras.push(placeholder(options.placeholder));
@@ -39,7 +40,7 @@ export function coreEditorExtensions(options: {
     lineNumbers(),
     highlightActiveLineGutter(),
     highlightSpecialChars(),
-    history(),
+    options.historySlot ? options.historySlot.of(history()) : history(),
     foldGutter(),
     drawSelection(),
     dropCursor(),

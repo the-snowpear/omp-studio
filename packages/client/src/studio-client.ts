@@ -31,12 +31,11 @@ import type {
   SubscriptionScope,
   Unsubscribe,
 } from "@omp-studio/client-contract";
-import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
+import { CLIENT_CONTRACT_VERSION, eventMatchesScope } from "@omp-studio/client-contract";
 
 import { createBrowserClockAndIds, type ClientClockAndIds } from "./clock.js";
 import { CLIENT_CLOSED_ERROR, toClientError } from "./errors.js";
 import { createInitialClientState, reduceClientState, type ClientAction, type ClientState } from "./reducer.js";
-import { eventMatchesScope } from "./scope.js";
 
 interface RendererSubscription {
   readonly scope: SubscriptionScope;

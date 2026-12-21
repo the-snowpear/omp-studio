@@ -32,18 +32,18 @@ Linux arm64、Windows arm64、Intel macOS x64 都列入架构兼容评估；根�
 
 | 已核对的事实 | 位置 | 对方案的影响 |
 |---|---|---|
-| 项目和分支已有同一条 `ctx-strip` | [App.tsx:5356](../apps/renderer/src/App.tsx:5356) | 新选择器直接接在分支后，不另造工作区页面 |
-| 上下文条只在新对话且未发送时显示 | [App.tsx:3847](../apps/renderer/src/App.tsx:3847) | 消息发送后也必须有持续可见的执行位置提示 |
-| 现有上下文条已有颜色、字号、间距、弹出菜单样式 | [workbench.css:4271](../apps/renderer/src/styles/workbench.css:4271) | 复用现有设计 token、Icon 和菜单，不改整套视觉风格 |
-| 工作区是 Host 内部真实目录，注册和激活会本地 `lstat` | [workspace-registry.ts:19](../packages/studio-host/src/workspace-registry.ts:19)、[workspace-registry.ts:105](../packages/studio-host/src/workspace-registry.ts:105) | 不可把 `ssh://...` 填进当前 `canonicalPath` |
-| 对外工作区记录只有不透明 ID 和展示信息 | [read-models.ts:264](../packages/client-contract/src/read-models.ts:264) | 保留列表不携带绝对路径和凭证的边界 |
-| 文件树、Git、工作区目录选择由 Desktop 组装 | [host-factory.ts:569](../apps/desktop/src/host-factory.ts:569)、[workspace-files.ts:57](../apps/desktop/src/workspace-files.ts:57) | 仅转发 Runtime Bridge 不够，这些服务也要在远端运行 |
-| 每个常驻 Runtime 固定绑定启动时的 workspace / cwd | [runtime-session.ts:184](../apps/desktop/src/runtime-session.ts:184) | 切换机器是选择另一执行上下文，不是迁移正在运行的会话 |
-| `ClientTransport` 已有统一的 bootstrap/query/command/subscribe/close | [client-contract/index.ts:116](../packages/client-contract/src/index.ts:116) | 可复用语义契约，增加 SSH 传输适配，不解析 TUI |
-| Client reducer 的 epoch/cursor 属于一个 authority | [reducer.ts:670](../packages/client/src/reducer.ts:670) | 不把多台主机的事件混入同一个 reducer 再比数字大小 |
-| PTY 是独立桌面 IPC，不走上述 Host transport | [terminal-ipc.ts:1](../apps/desktop/src/terminal-ipc.ts:1)、[terminal-shared.ts:28](../apps/desktop/src/terminal-shared.ts:28) | 必须单独接远端终端，不能误把本机终端标为 SSH |
-| `transport-web` 有 HTTP / 浏览器适配，WebSocket 服务端升级仍留给调用方 | [transport-web/server.ts:68](../packages/transport-web/src/server.ts:68) | 不是现成可上线的 SSH 后端；借鉴接口，不强行搬入浏览器 pairing/cookie 流程 |
-| 当前生产 Host 限定 Windows / macOS，Runtime 制品也没有 Linux | [host-factory.ts:665](../apps/desktop/src/host-factory.ts:665)、[runtime-platform.ts:7](../packages/runtime-installer/src/runtime-platform.ts:7)、[target-platform.mjs:8](../scripts/target-platform.mjs:8) | Linux headless Host 与 Runtime 构建验证必须先做 |
+| 项目和分支已有同一条 `ctx-strip` | [App.tsx:5356](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/apps/renderer/src/App.tsx#L5356) | 新选择器直接接在分支后，不另造工作区页面 |
+| 上下文条只在新对话且未发送时显示 | [App.tsx:3847](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/apps/renderer/src/App.tsx#L3847) | 消息发送后也必须有持续可见的执行位置提示 |
+| 现有上下文条已有颜色、字号、间距、弹出菜单样式 | [workbench.css:4271](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/apps/renderer/src/styles/workbench.css#L4271) | 复用现有设计 token、Icon 和菜单，不改整套视觉风格 |
+| 工作区是 Host 内部真实目录，注册和激活会本地 `lstat` | [workspace-registry.ts:19](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/packages/studio-host/src/workspace-registry.ts#L19)、[workspace-registry.ts:105](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/packages/studio-host/src/workspace-registry.ts#L105) | 不可把 `ssh://...` 填进当前 `canonicalPath` |
+| 对外工作区记录只有不透明 ID 和展示信息 | [read-models.ts:264](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/packages/client-contract/src/read-models.ts#L264) | 保留列表不携带绝对路径和凭证的边界 |
+| 文件树、Git、工作区目录选择由 Desktop 组装 | [host-factory.ts:569](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/apps/desktop/src/host-factory.ts#L569)、[workspace-files.ts:57](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/apps/desktop/src/workspace-files.ts#L57) | 仅转发 Runtime Bridge 不够，这些服务也要在远端运行 |
+| 每个常驻 Runtime 固定绑定启动时的 workspace / cwd | [runtime-session.ts:184](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/apps/desktop/src/runtime-session.ts#L184) | 切换机器是选择另一执行上下文，不是迁移正在运行的会话 |
+| `ClientTransport` 已有统一的 bootstrap/query/command/subscribe/close | [client-contract/index.ts:116](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/packages/client-contract/src/index.ts#L116) | 可复用语义契约，增加 SSH 传输适配，不解析 TUI |
+| Client reducer 的 epoch/cursor 属于一个 authority | [reducer.ts:670](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/packages/client/src/reducer.ts#L670) | 不把多台主机的事件混入同一个 reducer 再比数字大小 |
+| PTY 是独立桌面 IPC，不走上述 Host transport | [terminal-ipc.ts:1](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/apps/desktop/src/terminal-ipc.ts#L1)、[terminal-shared.ts:28](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/apps/desktop/src/terminal-shared.ts#L28) | 必须单独接远端终端，不能误把本机终端标为 SSH |
+| `transport-web` 有 HTTP / 浏览器适配，WebSocket 服务端升级仍留给调用方 | [transport-web/server.ts:68](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/packages/transport-web/src/server.ts#L68) | 不是现成可上线的 SSH 后端；借鉴接口，不强行搬入浏览器 pairing/cookie 流程 |
+| 当前生产 Host 限定 Windows / macOS，Runtime 制品也没有 Linux | [host-factory.ts:665](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/apps/desktop/src/host-factory.ts#L665)、[runtime-platform.ts:7](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/packages/runtime-installer/src/runtime-platform.ts#L7)、[target-platform.mjs:8](https://github.com/the-snowpear/omp-studio/blob/2a561ae374411e8f15c5ff393d26c20392bad755/scripts/target-platform.mjs#L8) | Linux headless Host 与 Runtime 构建验证必须先做 |
 
 现有 `EnvironmentId` 出现在 bootstrap / 历史记录中，但不能只凭名称就把它认作 SSH 主机 ID。实施时核对它的现行语义；下文用 `executionTargetId` 表示新的执行位置概念，最终命名统一后再落契约。
 

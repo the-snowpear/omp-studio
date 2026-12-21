@@ -18,20 +18,19 @@ import { Icon } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { useI18n } from "../i18n";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
-import { DiffDisplayMode } from "../conversation/ChangesPanel";
+import { DiffDisplayMode } from "../review/DiffLine";
 import { splitDisplayPath } from "../conversation/filePathMeta";
 
 import { GitCommitGraph } from "./GitCommitGraph";
 import { GitDiffPlaceholder, GitDiffResizer, useGitDiffHeight } from "./GitDiffResizer";
-import { GitPatch } from "./GitPatch";
+import { DiffFailure, GitDiffBody } from "./GitDiffBody";
+import { readGitPatch } from "./patchReads";
 import { GitMoreActionsMenu } from "./GitMoreActionsMenu";
 import { GitPanelSplit } from "./GitPanelSplit";
 import { GitTip } from "./GitTip";
 import { SelectiveCommitButton } from "../commit/SelectiveCommitLauncher";
 import { readGitGraphLayout, writeGitGraphLayout } from "./gitGraphMemory";
 import { useGitWorkspace } from "./GitWorkspaceContext";
-
-export { useGitRepository } from "./useGitRepository";
 
 function ask(label: string, initial = ""): string | undefined {
   const value = window.prompt(label, initial)?.trim();
@@ -99,6 +98,9 @@ export function GitStatusPanel({ client, workspaceId, focusPath, focusTarget, fo
   const [githubAuth, setGithubAuth] = useState<ForgeAuthReadModel>();
   const [selected, setSelected] = useState<{ path: string; target: GitDiffTarget }>();
   const [diff, setDiff] = useState<GitDiffReadModel>();
+  const [diffFailure, setDiffFailure] = useState<{ cause: unknown }>();
+  const [commitFailure, setCommitFailure] = useState<{ cause: unknown }>();
+  const [retryDiff, setRetryDiff] = useState(0), [retryCommit, setRetryCommit] = useState(0);
   const { draft: commitMessage, setDraft: setCommitMessage, busy, notice, setNotice, activeRequest, execute, executeGithub, cancel: cancelActive } = repositoryHook;
   const [graphLayout, setGraphLayout] = useState(readGitGraphLayout);
   const graphVisible = view ? view === "history" : graphLayout.open;
@@ -250,12 +252,13 @@ export function GitStatusPanel({ client, workspaceId, focusPath, focusTarget, fo
     }
     let cancelled = false;
     setCommitDiff(undefined);
+    setCommitFailure(undefined);
     void client.query("git.commit.diff", { workspaceId, oid: selectedCommit, path: selectedCommitPath }).then(
       (value) => { if (!cancelled) setCommitDiff(value); },
-      (cause) => { if (!cancelled) { setCommitDiff(undefined); setNotice(hostErrorMessage(cause, zhRef.current ? "无法读取提交 Diff" : "Cannot read commit diff")); } },
+      (cause) => { if (!cancelled) { setCommitDiff(undefined); setCommitFailure({ cause }); } },
     );
     return () => { cancelled = true; };
-  }, [active, client, selectedCommit, selectedCommitPath, workspaceId]);
+  }, [active, client, selectedCommit, selectedCommitPath, workspaceId, retryCommit]);
 
   useEffect(() => {
     if (!selected || !repository) return;
@@ -276,12 +279,13 @@ export function GitStatusPanel({ client, workspaceId, focusPath, focusTarget, fo
     if (!active) return;
     let cancelled = false;
     setDiff(undefined);
-    void client.query("git.diff.get", { workspaceId, path: selected.path, target: selected.target }).then(
+    setDiffFailure(undefined);
+    void readGitPatch(client, workspaceId, selected.path, selected.target, JSON.stringify([syncRevision, repositoryHook.revision, repository?.revision, retryDiff])).then(
       (value) => { if (!cancelled) setDiff(value); },
-      (cause) => { if (!cancelled) { setDiff(undefined); setNotice(hostErrorMessage(cause, zhRef.current ? "无法读取 Diff" : "Cannot read diff")); } },
+      (cause) => { if (!cancelled) { setDiff(undefined); setDiffFailure({ cause }); } },
     );
     return () => { cancelled = true; };
-  }, [active, client, selected, workspaceId, syncRevision, repositoryHook.revision, repository?.revision]);
+  }, [active, client, selected, workspaceId, syncRevision, repositoryHook.revision, repository?.revision, retryDiff]);
 
   const runAdvanced = (value: string) => {
     if (!repository) return;
@@ -356,6 +360,7 @@ export function GitStatusPanel({ client, workspaceId, focusPath, focusTarget, fo
       changesLoading={changesLoading}
       {...(selectedCommitPath === undefined ? {} : { selectedPath: selectedCommitPath })}
       {...(commitDiff === undefined ? {} : { diff: commitDiff })}
+      failure={commitFailure && <DiffFailure cause={commitFailure.cause} retry={() => setRetryCommit(value => value + 1)} />}
       onRefresh={() => void refreshLog()}
       onSelectCommit={setSelectedCommit}
       onSelectFile={setSelectedCommitPath}
@@ -467,8 +472,10 @@ export function GitStatusPanel({ client, workspaceId, focusPath, focusTarget, fo
       <>
         <GitDiffResizer height={diffHeight} onHeight={setDiffHeight} />
         <div className="ch-diff-slot git-diff-slot" style={{ height: diffHeight }}>
-          <div className="diff-toolbar"><Icon name="file-code" extra="sm" /><span className="mono small ellipsis">{selected.path}</span><span className="chip gray xs">{selected.target === "staged" ? "staged" : "working"}</span>{diff?.truncated ? <span className="chip gray xs">{t("common.truncated")}</span> : null}<span className="spacer" /><DiffDisplayMode split={splitDiff} onSplit={setSplitDiff} /></div>
-          <div className={`diff-scroll${splitDiff ? " diff-split" : ""}`}>{diff ? (diff.binary ? <div className="empty">Binary diff</div> : diff.patch.length === 0 && repository.changes.some((change) => change.path === selected.path && change.worktree === "untracked") ? <div className="empty">{t("git.untrackedNoDiff")}</div> : <GitPatch patch={diff.patch} split={splitDiff} />) : <div className="empty">{t("git.readingDiff")}</div>}</div>
+          <div className="diff-toolbar"><Icon name="file-code" extra="sm" /><span className="mono small ellipsis">{selected.path}</span><span className="chip gray xs">{selected.target === "staged" ? (zh ? "HEAD → 暂存区" : "HEAD → Index") : (zh ? "暂存区 → 磁盘" : "Index → Working tree")}</span>{diff?.truncated ? <span className="chip gray xs">{t("common.truncated")}</span> : null}<span className="spacer" /><DiffDisplayMode split={splitDiff} onSplit={setSplitDiff} /></div>
+          <div className={`diff-scroll${splitDiff ? " diff-split" : ""}`}>{diffFailure ? <DiffFailure cause={diffFailure.cause} retry={() => setRetryDiff(value => value + 1)} />
+            : diff && diff.path === selected.path && diff.target === selected.target ? <GitDiffBody diff={diff} split={splitDiff} untracked={repository.changes.some(change => change.path === selected.path && change.worktree === "untracked")} />
+            : <div className="empty">{t("git.readingDiff")}</div>}</div>
         </div>
       </>
     ) : <GitDiffPlaceholder />}

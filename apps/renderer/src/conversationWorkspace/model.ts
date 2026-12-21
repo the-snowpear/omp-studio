@@ -1,6 +1,6 @@
 import type { DockPinMode, DockRect, DockScope } from "../dock/types";
 import type { ApprovalMode, ChatSystemPromptConfig, SessionKind, SessionThinkingSelector } from "@omp-studio/studio-protocol";
-import type { ConversationSnapLayout, SnapTemplate } from "./snap";
+import type { SnapTemplate, WindowSnapLayout } from "../dock/snap";
 export type WorkspaceRoute = "home" | "workbench" | "canvas" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
 export type ConversationRef = {
   targetId: string | null;
@@ -55,7 +55,7 @@ export function conversationDocumentMemoryKey(document: ConversationDocument): s
 export type MountedConversationView = { key: string; document: ConversationDocument; view?: ConversationView };
 export type ConversationWorkspaceLayout = {
   version: 4; coordinateVersion: 0 | 1; views: ConversationView[]; documents: ConversationDocument[];
-  snap: ConversationSnapLayout | null; snapAssistCell: number | null;
+  snap: WindowSnapLayout | null; snapAssistCell: number | null;
   activeViewId: string | null; activeDocumentId: string | null; sidebarWidth: number; sidebarVisible: boolean; panelWidth: number; bottomHeight: number; railCollapsed: boolean;
 };
 export const MIN_VIEW = { width: 360, height: 280 };

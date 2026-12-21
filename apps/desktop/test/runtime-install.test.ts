@@ -972,7 +972,7 @@ test("seedManagedRuntimeFromArtifact activates a versions tree already in the in
 test("createManagedArtifactLocator prefers matching pendingArtifact over artifactRoot", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-locator-pending-"));
   try {
-    const diskArtifact = await writeArtifact(join(root, "roots"), "1.0.0");
+    await writeArtifact(join(root, "roots"), "1.0.0");
     const pendingDir = await writeArtifact(join(root, "pending"), "2.0.0");
     const pending = createPendingArtifactRegistry();
     pending.set(pendingDir);

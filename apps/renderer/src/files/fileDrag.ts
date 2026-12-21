@@ -6,7 +6,6 @@ import type { DockRect } from "../dock/types";
 import type { ConversationWorkspaceStore } from "../conversationWorkspace/store";
 import { acceptsFileScope, updateDropCaret, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DroppedChip } from "../composer/composerDrop";
 import { capsuleCaptions, dragCapsuleOnly, hideCapsuleGhost, landCapsuleGhost, showCapsuleGhost } from "../composer/capsuleGhost";
-export { explorerChip } from "./fileCapsule";
 
 const FILE_WINDOW = { width: 900, height: 680 };
 

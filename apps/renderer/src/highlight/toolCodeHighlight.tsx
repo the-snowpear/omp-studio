@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { normalizeHighlightLanguage } from "./languages";
-export { normalizeHighlightLanguage } from "./languages";
-import { fileBase, stripFileSelector } from "../conversation/filePathMeta";
+import { useProjectLanguages } from "../languages/associations";
+import { resolveLanguage, type Association } from "../languages/resolve";
+import { stripFileSelector } from "../conversation/filePathMeta";
 import { performanceOptions } from "../performanceOptions";
 import type { HighlightResult } from "./pool";
 import { HIGHLIGHT_MAX_UNITS, type HighlightToken } from "./protocol";
@@ -11,48 +12,20 @@ import { useHighlightVisibility } from "./visibility";
 
 export { renderHighlightTokens, splitTokensByLine };
 
-const EXACT_FILENAME_LANGUAGE: Readonly<Record<string, string>> = {
-  dockerfile: "docker",
-  containerfile: "docker",
-  ".bashrc": "shellscript",
-  ".bash_profile": "shellscript",
-  ".zshrc": "shellscript",
-  ".profile": "shellscript",
-  makefile: "make",
-  gnumakefile: "make",
-  justfile: "make",
-  "cmakelists.txt": "cmake",
-  "package.json": "json",
-  "tsconfig.json": "json",
-  "jsconfig.json": "json",
-  "composer.json": "json",
-  "biome.json": "json",
-  "turbo.json": "json",
-  ".eslintrc": "json",
-  ".prettierrc": "json",
-  ".stylelintrc": "json",
-  ".gitignore": "ini",
-  ".gitattributes": "ini",
-  ".npmignore": "ini",
-  ".dockerignore": "ini",
-  ".editorconfig": "ini",
-};
-
-export function languageFromFilePath(rawPath: string | undefined): string | undefined {
+function languageFromFilePath(rawPath: string | undefined, rules?: readonly Association[], insensitive = false): string | undefined {
   if (!rawPath) return undefined;
   const rightSide = rawPath.includes(" → ") ? rawPath.split(" → ").at(-1)!.trim() : rawPath.trim();
   const withoutCount = rightSide.replace(/\s+\(\+\d+\)$/, "").replace(/^(?:file|local|skill):\/\//i, "");
   const sshStripped = /^ssh:\/\/[^/]+(\/.+)$/i.exec(withoutCount)?.[1] ?? withoutCount;
   const cleaned = stripFileSelector(sshStripped);
-  const name = fileBase(cleaned).toLowerCase();
-  if (!name) return undefined;
-  const exact = EXACT_FILENAME_LANGUAGE[name];
-  if (exact !== undefined) return exact;
-  if (name.endsWith(".gradle.kts")) return "kotlin";
-  if (name.startsWith(".env")) return "ini";
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return undefined;
-  return normalizeHighlightLanguage(name.slice(dot + 1));
+  const scoped = !/^(?:[a-z]+:\/\/|[a-z]:[\\/]|[\\/~])/i.test(rightSide);
+  return resolveLanguage(cleaned, { rules: scoped ? rules : undefined, insensitive }).language?.shiki;
+}
+
+/** Only use project preferences when the rendering surface owns the source. */
+export function usePathLanguage() {
+  const { rules, insensitive } = useProjectLanguages();
+  return useCallback((path?: string) => languageFromFilePath(path, rules, insensitive), [rules, insensitive]);
 }
 
 export function useCodeHighlight(

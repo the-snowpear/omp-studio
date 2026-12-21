@@ -15,7 +15,6 @@ export interface ContentPolicy {
   readonly interactive: boolean;
 }
 
-export interface CodeFenceMeta { language: string; filename?: string }
 export interface ScannedBlock {
   readonly key: string;
   readonly sourceStart: number;

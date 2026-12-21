@@ -227,8 +227,8 @@ function GitQuickCardBody({ client, workspaceId, workspaceName, visible, worktre
           </div>) : graphRows.map(row => <div className="git-quick-commit-row git-quick-tree-row" key={row.id}>
             <GitGraphSvg row={row} />
             {row.commit ? <>
-              <button type="button" className="git-quick-tree-main" data-tip={row.subject} onClick={() => navigate({ view: "history" })}>
-                <span className="git-quick-tree-subject">{row.subject}</span>
+              <button type="button" className="git-quick-tree-main" data-tip={row.commit.subject} onClick={() => navigate({ view: "history" })}>
+                <span className="git-quick-tree-subject">{row.commit.subject}</span>
                 <span className="git-quick-tree-refs">{row.refs.filter(ref => ref.kind !== "head").map(ref => <span key={`${ref.kind}-${ref.name}`} className={gitRefClass(ref)} data-tip={ref.name}><span className="git-ref-sizer" aria-hidden="true">{ref.name}</span><span className="git-ref-clip"><span className="git-ref-scroll">{ref.name}</span></span></span>)}</span>
               </button>
               {commitReferenceButton(row.commit)}

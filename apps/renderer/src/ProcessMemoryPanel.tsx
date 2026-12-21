@@ -10,7 +10,6 @@ import {
   memoryMetricLabel, memoryMetricDescription, rowMemory, totalMemory, trimMemoryHistory,
   type MemoryMetric, type ProcessMemorySample,
 } from "./processMemory";
-export type { ProcessMemoryRow, ProcessMemorySample } from "./processMemory";
 
 export function formatWorkingSet(kb: number): string {
   if (kb >= 1024 * 1024) return `${(kb / (1024 * 1024)).toFixed(2)} GiB`;

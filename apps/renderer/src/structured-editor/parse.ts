@@ -3,15 +3,15 @@ import { isZh } from "../i18n";
 
 export type StructuredLanguage = "json" | "yaml";
 
-export type ParseResult =
+type ParseResult =
   | { readonly ok: true; readonly value: unknown }
   | { readonly ok: false; readonly message: string };
 
-export type FormatResult =
+type FormatResult =
   | { readonly ok: true; readonly text: string }
   | { readonly ok: false; readonly message: string };
 
-export interface StructuredDiagnostic {
+interface StructuredDiagnostic {
   from: number;
   to: number;
   severity: "error" | "warning";
@@ -58,13 +58,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function dumpYaml(value: unknown): string {
-  return stringifyYaml(value, { indent: 2, lineWidth: 0 });
-}
-
-/** Serialize any JSON-shaped value as YAML, matching `formatStructured`. */
+/** Serialize a JSON-shaped value without wrapping long model configuration strings. */
 export function serializeYamlValue(value: unknown): string {
-  return dumpYaml(value);
+  return stringifyYaml(value, { indent: 2, lineWidth: 0 });
 }
 
 function nodeAtPath(root: unknown, path: ReadonlyArray<string>): { found: boolean; node: unknown } {
@@ -123,8 +119,8 @@ export function extractYamlMapEntry(
   const last = path[path.length - 1];
   if (!last) return "";
   const hit = readNodeAtPath(fullText, path);
-  if (!hit.found) return dumpYaml({ [last]: emptyValue });
-  return dumpYaml({ [last]: hit.node });
+  if (!hit.found) return serializeYamlValue({ [last]: emptyValue });
+  return serializeYamlValue({ [last]: hit.node });
 }
 
 function unwrapYamlSlice(value: unknown, expectedKey: string): unknown {
@@ -161,26 +157,6 @@ export function mergeYamlMapEntry(
     }
     doc.setIn(path, incoming);
     return { ok: true, text: String(doc) };
-  } catch (error) {
-    return { ok: false, message: yamlErrorMessage(error) };
-  }
-}
-
-export function formatStructured(language: StructuredLanguage, text: string): FormatResult {
-  if (!text.trim()) return { ok: true, text: "" };
-  if (language === "json") {
-    try {
-      return { ok: true, text: `${JSON.stringify(JSON.parse(text) as unknown, null, 2)}\n` };
-    } catch (error) {
-      return { ok: false, message: jsonErrorMessage(error) };
-    }
-  }
-  const loaded = loadYaml(text);
-  if (!loaded.ok) return loaded;
-  const first = loaded.doc.errors[0];
-  if (first) return { ok: false, message: stripYamlPrefix(first.message) };
-  try {
-    return { ok: true, text: loaded.doc.toString({ indent: 2, lineWidth: 0 }) };
   } catch (error) {
     return { ok: false, message: yamlErrorMessage(error) };
   }
@@ -249,7 +225,7 @@ function formatValue(language: StructuredLanguage, value: unknown): FormatResult
     if (language === "json") {
       return { ok: true, text: `${JSON.stringify(value, null, 2)}\n` };
     }
-    return { ok: true, text: stringifyYaml(value, { indent: 2, lineWidth: 0 }) };
+    return { ok: true, text: serializeYamlValue(value) };
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : isZh() ? "格式化失败" : "Formatting failed" };
   }

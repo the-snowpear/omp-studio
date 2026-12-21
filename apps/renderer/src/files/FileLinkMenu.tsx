@@ -15,6 +15,7 @@ export interface FileLinkMenuTarget {
   readonly name: string;
   readonly kind: "file" | "directory" | "deferred";
   readonly line?: number;
+  readonly endLine?: number;
   readonly system: boolean;
   readonly workspaceId: string | undefined;
   readonly targetId: string | null;
@@ -98,7 +99,7 @@ export function FileLinkContextMenu({
       const chrome = globalThis.ompStudioChrome;
       if (!chrome) return;
       if (action.type === "openSystem") void chrome.systemFileOpen({ path: target.path }).catch(() => undefined);
-      else if (action.type === "openWith") void chrome.systemFileOpenWith({ path: target.path, openerId: action.openerId as "vscode" | "cursor" | "windsurf" | "choose" }).catch(() => undefined);
+      else if (action.type === "openWith") void chrome.systemFileOpenWith({ path: target.path, openerId: action.openerId }).catch(() => undefined);
       else if (action.type === "reveal") void chrome.systemFileReveal({ path: target.path }).catch(() => undefined);
       return;
     }
@@ -235,10 +236,11 @@ export function FileLinkContextMenu({
         title={actions ? undefined : (zh ? "此窗口没有关联的对话" : "No conversation linked to this window")}
         onClick={() => {
           onClose();
-          actions?.addContext({
+          void actions?.addContext({
+            kind: "location", targetId: target.targetId,
             path: target.path,
             label: target.name,
-            ...(target.line !== undefined ? { lines: [target.line, target.line] as const } : {}),
+            ...(target.line !== undefined ? { lines: [target.line, target.endLine ?? target.line] as const } : {}),
           });
         }}
       >

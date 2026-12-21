@@ -92,7 +92,7 @@ export class WorkspaceFacade {
     return COMMAND_NAMES.has(name);
   }
 
-  async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
+  async query(request: ClientQueryRequest, signal?: AbortSignal): Promise<ClientQueryResponse | undefined> {
     switch (request.queryName) {
       case "canvas.projects.list":
       case "canvas.project.read":
@@ -168,8 +168,8 @@ export class WorkspaceFacade {
         const input = request.input as import("@omp-studio/client-contract").SystemFileChunkInput;
         const result = request.queryName === "fs.places" ? await service.places()
           : request.queryName === "fs.list" ? await service.list(request.input as import("@omp-studio/client-contract").SystemListInput)
-          : request.queryName === "fs.file.inspect" ? await service.inspect(input)
-          : request.queryName === "fs.file.readText" ? await service.readText(input) : await service.readChunk(input);
+          : request.queryName === "fs.file.inspect" ? await service.inspect(input, signal)
+          : request.queryName === "fs.file.readText" ? await service.readText(input, signal) : await service.readChunk(input, signal);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "workspace.file.inspect":
@@ -178,8 +178,8 @@ export class WorkspaceFacade {
         const service = this.#context.options.workspaceFiles;
         const input = request.input as import("@omp-studio/client-contract").WorkspaceFileChunkInput;
         if (!service?.inspect || !service.readText || !service.readChunk) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持文件查看，请更新 Host", "This Host does not support file viewing; please update the Host"));
-        const result = request.queryName === "workspace.file.inspect" ? await service.inspect(input)
-          : request.queryName === "workspace.file.readText" ? await service.readText(input) : await service.readChunk(input);
+        const result = request.queryName === "workspace.file.inspect" ? await service.inspect(input, signal)
+          : request.queryName === "workspace.file.readText" ? await service.readText(input, signal) : await service.readChunk(input, signal);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "workspace.paths.resolve": {

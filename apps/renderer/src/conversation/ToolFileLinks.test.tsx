@@ -31,7 +31,7 @@ function setupHost(
   const openFile = vi.fn();
   const openBrowser = vi.fn();
   const actions: FileViewerActions = {
-    contextWorkspaceId: "ws-1",
+    destination: () => ({ owner: "test", targetId: null, title: "Test", workspaceId: "ws-1" }),
     openers: [{ id: "vscode", name: "VS Code" }],
     runShell: vi.fn(),
     revealInExplorer: vi.fn(),
@@ -92,6 +92,7 @@ describe("Tool chain clickable files and context menu", () => {
     expect(openFile).toHaveBeenCalledWith({
       path: "docs/README.md",
       line: 10,
+      endLine: 30,
       workspaceId: "ws-1",
       targetId: null,
       region: "right",
@@ -112,7 +113,10 @@ describe("Tool chain clickable files and context menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it.each(["src/App.tsx:42:8", "src/App.tsx:42-60:raw", "src/App.tsx#L42C8"])("opens %s at the line rather than the column", async (path) => {
+  it.each([
+    ["src/App.tsx:42:8", { column: 8 }], ["src/App.tsx:42-60:raw", { endLine: 60 }],
+    ["src/App.tsx#L42C8", { column: 8 }], ["src/App.tsx#L42C8-L60C9", { column: 8, endLine: 60, endColumn: 9 }],
+  ] as const)("opens %s with all available coordinates", async (path, location) => {
     const { openFile } = setupHost();
     const { container } = render(
       <I18nProvider forcedLanguage="en">
@@ -127,7 +131,7 @@ describe("Tool chain clickable files and context menu", () => {
       return button!;
     });
     await act(async () => { fireEvent.click(fileButton); });
-    expect(openFile).toHaveBeenCalledWith({ path: "src/App.tsx", line: 42, workspaceId: "ws-1", targetId: null, region: "right" });
+    expect(openFile).toHaveBeenCalledWith({ path: "src/App.tsx", line: 42, ...location, workspaceId: "ws-1", targetId: null, region: "right" });
   });
 
   it("provides a dedicated right-click menu for tool files with right/float open, explorer reveal, and add-to-conversation", async () => {
@@ -180,6 +184,7 @@ describe("Tool chain clickable files and context menu", () => {
     fireEvent.contextMenu(fileBtn, { clientX: 120, clientY: 160 });
     fireEvent.click(screen.getByRole("menuitem", { name: "添加到对话" }));
     expect(actions.addContext).toHaveBeenCalledWith({
+      kind: "location", targetId: null,
       path: "src/App.tsx",
       label: "App.tsx",
       lines: [42, 42],

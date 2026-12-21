@@ -24,7 +24,7 @@ export {
 } from "./reducer.js";
 export { StudioClientImpl } from "./studio-client.js";
 export { MemoryClientTransport, type MemoryTransportHandlers } from "./memory-transport.js";
-export { eventMatchesScope } from "./scope.js";
+export { eventMatchesScope } from "@omp-studio/client-contract";
 export {
   isComposerTerminal,
   selectComposerReceipt,

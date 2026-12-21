@@ -1,6 +1,5 @@
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
-import { agentRosterRows } from "../AgentRosterPanel";
-import { agentPresentation } from "../agentPresentation";
+import { agentPresentation, agentRosterRows } from "../agentPresentation";
 import { sigilHue } from "./sigil";
 
 /**

@@ -4,8 +4,6 @@ import { referenceCodec } from "./referenceCodec";
 import { parseSessionUri } from "./sessionUri";
 import { newChipId, type ComposerChip } from "./types";
 
-export { isSessionIdCandidate, nextSessionUri, parseSessionUri } from "./sessionUri";
-
 export type SessionReferenceSource = {
   readonly targetId: string | null;
   readonly workspaceId: WorkspaceId;

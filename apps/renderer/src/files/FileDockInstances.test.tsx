@@ -10,6 +10,7 @@ import { FileDockInstances } from "./FileDockInstances";
 import { useOpenFile } from "./fileLinks";
 import type { FileViewerActions } from "./fileActions";
 import { PreviewSurface } from "../preview/PreviewContext";
+import { replaceDraft } from "../test/fileDraft";
 import type { FileDocument } from "./fileDocuments";
 
 const engine = createContext<DockStore | null>(null);
@@ -26,8 +27,8 @@ vi.mock("./FilePane", async () => {
     const open = useOpenFile(), { preview } = usePreviewMode();
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     return <section data-testid={descriptor.fileId}>
-      <textarea aria-label="File text" value={snapshot.text} onChange={event => session.edit(event.target.value)} />
-      <button onClick={() => actions?.addContext({ path: descriptor.path, label: descriptor.title })}>添加到对话</button>
+      <textarea aria-label="File text" value={snapshot.text} onChange={event => replaceDraft(session, event.target.value)} />
+      <button onClick={() => actions?.addContext({ kind: "location", targetId: descriptor.targetId, path: descriptor.path, label: descriptor.title })}>添加到对话</button>
       <button onClick={() => open({ path: "gone.txt", workspaceId: descriptor.workspaceId, targetId: descriptor.targetId })}>打开已删除文件</button>
       <FileDocumentContext.Provider value={{ basePath: descriptor.path, workspaceId: descriptor.workspaceId, targetId: descriptor.targetId, preview }}>
         <FileLink href="docs/UPSTREAM-SYNC.md">打开相对链接</FileLink>
@@ -47,7 +48,7 @@ function setup() {
   const metadata = { activeDocumentId: "active", documents: ["source", "active"].map(id => ({ id, ref: { workspaceId: "workspace", targetId: null } })) };
   const workspace = { getSnapshot: () => metadata, nextWindowRect: () => ({ x: 0, y: 0, width: 800, height: 640 }) } as unknown as ConversationWorkspaceStore;
   const view = (id: string) => ({ store: workspace, document: metadata.documents.find(item => item.id === id)! }) as NonNullable<ContextType<typeof ConversationViewContext>>;
-  const actions = (): FileViewerActions => ({ openers: [], addContext: vi.fn(), runShell: vi.fn() });
+  const actions = (): FileViewerActions => ({ openers: [], destination: () => undefined, addContext: vi.fn(), runShell: vi.fn() });
   const sourceActions = actions(), activeActions = actions();
   const query = vi.fn(async (name: string, input: { path: string; paths: string[] }) => name === "workspace.paths.resolve"
     ? { resolutions: input.paths.map(path => ({ path, kind: "file" })) }
@@ -86,7 +87,7 @@ it("adds workspace-owned file context to the current conversation, then follows 
   const source = setup(); render(source.ui());
   const pane = await screen.findByTestId("source-file"), add = within(pane).getByRole("button", { name: "添加到对话" });
   fireEvent.click(add);
-  expect(source.activeActions.addContext).toHaveBeenCalledWith({ path: "README.md", label: "README.md" }); expect(source.sourceActions.addContext).not.toHaveBeenCalled();
+  expect(source.activeActions.addContext).toHaveBeenCalledWith({ kind: "location", targetId: null, path: "README.md", label: "README.md" }); expect(source.sourceActions.addContext).not.toHaveBeenCalled();
   source.metadata.activeDocumentId = "source"; fireEvent.click(add);
   expect(source.sourceActions.addContext).toHaveBeenCalledTimes(1);
   source.metadata.activeDocumentId = "active";

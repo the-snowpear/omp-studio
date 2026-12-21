@@ -4,6 +4,7 @@
  * （App.tsx RealFileTree）与预览树（preview/surfaces.tsx）渲染同一份
  * FileMenuContent / FileRowMenu，预览态用 desktopActionsReason 禁用桌面依赖项。
  */
+import type { FileOpener, FileOpenerChoice } from "../../desktop/src/workspace-shell-shared";
 import { useExecutionTarget } from "./workspaces/ExecutionTargets";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnnotationButton } from "./annotations/Annotations";
@@ -59,24 +60,19 @@ export type FileMenuAction =
   | { readonly type: "disassembler" }
   | { readonly type: "open" }
   | { readonly type: "openSystem" }
-  | { readonly type: "openWith"; readonly openerId: string }
+  | { readonly type: "openWith"; readonly openerId: FileOpenerChoice }
   | { readonly type: "reveal" }
   | { readonly type: "browse" }
   | { readonly type: "copyAbsolute" }
   | { readonly type: "copyRelative" }
   | { readonly type: "addContext" };
 
-export interface FileOpenerOption {
-  readonly id: string;
-  readonly name: string;
-}
-
 /** 行「⋯ 更多」菜单的下发束：状态与回调打包，递归树（真实与预览）只钻一个 prop。 */
 export interface FileMenuController {
   openId: string | null;
   /** 非 null = 当前弹层由行右键打开，贴该光标点。 */
   point: { x: number; y: number } | null;
-  openers: ReadonlyArray<FileOpenerOption>;
+  openers: ReadonlyArray<FileOpener>;
   /** undefined = 桌面动作可用；否则为禁用原因（预览演示树 / 非桌面端）。 */
   desktopReason: string | undefined;
   onToggle: (id: string | null) => void;
@@ -86,10 +82,10 @@ export interface FileMenuController {
 
 /** 悬停展开的「打开方式」子菜单（cmp-flyout 模式：宽限关闭 + 左右翻叠）。 */
 export function OpenWithZone({ openers, disabled, reason, onPick }: {
-  openers: ReadonlyArray<FileOpenerOption>;
+  openers: ReadonlyArray<FileOpener>;
   disabled: boolean;
   reason?: string | undefined;
-  onPick: (openerId: string) => void;
+  onPick: (openerId: FileOpenerChoice) => void;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -110,7 +106,7 @@ export function OpenWithZone({ openers, disabled, reason, onPick }: {
 
   useLayoutEffect(() => {
     // The top layer escapes the scrolling menu without breaking hover or outside-click containment.
-    flyoutRef.current?.showPopover();
+    flyoutRef.current?.showPopover?.();
   }, [open, disabled]);
 
   // Re-align when the parent menu moves, including after a window resize.
@@ -186,9 +182,9 @@ export function OpenWithZone({ openers, disabled, reason, onPick }: {
   );
 }
 
-export function FileMenuContent({ target, openers, onRun, desktopActionsReason }: {
+function FileMenuContent({ target, openers, onRun, desktopActionsReason }: {
   target: FileMenuTarget;
-  openers: ReadonlyArray<FileOpenerOption>;
+  openers: ReadonlyArray<FileOpener>;
   onRun: (action: FileMenuAction) => void;
   /** 非 undefined 时（预览演示树 / 非桌面端）桌面依赖项禁用并以 tip 说明原因。 */
   desktopActionsReason?: string | undefined;
@@ -235,7 +231,7 @@ export function FileMenuContent({ target, openers, onRun, desktopActionsReason }
   );
 }
 
-/** Shared placement for thread and file row menus, including detached windows. */
+/** Position a menu at a button or pointer in its own window. */
 export function useRowMenuAnchor(open: boolean, contextPoint: { x: number; y: number } | null, window: Window) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -287,8 +283,7 @@ export function useRowMenuAnchor(open: boolean, contextPoint: { x: number; y: nu
   return { buttonRef, menuRef, anchor };
 }
 
-/** Explorer 文件/目录行「⋯ 更多」菜单：锚定 / 钳制 / 翻叠与 ThreadRowMenu 同款。
-    ⋯ 按钮触发时右缘对齐按钮、下方 4px；行右键触发时弹层左上角贴光标。 */
+/** Explorer 的行菜单靠按钮右缘展开，行右键触发时贴近光标。 */
 export function FileRowMenu({ id, openId, onToggle, contextPoint, target, openers, onAction, desktopActionsReason }: {
   id: string;
   openId: string | null;
@@ -296,7 +291,7 @@ export function FileRowMenu({ id, openId, onToggle, contextPoint, target, opener
   /** 非 null = 本次打开来自行右键，弹层贴该光标点。 */
   contextPoint: { x: number; y: number } | null;
   target: FileMenuTarget;
-  openers: ReadonlyArray<FileOpenerOption>;
+  openers: ReadonlyArray<FileOpener>;
   onAction: (action: FileMenuAction, target: FileMenuTarget) => void;
   desktopActionsReason?: string | undefined;
 }) {

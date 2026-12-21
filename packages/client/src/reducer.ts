@@ -749,7 +749,7 @@ function reduceClientStateCore(state: ClientState, action: ClientAction): Client
         ? state
         : { ...state, connection: { ...state.connection, phase: "closed" } };
     default: {
-      const _exhaustive: never = action;
+      action satisfies never;
       return state;
     }
   }

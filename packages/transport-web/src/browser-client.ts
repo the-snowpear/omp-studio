@@ -340,6 +340,10 @@ export class BrowserWebClientTransport implements ClientTransport {
     const response = await this.#fetch(this.#base + path, init);
     if (!response.ok) {
       const error = await response.json().catch(() => ({})) as { message?: string; error?: string };
+      if (error.error === "body_too_large" && path === "/api/v1/command" &&
+        ["workspace.file.writeText", "fs.file.writeText"].includes((body as ClientCommandRequest).commandName)) {
+        throw { code: "INVALID_ARGUMENT", reason: "fileFrameTooLarge", message: "Request exceeds the Web Host transfer limit." };
+      }
       throw new Error(error.message ?? error.error ?? `http_${response.status}`);
     }
     return response.json();

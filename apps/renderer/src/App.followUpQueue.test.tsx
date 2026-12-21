@@ -5,7 +5,7 @@ import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientBootstrap, ClientEvent, ClientTransport, ConversationMessageItem, QueryInput } from "@omp-studio/client-contract";
 import { App } from "./App";
 import { __resetComposerDraftBooksForTests } from "./composer/draftStore";
-import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
+import { __resetAppSettingsForTests } from "./settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 

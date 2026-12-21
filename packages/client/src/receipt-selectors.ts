@@ -64,7 +64,7 @@ export function selectComposerReceipt(
     case "outcome_unknown":
       return { phase: "outcome_unknown", reason: entry.reason, observedAt: entry.observedAt };
     default: {
-      const _exhaustive: never = entry;
+      entry satisfies never;
       return { phase: "unknown" };
     }
   }

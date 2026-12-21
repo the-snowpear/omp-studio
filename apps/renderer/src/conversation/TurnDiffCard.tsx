@@ -7,7 +7,8 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
 import { openableToolFilePath } from "./filePathMeta";
 import type { TurnFileChange } from "./turnChanges";
-import { ChangeCountHint, FileStat } from "./ChangesPanel";
+import { ChangeCountHint } from "./ChangesPanel";
+import { GitStatusBadge } from "../git/GitStatusBadge";
 
 /** 限高态可见行数：超过该数的列表在卡内滚动（与 workbench.css 的 36px 行高配套）。 */
 const ROW_CAP = 6;
@@ -57,7 +58,7 @@ function TurnDiffFileRow({ file, zh }: { file: TurnFileChange; zh: boolean }) {
       {file.sourcePath && <span className="turn-diff-dir" data-tip={file.sourcePath}>{file.sourcePath} →</span>}
       <span className="turn-diff-name" data-tip={fileLink.openable ? undefined : file.path}>{file.name}</span>
       {file.dir ? <span className="turn-diff-dir" data-tip={fileLink.openable ? undefined : file.dir}>{file.dir}</span> : null}
-      <FileStat status={file.status} />
+      <GitStatusBadge status={file.status} />
       <ChangeCountHint file={file} />
       {file.partial ? <span className="chip gray xs">{zh ? "部分完成" : "Partial"}</span> : null}
       {file.add || file.del ? (
@@ -120,6 +121,8 @@ export function TurnDiffCard({
         >
           <Icon name="chevron-r" extra="sm turn-diff-chev" />
           <span className="turn-diff-count">{countLabel}</span>
+          <span className="chip gray xs">{zh ? "本轮 Agent" : "Agent turn"}</span>
+          {files.some(file => file.linesUnknown) && <ChangeCountHint file={{ linesUnknown: true }} />}
           {add || del ? (
             <span className="turn-diff-stats" aria-hidden="true">
               {add ? <span className="add">+{add}</span> : null}

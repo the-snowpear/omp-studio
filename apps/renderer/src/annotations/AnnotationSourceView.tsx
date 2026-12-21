@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
 import { defaultKeymap } from "@codemirror/commands";
-import { languages } from "@codemirror/language-data";
+import { editorSyntax } from "../languages/editorSyntax";
+import { resolveLanguage } from "../languages/resolve";
 import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Decoration, drawSelection, EditorView, gutter, GutterMarker, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import type { AnnotationNote, AnnotationSource } from "@omp-studio/studio-protocol";
@@ -198,8 +199,8 @@ export const AnnotationSourceView = memo(function AnnotationSourceView({
 
   useEffect(() => {
     const filename = source.kind === "diff" ? "changes.diff" : source.path ?? "reply.md";
-    const name = filename.split(/[\\/]/).pop() ?? filename;
-    const match = languages.find(item => item.filename?.test(name) || item.extensions.includes(name.split(".").pop()?.toLowerCase() ?? ""));
+    const match = editorSyntax(resolveLanguage(filename).language);
+    view.current?.dispatch({ effects: language.current.reconfigure([]) });
     let active = true;
     if (match) void match.load().then(extension => {
       if (active) view.current?.dispatch({ effects: language.current.reconfigure(extension) });

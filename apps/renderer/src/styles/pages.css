@@ -201,10 +201,6 @@
   .page-head .notice-pill .np-label { display: none; }
 }
 
-/* 场景切换器 FAB 是工作台专属（演示入口），二级页视图隐藏；
-   display:flex 与 [hidden] 冲突，需要 !important。 */
-.scenario-fab[hidden] { display: none !important; }
-
 .page-body {
   flex: 1;
   min-height: 0;

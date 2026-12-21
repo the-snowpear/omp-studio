@@ -664,7 +664,7 @@ describe("ConversationStore", () => {
   });
 
   it("uses a changed cadence on the next queued stream publish", () => {
-    const { store, sessionId, frames } = create();
+    const { store, frames } = create();
     let cadence: 30 | 60 | 90 | 120 = 30;
     const dynamic = new ConversationStore({ target: { sessionId: "dynamic" as SessionId }, identity: { sessionId: "dynamic" as SessionId }, generation: 2, scheduler: frames.frame, streamingCadenceHz: () => cadence });
     dynamic.hydrate({ items: [], headCursor: "h" as never, hasMoreBefore: false });

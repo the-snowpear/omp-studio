@@ -36,19 +36,21 @@
 
 所有命令通过隔离 wrapper 执行：独立 HOME/USERPROFILE、APPDATA、agent、config/data/cache/state/TEMP，移除继承的 Provider 密钥、端点与路由；Runtime 状态放在仓库外的同盘临时目录。测试中的 Git 提交只发生在临时 fixture 仓库。
 
+下表文件均位于当时的本地目录 `tmp/frontend-fix-SkEtrg/`，未纳入仓库。
+
 | 验证 | 结果 | 本地证据（忽略产物） |
 | --- | --- | --- |
-| 生产门禁 `scripts/check.mjs --production` | **通过，230.4 秒**。架构、选择器、动效、全部类型、核心包与 Renderer 回归，以及 Renderer/preload/remote-host 生产包通过。 | [`production.log`](../../tmp/frontend-fix-SkEtrg/production.log) |
-| 最终定向 Renderer 切片 | **通过，49.3 秒**。覆盖 15 项修复相关 suite，并包括首轮失败日志中可识别的 `AgentAccountRules`。 | [`focused-final.log`](../../tmp/frontend-fix-SkEtrg/focused-final.log) |
-| 全量 Renderer 首轮 | **2,079 通过、2 失败，294 个文件**。门禁只保留错误末尾，未把此次退出 1 描述为通过；未根据超时日志改无关产品代码。 | [`renderer-all.log`](../../tmp/frontend-fix-SkEtrg/renderer-all.log) |
-| 全量 Renderer 最终复跑 | **294 个文件、2,081 通过、0 失败、0 跳过，门禁总耗时 567.4 秒**。保持单一 `scripts/check.mjs --only renderer --all` 入口与原 worker 配置，仅加 reporter 保留完整日志和逐测试 JSON。首轮两项失败在本轮全量复跑中未复现；原失败输出仍保留。 | [`renderer-final.log`](../../tmp/frontend-fix-SkEtrg/renderer-final.log)；[`renderer-results.json`](../../tmp/frontend-fix-SkEtrg/full-final/renderer-results.json)；[`renderer-raw.log`](../../tmp/frontend-fix-SkEtrg/full-final/renderer-raw.log) |
-| 最终上游 pin | **通过**，仍为 `7c49c11aa5bbaf3f418406583096168ad5b8c6dc`。 | [`source-final.log`](../../tmp/frontend-fix-SkEtrg/source-final.log) |
-| 当前 Runtime 元数据／签名专项 | **20 通过、0 失败、0 跳过**。版本常量、能力镜像、patch/overlay 摘要及 Installer 验签通过。 | [`runtime-metadata-final.log`](../../tmp/frontend-fix-SkEtrg/runtime-metadata-final.log) |
+| 生产门禁 `scripts/check.mjs --production` | **通过，230.4 秒**。架构、选择器、动效、全部类型、核心包与 Renderer 回归，以及 Renderer/preload/remote-host 生产包通过。 | `production.log` |
+| 最终定向 Renderer 切片 | **通过，49.3 秒**。覆盖 15 项修复相关 suite，并包括首轮失败日志中可识别的 `AgentAccountRules`。 | `focused-final.log` |
+| 全量 Renderer 首轮 | **2,079 通过、2 失败，294 个文件**。门禁只保留错误末尾，未把此次退出 1 描述为通过；未根据超时日志改无关产品代码。 | `renderer-all.log` |
+| 全量 Renderer 最终复跑 | **294 个文件、2,081 通过、0 失败、0 跳过，门禁总耗时 567.4 秒**。保持单一 `scripts/check.mjs --only renderer --all` 入口与原 worker 配置，仅加 reporter 保留完整日志和逐测试 JSON。首轮两项失败在本轮全量复跑中未复现；原失败输出仍保留。 | `renderer-final.log`；`renderer-results.json`；`renderer-raw.log` |
+| 最终上游 pin | **通过**，仍为 `7c49c11aa5bbaf3f418406583096168ad5b8c6dc`。 | `source-final.log` |
+| 当前 Runtime 元数据／签名专项 | **20 通过、0 失败、0 跳过**。版本常量、能力镜像、patch/overlay 摘要及 Installer 验签通过。 | `runtime-metadata-final.log` |
 | overlay／vendor 与交付边界 | **314 个 overlay 文件逐字节一致**；无差异或意外纳入的依赖、build/temp/.bak 产物。`git diff --check` 通过，项目 HEAD 未改变。 | 当前文件与 Git 状态的本地检查；非重跑最初的完整原生重放。 |
-| 原生设置政策／配置层 | **4 通过、0 失败**；包含真实跨项目审批隔离、路径分组 env、会话覆盖及清除。 | [`native-policy-final.log`](../../tmp/frontend-fix-SkEtrg/native-policy-final.log) |
-| `studio.5` 同源 Runtime 构建 | **通过**：native addon、编译二进制 smoke、认证身份、manifest/checksums/Ed25519 canary 签名。存在既有 Rust dead-code 与 Windows linker warnings，未称为零警告。 | [`runtime-build.log`](../../tmp/frontend-fix-SkEtrg/runtime-build.log) |
-| canary 签名与隔离激活 | **通过**。真实 Installer 验签、校验文件并激活，只写隔离安装目录。 | [`canary-install.log`](../../tmp/frontend-fix-SkEtrg/canary-install.log) |
-| 编译 canary 的真实 Bridge | **12 项检查通过，模型／付费请求均为 0**。包括分层 Bash 写入与清覆盖、可选设置清空、模型分页释放、只读就绪、历史、账户、标量 Agent scope、冻结确认、201 字符提交及 foreign staged 保留、正常退出。 | [`bridge-final-canary.json`](../../tmp/frontend-fix-SkEtrg/bridge-final-canary.json) |
+| 原生设置政策／配置层 | **4 通过、0 失败**；包含真实跨项目审批隔离、路径分组 env、会话覆盖及清除。 | `native-policy-final.log` |
+| `studio.5` 同源 Runtime 构建 | **通过**：native addon、编译二进制 smoke、认证身份、manifest/checksums/Ed25519 canary 签名。存在既有 Rust dead-code 与 Windows linker warnings，未称为零警告。 | `runtime-build.log` |
+| canary 签名与隔离激活 | **通过**。真实 Installer 验签、校验文件并激活，只写隔离安装目录。 | `canary-install.log` |
+| 编译 canary 的真实 Bridge | **12 项检查通过，模型／付费请求均为 0**。包括分层 Bash 写入与清覆盖、可选设置清空、模型分页释放、只读就绪、历史、账户、标量 Agent scope、冻结确认、201 字符提交及 foreign staged 保留、正常退出。 | `bridge-final-canary.json` |
 
 ### 当前制品身份
 

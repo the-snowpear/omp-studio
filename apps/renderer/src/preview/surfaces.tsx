@@ -1,7 +1,8 @@
 import { SidebarFold } from "../sidebar/SidebarFold";
 import { useOpenFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { useOpenFile } from "../files/fileLinks";
-import { dragFile, explorerChip } from "../files/fileDrag";
+import { dragFile } from "../files/fileDrag";
+import { explorerChip } from "../files/fileCapsule";
 import { useConversationView, useConversationWorkspace } from "../conversationWorkspace/Context";
 import { useEffect, useMemo, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { GitCommitChangesReadModel, GitCommitDiffReadModel, GitLogListReadModel, WorkspaceId } from "@omp-studio/client-contract";
@@ -29,10 +30,13 @@ import {
   PREVIEW_GIT_LOG,
   type PreviewFileNode,
 } from "./fixtures";
-import { ChangesPanel, DiffDisplayMode, DiffLine, FileStat, type ChangesDiffFile } from "../conversation/ChangesPanel";
+import { ChangesPanel, type ChangesDiffFile } from "../conversation/ChangesPanel";
+import { GitStatusBadge } from "../git/GitStatusBadge";
+import { DiffDisplayMode } from "../review/DiffLine";
+import { ReviewRows } from "../review/ReviewRows";
 import { splitDisplayPath } from "../conversation/filePathMeta";
 import { GIT_STATUS_META } from "../git/treeStatus";
-import { getPreviewFileDiffs } from "./changeDiffsPreview";
+import { getPreviewFileDiffs, previewReviewRows } from "./changeDiffsPreview";
 import { usePreviewMode } from "./PreviewContext";
 
 function collectOpen(nodes: PreviewFileNode[], prefix: string, into: Set<string>): void {
@@ -89,7 +93,7 @@ function TreeNodes({ nodes, depth, prefix, expanded, onToggle, onFile, onAction,
                 <span className="tw"><Icon name="chevron-r" extra="sm" /></span>
                 <span className="fi"><Icon name={open ? "folder-open" : "folder"} /></span>
                 <span className="fname ellipsis">{node.name}</span>
-                <FileStat status={node.status} />
+                <GitStatusBadge status={node.status} />
                 <span className="fop">
                   <button type="button" className="icon-btn" data-tip={t("shell.addContext")} aria-label={`${t("shell.addContext")} ${path}`} onClick={(event) => { event.stopPropagation(); onAction(path, "context-dir"); }}><Icon name="at" /></button>
                   <FileRowMenu
@@ -123,7 +127,7 @@ function TreeNodes({ nodes, depth, prefix, expanded, onToggle, onFile, onAction,
               </span>
             ) : null}
             {node.diagnostic ? <span className={`diag ${node.diagnostic === "error" ? "err" : "warn"}`} role="img" aria-label={node.diagnostic === "error" ? (zh ? "存在诊断错误" : "Diagnostic errors") : (zh ? "存在诊断警告" : "Diagnostic warnings")} /> : null}
-            <FileStat status={node.status} />
+            <GitStatusBadge status={node.status} />
             <span className="fop">
               <button type="button" className="icon-btn" data-tip={t("shell.addContext")} aria-label={`${t("shell.addContext")} ${path}`} onClick={(event) => { event.stopPropagation(); onAction(path, "context"); }}><Icon name="at" /></button>
               <FileRowMenu
@@ -301,7 +305,7 @@ function previewDelta(rows: readonly { add: number; del: number }[]): { add: num
   return rows.reduce((sum, row) => ({ add: sum.add + row.add, del: sum.del + row.del }), { add: 0, del: 0 });
 }
 
-function previewDiffFiles(rows: readonly { file: string; add: number; del: number }[], zh = true): ChangesDiffFile[] {
+function previewDiffFiles(rows: readonly { file: string; add: number; del: number }[], zh: boolean): ChangesDiffFile[] {
   const fileDiffs = getPreviewFileDiffs(zh);
   return rows.map((row) => {
     const d = fileDiffs[row.file];
@@ -312,17 +316,7 @@ function previewDiffFiles(rows: readonly { file: string; add: number; del: numbe
       ...(d?.partial ? { partial: true } : {}),
       hunks: d ? [{
         hunkLabel: zh ? "变更摘录" : "Change excerpt",
-        lines: d.lines.map((line) => (
-          line[0] === "collapse"
-            ? { kind: "collapse" as const, label: line[1] }
-            : {
-              kind: "row" as const,
-              mark: line[0] === "+" || line[0] === "-" ? line[0] : " ",
-              oldLn: line[1],
-              newLn: line[2],
-              text: line[3],
-            }
-        )),
+        lines: previewReviewRows(d.lines),
       }] : [],
     };
   });
@@ -348,7 +342,7 @@ export function PreviewChanges({
   const [turnId, setTurnId] = useState(PREVIEW_TURN_LAST);
   const [split, setSplit] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-  const files = previewDiffFiles(turnId === PREVIEW_TURN_SESSION ? changes.thread : changes.turn, zh);
+  const files = useMemo(() => previewDiffFiles(turnId === PREVIEW_TURN_SESSION ? changes.thread : changes.turn, zh), [turnId, changes, zh]);
   useEffect(() => {
     if (focusTurnId === undefined) return;
     if (focusTurnId === PREVIEW_TURN_SESSION || focusTurnId === PREVIEW_TURN_LAST) {
@@ -401,7 +395,7 @@ export function PreviewChanges({
 /** Git 演示面与快捷卡共享本地演示状态，不调用 Host。 */
 export function PreviewGitPanel({ view, focusPath, focusKey }: { view?: "changes" | "history"; focusPath?: string; focusKey?: number } = {}) {
   const { marks } = usePreviewMode();
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const shared = useGitWorkspace();
   const [selected, setSelected] = useState<string | null>(() => getPreviewDiff(zh).file);
@@ -415,7 +409,10 @@ export function PreviewGitPanel({ view, focusPath, focusKey }: { view?: "changes
   const known = shared.repository?.changes.some((row) => row.path === selected);
   const active = known ? selected : null;
   useEffect(() => { if (focusPath) setSelected(focusPath); }, [focusPath, focusKey]);
-  const d = getPreviewFileDiffs(zh)[active ?? ""];
+  const diff = useMemo(() => {
+    const excerpt = active && getPreviewFileDiffs(zh)[active];
+    return excerpt ? { ...excerpt, rows: previewReviewRows(excerpt.lines) } : undefined;
+  }, [active, zh]);
   const previewLog = useMemo<GitLogListReadModel>(() => ({
     workspaceId: "preview-git" as WorkspaceId,
     commits: PREVIEW_GIT_LOG.commits.map(({ files: _files, patch: _patch, ...commit }) => commit),
@@ -464,7 +461,7 @@ export function PreviewGitPanel({ view, focusPath, focusKey }: { view?: "changes
             <span className="ch-file ellipsis">{row.path}</span>
             <span className="ch-note">{row[target === "staged" ? "index" : "worktree"] === "untracked" ? (zh ? "未跟踪" : "Untracked") : row[target === "staged" ? "index" : "worktree"] === "added" ? (zh ? "新增" : "Added") : (zh ? "修改" : "Modified")}</span>
           </button>
-          <button type="button" className="icon-btn small" aria-label={target === "working" ? `Stage ${row.path}` : `Unstage ${row.path}`} disabled={shared.busy} onClick={() => void shared.execute({ kind: target === "working" ? "stage" : "unstage", paths: [row.path] })}><Icon name={target === "working" ? "plus" : "minimize"} extra="sm" /></button>
+          <button type="button" className="icon-btn small" aria-label={`${t(target === "working" ? "git.stage" : "git.unstage")} ${row.path}`} disabled={shared.busy} onClick={() => void shared.execute({ kind: target === "working" ? "stage" : "unstage", paths: [row.path] })}><Icon name={target === "working" ? "plus" : "minimize"} extra="sm" /></button>
         </div>
         );
       })}
@@ -509,7 +506,7 @@ export function PreviewGitPanel({ view, focusPath, focusKey }: { view?: "changes
         <textarea placeholder={marks ? (zh ? "Commit message（演示）" : "Commit message (Demo)") : "Commit message"} rows={1} value={shared.draft} onChange={event => shared.setDraft(event.target.value)} />
         <button type="button" className="btn small primary" disabled={shared.busy || !staged.length || !shared.draft.trim()} onClick={() => { const submitted = shared.draft; const message = submitted.trim(); if (message) void shared.execute({ kind: "commit", message }).then(ok => { if (ok) shared.setDraft(current => current === submitted ? "" : current); }); }}>Commit</button>
       </div>
-      {active !== null && d ? (
+      {active !== null && diff ? (
         <>
         <GitDiffResizer height={diffHeight} onHeight={setDiffHeight} />
         <div className="ch-diff-slot git-diff-slot" style={{ height: diffHeight }}>
@@ -517,19 +514,13 @@ export function PreviewGitPanel({ view, focusPath, focusKey }: { view?: "changes
             <Icon name="file-code" extra="sm" />
             <span className="mono small ellipsis">{active}</span>
             {marks ? <span className="chip gray xs">{zh ? "演示 diff" : "Demo diff"}</span> : null}
-            <span className="ch-add">+{d.add}</span>
-            <span className="ch-del">-{d.del}</span>
+            <span className="ch-add">+{diff.add}</span>
+            <span className="ch-del">-{diff.del}</span>
             <span className="spacer" />
             <DiffDisplayMode split={splitDiff} onSplit={setSplitDiff} />
           </div>
           <div className={`diff-scroll${splitDiff ? " diff-split" : ""}`}>
-            {d.lines.map((line, index) => {
-              if (line[0] === "collapse") {
-                return <DiffLine key={index} split={splitDiff} line={{ kind: "collapse", label: line[1] }} />;
-              }
-              const mark = line[0] === "+" || line[0] === "-" ? line[0] : " ";
-              return <DiffLine key={index} split={splitDiff} line={{ kind: "row", mark, oldLn: line[1], newLn: line[2], text: line[3] }} />;
-            })}
+            <ReviewRows rows={diff.rows} split={splitDiff} path={active} />
           </div>
         </div>
         </>

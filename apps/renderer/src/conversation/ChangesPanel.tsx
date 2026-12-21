@@ -1,6 +1,8 @@
+import { DiffDisplayMode, type ChangesDiffLine } from "../review/DiffLine";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChunkedRows } from "./textChunks";
-import { GIT_STATUS_META, gitStatusLabel, type TreeGitStatus } from "../git/treeStatus";
+import { ReviewRows } from "../review/ReviewRows";
+import type { TreeGitStatus } from "../git/treeStatus";
+import { GitStatusBadge } from "../git/GitStatusBadge";
 import { Icon } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { splitDisplayPath } from "./filePathMeta";
@@ -11,10 +13,6 @@ import { SelectiveCommitButton } from "../commit/SelectiveCommitLauncher";
 
 /** From this body width the panel reads like a review page: file list beside one file's diff. */
 const CHANGES_WIDE_MIN = 820;
-
-export type ChangesDiffLine =
-  | { readonly kind: "row"; readonly mark: "+" | "-" | " "; readonly oldLn: string; readonly newLn: string; readonly text: string }
-  | { readonly kind: "collapse"; readonly label: string };
 
 export type ChangesDiffHunk = {
   readonly hunkLabel: string;
@@ -56,18 +54,6 @@ function PartialEditBadge() {
   return <span className="ch-partial-tag"><Icon name="alert-c" extra="sm" />{resolvedLanguage === "zh" ? "部分完成" : "Partial"}</span>;
 }
 
-export function FileStat({ status }: { status: TreeGitStatus | undefined }) {
-  const { resolvedLanguage } = useI18n();
-  if (!status) return null;
-  const meta = GIT_STATUS_META[status];
-  return (
-    <span className={`fstat ${meta.className}`}>
-      <span aria-hidden="true">{meta.letter}</span>
-      <span className="sr-only"> {gitStatusLabel(status, resolvedLanguage === "zh")}</span>
-    </span>
-  );
-}
-
 export function ChangeCountHint({ file }: { file: Pick<ChangesDiffFile, "linesUnknown" | "replacements"> }) {
   const { t } = useI18n();
   if (!file.linesUnknown && file.replacements === undefined) return null;
@@ -85,43 +71,6 @@ export function ChangeDelta({ add, del }: { add: number; del: number }) {
       {del > 0 ? <span className="ch-del">−{del}<span className="sr-only">{t("changes.linesDeleted")}</span></span> : null}
     </span>
   );
-}
-
-export function DiffLine({ line, split }: { line: ChangesDiffLine; split: boolean }) {
-  if (line.kind === "collapse") {
-    return <div className="dl collapse"><Icon name="chevron-ud" extra="sm" /> {line.label}</div>;
-  }
-  const cls = line.mark === "+" ? "add" : line.mark === "-" ? "del" : "";
-  const mark = line.mark === "+" ? "+" : line.mark === "-" ? "−" : " ";
-  if (split) {
-    const left = line.mark !== "+"
-      ? <div className="half"><span className="ln">{line.oldLn}</span><span className="lc">{line.text}</span></div>
-      : <div className="half"><span className="ln" /><span className="lc" /></div>;
-    const right = line.mark !== "-"
-      ? <div className="half"><span className="ln">{line.newLn}</span><span className="lc">{line.text}</span></div>
-      : <div className="half"><span className="ln" /><span className="lc" /></div>;
-    return <div className={`dl ${cls}`}>{left}{right}</div>;
-  }
-  return (
-    <div className={`dl ${cls}`}>
-      <span className="ln">{line.oldLn}</span>
-      <span className="ln">{line.newLn}</span>
-      <span className="dm" aria-hidden="true">{mark}</span>
-      <span className="lc">{line.text}</span>
-    </div>
-  );
-}
-
-export function DiffDisplayMode({ split, onSplit }: { split: boolean; onSplit: (next: boolean) => void }) {
-  const { t } = useI18n();
-  return <span className="seg" role="radiogroup" aria-label={t("changes.diffDisplayMode")}>
-    <button type="button" role="radio" aria-checked={!split} aria-label={t("changes.unifiedDiff")} data-tip={t("changes.unified")} className={split ? "" : "active"} onClick={() => onSplit(false)}>
-      <Icon name="rows" extra="sm" />
-    </button>
-    <button type="button" role="radio" aria-checked={split} aria-label={t("changes.splitDiff")} data-tip={t("changes.split")} className={split ? "active" : ""} onClick={() => onSplit(true)}>
-      <Icon name="columns" extra="sm" />
-    </button>
-  </span>;
 }
 
 /** `bare`: the wide detail pane shows the truncation chip in its own header. */
@@ -144,17 +93,7 @@ function FileDiff({ file, split, bare = false }: { file: ChangesDiffFile; split:
                 {hunk.sourcePath ? <code>{hunk.sourcePath} → {file.file}</code>
                   : resolvedLanguage === "zh" ? "文件已移动" : "File moved"}
               </div>}
-              <ChunkedRows
-                count={hunk.lines.length}
-                chunkClassName="cv-chunk-rows"
-                renderRow={(lineIndex) => (
-                  <DiffLine
-                    key={`${file.file}-${hunkIndex}-${lineIndex}`}
-                    line={hunk.lines[lineIndex]!}
-                    split={split}
-                  />
-                )}
-              />
+              <ReviewRows rows={hunk.lines} split={split} path={file.file} originalPath={hunk.sourcePath} />
             </div>
           ))
         )}
@@ -257,6 +196,7 @@ export function ChangesPanel({
   return (
     <div className={`changes-panel${wide ? " is-wide" : ""}`} ref={rootRef}>
       <div className="ch-toolbar">
+        <span className="chip gray xs">{resolvedLanguage === "zh" ? "Agent 变更" : "Agent changes"}</span>
         <TurnPicker turns={turns} turnId={turnId} onTurnChange={onTurnChange} />
         {demo === true && marks ? <span className="chip gray xs">{t("common.demo")}</span> : null}
         <span className="spacer" />
@@ -301,7 +241,7 @@ export function ChangesPanel({
                 </span>
                 <span className="ch-file-meta">
                   <span className="ch-file-name">{display.name}</span>
-                  <FileStat status={observedFileStatus(file)} />
+                  <GitStatusBadge status={observedFileStatus(file)} />
                   {file.partial ? <PartialEditBadge /> : null}
                   {display.dir ? <span className="ch-file-dir">{display.dir}</span> : null}
                 </span>
@@ -371,7 +311,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
               <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(rowType, row.name)} extra="sm" /></span>
               <span className="ch-browser-copy">
                 <span className="ch-browser-name">{row.name}</span>
-                <FileStat status={observedFileStatus(file)} />
+                <GitStatusBadge status={observedFileStatus(file)} />
                 {file.partial ? <PartialEditBadge /> : null}
                 {row.dir ? <span className="ch-browser-dir">{row.dir}</span> : null}
               </span>
@@ -385,7 +325,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
           <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(ftype, display.name)} /></span>
           <span className="ch-detail-title">
             <span className="ch-detail-name">{display.name}</span>
-            <FileStat status={observedFileStatus(selected)} />
+            <GitStatusBadge status={observedFileStatus(selected)} />
             {display.dir ? <span className="ch-detail-dir">{display.dir}</span> : null}
           </span>
           <ChangeCountHint file={selected} /><ChangeDelta add={selected.add} del={selected.del} />

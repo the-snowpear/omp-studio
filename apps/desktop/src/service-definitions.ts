@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { validateServiceSpec, type StudioServiceSpec } from "@omp-studio/studio-protocol";
+import { validateServiceSpec } from "@omp-studio/studio-protocol";
+import type { ServiceDefinition, ServiceDefinitionsInput } from "./chrome-services-shared.js";
 
-export interface ServiceDefinition { id: string; revision: number; workspaceId: string; updatedAt: string; spec: StudioServiceSpec }
-export interface ServiceDefinitionsInput { workspaceId: string; id?: string; revision?: number; spec?: StudioServiceSpec }
 export interface SecretCodec {
   available(): Promise<boolean>;
   encrypt(value: string): Promise<Buffer>;

@@ -1213,6 +1213,7 @@ export type ClientErrorCode =
 
 export interface ClientError {
   readonly code: ClientErrorCode;
+  readonly reason?: "diffTooLarge" | "fileFrameTooLarge";
   readonly message: string;
 }
 

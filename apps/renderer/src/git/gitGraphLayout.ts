@@ -9,7 +9,6 @@
  */
 
 import type { GitLogCommitRecord, GitLogListReadModel, GitLogRef } from "@omp-studio/client-contract";
-import { pickLocale } from "../i18n";
 
 export const SWIMLANE_HEIGHT = 22;
 export const SWIMLANE_WIDTH = 11;
@@ -17,8 +16,8 @@ const SWIMLANE_CURVE_RADIUS = 5;
 const CIRCLE_RADIUS = 4;
 const CIRCLE_STROKE_WIDTH = 2;
 
-export const INCOMING_HISTORY_ID = "scm-graph-incoming-changes";
-export const OUTGOING_HISTORY_ID = "scm-graph-outgoing-changes";
+const INCOMING_HISTORY_ID = "scm-graph-incoming-changes";
+const OUTGOING_HISTORY_ID = "scm-graph-outgoing-changes";
 
 export const GRAPH_COLORS = {
   local: "#3794ff",
@@ -52,7 +51,6 @@ export interface GraphCircle {
 export interface GraphRow {
   readonly id: string;
   readonly kind: GraphRowKind;
-  readonly subject: string;
   readonly commit?: GitLogCommitRecord;
   readonly refs: readonly GitLogRef[];
   readonly parentIds: readonly string[];
@@ -118,16 +116,7 @@ function buildColorMap(model: GitLogListReadModel): Map<string, string> {
   return colorMap;
 }
 
-function toRow(options: {
-  readonly id: string;
-  readonly kind: GraphRowKind;
-  readonly subject: string;
-  readonly commit?: GitLogCommitRecord;
-  readonly refs: readonly GitLogRef[];
-  readonly parentIds: readonly string[];
-  readonly inputSwimlanes: readonly GraphSwimlane[];
-  readonly outputSwimlanes: readonly GraphSwimlane[];
-}): GraphRow {
+function toRow(options: Omit<GraphRow, "circleIndex" | "circleColor" | "isMerge">): GraphRow {
   const circleIndex = circleIndexOf(options.id, options.inputSwimlanes);
   return {
     ...options,
@@ -151,7 +140,6 @@ function insertIncomingOutgoing(rows: GraphRow[], model: GitLogListReadModel): G
       next.splice(headIndex, 0, toRow({
         id: OUTGOING_HISTORY_ID,
         kind: "outgoing-changes",
-        subject: pickLocale("传出的更改", "Outgoing changes"),
         refs: [],
         parentIds: [headOid],
         inputSwimlanes,
@@ -174,7 +162,6 @@ function insertIncomingOutgoing(rows: GraphRow[], model: GitLogListReadModel): G
         const rewritten = toRow({
           id: before.id,
           kind: before.kind,
-          subject: before.subject,
           ...(before.commit === undefined ? {} : { commit: before.commit }),
           refs: before.refs,
           parentIds: before.parentIds,
@@ -190,7 +177,6 @@ function insertIncomingOutgoing(rows: GraphRow[], model: GitLogListReadModel): G
         next.splice(afterIndex, 0, toRow({
           id: INCOMING_HISTORY_ID,
           kind: "incoming-changes",
-          subject: pickLocale("传入的更改", "Incoming changes"),
           refs: [],
           parentIds: [mergeBase],
           inputSwimlanes: rewritten.outputSwimlanes.map(cloneLane),
@@ -243,7 +229,6 @@ export function buildGitGraphRows(model: GitLogListReadModel): GraphRow[] {
     rows.push(toRow({
       id: commit.oid,
       kind,
-      subject: commit.subject,
       commit,
       refs: commit.refs,
       parentIds: commit.parents,

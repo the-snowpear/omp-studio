@@ -27,7 +27,7 @@ export interface OmpStudioWebApi {
   openContext?(scope: import("@omp-studio/client-contract").ClientContextScope): Promise<OmpStudioWebApi>;
   bootstrap(): Promise<ClientBootstrap>;
   query<TName extends QueryName>(
-    request: ClientQueryRequest<TName>,
+    request: ClientQueryRequest<TName>, signal?: AbortSignal,
   ): Promise<ClientQueryResponse<TName>>;
   command<TName extends CommandName>(
     request: ClientCommandRequest<TName>,
@@ -91,10 +91,10 @@ export class WebClientTransport implements ClientTransport {
   }
 
   async query<TName extends QueryName>(
-    request: ClientQueryRequest<TName>,
+    request: ClientQueryRequest<TName>, signal?: AbortSignal,
   ): Promise<ClientQueryResponse<TName>> {
     this.#throwIfClosed();
-    const response = await this.#api.query(request);
+    const response = await this.#api.query(request, signal);
     this.#throwIfClosed();
     this.#assertQueryEnvelope(request, response);
     return response;

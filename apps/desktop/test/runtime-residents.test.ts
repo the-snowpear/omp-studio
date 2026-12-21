@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { HostRuntimeHelloView } from "@omp-studio/host-client-api";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/studio-protocol";
-import type { DesktopChatWorkspace } from "../src/runtime-session-types.js";
+import type { DesktopChatWorkspace, DesktopRuntimeSessionPortOptions } from "../src/runtime-session-types.js";
 import { ConversationEventFanout, InMemorySessionLeaseStore } from "@omp-studio/studio-host";
 import type {
   CommandLedgerEntry,
@@ -21,7 +21,7 @@ import type {
   DesktopRuntimeSession,
   DesktopRuntimeSessionPort,
 } from "../src/host-composition.js";
-import { createDesktopRuntimeSessionPort, type DesktopRuntimeSessionPortOptions } from "../src/runtime-session.js";
+import { createDesktopRuntimeSessionPort } from "../src/runtime-session.js";
 import { getDesktopLanguage, setDesktopLanguage } from "../src/desktop-language-shared.js";
 import { SessionWorkspaceConflictError } from "../src/runtime-session-shared.js";
 

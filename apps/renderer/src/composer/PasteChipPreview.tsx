@@ -3,7 +3,7 @@ import { ComposerDialog } from "./ComposerDialog";
 import type { RichTextAtom } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
-import { flattenRichText, pastePreviewText } from "./richTextAdapter";
+import { flattenRichText, pastePreviewText } from "./richText";
 import "./pasteMenu.css";
 
 type PasteAtom = Extract<RichTextAtom, { type: "paste" }>;

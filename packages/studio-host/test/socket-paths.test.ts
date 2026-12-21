@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
 import {
   MAX_UNIX_SOCKET_PATH_BYTES,
   createBridgeBootstrap,
@@ -18,9 +18,12 @@ import {
 } from "../src/index.js";
 
 const posixOnly = { skip: process.platform === "win32" ? "unix sockets and POSIX modes only" : false };
-// macOS $TMPDIR (/var/folders/.../T/) plus a mkdtemp segment already exceeds the
-// socket budget and would take the /tmp fallback; Desktop's real root is shorter.
-const shortRoot = () => mkdtemp(join(process.platform === "win32" ? tmpdir() : "/tmp", "osr-"));
+
+async function temporaryRoot(t: TestContext, parent = tmpdir(), prefix = "osr-") {
+  const root = await mkdtemp(join(parent, prefix));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
 
 test("socket directory names are short, deterministic per scope and names are opaque", () => {
   const root = join(tmpdir(), "root");
@@ -47,23 +50,24 @@ test("the socket byte budget counts UTF-8 bytes, not characters", () => {
   assert.throws(() => privateSocketPath(join(tmpdir(), "x".repeat(MAX_UNIX_SOCKET_PATH_BYTES)), "b.sock"), /the limit is 103/u);
 });
 
-test("a POSIX Bridge socket moves to the short directory while the token stays private", async () => {
-  const privateDirectory = await mkdtemp(join(tmpdir(), "omp-studio-bridge-short-"));
-  const socketDirectory = await mkdtemp(join(tmpdir(), "omp-s-"));
+test("a POSIX Bridge socket moves to the short directory while the token stays private", async t => {
+  const privateDirectory = await temporaryRoot(t);
+  // Bootstrap only computes the endpoint. The runner's temp path may exceed the socket budget.
+  const socketDirectory = privateSocketDirectoryPath("bridge", "/tmp");
   const bootstrap = await createBridgeBootstrap(privateDirectory, "darwin", undefined, { socketDirectory });
-  assert.ok(bootstrap.endpoint.startsWith(socketDirectory));
+  assert.equal(dirname(bootstrap.endpoint), socketDirectory);
   assert.match(bootstrap.endpoint, /b-[a-f0-9]{16}\.sock$/u);
-  assert.ok(bootstrap.tokenFile.startsWith(privateDirectory));
+  assert.equal(dirname(bootstrap.tokenFile), privateDirectory);
   assert.equal(await readFile(bootstrap.tokenFile, "utf8"), bootstrap.token);
 });
 
-test("an over-long POSIX Bridge path fails with a clear error instead of EINVAL", async () => {
-  const deep = join(await mkdtemp(join(tmpdir(), "omp-studio-bridge-long-")), "x".repeat(96));
+test("an over-long POSIX Bridge path fails with a clear error instead of EINVAL", async t => {
+  const deep = join(await temporaryRoot(t), "x".repeat(MAX_UNIX_SOCKET_PATH_BYTES));
   await assert.rejects(() => createBridgeBootstrap(deep, "darwin"), /Unix socket path is \d+ bytes/u);
 });
 
-test("Windows Bridge bootstrap ignores the socket directory and keeps its named pipe", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "omp-studio-bridge-pipe-"));
+test("Windows Bridge bootstrap ignores the socket directory and keeps its named pipe", async t => {
+  const directory = await temporaryRoot(t);
   const bootstrap = await createBridgeBootstrap(directory, "win32", {
     secureDirectory: async () => {},
     createSecureTokenFile: async (path, token) => writeFile(path, token, { encoding: "utf8", flag: "wx" }),
@@ -75,17 +79,17 @@ test("private socket directories need a POSIX uid", { skip: process.platform ===
   await assert.rejects(() => ensurePrivateSocketDirectory("probe"), /POSIX-only/u);
 });
 
-test("private socket directory is created 0700 and re-validated idempotently", posixOnly, async () => {
-  const tmpRoot = await shortRoot();
+test("private socket directory is created 0700 and re-validated idempotently", posixOnly, async t => {
+  const tmpRoot = await temporaryRoot(t, "/tmp");
   const directory = await ensurePrivateSocketDirectory("scope-a", { tmpRoot });
   assert.equal(directory, privateSocketDirectoryPath("scope-a", tmpRoot));
   assert.equal((await stat(directory)).mode & 0o777, 0o700);
   assert.equal(await ensurePrivateSocketDirectory("scope-a", { tmpRoot }), directory);
 });
 
-test("a symlinked, shared or foreign socket directory fails closed", posixOnly, async () => {
-  const tmpRoot = await shortRoot();
-  const elsewhere = await mkdtemp(join(tmpdir(), "omp-sock-elsewhere-"));
+test("a symlinked, shared or foreign socket directory fails closed", posixOnly, async t => {
+  const tmpRoot = await temporaryRoot(t, "/tmp");
+  const elsewhere = await temporaryRoot(t);
   await symlink(elsewhere, privateSocketDirectoryPath("linked", tmpRoot));
   await assert.rejects(() => ensurePrivateSocketDirectory("linked", { tmpRoot }), /not a real directory/u);
   await mkdir(privateSocketDirectoryPath("shared", tmpRoot));
@@ -105,8 +109,8 @@ test("an over-long temp root falls back to a per-user directory under /tmp", pos
   }
 });
 
-test("the shared socket directory reserves room for a remote Host owner proof", posixOnly, async () => {
-  const tmpRoot = await mkdtemp(join("/tmp", "r".repeat(32)));
+test("the shared socket directory reserves room for a remote Host owner proof", posixOnly, async t => {
+  const tmpRoot = await temporaryRoot(t, "/tmp", "r".repeat(32));
   const directory = await ensurePrivateSocketDirectory(`remote-owner:${tmpRoot}`, { tmpRoot });
   try {
     const endpoint = privateSocketPath(directory, `authority-remote-${"a".repeat(24)}.sock`);
@@ -114,12 +118,11 @@ test("the shared socket directory reserves room for a remote Host owner proof", 
     assert.match(directory, new RegExp(`^/tmp/omp-${process.getuid!()}-[a-f0-9]{10}$`, "u"));
   } finally {
     await rm(directory, { recursive: true, force: true });
-    await rm(tmpRoot, { recursive: true, force: true });
   }
 });
 
-test("sweep removes sockets left by a killed listener and keeps live ones", posixOnly, async () => {
-  const directory = await ensurePrivateSocketDirectory("sweep", { tmpRoot: await shortRoot() });
+test("sweep removes sockets left by a killed listener and keeps live ones", posixOnly, async t => {
+  const directory = await ensurePrivateSocketDirectory("sweep", { tmpRoot: await temporaryRoot(t, "/tmp") });
   const live = privateSocketPath(directory, randomSocketName("b"));
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(live, resolve));

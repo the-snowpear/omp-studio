@@ -21,8 +21,11 @@ import { DisassemblerDock } from "../capabilities/DisassemblerPane";
 import { useWorkbenchResizers } from "../layout/useWorkbenchResizers";
 import { useWorkbenchBranches } from "../git/useWorkbenchBranches";
 import { WorkbenchBranchMenu } from "../git/WorkbenchBranchMenu";
+import { associationKey, ProjectLanguages } from "../languages/associations";
+import { installationKey } from "../files/fileConnection";
 import { FileDockInstances } from "../files/FileDockInstances";
-import { fileKind, parseFileReference } from "../files/fileTypes";
+import { fileKind } from "../files/formats";
+import { parseFileReference } from "../files/references";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
 import { TanDockInstances } from "../tan/TanDockInstances";
 import { tanPanelId } from "../dock/types";
@@ -210,7 +213,8 @@ import { type ClientStateSource, type Route, type ViewState } from "./types";
 import { type SelectedProject } from "./sessionSelection";
 import { ComposerShortcuts } from "../composer/ComposerShortcuts";
 import { useComposerCollisionCollapse } from "../composer/useComposerCollisionCollapse";
-import { BOTTOM_PANEL_DEFAULT, BottomPanelChrome } from "./BottomPanelChrome";
+import { BottomPanelChrome } from "./BottomPanelChrome";
+import { BOTTOM_PANEL_LIMITS, SIDE_PANEL_LIMITS } from "../layout/workbenchLayout";
 import { snapshotFrom } from "./shellState";
 import { canStartPlanSaveAndQuit, isLiveSessionPreferenceCommand, planSaveAndQuitNotice } from "./sessionActions";
 import { takeSlashUiIntent, type SlashUiIntent } from "./slashUiIntent";
@@ -2873,6 +2877,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       sessionId={!preview && executionMatches && can("composer.attachment.read") ? snapshot?.sessionId : undefined}>
     <ComputerLinkProvider onOpen={openComputerFrame}>
     <SelectiveCommitLauncherProvider value={{ open: () => openSelectiveCommit(), blocked: commitBlocked }}>
+    <ProjectLanguages scope={associationKey(installationKey(executionTarget.id, state.bootstrap?.fileInstallationId), executionTarget.id,
+      preview ? previewProjectId : !connection?.resyncRequired && executionMatches ? workspaceId : undefined, preview)}
+      insensitive={executionTarget.id ? executionStatus?.platform === "win32" : !globalThis.OMP_STUDIO_WEB_ENTRY && navigator.platform.startsWith("Win")}>
     <SubagentHoverProvider scope={JSON.stringify([agentScope, viewIdentity, snapshot?.runtimeEpoch])}
       enabled={!pureChat && workbenchVisible && !sessionCreating} client={conversationClient} agents={dockAgents}
       runtimeConnected={runtimeConnected && !connection?.resyncRequired}
@@ -3385,7 +3392,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                     const signal = options?.signal ?? new AbortController().signal;
                     const supportsAudio = (m: typeof capabilities) =>
                       !!m?.capabilities.some(row => row.id === "composer.audio" && row.grade !== "unavailable");
-                    if (!composerOwner && capabilities && !supportsAudio(capabilities))
+                    // An unbound draft can have an empty placeholder manifest until its session starts.
+                    if (!composerOwner && capabilities?.capabilities.length && !supportsAudio(capabilities))
                       throw new Error(zhRef.current ? "请升级 Runtime 后再添加音频。" : "Upgrade the Runtime to attach audio.");
                     const sessionId = composerOwner ?? await sessionWait(() => prepareComposerSession(signal, true));
                     const manifest = composerOwner ? capabilities : await client.query("capabilities.get", {});
@@ -3702,7 +3710,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         </div>
         <SharedSurface region="right">
         <aside className={`side-panel${sideOpen ? " open" : ""}`} id="sidePanel" inert={!sideOpen} aria-label={t("shell.rightPanel")}>
-          <div ref={panelResizerRef} className="sp-resizer" id="spResizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t("shell.adjustPanelWidth")} aria-valuenow={panelWidth} onPointerDown={onPanelResizePointerDown} onKeyDown={onPanelResizeKeyDown} onDoubleClick={() => onResizePanel(480)} />
+          <div ref={panelResizerRef} className="sp-resizer" id="spResizer" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t("shell.adjustPanelWidth")} aria-valuenow={panelWidth} onPointerDown={onPanelResizePointerDown} onKeyDown={onPanelResizeKeyDown} onDoubleClick={() => onResizePanel(SIDE_PANEL_LIMITS.initial)} />
           <DockGroupRegion region="right" visible={sideOpen} />
         </aside>
         </SharedSurface>
@@ -3714,7 +3722,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         resizing={bottomResizing}
         height={bottomHeight}
         onResizePointerDown={onBottomResizePointerDown}
-        onResizeDoubleClick={() => { onBottomOpenChange(true); onResizeBottom(BOTTOM_PANEL_DEFAULT); }}
+        onResizeDoubleClick={() => { onBottomOpenChange(true); onResizeBottom(BOTTOM_PANEL_LIMITS.initial); }}
         onResizeKeyDown={onBottomResizeKeyDown}
       />
       </SharedSurface>
@@ -3758,7 +3766,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
           onOpenSettings={() => { setSettingsIntent("tasks", "commit.enabled"); onRoute("settings"); }} />,
         changes: <>{preview ? <PreviewChanges {...(changesFocus.path === undefined ? {} : { focusPath: changesFocus.path })} {...(changesFocus.turnId === undefined ? {} : { focusTurnId: changesFocus.turnId })} focusKey={changesFocus.key} /> : <SessionChanges rows={convo.rows} {...(changesFocus.path === undefined ? {} : { focusPath: changesFocus.path })} {...(changesFocus.turnId === undefined ? {} : { focusTurnId: changesFocus.turnId })} focusKey={changesFocus.key} />}</>,
         environment: <EnvironmentDockCard {...(preview
-          ? previewEnvironmentCard(activePreviewProject === undefined ? undefined : { name: activePreviewProject.name, root: activePreviewProject.path }, zh)
+          ? previewEnvironmentCard(activePreviewProject === undefined ? undefined : { name: activePreviewProject.name, root: activePreviewProject.path })
           : {
               target: { remote: executionTarget.id !== null, kind: executionTarget.kind, ...(executionTarget.id === null ? {} : { name: executionTarget.name }) },
               runtimeStatus: runtime?.status ?? "unavailable",
@@ -3885,6 +3893,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       {inputConfirmation.dialog}
       {inputConfirmation.repeatHint ? <ToastHost message={inputConfirmation.repeatHint} icon="info" onDismiss={inputConfirmation.dismissRepeatHint} /> : null}
     </SubagentHoverProvider>
+    </ProjectLanguages>
     </SelectiveCommitLauncherProvider>
     </ComputerLinkProvider>
     </AttachmentPlayerProvider>

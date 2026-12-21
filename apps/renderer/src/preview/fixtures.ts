@@ -12,7 +12,7 @@ import type { TreeGitStatus } from "../git/treeStatus";
 import type { IconName } from "../icons";
 import type { ShellEventLogEntry } from "../shellMemory";
 import type { LedgerCommandRow } from "../panels/types";
-import type { CommandName, EventCursor, WorkspaceListReadModel, WorkspaceId } from "@omp-studio/client-contract";
+import type { CommandName, EventCursor, GitRepositoryReadModel, WorkspaceListReadModel, WorkspaceId } from "@omp-studio/client-contract";
 
 export const PREVIEW_WSL_DIRECTORY = "/home/dev/project";
 export const PREVIEW_WSL_DISTROS: import("../../../desktop/src/remote/shared").WslDistribution[] = [
@@ -141,16 +141,7 @@ export type PreviewTelemetry = {
 
 export type PreviewCtxPart = { name: string; v: string; pct: number; color: string };
 
-export type PreviewChangeRow = {
-  file: string;
-  status: TreeGitStatus;
-  add: number;
-  del: number;
-  agent?: string | null;
-  note?: string;
-};
-
-export type PreviewDiffLine = readonly [string, string, string, string];
+export type PreviewDiffLine = readonly ["+" | "-" | " " | "collapse", string, string, string];
 
 export type PreviewProblem = {
   sev: "error" | "warn" | "info";
@@ -572,27 +563,27 @@ export const PREVIEW_GIT_LOG = {
   ],
 } as const;
 
-export function getPreviewGit(zh = isZh()) {
-  const modified = zh ? "修改" : "Modified";
-  return {
-    branch: "fix/mermaid-theme",
-    ahead: 2,
-    behind: 0,
-    staged: [
-      { path: "docs/UPSTREAM-SYNC.md", status: zh ? "新增" : "Added" },
-      { path: "README.md", status: modified },
-    ],
-    working: [
-      { path: "components/MermaidBlock.tsx", status: modified },
-      { path: "hooks/useCodeTheme.ts", status: modified },
-      { path: "config.yml", status: zh ? "未跟踪" : "Untracked" },
-    ],
-  } as const;
-}
+export const PREVIEW_GIT: GitRepositoryReadModel = {
+  workspaceId: "preview-git" as WorkspaceId,
+  isRepository: true,
+  branch: "fix/mermaid-theme",
+  detached: false,
+  unborn: false,
+  ahead: 2,
+  behind: 0,
+  stashCount: 0,
+  insertions: 6,
+  deletions: 3,
+  changes: [
+    { path: "docs/UPSTREAM-SYNC.md", index: "added", worktree: "unmodified", conflicted: false },
+    { path: "README.md", index: "modified", worktree: "unmodified", conflicted: false },
+    { path: "components/MermaidBlock.tsx", index: "unmodified", worktree: "modified", conflicted: false },
+    { path: "hooks/useCodeTheme.ts", index: "unmodified", worktree: "modified", conflicted: false },
+    { path: "config.yml", index: "unmodified", worktree: "untracked", conflicted: false },
+  ],
+};
 
-export const PREVIEW_GIT = getPreviewGit();
-
-export function getPreviewDiff(zh = isZh()) {
+export function getPreviewDiff(zh: boolean) {
   return {
     file: "components/MermaidBlock.tsx",
     add: 6,
@@ -614,7 +605,7 @@ export function getPreviewDiff(zh = isZh()) {
       ["-", "202", "", "  // legacy drag handler"],
       ["+", "", "204", "  const onDrag = usePanDrag(containerRef, { clamp: true });"],
       [" ", "203", "205", "  return <div ref={containerRef} className=\"mermaid-wrap\" />;"],
-    ] as PreviewDiffLine[],
+    ] satisfies PreviewDiffLine[],
   };
 }
 

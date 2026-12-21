@@ -82,7 +82,6 @@ test("WP-012 parses the canonical initial snapshot and fences nested epochs", as
       }),
     ContractValidationError,
   );
-  const snapshotValue = value as { snapshot: Record<string, unknown> };
 });
 
 test("WP-012 preserves semantic and legacy session titles", async () => {

@@ -19,7 +19,8 @@ import type {
 } from "@omp-studio/studio-protocol";
 
 import type { DesktopRuntimeSession, DesktopRuntimeSessionPort } from "../src/host-composition.js";
-import { createDesktopRuntimeSessionPort, type DesktopRuntimeSessionPortOptions } from "../src/runtime-session.js";
+import { createDesktopRuntimeSessionPort } from "../src/runtime-session.js";
+import type { DesktopRuntimeSessionPortOptions } from "../src/runtime-session-types.js";
 import { UpdateRestartBlockedError } from "../src/update-restart.js";
 import { SessionWorkspaceConflictError } from "../src/runtime-session-shared.js";
 

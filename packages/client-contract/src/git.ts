@@ -70,6 +70,7 @@ export interface GitDiffReadModel {
   readonly workspaceId: WorkspaceId;
   readonly path: string;
   readonly target: GitDiffTarget;
+  readonly untracked?: boolean;
   readonly patch: string;
   readonly binary: boolean;
   readonly truncated: boolean;

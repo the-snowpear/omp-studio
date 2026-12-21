@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { ModelCatalogEntry, ModelProviderRecord } from "@omp-studio/client-contract";
+import { draftProviderYamlNode, type ModelCatalogEntry, type ModelProviderRecord, type ProviderYamlDraft } from "@omp-studio/client-contract";
 
-import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured } from "../structured-editor/parse";
+import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured, serializeYamlValue } from "../structured-editor/parse";
 import { draftFromProvider } from "./config/drafts";
-import type { ProviderYamlDraft } from "./providerYaml";
-import { draftProviderYamlNode, serializeModelsYmlNode } from "./providerYaml";
 
 /**
  * The provider editor derives its models.yml card from the form draft. These
@@ -93,7 +91,7 @@ function draft(overrides: Partial<ProviderYamlDraft> = {}): ProviderYamlDraft {
 function derivedSlice(form: ProviderYamlDraft, source = SOURCE, id = "gateway", storedAuth?: string): string {
   const node = parseStructured("yaml", source, false);
   const providers = node.ok ? (node.value as { providers?: Record<string, unknown> }).providers : undefined;
-  const merged = mergeYamlMapEntry(source, ["providers", id], serializeModelsYmlNode({
+  const merged = mergeYamlMapEntry(source, ["providers", id], serializeYamlValue({
     [id]: draftProviderYamlNode(form, providers?.[id] as Record<string, unknown> | undefined, storedAuth),
   }));
   if (!merged.ok) throw new Error(merged.message);
@@ -115,7 +113,7 @@ describe("供应商表单 → models.yml 派生", () => {
 
   it("完整保留特殊 YAML 键和未知嵌套节点", () => {
     const node = { "a: b": { "#key": "123", values: [["~", "[a]"]] } };
-    const parsed = parseStructured("yaml", serializeModelsYmlNode(node), false);
+    const parsed = parseStructured("yaml", serializeYamlValue(node), false);
     expect(parsed).toEqual({ ok: true, value: node });
   });
 

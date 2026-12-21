@@ -247,7 +247,7 @@ describe("one virtualized conversation directory", () => {
     let observedHeight = 96;
     let triggerResize: (() => void) | undefined;
     class FakeResizeObserver {
-      constructor(private readonly callback: () => void) { triggerResize = callback; }
+      constructor(callback: () => void) { triggerResize = callback; }
       observe() {}
       unobserve() {}
       disconnect() {}
@@ -454,7 +454,7 @@ describe("host and language isolation", () => {
     const { hub } = await remoteDirectory();
     const localFiles = vi.fn();
     const onOpenProjectTerminal = vi.fn();
-    function Harness({ language }: { language: Locale }) {
+    function Harness() {
       const actions = useDirectoryActions({
         directory: hub, workspace: undefined, targetId: null,
         chrome: { onOpenProjectTerminal } as never,
@@ -465,7 +465,7 @@ describe("host and language isolation", () => {
       return <ConversationDirectory directory={hub} actions={actions} />;
     }
     const wrap = (language: Locale) => <I18nProvider forcedLanguage={language}>
-      <PreviewModeProvider switchEnabled><Harness language={language} /></PreviewModeProvider>
+      <PreviewModeProvider switchEnabled><Harness /></PreviewModeProvider>
     </I18nProvider>;
     const view = render(wrap("zh"));
 

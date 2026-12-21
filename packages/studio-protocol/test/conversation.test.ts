@@ -27,7 +27,6 @@ import {
 } from "../src/index.js";
 
 const fixture = (name: string) => fileURLToPath(new URL(`../../fixtures/${name}`, import.meta.url));
-const requestBase = { type: "studio.request", requestId: "req-transcript", runtimeEpoch: 1 };
 
 test("Host preserves nested tool identity and AgentLoopError provenance from Runtime events", () => {
   const started = { kind: "conversation.tool.started", sessionId: "session", turnId: "turn", messageId: "message", toolCallId: "nested", parentToolCallId: "parent", toolName: "bash", startedAt: "2026-11-27T00:00:00Z" };

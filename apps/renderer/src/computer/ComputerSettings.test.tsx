@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ClientBootstrap, CommandState, StudioClient } from "@omp-studio/client-contract";
 import { ComputerSettings } from "./ComputerSettings";
@@ -60,7 +60,8 @@ it("changes the global default without stopping an explicitly enabled session", 
 });
 it("preview global changes preserve the effective session override without Host writes", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1"); const command = settings();
-  await waitFor(() => expect(screen.getByRole("switch", { name: "允许电脑操作" }).hasAttribute("disabled")).toBe(false));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(screen.getByRole("switch", { name: "允许电脑操作" }).hasAttribute("disabled")).toBe(false);
   selectOption(screen.getByRole("combobox", { name: "电脑设置保存范围" }), "全局默认");
   selectOption(screen.getByRole("combobox", { name: "全局默认电脑操作" }), "关闭");
   expect(screen.getByText(/生效值：true.*本次会话/)).toBeTruthy();

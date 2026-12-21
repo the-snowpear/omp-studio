@@ -4,7 +4,6 @@ import { createPortal } from "react-dom";
 import { GlobalToastStack } from "../ToastHost";
 import { TipHost } from "../TipHost";
 import { useDockEngine } from "./DockContext";
-import { FloatWindow } from "./DockRegions";
 import { SurfaceProvider } from "./SurfaceContext";
 import { registerConversationSurface } from "../conversation/conversationViews";
 import type { DockFloat, DockRect } from "./types";
@@ -60,13 +59,15 @@ export function waitForDocument(child: Window, key: string): Promise<Document> {
   });
 }
 
+type RenderSurface = (surface: { doc: Document; key: string; bounds: DockRect }) => ReactNode;
+
 /** Native tool and conversation windows share creation, appearance and lifecycle. */
 export function NativeWindowHost({ id, title, rect, sourceRect, minimized, maximized, topmost, minimum, onSurface, onState, onClose, onRehome, onError, onFocus, focusEvent, acceptsFocus, children }: {
   id: string; title: string; rect?: DockRect | undefined; sourceRect?: DockRect | undefined; minimized: boolean; maximized: boolean; topmost: boolean;
   minimum?: { width: number; height: number }; onSurface?: (document: Document) => () => void;
   onState: (state: { rect: DockRect; minimized: boolean; maximized: boolean }) => void; onClose: () => void; onRehome?: () => void; onError: (message: string) => void; onFocus?: () => void;
   focusEvent: string; acceptsFocus: (event: Event) => boolean;
-  children: (surface: { doc: Document; key: string; bounds: DockRect }) => ReactNode;
+  children: RenderSurface;
 }) {
   const current = useRef({ title, rect, sourceRect, minimized, maximized, topmost, minimum, onSurface, onState, onClose, onRehome, onError, onFocus, acceptsFocus });
   current.current = { title, rect, sourceRect, minimized, maximized, topmost, minimum, onSurface, onState, onClose, onRehome, onError, onFocus, acceptsFocus };
@@ -133,7 +134,9 @@ export function NativeWindowHost({ id, title, rect, sourceRect, minimized, maxim
   return surface ? createPortal(<SurfaceProvider document={surface.doc}>{children({ ...surface, bounds })}<TipHost /><GlobalToastStack /></SurfaceProvider>, surface.doc.body) : null;
 }
 
-export function NativeFloat({ group, namespace, onError }: { group: DockFloat; namespace: string; onError: (message: string) => void }) {
+export function NativeFloat({ group, namespace, onError, children }: {
+  group: DockFloat; namespace: string; onError: (message: string) => void; children: RenderSurface;
+}) {
   const { store, hosts, definitions, conversationTitle } = useDockEngine();
   const windows = useWindowFocus();
   const area = workbenchBounds();
@@ -149,6 +152,6 @@ export function NativeFloat({ group, namespace, onError }: { group: DockFloat; n
       const { panel, documentId } = (event as CustomEvent).detail;
       return documentId === store.documentId && group.panels.includes(panel);
     }}>
-    {({ bounds, key }) => <FloatWindow group={group} order={0} bounds={bounds} nativeKey={key} />}
+    {children}
   </NativeWindowHost>;
 }

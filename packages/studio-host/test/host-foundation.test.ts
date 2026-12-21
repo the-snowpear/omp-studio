@@ -26,7 +26,6 @@ import type {
   CommandId,
   EnvironmentId,
   IdempotencyKey,
-  InteractionId,
   RequestId,
   RuntimeEpoch,
   RuntimeId,

@@ -29,6 +29,13 @@ function Probe({ prefs: preferences, onLayout, mounted }: { prefs: WorkbenchPref
       <aside id="sidebar" />
       <div id="workbench" />
       <div className="composer-region" />
+      <button aria-controls="bottomPanel">Bottom</button>
+      <div id="bottomPanel">
+        <button>Collapse</button>
+        <div className="dock-group-body"><button>Panel action</button></div>
+        <div className="dock-group-body"><div data-dock-slot="terminal" /></div>
+      </div>
+      <div className="dock-panel-content" data-panel="terminal" data-dock-region="bottom"><textarea /></div>
     </div>
   ) : null;
 }
@@ -46,6 +53,7 @@ function harness(width: number, lateMount = false) {
   act(() => { for (const callback of frames.splice(0)) callback(0); });
   return {
     view,
+    update(next: WorkbenchPreferences) { view.rerender(<Probe mounted prefs={next} onLayout={capture} />); },
     get layout() { return captured.layout; },
     call(action: (layout: Layout) => void) { act(() => { action(captured.layout); }); },
   };
@@ -57,6 +65,23 @@ afterEach(() => {
 });
 
 describe("workbench focus priority", () => {
+  it("returns focus from hidden bottom Dock content without stealing it from the collapse button", () => {
+    const f = harness(1600);
+    const toggle = f.view.getByText("Bottom");
+    const collapse = f.view.getByText("Collapse");
+    collapse.focus();
+    f.update({ ...prefs, bottomOpen: false });
+    expect(document.activeElement).toBe(collapse);
+    f.update(prefs);
+    f.view.getByText("Panel action").focus();
+    f.update({ ...prefs, bottomOpen: false });
+    expect(document.activeElement).toBe(toggle);
+    f.update(prefs);
+    f.view.getByRole("textbox").focus();
+    f.update({ ...prefs, bottomVisible: false });
+    expect(document.activeElement).toBe(toggle);
+  });
+
   it("measures the workbench when its root mounts after the controller", () => {
     const f = harness(NARROW, true);
     expect(f.layout.sideShown).toBe(false);

@@ -522,7 +522,7 @@ Host 与目标本身失联时不能保证收齐期间每个中间事件。恢复
 1. 桌面主进程负责网络连接、站点信任和设备授权存储，Renderer 经固定 preload 接口使用类型化操作，不直接接触 Node、证书私钥或长期凭据。Web / PWA 仍用本站点浏览器传输。
 2. 将 `window.ompStudioRemote`、`window.ompStudioTerminal` 等客户端入口的目标解析统一到完整资源引用；主机本地原生窗口等仍走本机能力。文件预览、媒体上传、下载、取消和进度也必须回到请求所属主机。
 3. 断线仅冻结受影响的主机；移除连接或切换身份时释放相关上下文、事件流与缓存。旧实例的迟到响应不得填入新视图。连接复用不允许跨用户或跨授权范围复用可见数据。
-4. 浏览器同一登录可打开多个视图。现有 [session.view](../packages/transport-web/src/server.ts#L98-L103) 与按设备索引的 [viewKeys](../apps/desktop/src/web/server.ts#L453-L470) 需要分开管理。每个标签页绑定自己的根视图、上下文和订阅。关闭一页只释放该页，撤销设备则收回该设备的全部视图。
+4. 浏览器同一登录可打开多个视图。现有 [session.view](../packages/transport-web/src/server.ts#L98-L103) 与按设备索引的 [viewKeys](../apps/desktop/src/web/server.ts#L441-L457) 需要分开管理。每个标签页绑定自己的根视图、上下文和订阅。关闭一页只释放该页，撤销设备则收回该设备的全部视图。
 
 #### 19.2 Renderer 状态分区清单
 
@@ -825,7 +825,7 @@ Host 与目标本身失联时不能保证收齐期间每个中间事件。恢复
 
 #### 27.1 目录、回放与实时流分离（P4b）
 
-**现状**：[SharedTerminals](../apps/desktop/src/web/terminals.ts) 正常输出已发送带 `sequence` 的 `terminal.data`；[Web 订阅](../apps/desktop/src/web/server.ts#L481-L510) 在连接建立和 `terminal.changed`（创建、删除、重绑）时发送含所有终端历史的快照。问题是重连和目录变更时重复携带回放，不是每次 PTY 输出都全量传输。当前上限按字符串长度截取，不能直接当作线上字节预算。
+**现状**：[SharedTerminals](../apps/desktop/src/web/terminals.ts) 正常输出已发送带 `sequence` 的 `terminal.data`；[Web 订阅](../apps/desktop/src/web/server.ts#L481-L495) 在连接建立和 `terminal.changed`（创建、删除、重绑）时发送含所有终端历史的快照。问题是重连和目录变更时重复携带回放，不是每次 PTY 输出都全量传输。当前上限按字符串长度截取，不能直接当作线上字节预算。
 
 1. 目录只发可见终端的身份、归属、状态、最新序号和可回放范围。目录变更不带 `output`。未展开的终端不接收正文流。
 2. 打开时按终端实例和最后连续序号附加；首开只取有界尾部。历史与实时流以同一序号边界衔接，消除重复，发现缺口时按原终端补齐。
@@ -853,7 +853,7 @@ Host 与目标本身失联时不能保证收齐期间每个中间事件。恢复
 **现状**：本机和 LAN 分别启动 Web 服务并维护设备记录；[mobile-certificate.ts](../apps/desktop/src/mobile-certificate.ts) 在地址失配或证书过期后重新生成一套证书。目标是一份主机授权登记、多份入口配置，不是让任意入口共享同一浏览器登录状态。
 
 - **入口归属**　本机回环、LAN HTTPS、可信反代分别声明监听位置和允许的外部 Origin。配对与撤销使用同一主机登记，登录会话绑定实际入口。关闭远程访问时同时关闭 LAN 和受信代理入口，保留本机回环也不得继续接受代理访问。撤销设备时收回其在各入口的会话。不同浏览器或独立存储的 PWA 不凭设备名称自动合并。
-- **站点隔离**　[现有 Cookie 名](../apps/desktop/src/web/server.ts#L136-L146) 来自状态目录。[Cookie 不按端口隔离](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5)。不同信任域使用独立主机名，不能只靠换端口或路径。同一主机名下的受信入口也要区分登录记录，核对会话所属入口、外部 Origin 与请求来源，保留 CSRF 和 WebSocket 握手检查。
+- **站点隔离**　[现有 Cookie 名](../apps/desktop/src/web/server.ts#L115-L125) 来自状态目录。[Cookie 不按端口隔离](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5)。不同信任域使用独立主机名，不能只靠换端口或路径。同一主机名下的受信入口也要区分登录记录，核对会话所属入口、外部 Origin 与请求来源，保留 CSRF 和 WebSocket 握手检查。
 - **反向代理**：只在本机明确配置的代理关系内使用可信外部地址和协议信息，不以任意转发头或回环地址推断主机所有权。页面、配对、Cookie 安全属性、资源、WebSocket Upgrade 和重连都按选定外部站点一致处理。CSP 仅覆盖实际需要的 HTTPS / WSS 目的地；[不同浏览器对 WebSocket 与 self 的处理存在差异](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/connect-src)。
 - **局域网证书**：长期主机信任根与服务器叶证书分离；在平台能保护签发材料的前提下复用主机信任根，按当前名称或 IP 的 SAN 签发并提前续期叶证书。信任根丢失、更换或到期要引导重新确认。旧根缺少可复用签发能力时需一次迁移，不承诺沿用旧证书。优先向长期用户说明稳定域名的价值。
 - **桌面跨机**：系统受信站点使用标准 TLS 验证。局域网私有信任可评估配对时独立核对的主机指纹与按主机保存的信任记录，不将无提示首次信任视为定案，不全局关闭验证。桌面设备凭据由主进程按主机和用户隔离，长期保存依赖可用的受保护存储；不可用时说明限制，不落明文。

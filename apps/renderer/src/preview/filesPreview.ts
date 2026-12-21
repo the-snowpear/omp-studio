@@ -1,6 +1,6 @@
-import type { WorkspaceFileInfo, WorkspaceFileText, WorkspacePathKind } from "@omp-studio/client-contract";
+import type { GitDiffReadModel, WorkspaceFileInfo, WorkspaceFileText, WorkspacePathKind } from "@omp-studio/client-contract";
 import { isZh } from "../i18n";
-import { normalizeFileIdentityPath } from "../files/fileTypes";
+import { normalizeFileIdentityPath } from "../files/references";
 import { demoPath } from "./demoPaths";
 import { getPreviewFileTree, type PreviewFileNode } from "./fixtures";
 import workbookUrl from "./fileAssets/usage.xlsx?url";
@@ -34,10 +34,62 @@ export function previewFile(path: string, workspaceId: string, zh = isZh()): Wor
   path = path.replaceAll("\\", "/").split("/").reduce<string[]>((parts, part) => { if (part === "..") parts.pop(); else if (part && part !== ".") parts.push(part); return parts; }, []).join("/");
   return { workspaceId: workspaceId as WorkspaceFileInfo["workspaceId"], path, id: `preview:${path}`, name: path.split(/[\\/]/).pop() ?? path, size: buildReadme(zh).length, version: "demo-1", mime: "text/plain", writable: true };
 }
+const SOURCE_EXAMPLES: Record<string, string> = {
+  "hello.lua": 'local function greet(name)\n  return "Hello, " .. name\nend\n\nprint(greet("Studio"))\n',
+  "solve.m": "function result = solve(x)\n  result = sum(x .^ 2);\nendfunction\n\nsolve([3, 4])\n",
+  "app.cc": "#include <iostream>\n\nint main() {\n  std::cout << 42 << std::endl;\n}\n",
+  "main.zig": 'const std = @import("std");\n\npub fn main() void {\n    std.debug.print("Hello Studio!\\n", .{});\n}\n',
+  "CMakeLists.txt": "cmake_minimum_required(VERSION 3.25)\nproject(Studio)\nadd_executable(studio app.cc)\n",
+  "Widget.svelte": "<script>\n  let value = 42;\n</script>\n\n<output>{value}</output>\n",
+};
 export function previewFileText(file: WorkspaceFileInfo, zh = isZh()): WorkspaceFileText {
-  const text = /\.[ct]sv$/i.test(file.name) ? CSV : /\.md$/i.test(file.name) ? buildReadme(zh) : /\.json$/i.test(file.name) ? '{\n  "name": "omp-studio",\n  "private": true\n}\n' : "// OMP Studio\nexport function hello(name: string) {\n  return `Hello, ${name}`;\n}\n";
-  return { file, text, encoding: "utf8", bom: false, lineEnding: "lf" };
+  const text = (Object.hasOwn(SOURCE_EXAMPLES, file.name) ? SOURCE_EXAMPLES[file.name] : undefined) ?? (/\.[ct]sv$/i.test(file.name) ? CSV : /\.md$/i.test(file.name) ? buildReadme(zh) : /\.json$/i.test(file.name) ? '{\n  "name": "omp-studio",\n  "private": true\n}\n' : "// OMP Studio\nexport function hello(name: string) {\n  return `Hello, ${name}`;\n}\n");
+  return { file: { ...file, size: new TextEncoder().encode(text).length }, text, encoding: "utf8", bom: false, lineEnding: "lf" };
 }
+export class PreviewReceiptLost extends Error {}
+
+/** A demo document owns its disk, including edits made from other views. No Host or persistent storage. */
+export class PreviewFileDisk {
+  private version = 1;
+  private current?: WorkspaceFileText;
+  private interrupted: PreviewReceiptLost | undefined;
+  constructor(private path: string, private workspaceId: string) {}
+  read(zh?: boolean) {
+    if (this.interrupted) {
+      // Simulate losing the receipt and the first attempt to read it back.
+      const error = this.interrupted;
+      this.interrupted = undefined;
+      throw error;
+    }
+    if (!this.current || (this.version === 1 && zh !== undefined)) {
+      this.current = previewFileText(previewFile(this.path, this.workspaceId, zh), zh);
+    }
+    return this.current;
+  }
+  private replace(disk: WorkspaceFileText, text: string) {
+    const file = { ...disk.file, size: new TextEncoder().encode(text).length, version: "demo-" + ++this.version };
+    this.current = { ...disk, file, text };
+    return file;
+  }
+  change(zh: boolean) {
+    const disk = this.read(zh);
+    const note = zh ? "演示磁盘修改" : "Demo disk edit";
+    return this.replace(disk, disk.text + "\n// " + note + " " + (this.version + 1) + "\n");
+  }
+  async write(text: string, expectedVersion: string) {
+    const name = this.read().file.name;
+    if (name === "slow-save.ts") await new Promise(resolve => setTimeout(resolve, 1200));
+    const disk = this.read();
+    if (disk.file.version !== expectedVersion) return { saved: false, file: disk.file };
+    const file = this.replace(disk, text);
+    if (name === "lost-receipt.ts") {
+      this.interrupted = new PreviewReceiptLost();
+      throw this.interrupted;
+    }
+    return { saved: true, file };
+  }
+}
+
 /** Demo working-tree patches so the Git gutter and Diff view have something to show; other files read as clean. */
 export function previewFilePatch(path: string, zh = isZh()): string {
   const name = path.replaceAll("\\", "/");
@@ -46,6 +98,16 @@ export function previewFilePatch(path: string, zh = isZh()): string {
     ? [`diff --git a/${name} b/${name}`, `--- a/${name}`, `+++ b/${name}`, "@@ -5,4 +5,5 @@", " ## 文件窗口", " ", " - 文件树单击打开", " - 拖动标题栏停靠", "+- Ctrl / Cmd + S 保存文本", ""].join("\n")
     : [`diff --git a/${name} b/${name}`, `--- a/${name}`, `+++ b/${name}`, "@@ -5,4 +5,5 @@", " ## File windows", " ", " - Click a file in the tree to open", " - Drag the title bar to dock", "+- Ctrl / Cmd + S to save text", ""].join("\n");
   return "";
+}
+export function previewDiskDiff(file: Pick<WorkspaceFileInfo, "path" | "workspaceId">, zh: boolean):
+  { kind: "ready"; diff: GitDiffReadModel } | { kind: "failed"; cause: unknown } {
+  const { path, workspaceId } = file;
+  if (/(?:^|\/)oversize\.patch$/i.test(path)) return { kind: "failed", cause: { reason: "diffTooLarge" } };
+  const binary = /\.(?:png|jpg|pdf|xlsx|mp4)$/i.test(path);
+  const mode = /(?:^|\/)build\.sh$/i.test(path);
+  const truncated = /(?:^|\/)partial\.ts$/i.test(path);
+  const patch = mode ? "old mode 100644\nnew mode 100755\n" : previewFilePatch(truncated ? "main.ts" : path, zh);
+  return { kind: "ready", diff: { workspaceId, path, target: "working", patch, binary, truncated, revision: "demo" } };
 }
 export const PREVIEW_OFFICE_COMPONENT = { id: "office-preview" as const, status: "not-installed" as const, availableVersion: "26.8.2", downloadBytes: 350 * 1024 * 1024 };
 let officeInstalled = false;

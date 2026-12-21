@@ -335,7 +335,7 @@
    按 DOM 顺序后绘，会把向下弹出的 tip 盖住，看起来像 tip 半透明透出下一行。
    悬停/聚焦时把整行提到 z-index:1，气泡恢复盖在相邻行之上。 */
 .thread-row:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) { z-index: 1; }
-/* 会话行 ⋯ 菜单弹层（ThreadRowMenu portal 到 body）：比顶栏 crumb 弹层
+/* 会话行 ⋯ 菜单弹层（DirectoryRowMenu portal 到 body）：比顶栏 crumb 弹层
    （.menu 基础 min-width 240px）稍窄；定位与视口钳制由 JS 计算。 */
 .thread-row-popover { position: fixed; min-width: 208px; }
 /* Explorer 文件/目录行 ⋯ 菜单弹层（FileRowMenu portal 到 body）：

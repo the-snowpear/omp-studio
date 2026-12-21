@@ -1,7 +1,7 @@
 import type { ChatSystemPromptConfig, RichText, RichTextAtom, RichTextPart, SessionKind } from "@omp-studio/studio-protocol";
 import type { ConversationSubmission, PromptTextInput } from "@omp-studio/client-contract";
 import type { DraftSessionPreset } from "../conversationWorkspace/model";
-import { flattenRichText, localizedAtomChipLabel } from "./richTextAdapter";
+import { flattenRichText, localizedAtomChipLabel } from "./richText";
 import { sessionReferenceLabel } from "./sessionReference";
 import { defaultImageChipLabel, normalizeDoc, serializeDoc, snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import type { ComposerChip, ComposerDoc, ComposerNode, ComposerSnapshot, ImageMimeType, PromptImage } from "./types";

@@ -51,6 +51,35 @@ test("renderer navigation cancels a pending deployment confirmation and preserve
   f.ipc.dispose();
 });
 
+test("remote IPC distinguishes an oversized unsent write from a rejection and a lost response", async t => {
+  const toClient = new PassThrough(), toServer = new PassThrough();
+  const server = new RemotePeer(toServer, toClient);
+  const transport = new SshRemoteTransport(new RemotePeer(toClient, toServer));
+  const f = fixture({
+    get: () => ({ transport }), assertWritable: () => {},
+    onEvent: () => () => {}, onChanged: () => () => {},
+  } as unknown as RemoteConnectionManager);
+  t.after(async () => { f.ipc.dispose(); await transport.close(); server.close(); });
+
+  let writes = 0;
+  server.handle(async () => {
+    if (++writes === 1) throw new Error("rejected");
+    transport.peer.close(new Error("response lost"));
+  });
+  const save = async (requestId: string, text: string) => structuredClone(await f.invoke(REMOTE_CHANNELS.command, "target", {
+    commandName: "workspace.file.writeText", requestId, idempotencyKey: requestId,
+    input: { workspaceId: "project", path: "notes.txt", expectedVersion: "v1", text, encoding: "utf8", bom: false, lineEnding: "lf" },
+  }));
+
+  // Quotes double in the wire JSON. The payload fits the editor, but the full frame exceeds 16 MiB.
+  const oversized = await save("too-large", '"'.repeat(8 * 1024 * 1024));
+  assert.equal(writes, 0);
+  assert.partialDeepStrictEqual(oversized, { ok: false, error: { code: "INVALID_ARGUMENT", reason: "fileFrameTooLarge" } });
+  assert.partialDeepStrictEqual(await save("rejected", "one"), { ok: false, error: { code: "UNAVAILABLE" } });
+  assert.partialDeepStrictEqual(await save("lost", "two"), { ok: false, error: { code: "OUTCOME_UNKNOWN" } });
+  assert.equal(writes, 2);
+});
+
 test("remote IPC persists named projects and follows successful workspace receipts", { timeout: 10_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), "omp-remote-ipc-"));
   const toClient = new PassThrough(), toServer = new PassThrough();

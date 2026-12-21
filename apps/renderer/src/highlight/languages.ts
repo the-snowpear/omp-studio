@@ -1,5 +1,5 @@
 // Keep the grammar list independent so Rollup can remove all worker-only imports from the renderer.
-const grammars = [
+export const grammars = [
   "bat", "c", "cmake", "cpp", "csharp", "css", "csv", "dart", "diff",
   "docker", "elixir", "fish", "gdscript", "go", "graphql", "haskell", "html", "ini",
   "java", "javascript", "json", "json5", "jsonc", "jsx", "kotlin", "latex", "less",
@@ -72,7 +72,7 @@ export const languageLoaders = {
   "zig": () => import("@shikijs/langs/zig"),
 } as const satisfies Record<Grammar, () => Promise<unknown>>;
 
-const aliases: Readonly<Record<string, Grammar>> = {
+export const aliases: Readonly<Record<string, Grammar>> = {
   ts: "typescript", mts: "typescript", cts: "typescript", typescriptreact: "tsx",
   js: "javascript", mjs: "javascript", cjs: "javascript", javascriptreact: "jsx", node: "javascript", bun: "javascript",
   py: "python", pyi: "python", pyw: "python", sh: "shellscript", shell: "shellscript", bash: "shellscript", zsh: "shellscript",
@@ -82,7 +82,7 @@ const aliases: Readonly<Record<string, Grammar>> = {
   htm: "html", svg: "xml", plist: "xml", csproj: "xml", props: "xml", targets: "xml", xhtml: "html",
   jsonl: "json", cfg: "ini", conf: "ini", properties: "ini", env: "ini",
   kt: "kotlin", kts: "kotlin", rb: "ruby", erb: "ruby", gemspec: "ruby", gql: "graphql",
-  wat: "wasm", wast: "wasm", patch: "diff", sass: "scss", m: "objective-c", objc: "objective-c",
+  wat: "wasm", wast: "wasm", patch: "diff", sass: "scss", objc: "objective-c",
   objectivec: "objective-c", mm: "objective-cpp", pl: "perl", pm: "perl", gradle: "java",
   makefile: "make", dockerfile: "docker", vbnet: "vb", tf: "terraform", ex: "elixir", hs: "haskell",
 };

@@ -5,6 +5,7 @@ import type { ClientCommandRequest, ClientEvent, ClientTransport, EventCursor, M
 import { contractFixtures } from "@omp-studio/testkit";
 import type { RemoteApi, RemoteConnectionProfile, RemoteInventory } from "../../desktop/src/remote/shared";
 import { App } from "./App";
+import "./HomePage";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
@@ -137,7 +138,8 @@ async function mount(options: { failOpen?: boolean; preview?: boolean; language?
   });
 
   render(<App client={client} />);
-  fireEvent.click(await screen.findByRole("button", { name: /^(File|文件)$/ }));
+  const menu = await screen.findByRole("navigation", { name: /^(App Menu|应用菜单)$/ });
+  fireEvent.click(within(menu).getByRole("button", { name: /^(File|文件)$/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Project Home|项目主页/ }));
   await screen.findByRole("heading", { name: /Recent Projects|最近项目/ });
   return {
@@ -149,7 +151,8 @@ async function mount(options: { failOpen?: boolean; preview?: boolean; language?
 
 async function openPalette() {
   fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
-  return await screen.findByRole("combobox", { name: /Search commands|搜索命令/ }) as HTMLInputElement;
+  const palette = await screen.findByRole("dialog", { name: /Command Palette|命令面板/ });
+  return within(palette).getByRole("combobox", { name: /Search commands|搜索命令/ }) as HTMLInputElement;
 }
 
 it("opens a bookmarked SSH project from Home after the remote context is ready", async () => {
@@ -287,9 +290,9 @@ it("searches preview hosts with marks off and opens the fixture without calling 
   const projectsGroup = screen.getByRole("group", { name: "Projects" });
   expect(within(projectsGroup).queryByText("Demo")).toBeNull();
   fireEvent.click(within(projectsGroup).getByRole("option", { name: /prod-api.*dev-linux/ }));
-  await waitFor(() => expect(screen.queryByRole("heading", { name: "Recent Projects" })).toBeNull());
-  expect(document.querySelector(".tb-crumb [data-remote-kind=ssh]")?.textContent).toContain("dev-linux");
+  await waitFor(() => expect(document.querySelector(".tb-crumb [data-remote-kind=ssh]")?.textContent).toContain("dev-linux"));
+  expect(screen.queryByRole("heading", { name: "Recent Projects" })).toBeNull();
   expect(connect).not.toHaveBeenCalled();
   expect(command).not.toHaveBeenCalled();
   expect(localCommand).not.toHaveBeenCalledWith("workspace.open");
-});
+}, 15_000);

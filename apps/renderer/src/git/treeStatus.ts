@@ -10,7 +10,6 @@
  */
 
 import type { GitFileChange } from "@omp-studio/client-contract";
-import { isZh } from "../i18n";
 import { workspacePathForRepositoryFile } from "./workspacePaths";
 
 export type TreeGitStatus = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
@@ -55,32 +54,12 @@ export function buildGitStatusLookup(changes: ReadonlyArray<GitFileChange>, work
   return lookup;
 }
 
-export interface GitStatusMeta {
-  readonly letter: string;
-  readonly className: string;
-  readonly label: string;
-}
-
-const STATUS_LABELS: Readonly<Record<TreeGitStatus, readonly [string, string]>> = {
-  modified: ["已修改", "Modified"],
-  added: ["已暂存新增", "Staged addition"],
-  deleted: ["已删除", "Deleted"],
-  renamed: ["已重命名", "Renamed"],
-  untracked: ["未跟踪", "Untracked"],
-  conflicted: ["存在冲突", "Conflicted"],
-};
-
-export function gitStatusLabel(status: TreeGitStatus, zh = isZh()): string {
-  const pair = STATUS_LABELS[status];
-  return zh ? pair[0] : pair[1];
-}
-
-/** Trailing status letter + filename color dual channel (WCAG color-not-only). */
-export const GIT_STATUS_META: Readonly<Record<TreeGitStatus, GitStatusMeta>> = {
-  modified: { letter: "M", className: "m", get label() { return gitStatusLabel("modified"); } },
-  added: { letter: "A", className: "a", get label() { return gitStatusLabel("added"); } },
-  deleted: { letter: "D", className: "d", get label() { return gitStatusLabel("deleted"); } },
-  renamed: { letter: "R", className: "r", get label() { return gitStatusLabel("renamed"); } },
-  untracked: { letter: "U", className: "u", get label() { return gitStatusLabel("untracked"); } },
-  conflicted: { letter: "!", className: "x", get label() { return gitStatusLabel("conflicted"); } },
-};
+/** Color and accessible text describe the same consolidated status. */
+export const GIT_STATUS_META = {
+  modified: { letter: "M", className: "m", zh: "已修改", en: "Modified" },
+  added: { letter: "A", className: "a", zh: "已暂存新增", en: "Staged addition" },
+  deleted: { letter: "D", className: "d", zh: "已删除", en: "Deleted" },
+  renamed: { letter: "R", className: "r", zh: "已重命名", en: "Renamed" },
+  untracked: { letter: "U", className: "u", zh: "未跟踪", en: "Untracked" },
+  conflicted: { letter: "!", className: "x", zh: "存在冲突", en: "Conflicted" },
+} as const satisfies Record<TreeGitStatus, { letter: string; className: string; zh: string; en: string }>;

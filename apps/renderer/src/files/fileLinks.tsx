@@ -9,7 +9,7 @@ import { OmpResourceChip } from "../content/inline/OmpResourceChip";
 import { isResourceCitation } from "../content/resourceRoutes";
 import type { FileViewerActions } from "./fileActions";
 import { FileLinkContextMenu } from "./FileLinkMenu";
-import { parseFileReference, relativeFileReference, type FileReference } from "./fileTypes";
+import { parseFileReference, relativeFileReference, type FileReference } from "./references";
 import { hasPathResolver, peekFilePathKind, resolvePathOnOpen, useFilePathKind } from "./pathResolution";
 
 /** `rect`: open a new file window floating there (workbench coordinates), e.g. where an Explorer row was dropped. */
@@ -77,6 +77,8 @@ export function useToolFileLink({
   path,
   line,
   column,
+  endLine,
+  endColumn,
   allowDirectory = false,
   probe = true,
   defaultRegion = "right",
@@ -84,6 +86,8 @@ export function useToolFileLink({
   path: string | undefined;
   line?: number | undefined;
   column?: number | undefined;
+  endLine?: number | undefined;
+  endColumn?: number | undefined;
   allowDirectory?: boolean | undefined;
   probe?: boolean | undefined;
   defaultRegion?: "right" | "float" | undefined;
@@ -143,6 +147,8 @@ export function useToolFileLink({
           path: cleanPath,
           ...(line !== undefined ? { line } : {}),
           ...(column !== undefined ? { column } : {}),
+          ...(endLine !== undefined ? { endLine } : {}),
+          ...(endColumn !== undefined ? { endColumn } : {}),
           ...(workspaceId === undefined ? {} : { workspaceId }),
           targetId,
           ...(system ? { source: "system" } : {}),
@@ -153,7 +159,7 @@ export function useToolFileLink({
     } finally {
       setOpening(false);
     }
-  }, [cleanPath, column, defaultRegion, kind, line, openBrowser, openFile, openable, opening, owner, preview, system, target, targetId, workspaceId]);
+  }, [cleanPath, column, endLine, endColumn, defaultRegion, kind, line, openBrowser, openFile, openable, opening, owner, preview, system, target, targetId, workspaceId]);
 
   const onContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     if (!openable) return;
@@ -174,6 +180,7 @@ export function useToolFileLink({
         name: fileDisplayName(cleanPath),
         kind: kind === "directory" ? "directory" : kind === "deferred" ? "deferred" : "file",
         ...(line !== undefined ? { line } : {}),
+        ...(endLine !== undefined ? { endLine } : {}),
         system,
         workspaceId: workspaceId || undefined,
         targetId,
@@ -264,6 +271,7 @@ export function FileLink({ href, children, inline = false }: { href: string; chi
           name: fileDisplayName(path),
           kind: kind === "directory" ? "directory" : kind === "deferred" ? "deferred" : "file",
           ...(reference.line !== undefined ? { line: reference.line } : {}),
+          ...(reference.endLine !== undefined ? { endLine: reference.endLine } : {}),
           system,
           workspaceId: workspaceId || undefined,
           targetId,

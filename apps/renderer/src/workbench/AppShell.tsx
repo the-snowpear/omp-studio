@@ -20,7 +20,7 @@ import { useDockSelector, useDockEngine } from "../dock/DockContext";
 import { useDockMeters } from "../dock/panelMeters";
 import { DockViewMenu } from "../dock/DockMenus";
 import { locatePanel } from "../dock/model";
-import { type DockScope, type PanelId } from "../dock/types";
+import type { DockRegionId, DockScope, PanelId } from "../dock/types";
 import { DeferredPanel } from "../DeferredPanel";
 import { useModelConnection } from "../models/useModelConnection";
 import { useExecutionTarget, useExecutionTargets, useTargetMemory } from "../workspaces/ExecutionTargets";
@@ -41,7 +41,7 @@ import { MoveProjectDialog } from "./MoveProjectDialog";
 import { applyTypography } from "../settings/typography";
 import { useWorkbenchLayout } from "../layout/useWorkbenchLayout";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
-import { layoutPanelForRegion, type DockRegion } from "../layout/workbenchLayout";
+import { layoutPanelForRegion } from "../layout/workbenchLayout";
 import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
 import type { CommandName, CommandInput, CommandResult, OperatorInvokeOutcome, OutboxEntry, SessionHistoryBranchSummary, SessionHistoryEntry, SessionHistoryReadModel, SessionId, StudioClient, ThreadId, StudioRuntimeSettingKey, StudioRuntimeSettingValue, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import type { ApprovalMode, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
@@ -131,7 +131,6 @@ import { AppSidebar, SidebarFilesPanels } from "../sidebar/AppSidebar";
 import { AppTopbar } from "./AppTopbar";
 import { WorkbenchCanvas } from "./WorkbenchCanvas";
 import { launchDraftWorktree, WorktreeCancelled, type DraftWorktreeChoice } from "../workspaces/draftWorktreeLaunch";
-import { clampBottomHeight } from "./BottomPanelChrome";
 import { useSessionRename } from "../history/useSessionRename";
 import { bestSessionHistoryEntry, sessionHistoryEntryWithPatch, type SessionHistoryMetadataPatch } from "./historyMetadataSync";
 import { DeleteSessionDialog } from "../history/DeleteSessionDialog";
@@ -777,7 +776,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
      机制：可见 → 抢优先级；不可见 → 只释放它自己那一个。 */
   useEffect(() => {
     const region = (event: Event) => {
-      const detail = (event as CustomEvent<{ region?: DockRegion; visible?: boolean }>).detail;
+      const detail = (event as CustomEvent<{ region?: DockRegionId; visible?: boolean }>).detail;
       if (detail === undefined || detail.region === undefined) return;
       if (mdi && detail.region === "left") mdi.store.shared({ sidebarVisible: detail.visible === true });
       const panel = layoutPanelForRegion(detail.region);
@@ -3007,9 +3006,13 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
 
   // Explorer 文件「更多」菜单：本机编辑器清单只在真实 workspace 且桌面 chrome 可用时拉取一次。
   const { fileOpeners, fileShellUnavailable, runFileShellAction } = useWorkspaceFileActions({ workspace: realActiveWorkspace, remote: executionTarget.kind === "local" ? false : executionTarget.kind, targetId: executionTarget.id, onNotice: setShellNotice, onOpenDisassembler: absolute => { setCapIntent("disassembler", absolute); setCapNonce(value => value + 1); go("capabilities"); } });
-  // File windows reuse the Explorer shell actions and the Composer capsule chain; a line range follows the capsule as plain text.
+  const contextOwner = JSON.stringify([executionTarget.id, realActiveWorkspace?.workspaceId, mdi?.document.id,
+    composerDraftOwner, activeComposerOwner, previewMode.preview]);
+  const contextRef = useRef(contextOwner);
+  useLayoutEffect(() => { contextRef.current = contextOwner; }, [contextOwner]);
   const fileViewerActions: FileViewerActions = {
-    contextWorkspaceId: realActiveWorkspace?.workspaceId,
+    destination: () => composerRef.current ? { owner: contextOwner, title: threadTitle,
+      targetId: executionTarget.id, workspaceId: realActiveWorkspace?.workspaceId } : undefined,
     openers: fileOpeners,
     runShell: runFileShellAction,
     openProjectPath: async (path, targetId) => {
@@ -3031,20 +3034,13 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       dock.store.dispatch({ type: "open", panel: "files" });
       revealWorkspaceFile(mdi?.document.id ?? "standalone", executionTarget.id, workspaceId, path);
     },
-    addContext: ({ path, label, lines }) => {
+    addContext: async (input, current = () => true) => {
       const composer = composerRef.current;
-      if (!composer) return;
-      const id = `file-context-${createDraftId()}`;
-      composer.insertChip({ id, kind: /\.(png|jpe?g|gif|webp)$/iu.test(path) ? "image" : "file", label, path });
-      if (lines) {
-        const snapshot = composer.getSnapshot(), nodes = [...snapshot.doc.nodes];
-        const index = nodes.findIndex((node) => node.type === "chip" && node.chip.id === id);
-        if (index >= 0) {
-          nodes.splice(index + 1, 0, { type: "text", value: ` L${lines[0]}${lines[1] === lines[0] ? "" : `-L${lines[1]}`} ` });
-          composer.setSnapshot({ ...snapshot, doc: { nodes } });
-        }
-      }
-      composer.focus();
+      if (!composer || !sessionCurrent() || !current()) return "cancelled";
+      if (input.targetId !== executionTarget.id) return "blocked";
+      const owns = () => contextRef.current === contextOwner && sessionCurrent() && current();
+      try { return await composer.insertFileContext(input, owns); }
+      catch { return "failed"; }
     },
   };
 
@@ -3962,7 +3958,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             bottomVisible={mdi ? bottomVisible : layout.bottomVisible}
             onBottomVisibleChange={changeBottomVisible}
             bottomHeight={bottomHeight}
-            onResizeBottom={(height) => setBottomHeight(clampBottomHeight(height))}
+            onResizeBottom={setBottomHeight}
             onRoute={go}
             onOpenChanges={() => { setSideTab("changes"); }}
             onOpenGit={() => { setSideTab("git"); }}

@@ -5,7 +5,7 @@ import { AppSelect } from "../AppSelect";
 import { useOptionalDock } from "../dock/DockContext";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { browserPagePanelId } from "../dock/types";
-import { resumeNativeBrowserObservation } from "./browserRevealContext";
+import { resumeNativeBrowserObservation } from "./useNativeBrowserObservation";
 import type { BrowserSession, BrowserSessionSnapshot } from "./browserSessions";
 import { splitAddress, type Copy } from "./BrowserToolbar";
 

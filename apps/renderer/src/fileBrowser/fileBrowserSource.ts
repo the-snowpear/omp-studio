@@ -1,8 +1,8 @@
 import type { StudioClient, SystemFileMutationResult } from "@omp-studio/client-contract";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import type { FileOpenIntent } from "../files/fileLinks";
-import { fileKind } from "../files/fileTypes";
-import { COMPUTER, driveDisplayName, samePath, within, type FileBrowserSource, type FsEntry, type FsPlaces, type FsPeek } from "./model";
+import { fileKind } from "../files/formats";
+import { COMPUTER, computerDirectory, samePath, within, type FileBrowserSource, type FsEntry, type FsPlaces, type FsPeek } from "./model";
 
 export function systemFileReference(entry: FsEntry): FileOpenIntent {
   return entry.workspace ? { workspaceId: entry.workspace.workspaceId, path: entry.workspace.relativePath }
@@ -64,10 +64,7 @@ export function createHostFileBrowserSource(options: {
     async places() { try { return await loadPlaces(); } catch (error) { return report(error); } },
     async list(path, showHidden = false) {
       try {
-        if (path === COMPUTER) {
-          const value = await loadPlaces();
-          return { path, entries: value.drives.map(drive => ({ name: driveDisplayName(drive, value.separator), path: drive.path, type: "dir" as const, denied: !drive.ready })) };
-        }
+        if (path === COMPUTER) return computerDirectory(await loadPlaces());
         const directory = await (await options.client()).query("fs.list", { path, showHidden });
         const workspace = directory.workspace, project = workspace && projectRows.find(item => item.workspaceId === workspace.workspaceId);
         return { path: directory.path, truncated: directory.truncated,
@@ -82,17 +79,19 @@ export function createHostFileBrowserSource(options: {
         };
       } catch (error) { return report(error); }
     },
-    async peek(entry): Promise<FsPeek> {
+    async peek(entry, signal): Promise<FsPeek> {
       const client = await options.client();
-      if (fileKind(entry.path) === "image" && globalThis.ompStudioChrome?.files) {
+      signal?.throwIfAborted();
+      const kind = fileKind(entry.path);
+      if (kind === "image" && globalThis.ompStudioChrome?.files) {
         const api = globalThis.ompStudioChrome.files;
         const resource = await api.open({ targetId: options.targetId, workspaceId: "", path: entry.path, source: "system" });
         return { image: resource.url, release: () => { void api.release(resource.id); } };
       }
-      if (!["text", "markdown"].includes(fileKind(entry.path))) return {};
-      const file = await client.query("fs.file.inspect", { path: entry.path });
+      if (kind !== "text" && kind !== "markdown") return {};
+      const file = await client.query("fs.file.inspect", { path: entry.path }, signal);
       if (!file.size) return { text: "" };
-      const chunk = await client.query("fs.file.readChunk", { path: file.path, version: file.version, offset: 0, length: Math.min(file.size, 16 * 1024) });
+      const chunk = await client.query("fs.file.readChunk", { path: file.path, version: file.version, offset: 0, length: Math.min(file.size, 16 * 1024) }, signal);
       const bytes = Uint8Array.from(atob(chunk.data), char => char.charCodeAt(0));
       const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" : bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
       if (encoding === "utf-8" && bytes.includes(0)) return {};

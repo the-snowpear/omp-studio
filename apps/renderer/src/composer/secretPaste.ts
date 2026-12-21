@@ -1,6 +1,6 @@
 import type { RichTextPart } from "@omp-studio/studio-protocol";
 import { fileToPromptImage } from "./ingest";
-import { flattenRichText } from "./richTextAdapter";
+import { flattenRichText } from "./richText";
 import type { RichPaste } from "./richPaste";
 import type { PromptImage } from "./types";
 

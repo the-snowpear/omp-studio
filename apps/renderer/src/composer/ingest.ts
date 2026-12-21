@@ -1,4 +1,4 @@
-import { clipboardRichText } from "./richTextAdapter";
+import { clipboardRichText } from "./richText";
 import type { IconName } from "../icons";
 import type { ComposerChip, ComposerChipKind, PromptImage } from "./types";
 import { isImageMimeType } from "./types";

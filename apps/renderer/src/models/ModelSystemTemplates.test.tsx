@@ -26,7 +26,7 @@ it("shows the native applied source and content instead of expanding Jinja clien
 it("saves one config.yml association with its native version rather than a models.yml override", async () => {
   const commands: Record<string, unknown> = {};
   const query = vi.fn(async () => list);
-  const command = vi.fn(async (kind: string, input: { pattern: string; file: string }) => {
+  const command = vi.fn(async (_kind: string, input: { pattern: string; file: string }) => {
     commands.write = { status: "completed", result: { ...list, version: "config-v2", bindings: [{ ...list.bindings[0], pattern: input.pattern, file: input.file }] } };
     return { requestId: "write" };
   });

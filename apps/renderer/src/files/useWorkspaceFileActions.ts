@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { WorkspaceListReadModel } from "@omp-studio/client-contract";
-import type { FileMenuAction, FileMenuTarget, FileOpenerOption } from "../menus";
+import type { FileOpener, WorkspaceFileActionResult } from "../../../desktop/src/workspace-shell-shared";
+import type { FileMenuAction, FileMenuTarget } from "../menus";
 import { useI18n } from "../i18n";
 import type { IconName } from "../icons";
 import { PLATFORM } from "../platform";
@@ -11,7 +12,7 @@ export function useWorkspaceFileActions({ workspace, remote, targetId, onNotice,
 }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const [fileOpeners, setFileOpeners] = useState<ReadonlyArray<FileOpenerOption>>([]);
+  const [fileOpeners, setFileOpeners] = useState<ReadonlyArray<FileOpener>>([]);
   useEffect(() => {
     const activeWorkspace = workspace;
     const list = globalThis.ompStudioChrome?.listFileOpeners;
@@ -89,7 +90,7 @@ export function useWorkspaceFileActions({ workspace, remote, targetId, onNotice,
     if (action.type === "openWith") {
       const openWith = desktop?.openFileWith;
       if (openWith === undefined) return;
-      run(() => openWith({ ...input, openerId: action.openerId as "vscode" | "cursor" | "windsurf" | "choose" }), zh ? `已用所选程序打开 ${target.name}` : `Opened ${target.name} with selected app`);
+      run(() => openWith({ ...input, openerId: action.openerId }), zh ? `已用所选程序打开 ${target.name}` : `Opened ${target.name} with selected app`);
       return;
     }
     if (action.type === "reveal") {

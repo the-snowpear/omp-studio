@@ -143,7 +143,7 @@ describe("local resource workspace", () => {
 
   it.each(["session", "client", "preview"])("isolates a late local open when the %s changes", async change => {
     const stale = deferred<unknown>();
-    const first = clientWith((kind, input) => kind === "resource.local.list" ? { files: FILES, truncated: false } : stale.promise);
+    const first = clientWith(kind => kind === "resource.local.list" ? { files: FILES, truncated: false } : stale.promise);
     const second = clientWith();
     const view = render(surface(first, "first", false, true));
     await waitFor(() => expect(first.command).toHaveBeenCalledWith("resource.local.open", expect.anything()));

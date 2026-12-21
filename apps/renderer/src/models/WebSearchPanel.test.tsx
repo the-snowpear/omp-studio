@@ -21,7 +21,7 @@ function runtimeClient() {
   const results = new Map<string, unknown>();
   let sequence = 0;
   const query = vi.fn(async () => ({ capabilities: [{ id: "search.credentials.list", grade: "stable" }] }));
-  const command = vi.fn(async (name: string, input: Record<string, unknown>) => {
+  const command = vi.fn(async (name: string) => {
     const requestId = ("test-" + ++sequence) as CommandRequestId;
     if (name === "search.credentials.set") state = { ...state, source: "api_key", credentials: [{ id: 42, label: "API key #42", type: "api_key" }] };
     if (name === "search.credentials.remove") state = { ...state, source: "env", credentials: [] };

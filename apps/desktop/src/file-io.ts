@@ -19,20 +19,24 @@ export const fileMime = (path: string) => MIME[extname(path).slice(1).toLowerCas
 const versionOf = (info: { size: number; mtimeMs: number; ctimeMs: number; ino: number }) => `${info.size}:${info.mtimeMs}:${info.ctimeMs}:${info.ino}`;
 
 /** Callers own path resolution and containment; both file services share formats and conflicts. */
-export async function inspectFile(target: string): Promise<SystemFileInfo> {
+export async function inspectFile(target: string, signal?: AbortSignal): Promise<SystemFileInfo> {
+  signal?.throwIfAborted();
   const info = await lstat(target);
   if (!info.isFile()) throw new Error(desktopText("此路径不是文件", "Path is not a file"));
   const writable = await access(target, constants.W_OK).then(() => true, () => false);
+  signal?.throwIfAborted();
   const identity = process.platform === "win32" ? target.toLowerCase() : target;
   return { path: target, id: createHash("sha256").update(identity).digest("hex"), name: basename(target), mime: fileMime(target), size: info.size, version: versionOf(info), writable };
 }
 
-export async function readFileText<F extends SystemFileInfo>(target: string, inspect: () => Promise<F>): Promise<Omit<SystemFileText, "file"> & { file: F }> {
+export async function readFileText<F extends SystemFileInfo>(target: string, inspect: () => Promise<F>, signal?: AbortSignal): Promise<Omit<SystemFileText, "file"> & { file: F }> {
+  signal?.throwIfAborted();
   const handle = await open(target, "r");
   try {
     const before = await handle.stat();
     if (before.size > EDITABLE_FILE_BYTES) throw new Error(desktopText("文件超过内置编辑器的 8 MiB 编辑范围，请下载或使用外部编辑器", "File exceeds the 8 MiB built-in editor limit; download it or use an external editor"));
-    const bytes = await handle.readFile();
+    const bytes = await handle.readFile(signal ? { signal } : {});
+    signal?.throwIfAborted();
     const encoding: FileEncoding = bytes[0] === 255 && bytes[1] === 254 ? "utf16le" : bytes[0] === 254 && bytes[1] === 255 ? "utf16be" : "utf8";
     const bom = encoding !== "utf8" || bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191;
     const body = bytes.subarray(bom ? encoding === "utf8" ? 3 : 2 : 0);
@@ -42,11 +46,14 @@ export async function readFileText<F extends SystemFileInfo>(target: string, ins
     catch { throw new Error(desktopText("当前支持 UTF-8 和带 BOM 的 UTF-16 文本；请使用外部编辑器转换编码", "Only UTF-8 and UTF-16 with BOM text are supported; use an external editor to convert the encoding")); }
     const file = await inspect();
     if (file.version !== versionOf(before)) throw new Error(desktopText("文件在读取时发生变化，请重新加载", "File changed while reading; reload and try again"));
-    return { file, text: text.replace(/\r\n/g, "\n"), encoding, bom, lineEnding: text.includes("\r\n") ? "crlf" : "lf" };
+    const crlf = text.includes("\r\n");
+    return { file, text: text.replace(/\r\n/g, "\n"), encoding, bom, lineEnding: crlf ? "crlf" : "lf",
+      ...(crlf && /(?:^|[^\r])\n/u.test(text) ? { mixedLineEndings: true } : {}) };
   } finally { await handle.close(); }
 }
 
-export async function readFileChunk(target: string, input: SystemFileChunkInput) {
+export async function readFileChunk(target: string, input: SystemFileChunkInput, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   if (!Number.isSafeInteger(input.offset) || input.offset < 0 || !Number.isSafeInteger(input.length) || input.length < 1 || input.length > FILE_CHUNK_BYTES) throw new Error("Invalid file range");
   const handle = await open(target, "r");
   try {
@@ -57,8 +64,10 @@ export async function readFileChunk(target: string, input: SystemFileChunkInput)
     const buffer = Buffer.allocUnsafe(remaining);
     let received = 0;
     while (received < remaining) {
+      signal?.throwIfAborted();
       const { bytesRead } = await handle.read(buffer, received, remaining - received, input.offset + received);
-      if (bytesRead === 0) break;
+      signal?.throwIfAborted();
+      if (bytesRead === 0) throw new Error(desktopText("文件读取中断，请重新加载", "File read interrupted. Reload and try again."));
       received += bytesRead;
     }
     return { data: buffer.subarray(0, received).toString("base64"), bytes: received };

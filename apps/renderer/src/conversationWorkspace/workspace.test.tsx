@@ -278,7 +278,8 @@ describe("conversation workspace", () => {
   });
   it("moves the same conversation between the original area, floating and native windows", () => {
     const store = new ConversationWorkspaceStore(null);
-    const first = store.open(a), second = store.open(b, "float");
+    const first = store.open(a);
+    store.open(b, "float");
     const document = store.documentFor(first);
     store.float(first, { x: 20, y: 30, width: 600, height: 450 });
     expect(store.getSnapshot().views.filter(view => view.placement === "main")).toHaveLength(0);

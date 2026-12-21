@@ -9,9 +9,8 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { createPreviewGithubSource, createPreviewGitLabSource } from "../preview/githubPreview";
 import { githubSource, gitlabSource, type GitHubSource } from "./githubSource";
 import { ForgeAvatar, ForgeChecks, ForgeCollection, ForgeLabels, ForgeStatusPill, forgeItemLook } from "./ForgeCollection";
-import type { ForgeProvider } from "./forgeTypes";
 import { useOptionalGitWorkspace } from "./GitWorkspaceContext";
-import type { GitOpenIntent } from "./GitWorkbench";
+import type { ForgeProvider, GitOpenIntent } from "./GitWorkbench";
 
 export function GitHubPanel({ client, workspaceId, kind, onReference, visible = true, intent, provider = "github" }: {
   client: StudioClient; workspaceId?: WorkspaceId; kind: ForgeItemKind; visible?: boolean; intent?: GitOpenIntent; provider?: ForgeProvider; onReference: (reference: GitHubReference) => void;

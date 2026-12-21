@@ -1,5 +1,5 @@
 import type { ComposerMentionItem, SessionKind, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
-import { parseSessionUri } from "./sessionReference";
+import { parseSessionUri } from "./sessionUri";
 import type { MentionCandidate, MentionScope } from "./types";
 
 export const MENTION_SCOPES = ["files", "models", "agents", "skills", "chat", "vcs", "int", "ssh", "secrets"] as const;

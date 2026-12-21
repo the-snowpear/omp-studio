@@ -1,3 +1,5 @@
+import type { DockRegionId } from "../dock/types";
+
 export const CONVERSATION_MIN_WIDTH = 560;
 export const LAYOUT_RESTORE_GAP = 32;
 export const SIDEBAR_LIMITS = { min: 200, max: 400, initial: 272 };
@@ -5,13 +7,11 @@ export const SIDE_PANEL_LIMITS = { min: 360, max: Infinity, initial: 480 };
 export const BOTTOM_PANEL_LIMITS = { min: 120, max: 480, initial: 240 };
 
 export type LayoutPanel = "sidebar" | "side" | "bottom";
-/** Dock regions as they appear in dock-engine's `omp:dock-region` event. */
-export type DockRegion = "left" | "rail" | "right" | "bottom";
 
 /** Dock region → layout panel that has to take the focus priority when the
  * region becomes visible. `rail` is not part of `fitWorkbench`: it floats beside
  * the conversation and must never be able to displace the side panel. */
-export function layoutPanelForRegion(region: DockRegion): LayoutPanel | null {
+export function layoutPanelForRegion(region: DockRegionId): LayoutPanel | null {
   if (region === "left") return "sidebar";
   if (region === "right") return "side";
   if (region === "bottom") return "bottom";

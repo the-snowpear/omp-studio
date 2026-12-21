@@ -6,9 +6,9 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { useWideLayout } from "../layout/useWideLayout";
 import { fileTypeOf, iconNameFor } from "../explorer-types";
-import { DiffDisplayMode } from "../conversation/ChangesPanel";
+import { DiffDisplayMode } from "../review/DiffLine";
 import { splitDisplayPath } from "../conversation/filePathMeta";
-import { GitPatch } from "./GitPatch";
+import { GitDiffBody } from "./GitDiffBody";
 
 import { buildGitGraphRows, GRAPH_COLORS, renderGraphRow, renderGraphThroughLanes, SWIMLANE_HEIGHT, SWIMLANE_WIDTH, type GraphRow } from "./gitGraphLayout";
 
@@ -64,13 +64,6 @@ function GraphLaneExtend({ row }: { readonly row: GraphRow }) {
   );
 }
 
-function patchLines(patch: string) {
-  return patch.split(/\r?\n/u).map((line, index) => {
-    const tone = line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : "";
-    return <div key={`${index}-${line}`} className={`dl ${tone}`}><span className="dm">{tone === "add" ? "+" : tone === "del" ? "−" : " "}</span><span className="lc">{line}</span></div>;
-  });
-}
-
 export function GitCommitGraph({
   model,
   loading,
@@ -82,6 +75,7 @@ export function GitCommitGraph({
   changesLoading,
   selectedPath,
   diff,
+  failure,
   onRefresh,
   onSelectCommit,
   onSelectFile,
@@ -101,6 +95,7 @@ export function GitCommitGraph({
   readonly changesLoading?: boolean;
   readonly selectedPath?: string;
   readonly diff?: GitCommitDiffReadModel;
+  readonly failure?: React.ReactNode;
   readonly onRefresh?: () => void;
   readonly onSelectCommit: (oid: string | undefined) => void;
   readonly onSelectFile: (path: string | undefined) => void;
@@ -164,7 +159,7 @@ export function GitCommitGraph({
                     ? t("git.outgoingChanges")
                     : row.kind === "incoming-changes"
                       ? t("git.incomingChanges")
-                      : row.subject}
+                      : row.commit?.subject}
                 </span>
               </button>
               {pills.length > 0 ? (
@@ -236,9 +231,10 @@ export function GitCommitGraph({
                     {changes.files.length === 0 ? <div className="empty" style={{ padding: 8 }}>{t("git.noFileChanges")}</div> : null}
                   </div>
                 ) : null}
-                {selectedPath && diff && diff.oid === row.id && diff.path === selectedPath ? (
+                {selectedPath && failure ? failure : selectedPath && diff && diff.oid === row.id && diff.path === selectedPath ? (
                   <div className="git-graph-diff">
-                    {diff.binary ? <div className="empty">Binary diff</div> : diff.patch.length === 0 ? <div className="empty">{t("git.noDiff")}</div> : patchLines(diff.patch)}
+                    <div className="diff-head-row">{zh ? "提交变更" : "Commit changes"} · {row.id.slice(0, 8)}</div>
+                    <GitDiffBody diff={diff} split={false} />
                     {diff.truncated ? <div className="tiny muted">{t("common.truncated")}</div> : null}
                   </div>
                 ) : null}
@@ -253,7 +249,7 @@ export function GitCommitGraph({
       ) : null}
     </div>
     {wide ? <CommitDetail row={rows.find((row) => row.id === selectedOid && row.commit !== undefined)} changes={changes} changesLoading={changesLoading}
-      selectedPath={selectedPath} diff={diff} onSelectFile={onSelectFile} onCopy={(oid) => void copyOid(oid)} fileLabel={fileLabel} /> : null}
+      selectedPath={selectedPath} diff={diff} failure={failure} onSelectFile={onSelectFile} onCopy={(oid) => void copyOid(oid)} fileLabel={fileLabel} /> : null}
     </div>
   );
 }
@@ -263,12 +259,13 @@ export function GitCommitGraph({
  * files it touched, and the chosen file's diff with line numbers. The same
  * reads as the inline details (`git.commit.changes` / `git.commit.diff`).
  */
-function CommitDetail({ row, changes, changesLoading, selectedPath, diff, onSelectFile, onCopy, fileLabel }: {
+function CommitDetail({ row, changes, changesLoading, selectedPath, diff, failure, onSelectFile, onCopy, fileLabel }: {
   readonly row: GraphRow | undefined;
   readonly changes: GitCommitChangesReadModel | undefined;
   readonly changesLoading: boolean | undefined;
   readonly selectedPath: string | undefined;
   readonly diff: GitCommitDiffReadModel | undefined;
+  readonly failure?: React.ReactNode;
   readonly onSelectFile: (path: string | undefined) => void;
   readonly onCopy: (oid: string) => void;
   readonly fileLabel: (file: GitCommitChangeRecord) => string;
@@ -323,14 +320,14 @@ function CommitDetail({ row, changes, changesLoading, selectedPath, diff, onSele
         </div> : null}
       </div>
       <div className="git-commit-diff">
-        {shownDiff ? <>
+        {selectedPath && failure ? failure : shownDiff ? <>
           <div className="diff-toolbar">
-            <Icon name="file-code" extra="sm" /><span className="mono small ellipsis">{shownDiff.path}</span>
+            <span className="chip gray xs">{resolvedLanguage === "zh" ? "提交变更" : "Commit changes"} · {row.id.slice(0, 8)}</span><span className="mono small ellipsis">{shownDiff.path}</span>
             {shownDiff.truncated ? <span className="chip gray xs">{t("common.truncated")}</span> : null}
             <span className="spacer" /><DiffDisplayMode split={split} onSplit={setSplit} />
           </div>
           <div className={`diff-scroll${split ? " diff-split" : ""}`}>
-            {shownDiff.binary ? <div className="empty">Binary diff</div> : shownDiff.patch.length === 0 ? <div className="empty">{t("git.noDiff")}</div> : <GitPatch patch={shownDiff.patch} split={split} />}
+            <GitDiffBody diff={shownDiff} split={split} />
           </div>
         </> : <div className="git-commit-placeholder"><Icon name="diff" /><p>{selectedPath ? t("git.readingDiff") : t("git.pickCommitFile")}</p></div>}
       </div>

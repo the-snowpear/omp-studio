@@ -3,7 +3,7 @@ import { Decoration, EditorView } from "@codemirror/view";
 import type { FileViewMode } from "../dock/types";
 import { FileModeSwitch } from "../files/FileHeader";
 import FileTextEditor, { type EditorController } from "../files/FileTextEditor";
-import { fileBadge, fileKind } from "../files/fileTypes";
+import { fileBadge, fileKind } from "../files/formats";
 import { useEditorDisplayPrefs } from "../files/filePreferences";
 import type { LogDisplay } from "../files/logDisplay";
 import { MARKDOWN_SPLIT_MIN_WIDTH, markdownModes, useMarkdownScroll } from "../files/markdownView";

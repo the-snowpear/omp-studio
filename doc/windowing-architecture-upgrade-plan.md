@@ -126,13 +126,13 @@ flowchart TD
      - 同一次提交中，新 `<DockSlot>` `useLayoutEffect` 挂载时直接从 `.dock-handoff-layer` 用 `moveBefore()` 接走并移除临时宽高（全程不进 `display: none`，滚动、焦点、iframe、WebGL/Canvas 零中断）；
      - 若微任务执行时仍无人认领（说明面板确实被隐藏），才执行 `rememberScroll(id)` 并移入 `hidden` 的 `.dock-parking-layer`。
 3. **5 处壳层耦合精确处理**：
-   - **`DockModalFocus` 双重修复（[DockRegions.tsx](file:///d:/Project/omp-studio/apps/renderer/src/dock/DockRegions.tsx#L979-L995)）**：
+   - **`DockModalFocus` 双重修复（[DockRegions.tsx](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/renderer/src/dock/DockRegions.tsx#L979-L995)）**：
      - 修复 L979：`frame()` 优先 `host.closest<HTMLElement>("[data-dock-modal]")`，查不到再回退 `doc.querySelector<HTMLElement>(\`[data-dock-modal][aria-owns="${host.id}"]\`)`；
      - 修复 L992：当 `frame()?.contains(host)` 为真时，`roots` 仅取 `[frame()]` 避免每个可聚焦控件被收集两遍，且此时 `WindowFrame` 不再写冗余 `aria-owns`。
    - **Chromium 嵌套滚动丢步**：将 `hosts.attachRailScroll()` 泛化为 `attachEmbeddedScroll()`，同时挂载到 `region === "rail"` 与 `region === "left"` 的 `.dock-card-list`。
-   - **`SidebarDockCards.tsx` 与 `AppSidebar.tsx`**：[SidebarDockCards.tsx](file:///d:/Project/omp-studio/apps/renderer/src/sidebar/SidebarDockCards.tsx#L29) / [L83](file:///d:/Project/omp-studio/apps/renderer/src/sidebar/SidebarDockCards.tsx#L83) 已天然兼容内嵌；左栏内嵌完成后，[AppSidebar.tsx](file:///d:/Project/omp-studio/apps/renderer/src/sidebar/AppSidebar.tsx#L195-L208) 底栏动画轮询可移除 `dockHosts?.flush()`，仅保留 `pinDrawer()`。
+   - **`SidebarDockCards.tsx` 与 `AppSidebar.tsx`**：[SidebarDockCards.tsx](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/renderer/src/sidebar/SidebarDockCards.tsx#L29) / [L83](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/renderer/src/sidebar/SidebarDockCards.tsx#L83) 已天然兼容内嵌；左栏内嵌完成后，[AppSidebar.tsx](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/renderer/src/sidebar/AppSidebar.tsx#L195-L208) 底栏动画轮询可移除 `dockHosts?.flush()`，仅保留 `pinDrawer()`。
    - **跨文档 `NativeFloat` 内嵌与完整回收**：保留 `host.element.ownerDocument === doc` 守卫（跨文档走 `append()`）；面板进入子窗后直接内嵌于子窗 `<DockSlot>`，并为子窗维护轻量 `.dock-parking-layer` 承载子窗多标签浮窗的隐藏标签；在子窗关闭/收回主窗（`dispose()`）时，务必将子窗槽位与子窗停车层中的全部宿主完整迁回主文档，避免随子窗销毁丢实例。
-   - **Containing Block 铁律**：静态浮窗（`.dock-float`）**绝不**常驻 `transform`、`will-change: transform` 或 `contain: paint/layout/strict`（避免破坏 [AppSelect.tsx](file:///d:/Project/omp-studio/apps/renderer/src/AppSelect.tsx#L116-L131) 与 CodeMirror Tooltip 的 `position: fixed` 包含块）；仅在活跃拖动帧动态设置 `transform` / `will-change`，落手/取消同步清空。
+   - **Containing Block 铁律**：静态浮窗（`.dock-float`）**绝不**常驻 `transform`、`will-change: transform` 或 `contain: paint/layout/strict`（避免破坏 [AppSelect.tsx](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/renderer/src/AppSelect.tsx#L116-L131) 与 CodeMirror Tooltip 的 `position: fixed` 包含块）；仅在活跃拖动帧动态设置 `transform` / `will-change`，落手/取消同步清空。
 
 ---
 
@@ -147,8 +147,8 @@ flowchart TD
 2. **无感消除重型面板冗余开销（保持实时重排）**：
    - **纯平移零重排**：得益于模块 A + B，拖动浮窗与 `LiveDragCarrier` 全程不改变面板宽高，因此 `TerminalPane`、`FileTextEditor`、`ConversationVirtualList` 与 `@container conversation-window` 在拖动期自然 0 次触发。
    - **`TerminalPane.tsx` 缩放期零视觉妥协优化**：保留每帧 rAF 对齐的 `host.fit?.fit()` 实时终端排版，但记录 `lastSize = { cols, rows }`，**仅当 `cols` 或 `rows` 实际变化时**才下发 `api.resize` IPC（并对连续变化的 PTY `api.resize` IPC 做轻度 ~32ms 尾合并，本地画布仍逐帧贴合无裁剪、无延迟）。
-   - **软件合成与低配分级**：维持既有 [apps/desktop/src/perf-profile.ts](file:///d:/Project/omp-studio/apps/desktop/src/perf-profile.ts) + [apps/renderer/src/perf/tiers.css](file:///d:/Project/omp-studio/apps/renderer/src/perf/tiers.css) 的 `L0–L3` 机器分级机制，绝不在 L0/L1 硬件加速机上擅自关模糊或关阴影。
-3. **严格对齐仓库动效门禁（[scripts/check-renderer-motion.mjs](file:///d:/Project/omp-studio/scripts/check-renderer-motion.mjs)）**：
+   - **软件合成与低配分级**：维持既有 [apps/desktop/src/perf-profile.ts](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/desktop/src/perf-profile.ts) + [apps/renderer/src/perf/tiers.css](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/renderer/src/perf/tiers.css) 的 `L0–L3` 机器分级机制，绝不在 L0/L1 硬件加速机上擅自关模糊或关阴影。
+3. **严格对齐仓库动效门禁（[scripts/check-renderer-motion.mjs](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/scripts/check-renderer-motion.mjs)）**：
    - 组件 CSS 禁止字面时长（`120ms` 等）、裸 `ease*`/`cubic-bezier()`、`transition: all` 与组件内 `prefers-reduced-motion`；允许 `transition: none`。
    - 所有新增过渡与 WAAPI 动画必须引用 `styles/tokens.css` 与 `src/motion.ts` 的 `MOTION_MS` / `MOTION_EASE`，且执行前必检 `motionReduced()`，用 WAAPI `onfinish`/`oncancel` 收尾而非依赖 `transitionend`。
 
@@ -158,24 +158,24 @@ flowchart TD
 
 #### D.1 独立弹出系统窗口（`NativeFloat`）三平台原生化与 IPC 瘦身
 1. **彻底消除 32ms IPC 回写风暴（P0 先行）**：
-   - 在 [apps/desktop/src/floating-windows.ts](file:///d:/Project/omp-studio/apps/desktop/src/floating-windows.ts#L98-L111) 中，将 32ms 节流改为 **250ms 尾防抖**（每次 `move` / `resize` 重置计时器，拖动期间零 IPC 回写主窗 Store），并在 `process.platform === "win32"` 时额外监听 `moved` / `resized` 提前立即 flush（注意：Linux 不支持 `moved`/`resized`，macOS 上 `moved` 是 `move` 别名故不可提前 flush）。
+   - 在 [apps/desktop/src/floating-windows.ts](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/desktop/src/floating-windows.ts#L98-L111) 中，将 32ms 节流改为 **250ms 尾防抖**（每次 `move` / `resize` 重置计时器，拖动期间零 IPC 回写主窗 Store），并在 `process.platform === "win32"` 时额外监听 `moved` / `resized` 提前立即 flush（注意：Linux 不支持 `moved`/`resized`，macOS 上 `moved` 是 `move` 别名故不可提前 flush）。
    - 在 `publish()` 中增加 `lastPublished`（`rect` + `minimized` + `maximized` + `visible`）相等去重，屏蔽 Windows 小数 DPI 缩放下移动窗口偶发的 ±1px 虚假 `resize` 抖动。`minimize` / `maximize` / `unmaximize` / `restore` / `show` / `hide` / `close` 仍立即同步。
-   - 在 [apps/renderer/src/dock/NativeFloat.tsx](file:///d:/Project/omp-studio/apps/renderer/src/dock/NativeFloat.tsx#L115) 对子窗 `view.addEventListener("resize", ...)` 补齐 rAF 合并。
+   - 在 [apps/renderer/src/dock/NativeFloat.tsx](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/renderer/src/dock/NativeFloat.tsx#L112-L117) 对子窗 `view.addEventListener("resize", ...)` 补齐 rAF 合并。
 2. **三平台原生边框与 Win11 DWM / Snap Layouts 升级（P1c 高优）**：
    - **主进程创建配置**：在 `apps/desktop/src/platform/window-chrome.ts` 抽象独立浮窗专用的 `floatWindowChromeOptions(platform, theme, env)`：
      - **Windows (`win32`)**：启用 `titleBarStyle: "hidden"` + `titleBarOverlay: { color, symbolColor, height: TITLEBAR_OVERLAY_HEIGHT }`（自动恢复 Win11 系统圆角、DWM 阴影与完整原生 Snap Layouts / 拖拽贴边吸附）。
      - **macOS (`darwin`)**：启用 `titleBarStyle: "hiddenInset"` + `trafficLightPosition`（复用 `TRAFFIC_LIGHT_POSITION`，恢复原生红绿灯与系统窗口阴影）。
      - **Linux (`linux`)**：按会话类型（X11 vs Wayland，`XDG_SESSION_TYPE` / `WAYLAND_DISPLAY`）自动探测——在无稳定服务端装饰/易丢失按钮的 Wayland 环境下优雅回退为 `frame: false` 自定义轻量三键（且不调用无效的 `alwaysOnTop` 报错）；在支持的 X11 桌面按能力启用。
-   - **显式契约通告**：扩展 [apps/desktop/src/floating-windows-shared.ts](file:///d:/Project/omp-studio/apps/desktop/src/floating-windows-shared.ts) 的 `FloatWindowTicket`，新增 `chrome: "native-hidden" | "frameless"` 字段，渲染层零猜测：
+   - **显式契约通告**：扩展 [apps/desktop/src/floating-windows-shared.ts](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/desktop/src/floating-windows-shared.ts) 的 `FloatWindowTicket`，新增 `chrome: "native-hidden" | "frameless"` 字段，渲染层零猜测：
      - 当 `chrome === "native-hidden"` 时，`WindowFrame` 在原生子窗中自动隐藏自绘最小化/最大化/关闭三键；`.dock-native-float > .dock-float-titlebar` 高度对齐 `env(titlebar-area-height, 36px)`，标题栏空白区声明 `-webkit-app-region: drag`，按钮/标签/Pin 菜单声明 `-webkit-app-region: no-drag`；Windows 右侧按 `calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%))` 留出系统三键安全区，macOS 左侧为红绿灯留出安全内边距。
      - 当 `chrome === "frameless"`（如 Linux Wayland 回退）时，保留现有自绘控制按钮与拖窗行为。
-   - **主题与背景实时同步**：更新 [apps/desktop/src/main.ts](file:///d:/Project/omp-studio/apps/desktop/src/main.ts#L917) 的 `registerTitleBarOverlayIpc({ hasTitleBarOverlay })`，放行带原生 chrome 的浮动窗口 `WebContents`；当主窗切换深浅主题或壁纸着色时，主进程广播或同步调用 `applyTitleBarOverlay()` 刷新所有活跃原生浮窗的标题栏配色与背景色。
+   - **主题与背景实时同步**：更新 [apps/desktop/src/main.ts](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/desktop/src/main.ts#L917) 的 `registerTitleBarOverlayIpc({ hasTitleBarOverlay })`，放行带原生 chrome 的浮动窗口 `WebContents`；当主窗切换深浅主题或壁纸着色时，主进程广播或同步调用 `applyTitleBarOverlay()` 刷新所有活跃原生浮窗的标题栏配色与背景色。
 
 #### D.2 内置托管浏览器（`ManagedBrowserPane`）网页静帧平滑交接（P1c 高优）
 由于 Electron `WebContentsView` 是叠加在渲染器之上的原生跨进程视图，在高频拖动时异步 `setBounds` 必然落后于 DOM 动画帧。为落实 D7（拖动时看到网页画面而不退回图标占位卡）：
 1. **协议与 IPC 扩展**（严格遵循 `AGENTS.md`：只增最小必需接口，不做冗余校验器）：
-   - [packages/studio-protocol/src/contracts/managed-browser.ts](file:///d:/Project/omp-studio/packages/studio-protocol/src/contracts/managed-browser.ts)：在 `ManagedBrowserApi` 新增可选方法 `snapshot?(input: { sessionId: string; pageId: string }): Promise<string | null>`（返回轻量 JPEG Data URL 或 `null`）。
-   - [apps/desktop/src/managed-browser.ts](file:///d:/Project/omp-studio/apps/desktop/src/managed-browser.ts) & [apps/desktop/src/managed-browser-ipc.ts](file:///d:/Project/omp-studio/apps/desktop/src/managed-browser-ipc.ts) & [apps/desktop/src/chrome-api.ts](file:///d:/Project/omp-studio/apps/desktop/src/chrome-api.ts)：
+   - [packages/studio-protocol/src/contracts/managed-browser.ts](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/packages/studio-protocol/src/contracts/managed-browser.ts)：在 `ManagedBrowserApi` 新增可选方法 `snapshot?(input: { sessionId: string; pageId: string }): Promise<string | null>`（返回轻量 JPEG Data URL 或 `null`）。
+   - [apps/desktop/src/managed-browser.ts](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/desktop/src/managed-browser.ts) & [apps/desktop/src/managed-browser-ipc.ts](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/desktop/src/managed-browser-ipc.ts) & [apps/desktop/src/chrome-api.ts](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/desktop/src/chrome-api.ts)：
      - **严禁**调用现有的 `DesktopManagedBrowser.capture()`（其内部使用 `contents.debugger.attach("1.3")` 走 CDP，会与 DevTools/Agent 调试冲突且极慢）；
      - 改用原生轻量的 **`live.view.webContents.capturePage()`** + 缩放到视口逻辑尺寸 + `image.toJPEG(72)`，每活页在主进程维护**至多 1 张**有界缓存（在 `did-stop-loading` / 页面切入隐藏前 / 空闲节流时机低频刷新，页面关闭或释放时立即清除）；
      - 渲染层调用 `snapshot()` 时优先秒回缓存帧，若无缓存再触发一次异步 `capturePage()` 补回（绝不阻塞拖拽起手第一帧）。
@@ -201,7 +201,7 @@ flowchart TD
    - 解除 `DockProvider` 顶层对整个 `engine.store` 快照的 `useSyncExternalStore` 订阅与每帧 `JSON.stringify` `dynamicKey`；改为独立订阅动态面板注册集合的引用变化（受益于第二级 CoW），使普通浮窗移动、尺寸调整、焦点切换完全不触发 `DockProvider` 重渲染。
 4. **第四级（`useDockSelector` 终端消费者）**：
    - 在 `DockContext.tsx` 导出 `useDockSelector(selector, isEqual = Object.is)`（与已有 `useDockEngine()` 配合）；
-   - 将 [AppShell.tsx](file:///d:/Project/omp-studio/apps/renderer/src/workbench/AppShell.tsx#L238)（4,235 行）以及 `ToolWindowTabs`、`DockCard`、`DockGroupRegion` 等高频受波及组件从全量 `useDock()` 迁移至细粒度 `useDockSelector()`。
+   - 将 [AppShell.tsx](https://github.com/the-snowpear/omp-studio/blob/e001c9c7d117e6b08713ca8025a6d1eb4ba77b03/apps/renderer/src/workbench/AppShell.tsx#L239)（4,235 行）以及 `ToolWindowTabs`、`DockCard`、`DockGroupRegion` 等高频受波及组件从全量 `useDock()` 迁移至细粒度 `useDockSelector()`。
 
 ---
 

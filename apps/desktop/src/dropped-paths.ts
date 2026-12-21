@@ -13,8 +13,6 @@ import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 
 import type { DroppedPathKind, DroppedPathScope, ResolvedDroppedPath } from "./workspace-shell-shared.js";
 
-export type { DroppedPathKind, DroppedPathScope, ResolvedDroppedPath } from "./workspace-shell-shared.js";
-
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".svgz"]);
 
 function extnameLower(name: string): string {

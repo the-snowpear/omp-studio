@@ -14,7 +14,7 @@ import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useAppSettings, type ToolActivityDetail } from "../settings/appSettings";
 import { useI18n } from "../i18n";
 import { BatchChain, type ChainItem } from "./BatchChain";
-import { TruncationMark } from "./ToolBody";
+import { TruncationMark } from "./tools/primitives";
 import { ContentContinuation, MessagePreset, TruncatedBlockBar } from "../content";
 import { omittedFields as fieldsForBlock } from "./conversationViewModel";
 import { ContentView, UserContentView, type CopyRichMessage } from "../content";

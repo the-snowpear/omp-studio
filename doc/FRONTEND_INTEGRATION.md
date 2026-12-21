@@ -29,10 +29,10 @@
 
 现有基础已经提供：
 
-- [`packages/studio-protocol`](./packages/studio-protocol/)：权威协议类型、严格校验、canonical JSON 和长度前缀帧；
-- [`packages/studio-host`](./packages/studio-host/)：Runtime 解析与生命周期、Bridge client、状态投影、命令账本、交互所有权、PTY ticket、Session catalog；
-- [`packages/runtime-installer`](./packages/runtime-installer/)：签名校验、版本安装、激活、回滚和保留策略；
-- [`omp-patch`](./omp-patch/)：固定上游 OMP 及 Studio Runtime patch；
+- [`packages/studio-protocol`](../packages/studio-protocol/)：权威协议类型、严格校验、canonical JSON 和长度前缀帧；
+- [`packages/studio-host`](../packages/studio-host/)：Runtime 解析与生命周期、Bridge client、状态投影、命令账本、交互所有权、PTY ticket、Session catalog；
+- [`packages/runtime-installer`](../packages/runtime-installer/)：签名校验、版本安装、激活、回滚和保留策略；
+- [`omp-patch`](../omp-patch/)：固定上游 OMP 及 Studio Runtime patch；
 - 早期 `ui_reference/ver1`：由 mock 数据驱动的原生 JavaScript SPA 原型，已不随仓库分发。
 
 当前缺少：

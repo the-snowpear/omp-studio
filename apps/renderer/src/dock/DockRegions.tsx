@@ -831,7 +831,7 @@ export function DockRailToggle() {
     onClick={() => transition({ type: "region", region: "rail", visible: !visible }, visible ? "hidden" : layout.rail.lastMode)}><Icon name="tool-list" /></button>;
 }
 
-export function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { group: DockFloat; bounds: DockRect; order: number; nativeKey?: string }) {
+function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { group: DockFloat; bounds: DockRect; order: number; nativeKey?: string }) {
   const { document, window } = useConversationDom();
   const drag = useDockDrag();
   const { store, definitions, hosts, conversationTitle } = useDockEngine();
@@ -1019,7 +1019,11 @@ export function DockFloatingLayer() {
     const managed = store.windowManager?.get(store.windowId(group.id));
     if (managed?.content.kind === "conversation") return null;
     if (managed && managed.placement !== "native" && !store.windowManager!.visible(managed)) return null;
-    if (isNativeFloat(group) && globalThis.ompStudioChrome?.prepareFloatWindow) return <NativeFloat key={`${preview}:${group.id}`} group={group} namespace={preview ? "preview" : "real"} onError={message => setError(`${t("dockPin.failed")}：${message}`)} />;
+    if (isNativeFloat(group) && globalThis.ompStudioChrome?.prepareFloatWindow) return (
+      <NativeFloat key={`${preview}:${group.id}`} group={group} namespace={preview ? "preview" : "real"} onError={message => setError(`${t("dockPin.failed")}：${message}`)}>
+        {({ bounds, key }) => <FloatWindow group={group} order={0} bounds={bounds} nativeKey={key} />}
+      </NativeFloat>
+    );
     return bounds && !group.minimized ? <FloatWindow key={group.id} group={group} order={order} bounds={bounds} /> : null;
   })}
     {!!minimizedPins.length && <div className="dock-pinned-capsules" role="group" aria-label={t("dockPin.minimized")}>{minimizedPins.map(group => <MinimizedCapsule key={group.id} owner={store.windowManager ?? store} capsuleId={`pin:${preview}:${group.id}`} locked={preferences.locked} onClick={() => store.dispatch({ type: "open", panel: group.active })}><Icon name="pin" extra="sm" /><span className="dock-capsule-title">{floatTitle(definitionFor(definitions, group.active).title, conversationTitle)}</span><Icon name="restore" extra="sm" /></MinimizedCapsule>)}</div>}

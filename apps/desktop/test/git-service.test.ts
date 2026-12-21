@@ -37,6 +37,48 @@ test("HostProcessRunner uses argv execution and enforces its output bound", asyn
   await runner.run({ command: process.execPath, args: ["-e", "process.exit(0)"], stdin: "x".repeat(2 * 1024 * 1024) });
 });
 
+test("working and commit patches share a 2 MiB byte limit and keep stderr overflow distinct", async context => {
+  if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
+  const root = await mkdtemp(join(tmpdir(), "omp-git-limit-"));
+  const registry = new WorkspaceRegistry(join(root, "registry.json"));
+  const limit = 2 * 1024 * 1024;
+  class Output extends HostProcessRunner {
+    bytes = limit;
+    prefix = "";
+    stream = "stdout";
+    override run(options: ProcessRunOptions) {
+      if (options.args[0] !== "diff" && options.args[0] !== "show") return super.run(options);
+      const size = this.bytes - Buffer.byteLength(this.prefix);
+      const script = "process." + this.stream + ".write(" + JSON.stringify(this.prefix) + " + 'a'.repeat(" + size + "))";
+      return super.run({ ...options, command: process.execPath, args: ["-e", script] });
+    }
+  }
+  const runner = new Output();
+  const service = createDesktopGitService({ registry, runner, pickDirectory: async () => undefined, preferencesPath: join(root, "preferences.json") });
+  try {
+    await execFileAsync("git", ["init", "--quiet"], { cwd: root });
+    const workspaceId = (await registry.upsertByPath(root)).workspaceId as WorkspaceId;
+    for (const get of [
+      () => service.diff({ workspaceId, path: "a", target: "working" }),
+      () => service.commitDiff({ workspaceId, oid: "a".repeat(40), path: "a" }),
+    ]) {
+      for (runner.prefix of ["", "文"]) {
+        for (runner.bytes of [limit - 1, limit, limit + 1, limit + 2]) {
+          if (runner.bytes > limit) await assert.rejects(get(), { code: "INTERNAL_ERROR", reason: "diffTooLarge" });
+          else {
+            const result = await get();
+            assert.equal(result.truncated, false);
+            assert.equal(Buffer.byteLength(result.patch), runner.bytes);
+          }
+        }
+      }
+      runner.stream = "stderr";
+      await assert.rejects(get(), (error: ClientError) => error.code === "INTERNAL_ERROR" && error.reason === undefined);
+      runner.stream = "stdout";
+    }
+  } finally { service.dispose(); await removeGitFixture(root); }
+});
+
 test("HostProcessRunner cancels tracked work before it reaches spawn", () => {
   const runner = new HostProcessRunner();
   const requestId = "queued-request" as CommandRequestId;
@@ -323,6 +365,9 @@ test("subdirectory workspaces use repository-relative paths for diffs and writes
     assert.equal((await service.summary({ workspaceId })).workspacePrefix, "src");
     assert.deepEqual(repository.changes.map(change => change.path), ["src/a.txt", "src/src/a.txt"]);
     const diff = await service.diff({ workspaceId, path: "src/a.txt", target: "working" });
+    await writeFile(join(project, "src/new.txt"), "untracked");
+    assert.equal((await service.diff({ workspaceId, path: "src/new.txt", target: "working" })).untracked, true);
+    await rm(join(project, "src/new.txt"));
     assert.match(diff.patch, /selected edit/); assert.doesNotMatch(diff.patch, /other edit/);
     await run({ kind: "discard", paths: ["src/a.txt"], expectedRevision: repository.revision! });
     assert.equal(await readFile(join(project, "src/a.txt"), "utf8"), "base\n");

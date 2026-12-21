@@ -46,15 +46,11 @@ import { ServiceDefinitionStore, type SecretCodec } from "./service-definitions.
 import { localMemoryCredentialProvider, MemoryCredentialStore } from "./memory-credentials.js";
 import { registerMemoryCredentialIpc } from "./memory-credentials-ipc.js";
 import { activeArtifactLibrary, activeMediaDirectory, activeProfileDirectory } from "./artifact-library.js";
-import { runtimeSocketDirectory } from "./runtime-session.js";
+import { runtimeSocketDirectory } from "./runtime-session-shared.js";
 import { artifactResponse, registerArtifactIpc } from "./chrome-artifacts.js";
 import { graphicAssetResponse } from "./graphic-protocol.js";
-import {
-  TITLEBAR_OVERLAY,
-  registerTitleBarOverlayIpc, applyTitleBarOverlay,
-  type TitlebarTheme,
-  type TitlebarThemePayload,
-} from "./titlebar-overlay.js";
+import { applyTitleBarOverlay, registerTitleBarOverlayIpc } from "./titlebar-overlay.js";
+import { TITLEBAR_OVERLAY, type TitlebarTheme, type TitlebarThemePayload } from "./titlebar-overlay-shared.js";
 import {
   getDesktopLanguage,
   initDesktopLanguage,
@@ -159,6 +155,7 @@ import { wslLinuxPath, wslUncPath } from "./remote/wsl-paths.js";
 import { registerWorkspaceShellIpc } from "./workspace-shell-ipc.js";
 import type {
   FileOpener,
+  FileOpenerChoice,
   WorkspaceFileActionResult,
   WorkspaceFileTargetInput,
   WorkspaceShellEditorResult,
@@ -637,7 +634,7 @@ export async function main(): Promise<void> {
   const openAbsoluteFileWith = async (
     absolute: string,
     kind: "file" | "dir",
-    openerId: string,
+    openerId: FileOpenerChoice,
     distro?: string,
   ): Promise<WorkspaceFileActionResult> => {
     if (openerId === "choose") {
@@ -691,7 +688,7 @@ export async function main(): Promise<void> {
   };
 
   const listFileOpeners = async (): Promise<ReadonlyArray<FileOpener>> =>
-    listExternalEditorCommands().map((command): FileOpener => ({ id: command.id ?? command.label, name: command.label }));
+    listExternalEditorCommands().flatMap(({ id, label }) => id ? [{ id, name: label }] : []);
 
   // Close-to-tray: closing the window only hides it once the tray exists;
   // without a tray the close keeps the legacy destroy-and-quit behavior.

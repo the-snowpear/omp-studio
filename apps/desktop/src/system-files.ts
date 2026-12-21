@@ -64,8 +64,9 @@ export function createSystemFileService({ registry, knownFolders, trash }: Syste
     if (!(await lstat(target)).isFile()) throw new Error(desktopText("此路径不是文件", "Path is not a file"));
     return target;
   }
-  const inspect = async (input: SystemFileTarget) => {
-    const path = normalizeSystemPath(input.path), file = await inspectFile(await fileTarget(input));
+  const inspect = async (input: SystemFileTarget, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    const path = normalizeSystemPath(input.path), file = await inspectFile(await fileTarget(input), signal);
     return { ...file, path, writable: file.writable && !(await lstat(path)).isSymbolicLink() };
   };
 
@@ -173,8 +174,14 @@ export function createSystemFileService({ registry, knownFolders, trash }: Syste
   return {
     places, list, inspect,
     resolveAll: ({ paths, explicit }) => probeFilePaths(paths, normalizeSystemPath, explicit),
-    async readText(input) { return readFileText(await fileTarget(input), () => inspect(input)); },
-    async readChunk(input) { return readFileChunk(await fileTarget(input), input); },
+    async readText(input, signal) {
+      signal?.throwIfAborted();
+      return readFileText(await fileTarget(input), () => inspect(input, signal), signal);
+    },
+    async readChunk(input, signal) {
+      signal?.throwIfAborted();
+      return readFileChunk(await fileTarget(input), input, signal);
+    },
     async writeText(input) { return writeFileText(await fileTarget(input, true), input, () => inspect(input)); },
     async createDirectory(input) {
       const name = entryName(input.name), parent = await realpath(normalizeSystemPath(input.parent));

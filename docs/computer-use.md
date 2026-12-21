@@ -98,4 +98,4 @@
 - 面板复用现有停靠、Pin 和独立系统窗口。窗口固定只改变展示，不改变会话归属、控制权或审批范围。
 - 重连重新获取快照和观察身份，不自动重发已发送的点击、输入、批准或继续。旧 Runtime 画面只能作为历史证据查看。
 
-开发和验收记录另见 [Computer Use 验收](../doc/computer-use-acceptance.md)。
+开发时可用[独立验收页](../apps/renderer/computer-harness.html)检查演示场景。工作区交互的回归用例见 [ComputerWorkspace.test.tsx](../apps/renderer/src/computer/ComputerWorkspace.test.tsx)。

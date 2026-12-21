@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import type { CommandRequestId, GitFileChange, GitFileState, GitHubOperation, GitOperation, GitOperationResult, GitRepositoryReadModel, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { CommandRequestId, GitHubOperation, GitOperation, GitOperationResult, GitRepositoryReadModel, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
@@ -37,15 +37,6 @@ export function useGitWorkspace() {
   return value;
 }
 
-function previewRepository(): GitRepositoryReadModel {
-  const change = (row: { path: string; status: string }, staged: boolean): GitFileChange => {
-    const state: GitFileState = row.status === "新增" || row.status === "added" || row.status === "Added" ? "added" : row.status === "未跟踪" || row.status === "untracked" || row.status === "Untracked" ? "untracked" : "modified";
-    return { path: row.path, index: staged ? state : "unmodified", worktree: staged ? "unmodified" : state, conflicted: false };
-  };
-  return { workspaceId: "preview-git" as WorkspaceId, isRepository: true, branch: PREVIEW_GIT.branch, detached: false, unborn: false, ahead: PREVIEW_GIT.ahead, behind: PREVIEW_GIT.behind, stashCount: 0, insertions: 6, deletions: 3,
-    changes: [...PREVIEW_GIT.staged.map(row => change(row, true)), ...PREVIEW_GIT.working.map(row => change(row, false))] };
-}
-
 function previewOperation(repository: GitRepositoryReadModel, operation: GitOperation): GitRepositoryReadModel {
   if (operation.kind === "stage" || operation.kind === "unstage") {
     const stage = operation.kind === "stage";
@@ -70,7 +61,7 @@ export function GitWorkspaceProvider({ client, workspaceId, children }: { client
   zhRef.current = zh;
   const { preview, marks } = usePreviewMode();
   const repositoryHook = useGitRepository(client, preview ? undefined : workspaceId);
-  const [demoRepository, setDemoRepository] = useState(previewRepository);
+  const [demoRepository, setDemoRepository] = useState(PREVIEW_GIT);
   const memoryKey = `${preview ? "preview:" : "real:"}${workspaceId ?? "none"}`;
   const [draft, setDraft] = useTargetMemory(`git.draft:${memoryKey}`, () => "");
   const [remote, setRemote] = useTargetMemory(`git.remote:${memoryKey}`, () => "");

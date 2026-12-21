@@ -1,6 +1,6 @@
 import { useContext } from "react";
 import type { RichTextAtom } from "@omp-studio/studio-protocol";
-import { richTextToPlainCopy } from "../../composer/richTextAdapter";
+import { richTextToPlainCopy } from "../../composer/richText";
 import { useI18n } from "../../i18n";
 import { Icon } from "../../icons";
 import { AtomContext } from "../ContentContext";

@@ -100,6 +100,11 @@ test("viewer resolves links to one identity, preserves text format, and detects 
     const saved = await service.writeText!({ ...relative, ...read, text: "# 修改\nsecond\n", expectedVersion: read.file.version });
     assert.equal(saved.saved, true);
     assert.deepEqual(await readFile(path), Buffer.concat([Buffer.from([239, 187, 191]), Buffer.from("# 修改\r\nsecond\r\n")]));
+    await writeFile(path, "a\nb\r\nc\n");
+    const mixed = await service.readText!(relative);
+    assert.equal(mixed.mixedLineEndings, true);
+    assert.equal(mixed.lineEnding, "crlf");
+    assert.equal(mixed.text, "a\nb\nc\n");
     await writeFile(path, "Agent changed this file");
     const conflict = await service.writeText!({ ...relative, ...read, text: "stale draft", expectedVersion: read.file.version });
     assert.equal(conflict.saved, false); assert.equal(await readFile(path, "utf8"), "Agent changed this file");

@@ -7,7 +7,7 @@ export const HistoryPage = lazyPanel(() => import("./HistoryPage").then(module =
 
 export const StatisticsPage = lazyPanel(() => import("./StatisticsPage").then(module => ({ default: module.StatisticsPage })));
 
-export const EvaluationPage = lazyPanel(() => import("./evaluation/EvaluationPage").then(module => ({ default: module.EvaluationPage })));
+export const EvaluationPage = lazyPanel(() => import("./evaluation/EvaluationWorkspace").then(module => ({ default: module.EvaluationPage })));
 
 export const CanvasWorkspace = lazyPanel(() => import("./canvas/CanvasWorkspace"));
 export const MediaPage = lazyPanel(() => import("./MediaPage").then(module => ({ default: module.MediaPage })));

@@ -1,12 +1,11 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import type { QueryResult, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { ForgePipeline, ForgeRepository, QueryResult, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_GITLAB_PIPELINES } from "../preview/githubPreview";
 import { Icon } from "../icons";
 import { AppSelect } from "../AppSelect";
 import { ForgeChecks, ForgeCollection, ForgeStatusPill, forgeTone, forgeToneIcon, useForgeStatus } from "./ForgeCollection";
-import type { ForgePipeline, ForgeRepository } from "./forgeTypes";
 import { useOptionalGitWorkspace } from "./GitWorkspaceContext";
 
 export function GitLabPipelines({ client, workspaceId, repositories }: { client: StudioClient; workspaceId: WorkspaceId | undefined; repositories: readonly ForgeRepository[] }) {

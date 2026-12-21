@@ -4,7 +4,8 @@ import { useI18n } from "../i18n";
 import { type ToolView } from "./conversationViewModel";
 import { normalizeToolEnvelope, type ToolBodyProps } from "./tools/envelope";
 import { createToolRegistry } from "./tools/registry";
-import { FallbackToolBody, RestrictedToolBody, ToolCardFrame, ToolCardLive, ToolCodeText, ToolMedia, TruncationMark } from "./tools/primitives";
+import { FallbackToolBody, RestrictedToolBody, ToolCardLive, ToolCodeText, ToolMedia } from "./tools/primitives";
+import { ToolCardFrame } from "./tools/ToolCardFrame";
 import { ConfigBody, DocumentationBody, ReadBody, WriteBody } from "./tools/adapters/filesystem";
 import { AstEditBody, EditBody, ResolveBody } from "./tools/adapters/edit";
 import { FindBody, GlobBody, GrepBody } from "./tools/adapters/search";
@@ -18,8 +19,6 @@ import { BrowserBody, ComputerBody, GenerateImageBody, InspectBody, SpeechBody, 
 import { MiscBody } from "./tools/adapters/metaAndMisc";
 import "./gitlabTool.css";
 
-export { TruncationMark };
-export { TOOL_ROWS_MAX } from "./tools/primitives";
 const adapter = createToolRegistry<(props: ToolBodyProps) => React.ReactNode>([
   { kinds: ["read"], body: ReadBody }, { kinds: ["write"], body: WriteBody },
   { kinds: ["documentation"], body: DocumentationBody }, { kinds: ["config"], body: ConfigBody },

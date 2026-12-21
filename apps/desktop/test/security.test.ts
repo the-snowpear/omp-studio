@@ -77,7 +77,6 @@ import {
   resolveRendererEntry,
   resolveRendererEntryFrom,
   secureWebPreferences,
-  type CreateSecureWindowDeps,
   type NavigationGuardedContents,
   createPermissionRequestHandler,
   createPermissionCheckHandler,

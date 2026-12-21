@@ -9,8 +9,6 @@ import {
   type ConversationWidthPreferences,
 } from "./appSettings";
 
-export type { ConversationWidthMode, ConversationWidthPreferences } from "./appSettings";
-
 export interface ConversationWidthValue {
   readonly mode: ConversationWidthMode;
   readonly customWidth: number;

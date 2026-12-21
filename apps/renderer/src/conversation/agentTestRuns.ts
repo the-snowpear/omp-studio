@@ -22,14 +22,6 @@ export type AgentTestRun = {
   readonly truncated?: boolean;
 };
 
-export type AgentTestRunSummary = {
-  readonly total: number;
-  readonly running: number;
-  readonly passed: number;
-  readonly failed: number;
-  readonly aborted: number;
-};
-
 const PACKAGE_MANAGERS = new Set(["npm", "npx", "bun", "bunx", "pnpm", "yarn"]);
 const STANDALONE_RUNNERS = new Set(["vitest", "jest", "pytest"]);
 const LANGUAGE_RUNNERS = new Set(["cargo", "go", "dotnet"]);

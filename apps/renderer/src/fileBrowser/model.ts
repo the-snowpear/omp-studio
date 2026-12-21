@@ -74,7 +74,7 @@ export interface FileBrowserSource {
   places(): Promise<FsPlaces>;
   /** `""` 是根层：「此电脑」下的盘符与卷。 */
   list(path: string, showHidden?: boolean): Promise<FsDirectory>;
-  peek(entry: FsEntry): Promise<FsPeek>;
+  peek(entry: FsEntry, signal?: AbortSignal): Promise<FsPeek>;
   createFolder(parent: string, name: string): Promise<string>;
   rename(path: string, name: string): Promise<string>;
   trashItems(paths: readonly string[]): Promise<void>;
@@ -172,6 +172,16 @@ export function driveShortLabel(drive: FsDrive, sep: string): string {
 /** 位置栏与根层列表里的卷名：Windows「系统 (C:)」，其余直接用卷名。 */
 export function driveDisplayName(drive: FsDrive, sep: string): string {
   return sep === "\\" && drive.label !== drive.path.slice(0, 2) ? `${drive.label} (${drive.path.slice(0, 2)})` : drive.label;
+}
+
+/** The virtual computer directory is a view of the current volume list. */
+export function computerDirectory(places: FsPlaces): FsDirectory {
+  return {
+    path: COMPUTER,
+    entries: places.drives.map(drive => ({
+      name: driveDisplayName(drive, places.separator), path: drive.path, type: "dir", denied: !drive.ready,
+    })),
+  };
 }
 
 /** 路径栏输入：`~` 展开为主目录，去掉两端引号与空白。 */

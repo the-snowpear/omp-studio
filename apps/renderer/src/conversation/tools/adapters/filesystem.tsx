@@ -1,5 +1,5 @@
 import { useI18n } from "../../../i18n";
-import { languageFromFilePath } from "../../../highlight/toolCodeHighlight";
+import { usePathLanguage } from "../../../highlight/toolCodeHighlight";
 import { jsonRecord, jsonString } from "../../conversationViewModel";
 import { toolFilePath } from "../../filePathMeta";
 import { type ToolBodyProps } from "../envelope";
@@ -8,6 +8,7 @@ import { byteSize } from "../ToolOutputMetaFooter";
 import { jsonNumber, jsonStringArray } from "../values";
 
 export function ReadBody({ env }: ToolBodyProps) {
+  const languageFromFilePath = usePathLanguage();
   const { result, args, tool, textOutput } = env;
   const { t } = useI18n();
   const fields = tool.result ? result : args;
@@ -65,6 +66,7 @@ export function ConfigBody({ env }: ToolBodyProps) {
 }
 
 export function WriteBody({ env }: ToolBodyProps) {
+  const languageFromFilePath = usePathLanguage();
   const { result, args, tool, textOutput } = env;
   const { t } = useI18n();
   const preview = stringLines(result.preview) ?? contentLines(args.content ?? result.content);

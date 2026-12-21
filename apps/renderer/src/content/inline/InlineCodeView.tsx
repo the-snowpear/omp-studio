@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Icon } from "../../icons";
 import { ExtensionAwareLink } from "../../conversation/ExtensionLinks";
 import { FileLink } from "../../files/fileLinks";
-import { isLikelyInlineFileReference } from "../../files/fileTypes";
+import { isLikelyInlineFileReference } from "../../files/references";
 import { OmpResourceChip } from "./OmpResourceChip";
 import { isResourceUri } from "../resourceRoutes";
 import type { ContentPolicy } from "../types";

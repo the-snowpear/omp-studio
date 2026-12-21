@@ -1,4 +1,5 @@
-import { composerDocToRichText, flattenRichText, localizedAtomChipLabel, richTextToPlainCopy } from "./richTextAdapter";
+import type { RichTextPart } from "@omp-studio/studio-protocol";
+import { flattenRichText, localizedAtomChipLabel, richTextToPlainCopy, secretFields } from "./richText";
 import { nextGithubReference, serializeGithubReference } from "./githubReference";
 import { nextBrowserReference, serializeBrowserReference } from "./browserReference";
 import { gitCommitReferenceLabel, nextGitCommitReference, serializeGitCommitReference } from "./gitCommitReference";
@@ -73,6 +74,42 @@ export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
       if (chip.image) return `[图${imageIndex ?? 1}]`;
       return `@${quoteMentionPath(chip.label)}`;
   }
+}
+
+export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[] {
+  let image = 0, video = 0, audio = 0, paste = 0;
+  return doc.nodes.flatMap((node): RichTextPart[] => {
+    if (node.type === "text") return [node.value];
+    const chip = node.chip;
+    if (chip.kind === "mode") return [];
+    const sessionWire = sessionChipWire(chip);
+    if (sessionWire) return [sessionWire.kind === "native" ? sessionWire.atom : sessionWire.text];
+    if (chip.kind === "secret" && chip.secretAtom) {
+      return [{ type: "secret", ...secretFields(chip.secretAtom) }];
+    }
+    if (chip.kind === "image" && chip.image && !chip.path) {
+      image++;
+      const atom = chip.atom?.type === "image" ? chip.atom : undefined;
+      return [{ type: "image", n: image, ...(atom?.ref === undefined ? {} : { ref: atom.ref }), ...(atom?.dims ? { dims: atom.dims } : {}) }];
+    }
+    if (chip.atom) {
+      if (chip.atom.type === "audio") return [{ ...chip.atom, n: ++audio }];
+      if (chip.atom.type === "video") {
+        return [{ ...chip.atom, n: ++video, ...(chip.path && !chip.atom.link ? { link: chip.path } : {}) }];
+      }
+      if (chip.atom.type === "paste") {
+        return [{ ...chip.atom, n: ++paste }];
+      }
+      return [chip.atom];
+    }
+    if (chip.kind === "audio" && chip.path) return [{type: "audio", n: ++audio, link: chip.path}];
+    if (chip.kind === "video") return [{ type: "video", n: ++video, ...(chip.path ? { link: chip.path } : {}) }];
+    if (chip.kind === "paste") return [{ type: "paste", n: ++paste, content: [], wrapped: true }];
+    if (chip.kind === "model") return [{ type: "model", selector: chip.name ?? chip.label, name: chip.label }];
+    if (chip.kind === "skill") return [{ type: "skill", name: chip.name ?? chip.label, ...(chip.path ? { path: chip.path } : {}) }];
+    // Existing Studio references retain their stable serialized representation.
+    return [serializeChip(chip)];
+  });
 }
 
 export function serializeDoc(doc: ComposerDoc): { text: string; images: PromptImage[] } {
@@ -371,12 +408,12 @@ export function chipCopyToken(chip: ComposerChip): string {
   return serializeChip(chip);
 }
 
-/** Join adjacent text nodes; drop empty text. Used after DOM reads. */
 /** The editable gap after a capsule is part of the draft, including before first mount. */
 export function needsEditingSpacer(chip: ComposerChip): boolean {
   return !["mode", "github", "git-commit", "browser", "session"].includes(chip.kind);
 }
 
+/** Join adjacent text nodes; drop empty text. Used after DOM reads. */
 export function normalizeDoc(doc: ComposerDoc): ComposerDoc {
   const nodes: Array<ComposerDoc["nodes"][number]> = [];
   for (const node of doc.nodes) {

@@ -3,7 +3,6 @@ import type { ClientBootstrap, StudioClient } from "@omp-studio/client-contract"
 import { BrowserStartPanel } from "./ManagedBrowserPane";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useSurfaceChrome } from "../dock/SurfaceContext";
-import "./browser.css";
 
 interface BrowserPaneProps {
   client: StudioClient;

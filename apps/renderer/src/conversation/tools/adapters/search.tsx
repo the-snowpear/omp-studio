@@ -1,7 +1,8 @@
 import { useContext, useMemo, useRef } from "react";
 import type { JsonValue } from "@omp-studio/client-contract";
 import { useToolFileLink } from "../../../files/fileLinks";
-import { languageFromFilePath, normalizeHighlightLanguage, useHighlightedBatch } from "../../../highlight/toolCodeHighlight";
+import { normalizeHighlightLanguage } from "../../../highlight/languages";
+import { usePathLanguage, useHighlightedBatch } from "../../../highlight/toolCodeHighlight";
 import { Icon } from "../../../icons";
 import { useI18n } from "../../../i18n";
 import { jsonRecord, jsonString } from "../../conversationViewModel";
@@ -21,6 +22,7 @@ function MatchTree({ files, display, lang, search, links }: {
   search?: GrepSearch | undefined; links?: ToolRecord | undefined;
 }) {
   const page = useLocalPage(files);
+  const languageFromFilePath = usePathLanguage();
   const explicitLang = normalizeHighlightLanguage(lang);
   const { shown, lines, omitted } = useMemo(() => {
     const lines = page.items.flatMap(file => file.rows);
@@ -30,10 +32,10 @@ function MatchTree({ files, display, lang, search, links }: {
       const length = Math.min(file.rows.length, TOOL_ROWS_MAX - base);
       const start = base;
       base += length;
-      return [{ file, start, length, language: explicitLang ?? languageFromFilePath(file.path) }];
+      return [{ file, start, length, language: lang ? explicitLang : languageFromFilePath(file.path) }];
     });
     return { shown, lines: lines.slice(0, base), omitted: lines.length - base };
-  }, [page.items, explicitLang]);
+  }, [page.items, lang, explicitLang, languageFromFilePath]);
   const live = useContext(ToolCardLive);
   const ranges = useGrepMatches(display ? [display] : lines.map(row => row.text), live ? undefined : search, !!display);
   const snippets = useMemo(() => searchRows(lines, ranges, display), [lines, ranges, display]);
@@ -166,6 +168,7 @@ function FindHitItem({
   ranges: readonly JsonValue[];
   probe: boolean;
 }) {
+  const languageFromFilePath = usePathLanguage();
   const page = useLocalPage(ranges, 20);
   const snippets = useMemo(() => page.items.map(range => {
     const item = jsonRecord(range) ?? {};

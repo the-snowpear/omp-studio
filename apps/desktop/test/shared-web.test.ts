@@ -22,9 +22,17 @@ test("paired devices survive Host restart, transfer control and revoke a live co
     "<!doctype html><title>Workbench</title>",
   );
   let commands = 0;
+  let readStarted!: (signal: AbortSignal) => void;
+  const signalSeen = new Promise<AbortSignal>(resolve => { readStarted = resolve; });
   const host = {
     bootstrap: async () => ({ contractVersion: 2 }),
-    query: async () => ({ ok: true }),
+    query: async (request: { queryName: string }, signal: AbortSignal) => {
+      if (request.queryName === "workspace.file.readText") {
+        readStarted(signal);
+        await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      }
+      return { ok: true };
+    },
     command: async () => {
       commands++;
       return { status: "accepted" };
@@ -74,7 +82,9 @@ test("paired devices survive Host restart, transfer control and revoke a live co
     headers: { Cookie: first.Cookie, Origin: server.origin },
   });
   assert.equal(boot.status, 200);
-  assert.deepEqual(((await boot.json()) as { surface?: unknown }).surface, {
+  const baseline = await boot.json() as { fileInstallationId?: string; surface?: unknown };
+  assert.ok(baseline.fileInstallationId);
+  assert.deepEqual(baseline.surface, {
     terminalAttach: true,
     fileReveal: false,
     previewInput: false,
@@ -90,6 +100,17 @@ test("paired devices survive Host restart, transfer control and revoke a live co
       headers: { ...headers, Origin: server.origin },
       body: JSON.stringify(body),
     });
+  const controller = new AbortController();
+  const flight = fetch(`${server.origin}/api/v1/query`, {
+    method: "POST", headers: first, signal: controller.signal, body: JSON.stringify({ queryName: "workspace.file.readText", input: {} }),
+  });
+  const observed = await signalSeen;
+  assert.ok(observed);
+  const cancelled = new Promise<void>(resolve => observed.addEventListener("abort", () => resolve(), { once: true }));
+  controller.abort();
+  await assert.rejects(flight, { name: "AbortError" });
+  await cancelled;
+  assert.equal(observed.aborted, true);
   const taken = (await (await post(first, "/api/web/control")).json()) as {
     version: string;
     deviceId: string;
@@ -157,6 +178,10 @@ test("paired devices survive Host restart, transfer control and revoke a live co
     headers: { Cookie: second.Cookie, "Sec-Fetch-Site": "same-origin" },
   });
   assert.equal(restored.status, 200);
+  const restartedBoot = await fetch(`${server.origin}/api/v1/bootstrap`, {
+    headers: { Cookie: second.Cookie, Origin: server.origin },
+  });
+  assert.equal((await restartedBoot.json() as { fileInstallationId?: string }).fileInstallationId, baseline.fileInstallationId);
   const revoked = await fetch(`${server.origin}/api/v1/session`, {
     headers: { Cookie: first.Cookie, "Sec-Fetch-Site": "same-origin" },
   });

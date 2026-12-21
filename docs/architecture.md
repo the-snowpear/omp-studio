@@ -167,9 +167,13 @@ flowchart TD
 
 ---
 
+## 文件工作台
+
+[文件工作台架构与验收记录](architecture/file-workbench.md) 说明格式和语言识别、同一文档的多视图编辑、版本冲突、Git 审阅及选区交接。原始取舍与后续分段读取计划见[升级方案](../doc/file-workbench-architecture-plan.md)。
+
 ## 待实施方案
 
-[文件工作台架构升级](../doc/file-workbench-architecture-plan.md) 规划文件识别、共享编辑、版本冲突与审阅。[Studio Connect 与本机模型网关](../doc/README.md#proposals) 分别规划多端协作与工作主机模型服务的授权访问。三份方案中的新增能力尚未实施。现有远程使用方式见 [Web](web-ui.md)、[SSH](ssh-workspaces.md) 和 [WSL](wsl-workspaces.md)。
+[Studio Connect 与本机模型网关](../doc/README.md#proposals) 分别规划多端协作与工作主机模型服务的授权访问。现有远程使用方式见 [Web](web-ui.md)、[SSH](ssh-workspaces.md) 和 [WSL](wsl-workspaces.md)。
 
 ## 历史参考
 

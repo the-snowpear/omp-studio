@@ -4,7 +4,7 @@ import type { ClientEvent, StudioClient } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
-import { EvaluationPage } from "./EvaluationPage";
+import { EvaluationPage } from "./EvaluationWorkspace";
 import { EvaluationResults } from "./EvaluationResults";
 import type { EvaluationRecord } from "@omp-studio/studio-protocol";
 afterEach(() => {

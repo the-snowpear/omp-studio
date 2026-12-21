@@ -1,6 +1,8 @@
 # OMP Studio 文件工作台架构升级方案
 
-> **v1.1 · 评审修订，待实施**　基于 [v0.2.20 · 22f693d8](https://github.com/the-snowpear/omp-studio/tree/22f693d88b9606138132003f3ffbb15f784c9dbc) 审查。第 1 节列出已确认的产品选择。本文将首轮必做、需验证的原型和后续增强分开，实验结果仅适用于注明的环境。
+> **v1.1 · 评审修订，首轮实现见[架构与验收记录](../docs/architecture/file-workbench.md)**　基于 [v0.2.20 · 22f693d8](https://github.com/the-snowpear/omp-studio/tree/22f693d88b9606138132003f3ffbb15f784c9dbc) 审查。第 1 节列出已确认的产品选择。本文将首轮必做、需验证的原型和后续增强分开，实验结果仅适用于注明的环境。
+
+> 本文保留设计时的现状、源码行号和验收目标。工作树已接入 M0–M3 主流程，A21 使用固定磁盘快照。分段读写、额外语言包和自动合并仍为后续工作。未验证的平台见[验证范围](../docs/architecture/file-workbench.md#validation)。
 
 **用户在 Agent 工作时，能看懂它改了什么，保住自己正在编辑的内容，并把想讨论的片段准确地交回对话。** 这三件事是本次升级的成败标准。文件树、对话链接、文件窗口、变更卡和 Git 面板要对同一个文件给出一致的解释，并明确各自显示的版本。
 
@@ -58,11 +60,11 @@
 | --- | --- | --- |
 | P0 | [compare、refresh 与 save](../apps/renderer/src/files/fileDocuments.ts#L51-L103) 分开读写 `diskText` 和 `external`。[界面](../apps/renderer/src/files/FilePane.tsx#L206-L210) 以布尔值请求覆盖。内存 Host 对照可复现 | 用户看着 v2 能覆盖未展示的 v3。先绑定快照和确认版本 |
 | P0 | [Git 进程](../apps/desktop/src/git-process.ts#L152-L175) 超限拒绝，[文件窗口](../apps/renderer/src/files/FilePane.tsx#L75-L98) 将失败、二进制与空补丁归到空串，成功时也丢掉截断标记 | 用户看不到审阅不完整的原因。先保留结果状态，再重构行展示 |
-| P1 | [窗口标签与路径候选](../apps/renderer/src/files/fileTypes.ts#L18-L61)、[编辑器匹配](../apps/renderer/src/files/FileTextEditor.tsx#L174-L181)、[工具高亮](../apps/renderer/src/highlight/toolCodeHighlight.tsx#L41-L64) 各自推断 | 同一个文件可能显示 TXT、有语法着色、却无法从裸文件名进入点击探测 |
+| P1 | [窗口标签与路径候选（审查基线）](https://github.com/the-snowpear/omp-studio/blob/22f693d88b9606138132003f3ffbb15f784c9dbc/apps/renderer/src/files/fileTypes.ts#L18-L61)、[编辑器匹配](../apps/renderer/src/files/FileTextEditor.tsx#L174-L181)、[工具高亮](../apps/renderer/src/highlight/toolCodeHighlight.tsx#L41-L64) 各自推断 | 同一个文件可能显示 TXT、有语法着色、却无法从裸文件名进入点击探测 |
 | P1 | [编辑事务](../apps/renderer/src/files/FileTextEditor.tsx#L106-L126) 每次转全文，再在其他视图整篇替换 | 选区偏移和输入成本随文件体积上升。改为传播变更 |
 | P1 | [选区回调](../apps/renderer/src/files/FilePane.tsx#L143-L147) 只传行号，[Composer](../apps/renderer/src/workbench/AppShell.tsx#L3034-L3047) 插入路径与文字。链接解析接受范围但丢弃终点 | 当前草稿与模型按路径读取的内容可能不同 |
 | P1 | [流控名单](../apps/desktop/src/remote/traffic.ts#L17-L36) 使用旧的 `*.file.read`，实际 [Host 路由](../packages/host-client-api/src/facade/workspace.ts#L161-L183) 使用 `readText` 和 `readChunk` | 三种请求信封实测都走 normal。仍有控制预留与物理切片，缺少 bulk 专有的并发和读取消能力 |
-| P2 | [Web 文件端点](../apps/desktop/src/web/server.ts#L265-L300) 顺序发送，[工作簿](../apps/renderer/src/files/SpreadsheetPane.tsx#L56-L82) 整体载入。部分资源只判断标签可见性 | 先验证跳页、拖动、内存和最小化行为。尚无生产负载数据支持全面重写这些预览器 |
+| P2 | [Web 文件端点](../apps/desktop/src/web/server.ts#L243-L287) 顺序发送，[工作簿](../apps/renderer/src/files/SpreadsheetPane.tsx#L56-L82) 整体载入。部分资源只判断标签可见性 | 先验证跳页、拖动、内存和最小化行为。尚无生产负载数据支持全面重写这些预览器 |
 
 ### 2.1 语言覆盖实验
 
@@ -118,7 +120,7 @@ flowchart TD
 
 | 责任与所有者 | 原入口 | 目标落点及应删除的重复逻辑 |
 | --- | --- | --- |
-| 来源与定位，Renderer | [fileLinks](../apps/renderer/src/files/fileLinks.tsx)、[fileTypes](../apps/renderer/src/files/fileTypes.ts)、[filePathMeta](../apps/renderer/src/conversation/filePathMeta.ts)、[pathResolution](../apps/renderer/src/files/pathResolution.ts) | `files/references.ts` 负责结构化位置、锚点和普通路径规则。工具专有选择器留在工具适配器，删除通用范围二次拆解 |
+| 来源与定位，Renderer | [fileLinks](../apps/renderer/src/files/fileLinks.tsx)、[formats](../apps/renderer/src/files/formats.ts)、[references](../apps/renderer/src/files/references.ts)、[filePathMeta](../apps/renderer/src/conversation/filePathMeta.ts)、[pathResolution](../apps/renderer/src/files/pathResolution.ts) | `files/references.ts` 负责结构化位置、锚点和普通路径规则。工具专有选择器留在工具适配器，删除通用范围二次拆解 |
 | 格式与语言，Renderer | [Explorer](../apps/renderer/src/explorer-types.ts)、[Shiki](../apps/renderer/src/highlight/languages.ts)、[批注](../apps/renderer/src/annotations/AnnotationSourceView.tsx)、[会话资源](../apps/renderer/src/capabilities/LocalFilesPane.tsx) | `files/formats.ts` 区分视图类型，`languages/catalog.ts` 和 `languages/resolve.ts` 负责轻量元数据与选择。删除各窗口的独立扩展名语法表，保留图标、敏感文件与产品提示策略 |
 | 文档归属，Renderer | [FileDockInstances](../apps/renderer/src/files/FileDockInstances.tsx)、[fileDocuments](../apps/renderer/src/files/fileDocuments.ts) | `files/documentStore.ts` 负责实例、别名、持有与释放。`FileDocument` 保留现有入口，转发事件和发布快照 |
 | 状态转换与执行，Renderer | [FileDocument](../apps/renderer/src/files/fileDocuments.ts#L18-L141)、[关闭确认](../apps/renderer/src/files/FileCloseDialog.tsx) | `files/documentReducer.ts` 决定状态和待执行操作，`files/documentEffects.ts` 执行 I/O 并回送结果。关闭与释放共用同一未决判定 |
@@ -590,7 +592,7 @@ a = 1
 b = 2
 ```
 
-- **显示与恢复。** 允许用文件名与范围作标签，但 [草稿清理](../apps/renderer/src/composer/draftSanitize.ts#L109-L114) 和 [胶囊恢复](../apps/renderer/src/composer/richTextAdapter.ts#L92) 不保证保留额外显示字段，因此不能只写 label。来源头与内容一起检查敏感值，临时秘密仍由锁芯片和净化策略处理。草稿恢复、复制和重发不得恢复应被移除的秘密。编辑已附上的文字时同步标注“已编辑”或取消精确来源声明。
+- **显示与恢复。** 允许用文件名与范围作标签，但 [草稿清理](../apps/renderer/src/composer/draftSanitize.ts#L109-L114) 和 [胶囊恢复](../apps/renderer/src/composer/richTextAdapter.ts#L42-L50) 不保证保留额外显示字段，因此不能只写 label。来源头与内容一起检查敏感值，临时秘密仍由锁芯片和净化策略处理。草稿恢复、复制和重发不得恢复应被移除的秘密。编辑已附上的文字时同步标注“已编辑”或取消精确来源声明。
 - **结果语义。** 目标草稿确认插入成功才返回 inserted。主动取消或目标失效返回 cancelled，策略、权限或内容限制返回 blocked，检测与插入异常返回 failed。失败可给出本地化说明，绝不自动换成另一路径。预览入口、快捷键、浮条与测试替身均接入同一返回契约。
 
 <a id="resources"></a>

@@ -75,6 +75,7 @@ export default defineConfig({
           if (id.includes("/three/") || id.includes("\\three\\")) return "three";
           if (id.includes("@xterm")) return "xterm";
           if (id.includes("pdfjs-dist")) return "pdf-viewer";
+          if (id.replaceAll("\\", "/").includes("/@codemirror/state/")) return "codemirror-state";
           const language = /@codemirror[/\\](lang-[^/\\]+|legacy-modes|language-data)/.exec(id);
           if (language) return `codemirror-${language[1]}`;
           if (id.includes("@codemirror") || id.includes("@lezer") || /node_modules[/\\]codemirror[/\\]/.test(id)) {

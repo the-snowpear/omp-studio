@@ -1,3 +1,4 @@
+import { resolveLanguage } from "./languages/resolve";
 /**
  * Explorer 文件类型体系 —— 颜色与形状的唯一真相源。
  *
@@ -395,8 +396,9 @@ function computeFileType(name: string): FileTypeId | null {
   for (const [suffix, type] of SINGLE_SUFFIX_TYPE) {
     if (lower.endsWith(suffix)) return type;
   }
-  // 5. 未识别：落回中性 file，不上色、不输出 data-ftype
-  return null;
+  // Language metadata fills unclassified code types without overriding secret or product icons.
+  const { language } = resolveLanguage(name);
+  return language && language.id !== "plaintext" ? "code" : null;
 }
 
 /**

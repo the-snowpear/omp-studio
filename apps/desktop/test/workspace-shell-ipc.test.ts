@@ -19,9 +19,7 @@ import {
   parseWorkspaceFileTargetInput,
   parseWorkspaceShellInput,
   WorkspaceShellIpcError,
-  type WorkspaceFileActionResult,
   type WorkspaceFileTargetInput,
-  type WorkspaceShellEditorResult,
 } from "../src/workspace-shell-shared.js";
 import {
   registerWorkspaceShellIpc,
@@ -75,18 +73,7 @@ interface Actions {
   readonly openerListCalls: number[];
 }
 
-function register(actions: Partial<{
-  resolveWorkspaceCwd(workspaceId: string): Promise<string>;
-  pickDirectory(): Promise<string | undefined>;
-  openInExternalEditor(cwd: string): Promise<WorkspaceShellEditorResult>;
-  revealInFileManager(cwd: string): Promise<void>;
-  resolveDroppedPaths: WorkspaceShellActions["resolveDroppedPaths"];
-  openFile(cwd: string, target: WorkspaceFileTargetInput): Promise<WorkspaceFileActionResult>;
-  openFileWith(cwd: string, target: WorkspaceFileTargetInput, openerId: string): Promise<WorkspaceFileActionResult>;
-  revealFileInFileManager(cwd: string, target: WorkspaceFileTargetInput): Promise<WorkspaceFileActionResult>;
-  resolveFileAbsolutePath(cwd: string, target: WorkspaceFileTargetInput): Promise<string>;
-  listFileOpeners(): Promise<ReadonlyArray<{ id: string; name: string }>>;
-}> = {}) {
+function register(actions: Partial<WorkspaceShellActions> = {}) {
   const ipc = makeIpc();
   const calls: Actions = {
     resolveCalls: [],

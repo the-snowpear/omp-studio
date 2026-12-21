@@ -75,8 +75,7 @@ code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-
 /* Inside the accent-tinted rows the accent ring would sit on accent, so those
    switch to the text colour to keep 3:1 against their own background. */
 .thread.active :focus-visible,
-.cmdk-item.sel :focus-visible,
-.complete-item.sel :focus-visible {
+.cmdk-item.sel :focus-visible {
   outline-color: var(--text);
 }
 

@@ -7,7 +7,7 @@ import { UserContentView } from "../content";
 import { ConversationItemView } from "./ConversationItemView";
 import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer";
 import { readRichClipboard } from "../composer/richPaste";
-import { RICH_TEXT_CLIPBOARD_TYPE } from "../composer/richTextAdapter";
+import { RICH_TEXT_CLIPBOARD_TYPE } from "../composer/richText";
 import * as sessionReferences from "../composer/SessionReferences";
 import type { ComposerDoc } from "../composer/types";
 import { selectOption } from "../test/selectOption";

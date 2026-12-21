@@ -78,7 +78,6 @@ async function mount(onSubmit?: (input: unknown) => void) {
   const initial = structuredClone(contractFixtures.bootstrap);
   const workspaceId = initial.residents!.residents[0]!.workspaceId;
   const listeners = new Set<(event: ClientEvent) => void>();
-  let cursor = 0;
   const snapshot = initial.snapshot!;
   const transport = {
     bootstrap: async () => ({ ...initial, ...(onSubmit && { conversationSubmit: true, selected: { ...initial.selected, workspaceId } }), cursor: "0", residents: { ...initial.residents, activeSessionId: snapshot.sessionId, residents: [] } }),

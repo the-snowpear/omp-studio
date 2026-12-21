@@ -3,7 +3,8 @@ import { type CapTab } from "../pageIntents";
 import type { ClientBootstrap, ClientError, ClientEvent, SessionHistoryEntry, SessionId, StudioClient, Unsubscribe, WorkspaceId } from "@omp-studio/client-contract";
 import { type ClientState } from "@omp-studio/client";
 import { type ShellEventLogEntry } from "../shellMemory";
-import { type FileMenuAction, type FileMenuTarget, type FileOpenerOption } from "../menus";
+import type { FileOpener } from "../../../desktop/src/workspace-shell-shared";
+import type { FileMenuAction, FileMenuTarget } from "../menus";
 import { type ShellModel as Model } from "../shellModelLoader";
 import { type SelectedProject } from "./sessionSelection";
 import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
@@ -150,7 +151,7 @@ export type ShellChrome = {
   projectShellAction: "editor" | "directory" | null;
   onAddComposerContext: (chip: { kind: "file" | "dir"; path: string; label: string }) => void;
   /** Explorer 文件「更多」菜单：本机已安装编辑器（「打开方式」子菜单数据）。 */
-  fileOpeners: ReadonlyArray<FileOpenerOption>;
+  fileOpeners: ReadonlyArray<FileOpener>;
   /** undefined = 可用；否则为文件级桌面动作的禁用原因（非桌面端）。 */
   fileShellUnavailable: string | undefined;
   /** Explorer 文件「更多」菜单动作分发（打开 / 打开方式 / 资源管理器 / 复制路径）。 */
