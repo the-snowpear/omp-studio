@@ -28,7 +28,7 @@ describe("built-in language recognition", () => {
     ["CMakeLists.txt", "CMake", "set(NAME \"Studio\")"], ["sample.cmake.in", "CMake", "set(NAME \"Studio\")"],
   ])("loads and colors %s with the displayed grammar", async (path, language, code) => {
     const decision = resolveLanguage(path);
-    expect(fileBadge(path).label).toBe(language);
+    expect(fileBadge(path, false).label).toBe(language);
     const grammar = await editorSyntax(decision.language)!.load();
     const state = EditorState.create({ doc: code, extensions: [grammar] });
     const spans: string[] = [];
@@ -41,7 +41,7 @@ describe("built-in language recognition", () => {
       expect(language?.shiki).toBe(id);
       expect(editorSyntax(language)).toBeUndefined();
     }
-    expect(fileBadge("demo.acme").badge).not.toBe("TXT");
+    expect(fileBadge("demo.acme", false).badge).not.toBe("TXT");
     expect(resolveLanguage("run", { firstLine: "#!/usr/bin/env python3" }).language?.id).toBe("python");
     expect(resolveLanguage("run", { firstLine: "#!/usr/bin/not-bash" }).language).toBeUndefined();
     expect(resolveLanguage("solve.m", { firstLine: "#!/usr/bin/octave" }).language?.id).toBe("octave");

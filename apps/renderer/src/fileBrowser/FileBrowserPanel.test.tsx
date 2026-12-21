@@ -42,6 +42,25 @@ describe("file browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(screen.getByRole("menuitem", { name: /New folder/ })).toBeTruthy();
   });
+  it("updates the selected file's type in list and column views when the window language changes", async () => {
+    const source = createPreviewFileBrowserSource("win32");
+    const browser = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <PreviewSurface preview><FileBrowserPanel panelId="localized" scope="preview" source={source} /></PreviewSurface>
+    </I18nProvider>;
+    const view = render(browser("zh"));
+    fireEvent.doubleClick(await screen.findByText("Desktop", { selector: ".fb-name .ellipsis" }));
+    fireEvent.click(await screen.findByText("待办.txt", { selector: ".fb-name .ellipsis" }));
+    const type = () => row("待办.txt").querySelector(".fb-col-type")?.textContent;
+    expect(type()).toBe("纯文本");
+    view.rerender(browser("en"));
+    expect(type()).toBe("Plain text");
+    expect(row("待办.txt").getAttribute("aria-selected")).toBe("true");
+    resize(1120);
+    const details = () => view.container.querySelector(".fb-peek-meta")?.textContent;
+    await waitFor(() => expect(details()).toContain("Plain text"));
+    view.rerender(browser("zh"));
+    expect(details()).toContain("纯文本");
+  });
   it.each([[380, "tree"], [720, "list"], [1120, "columns"]] as const)("chooses the default view at %i px", async (size, expected) => {
     width = size; mount();
     await waitFor(() => expect(screen.getByRole("region", { name: "文件浏览器" }).querySelector(".fb-skeleton-page")).toBeNull());

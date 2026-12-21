@@ -1,9 +1,12 @@
-import { isZh } from "../i18n";
 import { basename, resolveLanguage } from "../languages/resolve";
 import { languageName } from "../languages/catalog";
 
-export type FileKind = "text" | "markdown" | "pdf" | "image" | "audio" | "video" | "spreadsheet" | "office";
-export const extension = (name: string) => basename(name).includes(".") ? basename(name).split(".").pop()!.toLowerCase() : "";
+type FileKind = "text" | "markdown" | "pdf" | "image" | "audio" | "video" | "spreadsheet" | "office";
+export function extension(path: string): string {
+  const name = basename(path);
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
+}
 export function fileKind(name: string): FileKind {
   const ext = extension(name);
   if (["md", "markdown", "mdx"].includes(ext)) return "markdown";
@@ -40,7 +43,7 @@ const viewers = {
   spreadsheet: ["表格", "Spreadsheet", "XLS", "green"],
 } as const;
 
-export function fileBadge(path: string, zh = isZh()): { label: string; badge: string; tone: string } {
+export function fileBadge(path: string, zh: boolean): { label: string; badge: string; tone: string } {
   const name = basename(path), ext = extension(name), kind = fileKind(name);
   if (/^\.git(ignore|attributes)$/.test(name)) return { label: "Git", badge: "GIT", tone: "red" };
   if (Object.hasOwn(formats, ext)) {
