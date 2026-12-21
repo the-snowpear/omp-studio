@@ -26,6 +26,7 @@ import type { SharedTerminals } from "./terminals.js";
 import { desktopText, setDesktopLanguage } from "../desktop-language-shared.js";
 import { MediaUploadManager } from "../media-upload.js";
 import { desktopConversationViews } from "../desktop-performance.js";
+import { readJson, sendJson } from "./http.js";
 import { serveStatistics } from "./statistics.js";
 import { readPairedDevices } from "./host-mode.js";
 
@@ -67,32 +68,6 @@ export function lanAddresses(): string[] {
       ),
     ),
   ].sort();
-}
-
-export function sendJson(
-  res: ServerResponse,
-  status: number,
-  value: unknown,
-): void {
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "cache-control": "no-store",
-  });
-  res.end(JSON.stringify(value));
-}
-
-export async function readJson(
-  req: IncomingMessage,
-  limit = 1024 * 1024,
-): Promise<any> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new Error("request_too_large");
-    chunks.push(Buffer.from(chunk));
-  }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
 export interface WebServerOptions {

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import type { LoopbackWebAdapter } from "@omp-studio/transport-web";
 import type { HostControl } from "./control.js";
-import { sendJson } from "./server.js";
+import { readRequestBody, sendJson } from "./http.js";
 
 /** Fixed-target authenticated proxy for the native dashboard's relative assets and API. */
 export async function serveStatistics(
@@ -23,21 +23,14 @@ export async function serveStatistics(
     const value = req.headers[name];
     if (typeof value === "string") headers[name] = value;
   }
-  const body: Buffer[] = [];
-  let size = 0;
-  if (mutate)
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > 1024 * 1024) throw new Error("request_too_large");
-      body.push(Buffer.from(chunk));
-    }
+  const body = mutate ? await readRequestBody(req) : undefined;
   if (mutate) control.assert(device.id, req.headers["x-studio-control"]);
   const response = await fetch(`http://127.0.0.1:3847${path}`, {
     method: req.method ?? "GET",
     headers,
     redirect: "error",
     signal: abort.signal,
-    ...(mutate ? { body: Buffer.concat(body) } : {}),
+    ...(body !== undefined ? { body } : {}),
   });
   const type =
     response.headers.get("content-type") ?? "application/octet-stream";

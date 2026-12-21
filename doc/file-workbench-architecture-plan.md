@@ -64,7 +64,7 @@
 | P1 | [编辑事务](../apps/renderer/src/files/FileTextEditor.tsx#L106-L126) 每次转全文，再在其他视图整篇替换 | 选区偏移和输入成本随文件体积上升。改为传播变更 |
 | P1 | [选区回调](../apps/renderer/src/files/FilePane.tsx#L143-L147) 只传行号，[Composer](../apps/renderer/src/workbench/AppShell.tsx#L3034-L3047) 插入路径与文字。链接解析接受范围但丢弃终点 | 当前草稿与模型按路径读取的内容可能不同 |
 | P1 | [流控名单](../apps/desktop/src/remote/traffic.ts#L17-L36) 使用旧的 `*.file.read`，实际 [Host 路由](../packages/host-client-api/src/facade/workspace.ts#L161-L183) 使用 `readText` 和 `readChunk` | 三种请求信封实测都走 normal。仍有控制预留与物理切片，缺少 bulk 专有的并发和读取消能力 |
-| P2 | [Web 文件端点](../apps/desktop/src/web/server.ts#L265-L300) 顺序发送，[工作簿](../apps/renderer/src/files/SpreadsheetPane.tsx#L56-L82) 整体载入。部分资源只判断标签可见性 | 先验证跳页、拖动、内存和最小化行为。尚无生产负载数据支持全面重写这些预览器 |
+| P2 | [Web 文件端点](../apps/desktop/src/web/server.ts#L243-L287) 顺序发送，[工作簿](../apps/renderer/src/files/SpreadsheetPane.tsx#L56-L82) 整体载入。部分资源只判断标签可见性 | 先验证跳页、拖动、内存和最小化行为。尚无生产负载数据支持全面重写这些预览器 |
 
 ### 2.1 语言覆盖实验
 
