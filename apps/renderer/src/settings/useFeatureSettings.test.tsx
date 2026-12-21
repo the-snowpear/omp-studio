@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { FeatureSettingRow } from "@omp-studio/studio-protocol";
 import { PreviewSurface } from "../preview/PreviewContext";
+import "../preview/featureSettingsPreview";
 import type { NativePreferencesContext } from "./nativeContext";
 import { FeatureSettingsProvider, useFeatureSettings, type FeatureSettingsProps } from "./useFeatureSettings";
 
