@@ -4,7 +4,8 @@ import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, t
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { AgentAvatar, avatarTone } from "../agents/AgentAvatar";
-import { ToolBody, TruncationMark } from "./ToolBody";
+import { ToolBody } from "./ToolBody";
+import { TruncationMark } from "./tools/primitives";
 import { useInlineDocument } from "../content/TranscriptContent";
 import { LiveElapsed } from "./tools/LiveElapsed";
 import { CardActions } from "./tools/CardActions";

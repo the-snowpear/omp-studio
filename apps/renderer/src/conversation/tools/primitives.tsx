@@ -27,9 +27,6 @@ import { renderHighlightTokens, useCodeHighlight, useHighlightedBatch, useHighli
 import { useI18n } from "../../i18n";
 import { useToolFileLink } from "../../files/fileLinks";
 
-export { ToolCardFrame } from "./ToolCardFrame";
-export { ToolOutputMetaFooter } from "./ToolOutputMetaFooter";
-
 export const ToolCardLive = createContext(false);
 
 export function ScrollPane({ containerRef, className, ...props }: Omit<ComponentProps<typeof ToolCardScroll>, "follow">) {

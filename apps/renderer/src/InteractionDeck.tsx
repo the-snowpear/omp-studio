@@ -28,9 +28,6 @@ import { FormCard } from "./deck/FormCard";
 import { QuestionHeightHandle } from "./deck/QuestionHeightHandle";
 import { isZh, useI18n } from "./i18n/I18nContext";
 
-export type { DeckQueue } from "./deck/PromptHead";
-export { PromptHead, QueueNav } from "./deck/PromptHead";
-
 export type ExternalApprovalResolution = {
   readonly by: "extension";
   readonly toolCallId: string;

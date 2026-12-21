@@ -19,9 +19,6 @@ import { boundSessionSnapshot, SessionWorkspaceConflictError, checkRuntimeSessio
 import { prepareWithLease, RuntimePoolCoordinator, type PoolPermit } from "./runtime-pool.js";
 import { createSingleDesktopRuntimeSessionPort } from "./single-runtime-worker.js";
 
-export type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
-export { isUsableWorkspaceDirectory, selectVerifiedCommandManifest, runtimeSocketDirectory, classifyLaunchFailure } from "./runtime-session-shared.js";
-
 interface ResidentRuntime {
   sessionId: string;
   readonly sessionKind: "agent" | "chat";

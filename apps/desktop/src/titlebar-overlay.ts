@@ -18,17 +18,6 @@ import {
 } from "./titlebar-overlay-shared.js";
 import { canRecolorTitleBarOverlay } from "./platform/window-chrome.js";
 
-export {
-  TITLEBAR_OVERLAY,
-  TITLEBAR_OVERLAY_CHANNEL,
-  TITLEBAR_OVERLAY_HEIGHT,
-  isHexColor,
-  parseTitlebarThemePayload,
-  type TitlebarTheme,
-  type TitlebarThemePayload,
-  type TitlebarTint,
-} from "./titlebar-overlay-shared.js";
-
 export function applyTitleBarOverlay(
   window: { setTitleBarOverlay?(options: { color: string; symbolColor: string; height: number }): void; setBackgroundColor?(color: string): void },
   payload: TitlebarThemePayload,

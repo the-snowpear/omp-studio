@@ -46,15 +46,11 @@ import { ServiceDefinitionStore, type SecretCodec } from "./service-definitions.
 import { localMemoryCredentialProvider, MemoryCredentialStore } from "./memory-credentials.js";
 import { registerMemoryCredentialIpc } from "./memory-credentials-ipc.js";
 import { activeArtifactLibrary, activeMediaDirectory, activeProfileDirectory } from "./artifact-library.js";
-import { runtimeSocketDirectory } from "./runtime-session.js";
+import { runtimeSocketDirectory } from "./runtime-session-shared.js";
 import { artifactResponse, registerArtifactIpc } from "./chrome-artifacts.js";
 import { graphicAssetResponse } from "./graphic-protocol.js";
-import {
-  TITLEBAR_OVERLAY,
-  registerTitleBarOverlayIpc, applyTitleBarOverlay,
-  type TitlebarTheme,
-  type TitlebarThemePayload,
-} from "./titlebar-overlay.js";
+import { applyTitleBarOverlay, registerTitleBarOverlayIpc } from "./titlebar-overlay.js";
+import { TITLEBAR_OVERLAY, type TitlebarTheme, type TitlebarThemePayload } from "./titlebar-overlay-shared.js";
 import {
   getDesktopLanguage,
   initDesktopLanguage,

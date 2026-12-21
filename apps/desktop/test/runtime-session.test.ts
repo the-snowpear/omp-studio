@@ -32,13 +32,9 @@ import {
 } from "@omp-studio/studio-protocol";
 
 import type { DesktopRuntimeSession, DesktopRuntimeSessionContext } from "../src/host-composition.js";
-import {
-  classifyLaunchFailure,
-  createDesktopRuntimeSessionPort,
-  isUsableWorkspaceDirectory,
-  selectVerifiedCommandManifest,
-  type DesktopRuntimeSessionPortOptions,
-} from "../src/runtime-session.js";
+import { createDesktopRuntimeSessionPort } from "../src/runtime-session.js";
+import { classifyLaunchFailure, isUsableWorkspaceDirectory, selectVerifiedCommandManifest } from "../src/runtime-session-shared.js";
+import type { DesktopRuntimeSessionPortOptions } from "../src/runtime-session-types.js";
 
 const UPSTREAM = "0123456789abcdef0123456789abcdef01234567";
 
