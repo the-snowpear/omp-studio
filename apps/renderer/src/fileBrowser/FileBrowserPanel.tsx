@@ -50,7 +50,11 @@ export function FileBrowserPanel({ panelId, source, scope, workspaceId, unavaila
   const view = effectiveView(tier, state.explicitView);
   const places = state.places;
   const surface = useSurfaceDocument(), refreshRef = useRef(state.refresh); refreshRef.current = state.refresh;
-  useEffect(() => { if (visible) refreshRef.current(); }, [visible]);
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    if (visible && !wasVisible.current) refreshRef.current();
+    wasVisible.current = visible;
+  }, [visible]);
   useEffect(() => {
     if (!visible) return;
     const refresh = () => { if (surface.visibilityState !== "hidden") refreshRef.current(); };
@@ -181,6 +185,7 @@ export function FileBrowserPanel({ panelId, source, scope, workspaceId, unavaila
   };
 
   /* ---------- 预览卡：分栏末列选中文件时取文件开头 ---------- */
+  const previewLanguage = source?.kind === "preview" ? language : undefined;
   const picked = state.selection.length === 1 ? state.entries.find(entry => entry.path === state.selection[0]) : undefined;
   useEffect(() => {
     setPeeks(new Map());
@@ -194,7 +199,7 @@ export function FileBrowserPanel({ panelId, source, scope, workspaceId, unavaila
       release = value.release; setPeeks(new Map([[entry.path, value]]));
     }, () => { if (active) setPeeks(new Map([[entry.path, {}]])); });
     return () => { active = false; controller.abort(); release?.(); };
-  }, [visible, view, source, picked?.path, picked?.modified, state.revision]);
+  }, [visible, view, source, previewLanguage, picked?.path, picked?.modified, state.revision]);
 
   /* ---------- 全局快捷键（焦点在输入框时不接管） ---------- */
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {

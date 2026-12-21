@@ -9,7 +9,8 @@
 import { PLATFORM } from "../platform";
 import { DEMO_TOOLS } from "./demoPaths";
 import { PREVIEW_FILE_TREE, PREVIEW_PROJECTS, type PreviewFileNode } from "./fixtures";
-import { baseName, COMPUTER, driveDisplayName, joinPath, parentPath, samePath, within, type FileBrowserSource, type FsDirectory, type FsDrive, type FsEntry, type FsPeek, type FsPlaces } from "../fileBrowser/model";
+import { extension, fileKind } from "../files/formats";
+import { baseName, COMPUTER, computerDirectory, joinPath, parentPath, samePath, within, type FileBrowserSource, type FsDirectory, type FsDrive, type FsEntry, type FsPeek, type FsPlaces } from "../fileBrowser/model";
 
 type Node = { name: string; dir?: Node[]; size?: number; age?: number; hidden?: boolean; denied?: boolean; link?: boolean };
 
@@ -75,7 +76,7 @@ function mountTools(root: Node[], sep: string, base: string) {
 
 interface Volume { drive: FsDrive; nodes: Node[] }
 
-function volumes(platform: "win32" | "darwin"): Volume[] {
+function volumes(platform: "win32" | "darwin", copy: (zh: string, en: string) => string): Volume[] {
   if (platform === "darwin") {
     const root: Node[] = [
       dir("Applications", [dir("OMP Studio.app", []), dir("Visual Studio Code.app", []), dir("Safari.app", [])]),
@@ -104,14 +105,14 @@ function volumes(platform: "win32" | "darwin"): Volume[] {
   ];
   mountTools(c, "\\", "C:\\");
   return [
-    { drive: { path: "C:\\", label: "系统", total: 512 * GB, free: 46 * GB, ready: true }, nodes: c },
-    { drive: { path: "D:\\", label: "数据", total: 1024 * GB, free: 640 * GB, ready: true }, nodes: [
+    { drive: { path: "C:\\", get label() { return copy("系统", "System"); }, total: 512 * GB, free: 46 * GB, ready: true }, nodes: c },
+    { drive: { path: "D:\\", get label() { return copy("数据", "Data"); }, total: 1024 * GB, free: 640 * GB, ready: true }, nodes: [
       dir("Project", [dir("omp-studio-archive", [file("README.md", 7 * KB, 40 * DAY)]), dir("website", [file("index.html", 9 * KB, 2 * DAY)])]),
       dir("datasets", [file("tickets-2026Q3.csv", 48 * MB, 20 * DAY), file("embeddings.parquet", 1.6 * GB, 35 * DAY)]),
       dir("Games", [dir("Steam", [], { denied: true })]),
       dir("Photos", [file("trip-01.jpg", 4 * MB, 90 * DAY), file("trip-02.jpg", 4 * MB, 90 * DAY)]),
     ] },
-    { drive: { path: "E:\\", label: "U 盘", ready: false }, nodes: [] },
+    { drive: { path: "E:\\", get label() { return copy("U 盘", "USB drive"); }, ready: false }, nodes: [] },
   ];
 }
 
@@ -125,11 +126,15 @@ const TEXT_SAMPLE: Record<string, string> = {
 const CODE_SAMPLE = "import { useState } from \"react\";\n\nexport function Counter() {\n  const [count, setCount] = useState(0);\n  return <button onClick={() => setCount(count + 1)}>{count}</button>;\n}\n";
 const IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#172c43"/><stop offset="1" stop-color="#3b3f8f"/></linearGradient></defs><rect width="480" height="300" fill="url(#g)"/><circle cx="240" cy="130" r="70" fill="#72cbb4"/><text x="240" y="250" text-anchor="middle" fill="white" font-size="26" font-family="sans-serif">OMP Studio</text></svg>')}`;
 
-export function createPreviewFileBrowserSource(platform: "win32" | "darwin" = PLATFORM === "darwin" ? "darwin" : "win32", now = Date.now(), language: "zh" | "en" = "zh"): FileBrowserSource {
-  const copy = (zh: string, en: string) => language === "zh" ? zh : en;
+export function createPreviewFileBrowserSource(
+  platform: "win32" | "darwin" = PLATFORM === "darwin" ? "darwin" : "win32",
+  now = Date.now(),
+  language: "zh" | "en" | (() => "zh" | "en") = "zh",
+): FileBrowserSource {
+  const locale = () => typeof language === "function" ? language() : language;
+  const copy = (zh: string, en: string) => locale() === "zh" ? zh : en;
   const sep = platform === "win32" ? "\\" : "/";
-  const driveLabels: Record<string, string> = { 系统: "System", 数据: "Data", "U 盘": "USB drive" };
-  const vols = volumes(platform).map(volume => ({ ...volume, drive: { ...volume.drive, label: copy(volume.drive.label, driveLabels[volume.drive.label] ?? volume.drive.label) } }));
+  const vols = volumes(platform, copy);
   /** 键是比较用的路径（Windows 不分大小写），值保留原始写法。 */
   const folders = new Map<string, { path: string; entries: FsEntry[] }>();
   const keyOf = (path: string) => platform === "win32" ? path.toLowerCase() : path;
@@ -151,7 +156,7 @@ export function createPreviewFileBrowserSource(platform: "win32" | "darwin" = PL
   }
   const home = platform === "win32" ? "C:\\Users\\demo" : "/Users/demo";
   const projects = PREVIEW_PROJECTS.map((project, position) => ({ name: project.name, root: project.path, ...(position === 0 ? { current: true } : {}) }));
-  const places: FsPlaces = {
+  const places = (): FsPlaces => ({
     platform, separator: sep, computerLabel: platform === "win32" ? copy("此电脑", "This computer") : copy("此 Mac", "This Mac"), home,
     quick: [
       { kind: "home", label: "demo", path: home },
@@ -160,9 +165,9 @@ export function createPreviewFileBrowserSource(platform: "win32" | "darwin" = PL
       { kind: "documents", label: copy("文档", "Documents"), path: joinPath(home, "Documents", sep) },
       { kind: "pictures", label: copy("图片", "Pictures"), path: joinPath(home, "Pictures", sep) },
     ],
-    drives: vols.map(volume => volume.drive),
+    drives: vols.map(({ drive }) => ({ ...drive })),
     projects,
-  };
+  });
   const wait = <T,>(value: T, ms = 90) => new Promise<T>(resolve => setTimeout(() => resolve(value), ms));
   const fail = (message: string, ms = 90) => new Promise<never>((_, reject) => setTimeout(() => reject(new Error(message)), ms));
   const findEntry = (path: string) => tree.get(parentPath(path, sep))?.find(entry => samePath(entry.path, path, sep));
@@ -175,10 +180,10 @@ export function createPreviewFileBrowserSource(platform: "win32" | "darwin" = PL
   };
 
   return {
-    kind: "preview", label: copy("本机", "Local"), local: true, trash: true,
-    places: () => wait(places, 40),
+    kind: "preview", get label() { return copy("本机", "Local"); }, local: true, trash: true,
+    places: () => wait(places(), 40),
     list(path) {
-      if (path === COMPUTER) return wait<FsDirectory>({ path, entries: vols.map(volume => ({ name: driveDisplayName(volume.drive, sep), path: volume.drive.path, type: "dir" as const, ...(volume.drive.ready ? {} : { denied: true }) })) }, 40);
+      if (path === COMPUTER) return wait(computerDirectory(places()), 40);
       const drive = vols.find(volume => within(path, volume.drive.path, sep));
       if (drive && !drive.drive.ready) return fail(copy(`${drive.drive.label}（${baseName(drive.drive.path, sep)}）未就绪：请插入设备后重试`, `${drive.drive.label} (${baseName(drive.drive.path, sep)}) is not ready; connect the device and try again`));
       const entry = findEntry(path);
@@ -189,11 +194,11 @@ export function createPreviewFileBrowserSource(platform: "win32" | "darwin" = PL
       return wait<FsDirectory>({ path: drive && samePath(drive.drive.path, path, sep) ? drive.drive.path : (entry?.path ?? path), entries: entries.slice(0, 5000), ...(entries.length > 5000 ? { truncated: true } : {}), ...(project ? { project: { name: project.name, root: project.root } } : {}) }, entries.length > 100 ? 220 : 90);
     },
     peek(entry) {
-      const ext = entry.name.includes(".") ? entry.name.slice(entry.name.lastIndexOf(".") + 1).toLowerCase() : "";
-      if (/^(png|jpe?g|gif|webp|svg|bmp|heic)$/.test(ext)) return wait<FsPeek>({ image: IMAGE }, 60);
+      const ext = extension(entry.name);
+      if (fileKind(entry.name) === "image" || ext === "heic") return wait<FsPeek>({ image: IMAGE }, 60);
       if (/^(tsx?|jsx?|mjs|cjs)$/.test(ext)) return wait<FsPeek>({ text: CODE_SAMPLE }, 60);
-      const text = language === "en" && ext === "txt" ? "1. Reply to the upstream pi-web issue\n2. Prepare the 0.2.1 release notes\n3. Read spec-v3.pdf before Friday\n"
-        : language === "en" && ext === "md" ? "# Notes\n\n- Browse files across this computer\n- Open a folder and press Backspace to go up\n"
+      const text = locale() === "en" && ext === "txt" ? "1. Reply to the upstream pi-web issue\n2. Prepare the 0.2.1 release notes\n3. Read spec-v3.pdf before Friday\n"
+        : locale() === "en" && ext === "md" ? "# Notes\n\n- Browse files across this computer\n- Open a folder and press Backspace to go up\n"
         : TEXT_SAMPLE[ext === "yaml" ? "yml" : ext] ?? (["config", "known_hosts", ".gitconfig", ".gitignore"].includes(entry.name) ? "# demo\nHost dev-server\n  HostName 192.168.1.10\n  User demo\n" : undefined);
       return wait<FsPeek>(text === undefined ? {} : { text }, 60);
     },

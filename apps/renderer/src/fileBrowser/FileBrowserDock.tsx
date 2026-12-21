@@ -14,61 +14,7 @@ import { createPreviewFileBrowserSource, previewProjectFile } from "../preview/f
 import { FileBrowserPanel, type FileBrowserSystemAction } from "./FileBrowserPanel";
 import { createHostFileBrowserSource, systemFileReference } from "./fileBrowserSource";
 import { registerFileBrowser } from "./fileBrowserLinks";
-import { COMPUTER, driveDisplayName, type FileBrowserSource, type FsEntry, type FsQuickKind } from "./model";
-
-const PREVIEW_QUICK_LABELS: Record<FsQuickKind, readonly [zh: string, en: string]> = {
-  home: ["demo", "demo"],
-  desktop: ["桌面", "Desktop"],
-  downloads: ["下载", "Downloads"],
-  documents: ["文档", "Documents"],
-  pictures: ["图片", "Pictures"],
-};
-const PREVIEW_DRIVE_LABELS: Record<string, readonly [zh: string, en: string]> = {
-  系统: ["系统", "System"],
-  System: ["系统", "System"],
-  数据: ["数据", "Data"],
-  Data: ["数据", "Data"],
-  "U 盘": ["U 盘", "USB drive"],
-  "USB drive": ["U 盘", "USB drive"],
-};
-
-function createDynamicPreviewSource(readLanguage: () => "zh" | "en"): FileBrowserSource {
-  const base = createPreviewFileBrowserSource(undefined, undefined, readLanguage());
-  const localizePlaces = async () => {
-    const raw = await base.places();
-    const zh = readLanguage() === "zh";
-    return {
-      ...raw,
-      computerLabel: raw.platform === "darwin" ? (zh ? "此 Mac" : "This Mac") : (zh ? "此电脑" : "This computer"),
-      quick: raw.quick.map(item => ({ ...item, label: PREVIEW_QUICK_LABELS[item.kind][zh ? 0 : 1] })),
-      drives: raw.drives.map(drive => {
-        const pair = PREVIEW_DRIVE_LABELS[drive.label];
-        return pair ? { ...drive, label: pair[zh ? 0 : 1] } : drive;
-      }),
-    };
-  };
-  return {
-    kind: "preview",
-    get label() { return readLanguage() === "zh" ? "本机" : "Local"; },
-    local: base.local,
-    trash: base.trash,
-    places: localizePlaces,
-    async list(path, showHidden) {
-      if (path === COMPUTER) {
-        const localized = await localizePlaces();
-        return {
-          path,
-          entries: localized.drives.map(drive => ({ name: driveDisplayName(drive, localized.separator), path: drive.path, type: "dir" as const, denied: !drive.ready })),
-        };
-      }
-      return base.list(path, showHidden);
-    },
-    peek: (entry, signal) => base.peek(entry, signal),
-    createFolder: (parent, name) => base.createFolder(parent, name),
-    rename: (path, name) => base.rename(path, name),
-    trashItems: paths => base.trashItems(paths),
-  };
-}
+import type { FsEntry } from "./model";
 
 /** Each instance remembers its own location; the source always belongs to this chat's Host. */
 export function FileBrowserDock({ targetId, targetName, workspaceId, actions }: { targetId: string | null; targetName?: string | undefined; workspaceId?: string | undefined; actions?: FileViewerActions | undefined }) {
@@ -83,7 +29,7 @@ export function FileBrowserDock({ targetId, targetName, workspaceId, actions }: 
   const source = useMemo(
     () =>
       preview
-        ? createDynamicPreviewSource(() => contextRef.current.language)
+        ? createPreviewFileBrowserSource(undefined, undefined, () => contextRef.current.language)
         : createHostFileBrowserSource({
             client: () => contextRef.current.targets.readyClient(browserTarget),
             targetId: browserTarget,

@@ -174,6 +174,16 @@ export function driveDisplayName(drive: FsDrive, sep: string): string {
   return sep === "\\" && drive.label !== drive.path.slice(0, 2) ? `${drive.label} (${drive.path.slice(0, 2)})` : drive.label;
 }
 
+/** The virtual computer directory is a view of the current volume list. */
+export function computerDirectory(places: FsPlaces): FsDirectory {
+  return {
+    path: COMPUTER,
+    entries: places.drives.map(drive => ({
+      name: driveDisplayName(drive, places.separator), path: drive.path, type: "dir", denied: !drive.ready,
+    })),
+  };
+}
+
 /** 路径栏输入：`~` 展开为主目录，去掉两端引号与空白。 */
 export function normalizeInput(input: string, places: Pick<FsPlaces, "home" | "separator">): string {
   let value = input.trim().replace(/^["']|["']$/g, "");

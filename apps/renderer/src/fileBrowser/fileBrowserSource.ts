@@ -2,7 +2,7 @@ import type { StudioClient, SystemFileMutationResult } from "@omp-studio/client-
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import type { FileOpenIntent } from "../files/fileLinks";
 import { fileKind } from "../files/formats";
-import { COMPUTER, driveDisplayName, samePath, within, type FileBrowserSource, type FsEntry, type FsPlaces, type FsPeek } from "./model";
+import { COMPUTER, computerDirectory, samePath, within, type FileBrowserSource, type FsEntry, type FsPlaces, type FsPeek } from "./model";
 
 export function systemFileReference(entry: FsEntry): FileOpenIntent {
   return entry.workspace ? { workspaceId: entry.workspace.workspaceId, path: entry.workspace.relativePath }
@@ -64,10 +64,7 @@ export function createHostFileBrowserSource(options: {
     async places() { try { return await loadPlaces(); } catch (error) { return report(error); } },
     async list(path, showHidden = false) {
       try {
-        if (path === COMPUTER) {
-          const value = await loadPlaces();
-          return { path, entries: value.drives.map(drive => ({ name: driveDisplayName(drive, value.separator), path: drive.path, type: "dir" as const, denied: !drive.ready })) };
-        }
+        if (path === COMPUTER) return computerDirectory(await loadPlaces());
         const directory = await (await options.client()).query("fs.list", { path, showHidden });
         const workspace = directory.workspace, project = workspace && projectRows.find(item => item.workspaceId === workspace.workspaceId);
         return { path: directory.path, truncated: directory.truncated,
@@ -85,12 +82,13 @@ export function createHostFileBrowserSource(options: {
     async peek(entry, signal): Promise<FsPeek> {
       const client = await options.client();
       signal?.throwIfAborted();
-      if (fileKind(entry.path) === "image" && globalThis.ompStudioChrome?.files) {
+      const kind = fileKind(entry.path);
+      if (kind === "image" && globalThis.ompStudioChrome?.files) {
         const api = globalThis.ompStudioChrome.files;
         const resource = await api.open({ targetId: options.targetId, workspaceId: "", path: entry.path, source: "system" });
         return { image: resource.url, release: () => { void api.release(resource.id); } };
       }
-      if (!["text", "markdown"].includes(fileKind(entry.path))) return {};
+      if (kind !== "text" && kind !== "markdown") return {};
       const file = await client.query("fs.file.inspect", { path: entry.path }, signal);
       if (!file.size) return { text: "" };
       const chunk = await client.query("fs.file.readChunk", { path: file.path, version: file.version, offset: 0, length: Math.min(file.size, 16 * 1024) }, signal);

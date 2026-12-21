@@ -43,10 +43,14 @@ describe("file browser", () => {
     expect(screen.getByRole("menuitem", { name: /New folder/ })).toBeTruthy();
   });
   it("updates the selected file's type in list and column views when the window language changes", async () => {
-    const source = createPreviewFileBrowserSource("win32");
-    const browser = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
-      <PreviewSurface preview><FileBrowserPanel panelId="localized" scope="preview" source={source} /></PreviewSurface>
-    </I18nProvider>;
+    let language: "zh" | "en" = "zh";
+    const source = createPreviewFileBrowserSource("win32", Date.now(), () => language);
+    const browser = (next: "zh" | "en") => {
+      language = next;
+      return <I18nProvider forcedLanguage={language}>
+        <PreviewSurface preview><FileBrowserPanel panelId="localized" scope="preview" source={source} /></PreviewSurface>
+      </I18nProvider>;
+    };
     const view = render(browser("zh"));
     fireEvent.doubleClick(await screen.findByText("Desktop", { selector: ".fb-name .ellipsis" }));
     fireEvent.click(await screen.findByText("待办.txt", { selector: ".fb-name .ellipsis" }));
@@ -58,8 +62,11 @@ describe("file browser", () => {
     resize(1120);
     const details = () => view.container.querySelector(".fb-peek-meta")?.textContent;
     await waitFor(() => expect(details()).toContain("Plain text"));
+    await screen.findByText(/Reply to the upstream pi-web issue/);
     view.rerender(browser("zh"));
     expect(details()).toContain("纯文本");
+    await screen.findByText(/回复 pi-web 上游 issue/);
+    await screen.findByText("系统 (C:)", { selector: ".fb-place-label .ellipsis" });
   });
   it.each([[380, "tree"], [720, "list"], [1120, "columns"]] as const)("chooses the default view at %i px", async (size, expected) => {
     width = size; mount();
@@ -175,6 +182,12 @@ describe("file browser", () => {
     expect(open).toHaveBeenLastCalledWith({ workspaceId: "project", path: "notes.txt" });
     fireEvent.doubleClick(row("link.txt"));
     expect(open).toHaveBeenLastCalledWith({ source: "system", path: "/work/link.txt" });
+    fireEvent.click(screen.getByRole("button", { name: "This computer" }));
+    await screen.findByText("/", { selector: ".fb-name .ellipsis" });
+    const placeReads = () => query.mock.calls.filter(([kind]) => kind === "fs.places").length;
+    expect(placeReads()).toBe(1);
+    fireEvent.keyDown(row("/"), { key: "F5" });
+    await waitFor(() => expect(placeReads()).toBe(2));
   });
   it("disables local shell and recycling for remote files", async () => {
     const source = { ...createPreviewFileBrowserSource("win32"), local: false, trash: false, label: "SSH · dev" };

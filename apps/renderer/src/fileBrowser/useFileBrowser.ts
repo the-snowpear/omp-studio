@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hostErrorMessage } from "../hostError";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { baseName, COMPUTER, driveDisplayName, nameProblem, parentPath, samePath, sortEntries, visibleEntries, within, type BrowserView, type FileBrowserSource, type FsDirectory, type FsEntry, type FsPlaces, type SortState } from "./model";
+import { baseName, COMPUTER, computerDirectory, nameProblem, parentPath, samePath, sortEntries, visibleEntries, within, type BrowserView, type FileBrowserSource, type FsDirectory, type FsEntry, type FsPlaces, type SortState } from "./model";
 
 export interface DirState { readonly status: "loading" | "ready" | "error"; readonly dir?: FsDirectory; readonly error?: string }
 export type EditState = { readonly kind: "rename"; readonly path: string; readonly draft: string; readonly error?: string; readonly busy?: boolean }
@@ -38,8 +38,11 @@ export function useFileBrowser(source: FileBrowserSource | null, memoryId: strin
   langRef.current = resolvedLanguage;
   const copy = (zh: string, en: string) => langRef.current === "zh" ? zh : en;
   const memory = useMemo(() => readStore<Memory>(MEMORY_KEY)[memoryId] ?? {}, [memoryId]);
-  const [places, setPlaces] = useState<FsPlaces>();
-  const [placesError, setPlacesError] = useState<string>();
+  const [placesResult, setPlacesResult] = useState<{
+    source: FileBrowserSource; revision: number; value?: FsPlaces; error?: string;
+  }>();
+  const places = placesResult?.source === source ? placesResult.value : undefined;
+  const placesError = placesResult?.source === source ? placesResult.error : undefined;
   const [path, setPathState] = useState<string | undefined>(memory.path);
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
@@ -66,7 +69,6 @@ export function useFileBrowser(source: FileBrowserSource | null, memoryId: strin
   dirsRef.current = dirs;
   const revealed = useRef(false);
   const [revision, setRevision] = useState(0);
-  const [placesRevision, setPlacesRevision] = useState(0);
   const current = path ?? places?.home;
   const currentRef = useRef(current); currentRef.current = current;
   const sep = places?.separator ?? "\\";
@@ -81,11 +83,10 @@ export function useFileBrowser(source: FileBrowserSource | null, memoryId: strin
   const pruneDirs = useCallback((next: Map<string, DirState>): Map<string, DirState> => {
     if (next.size <= MAX_CACHED_DIRS) return next;
     const activeKey = currentRef.current !== undefined ? keyOf(currentRef.current) : undefined;
-    const rootKey = keyOf(COMPUTER);
     const keep = expandedRef.current;
     for (const candidate of next.keys()) {
       if (next.size <= MAX_CACHED_DIRS) break;
-      if (candidate === rootKey || candidate === activeKey) continue;
+      if (candidate === activeKey) continue;
       if (keep.has(candidate) && next.size <= MAX_CACHED_DIRS * 2) continue;
       next.delete(candidate);
       requested.current.delete(candidate);
@@ -95,43 +96,24 @@ export function useFileBrowser(source: FileBrowserSource | null, memoryId: strin
 
   useEffect(() => { setPins(readStore<string[]>(PINS_KEY)[pinScope] ?? []); }, [pinScope]);
   useEffect(() => {
-    setPlaces(undefined); setPlacesError(undefined); setDirs(new Map()); requested.current.clear();
     if (!source) return;
-    let live = true;
-    source.places().then(value => { if (live) setPlaces(value); }, error => { if (live) setPlacesError(hostErrorMessage(error, copy("操作失败", "Operation failed"))); });
-    return () => { live = false; };
-  }, [source, placesRevision]);
-
-  const metaSnapshot = useRef({ language: resolvedLanguage, workspaceId });
-  useEffect(() => {
-    const previous = metaSnapshot.current;
-    metaSnapshot.current = { language: resolvedLanguage, workspaceId };
-    if (previous.language === resolvedLanguage && previous.workspaceId === workspaceId) return;
-    if (!source || !places) return;
     let live = true;
     void source.places().then(value => {
+      if (live) setPlacesResult({ source, revision, value });
+    }, cause => {
       if (!live) return;
-      setPlaces(value);
-      const rootKey = keyOf(COMPUTER);
-      if (dirsRef.current.has(rootKey)) {
-        setDirs(prior => {
-          if (!prior.has(rootKey)) return prior;
-          const next = new Map(prior);
-          next.set(rootKey, {
-            status: "ready",
-            dir: { path: COMPUTER, entries: value.drives.map(drive => ({ name: driveDisplayName(drive, value.separator), path: drive.path, type: "dir" as const, denied: !drive.ready })) },
-          });
-          return next;
-        });
-      }
-    }, () => { /* Keep existing places on transient background refresh error. */ });
+      const error = hostErrorMessage(cause, copy("无法读取位置", "Couldn't read places"));
+      // A failed label or workspace update shouldn't hide an already usable directory.
+      setPlacesResult(previous => previous?.source === source && previous.revision === revision && previous.value
+        ? previous : { source, revision, error });
+    });
     return () => { live = false; };
-  }, [resolvedLanguage, workspaceId, source, !!places, keyOf]);
+  }, [source, revision, resolvedLanguage, workspaceId]);
 
-  useEffect(() => { requested.current.clear(); setDirs(new Map()); }, [showHidden]);
+  useEffect(() => { requested.current.clear(); setDirs(new Map()); }, [source, showHidden]);
 
   const load = useCallback((target: string, force = false) => {
-    if (!source) return;
+    if (!source || target === COMPUTER) return;
     const key = keyOf(target);
     if (!force && requested.current.has(key)) return;
     const ticket = Symbol();
@@ -171,7 +153,10 @@ export function useFileBrowser(source: FileBrowserSource | null, memoryId: strin
       },
     );
   }, [source, keyOf, showHidden, memoryId, pruneDirs]);
-  const dirState = useCallback((target: string): DirState | undefined => dirs.get(keyOf(target)), [dirs, keyOf]);
+  const computer = useMemo<DirState | undefined>(() =>
+    places ? { status: "ready", dir: computerDirectory(places) } : undefined, [places]);
+  const dirState = useCallback((target: string) =>
+    target === COMPUTER ? computer : dirs.get(keyOf(target)), [computer, dirs, keyOf]);
 
   // 第一次拿到位置时落到记忆的位置，没有就去主目录。
   useEffect(() => { if (places && current !== undefined) load(current); }, [places, current, load]);
@@ -221,13 +206,14 @@ export function useFileBrowser(source: FileBrowserSource | null, memoryId: strin
   const goUp = useCallback(() => { if (current !== undefined && current !== COMPUTER) go(parentPath(current, sep), { select: current }); }, [current, sep, go]);
   const refresh = useCallback(() => {
     setRevision(value => value + 1);
-    if (!places) { setPlacesRevision(value => value + 1); return; }
-    if (current === undefined) return;
-    void source?.places().then(value => { setPlaces(value); setPlacesError(undefined); }, error => setPlacesError(hostErrorMessage(error, copy("无法读取位置", "Couldn't read places"))));
+    if (!places || current === undefined) return;
     requested.current.clear();
-    load(current, true);
-    for (const key of expanded) { const dir = dirs.get(key)?.dir; if (dir) load(dir.path, true); }
-  }, [current, expanded, dirs, load, places, source]);
+    load(current);
+    for (const key of expanded) {
+      const dir = dirs.get(key)?.dir;
+      if (dir) load(dir.path);
+    }
+  }, [current, expanded, dirs, load, places]);
 
   const toggleExpanded = useCallback((target: string) => {
     const key = keyOf(target), opening = !expanded.has(key);
@@ -395,7 +381,7 @@ export function useFileBrowser(source: FileBrowserSource | null, memoryId: strin
   const findEntry = useCallback((target: string): FsEntry | undefined => {
     const inCurrent = currentState?.dir?.entries.find(entry => samePath(entry.path, target, sep));
     if (inCurrent) return inCurrent;
-    const parentEntries = dirs.get(keyOf(parentPath(target, sep)))?.dir?.entries;
+    const parentEntries = dirState(parentPath(target, sep))?.dir?.entries;
     const inParent = parentEntries?.find(entry => samePath(entry.path, target, sep));
     if (inParent) return inParent;
     for (const value of dirs.values()) {
@@ -403,7 +389,7 @@ export function useFileBrowser(source: FileBrowserSource | null, memoryId: strin
       if (hit) return hit;
     }
     return undefined;
-  }, [currentState, dirs, keyOf, sep]);
+  }, [currentState, dirs, dirState, sep]);
 
   return {
     revision, findEntry, places, placesError, current, currentState, entries, dirState, childrenOf, load,
