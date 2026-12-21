@@ -26,7 +26,7 @@ import { ConversationViewContext, WorkspaceContext, useConversationLayoutLocked,
 import { conversationDockScope, conversationDocumentMemoryKey, conversationVisible, isCanvasView, MIN_VIEW, type ConversationDocument, type ConversationView, type ConversationWorkspaceLayout } from "./model";
 import { ConversationWorkspaceStore } from "./store";
 import type { ConversationHost, DocumentHosts } from "./hosts";
-import { snapCells } from "./snap";
+import { snapCells } from "../dock/snap";
 import { WindowSnapButton, SnapAssist, SnapDividers } from "../dock/SnapLayout";
 import { dragConversation } from "./drag";
 import { createDocumentConversationClient, openReadyConversation, projectsSession } from "./client";

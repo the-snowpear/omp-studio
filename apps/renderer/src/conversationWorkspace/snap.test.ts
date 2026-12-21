@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conversationSnapHit, defaultSnapRatios, resizeSnapRatio, snapCells, snapSurfaceSize, snapTemplateFits, snapTree, WindowSnapTracker, SNAP_TEMPLATES } from "./snap";
+import { windowSnapHit, defaultSnapRatios, resizeSnapRatio, snapCells, snapSurfaceSize, snapTemplateFits, snapTree, WindowSnapTracker, SNAP_TEMPLATES } from "../dock/snap";
 
 describe("conversation snapping", () => {
   it("offers layouts only when every conversation fits its minimum size", () => {
@@ -15,24 +15,24 @@ describe("conversation snapping", () => {
   });
   it("prioritizes corners, snaps edges, maximizes at the top and ignores free positions", () => {
     const bounds = { x: 300, y: 80, width: 1100, height: 800 };
-    expect(conversationSnapHit(305, 85, bounds)).toEqual({ template: "quarters", cell: 0 });
-    expect(conversationSnapHit(1395, 875, bounds)).toEqual({ template: "quarters", cell: 3 });
-    expect(conversationSnapHit(305, 400, bounds)).toEqual({ template: "halves", cell: 0 });
-    expect(conversationSnapHit(1395, 400, bounds)).toEqual({ template: "halves", cell: 1 });
-    expect(conversationSnapHit(800, 85, bounds)).toEqual({ maximize: true });
-    expect(conversationSnapHit(800, 400, bounds)).toBeNull();
+    expect(windowSnapHit(305, 85, bounds)).toEqual({ template: "quarters", cell: 0 });
+    expect(windowSnapHit(1395, 875, bounds)).toEqual({ template: "quarters", cell: 3 });
+    expect(windowSnapHit(305, 400, bounds)).toEqual({ template: "halves", cell: 0 });
+    expect(windowSnapHit(1395, 400, bounds)).toEqual({ template: "halves", cell: 1 });
+    expect(windowSnapHit(800, 85, bounds)).toEqual({ maximize: true });
+    expect(windowSnapHit(800, 400, bounds)).toBeNull();
   });
   it("reserves narrow borders and leaves interior positions free", () => {
     const bounds = new DOMRect(300, 80, 1100, 800);
-    expect(conversationSnapHit(322, 400, bounds)).toEqual({ template: "halves", cell: 0 });
-    expect(conversationSnapHit(1385, 400, bounds)).toEqual({ template: "halves", cell: 1 });
-    expect(conversationSnapHit(365, 142, bounds)).toEqual({ template: "quarters", cell: 0 });
-    expect(conversationSnapHit(1340, 142, bounds)).toEqual({ template: "quarters", cell: 1 });
-    expect(conversationSnapHit(365, 820, bounds)).toEqual({ template: "quarters", cell: 2 });
-    expect(conversationSnapHit(1340, 820, bounds)).toEqual({ template: "quarters", cell: 3 });
-    expect(conversationSnapHit(850, 98, bounds)).toEqual({ maximize: true });
-    expect(conversationSnapHit(326, 400, bounds)).toBeNull();
-    expect(conversationSnapHit(250, 400, bounds)).toBeNull();
+    expect(windowSnapHit(322, 400, bounds)).toEqual({ template: "halves", cell: 0 });
+    expect(windowSnapHit(1385, 400, bounds)).toEqual({ template: "halves", cell: 1 });
+    expect(windowSnapHit(365, 142, bounds)).toEqual({ template: "quarters", cell: 0 });
+    expect(windowSnapHit(1340, 142, bounds)).toEqual({ template: "quarters", cell: 1 });
+    expect(windowSnapHit(365, 820, bounds)).toEqual({ template: "quarters", cell: 2 });
+    expect(windowSnapHit(1340, 820, bounds)).toEqual({ template: "quarters", cell: 3 });
+    expect(windowSnapHit(850, 98, bounds)).toEqual({ maximize: true });
+    expect(windowSnapHit(326, 400, bounds)).toBeNull();
+    expect(windowSnapHit(250, 400, bounds)).toBeNull();
   });
   it("keeps a preview through small pointer deviations but releases on a deliberate move away", () => {
     const bounds = { x: 300, y: 80, width: 1100, height: 800 }, tracker = new WindowSnapTracker();
@@ -58,12 +58,12 @@ describe("conversation snapping", () => {
   it("uses fixed-size three-way split targets and adapts to small and large workspaces", () => {
     const bounds = { x: 300, y: 80, width: 1100, height: 800 };
     const layout = { template: "halves" as const, tree: snapTree("halves"), members: { 0: "A", 1: "B" } };
-    expect(conversationSnapHit(365, 142, bounds, layout)).toEqual({ template: "stack-left", cell: 0, splitSide: "left" });
-    expect(conversationSnapHit(1340, 820, bounds, layout)).toEqual({ template: "stack-right", cell: 2, splitSide: "right" });
-    expect(conversationSnapHit(20, 300, { x: 0, y: 0, width: 800, height: 600 })).toEqual({ template: "halves", cell: 0 });
-    expect(conversationSnapHit(20, 900, { x: 0, y: 0, width: 3840, height: 2160 })).toEqual({ template: "halves", cell: 0 });
-    expect(conversationSnapHit(250, 900, { x: 0, y: 0, width: 3840, height: 2160 })).toBeNull();
-    expect(conversationSnapHit(100, 100, { x: 0, y: 0, width: 600, height: 400 })).toBeNull();
+    expect(windowSnapHit(365, 142, bounds, layout)).toEqual({ template: "stack-left", cell: 0, splitSide: "left" });
+    expect(windowSnapHit(1340, 820, bounds, layout)).toEqual({ template: "stack-right", cell: 2, splitSide: "right" });
+    expect(windowSnapHit(20, 300, { x: 0, y: 0, width: 800, height: 600 })).toEqual({ template: "halves", cell: 0 });
+    expect(windowSnapHit(20, 900, { x: 0, y: 0, width: 3840, height: 2160 })).toEqual({ template: "halves", cell: 0 });
+    expect(windowSnapHit(250, 900, { x: 0, y: 0, width: 3840, height: 2160 })).toBeNull();
+    expect(windowSnapHit(100, 100, { x: 0, y: 0, width: 600, height: 400 })).toBeNull();
   });
   it("resizes adjoining partitions together and preserves their proportions in a scrolling workspace", () => {
     const before = defaultSnapRatios("halves");

@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "../icons";
-import { MenuItem, useRowMenuAnchor } from "../menus";
+import { MenuItem } from "../menus";
 import { useI18n } from "../i18n";
 import { SHORTCUTS, formatShortcut } from "../keyboard/shortcuts";
 import { fileManagerName } from "../platformCopy";
@@ -262,8 +262,7 @@ export function CrumbMenu({ id, openId, onToggle, tip, label, current, children,
   );
 }
 
-/** 顶栏「对话选项」与侧栏会话行 ⋯ 菜单共用的会话动作项（归档项作用目标不同，由调用方各自追加）。
-    live/busy/compacting 语义与顶栏一致，只是取值来源不同：顶栏看当前会话，行菜单看所在行。 */
+/** 顶栏「对话选项」与折叠菜单共用当前会话的操作项。 */
 export function ThreadActionMenuItems({ live, forkLive = live, busy, compacting, forkBusy = compacting, compactPending, reason, onRename, onFork, onHandoff, onCompact, onExport, onHistory, onPin, pinned }: {
   live: boolean;
   forkLive?: boolean;
@@ -321,57 +320,6 @@ export function ThreadActionMenuItems({ live, forkLive = live, busy, compacting,
       >{t("shell.exportThread")}</MenuItem>
       <div className="menu-sep" />
       <MenuItem icon="history" onClick={onHistory}>{t("nav.history")}</MenuItem>
-    </>
-  );
-}
-
-/** 侧栏会话行「⋯ 更多」菜单：顶栏「对话选项」同款动作，弹层稍窄（208px）。
-    两种锚定：⋯ 按钮触发时右缘对齐按钮右缘向左展开；行右键触发时弹层左上角
-    贴光标（Windows 上下文菜单惯例）。上下左右均按视口钳制。 */
-export function ThreadRowMenu({ id, openId, onToggle, contextPoint, menu }: {
-  id: string;
-  openId: string | null;
-  onToggle: (id: string | null) => void;
-  /** 非 null = 本次打开来自行右键，弹层贴该光标点。 */
-  contextPoint: { x: number; y: number } | null;
-  menu: ReactNode;
-}) {
-  const { document, window } = useConversationDom();
-  const { t } = useI18n();
-  const open = openId === id;
-  const { buttonRef, menuRef, anchor } = useRowMenuAnchor(open, contextPoint, window);
-
-  return (
-    <>
-      <button
-        ref={buttonRef}
-        type="button"
-        className={`icon-btn${open ? " open" : ""}`}
-        data-tip={t("common.moreActions")}
-        aria-label={t("common.moreActions")}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        // 拦下 mousedown：窗口级「点外部关闭」不会在 toggle 前先把菜单关掉。
-        onMouseDown={(event) => event.stopPropagation()}
-        onClick={() => onToggle(open ? null : id)}
-      ><Icon name="more" extra="sm" /></button>
-      {open
-        ? createPortal(
-            <div
-              ref={menuRef}
-              className="menu title-menu-popover thread-row-popover"
-              role="menu"
-              style={{ top: anchor.top, left: anchor.left }}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-              }}
-            >
-              {menu}
-            </div>,
-            document.body,
-          )
-        : null}
     </>
   );
 }

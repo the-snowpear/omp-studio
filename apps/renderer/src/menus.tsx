@@ -186,7 +186,7 @@ export function OpenWithZone({ openers, disabled, reason, onPick }: {
   );
 }
 
-export function FileMenuContent({ target, openers, onRun, desktopActionsReason }: {
+function FileMenuContent({ target, openers, onRun, desktopActionsReason }: {
   target: FileMenuTarget;
   openers: ReadonlyArray<FileOpenerOption>;
   onRun: (action: FileMenuAction) => void;
@@ -235,7 +235,7 @@ export function FileMenuContent({ target, openers, onRun, desktopActionsReason }
   );
 }
 
-/** Shared placement for thread and file row menus, including detached windows. */
+/** Position a menu at a button or pointer in its own window. */
 export function useRowMenuAnchor(open: boolean, contextPoint: { x: number; y: number } | null, window: Window) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -287,8 +287,7 @@ export function useRowMenuAnchor(open: boolean, contextPoint: { x: number; y: nu
   return { buttonRef, menuRef, anchor };
 }
 
-/** Explorer 文件/目录行「⋯ 更多」菜单：锚定 / 钳制 / 翻叠与 ThreadRowMenu 同款。
-    ⋯ 按钮触发时右缘对齐按钮、下方 4px；行右键触发时弹层左上角贴光标。 */
+/** Explorer 的行菜单靠按钮右缘展开，行右键触发时贴近光标。 */
 export function FileRowMenu({ id, openId, onToggle, contextPoint, target, openers, onAction, desktopActionsReason }: {
   id: string;
   openId: string | null;
