@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import type { FormEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { ClientBootstrap, AvailableModelRecord, ModelCatalogEntry, ConfigWriteResult, ModelConfigReadModel, ModelDiscoveryResult, ModelFallbackRevertPolicy, ModelProviderRecord, ModelRoleRecord, ModelRoleStorage, StudioClient } from "@omp-studio/client-contract";
-import { modelAcceptsRole, isModelEnvConfigName, providerDraftApi } from "@omp-studio/client-contract";
+import { draftProviderYamlNode, isModelEnvConfigName, modelAcceptsRole, nestedProviderYamlNode, providerDraftApi } from "@omp-studio/client-contract";
 import { Brand, hasBrand } from "./brands";
 import { ProviderIcon } from "./models/providerIcon/ProviderIcon";
 import { providerIconStore } from "./models/providerIcon/providerIconStore";
@@ -31,14 +31,13 @@ import { useI18n } from "./i18n";
 import { ToastHost } from "./ToastHost";
 import { hostErrorMessage, waitReceipt } from "./hostError";
 import { pageDir, pagePhaseClass, useDeferredKey, useDeferredPresence, useOverlayPresence } from "./pageTransition";
-import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured, readYamlMapEntryNode } from "./structured-editor/parse";
+import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured, readYamlMapEntryNode, serializeYamlValue } from "./structured-editor/parse";
 import { lazyPanel } from "./DeferredPanel";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { getModelAuthTypes } from "./models/config/modelOptions";
 import { MODEL_PURPOSES, PROVIDER_STARTERS, PURPOSE_ICON, PURPOSE_KIND, apiTypesFor, baseUrlLacksVersion, defaultApiFor, effectiveModelApi, kindFor, modelProtocolIssue, modelPurpose, providerPurpose, providerRequestLines, purposeCounts, type ModelPurpose, type ProviderStarter } from "./models/config/modelPurpose";
 import { PurposeChip, usePurposeLabel } from "./models/config/PurposeControls";
 import { motionReduced } from "./motion";
-import { draftProviderYamlNode, nestedProviderYamlNode, serializeModelsYmlNode } from "./models/providerYaml";
 import { takeModelConfigIntent as takeIntent, type McTab } from "./pageIntents";
 import { setModelConfigDirty } from "./models/modelConfigState";
 import { ROLE_ICONS, ROLE_TINTS, groupModelsByProvider, fmtK } from "./models/modelPresentation";
@@ -538,13 +537,13 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   // same slice.
   const modelsYmlFormSlice = useMemo(
     () => providerFormDirty && editorState && providerYamlId
-      ? serializeModelsYmlNode({ [providerYamlId]: draftProviderYamlNode(editorState, providerYamlNodeValue, storedAuthType) })
+      ? serializeYamlValue({ [providerYamlId]: draftProviderYamlNode(editorState, providerYamlNodeValue, storedAuthType) })
       : null,
     [providerFormDirty, editorState, providerYamlId, providerYamlNodeValue, storedAuthType],
   );
   const configYmlFormSlice = useMemo(
     () => roleFormDirty && roleDraftState && roleYamlId
-      ? roleDraftState.primary ? serializeModelsYmlNode({ [roleYamlId]: roleSelector(roleDraftState) }) : ""
+      ? roleDraftState.primary ? serializeYamlValue({ [roleYamlId]: roleSelector(roleDraftState) }) : ""
       : null,
     [roleFormDirty, roleDraftState, roleYamlId],
   );
@@ -600,7 +599,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
         const yaml = { ...(parsed.ok ? parsed.value as Record<string, unknown> : {}) };
         if (value === null) delete yaml.fallbackImageCountBudget;
         else yaml.fallbackImageCountBudget = value;
-        return { ...rest, ...(value === null ? {} : { fallbackImageCountBudget: value }), generatedModelsYml: serializeModelsYmlNode(yaml) };
+        return { ...rest, ...(value === null ? {} : { fallbackImageCountBudget: value }), generatedModelsYml: serializeYamlValue(yaml) };
       });
       setBudgetDraft(null);
       if (marks) toast(t("modelConfig.demoYamlUpdated"));

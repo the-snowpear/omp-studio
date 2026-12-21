@@ -5,7 +5,8 @@ import type { McpRuntimeStatus, PromptTemplateRow } from "@omp-studio/studio-pro
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
-import { McpRuntimePane, PromptTemplatesPane } from "./RuntimeCatalogPanes";
+import { McpRuntimePane } from "./McpRuntimePane";
+import { PromptTemplatesPane } from "./PromptTemplatesPane";
 afterEach(() => { cleanup(); localStorage.clear(); });
 it("previews template expansion and MCP fixtures without Host or automatic sends", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");

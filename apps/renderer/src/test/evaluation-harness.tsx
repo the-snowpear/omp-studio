@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
-import { EvaluationPage } from "../evaluation/EvaluationPage";
+import { EvaluationPage } from "../evaluation/EvaluationWorkspace";
 import "../styles/tokens.css";
 import "../styles/base.css";
 import "../styles/components.css";
