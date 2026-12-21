@@ -77,7 +77,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     const key = catalogBufferKey(panel, descriptor);
     let session = catalog.documents.get(key);
     if (!session) {
-      const identity = preview ? previewFile(descriptor.path, descriptor.workspaceId) : { id: descriptor.fileId, path: descriptor.path, name: descriptor.title, workspaceId: descriptor.workspaceId as WorkspaceId };
+      const identity = preview ? previewFile(descriptor.path, descriptor.workspaceId, zh) : { id: descriptor.fileId, path: descriptor.path, name: descriptor.title, workspaceId: descriptor.workspaceId as WorkspaceId };
       const info: FileDocumentIdentity = { ...identity, ...(descriptor.source ? { source: descriptor.source } : {}) };
       const known = !preview && targets.existingClient?.(descriptor.targetId);
       const connection = known ? fileConnection(known, descriptor.targetId) : undefined;
@@ -182,7 +182,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     const descriptor: FilePanelDescriptor = { ...(installation ? { installation } : {}), ...(intent.source ? { source: intent.source } : {}), targetId: target, workspaceId: workspace, path: file.path, fileId: file.id, title: file.name, scope, ...navigation };
     const session = getFileDocument(target, file, () => latest.current.resolveClient(target), preview, binding);
     if (intent.onUnavailable && !session.getSnapshot().loaded) {
-      await session.load();
+      await session.load(false, preview ? zh : undefined);
       if (!stillOwned() || session.getSnapshot().error || session.getSnapshot().blocked) {
         if (!isSessionReferenced(session, preview)) releaseFileDocument(session);
         if (stillOwned()) intent.onUnavailable();

@@ -205,7 +205,7 @@ describe("file editing", () => {
     });
     expect(await document.save()).toBe(true);
     expect(document.getSnapshot()).toMatchObject({
-      dirty: false, verifying: false, error: "", file: { version: "v2" }, format: { lineEnding: "crlf" },
+      dirty: false, verifying: false, error: undefined, file: { version: "v2" }, format: { lineEnding: "crlf" },
     });
     expect(source.command).toHaveBeenCalledOnce();
     document.dispose();
@@ -266,7 +266,7 @@ describe("file editing", () => {
     source.query.mockRejectedValueOnce(new Error("still offline"));
     expect(await document.save()).toBe(false); expect(document.getSnapshot().dirty).toBe(true);
     await document.refresh();
-    expect(document.getSnapshot().dirty).toBe(false); expect(document.getSnapshot().error).toBe(""); expect(source.command).toHaveBeenCalledTimes(1);
+    expect(document.getSnapshot().dirty).toBe(false); expect(document.getSnapshot().error).toBeUndefined(); expect(source.command).toHaveBeenCalledTimes(1);
     document.dispose();
   });
   it("upgrades an offline placeholder after the first authenticated connection", async () => {
@@ -377,7 +377,7 @@ describe("file editing", () => {
     source.command.mockRejectedValueOnce({ reason: "fileFrameTooLarge", message: "too large" });
     expect(await doc.save()).toBe(false);
     expect(source.query).toHaveBeenCalledTimes(1);
-    expect(doc.getSnapshot()).toMatchObject({ frame: "write", dirty: true, verifying: false, text: "draft" });
+    expect(doc.getSnapshot()).toMatchObject({ error: { kind: "writeFrame" }, dirty: true, verifying: false, text: "draft" });
     doc.dispose();
   });
   it("shares a buffer across conversation views but separates different SSH targets", () => {

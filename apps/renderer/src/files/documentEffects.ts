@@ -1,7 +1,6 @@
 import type { StudioClient } from "@omp-studio/client-contract";
-import { hostErrorMessage } from "../hostError";
-import { pickLocale } from "../i18n";
 import type { PreviewFileDisk } from "../preview/filesPreview";
+import { fileFailure } from "./fileFailure";
 import { inspectFileBackend, readFileBackend, writeFileBackend } from "./fileBackend";
 import type { DocumentEffect, DocumentEvent, DocumentState } from "./documentReducer";
 
@@ -43,10 +42,9 @@ export async function runDocumentEffect(runner: Runner, effect: DocumentEffect):
     const disk = io.client ? await readFileBackend(io.client, file, runner.signal) : io.demo.read(effect.zh);
     return dispatch({ type: "received", read: effect, disk: file.source ? { ...disk, file: { ...disk.file, source: file.source } } : disk });
   } catch (cause) {
-    const frame = !!cause && typeof cause === "object" && "reason" in cause && cause.reason === "fileFrameTooLarge";
-    const error = hostErrorMessage(cause, pickLocale("无法读取或保存文件", "Unable to read or save file"));
+    const error = fileFailure(cause, effect.kind === "write" ? "write" : "read");
     return effect.kind === "write"
-      ? dispatch({ type: "writeFailed", id, checkId: runner.nextId(), error, frame })
-      : dispatch({ type: "readFailed", read: effect, error, frame });
+      ? dispatch({ type: "writeFailed", id, checkId: runner.nextId(), error })
+      : dispatch({ type: "readFailed", read: effect, error });
   }
 }

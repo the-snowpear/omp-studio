@@ -1,6 +1,7 @@
 import { ChangeSet, Text, type ChangeDesc } from "@codemirror/state";
 import type { WorkspaceFileInfo, WorkspaceFileText } from "@omp-studio/client-contract";
 import type { DocumentFileInfo, DocumentFileText } from "./fileBackend";
+import type { FileFailure } from "./fileFailure";
 
 export type FileDocumentIdentity = Pick<WorkspaceFileInfo, "workspaceId" | "path" | "id" | "name">
   & Partial<Pick<WorkspaceFileInfo, "mime" | "size" | "version" | "writable">> & { source?: "system" };
@@ -31,8 +32,7 @@ export interface DocumentState {
   dirty: boolean;
   format: TextFormat;
   mixedLineEndings?: boolean;
-  error: string;
-  frame?: "write" | "read" | undefined;
+  error: FileFailure | undefined;
   external: DocumentFileInfo | undefined;
   /** A monotonic local clock. Host versions themselves have no ordering. */
   observedAt: number;
@@ -52,7 +52,7 @@ export function initialDocument(file: FileDocumentIdentity): DocumentState {
   return {
     file, base: Text.empty, draft: Text.empty, recovery: [], mapping: unchanged(Text.empty), revision: 0,
     loaded: false, dirty: false, format: { encoding: "utf8", bom: false, lineEnding: "lf" },
-    error: "", external: undefined, observedAt: 0, epoch: 0, comparisons: new Map(),
+    error: undefined, external: undefined, observedAt: 0, epoch: 0, comparisons: new Map(),
     reads: new Map(), write: undefined, queued: undefined, blocked: false, installation: undefined, bound: false,
   };
 }
@@ -69,12 +69,12 @@ export type DocumentEvent =
   | { type: "observed"; read: Read; file: DocumentFileInfo }
   | { type: "received"; read: Read; disk: DocumentFileText }
   | { type: "cancelReads" }
-  | { type: "readFailed"; read: Read; error: string; frame?: boolean }
+  | { type: "readFailed"; read: Read; error: FileFailure }
   | { type: "save"; id: number; confirmation?: Confirmation | undefined }
   | { type: "sending"; id: number }
   | { type: "submitted"; id: number; requestId: string }
   | { type: "written"; id: number; saved: boolean; file: DocumentFileInfo }
-  | { type: "writeFailed"; id: number; checkId: number; error: string; frame?: boolean }
+  | { type: "writeFailed"; id: number; checkId: number; error: FileFailure }
   | { type: "bound"; installation: string | undefined }
   | { type: "reset"; id: number; blocked: boolean };
 
@@ -96,7 +96,7 @@ function observe(s: DocumentState, file: DocumentFileInfo, id: number): Document
   const changed = (s.external ?? s.file).version !== file.version;
   const external = s.loaded && file.version !== s.file.version ? file : undefined;
   return {
-    ...s, observedAt: id, external, epoch: s.epoch + Number(changed), error: "",
+    ...s, observedAt: id, external, epoch: s.epoch + Number(changed), error: undefined,
     file: external ? { ...s.file, writable: file.writable } : file,
   };
 }
@@ -105,7 +105,7 @@ function accept(s: DocumentState, disk: DocumentFileText, id: number): Transitio
   const { encoding, bom, lineEnding } = disk;
   return done({
     ...s, base: draft, draft, file: disk.file, loaded: true, dirty: false, revision: s.revision + 1,
-    mapping: unchanged(draft), format: { encoding, bom, lineEnding }, mixedLineEndings: !!disk.mixedLineEndings, external: undefined, error: "",
+    mapping: unchanged(draft), format: { encoding, bom, lineEnding }, mixedLineEndings: !!disk.mixedLineEndings, external: undefined, error: undefined,
     observedAt: id, epoch: s.epoch + 1, reads: new Map(), comparisons: new Map(),
   });
 }
@@ -126,14 +126,14 @@ function startWrite(s: DocumentState, point: SavePoint, confirmation?: Confirmat
     ...point, kind: "write", file: s.file, expectedVersion, format: s.format,
     sent: false, verifying: false, confirmation,
   };
-  return { state: { ...s, write: effect, error: "", reads: new Map() }, effect };
+  return { state: { ...s, write: effect, error: undefined, reads: new Map() }, effect };
 }
 function commit(s: DocumentState, write: Write, file: DocumentFileInfo, id: number, allowQueue: boolean): Transition {
   const dirty = !s.draft.eq(write.draft);
   const later = s.observedAt > id && s.external?.version !== file.version ? s.external : undefined;
   const next: DocumentState = {
     ...s, file, base: write.draft, dirty, mixedLineEndings: false, mapping: dirty ? write.after : unchanged(s.draft),
-    external: later, error: "", write: undefined, queued: undefined, observedAt: Math.max(s.observedAt, id),
+    external: later, error: undefined, write: undefined, queued: undefined, observedAt: Math.max(s.observedAt, id),
     reads: new Map(), comparisons: new Map(), epoch: s.epoch + 1,
   };
   if (allowQueue && s.queued && !s.queued.draft.eq(write.draft)) return startWrite(next, s.queued);
@@ -185,7 +185,7 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
         reads: new Map(), comparisons: new Map(), epoch: s.epoch + 1 });
     case "load":
       if (s.blocked || s.write || s.reads.has("load") || (s.dirty && !event.discard)) return done(s);
-      return startRead({ ...s, error: "", reads: new Map() }, "load", event.id, { zh: event.zh });
+      return startRead({ ...s, error: undefined, reads: new Map() }, "load", event.id, { zh: event.zh });
     case "refresh":
       if (s.blocked || s.reads.has("verify") || s.reads.has("load") || s.reads.has("inspect")) return done(s);
       if (s.write) return s.write.verifying ? startRead(s, "verify", event.id) : done(s);
@@ -210,7 +210,7 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
       if (s.reads.get(read.key) !== read) return done(s);
       const next = { ...s, reads: without(s.reads, read.key) };
       if (read.id < s.observedAt) return done(next);
-      if (event.type === "readFailed") return done({ ...next, error: event.error, frame: event.frame ? "read" : undefined, epoch: s.epoch + 1 });
+      if (event.type === "readFailed") return done({ ...next, error: event.error, epoch: s.epoch + 1 });
       const file = event.type === "observed" ? event.file : event.disk.file;
       if (s.loaded && (file.id !== s.file.id || file.workspaceId !== s.file.workspaceId || file.source !== s.file.source)) {
         return reduceDocument(next, { type: "reset", id: read.id, blocked: true });
@@ -239,8 +239,8 @@ export function reduceDocument(s: DocumentState, event: DocumentEvent): Transiti
         : done({ ...observe(s, event.file, event.id), write: undefined, queued: undefined });
     case "writeFailed": {
       if (s.write?.id !== event.id || s.write.verifying) return done(s);
-      if (event.frame) return done({ ...s, frame: "write", error: event.error, write: undefined, queued: undefined });
-      const next = { ...s, frame: undefined, error: event.error, queued: undefined };
+      if (event.error.kind === "writeFrame") return done({ ...s, error: event.error, write: undefined, queued: undefined });
+      const next = { ...s, error: event.error, queued: undefined };
       if (!s.write.sent) return done({ ...next, write: undefined });
       return startRead({ ...next, write: { ...s.write, verifying: true } }, "verify", event.checkId);
     }

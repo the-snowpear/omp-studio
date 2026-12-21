@@ -29,6 +29,40 @@ function setup(path = "report.pdf", preview = false) {
   return { pane, descriptor, session, query, open, release, setVisible, onViewState, hideDocument: () => { visibility = "hidden"; document.dispatchEvent(new Event("visibilitychange")); } };
 }
 
+it.each([
+  { cause: {}, zh: "无法读取或保存文件", en: "Unable to read or save file" },
+  { cause: "EACCES /demo/a.txt", zh: "EACCES /demo/a.txt", en: "EACCES /demo/a.txt" },
+  { cause: { message: "Permission denied: 项目/a.txt" }, zh: "Permission denied: 项目/a.txt", en: "Permission denied: 项目/a.txt" },
+])("refreshes the error label without rereading the document ($zh)", async ({ cause, zh, en }) => {
+  const source = setup("a.txt");
+  const file = source.session.getSnapshot().file;
+  source.query.mockImplementation(async name => {
+    if (name === "workspace.file.readText") throw cause;
+    return name === "git.repository.summary" ? { isRepository: false } : file;
+  });
+  const view = render(source.pane(true));
+  await screen.findByText(zh);
+  view.rerender(source.pane(true, "en"));
+  expect(screen.getByText(en)).toBeTruthy();
+  view.rerender(source.pane(true));
+  expect(screen.getByText(zh)).toBeTruthy();
+  expect(source.query.mock.calls.filter(([name]) => name === "workspace.file.readText")).toHaveLength(1);
+  view.unmount(); source.session.dispose();
+});
+
+it("updates the missing desktop channel message in place without acquiring a file lease", async () => {
+  const source = setup();
+  vi.stubGlobal("ompStudioChrome", {});
+  const view = render(source.pane(true));
+  await screen.findByText("此连接没有桌面文件资源通道");
+  view.rerender(source.pane(true, "en"));
+  expect(screen.getByText("Desktop file resource channel unavailable on this connection")).toBeTruthy();
+  view.rerender(source.pane(true));
+  expect(screen.getByText("此连接没有桌面文件资源通道")).toBeTruthy();
+  expect(source.open).not.toHaveBeenCalled();
+  view.unmount(); source.session.dispose();
+});
+
 it("updates a preview Markdown fixture with the mounted language while retaining the file", async () => {
   const source = setup("docs/README.md", true), view = render(source.pane(true));
   await screen.findByRole("heading", { name: "文件窗口" });
@@ -78,6 +112,12 @@ it("recovers an unknown demo save by reading its disk once the connection return
   act(() => replaceDraft(source.session, "submitted"));
   await act(async () => { await source.session.save(); });
   expect(source.session.getSnapshot().verifying).toBe(true);
+  expect(screen.getByText(/演示保存回执丢失/)).toBeTruthy();
+  view.rerender(source.pane(true, "en"));
+  expect(screen.getByText(/Simulated loss of the save receipt/)).toBeTruthy();
+  expect(source.session.getSnapshot()).toMatchObject({ verifying: true, text: "submitted" });
+  view.rerender(source.pane(true));
+  expect(screen.getByText(/演示保存回执丢失/)).toBeTruthy();
   fireEvent.click(screen.getByText("重新核对"));
   await waitFor(() => expect(source.session.getSnapshot()).toMatchObject({ verifying: false, dirty: false, text: "submitted" }));
   expect(source.query).not.toHaveBeenCalled();

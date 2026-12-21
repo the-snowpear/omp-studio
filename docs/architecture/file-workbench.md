@@ -27,6 +27,12 @@
 3. [FileDocument](../../apps/renderer/src/files/fileDocuments.ts) 只发布一套快照。[documentReducer](../../apps/renderer/src/files/documentReducer.ts) 接受事件并返回状态及待执行操作。[documentEffects](../../apps/renderer/src/files/documentEffects.ts) 负责获取连接、发请求和送回结果。拿到连接后先检查请求仍归当前文档所有，再绑定连接。读取可取消，已提交写入必须有结果或进入核对状态。
 4. [editorBinding](../../apps/renderer/src/files/editorBinding.ts) 通过不可变 Text 和 ChangeSet 同步视图。镜像事务映射光标与历史，不进入接收方的撤销栈。切换预览时只保留编辑状态，卸下 DOM 扩展。无法安全应用的输入保留为待核对副本。Markdown 可见时才按需生成正文，输入期间合并更新。
 
+生产编辑通过带修订号的 `ChangeSet` 更新文档。没有挂载编辑器的测试可用[测试辅助](../../apps/renderer/src/test/fileDraft.ts)构造整篇替换，仍经过同一个修订检查。
+
+### 同一文档在不同语言的窗口中显示错误
+
+[错误分类](../../apps/renderer/src/files/fileFailure.ts) 保留 Host 原始诊断或记录错误种类。各窗口渲染时才使用当前语言选择提示。切换语言无需重发文件读取、写入或回执核对。演示丢回执走同一条显示路径。已知超帧与写入结果未知仍由状态机分别处理。
+
 ### 一个覆盖请求如何失效
 
 用户正编辑 v1，在窗口甲看到磁盘 v2。确认绑定甲的只读快照、观察代次和草稿修订。此后任何视图观察到 v3，或者用户输入再撤销，先前确认都会失效。获取客户端是异步操作，发出请求前还要再验证一次。即便 v3 没有通知客户端，写入仍携带 v2 的 `expectedVersion`，由 Host 核对。选择采用磁盘版本时也要重读核对。版本字符串只做相等判断，不能据此推导跨进程写入的原子性。

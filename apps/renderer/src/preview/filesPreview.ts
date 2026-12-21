@@ -46,22 +46,29 @@ export function previewFileText(file: WorkspaceFileInfo, zh = isZh()): Workspace
   const text = (Object.hasOwn(SOURCE_EXAMPLES, file.name) ? SOURCE_EXAMPLES[file.name] : undefined) ?? (/\.[ct]sv$/i.test(file.name) ? CSV : /\.md$/i.test(file.name) ? buildReadme(zh) : /\.json$/i.test(file.name) ? '{\n  "name": "omp-studio",\n  "private": true\n}\n' : "// OMP Studio\nexport function hello(name: string) {\n  return `Hello, ${name}`;\n}\n");
   return { file: { ...file, size: new TextEncoder().encode(text).length }, text, encoding: "utf8", bom: false, lineEnding: "lf" };
 }
+export class PreviewReceiptLost extends Error {}
+
 /** A demo document owns its disk, including edits made from other views. No Host or persistent storage. */
 export class PreviewFileDisk {
   private version = 1;
-  private saved?: WorkspaceFileText;
-  private offline = false;
+  private current?: WorkspaceFileText;
+  private interrupted: PreviewReceiptLost | undefined;
   constructor(private path: string, private workspaceId: string) {}
-  read(zh = isZh()) {
-    if (this.offline) {
-      this.offline = false;
-      throw new Error(zh ? "模拟断线" : "Simulated disconnect");
+  read(zh?: boolean) {
+    if (this.interrupted) {
+      // Simulate losing the receipt and the first attempt to read it back.
+      const error = this.interrupted;
+      this.interrupted = undefined;
+      throw error;
     }
-    return this.saved ?? previewFileText(previewFile(this.path, this.workspaceId, zh), zh);
+    if (!this.current || (this.version === 1 && zh !== undefined)) {
+      this.current = previewFileText(previewFile(this.path, this.workspaceId, zh), zh);
+    }
+    return this.current;
   }
   private replace(disk: WorkspaceFileText, text: string) {
     const file = { ...disk.file, size: new TextEncoder().encode(text).length, version: "demo-" + ++this.version };
-    this.saved = { ...disk, file, text };
+    this.current = { ...disk, file, text };
     return file;
   }
   change(zh: boolean) {
@@ -76,8 +83,8 @@ export class PreviewFileDisk {
     if (disk.file.version !== expectedVersion) return { saved: false, file: disk.file };
     const file = this.replace(disk, text);
     if (name === "lost-receipt.ts") {
-      this.offline = true;
-      throw new Error(isZh() ? "演示保存回执丢失" : "Simulated lost save receipt");
+      this.interrupted = new PreviewReceiptLost();
+      throw this.interrupted;
     }
     return { saved: true, file };
   }

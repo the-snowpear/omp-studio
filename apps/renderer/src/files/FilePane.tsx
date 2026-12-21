@@ -17,6 +17,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { previewFile, previewFileBlob } from "../preview/filesPreview";
 import { extension, fileBadge, fileKind, formatBytes, textEditable } from "./formats";
 import type { FileDocument } from "./fileDocuments";
+import { fileFailure, fileFailureMessage, type FileFailure } from "./fileFailure";
 import type { FileViewerActions } from "./fileActions";
 import { DEFAULT_EDITOR_PREFS, useEditorDisplayPrefs } from "./filePreferences";
 import { FileHeader, MOD_KEY, type FileMenuEntry, type FileModeOption, type FileTool } from "./FileHeader";
@@ -51,7 +52,8 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const kind = fileKind(descriptor.path), editable = textEditable(descriptor.path), badge = fileBadge(descriptor.path, zh);
   const surfaceVisible = useSyncExternalStore(useCallback(notify => { surface.addEventListener("visibilitychange", notify); return () => surface.removeEventListener("visibilitychange", notify); }, [surface]), useCallback(() => surface.visibilityState !== "hidden", [surface]));
   const active = visible && surfaceVisible, needsResource = !editable || (kind === "spreadsheet" && !state.loaded && Boolean(state.error));
-  const [resource, setResource] = useState<FileResource | null>(null), [error, setError] = useState(""), [reload, setReload] = useState(0);
+  const [resource, setResource] = useState<FileResource | null>(null), [resourceFailure, setResourceFailure] = useState<FileFailure>(), [reload, setReload] = useState(0);
+  const error = fileFailureMessage(resourceFailure, zh);
   const [mode, setMode] = useState<FileViewMode>(descriptor.mode ?? (kind === "markdown" || kind === "spreadsheet" ? "preview" : "source"));
   const { prefs, setFont, toggleWrap } = useEditorDisplayPrefs(preview);
   const [cursor, setCursor] = useState<EditorCursor | null>(null), [info, setInfo] = useState("");
@@ -82,19 +84,20 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
     if (preview && active && kind === "markdown" && state.loaded && !state.dirty && state.file.version === "demo-1") void session.load(false, previewLocale);
   }, [session, preview, active, editable, previewLocale]);
   useEffect(() => {
-    setError(""); setResource(null);
+    setResourceFailure(undefined); setResource(null);
     if (!active || !needsResource || state.blocked || !preview && (!state.bound || !state.file.version)) return;
     let alive = true, lease: string | undefined, blob: string | undefined;
+    const failed = (cause: unknown) => { if (alive) setResourceFailure(fileFailure(cause, "read")); };
     if (preview) {
-      const fixture = previewFile(descriptor.path, descriptor.workspaceId);
-      void previewFileBlob(fixture).then(sample => { if (sample && alive) { blob = URL.createObjectURL(sample); setResource({ id: "demo", url: blob, file: { ...fixture, size: sample.size } }); } }).catch(error => { if (alive) setError(String(error)); });
+      const fixture = previewFile(descriptor.path, descriptor.workspaceId, zh);
+      void previewFileBlob(fixture).then(sample => { if (sample && alive) { blob = URL.createObjectURL(sample); setResource({ id: "demo", url: blob, file: { ...fixture, size: sample.size } }); } }).catch(failed);
     } else if (globalThis.OMP_STUDIO_WEB_ENTRY) {
       void session.client().then(client => descriptor.source === "system" ? client.query("fs.file.inspect", { path: descriptor.path }) : client.query("workspace.file.inspect", { workspaceId: descriptor.workspaceId as WorkspaceId, path: descriptor.path })).then(file => {
         if (alive) setResource({ id: file.id, file, url: `/api/web/file?${new URLSearchParams({ workspaceId: descriptor.workspaceId, path: descriptor.path, ...(descriptor.source ? { source: descriptor.source } : {}) })}` });
-      }).catch(error => { if (alive) setError(String(error)); });
+      }).catch(failed);
     } else if (globalThis.ompStudioChrome?.files) {
-      void globalThis.ompStudioChrome.files.open({ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, path: descriptor.path, ...(descriptor.source ? { source: descriptor.source } : {}) }).then(result => { lease = result.id; if (alive) setResource(result); else void globalThis.ompStudioChrome?.files?.release(result.id); }).catch(error => { if (alive) setError(error instanceof Error ? error.message : String(error)); });
-    } else setError(zh ? "此连接没有桌面文件资源通道" : "Desktop file resource channel unavailable on this connection");
+      void globalThis.ompStudioChrome.files.open({ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, path: descriptor.path, ...(descriptor.source ? { source: descriptor.source } : {}) }).then(result => { lease = result.id; if (alive) setResource(result); else void globalThis.ompStudioChrome?.files?.release(result.id); }).catch(failed);
+    } else setResourceFailure({ kind: "missingChannel" });
     return () => { alive = false; if (lease) void globalThis.ompStudioChrome?.files?.release(lease); if (blob) URL.revokeObjectURL(blob); };
   }, [descriptor.path, descriptor.source, descriptor.targetId, descriptor.workspaceId, state.file.version, preview, reload, active, needsResource, state.blocked, state.bound]);
   useEffect(() => { const element = pane.current; if (!element) return; const observer = new ResizeObserver(([entry]) => { if (entry) setWidth(entry.contentRect.width); }); observer.observe(element); return () => observer.disconnect(); }, []);
@@ -204,7 +207,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
         link.href = `/api/web/file?${new URLSearchParams({ workspaceId: descriptor.workspaceId, path: descriptor.path, download: "1", ...(descriptor.source ? { source: descriptor.source } : {}) })}`;
         link.download = name; link.click(); return;
       }
-      void globalThis.ompStudioChrome?.files?.export({ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, path: descriptor.path, ...(descriptor.source ? { source: descriptor.source } : {}) }).catch(error => setError(String(error)));
+      void globalThis.ompStudioChrome?.files?.export({ targetId: descriptor.targetId, workspaceId: descriptor.workspaceId, path: descriptor.path, ...(descriptor.source ? { source: descriptor.source } : {}) }).catch(cause => setResourceFailure(fileFailure(cause, "read")));
     } },
     { kind: "sep", id: "s2" },
     { kind: "item", id: "context", label: zh ? "添加到对话" : "Add to conversation", icon: "at", disabled: !actions, tip: actions ? (zh ? "在对话输入框插入文件引用" : "Insert file reference in composer") : (zh ? "此窗口没有关联的对话" : "No conversation linked to this window"), run: () => addContext() },
@@ -247,10 +250,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
 
   const compared = state.comparisons.get(id);
   const recovery = state.recovery[0];
-  const fileError = state.frame && state.error ? state.frame === "write"
-    ? (zh ? "草稿编码后超过传输上限，未写入磁盘。请先复制草稿。" : "Encoded draft exceeds the transfer limit. Nothing was written. Copy your draft first.")
-    : (zh ? "文本编码后超过传输上限，请下载原件或使用外部编辑器。" : "Encoded text exceeds the transfer limit. Download the original or use an external editor.")
-    : state.error;
+  const fileError = fileFailureMessage(state.error, zh);
   const size = formatBytes(resource?.file.size ?? state.file.size);
   return <section ref={pane} className={`file-pane${narrow ? " is-narrow" : ""}`} aria-label={descriptor.title}>
     <FileHeader outsideProject={descriptor.source === "system"} path={relativePath} badge={badge} dirty={state.dirty} readOnly={editable && state.loaded && (!state.file.writable || state.blocked)} demo={preview && marks} git={git}

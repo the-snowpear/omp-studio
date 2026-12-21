@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
+import { fileFailureMessage } from "./fileFailure";
 import { validConfirmation, type Confirmation } from "./documentReducer";
 import type { FileDocument, FileDocumentSnapshot } from "./fileDocuments";
 
@@ -28,6 +29,7 @@ export function FileConflict({ session, state, view, showDraft, copy }: {
   if (state.blocked || state.verifying) return <div className="file-banner" role="status">
     <Icon name="alert" extra="sm" />
     <span>{state.blocked ? (zh ? "尚未核实原文件来源，已暂停写入。" : "Original file source unverified. Writes are paused.")
+      : state.error?.kind === "previewReceiptLost" ? fileFailureMessage(state.error, zh)
       : (zh ? "尚未确认磁盘是否已更新。草稿已保留。" : "Save not confirmed. Your draft is preserved.")}</span>
     <span className="file-banner-actions">
       {state.loaded && <button className="btn small outline" onClick={copy}>{zh ? "复制草稿" : "Copy draft"}</button>}
