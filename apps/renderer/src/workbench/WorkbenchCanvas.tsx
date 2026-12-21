@@ -3391,7 +3391,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                     const signal = options?.signal ?? new AbortController().signal;
                     const supportsAudio = (m: typeof capabilities) =>
                       !!m?.capabilities.some(row => row.id === "composer.audio" && row.grade !== "unavailable");
-                    if (!composerOwner && capabilities && !supportsAudio(capabilities))
+                    // An unbound draft can have an empty placeholder manifest until its session starts.
+                    if (!composerOwner && capabilities?.capabilities.length && !supportsAudio(capabilities))
                       throw new Error(zhRef.current ? "请升级 Runtime 后再添加音频。" : "Upgrade the Runtime to attach audio.");
                     const sessionId = composerOwner ?? await sessionWait(() => prepareComposerSession(signal, true));
                     const manifest = composerOwner ? capabilities : await client.query("capabilities.get", {});
