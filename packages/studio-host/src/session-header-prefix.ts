@@ -19,10 +19,15 @@ function needsLongHeader(prefix: Buffer, maxBytes: number): boolean {
 }
 
 export async function readSessionHeaderPrefix(path: string, byteLimit: number, maxBytes: number): Promise<string> {
+  return (await readSessionHeaderBytes(path, byteLimit, maxBytes)).toString("utf8");
+}
+
+/** Keep byte offsets intact when a catalog prefix ends inside a UTF-8 character. */
+export async function readSessionHeaderBytes(path: string, byteLimit: number, maxBytes: number): Promise<Buffer> {
   const longLimit = Math.min(MAX_SESSION_HEADER_BYTES, maxBytes);
   if (path.endsWith(".jsonl.gz")) {
     const prefix = await readGunzipPrefix(path, byteLimit, maxBytes);
-    return (needsLongHeader(prefix, longLimit) ? await readGunzipPrefix(path, longLimit, maxBytes) : prefix).toString("utf8");
+    return needsLongHeader(prefix, longLimit) ? readGunzipPrefix(path, longLimit, maxBytes) : prefix;
   }
   const file = await open(path, "r");
   try {
@@ -32,7 +37,7 @@ export async function readSessionHeaderPrefix(path: string, byteLimit: number, m
       return buffer.subarray(0, bytesRead);
     }
     const prefix = await read(byteLimit);
-    return (needsLongHeader(prefix, longLimit) ? await read(longLimit) : prefix).toString("utf8");
+    return needsLongHeader(prefix, longLimit) ? await read(longLimit) : prefix;
   } finally {
     await file.close();
   }

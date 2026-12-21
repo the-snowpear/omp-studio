@@ -5,6 +5,7 @@ import { appendFile, lstat, mkdir, mkdtemp, open, readFile, rename, rm, utimes, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import {
   SessionCatalogCache,
   SessionCatalogIndex,
@@ -197,6 +198,56 @@ test("directory and archive agree on operator prompts across hidden rows, append
   await index.whenWarmReconciled();
   assert.equal(index.stats().warmReconcileOpenedFiles, 0);
   assert.deepEqual((await details()).map(b => b.firstPrompt), expected);
+});
+
+test("directory discovers late first messages on append, archive and upgrade from a stale v2 cache", async t => {
+  const tree = await createTestTree();
+  const dbPath = catalogCacheFilePath(tree.cacheDir, tree.agentDir);
+  const options = {
+    sessionsRoot: tree.sessionsRoot, archiveRoot: tree.archiveRoot, agentDir: tree.agentDir,
+    cacheDbPath: dbPath, watch: false, hasExclusiveAuthorityLock: true,
+  };
+  const query = { workspaceId: "ws", cwd: tree.projectA };
+  const file = join(tree.sessionsRoot, "proj-a", "late.jsonl");
+  const prefix = (id: string) => [
+    { type: "title", title: id },
+    { type: "session", id, cwd: tree.projectA, studioOrigin: "studio-host" },
+    { type: "custom", id: "head", customType: "committed-head", data: "x".repeat(320_000) },
+  ].map(row => JSON.stringify(row) + "\n").join("");
+  const at = "2026-12-20T15:00:00.000Z";
+  const prompt = JSON.stringify({ type: "message", id: "u", parentId: "head", timestamp: at, message: { role: "user", content: "hello" } }) + "\n";
+  await writeFile(file, prefix("late"));
+  await writeFile(join(tree.archiveRoot, "archived.jsonl.gz"), gzipSync(prefix("archived") + prompt));
+  let index = new SessionCatalogIndex(options);
+  t.after(async () => {
+    await index.dispose();
+    await rm(tree.root, { recursive: true, force: true });
+  });
+  const active = async () => (await index.queryDirectoryIndex(query)).entries.map(row => [row.sessionId, row.lastActiveAt]);
+  assert.deepEqual(await active(), []);
+  await appendFile(file, prompt + '{"type":"custom"');
+  index.notifyMutated({ file, reason: "updated" });
+  await index.flush();
+  assert.deepEqual(await active(), [["late", at]]);
+  assert.deepEqual((await index.queryDirectoryIndex({ ...query, status: "archived" })).entries.map(row => row.sessionId), ["archived"]);
+  await index.dispose();
+
+  // Simulate a previous Studio install that indexed the same files as empty.
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec("UPDATE cache_meta SET value = '2' WHERE key = 'schema_version'; UPDATE sessions_meta SET has_conversation_message = 0;");
+  } finally {
+    db.close();
+  }
+  index = new SessionCatalogIndex(options);
+  assert.deepEqual(await active(), [["late", at]]);
+  assert.deepEqual((await index.queryDirectoryIndex({ ...query, status: "archived" })).entries.map(row => row.sessionId), ["archived"]);
+  await index.dispose();
+  index = new SessionCatalogIndex(options);
+  assert.deepEqual(await active(), [["late", at]]);
+  await index.whenWarmReconciled();
+  assert.equal(index.stats().warmReconcileOpenedFiles, 0);
 });
 
 test("SessionCatalogCache roundtrips NTFS 64-bit bigint ino losslessly as TEXT", async (t) => {

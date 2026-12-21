@@ -11,80 +11,46 @@ export class GzipFileError extends Error {
   }
 }
 
-/**
- * Read a gzip file fully into memory with a hard cap on the decompressed
- * size. The compressed size is checked first so an oversized member is
- * rejected without streaming it at all.
- */
-export async function readGunzipCapped(path: string, maxBytes: number): Promise<Buffer> {
-  const metadata = await stat(path).catch(() => undefined);
-  if (metadata !== undefined && metadata.size > maxBytes) {
+/** Streaming and whole-file readers share both limits, including on early exit. */
+export async function* readGunzipChunks(path: string, maxBytes: number): AsyncGenerator<Buffer> {
+  const metadata = await stat(path);
+  if (metadata.size > maxBytes) {
     throw new GzipFileError("TOO_LARGE", "compressed session exceeds the configured read limit");
   }
-  return await gunzipStream(path, maxBytes);
-}
-
-/**
- * Read only the first `prefixBytes` decompressed bytes of a gzip file. The
- * stream is destroyed as soon as the prefix is complete, so header scans of
- * large archives stay cheap. `maxTotalBytes` still bounds a pathological
- * member whose prefix never completes.
- */
-export async function readGunzipPrefix(path: string, prefixBytes: number, maxTotalBytes: number): Promise<Buffer> {
-  const metadata = await stat(path).catch(() => undefined);
-  if (metadata !== undefined && metadata.size > maxTotalBytes) {
-    throw new GzipFileError("TOO_LARGE", "compressed session exceeds the configured read limit");
-  }
-  return await gunzipStream(path, maxTotalBytes, prefixBytes);
-}
-
-function gunzipStream(path: string, maxBytes: number, earlyStopBytes?: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let settled = false;
-    const source = createReadStream(path);
-    const gunzip = createGunzip();
-    const fail = (error: Error): void => {
-      if (settled) return;
-      settled = true;
-      source.destroy();
-      gunzip.destroy();
-      reject(error);
-    };
-    const succeed = (buffer: Buffer): void => {
-      if (settled) return;
-      settled = true;
-      resolve(buffer);
-    };
-    gunzip.on("data", (chunk: Buffer) => {
+  const source = createReadStream(path);
+  const gunzip = createGunzip();
+  source.on("error", error => gunzip.destroy(error));
+  source.pipe(gunzip);
+  let total = 0;
+  try {
+    for await (const chunk of gunzip) {
       total += chunk.length;
       if (total > maxBytes) {
-        fail(new GzipFileError("TOO_LARGE", "decompressed session exceeds the configured read limit"));
-        return;
+        throw new GzipFileError("TOO_LARGE", "decompressed session exceeds the configured read limit");
       }
-      chunks.push(chunk);
-      if (earlyStopBytes !== undefined && total >= earlyStopBytes) {
-        source.destroy();
-        gunzip.destroy();
-        succeed(Buffer.concat(chunks, total));
-      }
-    });
-    gunzip.on("error", (error: NodeJS.ErrnoException) => {
-      fail(new GzipFileError("CORRUPT", `gzip stream is corrupt: ${error.message}`));
-    });
-    source.on("error", (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") {
-        fail(Object.assign(new Error(`gzip file is not available: ${error.message}`), { code: "ENOENT" }));
-        return;
-      }
-      fail(new GzipFileError("CORRUPT", `gzip file could not be read: ${error.message}`));
-    });
-    gunzip.on("end", () => succeed(Buffer.concat(chunks, total)));
-    gunzip.on("close", () => {
-      // Destroy-after-prefix stops the stream without `end`; nothing to do
-      // because success already resolved.
-    });
-    source.pipe(gunzip);
-  });
+      yield chunk;
+    }
+  } catch (error) {
+    if (error instanceof GzipFileError || (error as NodeJS.ErrnoException).code === "ENOENT") throw error;
+    throw new GzipFileError("CORRUPT", `gzip stream is corrupt: ${(error as Error).message}`);
+  } finally {
+    source.destroy();
+    gunzip.destroy();
+  }
+}
+
+export async function readGunzipCapped(path: string, maxBytes: number): Promise<Buffer> {
+  return readGunzipPrefix(path, Infinity, maxBytes);
+}
+
+/** Stop decompressing once the requested number of bytes has been collected. */
+export async function readGunzipPrefix(path: string, prefixBytes: number, maxTotalBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of readGunzipChunks(path, maxTotalBytes)) {
+    chunks.push(chunk);
+    total += chunk.length;
+    if (total >= prefixBytes) break;
+  }
+  return Buffer.concat(chunks, Math.min(total, prefixBytes));
 }

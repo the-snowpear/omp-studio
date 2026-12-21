@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import { CHAT_SYSTEM_PROMPT_MAX_BYTES, CHAT_WORKSPACE_ID } from "@omp-studio/studio-protocol";
 import {
   defaultOmpSessionsRoot,
@@ -168,6 +169,51 @@ test("session catalog hides Runtime metadata-only sessions until the first messa
   assert.deepEqual(started.sessions.map((entry) => entry.sessionId), ["empty-id"]);
 });
 
+test("lists and prefix lookups find the first public message beyond the header in live and archived sessions", async t => {
+  const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-prefix-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sessionsRoot = join(root, "sessions");
+  const archiveRoot = join(root, "archive");
+  await Promise.all([mkdir(sessionsRoot), mkdir(archiveRoot)]);
+  const options = { sessionsRoot, archiveRoot };
+  const workspaces = [{ workspaceId: "ws", canonicalPath: root }];
+  const at = "2026-12-20T15:00:00.000Z";
+  const user = JSON.stringify({ type: "message", id: "u", timestamp: at, message: { role: "user", content: "hello" } });
+  const injected = JSON.stringify({ type: "message", message: { role: "user", content: "x".repeat(80_000), synthetic: true } });
+  const custom = JSON.stringify({ type: "custom_message", display: true, customType: "advisor", content: "review" });
+  const visible: string[] = [];
+  for (const [name, offset, body, show] of [
+    ["issue", 118_461, user + "\n", true],
+    ["boundary", 64 * 1024, user, true],
+    ["split", 64 * 1024 - 5, custom + "\n", true],
+    ["chat", 1024 * 1024, injected + "\n" + user + "\n", true],
+    ["empty", 320_000, "", false],
+    ["hidden", 118_461, injected + "\n", false],
+    ["split-hidden", 16 * 1024, injected + "\n", false],
+  ] as const) {
+    for (const archived of [false, true]) {
+      const id = "project-" + name + (archived ? "-archive" : "");
+      const header = fixedTitleSlot(id) + JSON.stringify({
+        type: "session", id, cwd: root, studioOrigin: "studio-host", ...(name === "chat" && { studioSessionKind: "chat" }),
+      }) + "\n";
+      const head = { type: "custom", customType: "committed-head", data: { systemPrompt: [""] } };
+      head.data.systemPrompt[0] = "x".repeat(offset - Buffer.byteLength(header + JSON.stringify(head) + "\n"));
+      const transcript = header + JSON.stringify(head) + "\n" + body;
+      if (archived) await writeFile(join(archiveRoot, id + ".jsonl.gz"), gzipSync(transcript));
+      else await writeFile(join(sessionsRoot, id + ".jsonl"), transcript);
+      if (show) visible.push(id);
+    }
+  }
+  visible.sort();
+  const prefix = await scanSessionCatalog({ ...options, locate: { sessionId: "project-", allowPrefix: true, workspaces } });
+  assert.deepEqual(prefix.sessions.map(row => row.sessionId).sort(), visible);
+  const list = await scanSessionCatalog(options);
+  assert.deepEqual(list.sessions.map(row => row.sessionId).sort(), visible);
+  assert.equal(list.sessions.find(row => row.sessionId === "project-issue")?.lastActivityAt, at);
+  const exact = await scanSessionCatalog({ ...options, locate: { sessionId: "project-empty", workspaces } });
+  assert.equal(exact.sessions[0]?.sessionId, "project-empty");
+});
+
 test("locates exact session IDs in registered workspaces, including the cold archive", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-locate-"));
   const projects = ["one", "two", "unregistered"].map(name => join(root, name));
@@ -178,7 +224,6 @@ test("locates exact session IDs in registered workspaces, including the cold arc
   await sessionFile(sessions, "one", { type: "session", id: "same-id", cwd: projects[0], title: "First" });
   await sessionFile(sessions, "unknown", { type: "session", id: "same-id", cwd: projects[2] });
   await sessionFile(sessions, "different", { type: "session", id: "same-id-other", cwd: projects[1] });
-  const { gzipSync } = await import("node:zlib");
   await writeFile(join(archive, "two.jsonl.gz"), gzipSync([
     JSON.stringify({ type: "session", id: "same-id", cwd: projects[1], title: "Second" }),
     JSON.stringify({ type: "message", message: { role: "user", content: "archived" } }),
@@ -423,7 +468,6 @@ test("session catalog scans the cold-archive tree and marks gz members archived"
     title: "Live chat",
     studioOrigin: "studio-host",
   });
-  const { gzipSync } = await import("node:zlib");
   await writeFile(
     join(archiveProject, "2026-08-15T00-00-00-000Z_old.jsonl.gz"),
     gzipSync(Buffer.from(

@@ -4,7 +4,8 @@ import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { isHarnessInjectedUserMessage, publicConversationRole, type SessionKind } from "@omp-studio/studio-protocol";
 
-import { MAX_SESSION_HEADER_BYTES, readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
+import { readGunzipChunks } from "./gzip-file.js";
+import { readSessionHeaderBytes, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
 import { sameWorkspacePath, workspacePathKey } from "./workspace-path.js";
 
 const STUDIO_SESSION_ORIGIN = "studio-host";
@@ -105,8 +106,10 @@ export interface ParsedSessionHeader {
   forkPointId?: string;
   id: string;
   sessionKind?: SessionKind;
-  /** Runtime metadata alone is not a conversation; at least one message must exist. */
-  hasConversationMessage: boolean;
+  /** Undefined until the prefix or a follow-up scan proves presence or absence. */
+  hasConversationMessage: boolean | undefined;
+  /** Start of the first row not covered by the plain JSONL prefix. */
+  probeFrom?: number;
   hasTitleSlot?: true;
   timestamp?: string;
   title?: string;
@@ -133,8 +136,8 @@ export function defaultOmpArchiveRoot(sessionsRoot: string): string {
 }
 
 /**
- * Read-only OMP conversation discovery. It reads only a bounded prefix, never
- * returns filesystem paths, and does not modify/migrate OMP's session tree.
+ * Read-only OMP conversation discovery. Filter by bounded headers before
+ * scanning matching transcripts. Filesystem paths never leave the Host.
  */
 export async function scanSessionCatalog(options: SessionCatalogOptions = {}): Promise<SessionCatalogResult> {
   const root = resolve(options.sessionsRoot ?? defaultOmpSessionsRoot());
@@ -182,7 +185,6 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     // and delete; full IDs in prefix mode retain case-insensitive matching.
     const exactIdMatch = requestedIds?.has(header.id) || (idPrefix !== undefined && header.id.toLowerCase() === idPrefix);
     if (requestedIds && !exactIdMatch && !(idPrefix && header.id.toLowerCase().startsWith(idPrefix))) return {};
-    if (!header.hasConversationMessage && options.includeEmptySessions !== true && !exactIdMatch) return {};
     const workspaceId = header.cwd === undefined ? undefined : workspaceIds?.get(workspacePathKey(header.cwd));
     if (lookup && workspaceId === undefined) return {};
     if (allowedCwd !== undefined && (header.cwd === undefined || !sameWorkspaceCwd(header.cwd, allowedCwd))) {
@@ -190,13 +192,22 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     }
     const origin = classifyOrigin(header.studioOrigin);
     if (origin !== "studio" && !includeCliSessions) return {};
-    // Reference lookups only need the header; exact/batch catalog reads and
-    // history lists still carry their normal activity timestamp and badges.
-    let activity: Awaited<ReturnType<typeof readSessionActivity>> | undefined;
-    if (idPrefix === undefined && !archived) {
-      try { activity = await readSessionActivity(file, metadata, header.forkPointId); }
-      catch { return { note: "CORRUPT_SKIPPED" }; }
-      if (activity.bytes === activity.size && !activity.hasConversationMessage && !options.includeEmptySessions && !exactIdMatch) return {};
+    // Exact references can address provisional sessions. Partial references
+    // need evidence of a message, but don't need activity or branch details.
+    const includeEmpty = options.includeEmptySessions || exactIdMatch;
+    const needsActivity = idPrefix === undefined && !archived;
+    let activity: IncrementalActivityState | undefined;
+    if (needsActivity || !includeEmpty) {
+      try {
+        const result = await readCatalogConversation(
+          file, header, archived ? maxSessionBytes : metadata.size,
+          needsActivity ? () => readSessionActivity(file, metadata, header.forkPointId) : undefined,
+        );
+        if (!result.hasConversationMessage && !includeEmpty) return {};
+        activity = result.activity;
+      } catch {
+        return { note: "CORRUPT_SKIPPED" };
+      }
     }
     const title = sanitizeTitle(header.title);
     const createdAt = normalizeTimestamp(header.timestamp);
@@ -386,7 +397,7 @@ async function cachedSessionHeader(
   // The first title overwrites a fixed slot. Two writes can have the same
   // NTFS ctime even when a restored mtime makes the conversation look old.
   // Treat that slot as active briefly without reopening old slotless logs.
-  const activeAt = hit?.header?.hasTitleSlot && hit.header.hasConversationMessage
+  const activeAt = hit?.header?.hasTitleSlot && hit.header.hasConversationMessage !== false
     ? Math.max(metadata.ctimeMs, metadata.mtimeMs) : metadata.mtimeMs;
   const hitHasTitle = sanitizeTitle(hit?.header?.title) !== undefined;
   if (
@@ -396,7 +407,7 @@ async function cachedSessionHeader(
     hit.size === metadata.size &&
     (file.endsWith(".jsonl.gz") || hit.header === undefined || hitHasTitle ||
       nowMs - activeAt > UNTITLED_ACTIVE_WINDOW_MS ||
-      (!hit.header.hasConversationMessage && nowMs - hit.checkedAtMs < EMPTY_HEADER_RECHECK_MS))
+      (hit.header.hasConversationMessage === false && nowMs - hit.checkedAtMs < EMPTY_HEADER_RECHECK_MS))
   ) {
     return hit.header;
   }
@@ -562,17 +573,11 @@ export async function readSessionHeader(
   maxSessionBytes: number,
   plainFileSize?: number,
 ): Promise<ParsedHeader | undefined> {
-  const parse = (text: string, limit: number) => parseCatalogPrefix(text,
-    plainFileSize === undefined ? Buffer.byteLength(text) >= limit : plainFileSize > limit);
-  const text = await readSessionHeaderPrefix(file, byteLimit, maxSessionBytes);
-  const header = parse(text, byteLimit);
-  // A complete Chat header can fill the prefix and push the first message out
-  // of view. Only retry a full prefix that would otherwise look like an empty chat.
-  const longLimit = Math.min(MAX_SESSION_HEADER_BYTES, maxSessionBytes);
-  if (header?.sessionKind === "chat" && !header.hasConversationMessage &&
-      byteLimit === SESSION_HEADER_PREFIX_BYTES && byteLimit < longLimit && Buffer.byteLength(text) >= byteLimit) {
-    return parse(await readSessionHeaderPrefix(file, longLimit, maxSessionBytes), longLimit);
-  }
+  const bytes = await readSessionHeaderBytes(file, byteLimit, maxSessionBytes);
+  const partial = plainFileSize === undefined ? bytes.length >= byteLimit : bytes.length < plainFileSize;
+  const end = partial ? bytes.lastIndexOf(10) + 1 : bytes.length;
+  const header = parseCatalogPrefix(bytes.toString("utf8", 0, end), partial);
+  if (header && header.hasConversationMessage === undefined && plainFileSize !== undefined) header.probeFrom = end;
   return header;
 }
 
@@ -594,7 +599,7 @@ export function parseCatalogPrefix(text: string, partial = false): ParsedHeader 
   let headerTitle: string | undefined;
   let latestTitleChange: string | undefined;
   let header: Omit<ParsedHeader, "hasConversationMessage" | "title"> | undefined;
-  let hasConversationMessage = false;
+  let hasConversationMessage: boolean | undefined = partial ? undefined : false;
   const buildParsedHeader = (): ParsedHeader | undefined => {
     if (header === undefined) return undefined;
     const resolvedTitle =
@@ -614,23 +619,10 @@ export function parseCatalogPrefix(text: string, partial = false): ParsedHeader 
     let value: unknown;
     try {
       value = JSON.parse(line);
-    } catch {
-      // A large first message may extend beyond the bounded prefix. Its
-      // discriminator is still complete at the start of OMP's JSONL record.
-      if (
-        /^\{\s*"type"\s*:\s*"message"\s*[,}]/u.test(line) ||
-        (/^\{\s*"type"\s*:\s*"custom_message"\s*[,}]/u.test(line) && /"display"\s*:\s*true\b/u.test(line))
-      ) {
-        hasConversationMessage = true;
-        if (header !== undefined && sanitizeTitle(titleSlot) !== undefined) return buildParsedHeader();
-      }
-      continue;
-    }
+    } catch { continue; }
     const message = isRecord(value) && catalogMessage(value);
     if (message) {
-      // A visible prompt can follow an injected row beyond a bounded
-      // prefix. Keep the candidate until the full activity scan decides.
-      if (!partial && catalogRole(message) === undefined) continue;
+      if (catalogRole(message) === undefined) continue;
       hasConversationMessage = true;
       // Only short-circuit when the fixed-width title slot already carries the
       // current title; otherwise finish scanning the in-memory prefix for a
@@ -695,6 +687,95 @@ export interface IncrementalActivityState {
   waiting: boolean;
   lastTurnError: boolean;
   lastActivityAt?: string;
+}
+
+/**
+ * Lists and the directory already need activity. Only archives and reference
+ * lookups need a separate probe, and only if the header didn't settle it.
+ * Remember the result on the cached header for subsequent lookups.
+ */
+export async function readCatalogConversation(
+  file: string,
+  header: ParsedSessionHeader,
+  byteLimit: number,
+  readActivity?: () => Promise<IncrementalActivityState>,
+): Promise<{ hasConversationMessage: boolean; activity?: IncrementalActivityState }> {
+  if (header.hasConversationMessage === false) return { hasConversationMessage: false };
+  if (readActivity) {
+    const activity = await readActivity();
+    header.hasConversationMessage = activity.hasConversationMessage ||
+      (activity.bytes < activity.size && header.hasConversationMessage === true);
+    return { hasConversationMessage: header.hasConversationMessage, activity };
+  }
+  if (header.hasConversationMessage === undefined) {
+    const chunks = file.endsWith(".jsonl.gz")
+      ? readGunzipChunks(file, byteLimit)
+      : createReadStream(file, { start: header.probeFrom, end: byteLimit - 1 });
+    header.hasConversationMessage = (await scanCatalogRows(chunks)).hasConversationMessage;
+  }
+  return { hasConversationMessage: header.hasConversationMessage };
+}
+
+type CatalogRowVisitor = (
+  row: Record<string, unknown>,
+  message: Record<string, unknown> | undefined,
+  role: ReturnType<typeof catalogRole>,
+) => void;
+
+const ROW_TYPE_PREFIX_BYTES = 128;
+
+/** Only newline-terminated records advance the append cursor. A valid final
+ * row without a newline still counts for visibility, but is re-read on append.
+ * Without a visitor we only need the first public message. */
+async function scanCatalogRows(input: AsyncIterable<Buffer>, visit?: CatalogRowVisitor) {
+  let bytes = 0;
+  let hasConversationMessage = false;
+  let parts: Buffer[] = [];
+  let partBytes = 0;
+  let skip = false;
+
+  function consume(line: Buffer, complete: boolean): void {
+    let row: unknown;
+    try { row = JSON.parse(line.toString("utf8")); } catch { return; }
+    if (!isRecord(row)) return;
+    const message = catalogMessage(row);
+    const role = message && catalogRole(message);
+    if (role) hasConversationMessage = true;
+    if (complete) visit?.(row, message, role);
+  }
+
+  for await (const chunk of input) {
+    let start = 0;
+    for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, start)) {
+      const tail = chunk.subarray(start, end);
+      bytes += partBytes + tail.length + 1;
+      if (!skip) {
+        consume(parts.length ? Buffer.concat([...parts, tail], partBytes + tail.length) : tail, true);
+        if (!visit && hasConversationMessage) return { bytes, hasConversationMessage };
+      }
+      parts = [];
+      partBytes = 0;
+      skip = false;
+      start = end + 1;
+    }
+    if (start === chunk.length) continue;
+    const remaining = chunk.subarray(start);
+    partBytes += remaining.length;
+    if (skip) continue;
+    parts.push(remaining);
+    // OMP writes the type first. Don't accumulate multi-MiB metadata during
+    // a presence probe. Unrecognized layouts fall back to normal JSON parsing.
+    if (!visit && partBytes >= ROW_TYPE_PREFIX_BYTES && partBytes - remaining.length < ROW_TYPE_PREFIX_BYTES) {
+      const prefix = Buffer.concat(parts, ROW_TYPE_PREFIX_BYTES).toString("utf8");
+      const type = /^\s*\{\s*"type"\s*:\s*"([\w-]+)"/u.exec(prefix)?.[1];
+      if (type && type !== "message" && type !== "custom_message") {
+        skip = true;
+        parts = [];
+      }
+    }
+  }
+  if (parts.length && !hasConversationMessage) consume(Buffer.concat(parts, partBytes), false);
+  return { bytes, hasConversationMessage };
 }
 
 const approvalCache = new Map<string, IncrementalActivityState>();
@@ -843,79 +924,54 @@ export async function scanSessionActivityIncremental(
     };
   }
   const input = createReadStream(file, { start: bytes, end: size - 1 });
-  let parts: Buffer[] = [];
-  let partBytes = 0;
-  try {
-    for await (const chunk of input) {
-      const buffer = chunk as Buffer;
-      let start = 0;
-      for (let end = buffer.indexOf(10); end >= 0; end = buffer.indexOf(10, start)) {
-        const tail = buffer.subarray(start, end);
-        const line = (parts.length ? Buffer.concat([...parts, tail], partBytes + tail.length) : tail).toString("utf8");
-        bytes += partBytes + tail.length + 1;
-        parts = [];
-        partBytes = 0;
-        start = end + 1;
-        let row: unknown;
-        try { row = JSON.parse(line); } catch { continue; }
-        if (!isRecord(row)) continue;
-        const message = catalogMessage(row);
-        const role = message && catalogRole(message);
-        const time = role && typeof row.timestamp === "string" ? normalizeTimestamp(row.timestamp) : undefined;
-        if (role) hasConversationMessage = true;
-        if (time && (!lastActivityAt || time > lastActivityAt)) lastActivityAt = time;
-        if (row.type === "session" || row.type === "title" || typeof row.id !== "string") continue;
-        leaf = nextSessionLeaf(row, leaf, hasEntry);
-        if (row.type === "active_leaf") continue;
-        const node: ApprovalNode = { parentId: typeof row.parentId === "string" ? row.parentId : null };
-        if (row.type === "custom" && isRecord(row.data) && typeof row.data.toolCallId === "string") {
-          if (row.customType === "tool_approval_requested") {
-            node.request = {
-              toolCallId: row.data.toolCallId,
-              ...(typeof row.data.parentToolCallId === "string" ? { parentToolCallId: row.data.parentToolCallId } : {}),
-            };
-          } else if (row.customType === "tool_approval_resolved") {
-            node.resolved = row.data.toolCallId;
-          }
-        } else if (role && message) {
-          node.messageOutcome = role === "assistant" && message.stopReason === "error" ? "error" : "other";
-          if (role === "toolResult" && typeof message.toolCallId === "string") node.result = message.toolCallId;
-        }
-        if (message && (role === "user" || role === "assistant")) {
-          // An empty failed attempt affects the outcome, but recovery from
-          // its parent must not create a phantom sibling branch.
-          const { stopReason, content } = message;
-          const discarded = role === "assistant" && (stopReason === "error" || stopReason === "aborted");
-          node.visible = !discarded || (typeof content === "string" ? !!content.trim() :
-            Array.isArray(content) && content.some(part => isRecord(part) && (
-              part.type === "toolCall" || part.type === "image" ||
-              (part.type === "text" && typeof part.text === "string" && !!part.text.trim()) ||
-              (part.type === "thinking" && typeof part.thinking === "string" && !!part.thinking.trim())
-            )));
-          if (time) node.at = time;
-          if (role === "user") {
-            const text = typeof content === "string" ? content : Array.isArray(content)
-              ? content.find(part => isRecord(part) && part.type === "text" && typeof part.text === "string" && part.text.trim())?.text
-              : undefined;
-            const prompt = typeof text === "string" ? sanitizeTitle(text.trimStart()) : undefined;
-            if (prompt) {
-              node.prompt = prompt;
-              if (passedForkPoint) firstPrompt ??= prompt;
-            }
-          }
-        }
-        if (row.id === forkPointId) passedForkPoint = true;
-        nodes.set(row.id, node);
+  const scan = await scanCatalogRows(input, (row, message, role) => {
+    const time = role && typeof row.timestamp === "string" ? normalizeTimestamp(row.timestamp) : undefined;
+    if (time && (!lastActivityAt || time > lastActivityAt)) lastActivityAt = time;
+    if (row.type === "session" || row.type === "title" || typeof row.id !== "string") return;
+    leaf = nextSessionLeaf(row, leaf, hasEntry);
+    if (row.type === "active_leaf") return;
+    const node: ApprovalNode = { parentId: typeof row.parentId === "string" ? row.parentId : null };
+    if (row.type === "custom" && isRecord(row.data) && typeof row.data.toolCallId === "string") {
+      if (row.customType === "tool_approval_requested") {
+        node.request = {
+          toolCallId: row.data.toolCallId,
+          ...(typeof row.data.parentToolCallId === "string" ? { parentToolCallId: row.data.parentToolCallId } : {}),
+        };
+      } else if (row.customType === "tool_approval_resolved") {
+        node.resolved = row.data.toolCallId;
       }
-      if (start < buffer.length) {
-        const remaining = buffer.subarray(start);
-        parts.push(remaining);
-        partBytes += remaining.length;
+    } else if (role && message) {
+      node.messageOutcome = role === "assistant" && message.stopReason === "error" ? "error" : "other";
+      if (role === "toolResult" && typeof message.toolCallId === "string") node.result = message.toolCallId;
+    }
+    if (message && (role === "user" || role === "assistant")) {
+      // An empty failed attempt affects the outcome, but recovery from
+      // its parent must not create a phantom sibling branch.
+      const { stopReason, content } = message;
+      const discarded = role === "assistant" && (stopReason === "error" || stopReason === "aborted");
+      node.visible = !discarded || (typeof content === "string" ? !!content.trim() :
+        Array.isArray(content) && content.some(part => isRecord(part) && (
+          part.type === "toolCall" || part.type === "image" ||
+          (part.type === "text" && typeof part.text === "string" && !!part.text.trim()) ||
+          (part.type === "thinking" && typeof part.thinking === "string" && !!part.thinking.trim())
+        )));
+      if (time) node.at = time;
+      if (role === "user") {
+        const text = typeof content === "string" ? content : Array.isArray(content)
+          ? content.find(part => isRecord(part) && part.type === "text" && typeof part.text === "string" && part.text.trim())?.text
+          : undefined;
+        const prompt = typeof text === "string" ? sanitizeTitle(text.trimStart()) : undefined;
+        if (prompt) {
+          node.prompt = prompt;
+          if (passedForkPoint) firstPrompt ??= prompt;
+        }
       }
     }
-  } finally {
-    input.destroy();
-  }
+    if (row.id === forkPointId) passedForkPoint = true;
+    nodes.set(row.id, node);
+  });
+  bytes += scan.bytes;
+  hasConversationMessage ||= scan.hasConversationMessage;
   const waiting = branchWaitingForApproval(nodes, leaf);
   const lastTurnError = branchLastTurnError(nodes, leaf);
   const branches = scanBranches(nodes, leaf);

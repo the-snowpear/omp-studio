@@ -17,6 +17,7 @@ import {
   listCandidateFiles,
   loadPinnedSessionIds,
   normalizeTimestamp,
+  readCatalogConversation,
   readSessionHeader,
   sanitizeTitle,
   scanSessionActivityIncremental,
@@ -1015,16 +1016,15 @@ export class SessionCatalogIndex {
     const origin = classifyOrigin(header.studioOrigin);
     if (origin !== "studio" && !this.#includeCliSessions) return undefined;
 
-    let activity: IncrementalActivityState | undefined;
-    if (!archived && header.hasConversationMessage) {
-      try {
-        const prior = this.#getNodesCache(file);
-        activity = await scanSessionActivityIncremental(file, { size, mtimeMs, ino }, prior, header.forkPointId);
-        this.#setNodesCache(file, activity);
-      } catch {
-        return undefined;
-      }
-    }
+    const conversation = await readCatalogConversation(
+      file, header, archived ? this.#maxSessionBytes : size,
+      archived ? undefined : () => scanSessionActivityIncremental(
+        file, { size, mtimeMs, ino }, this.#getNodesCache(file), header.forkPointId,
+      ),
+    ).catch(() => undefined);
+    if (!conversation) return undefined;
+    const { activity, hasConversationMessage } = conversation;
+    if (activity) this.#setNodesCache(file, activity);
 
     const branches = activity?.branches ?? [];
     const localBranchCount = branches.length > 1 ? branches.length : 0;
@@ -1048,8 +1048,7 @@ export class SessionCatalogIndex {
       size,
       ino,
       checkedAtMs: nowMs,
-      // Only complete records can disprove an optimistic prefix match.
-      hasConversationMessage: activity && activity.bytes === size ? activity.hasConversationMessage : header.hasConversationMessage,
+      hasConversationMessage,
       hasTitleSlot: header.hasTitleSlot === true,
       workspaceKey,
       sessionId: header.id,
