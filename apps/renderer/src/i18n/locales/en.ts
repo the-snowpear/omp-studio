@@ -1593,6 +1593,9 @@ export const en: LocaleDictionary = {
       "nitOne": "{count} nit", "nitOther": "{count} nits",
       "noteOne": "{count} ungraded note", "noteOther": "{count} ungraded notes"
     },
+    "bubble": {
+      "expand": "Expand message", "collapse": "Collapse", "reset": "Reset height"
+    },
     "advisorBatch": {
       "expand": "Expand advisor notes: {summary}", "collapse": "Collapse advisor notes: {summary}", "copy": "Copy advisor batch"
     },

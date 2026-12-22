@@ -178,12 +178,13 @@ export interface UserContentViewProps {
   copyText?: string;
   status?: ReactNode;
   cancelAction?: ReactNode;
+  wrapBody?: (body: ReactNode) => ReactNode;
   actions?: ReactNode | ((copyRich: CopyRichMessage) => ReactNode);
 }
 
 export function UserContentView({
   text: supplied, historical = false, doc, richText, sessionId, thumbs, restoringThumbs = false,
-  magicKeywords = true, copyText, status, cancelAction, actions,
+  magicKeywords = true, copyText, status, cancelAction, actions, wrapBody,
 }: UserContentViewProps) {
   const staticPreview = useContext(MessagePreset) === "static-preview";
   const text = useMemo(() => supplied ?? (doc ? serializeDoc(doc).text : richText ? richTextToPlainCopy(richText) : ""), [supplied, doc, richText]);
@@ -226,7 +227,7 @@ export function UserContentView({
   if (staticPreview) return <ContentView preset="static-preview" text={text} />;
 
   const body = <ContentView text={map?.source ?? text} preset="user-message" historical={historical}
-    magicKeywords={magicKeywords} bodyRef={bodyRef} map={map} capsule={capsule} sessionId={sessionId} />;
+    {...(wrapBody && { wrapBody })} magicKeywords={magicKeywords} bodyRef={bodyRef} map={map} capsule={capsule} sessionId={sessionId} />;
 
   const thumbsRow = subjects.length === 0 ? null : (
     <div className="ev-thumbs cm-thumbs" aria-label={zh ? "已附加的图片" : "Attached images"} aria-busy={restoringThumbs || undefined}>

@@ -4,6 +4,7 @@ import type { QueueEditState } from "../composer/queueEdit";
 import { emptySnapshot, type ComposerSnapshot } from "../composer/types";
 import type { ScrollAnchor } from "./useConversationScroll";
 import type { AgentBtwState } from "@omp-studio/studio-protocol";
+import type { UserBubbleBook } from "./userBubbleMemory";
 
 export type SubagentQueuedMessage = QueuedMessage & { readonly agentGeneration?: number };
 export type SubagentBtwViewState = { draft: ComposerSnapshot; topic: string; previewState?: AgentBtwState; previewHistory?: Record<string, AgentBtwState["turns"]> };
@@ -20,6 +21,7 @@ export type SubagentViewState = {
   /** The last "open on BTW" request this tab has applied, so a remount does not apply it again. */
   btwIntentSeen?: number;
   btw: SubagentBtwViewState;
+  bubbleBook?: UserBubbleBook;
   reading?: { anchor: ScrollAnchor | null; following: boolean; rows: number; conversationSessionId?: string };
 };
 

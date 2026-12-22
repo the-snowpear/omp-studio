@@ -111,6 +111,7 @@ function SubagentConversationSurface({
   const running = subagentTurnRunning(snapshot.state);
   const owner = useContext(InternalResourceRouter);
   const resources = useMemo(() => owner && { ...owner, child: true }, [owner]);
+  const bubbleBook = useMemo(() => viewState ? (viewState.bubbleBook ??= new Map()) : new Map(), [viewState]);
   const readyToSend = visible && snapshot.state.hydrateStatus === "ready" && (preview || runtimeConnected && (parentSessionId === undefined || parentSessionId === liveSessionId));
   const composer = useSubagentComposer({
     enabled: composerAllowed && readyToSend,
@@ -194,7 +195,7 @@ function SubagentConversationSurface({
               client={preview ? null : client} sessionId={parentSessionId ?? liveSessionId} agentId={target.agentId}
               childSessionId={snapshot.state.identity?.sessionId} rows={snapshot.rows} generation={snapshot.state.generation} visible={visible} live={runtimeConnected} loadContent={snapshot.loadContent}>
               <InternalResourceRouter.Provider value={resources}>
-              <MessagePreset.Provider value="subagent"><ConvoTranscript scrollerRef={scrollerRef} rows={snapshot.rows} {...(snapshot.state.identity && { sessionId: snapshot.state.identity.sessionId })} stateScopeKey={snapshot.state.identity?.sessionId ?? target.agentId} {...(snapshot.demo ? { demo: true } : {})} /></MessagePreset.Provider>
+              <MessagePreset.Provider value="subagent"><ConvoTranscript bubbleBook={bubbleBook} scrollerRef={scrollerRef} rows={snapshot.rows} {...(snapshot.state.identity && { sessionId: snapshot.state.identity.sessionId })} stateScopeKey={snapshot.state.identity?.sessionId ?? target.agentId} {...(snapshot.demo ? { demo: true } : {})} /></MessagePreset.Provider>
               </InternalResourceRouter.Provider>
             </TranscriptContentProvider></RuntimeToolProvider>
           )}

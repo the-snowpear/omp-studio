@@ -26,6 +26,8 @@ import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
 import { SubmissionAction, SubmissionProgress } from "../composer/SubmissionProgress";
 import { AssistantArrival, UserArrival } from "./messageMotion";
+import { UserBubbleFold } from "./UserBubbleFold";
+import type { UserBubbleMemory } from "./userBubbleMemory";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
 
 type UserRow = Extract<TimelineRow, { type: "user" }>;
@@ -834,6 +836,7 @@ export const ConversationItemView = memo(function ConversationItemView({
   planBind,
   planLink,
   advisorOpen,
+  bubbleMemory,
   onToggleAdvisor,
   ...treeActions
 }: ConversationTreeActionsProps & {
@@ -856,6 +859,7 @@ export const ConversationItemView = memo(function ConversationItemView({
   planBind?: RowPlanBind;
   planLink?: PlanCreatedLink;
   advisorOpen?: boolean;
+  bubbleMemory?: UserBubbleMemory;
   onToggleAdvisor?: (itemId: string, defaultOpen: boolean) => void;
 }) {
   const { settings: appSettings } = useAppSettings();
@@ -909,6 +913,9 @@ export const ConversationItemView = memo(function ConversationItemView({
           status: <SubmissionProgress id={row.requestId} />, cancelAction: <SubmissionAction id={row.requestId} />,
         })}
         historical={full || row.historical === true}
+        {...(bubbleMemory && { wrapBody: content => (
+          <UserBubbleFold memory={bubbleMemory} row={row}>{content}</UserBubbleFold>
+        ) })}
         magicKeywords
         {...(full || row.doc === undefined ? {} : { doc: row.doc })}
         {...(full || row.richText === undefined ? {} : { richText: row.richText })}

@@ -608,6 +608,43 @@
   -webkit-user-drag: none;
 }
 .ev-user .ev-copy-host .ev-body { max-width: 100%; }
+.user-bubble-text[data-bubble-folded] {
+  max-block-size: calc(var(--bubble-lines) * 1lh);
+  overflow-y: auto;
+  scrollbar-color: color-mix(in srgb, currentColor 28%, transparent) transparent;
+  /* The fade belongs to the text only. Keep the bubble fill and the last row opaque. */
+  mask-image: linear-gradient(to bottom,
+    transparent, black var(--fade-start, 0px),
+    black calc(100% - var(--fade-end, 0px)), transparent);
+}
+.user-bubble-text[data-bubble-above] { --fade-start: .65lh; }
+.user-bubble-text[data-bubble-more] { --fade-end: min(1.55lh, 45%); }
+.user-fold-controls {
+  display: flex;
+  justify-content: flex-end;
+  margin: var(--sp-4) calc(-1 * var(--sp-6)) calc(-1 * var(--sp-4)) 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.user-fold-controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-6);
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+:root[data-theme="light"] .user-fold-controls button { color: var(--accent-hover); }
+.user-fold-controls button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+.user-fold-controls button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.user-fold-controls button[aria-expanded="true"] .icon { transform: rotate(180deg); }
 .ev-user .ev-thumbs {
   display: flex;
   flex-wrap: wrap;

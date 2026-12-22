@@ -12,6 +12,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { CONVERSATION_REVEAL, type ConversationRevealRequest } from "./conversationReveal";
 import { ConversationVirtualList, type RevealVirtualRow } from "./ConversationVirtualList";
 import { BatchDisclosureContext, type BatchDisclosure } from "./BatchChain";
+import { UserBubbleMemory, type UserBubbleBook } from "./userBubbleMemory";
 import { MessageArrivalProvider, useMessageArrivals } from "./messageMotion";
 import type { ConversationTreeActionsProps } from "./BranchNavPill";
 import { usePreviewMode } from "../preview/PreviewContext";
@@ -222,6 +223,7 @@ export function ConvoTranscript({
   scrollerRef,
   rows,
   stateScopeKey = "",
+  bubbleBook,
   rowHeightPanelKey,
   sessionId,
   demo,
@@ -245,6 +247,7 @@ export function ConvoTranscript({
   rows: readonly TimelineRow[];
   /** UI disclosure state belongs to one conversation, independently of virtual row mounts. */
   stateScopeKey?: string;
+  bubbleBook?: UserBubbleBook;
   rowHeightPanelKey?: string;
   sessionId?: string;
   demo?: boolean;
@@ -267,6 +270,9 @@ export function ConvoTranscript({
   // Recheck row budgets when messages arrive, never on a streaming delta.
   const shapeToken = timelineShapeToken(rows);
   const disclosureScope = `${demo === true ? "preview" : "real"}:${stateScopeKey}`;
+  const bubbleScope = demo ? stateScopeKey : sessionId;
+  const bubbleMemory = useMemo(() => bubbleBook && new UserBubbleMemory(bubbleBook, bubbleScope, demo === true),
+    [bubbleBook, bubbleScope, demo]);
   const [advisorState, setAdvisorState] = useState(() => ({ scope: disclosureScope, overrides: new Map<string, boolean>() }));
   if (advisorState.scope !== disclosureScope) setAdvisorState({ scope: disclosureScope, overrides: new Map() });
   const advisorOverrides = advisorState.overrides;
@@ -424,6 +430,7 @@ export function ConvoTranscript({
           onForkAssistant={onForkAssistant} assistantForkDisabledReason={assistantForkDisabledReason} onNavigateBranch={onNavigateBranch} branchNavigateDisabledReason={branchNavigateDisabledReason}
           row={row}
           {...(sessionId === undefined ? {} : { sessionId })}
+          {...(row.type === "user" && bubbleMemory ? { bubbleMemory } : {})}
           {...(row.type === "advisor" ? { advisorOpen: advisorOverrides.get(row.itemId) ?? row.notes.some(note => note.severity === "blocker"), onToggleAdvisor } : {})}
           {...(visualItem.index === latestAssistant ? {} : { tail: false })}
           {...(demo === true ? { expandAll: true, demo: true } : {})}
@@ -442,6 +449,7 @@ export function ConvoTranscript({
     },
     [
       advisorOverrides,
+      bubbleMemory,
       onToggleAdvisor,
       binds,
       createdBinds,
@@ -474,6 +482,7 @@ export function ConvoTranscript({
         }
       } else {
         const row = rows[visualItem.index]!;
+        if (row.type === "user") deps.push(bubbleMemory);
         if (row.type === "advisor") deps.push(advisorOverrides.get(row.itemId), onToggleAdvisor);
         deps.push(
           visualItem.index === latestAssistant,
@@ -495,6 +504,7 @@ export function ConvoTranscript({
     },
     [
       advisorOverrides,
+      bubbleMemory,
       onToggleAdvisor,
       binds,
       buildItem,

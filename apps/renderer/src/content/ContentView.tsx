@@ -23,6 +23,7 @@ export interface ContentProps extends AtomBindings {
   atomReferences?: ConversationAtomReferences;
   richText?: readonly RichTextPart[];
   bodyRef?: Ref<HTMLDivElement>;
+  wrapBody?: (body: ReactNode) => ReactNode;
   inline?: boolean;
 }
 
@@ -37,7 +38,7 @@ function copyTex(event: ClipboardEvent<HTMLElement>) {
 
 export const ContentView = memo(function ContentView({
   text, preset = "main-conversation", streaming = false, historical = false, truncated, mark, magicKeywords, sourceOffset,
-  staticPreview, atomReferences, sessionId, map, capsule, bodyRef, inline,
+  staticPreview, atomReferences, sessionId, map, capsule, bodyRef, wrapBody, inline,
 }: ContentProps) {
   const parent = useContext(MessagePreset);
   const effective = staticPreview || parent === "static-preview" ? "static-preview" : preset;
@@ -63,10 +64,11 @@ export const ContentView = memo(function ContentView({
     })}
     <UnifiedFootnotesSection policy={policy} magic={magic} />
   </>;
+  const body = <div ref={ink} className={live ? "convo-md is-streaming" : "convo-md"}>{contents}</div>;
   const view = <AtomContext.Provider value={bindings}><NoteContext.Provider value={notes}>
     {inline ? <span className="md-inline" onCopy={copyTex}>{contents}</span> :
       <div className={map ? "ev-body ev-user-rich" : "ev-body"} ref={bodyRef} onCopy={copyTex} data-content-preset={effective}>
-        <div ref={ink} className={live ? "convo-md is-streaming" : "convo-md"}>{contents}</div>
+        {wrapBody ? wrapBody(body) : body}
         {truncated && policy.interactive && <TruncatedBlockBar truncated mark={mark} />}
       </div>}
   </NoteContext.Provider></AtomContext.Provider>;

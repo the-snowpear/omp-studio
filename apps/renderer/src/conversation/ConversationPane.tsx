@@ -5,6 +5,7 @@ import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { ActivityLine } from "./ActivityLine";
 import { LeavingSlot } from "./messageMotion";
+import type { UserBubbleBook } from "./userBubbleMemory";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { ConversationSkeleton } from "./ConversationSkeleton";
 import { ConversationMinimap } from "./ConversationMinimap";
@@ -151,6 +152,13 @@ export function ConversationPane({
     let memory = execution.memory.get("conversation-reading") as ConversationReadingMemory | undefined;
     if (!memory) { memory = {}; execution.memory.set("conversation-reading", memory); }
     return memory;
+  }, [conversation?.document.id, execution.memory]);
+  const bubbleBook = useMemo<UserBubbleBook>(() => {
+    if (!conversation) return new Map();
+    const key = "user-bubbles";
+    let book = execution.memory.get(key) as UserBubbleBook | undefined;
+    if (!book) { book = new Map(); execution.memory.set(key, book); }
+    return book;
   }, [conversation?.document.id, execution.memory]);
   const beforeDetach = useMemo(() => conversation ? (save: () => void) =>
     conversation.store.hosts.onBeforeDetach(conversation.document.id, save) : undefined,
@@ -409,6 +417,7 @@ export function ConversationPane({
           {...treeActions}
           rows={displayRows}
           stateScopeKey={switchKey}
+          bubbleBook={bubbleBook}
           rowHeightPanelKey={JSON.stringify([execution.id, conversation?.document.ref.workspaceId, demo ? previewThreadId : identityKey,
             conversation?.view?.placement === "main" ? "main" : conversation?.view?.id ?? "standalone"])}
           {...(state.identity?.sessionId === undefined ? {} : { sessionId: state.identity.sessionId })}

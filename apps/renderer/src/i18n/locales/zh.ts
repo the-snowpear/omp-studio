@@ -1593,6 +1593,9 @@ const zhRaw = {
       "nitOne": "{count} 条小建议", "nitOther": "{count} 条小建议",
       "noteOne": "{count} 条未分级意见", "noteOther": "{count} 条未分级意见"
     },
+    "bubble": {
+      "expand": "展开全文", "collapse": "收起", "reset": "恢复默认高度"
+    },
     "advisorBatch": {
       "expand": "展开审阅意见：{summary}", "collapse": "收起审阅意见：{summary}", "copy": "复制整组审阅意见"
     },
