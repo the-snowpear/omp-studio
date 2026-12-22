@@ -5,6 +5,27 @@ All notable changes to OMP Studio are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.21] - 2026-12-22
+
+### Added
+
+- 文件窗口支持按项目关联语法、比较可编辑草稿和只读磁盘快照，以及将核对过的磁盘行号或未保存的选区加入对话草稿。
+  Set project-specific syntax associations, compare an editable draft with a read-only disk snapshot, and add verified line references or unsaved selections to chat drafts.
+- 超过八行的用户消息自动折叠。可用 Alt + 滚轮调整显示高度，按会话保留阅读位置。思考卡片的操作按钮和可用时长改为悬浮显示。
+  User messages longer than eight lines fold automatically. Use Alt + scroll to resize them and resume reading per chat. Thinking controls and elapsed time, when available, float over the text.
+
+### Changed
+
+- 同一文件的多个视图共享编辑内容，各自保留选区和撤销记录。Git 差异视图标明比较来源，分别着色旧版和新版，并提示未跟踪、二进制、超限或不完整的结果。
+  Views of the same file share edits and keep independent selections and undo histories. Git diffs identify the compared versions, highlight each side separately and flag untracked files, binary content, size limits and partial results.
+
+### Fixed
+
+- 修复首条消息前元数据过大时遗漏历史会话的问题（[#131](https://github.com/the-snowpear/omp-studio/issues/131)）。改善长对话回填时的内容显示、滚动与工具定位（[#132](https://github.com/the-snowpear/omp-studio/issues/132)）。
+  Restored session discovery when large metadata precedes the first message ([#131](https://github.com/the-snowpear/omp-studio/issues/131)). Improved visibility, scrolling and tool navigation while long conversations load ([#132](https://github.com/the-snowpear/omp-studio/issues/132)).
+- 远端重连时重新核对文件归属。保存回执丢失时读回文件内容和换行格式，避免重复写入。文件类型与错误提示随窗口语言更新。
+  Recheck file identity on reconnect. Recover lost save acknowledgements by reading back the content and line endings without resending the write. File type labels and errors follow the window language.
+
 ## [0.2.20] - 2026-12-19
 
 ### Added
@@ -1049,7 +1070,9 @@ Agent 改代码改嗨了、或者聊到第五轮发现方向歪了，以前想�
 
 - 初始正式版本发布，提供 OMP Studio 桌面工作台、Session 管理、审批模式与工具链集成。
 
-[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.19...HEAD
+[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.21...HEAD
+[0.2.21]: https://github.com/the-snowpear/omp-studio/compare/v0.2.20...v0.2.21
+[0.2.20]: https://github.com/the-snowpear/omp-studio/compare/v0.2.19...v0.2.20
 [0.2.19]: https://github.com/the-snowpear/omp-studio/compare/v0.2.18...v0.2.19
 [0.2.18]: https://github.com/the-snowpear/omp-studio/compare/v0.2.17...v0.2.18
 [0.2.17]: https://github.com/the-snowpear/omp-studio/compare/v0.2.16...v0.2.17
