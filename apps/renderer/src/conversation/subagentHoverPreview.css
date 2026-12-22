@@ -106,7 +106,7 @@
 .sa-hover-doc > div:last-child:not(.convo-virtual-list) .ev:last-child > .ev-batch:last-child,
 .sa-hover-doc .convo-virtual-list > :last-child .ev:last-child > .ev-batch:last-child { margin-bottom: 0; }
 .sa-hover-doc .convo-demo-banner,
-.sa-hover-doc :is(.ev-msg-actions, .ev-msg-copy, .md-code-copy) { display: none; }
+.sa-hover-doc :is(.ev-msg-actions, .ev-msg-copy, .md-code-copy, .think-float) { display: none; }
 .sa-hover-doc :is(.tc-code, .codeblock, .think-scroll, .tool-body-scroll) { scrollbar-width: none; }
 .sa-hover-doc *::-webkit-scrollbar { display: none; }
 .sa-hover-foot { flex: none; padding: 12px 18px; border-top: 1px solid var(--border); background: var(--surface-2); }

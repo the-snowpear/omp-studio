@@ -226,20 +226,26 @@ function ThinkText({ text, duration, streaming, follow, mounted, truncated }: {
   const { t } = useI18n();
   const [raised, setRaised] = useState(false);
   const { openInline, window } = useInlineDocument();
-  const { preview, marks } = usePreviewMode();
   return <>
-    {mounted && <div className="think-tools">
-      <span>{duration ? t("toolCard.thinkTime", { time: duration }) : t("toolCard.think")}</span>
-      {preview && marks && <span className="chip gray xs tc-demo">{t("common.demo")}</span>}
-      <CardActions raised={raised} setRaised={setRaised} value={text}
-        open={() => openInline({ title: "Think", text, language: "markdown" })} />
-    </div>}
-    <ToolViewport className={raised ? "think-scroll is-raised" : "think-scroll"} follow={follow && mounted}>
-      {mounted && <>
-        {truncated && <TruncationMark />}
-        <ContentView preset="tool-output" text={text} streaming={streaming} historical={!streaming} />
-      </>}
-    </ToolViewport>
+    <div className={`think-surface${raised ? " is-raised" : ""}`}>
+      {mounted && duration && (
+        <div className="think-float think-float-meta">
+          <span>{t("toolCard.thinkTime", { time: duration })}</span>
+        </div>
+      )}
+      {mounted && (
+        <div className="think-float think-float-actions" role="toolbar" aria-label={t("toolCard.think")}>
+          <CardActions raised={raised} setRaised={setRaised} value={text}
+            open={() => openInline({ title: "Think", text, language: "markdown" })} />
+        </div>
+      )}
+      <ToolViewport className={raised ? "think-scroll is-raised" : "think-scroll"} follow={follow && mounted}>
+        {mounted && <>
+          {truncated && <TruncationMark />}
+          <ContentView preset="tool-output" text={text} streaming={streaming} historical={!streaming} />
+        </>}
+      </ToolViewport>
+    </div>
     {window}
   </>;
 }
@@ -264,7 +270,8 @@ const ThinkCard = memo(function ThinkCard({ preview, full, duration, tool, trunc
   itemKey: string;
   band?: RailBand;
 }) {
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
+  const { preview: previewMode, marks } = usePreviewMode();
   const zh = resolvedLanguage === "zh";
   const { mounted, expanded } = useLazyExpand(open, instant);
   // 只在正文变化时清理 Markdown 摘要，避免链内其他卡流式更新时重扫全文。
@@ -285,6 +292,7 @@ const ThinkCard = memo(function ThinkCard({ preview, full, duration, tool, trunc
             <span className="tl-detail">{summary}</span>
           </>
         ) : null}
+        {previewMode && marks && <span className="chip gray xs tc-demo">{t("common.demo")}</span>}
         {streaming && tool?.startedAt && <LiveElapsed startedAt={tool.startedAt} />}
         <Icon name="chevron-d" extra="sm tl-chev" />
       </button>

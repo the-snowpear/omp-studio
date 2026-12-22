@@ -12,7 +12,7 @@
   font-size: var(--fs-12);
   line-height: 1.5;
 }
-.tc-head, .think-tools, .tc-draft-head {
+.tc-head, .tc-draft-head {
   display: flex;
   align-items: center;
   gap: var(--sp-8);
@@ -59,7 +59,7 @@
   color: var(--text); background: var(--surface-hover);
 }
 .tc-actions button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
-.tc-frame :is(button, summary, textarea):focus-visible, .think-tools button:focus-visible {
+.tc-frame :is(button, summary, textarea):focus-visible, .think-float-actions button:focus-visible {
   outline: 1.5px solid var(--accent-border); outline-offset: -1px;
 }
 .tc-viewport {
@@ -234,8 +234,68 @@ button.tc-error-banner { cursor: pointer; }
 }
 
 /* Quiet thinking and compact status on the existing rail. */
-.think-tools { min-height: 26px; padding-block: 0; background: transparent; border: 0; color: var(--text-3); }
-.think-tools .icon-btn { color: var(--text-3); width: 23px; height: 23px; }
+.think-surface {
+  position: relative;
+  min-width: 0;
+}
+.think-float {
+  position: absolute;
+  inset-block-start: var(--sp-4);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: var(--shadow-menu);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease);
+  user-select: none;
+}
+.think-float-meta {
+  inset-inline-start: var(--sp-8);
+  min-height: calc(var(--tap-min) + 6px);
+  max-width: calc(100% - 116px);
+  padding: 0 var(--sp-10);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.think-float-actions {
+  inset-inline-end: calc(var(--sp-8) + 8px);
+  padding: 2px;
+}
+:root[data-platform="darwin"] .think-float-actions {
+  inset-inline-end: var(--sp-6);
+}
+.think-surface:is(:hover, :focus-within, .is-raised) .think-float {
+  opacity: 1;
+}
+.think-surface:is(:hover, :focus-within, .is-raised) .think-float-actions {
+  pointer-events: auto;
+}
+.think-float-actions .tc-actions {
+  margin-inline-start: 0;
+  gap: var(--sp-2);
+}
+.think-float-actions .icon-btn {
+  min-inline-size: var(--tap-min);
+  min-block-size: var(--tap-min);
+  width: var(--tap-min);
+  height: var(--tap-min);
+  padding: var(--sp-4);
+  border-radius: var(--r-full);
+  color: var(--text-3);
+}
+@media (hover: none) {
+  .think-float { opacity: 1; }
+  .think-float-actions { pointer-events: auto; }
+}
 .think-card .think-scroll { max-height: 300px; }
 .batch-sum .batch-chev { flex: none; margin-inline-start: auto; color: var(--glyph-faint); transition: transform var(--dur-fast) var(--ease); }
 .batch-sum[aria-expanded="true"] .batch-chev { transform: rotate(180deg); }
