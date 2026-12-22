@@ -568,6 +568,20 @@ test("a Chat whose header ends at the prefix boundary remains visible after its 
   assert.deepEqual((await scanSessionCatalog({ sessionsRoot })).sessions.map(row => row.sessionId), ["boundary"]);
 });
 
+test("a session whose first message follows a large pre-message record remains visible", async t => {
+  const sessionsRoot = await mkdtemp(join(tmpdir(), "omp-studio-large-prelude-"));
+  t.after(() => rm(sessionsRoot, { recursive: true, force: true }));
+  const header = { type: "session", version: 3, id: "large-prelude", cwd: sessionsRoot, studioOrigin: "studio-host" };
+  const committedHead = { type: "custom", id: "head", parentId: null, customType: "committed-head",
+    data: { systemPrompt: ["x".repeat(70 * 1024)] } };
+  const file = join(sessionsRoot, "large-prelude.jsonl");
+  await writeFile(file, `${JSON.stringify(header)}\n${JSON.stringify(committedHead)}\n`);
+  assert.deepEqual((await scanSessionCatalog({ sessionsRoot })).sessions, []);
+  await appendFile(file, JSON.stringify({ type: "message", id: "m1", parentId: "head",
+    message: { role: "user", content: "hello" } }) + "\n");
+  assert.deepEqual((await scanSessionCatalog({ sessionsRoot })).sessions.map(row => row.sessionId), ["large-prelude"]);
+});
+
 for (const hasTitleSlot of [false, true]) {
   test(`a Chat with a long custom prompt can be located, archived, read and deleted (title slot: ${hasTitleSlot})`, async t => {
     const root = await mkdtemp(join(tmpdir(), "omp-studio-chat-catalog-"));

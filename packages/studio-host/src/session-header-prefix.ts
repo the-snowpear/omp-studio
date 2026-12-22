@@ -3,7 +3,9 @@ import { readGunzipPrefix } from "./gzip-file.js";
 
 export const SESSION_HEADER_PREFIX_BYTES = 64 * 1024;
 // A custom Chat prompt is capped at 32 KiB, but each byte of a control
-// character can take six bytes in JSON. Only extend a truncated session header.
+// character can take six bytes in JSON, and pre-message records such as OMP's
+// committed system prompt can also exceed the base prefix. Only extend a
+// truncated session header.
 export const MAX_SESSION_HEADER_BYTES = 256 * 1024;
 
 function needsLongHeader(prefix: Buffer, maxBytes: number): boolean {

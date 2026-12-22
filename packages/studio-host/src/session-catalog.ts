@@ -566,10 +566,11 @@ export async function readSessionHeader(
     plainFileSize === undefined ? Buffer.byteLength(text) >= limit : plainFileSize > limit);
   const text = await readSessionHeaderPrefix(file, byteLimit, maxSessionBytes);
   const header = parse(text, byteLimit);
-  // A complete Chat header can fill the prefix and push the first message out
-  // of view. Only retry a full prefix that would otherwise look like an empty chat.
+  // A complete Chat header or a large pre-message record (such as OMP's committed
+  // system prompt) can fill the prefix and push the first message out of view.
+  // Only retry a full prefix that would otherwise look like an empty session.
   const longLimit = Math.min(MAX_SESSION_HEADER_BYTES, maxSessionBytes);
-  if (header?.sessionKind === "chat" && !header.hasConversationMessage &&
+  if (header !== undefined && !header.hasConversationMessage &&
       byteLimit === SESSION_HEADER_PREFIX_BYTES && byteLimit < longLimit && Buffer.byteLength(text) >= byteLimit) {
     return parse(await readSessionHeaderPrefix(file, longLimit, maxSessionBytes), longLimit);
   }

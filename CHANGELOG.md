@@ -5,6 +5,13 @@ All notable changes to OMP Studio are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- 修复首条消息前存在较大的 `committed-head` 记录（例如大型项目上下文）时，会话在 Studio 会话列表中被按空会话隐藏的问题。
+  Fixed sessions being hidden as empty in the Studio session list when a large pre-message record such as a large committed project context pushes the first message past the header prefix.
+
 ## [0.2.20] - 2026-12-19
 
 ### Added
