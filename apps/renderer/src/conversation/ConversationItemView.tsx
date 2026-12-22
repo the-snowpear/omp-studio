@@ -16,7 +16,7 @@ import { useI18n } from "../i18n";
 import { BatchChain, type ChainItem } from "./BatchChain";
 import { TruncationMark } from "./tools/primitives";
 import { ContentContinuation, MessagePreset, TruncatedBlockBar } from "../content";
-import { omittedFields as fieldsForBlock } from "./conversationViewModel";
+import { MAX_CHAIN_ITEMS, omittedFields as fieldsForBlock } from "./conversationViewModel";
 import { ContentView, UserContentView, type CopyRichMessage } from "../content";
 import type { SubagentHubTarget } from "./subagentMeta";
 import type { ThinkView } from "./tools/registry";
@@ -550,6 +550,8 @@ function renderAssistantSegments(
           }
           if (toolActivity !== "hidden") {
             flushThink();
+            // A single assistant message may itself contain a large batch.
+            if (items.length >= MAX_CHAIN_ITEMS) flushChain(false);
             items.push({ kind: "tool", tool, round });
           }
         }
@@ -573,6 +575,8 @@ export type AssistantRunEntry = {
 /** Render one visual assistant response for all assistant rows in a turn. */
 function AssistantRunViewInner({
   entries,
+  continued = false,
+  continues = false,
   sessionId,
   expandAll = false,
   tail = true,
@@ -584,6 +588,8 @@ function AssistantRunViewInner({
   ...treeActions
 }: ConversationTreeActionsProps & {
   entries: readonly AssistantRunEntry[];
+  continued?: boolean;
+  continues?: boolean;
   sessionId?: string;
   expandAll?: boolean;
   tail?: boolean;
@@ -638,7 +644,7 @@ function AssistantRunViewInner({
     ...(sessionId === undefined ? {} : { sessionId }),
   } as const;
   const process = entries.every((entry) => entry.row.presentation === "process");
-  const gallery = entries.length === 1 && expandAll && !hasAssistantText(segments);
+  const gallery = !continued && !continues && entries.length === 1 && expandAll && !hasAssistantText(segments);
   const changes = entries.map((entry) => entry.fileChanges === undefined || entry.fileChanges.length === 0 ? null : (
     <TurnChanges
       key={`changes-${entry.row.itemId}`}
@@ -684,21 +690,21 @@ function AssistantRunViewInner({
   }
   if (process && orphanBranchActions.length === 0 && segments.length === 0 && errors.every((entry) => entry === null) && changes.every((entry) => entry === null) && plans.every((entry) => entry === null)) return null;
   return (
-    <AssistantArrival className={`ev ev-assistant${process ? " ev-process" : ""}`} itemId={first.row.itemId}>
+    <AssistantArrival className={`ev ev-assistant${process || continues ? " ev-process" : ""}`} itemId={first.row.itemId}>
       {/* A live run shows its head from its first block: adding it when the
           first message is saved pushed everything below it down. */}
-      <div className="ev-head">
+      {continued ? <AssistantStatus status={last.row.status} /> : <div className="ev-head">
         <span className="who"><span className="role-badge a">π</span>OMP</span>
         <span className="muted">{formatTime(first.row.createdAt)}</span>
         <AssistantStatus status={last.row.status} />
-      </div>
+      </div>}
       {renderAssistantSegments(segments, {
         ...(expandAll === true && !process ? { expandAll: true } : {}),
         /* liveTail 语义：轮次还在进行（streaming，或 item 已落盘但 turnOpen——
            两次模型请求之间的间隔）时尾链保持展开，直到下一条正文出现或轮次结束。 */
         ...((last.row.status === "streaming" || last.row.turnOpen === true) && tail ? { liveTail: true } : {}),
         ...displayOptions,
-        ...(!process && last.row.status !== "streaming" ? { allowCopy: true } : {}),
+        ...(!continues && !process && last.row.status !== "streaming" ? { allowCopy: true } : {}),
       })}
       {continuations}{orphanBranchActions}
       <ReplyUsage entries={entries} />
@@ -728,6 +734,7 @@ function AssistantRunViewInner({
 }
 
 export const AssistantRunView = memo(AssistantRunViewInner, (previous, next) => {
+  if (previous.continued !== next.continued || previous.continues !== next.continues) return false;
   if (previous.expandAll !== next.expandAll || previous.tail !== next.tail || previous.demo !== next.demo || previous.sessionId !== next.sessionId) return false;
   if (previous.onReviewChanges !== next.onReviewChanges || previous.onInspectSubagent !== next.onInspectSubagent || previous.liveAgents !== next.liveAgents) return false;
   if (previous.retryTurn?.disabled !== next.retryTurn?.disabled || previous.retryTurn?.reason !== next.retryTurn?.reason) return false;

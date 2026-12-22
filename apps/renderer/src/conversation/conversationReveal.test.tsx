@@ -2,12 +2,19 @@ import { projectAgentTestRuns } from "./agentTestRuns";
 import { AgentTestsPane } from "./AgentTestsPane";
 import { revealConversationTool } from "./conversationReveal";
 import { useRef } from "react";
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { revealConversationTarget } from "./conversationReveal";
 import type { TimelineRow } from "./conversationViewModel";
 
+beforeEach(() => {
+  if (!HTMLElement.prototype.scrollTo) HTMLElement.prototype.scrollTo = () => {};
+  vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement, options: ScrollToOptions | number) {
+    if (typeof options === "object") this.scrollTop = options.top ?? 0;
+    queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
+  });
+});
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it("mounts an offscreen virtual row before revealing the delegation and reports unloaded sources", async () => {
@@ -17,11 +24,6 @@ it("mounts an offscreen virtual row before revealing the delegation and reports 
     const ref = useRef<HTMLElement | null>(null);
     return <section ref={node => { ref.current = node; if (node) scroller = node; }}><ConvoTranscript rows={rows} scrollerRef={ref} /></section>;
   }
-  if (!HTMLElement.prototype.scrollTo) HTMLElement.prototype.scrollTo = () => {};
-  vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement, options: ScrollToOptions | number) {
-    if (typeof options === "object") this.scrollTop = options.top ?? 0;
-    queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
-  });
   render(<Surface />);
   expect(document.querySelector('[data-item-id="item-100"]')).toBeNull();
   let found = false;
@@ -47,11 +49,6 @@ it("preserves an advisor batch choice when offscreen navigation unmounts and rem
     const ref = useRef<HTMLElement | null>(null);
     return <section ref={node => { ref.current = node; if (node) scroller = node; }}><ConvoTranscript rows={rows} stateScopeKey="session" scrollerRef={ref} /></section>;
   }
-  if (!HTMLElement.prototype.scrollTo) HTMLElement.prototype.scrollTo = () => {};
-  vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement, options: ScrollToOptions | number) {
-    if (typeof options === "object") this.scrollTop = options.top ?? 0;
-    queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
-  });
   const view = render(<Surface />);
   const original = view.container.querySelector('[data-item-id="review"]')!;
   fireEvent.click(within(original as HTMLElement).getByRole("button", { expanded: false }));
@@ -99,11 +96,11 @@ it("independently reveals adjacent same-id commands within one merged reply and 
   const toggle = (itemId: string) => card(itemId).querySelector<HTMLButtonElement>(".tl-row")!;
   const clicks = [...view.container.querySelectorAll<HTMLButtonElement>(".test-open")];
   expect(clicks).toHaveLength(2);
-  expect(card("A").closest("[data-item-id]")).toBe(card("B").closest("[data-item-id]"));
+  expect(card("A")).toBeNull();
   for (const [index, itemId] of ["B", "A", "B"].entries()) {
     fireEvent.click(clicks[index % 2]!);
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-    expect(toggle(itemId).getAttribute("aria-expanded")).toBe("true");
+    await waitFor(() => expect(toggle(itemId).getAttribute("aria-expanded")).toBe("true"));
+    expect(card("A").closest("[data-item-id]")).toBe(card("B").closest("[data-item-id]"));
     expect(card(itemId).classList.contains("mm-flash")).toBe(true);
     expect(toggle(itemId === "A" ? "B" : "A").getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle(itemId));
@@ -114,6 +111,33 @@ it("independently reveals adjacent same-id commands within one merged reply and 
   await expect(revealConversationTarget(scroller!, { toolCallId: "tests" })).resolves.toBe(false);
   expect(toggle("A").getAttribute("aria-expanded")).toBe("false");
   expect(errors.mock.calls.flat().some(value => String(value).includes("same key"))).toBe(false);
+});
+
+it("keeps a long turn windowed and can open a tool inside an unmounted, collapsed group", async () => {
+  const rows: TimelineRow[] = Array.from({ length: 384 }, (_, i) => ({
+    type: "assistant", status: "completed", itemId: "response-" + i, createdAt: "", turnId: "one-turn",
+    segments: [{ type: "batch", key: "calls-" + i, tools: [{
+      itemId: "response-" + i, toolName: "bash", toolCallId: "build", status: "succeeded", output: "result " + i,
+    }] }],
+  }));
+  const ref = { current: null as HTMLElement | null };
+  const view = render(<section ref={ref}><ConvoTranscript rows={rows} scrollerRef={ref} /></section>);
+  expect(view.container.querySelectorAll(".batch-sum").length).toBeGreaterThan(0);
+  expect(view.container.querySelectorAll(".tl-item")).toHaveLength(0);
+  expect(view.container.querySelector('[data-item-id="response-0"]')).toBeNull();
+  // jsdom has no viewport. Observe the actual card activation while the
+  // requested row is pinned, before the list can release it again.
+  const opened: string[] = [];
+  ref.current!.addEventListener("click", event => {
+    const card = (event.target as Element).closest<HTMLElement>("[data-tool-item-id]");
+    if (card) opened.push(card.dataset.toolItemId!);
+  });
+  let found: boolean | undefined;
+  act(() => {
+    void revealConversationTarget(ref.current, { itemId: "response-2", toolCallId: "build" }).then(result => { found = result; });
+  });
+  await waitFor(() => expect(found).toBe(true));
+  expect(opened).toEqual(["response-2"]);
 });
 
 it("does not click mounted A while waiting for virtual B with the same id", async () => {
@@ -127,11 +151,6 @@ it("does not click mounted A while waiting for virtual B with the same id", asyn
     const ref = useRef<HTMLElement | null>(null);
     return <section ref={node => { ref.current = node; if (node) scroller = node; }}><ConvoTranscript rows={rows} scrollerRef={ref} /></section>;
   }
-  if (!HTMLElement.prototype.scrollTo) HTMLElement.prototype.scrollTo = () => {};
-  vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement, options: ScrollToOptions | number) {
-    if (typeof options === "object") this.scrollTop = options.top ?? 0;
-    queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
-  });
   const view = render(<Surface />);
   const a = view.container.querySelector<HTMLElement>('[data-tool-item-id="A"]')!;
   expect(a).toBeTruthy();

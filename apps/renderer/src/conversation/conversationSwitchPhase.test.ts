@@ -128,11 +128,19 @@ describe("conversationSwitchPhase", () => {
     });
   });
 
+  it("reveals available content even when the virtual anchor never reports a mount", () => {
+    const restoring = nextConversationSwitch(IDLE_CONVERSATION_SWITCH, { type: "cached", key: "large", restoreAnchor: true });
+    expect(switchPhaseMs(restoring.phase)).toBeGreaterThan(0);
+    const visible = elapse(restoring, true);
+    expect(visible.phase).toBe("idle");
+    expect(nextConversationSwitch(visible, { type: "settled", seq: restoring.seq })).toBe(visible);
+  });
+
   it("collapses the timed phases under reduced motion", () => {
     expect(switchPhaseMs("leaving", true)).toBe(0);
     expect(switchPhaseMs("revealing", true)).toBe(0);
     expect(switchPhaseMs("waiting", true)).toBeNull();
-    expect(switchPhaseMs("settling", true)).toBeNull();
+    expect(switchPhaseMs("settling", true)).toBe(switchPhaseMs("settling"));
     expect(switchPhaseMs("idle", true)).toBeNull();
   });
 

@@ -152,6 +152,23 @@ describe("conversation scroll primitives", () => {
     Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1600 });
     restoreAnchor(scroller, anchor!); expect(scroller.scrollTop).toBe(610);
   });
+  it("preserves movement made while an older page is being fetched", () => {
+    const scroller = document.createElement("div");
+    const scrollerRef = { current: scroller };
+    const height = vi.spyOn(scroller, "scrollHeight", "get").mockReturnValue(1200);
+    vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(400);
+    const hook = renderHook(({ loadingOlder }) => useConversationScroll({
+      scrollerRef, identityKey: "history", itemCount: 10, loadingOlder,
+    }), { initialProps: { loadingOlder: true } });
+    scroller.scrollTop = 300;
+    act(() => hook.result.current.preparePrepend());
+    scroller.scrollTop = 175;
+    act(() => hook.result.current.onScroll({ currentTarget: scroller } as unknown as UIEvent<HTMLElement>));
+    height.mockReturnValue(1800);
+    hook.rerender({ loadingOlder: false });
+    expect(scroller.scrollTop).toBe(775);
+  });
+
   it("keeps an anchor when nothing is mounted so the caller can still compensate", () => {
     const scroller = document.createElement("div");
     Object.defineProperty(scroller, "scrollTop", { writable: true, value: 42 });

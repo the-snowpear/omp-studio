@@ -8,7 +8,7 @@
  *
  * 这里改成 fade-through：上一段 transcript 原地淡出（`leaving`），骨架无限期兜住
  * 空窗（`waiting`），新 transcript 隐身完成测高与贴底（`settling`），再叠着骨架淡入
- *（`revealing`）。只有 `leaving` 与 `revealing` 有时限，`waiting` 没有——这正是
+ *（`revealing`）。只有等待数据的 `waiting` 不设时限，这正是
  * 同一套过场能同时适配"归档会话瞬读完"
  * 和"冷 Runtime 开半天"的原因：
  *   - 读取在淡出窗口内完成 → 走 leaving → settling → revealing，骨架根本不出现；
@@ -61,8 +61,10 @@ export type ConversationSwitchEvent =
 
 export const IDLE_CONVERSATION_SWITCH: ConversationSwitchState = { phase: "idle", key: "", seq: 0, veil: false };
 
-/** 阶段时长；`null` 表示阶段由外部事件推进（`waiting` 等 IPC，`settling` 等两帧，`idle` 是终态）。 */
+/** Settling normally ends after measurement. A replaced virtual window can
+ * lose its mount callback, so bound the wait even with animations disabled. */
 export function switchPhaseMs(phase: ConversationSwitchPhase, reducedMotion = false): number | null {
+  if (phase === "settling") return MOTION_MS.slow;
   if (phase === "leaving") return reducedMotion ? 0 : SWITCH_LEAVE_MS;
   if (phase === "revealing") return reducedMotion ? 0 : SWITCH_REVEAL_MS;
   return null;
@@ -117,12 +119,12 @@ export function nextConversationSwitch(
     if (state.phase !== "waiting") return state;
     return { phase: "settling", key: state.key, seq: state.seq + 1, veil: true };
   }
-  if (event.type === "settled") {
-    if (event.seq !== state.seq || state.phase !== "settling") return state;
+  if (event.seq !== state.seq) return state;
+  if (state.phase === "settling") {
     if (state.warm) return { phase: "idle", key: state.key, seq: state.seq + 1, veil: false };
     return { phase: "revealing", key: state.key, seq: state.seq + 1, veil: state.veil };
   }
-  if (event.seq !== state.seq) return state;
+  if (event.type === "settled") return state;
   if (state.phase === "leaving") {
     return event.paintable
       ? { phase: "settling", key: state.key, seq: state.seq + 1, veil: false }

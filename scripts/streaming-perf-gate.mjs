@@ -301,6 +301,7 @@ let relayContract = null;
 let completion = null;
 let heap = null;
 let dom = null;
+let longTurn = null;
 let reading = null;
 let error = null;
 try {
@@ -360,8 +361,25 @@ try {
   // 把上面的 script/layout 时间一起抬高，帧预算就白测了。
   await cdp.send("HeapProfiler.enable");
   completion = await completedMessages(page, cdp);
+  // The completion probe deliberately leaves the reader in history. Reset the
+  // document so the following measurements exercise the visible, streaming tail.
+  await page.reload();
+  await page.waitForFunction(() => !!window.ompPerf);
   heap = await heapRetention(page, cdp, LONG_SEED, base);
   dom = await domScaling(page, cdp, LONG_SEED, base);
+  // Keep the same viewport and output size. More responses to a single
+  // prompt must not make the mounted transcript grow with the entire turn.
+  longTurn = await page.evaluate(async () => {
+    async function sample(responsesPerTurn) {
+      await window.ompPerf.reset({ turns: 1, responsesPerTurn, toolsPerTurn: 1, outputLines: 24 });
+      const result = await window.ompPerf.run({ frames: 12, charsPerFrame: 8, toolLinesPerFrame: 1, toggleEveryFrames: 0 });
+      const list = document.querySelector(".convo-virtual-list");
+      const live = list.querySelector(".tl-item.is-running")?.getBoundingClientRect();
+      const viewport = document.querySelector(".convo-scroll").getBoundingClientRect();
+      return { rows: result.rows, nodes: list.querySelectorAll("*").length, live: !!live && live.top < viewport.bottom && live.bottom > viewport.top };
+    }
+    return { short: await sample(96), long: await sample(384) };
+  });
   // A separate document keeps this idle, main-column case out of the streaming measurements.
   const url = new URL(started.url);
   url.searchParams.set("reading", "1");
@@ -387,6 +405,10 @@ const long = byName["long-history"];
 const busy = byName["long+expanding-card"];
 const checks = [];
 if (error === null && short !== undefined && long !== undefined && busy !== undefined && contract !== null && switchContract !== null && expandContract !== null && detachedContract !== null && relayContract !== null && heap !== null && dom !== null && completion !== null && reading !== null) {
+  checks.push(assert("long-turn-visible", longTurn.long.rows > longTurn.short.rows && longTurn.short.live && longTurn.long.live,
+    "单轮历史增长后仍挂载正在输出的工具卡"));
+  checks.push(check("long-turn-dom-ratio", longTurn.long.nodes / longTurn.short.nodes, DOM_RATIO,
+    "同一轮内助手消息增加至四倍时的挂载节点数比值"));
   checks.push(check("large-viewport-gaps", reading.gaps, 0, "放大后顶部虚拟占位进入视口的帧数"));
   checks.push(check("large-viewport-missing", reading.missing, 0, "可见工具摘要、变更卡、用户消息与回复头脱离视口或卸载的次数"));
   checks.push(check("large-viewport-drift-px", reading.drift, 2, "放大后静止阅读列最大漂移"));
@@ -513,6 +535,7 @@ await writeFile(
     frames: FRAMES,
     budgets: { HISTORY_RATIO, FRAME_CEILING_MS, STALL_RATIO },
     scenarios,
+    longTurn,
     completion,
     reading,
   memory: heap === null || dom === null ? null : {

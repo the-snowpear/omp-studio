@@ -246,7 +246,7 @@ export function ConversationPane({
     } else dispatchSwitch({ type: "identity", key: switchKey, paintable, canFade });
   } else if (cached && (switchState.phase === "waiting" || switchState.phase === "leaving")) {
     dispatchSwitch({ type: "cached", key: switchKey, restoreAnchor });
-  } else if (pending && (switchState.phase === "idle" || switchState.phase === "revealing")) {
+  } else if (pending && switchState.phase !== "waiting" && switchState.phase !== "leaving") {
     dispatchSwitch({ type: "pending", canFade });
   } else if (switchState.phase === "waiting" && paintable) {
     dispatchSwitch({ type: "paintable" });
@@ -364,7 +364,7 @@ export function ConversationPane({
       {state.rootBranchNav ? <RootBranchBanner nav={state.rootBranchNav} {...treeActions} /> : null}
       {demo ? null : <StatusBanner state={state} zh={zh} />}
       {state.hasMoreBefore && (state.hydrateStatus === "ready" || state.hydrateStatus === "resyncing" && displayRows.length > 0) ? (
-        <div className="convo-load-earlier">
+        <div className="convo-load-earlier" aria-busy={loadingOlder}>
           <button
             type="button"
             className="btn small outline"

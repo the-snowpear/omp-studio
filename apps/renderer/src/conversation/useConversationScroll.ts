@@ -232,7 +232,7 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
   const preparePrepend = useCallback(() => {
     const el = scrollerRef.current;
     if (el === null) return;
-    cancelConversationReflow(el);
+    cancelConversationReflow(el, "prepend");
     anchor.current = captureAnchor(el);
     previousFirst.current = firstItemId(el);
     setPinned(false);
@@ -245,6 +245,13 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
       return;
     }
     if (el.clientHeight === 0) return;
+    // The reader may have moved since a history request started. Preserve
+    // their latest offset when that page arrives, even if its row unmounts.
+    if (loadingOlder && anchor.current) {
+      const pending = anchor.current;
+      const delta = el.scrollTop - pending.scrollTop;
+      if (delta) anchor.current = { ...pending, scrollTop: el.scrollTop, offset: pending.offset - delta };
+    }
     // A block-anchor correction is not user navigation. In particular, a
     // shrinking width/font reflow must not re-pin a detached reader merely
     // because the corrected scrollTop is now within the follow threshold.
@@ -280,7 +287,7 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     } else if (movingDown && (!cooling && shouldFollow(distance))) {
       setPinned(true);
     }
-  }, [pin, setPinned, settling]);
+  }, [loadingOlder, pin, setPinned, settling]);
   useEffect(() => { const el = scrollerRef.current; return el ? bindTailGestures(el, () => pinned.current, () => setPinned(false)) : undefined; }, [identityKey, scrollerRef, setPinned]);
   /* Identity reset must run before the initial ResizeObserver stick. A reader
      may have left the previous session halfway up; the new session still opens

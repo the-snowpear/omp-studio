@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 import type { ConversationSnapshot } from "./conversationEngine";
 import { timelineRowKey } from "./conversationViewModel";
 import { captureAnchor, type ScrollAnchor } from "./useConversationScroll";
+import { observeScrollIntent } from "./conversationReflow";
 import { revealConversationTarget } from "./conversationReveal";
 
 /** Only scalar anchors survive a released view, never transcript rows or DOM. */
@@ -45,6 +46,8 @@ export function useConversationReading({ memory, visible, snapshot, scrollerRef,
   useLayoutEffect(() => {
     lifetime.current++;
     captured.current = false;
+    const scroller = scrollerRef.current;
+    let stopObservingIntent: (() => void) | undefined;
     if (visible && memory) {
       pending.current = memory.reading;
       const reading = pending.current;
@@ -53,9 +56,16 @@ export function useConversationReading({ memory, visible, snapshot, scrollerRef,
         const promise = new Promise<void>(resolve => { finish = resolve; });
         const gate = { promise, done: false, finish: () => { gate.done = true; finish(); } };
         restoration.current = gate;
+        if (scroller) stopObservingIntent = observeScrollIntent(scroller, () => {
+          if (restored.current) return;
+          pending.current = undefined;
+          restored.current = true;
+          gate.finish();
+        });
       }
     }
     return () => {
+      stopObservingIntent?.();
       if (!captured.current) save();
       restoration.current?.finish();
       restoration.current = undefined;
@@ -63,7 +73,7 @@ export function useConversationReading({ memory, visible, snapshot, scrollerRef,
       restored.current = false;
       previousCount.current = -1;
     };
-  }, [visible, memory, save, snapshot.state.identity?.sessionId]);
+  }, [visible, memory, save, scrollerRef, snapshot.state.identity?.sessionId]);
   useLayoutEffect(() => beforeDetach?.(() => {
     save();
     // The same scroller can now contain the incoming DOM by the time layout cleanup runs.
@@ -78,22 +88,27 @@ export function useConversationReading({ memory, visible, snapshot, scrollerRef,
     }
     const ready = snapshot.state.hydrateStatus === "ready";
     if (!ready && !refreshing && snapshot.state.hydrateStatus !== "idle") restoration.current?.finish();
-    if (!visible || !memory || (!ready && !(refreshing && snapshot.rows.length > 0)) || snapshot.loadingOlder || restored.current) return;
+    if (!visible || !memory || (!ready && !(refreshing && snapshot.rows.length > 0)) || restored.current) return;
     const anchor = readingAnchor(pending.current, snapshot.state.identity?.sessionId);
     if (!anchor) {
       restored.current = true;
       restoration.current?.finish();
       return;
     }
-    // Re-read older pages only until the anchor is found or Store retention stops growing.
-    if (anchor.itemId && !snapshot.rows.some(row => timelineRowKey(row) === anchor.itemId) && snapshot.state.hasMoreBefore && snapshot.state.items.length > previousCount.current) {
-      if (!ready) return; // Cached cursors must be revalidated before backfilling.
-      previousCount.current = snapshot.state.items.length;
-      loadOlder();
-      return;
+    // Only an anchor already in the first window can delay its reveal. Show
+    // cached rows immediately while revalidating or fetching older pages.
+    if (anchor.itemId && !snapshot.rows.some(row => timelineRowKey(row) === anchor.itemId)) {
+      restoration.current?.finish();
+      if (!ready || snapshot.loadingOlder) return;
+      if (snapshot.state.hasMoreBefore && snapshot.state.olderCursor !== undefined && snapshot.state.items.length > previousCount.current) {
+        previousCount.current = snapshot.state.items.length;
+        loadOlder();
+        return;
+      }
     }
-    detachFromLatest();
+    if (snapshot.loadingOlder) return;
     restored.current = true;
+    detachFromLatest();
     const token = lifetime.current;
     // The virtualizer may flush a row mount. Run outside React's effect commit.
     queueMicrotask(() => {

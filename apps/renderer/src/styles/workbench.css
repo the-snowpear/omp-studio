@@ -6847,6 +6847,17 @@ dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto;
   justify-content: center;
   margin-bottom: var(--sp-16);
 }
+.convo-load-earlier[aria-busy="true"] {
+  position: sticky;
+  top: var(--sp-8);
+  z-index: 1;
+  pointer-events: none;
+}
+.convo-load-earlier[aria-busy="true"] .btn {
+  background: var(--surface);
+  color: var(--text-2);
+  opacity: 1;
+}
 .convo-notice {
   border: 1px solid var(--border);
   border-radius: var(--r-6);

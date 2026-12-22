@@ -66,9 +66,9 @@ describe("BatchChain expand", () => {
   it("mounts a tool body on first open and only then starts the transition", async () => {
     const items: ChainItem[] = [{ kind: "tool", tool: bash("b1", "first output") }, { kind: "tool", tool: bash("b2", "second output") }];
     const { container } = render(<BatchChain items={items} batchKey="chain" />);
+    expect(container.querySelector(".tl-item")).toBeNull();
+    fireEvent.click(container.querySelector(".batch-sum")!);
     const item = container.querySelector<HTMLElement>('[data-tool-call-id="b1"]')!;
-    // Collapsed cards are hidden by CSS rather than unmounted, so a body that is
-    // rendered eagerly costs a full payload per card in the viewport.
     expect(item.querySelector(".tc-body")!.childElementCount).toBe(0);
     expect(item.className).not.toContain("open");
 
@@ -87,6 +87,7 @@ describe("BatchChain expand", () => {
   it("keeps the body mounted through a collapse so the animation has content", async () => {
     const items: ChainItem[] = [{ kind: "tool", tool: bash("b1", "first output") }, { kind: "tool", tool: bash("b2", "second output") }];
     const { container } = render(<BatchChain items={items} batchKey="chain" />);
+    fireEvent.click(container.querySelector(".batch-sum")!);
     const item = container.querySelector<HTMLElement>('[data-tool-call-id="b1"]')!;
     act(() => {
       fireEvent.click(item.querySelector(".tl-row")!);
@@ -107,6 +108,7 @@ describe("BatchChain expand", () => {
     try {
       const items: ChainItem[] = [{ kind: "tool", tool: bash("b1", "first output") }, { kind: "tool", tool: bash("b2", "second output") }];
       const { container } = render(<BatchChain items={items} batchKey="chain" />);
+      fireEvent.click(container.querySelector(".batch-sum")!);
       const item = container.querySelector<HTMLElement>('[data-tool-call-id="b1"]')!;
       act(() => { fireEvent.click(item.querySelector(".tl-row")!); });
       await act(async () => { await vi.advanceTimersByTimeAsync(50); });
@@ -279,8 +281,9 @@ describe("BatchChain expand", () => {
       { kind: "think", think: { key: "t2", text: "Next" } },
     ]} batchKey="chain" />);
     const expected = "Plan foo_bar_baz docs diagram const a_b = 1; ready old next last";
-    expect(container.querySelector(".tl-detail")?.textContent).toBe(expected);
     expect(container.querySelector(".batch-text")?.textContent).toContain(expected.slice(0, 36));
+    fireEvent.click(container.querySelector(".batch-sum")!);
+    expect(container.querySelector(".tl-detail")?.textContent).toBe(expected);
     expect(container.querySelector(".think-scroll .ev-body")).toBeNull();
   });
 

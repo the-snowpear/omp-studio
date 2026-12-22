@@ -79,6 +79,7 @@ describe("Tool chain clickable files and context menu", () => {
       </I18nProvider>,
     );
 
+    fireEvent.click(container.querySelector(".batch-sum")!);
     const readItem = container.querySelector<HTMLElement>('[data-tool-call-id="read-1"]')!;
     const fileBtn = await waitFor(() => {
       const button = readItem.querySelector<HTMLButtonElement>(".tl-file-link");

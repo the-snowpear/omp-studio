@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConversationMessageItem } from "@omp-studio/client-contract";
 
@@ -34,6 +34,7 @@ describe("tool chain round rail", () => {
     const view = render(<ConvoTranscript rows={rows} />);
 
     expect(view.container.querySelectorAll(".batch-chain")).toHaveLength(1);
+    fireEvent.click(view.container.querySelector(".batch-sum")!);
     expect(bands(view.container)).toEqual(["0", "0", "0", "1", "0", "0"]);
   });
 
@@ -51,6 +52,7 @@ describe("tool chain round rail", () => {
     const view = render(<ConvoTranscript rows={rows} />);
 
     expect(view.container.querySelectorAll(".batch-chain")).toHaveLength(2);
+    fireEvent.click(view.container.querySelector(".batch-sum")!);
     expect(bands(view.container)).toEqual(["0", "1", "0"]);
   });
 });

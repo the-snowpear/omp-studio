@@ -33,10 +33,29 @@ export function conversationScrollIdentity(scroller: HTMLElement): string {
 export function conversationIsFollowing(scroller: HTMLElement): boolean {
   return owners.get(scroller)?.following() ?? scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
 }
-/** Minimap / jump / prepend also count as navigation, even without a wheel event. */
-export function cancelConversationReflow(scroller: HTMLElement): void {
+/** Prepending invalidates measurements but isn't a request to change the reading position. */
+export function cancelConversationReflow(scroller: HTMLElement, source: "navigation" | "prepend" = "navigation"): void {
   compensationTop.delete(scroller);
-  scroller.dispatchEvent(new Event(SCROLL_INTENT));
+  scroller.dispatchEvent(new Event(source === "prepend" ? SCROLL_RESET : SCROLL_INTENT));
+}
+
+/** Both reflow and history restoration yield to the same reader gestures,
+ * including minimap navigation and the jump-to-latest button. */
+export function observeScrollIntent(scroller: HTMLElement, intent: () => void): () => void {
+  const wheel = (event: WheelEvent) => { if (event.deltaY !== 0) intent(); };
+  const key = (event: KeyboardEvent) => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) intent(); };
+  scroller.addEventListener(SCROLL_INTENT, intent);
+  scroller.addEventListener("wheel", wheel, { passive: true });
+  scroller.addEventListener("keydown", key);
+  scroller.addEventListener("pointerdown", intent, { passive: true });
+  scroller.addEventListener("touchstart", intent, { passive: true });
+  return () => {
+    scroller.removeEventListener(SCROLL_INTENT, intent);
+    scroller.removeEventListener("wheel", wheel);
+    scroller.removeEventListener("keydown", key);
+    scroller.removeEventListener("pointerdown", intent);
+    scroller.removeEventListener("touchstart", intent);
+  };
 }
 export function isConversationReflowScroll(scroller: HTMLElement): boolean {
   const top = compensationTop.get(scroller);
@@ -281,8 +300,6 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
     measureMargin();
     scheduleSnapshot();
   };
-  const wheel = (event: WheelEvent) => { if (event.deltaY !== 0) intent(); };
-  const key = (event: KeyboardEvent) => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) intent(); };
   const scroll = () => {
     // Scrollbar/minimap momentum can continue after pointerup with no new
     // gesture event. Only our own exact correction may keep a transaction alive.
@@ -300,11 +317,7 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
     ownerWin.addEventListener(changeEvent, changed);
   }
   scroller.addEventListener(SCROLL_RESET, intent);
-  scroller.addEventListener(SCROLL_INTENT, intent);
-  scroller.addEventListener("wheel", wheel, { passive: true });
-  scroller.addEventListener("keydown", key);
-  scroller.addEventListener("pointerdown", intent, { passive: true });
-  scroller.addEventListener("touchstart", intent, { passive: true });
+  const stopObservingIntent = observeScrollIntent(scroller, intent);
   scroller.addEventListener("scroll", scroll, { passive: true });
   const ResizeObserverCtor = (ownerWin as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver ?? globalThis.ResizeObserver;
   const observer = typeof ResizeObserverCtor === "function" ? new ResizeObserverCtor(resized) : null;
@@ -342,11 +355,7 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
         ownerWin.removeEventListener(changeEvent, changed);
       }
       scroller.removeEventListener(SCROLL_RESET, intent);
-      scroller.removeEventListener(SCROLL_INTENT, intent);
-      scroller.removeEventListener("wheel", wheel);
-      scroller.removeEventListener("keydown", key);
-      scroller.removeEventListener("pointerdown", intent);
-      scroller.removeEventListener("touchstart", intent);
+      stopObservingIntent();
       scroller.removeEventListener("scroll", scroll);
     },
   };

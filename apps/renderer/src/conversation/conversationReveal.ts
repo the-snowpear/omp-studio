@@ -42,7 +42,7 @@ function openTool(node: HTMLElement) {
 
 /** A virtual reply group uses the first message's id on the outside. Tool
  * addresses always refer to the card's own message inside that group. */
-export function revealMountedConversationItem(scroller: HTMLElement, request: ConversationRevealRequest): void {
+export function revealMountedConversationItem(scroller: HTMLElement, request: ConversationRevealRequest): (() => void) | undefined {
   const { itemId, toolCallId } = request;
   const reveal = (node: HTMLElement) => {
     const top = request.offset === undefined ? scrollOffsetToCenter(scroller, node)
@@ -59,6 +59,7 @@ export function revealMountedConversationItem(scroller: HTMLElement, request: Co
   }
   const address = { itemId, toolCallId };
   let opened = false;
+  let frame = 0;
   const locate = (attempts: number) => {
     const card = findTool(scroller, address);
     if (card) {
@@ -75,10 +76,11 @@ export function revealMountedConversationItem(scroller: HTMLElement, request: Co
         break;
       }
     }
-    if (attempts && scroller.isConnected) requestAnimationFrame(() => locate(attempts - 1));
+    if (attempts && scroller.isConnected) frame = requestAnimationFrame(() => locate(attempts - 1));
     else request.finish(false);
   };
   locate(4);
+  return () => cancelAnimationFrame(frame);
 }
 
 const activeFlashes = new WeakMap<HTMLElement, () => void>();

@@ -44,6 +44,7 @@ const LIVE_TOOL = "perf-live-tool";
 
 export type PerfSeed = {
   readonly turns: number;
+  readonly responsesPerTurn?: number;
   readonly toolsPerTurn: number;
   readonly outputLines: number;
   readonly codeBlocks?: number;
@@ -149,16 +150,18 @@ function line(index: number): string {
 function historyItems(seed: PerfSeed, prefix = ""): readonly ConversationMessageItem[] {
   const items: ConversationMessageItem[] = [];
   const output = Array.from({ length: seed.outputLines }, (_, index) => line(index)).join("\n");
-  for (let turn = 0; turn < seed.turns; turn += 1) {
-    items.push({
+  const responses = seed.responsesPerTurn ?? 1;
+  const total = seed.turns * responses;
+  for (let turn = 0; turn < total; turn += 1) {
+    if (turn % responses === 0) items.push({
       kind: "message",
       itemId: `${prefix}u${turn}`,
       parentId: null,
       createdAt: new Date(Date.UTC(2026, 7, 30, 0, 0, turn * 2)).toISOString(),
       role: "user",
-      content: [{ type: "text", text: `第 ${turn} 个请求` }],
+      content: [{ type: "text", text: `第 ${turn / responses} 个请求` }],
     });
-    const text = seed.codeBlocks && turn === seed.turns - 1
+    const text = seed.codeBlocks && turn === total - 1
       ? Array.from({ length: seed.codeBlocks }, (_, block) => `\`\`\`ts\n${Array.from(
         { length: 80 },
         (_, row) => `const value_${block}_${row} = "结果"; // TODO: check`,

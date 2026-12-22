@@ -71,10 +71,10 @@ describe("tool chain viewed images", () => {
       assistant("a-1", readImage("big", "docs/hero@2x.png", { media: [], mediaOmitted: 1 })),
       assistant("a-2", readImage("lost", "notes.txt", { omitted: "image" })),
     ]);
-    const rows = view.container.querySelectorAll<HTMLElement>(".tl-row");
     const kinds = [...view.container.querySelectorAll<HTMLElement>(".tool-thumb")].map((thumb) => thumb.className);
-    expect(rows.length).toBeGreaterThan(0);
     expect(kinds.some((name) => name.includes("is-file"))).toBe(true);
     expect(kinds.some((name) => name.includes("is-omitted"))).toBe(true);
+    fireEvent.click(view.container.querySelector(".batch-sum")!);
+    expect(view.container.querySelectorAll(".tl-row .tool-thumb")).toHaveLength(2);
   });
 });

@@ -1,6 +1,6 @@
 import { toolOwnerKey } from "@omp-studio/studio-protocol";
 import { TruncatedBlockBar } from "../content";
-import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type PointerEvent as ReactPointerEvent } from "react";
+import { createContext, memo, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject, type PointerEvent as ReactPointerEvent } from "react";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { AgentAvatar, avatarTone } from "../agents/AgentAvatar";
@@ -26,7 +26,7 @@ import { useI18n } from "../i18n";
 import { jsonRecord, jsonString, type ToolView } from "./conversationViewModel";
 import { applyLiveSubagentRoster, resolveSubagentMetrics, SubagentMetrics } from "./SubagentMetrics";
 import { useSubagentHoverPreview } from "./SubagentHoverContext";
-import { MOTION_MS, MOTION_SLACK_MS } from "../motion";
+import { MOTION_MS, MOTION_SLACK_MS, motionReduced } from "../motion";
 import { useToolFileLink } from "../files/fileLinks";
 import { ToolImageThumbs, type ToolImageEntry } from "./ToolImageThumbs";
 
@@ -550,6 +550,12 @@ function railBands(chain: readonly { readonly item: ChainItem }[]): readonly Rai
   return bands;
 }
 
+export type BatchDisclosure = {
+  manualOpen: boolean | undefined;
+  overrides: Readonly<Record<string, boolean>>;
+};
+export const BatchDisclosureContext = createContext<Map<string, BatchDisclosure> | null>(null);
+
 export function BatchChain({
   items,
   batchKey,
@@ -621,8 +627,12 @@ export function BatchChain({
   const tailSlot = tail !== undefined ? tail.slot : undefined;
   const activeKey = lastRunId ?? nextQueuedId ?? (liveTail ? tailSlot : undefined);
   // 用户手动切换过的项/链记入 override，之后不再被自动展开/折叠覆盖。
-  const [manualOpen, setManualOpen] = useState<boolean | undefined>(undefined);
-  const [overrides, setOverrides] = useState<Readonly<Record<string, boolean>>>({});
+  const memory = useContext(BatchDisclosureContext);
+  const [manualOpen, setManualOpen] = useState(() => memory?.get(batchKey)?.manualOpen);
+  const [overrides, setOverrides] = useState<Readonly<Record<string, boolean>>>(() => memory?.get(batchKey)?.overrides ?? {});
+  useLayoutEffect(() => {
+    if (manualOpen !== undefined || Object.keys(overrides).length) memory?.set(batchKey, { manualOpen, overrides });
+  }, [memory, batchKey, manualOpen, overrides]);
   const open = manualOpen ?? (running || liveTail || askOnly || expandAll);
   const runningIds = new Set(visible.filter(tool => tool.status === "running").map(toolSlot));
   const itemOpen = (slot: string) => overrides[slot] ?? (runningIds.has(slot) || slot === activeKey || expandAll || askOnly);
@@ -644,9 +654,14 @@ export function BatchChain({
     setManualOpen(true);
     setOverrides((previous) => ({ ...previous, [slot]: true }));
   }, []);
+  const single = chain.length === 1;
+  const batchOpen = open || single;
+  // Keep a finished chain for the collapse animation only. A closed history
+  // batch should cost one summary, including when first entering overscan.
+  const { mounted: mountCards } = useLazyExpand(batchOpen, !batchOpen && (running || motionReduced()));
   if (chain.length === 0) return null;
-  const bands = railBands(chain);
-  const cards: ReactNode[] = chain.map(({ slot, item, earlierWaits }, index) =>
+  const bands = mountCards ? railBands(chain) : [];
+  const cards = !mountCards ? null : chain.map(({ slot, item, earlierWaits }, index) =>
     item.kind === "think" ? (
       <ThinkCard
         key={slot}
@@ -678,8 +693,6 @@ export function BatchChain({
   // a.ts」重述成「阅读 1 个文件」，还多要一次点击才看得到内容。单卡不渲染摘要行，
   // 但链条容器与多卡保持同一结构——模型随后再产出工具时，首张卡原地收起、新卡进场，
   // 不触发整棵子树重挂载（重挂载会把首张卡的展开状态和过渡动画一起吞掉）。
-  const single = cards.length === 1;
-  const batchOpen = open || single;
   const summary = batchSummary(thinking, visible, zh);
   // 链折叠时（翻历史的常态）摘要行是唯一看得见的地方，把整链看过的图叠在行尾；
   // 链展开后每张卡的行上已有自己的缩略图，摘要行不再重复。
@@ -692,7 +705,7 @@ export function BatchChain({
     <div
       className={`${standalone ? "ev " : ""}ev-batch${single ? " is-single" : ""}${batchOpen ? " open" : ""}${running ? " is-running" : ""}`}
       data-batch-key={batchKey}
-      data-collapsed-tools={running && !batchOpen ? JSON.stringify(visible.map(toolSlot)) : undefined}
+      data-collapsed-tools={!batchOpen ? JSON.stringify(visible.map(toolSlot)) : undefined}
     >
       <SubagentStrip
         tools={visible}
@@ -731,11 +744,7 @@ export function BatchChain({
       )}
       </div>
       <div className="batch-chain" id={bodyId}>
-        {/* 仍在跑的链被手动收起时同步卸载全部卡片：链里的运行卡每帧都在发布，动画
-            320ms 只是让看不见的重渲染多烧一段时间。轮次结束的整链折叠不在此列——那时
-            所有工具已完成，正文冻结，链条与卡片都走完整的收起过渡。单卡没有摘要行
-            （batchOpen 恒为 true），不经过这条门。 */}
-        <div className="batch-chain-inner">{running && !batchOpen ? null : cards}</div>
+        <div className="batch-chain-inner">{cards}</div>
       </div>
     </div>
   );

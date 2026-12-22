@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
+import type { OpaqueCursor } from "@omp-studio/client-contract";
 import { createConversationEngine } from "./conversationEngine";
 import { timelineRowKey } from "./conversationViewModel";
 import { useConversationReading, type ConversationReadingMemory } from "./useConversationReading";
@@ -45,13 +46,35 @@ it("backfills an old anchor without repeatedly reading when Store retention stop
   const value = snapshot();
   const memory: ConversationReadingMemory = { reading: { anchor: { itemId: "older-item", offset: 0, scrollTop: 80, scrollHeight: 1200 }, following: false, rows: value.rows.length } };
   const node = scroller(timelineRowKey(value.rows[0]!)), loadOlder = vi.fn(), detach = vi.fn();
-  const current = { ...value, state: { ...value.state, hasMoreBefore: true } };
+  const current = { ...value, state: { ...value.state, hasMoreBefore: true, olderCursor: "older" as OpaqueCursor } };
   const mounted = renderHook(({ value }) => useConversationReading({ memory, visible: true, snapshot: value, scrollerRef: node, follow: true, detachFromLatest: detach, loadOlder }), { initialProps: { value: current } });
   expect(loadOlder).toHaveBeenCalledOnce();
+  expect(mounted.result.current()).toBeUndefined();
   mounted.rerender({ value: { ...current, loadingOlder: true } });
   mounted.rerender({ value: { ...current, loadingOlder: false } });
   await waitFor(() => expect(detach).toHaveBeenCalledOnce());
   expect(loadOlder).toHaveBeenCalledOnce();
+});
+
+it("shows cached rows before backfill and never moves a reader who took over during the fetch", () => {
+  const value = snapshot(), node = scroller("current");
+  const memory: ConversationReadingMemory = { reading: { following: false, rows: 200,
+    anchor: { itemId: "older", offset: -10, scrollTop: 500, scrollHeight: 1200 } } };
+  const state = { ...value.state, hasMoreBefore: true, olderCursor: "earlier" as OpaqueCursor };
+  const cached = { ...value, state: { ...state, hydrateStatus: "resyncing" as const } };
+  const loadOlder = vi.fn(), detach = vi.fn();
+  const mounted = renderHook(({ current }) => useConversationReading({
+    memory, visible: true, snapshot: current, scrollerRef: node, follow: true, detachFromLatest: detach, loadOlder,
+  }), { initialProps: { current: cached as typeof value } });
+  expect(mounted.result.current()).toBeUndefined();
+  expect(loadOlder).not.toHaveBeenCalled();
+  mounted.rerender({ current: { ...value, state } });
+  expect(loadOlder).toHaveBeenCalledOnce();
+  node.current.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+  node.current.scrollTop = 120;
+  mounted.rerender({ current: { ...value, state, rows: [{ type: "user", itemId: "older", text: "history", createdAt: "" }, ...value.rows] } });
+  expect(detach).not.toHaveBeenCalled();
+  expect(node.current.scrollTop).toBe(120);
 });
 
 it("keeps the outgoing offset when the next document reuses the same connected scroller", () => {

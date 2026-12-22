@@ -95,6 +95,54 @@ function isEmptyAssistantText(text: string): boolean {
 }
 
 export function timelineRowKey(row: TimelineRow): string { return row.type === "compacting" ? COMPACTING_ROW_ID : row.type === "compaction" || row.type === "resetBoundary" ? row.item.itemId : row.itemId; }
+
+export type TranscriptRenderItem =
+  | { readonly kind: "row"; readonly index: number; readonly key: string }
+  | {
+      readonly kind: "assistantRun";
+      readonly start: number;
+      readonly end: number;
+      readonly key: string;
+      readonly continued: boolean;
+      readonly continues: boolean;
+    };
+
+// A virtual row is a rendering unit, independent of prompt and turn boundaries.
+// Count text in UTF-16 units without encoding it on the UI thread. A message
+// stays atomic, including its actions and tool owners.
+const RESPONSES_PER_ROW = 8;
+const TEXT_PER_ROW = 64 * 1024;
+export const MAX_CHAIN_ITEMS = 16;
+
+export function transcriptRenderItems(rows: readonly TimelineRow[]): TranscriptRenderItem[] {
+  const items: TranscriptRenderItem[] = [];
+  for (let start = 0; start < rows.length;) {
+    const row = rows[start]!;
+    if (row.type !== "assistant") {
+      items.push({ kind: "row", index: start, key: timelineRowKey(row) });
+      start++;
+      continue;
+    }
+    let next = start, tools = 0, text = 0;
+    while (next - start < RESPONSES_PER_ROW && tools < MAX_CHAIN_ITEMS && text < TEXT_PER_ROW) {
+      const member = rows[next];
+      if (member?.type !== "assistant") break;
+      for (const segment of member.segments) {
+        if (segment.type === "batch") tools += segment.tools.length;
+        else text += segment.text.length;
+      }
+      next++;
+    }
+    // Key from the first member so extending the live tail preserves its DOM.
+    items.push({
+      kind: "assistantRun", key: `assistant-run:${row.itemId}`, start, end: next - 1,
+      continued: rows[start - 1]?.type === "assistant", continues: rows[next]?.type === "assistant",
+    });
+    start = next;
+  }
+  return items;
+}
+
 export function withCompactingRow(rows: readonly TimelineRow[], compacting: boolean, action?: string): readonly TimelineRow[] {
   if (!compacting || rows[rows.length - 1]?.type === "compacting") return rows;
   return [...rows, { type: "compacting", ...(action ? { action } : {}) }];
@@ -142,8 +190,8 @@ export function tailInterrupted(rows: readonly TimelineRow[]): boolean {
  * 时间线的两级内容版本。
  *
  * `structure` 在**任何**行内容变化时前进（含工具启停 —— 见 store 的 `markRowChanged`），
- * `shape` 只在行序列/行类型变化时前进。区分两者的原因：`renderItems` 这类只按行 type
- * 分组的派生结果不该因为某张工具卡开始跑就对全对话重算，而 `turnChangeBinds` /
+ * `shape` 只在行序列/行类型变化时前进。虚拟行分组在消息边界更新，避免因为
+ * 某张工具卡开始跑就对全对话重新分段，而 `turnChangeBinds` /
  * `planCreatedBinds` 确实要读工具内容，必须跟着 `structure`。
  */
 type TimelineTokens = { readonly structure: object; readonly shape: object };
