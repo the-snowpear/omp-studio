@@ -59,6 +59,8 @@ await vite.build({
   configFile: false,
   root: RENDERER,
   base: "./",
+  // The renderer's syntax worker loads language modules on demand.
+  worker: { format: "es" },
   // The renderer's public/ carries brand logos and icons; graphicVendorPlugin (~32 MB),
   // fileViewerVendorPlugin (~3.3 MB), and packagedCspPlugin are omitted on purpose.
   publicDir: path.join(RENDERER, "public"),
