@@ -5,6 +5,13 @@ All notable changes to OMP Studio are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- 修复了在 Git 提交历史中点击中文文件名时看不到改动的问题（[#134](https://github.com/the-snowpear/omp-studio/issues/134)）。
+  Opening a file with a non-ASCII name in Git history now shows its diff ([#134](https://github.com/the-snowpear/omp-studio/issues/134)).
+
 ## [0.2.21] - 2026-12-22
 
 ### Added

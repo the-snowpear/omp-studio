@@ -98,7 +98,11 @@ function trimLine(value: string): string {
 }
 
 function normalizeRelativePath(value: string): string {
-  const normalized = value.replaceAll("\\", "/").replace(/^\.\//u, "");
+  return validateRelativePath(value.replaceAll("\\", "/"));
+}
+
+function validateRelativePath(value: string): string {
+  const normalized = value.replace(/^\.\//u, "");
   if (!normalized || normalized.startsWith("/") || /^[A-Za-z]:\//u.test(normalized)) {
     throw clientError("INVALID_ARGUMENT", "Git path must be repository-relative");
   }
@@ -976,14 +980,18 @@ export class DesktopGitService implements HostGitService {
     const identity = await this.#identity(input.workspaceId);
     const oid = assertRef(input.oid);
     const subject = sanitizeLogText((await this.#git(identity.cwd, ["log", "-1", "--format=%s", oid], { readOnly: true })).stdout, 200, "(no subject)");
-    const listed = await this.#git(identity.cwd, ["show", "--name-status", "--pretty=format:", "--first-parent", "--find-renames", oid], { readOnly: true, outputLimit: 2 * 1024 * 1024 });
+    const listed = await this.#git(identity.cwd, ["show", "--name-status", "-z", "--pretty=format:", "--first-parent", "--find-renames", oid], { readOnly: true, outputLimit: 2 * 1024 * 1024 });
     return { workspaceId: input.workspaceId, oid, subject, files: parseNameStatus(listed.stdout) };
   }
 
   async commitDiff(input: { readonly workspaceId: WorkspaceId; readonly oid: string; readonly path: string }): Promise<GitCommitDiffReadModel> {
     const identity = await this.#identity(input.workspaceId);
     const oid = assertRef(input.oid);
-    const path = normalizeRelativePath(input.path);
+    // Git tree paths use forward slashes, so converting a backslash can select a different file.
+    if (process.platform === "win32" && input.path.includes("\\")) {
+      throw clientError("INVALID_ARGUMENT", "Cannot read a Git filename containing a backslash on Windows");
+    }
+    const path = validateRelativePath(input.path);
     const result = await this.#patch(identity.cwd, ["show", "--no-ext-diff", "--no-color", "--unified=3", "--format=", "--first-parent", oid, "--", literalPathspec(path)]);
     return { workspaceId: input.workspaceId, oid, path, ...result };
   }

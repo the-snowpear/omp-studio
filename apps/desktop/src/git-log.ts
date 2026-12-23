@@ -85,24 +85,15 @@ function nameStatus(code: string): GitCommitChangeStatus {
 
 export function parseNameStatus(stdout: string): GitCommitChangeRecord[] {
   const files: GitCommitChangeRecord[] = [];
-  for (const line of stdout.split(/\r?\n/u)) {
-    if (!line) continue;
-    const columns = line.split("\t");
-    const code = columns[0] ?? "";
-    if (columns.length >= 3) {
-      const originalPath = columns[1]?.replaceAll("\\", "/");
-      const path = columns[2]?.replaceAll("\\", "/");
-      if (!path) continue;
-      files.push({
-        path,
-        status: nameStatus(code),
-        ...(originalPath ? { originalPath } : {}),
-      });
-      continue;
-    }
-    const path = columns[1]?.replaceAll("\\", "/");
-    if (!path) continue;
-    files.push({ path, status: nameStatus(code) });
+  const fields = stdout.split("\0");
+  for (let i = 0; i < fields.length;) {
+    const code = fields[i++];
+    if (!code) continue;
+    const status = nameStatus(code);
+    const originalPath = status === "renamed" || status === "copied" ? fields[i++] : undefined;
+    const path = fields[i++];
+    if (!path) break;
+    files.push({ path, status, ...(originalPath ? { originalPath } : {}) });
   }
   return files;
 }

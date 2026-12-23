@@ -345,6 +345,45 @@ test("file operations treat bracketed filenames literally and preserve unselecte
   } finally { service?.dispose(); await removeGitFixture(root); }
 });
 
+test("commit diffs use the exact paths returned by Git, including renamed files", async context => {
+  if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
+  const root = await mkdtemp(join(tmpdir(), "omp-git-history-"));
+  const project = join(root, "project"), registry = new WorkspaceRegistry(join(root, "registry.json"));
+  const service = createDesktopGitService({ registry, pickDirectory: async () => undefined, preferencesPath: join(root, "preferences.json") });
+  try {
+    await mkdir(project);
+    const workspaceId = (await registry.upsertByPath(project)).workspaceId as WorkspaceId;
+    const git = (...args: string[]) => execFileAsync("git", args, { cwd: project });
+    await git("init", "--quiet");
+    await git("config", "user.name", "OMP Test");
+    await git("config", "user.email", "omp@example.invalid");
+    await git("config", "core.quotePath", "true");
+    await writeFile(join(project, "旧名.md"), "renamed\n");
+    await git("add", ".");
+    await git("commit", "-qm", "seed");
+    await git("mv", "旧名.md", "新名.md");
+    const expected = new Map([["文档/说明.md", "nested"]]);
+    if (process.platform !== "win32") expected.set("文档\\说明.md", "literal");
+    await mkdir(join(project, "文档"));
+    for (const [name, text] of expected) await writeFile(join(project, name), text + "\n");
+    await git("add", ".");
+    await git("commit", "-qm", "rename and add");
+
+    const { files } = await service.commitChanges({ workspaceId, oid: "HEAD" });
+    assert.equal(files.find(file => file.path === "新名.md")?.originalPath, "旧名.md");
+    expected.set("新名.md", "renamed");
+    if (process.platform === "win32") {
+      await assert.rejects(service.commitDiff({ workspaceId, oid: "HEAD", path: "文档\\说明.md" }), { code: "INVALID_ARGUMENT" });
+    }
+    for (const [name, text] of expected) {
+      const file = files.find(entry => entry.path === name);
+      assert.ok(file);
+      const diff = await service.commitDiff({ workspaceId, oid: "HEAD", path: file.path });
+      assert.ok(diff.patch.includes("+" + text), diff.patch);
+    }
+  } finally { service.dispose(); await removeGitFixture(root); }
+});
+
 test("subdirectory workspaces use repository-relative paths for diffs and writes", async context => {
   if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
   const root = await mkdtemp(join(tmpdir(), "omp-git-subdirectory-"));

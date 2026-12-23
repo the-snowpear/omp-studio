@@ -26,11 +26,12 @@ test("parseLogRecords splits NUL fields and classifies outgoing commits", () => 
   assert.equal(commits[1]?.refs[0]?.kind, "remote");
 });
 
-test("parseNameStatus keeps rename original paths", () => {
-  const files = parseNameStatus("M\tsrc/a.ts\nR100\told.ts\tnew.ts\nA\tdocs/note.md\n");
+test("parseNameStatus keeps special characters in renamed and copied paths", () => {
+  const files = parseNameStatus("M\0src/a.ts\0R100\0旧文件.md\0新文件.md\0C100\0a\tb\0c\nd\0A\0docs/note.md\0");
   assert.deepEqual(files, [
     { path: "src/a.ts", status: "modified" },
-    { path: "new.ts", status: "renamed", originalPath: "old.ts" },
+    { path: "新文件.md", status: "renamed", originalPath: "旧文件.md" },
+    { path: "c\nd", status: "copied", originalPath: "a\tb" },
     { path: "docs/note.md", status: "added" },
   ]);
 });
