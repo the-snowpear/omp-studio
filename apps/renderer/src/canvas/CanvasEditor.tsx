@@ -91,6 +91,14 @@ import {
   type VideoCardHandle,
 } from "./nodes/NodeFields";
 import { connectionError, type CanvasInputKind } from "./ports";
+import {
+  CANVAS_CLIPBOARD_MIME,
+  buildPastedNodes,
+  classifyPastedFile,
+  extractClipboardFiles,
+  pasteScopeForTarget,
+  type PastedCardDraft,
+} from "./paste";
 import { QuickAdd, type QuickPick } from "./QuickAdd";
 import { compiledPrompt } from "./requests";
 import { ESTIMATED_CARD_H, estimatedHeight } from "./sizing";
@@ -169,7 +177,7 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
   const dragging = useRef(false);
   const resizingId = useRef<string | null>(null);
   const importLifetime = useRef<AbortController | null>(null);
-  const nodeClipboard = useRef<NodeClipboard | null>(null);
+  const nodeClipboard = useRef<{ readonly token: string; readonly clip: NodeClipboard } | null>(null);
   const genSettingsClipboard = useRef<GenSettingsClipboard | null>(null);
   const genHandles = useRef(new Map<string, GenCardHandle>());
   const videoHandles = useRef(new Map<string, VideoCardHandle>());
@@ -451,10 +459,17 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
   );
 
   const copyNodesToBuffer = useCallback(
-    (ids: readonly string[]) => {
+    (ids: readonly string[], clipboardData?: DataTransfer | null) => {
       const clip = snapshotSelection(buffer.get(), ids);
       if (!clip) return;
-      nodeClipboard.current = clip;
+      const token = crypto.randomUUID();
+      nodeClipboard.current = { token, clip };
+      if (clipboardData) {
+        clipboardData.setData(CANVAS_CLIPBOARD_MIME, token);
+        if (clip.nodes.length === 1 && clip.nodes[0]!.kind === "text" && clip.nodes[0]!.text) {
+          clipboardData.setData("text/plain", clip.nodes[0]!.text);
+        }
+      }
       setNotice("canvas.copiedNodes");
     },
     [buffer],
@@ -462,9 +477,9 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
 
   const pasteNodesAt = useCallback(
     (point: XYPosition) => {
-      const clip = nodeClipboard.current;
-      if (!clip?.nodes.length) return false;
-      const pasted = instantiateClipboard(clip, { mode: "anchor", point });
+      const entry = nodeClipboard.current;
+      if (!entry?.clip.nodes.length) return false;
+      const pasted = instantiateClipboard(entry.clip, { mode: "anchor", point });
       buffer.edit((d) => ({ ...d, nodes: [...d.nodes, ...pasted.nodes], edges: [...d.edges, ...pasted.edges] }));
       selectNext.current = pasted.nodes.map((n) => n.id);
       return true;
@@ -551,49 +566,263 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
     }
   };
 
-  const smartPaste = async (point: XYPosition) => {
-    if (pasteNodesAt(point)) return;
+  const commitPastedDrafts = (drafts: readonly PastedCardDraft[], point: XYPosition) => {
+    if (!drafts.length) return;
+    const created = buildPastedNodes(drafts, point, (pt, kind) => free(pt, kind));
+    buffer.edit((d) => ({ ...d, nodes: [...d.nodes, ...created] }));
+    selectNext.current = created.map((n) => n.id);
+    const first = created[0]!;
+    reveal({ x: first.x, y: first.y }, first.w ?? defaultWidth(first.kind), estimatedHeight(first));
+  };
+
+  const pasteFilesAsCards = async (files: readonly File[], point: XYPosition) => {
+    const signal = importLifetime.current?.signal;
+    if (!signal || signal.aborted) return false;
+
+    const mediaFiles: File[] = [];
+    const textFiles: File[] = [];
+    let skippedOversize = 0;
+    let skippedUnsupported = 0;
+
+    for (const f of files) {
+      const classified = classifyPastedFile(f);
+      if (classified.category === "media") mediaFiles.push(classified.file);
+      else if (classified.category === "text") textFiles.push(classified.file);
+      else if (classified.category === "oversize") skippedOversize += 1;
+      else skippedUnsupported += 1;
+    }
+
+    const drafts: PastedCardDraft[] = [];
+    for (const tf of textFiles) {
+      if (signal.aborted) return true;
+      try {
+        const text = await tf.text();
+        if (text.trim()) drafts.push({ kind: "text", text, title: tf.name });
+        else skippedUnsupported += 1;
+      } catch {
+        skippedUnsupported += 1;
+      }
+    }
+
+    if (mediaFiles.length) {
+      if (preview) {
+        if (drafts.length) commitPastedDrafts(drafts, point);
+        setNotice("canvas.demoDisabled");
+        return true;
+      }
+      setNotice("canvas.pastingMedia");
+      for (const f of mediaFiles) {
+        if (signal.aborted) return true;
+        try {
+          const asset = asAsset(
+            await uploadMediaBlob(f, f.name, { workspaceId: project.workspaceId, sessionId: media?.sessionId ?? project.sessionId }, signal),
+          );
+          if (signal.aborted) return true;
+          if (asset) drafts.push(asset);
+        } catch (e) {
+          if (signal.aborted) return true;
+          setError(e);
+        }
+      }
+    }
+
+    if (drafts.length) {
+      commitPastedDrafts(drafts, point);
+      if (skippedOversize > 0) setNotice("canvas.fileLimit");
+      else if (skippedUnsupported > 0) setNotice("canvas.pasteUnsupported");
+      else if (mediaFiles.length) setNotice("");
+      return true;
+    }
+    if (skippedOversize > 0) {
+      setNotice("canvas.fileLimit");
+      return true;
+    }
+    if (skippedUnsupported > 0) {
+      setNotice("canvas.pasteUnsupported");
+      return true;
+    }
+    return false;
+  };
+
+  const pasteFromDesktopOs = async (point: XYPosition, options?: { readonly filesOnly?: boolean }): Promise<boolean> => {
+    const pasteMedia = globalThis.ompStudioChrome?.pasteClipboardMedia;
+    if (!pasteMedia || preview) return false;
+    const signal = importLifetime.current?.signal;
+    if (!signal || signal.aborted) return false;
+    let showedBusy = false;
+    const busyTimer = setTimeout(() => {
+      if (!signal.aborted) {
+        showedBusy = true;
+        setNotice("canvas.pastingMedia");
+      }
+    }, 150);
+    const clearBusy = () => {
+      clearTimeout(busyTimer);
+      if (showedBusy) setNotice((prev) => (prev === "canvas.pastingMedia" ? "" : prev));
+    };
     try {
-      if (navigator.clipboard?.read) {
-        const items = await navigator.clipboard.read();
-        const files: File[] = [];
-        for (const item of items) {
-          const imgType = item.types.find((type) => type.startsWith("image/"));
-          if (imgType) {
-            const blob = await item.getType(imgType);
-            const ext = imgType.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
-            files.push(new File([blob], `clipboard.${ext}`, { type: imgType }));
-          }
-        }
-        if (files.length) {
-          if (preview) {
-            setNotice("canvas.demoDisabled");
-            return;
-          }
-          await imports(files, point);
-          return;
+      const result = await pasteMedia({
+        workspaceId: project.workspaceId,
+        ...(media?.sessionId ?? project.sessionId ? { sessionId: media?.sessionId ?? project.sessionId } : {}),
+        ...(options?.filesOnly ? { filesOnly: true } : {}),
+      });
+      clearBusy();
+      if (signal.aborted) return true;
+      if (!result.ok) {
+        setError(new Error(result.message));
+        return true;
+      }
+      const drafts: PastedCardDraft[] = [];
+      for (const entry of result.items) {
+        if (entry.kind === "artifact") {
+          const asset = asAsset(entry.artifact);
+          if (asset) drafts.push(asset);
+        } else if (entry.text.trim()) {
+          drafts.push({ kind: "text", text: entry.text, ...(entry.title ? { title: entry.title } : {}) });
         }
       }
-      if (navigator.clipboard?.readText) {
-        const text = await navigator.clipboard.readText();
-        if (text.trim()) {
-          const node: CanvasNode = {
-            id: crypto.randomUUID(),
-            kind: "text",
-            x: Math.round(point.x),
-            y: Math.round(point.y),
-            text: text.slice(0, 20000),
-          };
-          buffer.edit((d) => ({ ...d, nodes: [...d.nodes, node] }));
-          selectNext.current = [node.id];
-          return;
-        }
+      if (drafts.length) {
+        commitPastedDrafts(drafts, point);
+        if (result.skippedOversize > 0) setNotice("canvas.fileLimit");
+        else if (result.skippedUnsupported > 0) setNotice("canvas.pasteUnsupported");
+        return true;
       }
-      setNotice("canvas.clipboardEmpty");
-    } catch {
-      setNotice("canvas.clipboardDenied");
+      if (result.skippedOversize > 0) {
+        setNotice("canvas.fileLimit");
+        return true;
+      }
+      if (result.skippedUnsupported > 0) {
+        setNotice("canvas.pasteUnsupported");
+        return true;
+      }
+      return false;
+    } catch (e) {
+      clearBusy();
+      if (!signal.aborted) setError(e);
+      return true;
+    } finally {
+      clearTimeout(busyTimer);
     }
   };
+
+  const smartPaste = async (
+    point: XYPosition,
+    snapshot?: { readonly files: readonly File[]; readonly text: string },
+  ) => {
+    // 1. Desktop OS clipboard first when available: streams copied Explorer/Finder files
+    //    directly from disk (avoids Finder QuickLook icon PNGs and renderer RAM copies).
+    //    Pass `filesOnly: true` when plain text is present so Office/Excel text stays text
+    //    rather than turning into a clipboard bitmap, while copied files still win.
+    if (await pasteFromDesktopOs(point, { filesOnly: Boolean(snapshot?.text.trim()) })) return;
+
+    // 2. Native DataTransfer files (screenshots, browser mode, or files not covered above).
+    if (snapshot?.files.length && (await pasteFilesAsCards(snapshot.files, point))) return;
+
+    // 3. Web Async Clipboard media fallback (when triggered from context menu or without DataTransfer).
+    if (!snapshot) {
+      try {
+        if (navigator.clipboard?.read) {
+          const items = await navigator.clipboard.read();
+          const files: File[] = [];
+          for (const item of items) {
+            const mediaType = item.types.find((type) => /^(image|video|audio)\//u.test(type));
+            if (mediaType) {
+              const blob = await item.getType(mediaType);
+              const ext = mediaType.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
+              files.push(new File([blob], `clipboard.${ext}`, { type: mediaType }));
+            }
+          }
+          if (files.length && (await pasteFilesAsCards(files, point))) return;
+        }
+      } catch { /* fall through to plain text */ }
+    }
+
+    // 4. Plain text -> Text card.
+    const inlineText = snapshot?.text ?? "";
+    if (inlineText.trim()) {
+      commitPastedDrafts([{ kind: "text", text: inlineText }], point);
+      return;
+    }
+    if (!snapshot) {
+      try {
+        if (navigator.clipboard?.readText) {
+          const text = await navigator.clipboard.readText();
+          if (text.trim()) {
+            commitPastedDrafts([{ kind: "text", text }], point);
+            return;
+          }
+        }
+        setNotice("canvas.clipboardEmpty");
+      } catch {
+        setNotice("canvas.clipboardDenied");
+      }
+      return;
+    }
+    setNotice("canvas.clipboardEmpty");
+  };
+
+  const pasteHandlersRef = useRef({
+    copy: (_e: ClipboardEvent) => {},
+    paste: (_e: ClipboardEvent) => {},
+  });
+  pasteHandlersRef.current = {
+    copy: (event: ClipboardEvent) => {
+      const scope = pasteScopeForTarget(event.target, frame.current);
+      if (scope.kind !== "canvas") return;
+      if (window.getSelection()?.toString()) return;
+      const chosen = nodesRef.current.filter((n) => n.selected).map((n) => n.id);
+      if (!chosen.length) return;
+      event.preventDefault();
+      copyNodesToBuffer(chosen, event.clipboardData);
+    },
+    paste: (event: ClipboardEvent) => {
+      const scope = pasteScopeForTarget(event.target, frame.current);
+      if (scope.kind === "ignore") return;
+      const data = event.clipboardData;
+      // Snapshot DataTransfer synchronously; Chromium clears it once the event handler yields.
+      const files = extractClipboardFiles(data);
+      const text = data?.getData("text/plain") ?? "";
+      const html = data?.getData("text/html") ?? "";
+      const marker = data?.getData(CANVAS_CLIPBOARD_MIME) ?? "";
+
+      if (scope.kind === "editable") {
+        // Plain text stays in the focused textarea/input; media files become cards beside it.
+        const mediaFiles = files.filter((f) => classifyPastedFile(f).category === "media");
+        const hasText = !!(text || html);
+        if (!mediaFiles.length && (hasText || preview || !globalThis.ompStudioChrome?.pasteClipboardMedia)) return;
+        event.preventDefault();
+        const host = scope.nodeId ? buffer.get().nodes.find((n) => n.id === scope.nodeId) : undefined;
+        const point = host
+          ? { x: host.x + (host.w ?? defaultWidth(host.kind)) + 96, y: host.y }
+          : center();
+        void (async () => {
+          if (!(await pasteFromDesktopOs(point)) && mediaFiles.length) {
+            await pasteFilesAsCards(mediaFiles, point);
+          }
+        })();
+        return;
+      }
+
+      event.preventDefault();
+      const at = pointer.current ? flow.screenToFlowPosition(pointer.current) : center();
+      if (marker && nodeClipboard.current?.token === marker) {
+        pasteNodesAt(at);
+        return;
+      }
+      void smartPaste(at, { files, text });
+    },
+  };
+
+  useEffect(() => {
+    const onCopy = (e: ClipboardEvent) => pasteHandlersRef.current.copy(e);
+    const onPaste = (e: ClipboardEvent) => pasteHandlersRef.current.paste(e);
+    window.addEventListener("copy", onCopy);
+    window.addEventListener("paste", onPaste);
+    return () => {
+      window.removeEventListener("copy", onCopy);
+      window.removeEventListener("paste", onPaste);
+    };
+  }, []);
 
   /** Place an asset that was picked in the drawer, the file dialog or the recorder. */
   const landAsset = (a: CanvasAsset) => {
@@ -742,9 +971,12 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
       pending.current = point ? { point } : undefined;
       setRecord(true);
     },
+    pasteNodesAt: (point) => {
+      pasteNodesAt(point);
+    },
     smartPaste: (point) => void smartPaste(point),
-    canPasteNodes: !!nodeClipboard.current?.nodes.length,
-    copyNodes: copyNodesToBuffer,
+    canPasteNodes: !!nodeClipboard.current?.clip.nodes.length,
+    copyNodes: (ids) => copyNodesToBuffer(ids),
     duplicateNodes,
     deleteNodes: (ids) => remove(ids),
     deleteEdge: (edgeId) => remove([], [edgeId]),
@@ -938,10 +1170,6 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
     else if (mod && key === "a") {
       setNodes((ns) => ns.map((n) => ({ ...n, selected: true })));
       setEdges((es) => es.map((e) => ({ ...e, selected: true })));
-    } else if (mod && key === "c" && chosen.length) copyNodesToBuffer(chosen);
-    else if (mod && key === "v") {
-      const at = pointer.current ? flow.screenToFlowPosition(pointer.current) : center();
-      void smartPaste(at);
     } else if (mod && key === "d") duplicateNodes(chosen);
     else if (key === "delete" || key === "backspace") {
       remove(chosen, edges.filter((e) => e.selected).map((e) => e.id));

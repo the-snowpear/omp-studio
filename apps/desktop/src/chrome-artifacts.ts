@@ -5,9 +5,11 @@ import { Readable } from "node:stream";
 import { ARTIFACT_KINDS } from "@omp-studio/studio-protocol";
 import type { ArtifactLibrary } from "@omp-studio/studio-host";
 import type { ChromeImageIpcMain, ChromeImageSender } from "./chrome-image.js";
-import { CHROME_ARTIFACT_CHANNELS, type ArtifactFileResult, type ArtifactImportInput } from "./chrome-artifacts-shared.js";
+import { CHROME_ARTIFACT_CHANNELS, type ArtifactFileResult, type ArtifactImportInput, type ClipboardMediaPasteResult } from "./chrome-artifacts-shared.js";
+import { ingestClipboardMedia, type ClipboardMediaSnapshot } from "./chrome-clipboard.js";
+import { desktopText } from "./desktop-language-shared.js";
 
-const MIME: Record<string, string> = { ".tar": "application/x-tar", ".obj": "model/obj", ".ply": "application/x-ply", ".wrl": "model/vrml", ".x3dv": "model/x3d-vrml", ".stl": "model/stl", ".gltf": "model/gltf+json", ".glb": "model/gltf-binary", ".usda": "model/vnd.usda", ".zip": "application/zip", ".chart": "application/json", ".mmd": "text/plain", ".mermaid": "text/plain", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml", ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/opus", ".flac": "audio/flac", ".txt": "text/plain", ".json": "application/json", ".jsonl": "application/x-ndjson", ".ompcast": "application/x-ompcast", ".studiocast": "application/x-studio-terminalcast" };
+const MIME: Record<string, string> = { ".tar": "application/x-tar", ".obj": "model/obj", ".ply": "application/x-ply", ".wrl": "model/vrml", ".x3dv": "model/x3d-vrml", ".stl": "model/stl", ".gltf": "model/gltf+json", ".glb": "model/gltf-binary", ".usda": "model/vnd.usda", ".zip": "application/zip", ".chart": "application/json", ".mmd": "text/plain", ".mermaid": "text/plain", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml", ".bmp": "image/bmp", ".avif": "image/avif", ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/mp4", ".ogv": "video/ogg", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/opus", ".flac": "audio/flac", ".m4a": "audio/mp4", ".txt": "text/plain", ".json": "application/json", ".jsonl": "application/x-ndjson", ".ompcast": "application/x-ompcast", ".studiocast": "application/x-studio-terminalcast" };
 
 export function registerArtifactIpc(options: {
   ipcMain: ChromeImageIpcMain;
@@ -16,12 +18,13 @@ export function registerArtifactIpc(options: {
   chooseDirectory(sender: ChromeImageSender): Promise<string | undefined>;
   chooseFile(sender: ChromeImageSender, kind: ArtifactImportInput["kind"]): Promise<string | undefined>;
   chooseExport(sender: ChromeImageSender, name: string): Promise<string | undefined>;
+  readClipboardMedia?(): Promise<ClipboardMediaSnapshot> | ClipboardMediaSnapshot;
 }): { dispose(): void } {
   const register = (channel: string, action: (sender: ChromeImageSender, input: unknown) => Promise<ArtifactFileResult>) => {
     options.ipcMain.handle(channel, async (event, input) => {
       if (event.sender.isDestroyed() || !options.isTrustedSender(event.sender)) throw new Error("Untrusted artifact request");
       try { return await action(event.sender, input); }
-      catch { return { ok: false, message: "Artifact operation failed. Check the selected file or storage location." } satisfies ArtifactFileResult; }
+      catch { return { ok: false, message: desktopText("产物操作失败，请检查所选文件或存储目录。", "Artifact operation failed. Check the selected file or storage location.") } satisfies ArtifactFileResult; }
     });
   };
   register(CHROME_ARTIFACT_CHANNELS.chooseDirectory, async sender => {
@@ -49,6 +52,15 @@ export function registerArtifactIpc(options: {
     if (!destination) return { ok: true, cancelled: true };
     await copyFile(artifact.path, destination);
     return { ok: true, cancelled: false };
+  });
+  options.ipcMain.handle(CHROME_ARTIFACT_CHANNELS.pasteClipboard, async (event, raw): Promise<ClipboardMediaPasteResult> => {
+    if (event.sender.isDestroyed() || !options.isTrustedSender(event.sender)) throw new Error("Untrusted artifact request");
+    if (!options.readClipboardMedia) return { ok: true, items: [], skippedOversize: 0, skippedUnsupported: 0 };
+    try {
+      return await ingestClipboardMedia(await options.readClipboardMedia(), options.library(), raw);
+    } catch {
+      return { ok: false, message: desktopText("剪贴板媒体导入失败，请检查复制的文件或产物存储目录。", "Clipboard media import failed. Check the copied files or artifact storage location.") };
+    }
   });
   return { dispose: () => Object.values(CHROME_ARTIFACT_CHANNELS).forEach(channel => options.ipcMain.removeHandler(channel)) };
 }

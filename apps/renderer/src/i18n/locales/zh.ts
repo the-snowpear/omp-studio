@@ -736,6 +736,8 @@ const zhRaw = {
     "savedFile": "已保存文件",
     "clipboardEmpty": "剪贴板为空",
     "clipboardDenied": "无法访问剪贴板",
+    "pastingMedia": "正在导入剪贴板媒体…",
+    "pasteUnsupported": "剪贴板中的文件格式不受支持（支持图片、视频、音频和文本）",
     "captureFrameFailed": "请先等待视频画面加载完成后再截帧"
   },
   diagrams: {

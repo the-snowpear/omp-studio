@@ -41,7 +41,8 @@ vi.mock("./nodes/CanvasNodeView", async () => {
     CanvasNodeView: ({ data: { item } }: { data: { item: CanvasNode } }) => {
       const actions = useContext(ActionsContext)!;
       return (
-        <div>
+        <div className="react-flow__node" data-id={item.id}>
+          {item.kind === "text" ? <textarea defaultValue={item.text ?? ""} aria-label={`Text ${item.id}`} /> : null}
           <button onClick={() => actions.extend(item.id, "gen.image")}>Extend {item.id}</button>
           <button onClick={() => actions.previewResize(item.id, { x: item.x, y: item.y, w: 420, h: 360, setsH: true })}>
             PreviewResize {item.id}
@@ -254,17 +255,113 @@ it("offers tailored context menus for cards, multi-selection image compare, and 
   expect(texts.map((n) => n.text)).toEqual(["First scene", "Second scene"]);
 });
 
-it("copies selected nodes and their internal wires with Ctrl+C and pastes with Ctrl+V", async () => {
+it("copies selected nodes and their internal wires via native copy/paste and lets external pastes override cleanly", async () => {
   const gen: CanvasNode = { id: "gen", kind: "gen.image", x: 360, y: 0, w: 400 };
   const initial = document([note, gen], [{ id: "e1", source: "note", target: "gen", targetPort: "prompt" }]);
   const { repo, saved } = repository(initial);
   mount(initial, repo);
 
   fireEvent.keyDown(editor(), { key: "a", ctrlKey: true });
-  fireEvent.keyDown(editor(), { key: "c", ctrlKey: true });
-  fireEvent.keyDown(editor(), { key: "v", ctrlKey: true });
+  const clip = new Map<string, string>();
+  const copyData = { setData: (k: string, v: string) => clip.set(k, v), getData: (k: string) => clip.get(k) ?? "", files: [], items: [] };
+  fireEvent.copy(editor(), { clipboardData: copyData });
+  fireEvent.paste(editor(), { clipboardData: copyData });
   await autosave();
   expect(saved().nodes.length).toBe(4);
   expect(saved().edges.length).toBe(2);
   expect(saved().nodes.filter((n) => n.kind === "gen.image").map((n) => n.w)).toEqual([400, 400]);
+
+  // External paste (no internal canvas token) spawns a new Text card instead of re-pasting old canvas nodes.
+  const longPrompt = "Cinematic lighting ".repeat(16);
+  const extText = { getData: (k: string) => (k === "text/plain" ? longPrompt : ""), files: [], items: [] };
+  fireEvent.paste(editor(), { clipboardData: extText });
+  await autosave();
+  const pastedNote = saved().nodes.find((n) => n.kind === "text" && n.text === longPrompt);
+  expect(pastedNote).toBeDefined();
+  expect(pastedNote?.w).toBe(340);
+});
+
+it("pastes clipboard images and videos directly as corresponding cards (native files and desktop OS files)", async () => {
+  const initial = document([], []);
+  const { repo, saved } = repository(initial);
+  vi.mocked(uploadMediaBlob)
+    .mockResolvedValueOnce({ artifactId: "art-img", kind: "image", name: "shot.png", mimeType: "image/png", bytes: 5, sha256: "h1", createdAt: "" })
+    .mockResolvedValueOnce({ artifactId: "art-vid", kind: "video", name: "clip.mp4", mimeType: "video/mp4", bytes: 9, sha256: "h2", createdAt: "" });
+  mount(initial, repo);
+
+  const imgFile = new File(["image"], "shot.png", { type: "image/png" });
+  const vidFile = new File(["video"], "clip.mp4", { type: "video/mp4" });
+  fireEvent.paste(editor(), {
+    clipboardData: { getData: () => "", files: [imgFile, vidFile], items: [] },
+  });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  await autosave();
+  expect(saved().nodes.map((n) => n.kind)).toEqual(["image", "video"]);
+
+  // Single undo removes the whole multi-file paste batch.
+  fireEvent.keyDown(editor(), { key: "z", ctrlKey: true });
+  await autosave();
+  expect(saved().nodes).toEqual([]);
+
+  // Desktop OS clipboard paste (e.g. Windows Explorer Ctrl+C on a .mp4 video) ingests directly via chrome bridge.
+  const pasteClipboardMedia = vi.fn(async () => ({
+    ok: true as const,
+    items: [
+      {
+        kind: "artifact" as const,
+        artifact: { artifactId: "os-vid", kind: "video" as const, name: "explorer.mp4", mimeType: "video/mp4", bytes: 1024, sha256: "h3", createdAt: "" },
+      },
+    ],
+    skippedOversize: 0,
+    skippedUnsupported: 0,
+  }));
+  vi.stubGlobal("ompStudioChrome", { pasteClipboardMedia });
+  try {
+    fireEvent.paste(editor(), { clipboardData: { getData: () => "", files: [], items: [] } });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await autosave();
+    expect(pasteClipboardMedia).toHaveBeenCalledTimes(1);
+    expect(saved().nodes).toEqual([expect.objectContaining({ kind: "video", artifactId: "os-vid", name: "explorer.mp4" })]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps plain text paste inside a focused text card while turning pasted media into a sibling card", async () => {
+  const initial = document([{ id: "t1", kind: "text", x: 100, y: 120, w: 248, text: "hello" }], []);
+  const { repo, saved } = repository(initial);
+  vi.mocked(uploadMediaBlob).mockResolvedValueOnce({
+    artifactId: "art-side",
+    kind: "image",
+    name: "clip.png",
+    mimeType: "image/png",
+    bytes: 6,
+    sha256: "h4",
+    createdAt: "",
+  });
+  mount(initial, repo);
+
+  const textarea = window.document.querySelector("textarea")!;
+  expect(textarea).toBeTruthy();
+
+  // Plain text paste inside textarea is NOT hijacked into a second card.
+  const textPaste = fireEvent.paste(textarea, {
+    clipboardData: { getData: (t: string) => (t === "text/plain" ? " world" : ""), files: [], items: [] },
+  });
+  expect(textPaste).toBe(true);
+  await act(async () => { await Promise.resolve(); });
+  expect(saved().nodes).toHaveLength(1);
+
+  // Image paste inside textarea creates a new image card to the right of the text card.
+  const imgFile = new File(["bitmap"], "clip.png", { type: "image/png" });
+  const mediaPaste = fireEvent.paste(textarea, {
+    clipboardData: { getData: () => "", files: [imgFile], items: [] },
+  });
+  expect(mediaPaste).toBe(false);
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  await autosave();
+  expect(saved().nodes).toHaveLength(2);
+  const created = saved().nodes.find((n) => n.kind === "image")!;
+  expect(created.artifactId).toBe("art-side");
+  expect(created.x).toBeGreaterThan(100 + 248);
 });

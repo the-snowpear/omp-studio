@@ -48,6 +48,7 @@ import { registerMemoryCredentialIpc } from "./memory-credentials-ipc.js";
 import { activeArtifactLibrary, activeMediaDirectory, activeProfileDirectory } from "./artifact-library.js";
 import { runtimeSocketDirectory } from "./runtime-session-shared.js";
 import { artifactResponse, registerArtifactIpc } from "./chrome-artifacts.js";
+import { readClipboardMediaSnapshot } from "./chrome-clipboard.js";
 import { graphicAssetResponse } from "./graphic-protocol.js";
 import { applyTitleBarOverlay, registerTitleBarOverlayIpc } from "./titlebar-overlay.js";
 import { TITLEBAR_OVERLAY, type TitlebarTheme, type TitlebarThemePayload } from "./titlebar-overlay-shared.js";
@@ -1139,6 +1140,12 @@ export async function main(): Promise<void> {
         const options = { title: desktopText("另存为", "Save As"), defaultPath: name };
         const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
         return result.canceled ? undefined : result.filePath;
+      },
+      readClipboardMedia() {
+        return readClipboardMediaSnapshot(clipboard, process.platform, (bytes) => {
+          const image = nativeImage.createFromBuffer(bytes);
+          return image.isEmpty() ? undefined : image.toPNG();
+        });
       },
     });
     const disposeSkillshareTokens = registerSkillshareTokenIpc({ ipcMain, isTrustedSender: isTrustedLocalSender, directory: activeMediaDirectory });

@@ -509,7 +509,7 @@ describe("createOmpStudioChromeApi: fixed named surface, frozen object", () => {
       "openMicrophoneSettings",
       "applyUpdate",
       "cancelUpdate",
-      "chooseArtifactDirectory", "importArtifact", "exportArtifact",
+      "chooseArtifactDirectory", "importArtifact", "exportArtifact", "pasteClipboardMedia",
       "revealSkillshareToken", "beginMediaUpload", "appendLiveAudio", "attachLiveAudio", "detachLiveAudio", "appendMediaUpload", "finishMediaUpload", "abortMediaUpload",
       "attachDictationAudio", "controlDictationAudio", "appendDictationAudio", "drainDictationAudio",
       "getDictationRecovery", "replayDictationAudio", "retainDictationAudio", "releaseDictationAudio", "onDictationAudio",

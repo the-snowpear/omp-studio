@@ -20,6 +20,7 @@ import {
 } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
+import { formatShortcut, SHORTCUTS } from "../keyboard/shortcuts";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { KIND, isGen, openCompareSlot } from "./kinds";
 import { COMPARE_MODES, readCompareSettings, type CompareSettings } from "./mediaClipboard";
@@ -38,6 +39,7 @@ export type CanvasMenuCommands = {
   openLibrary(point?: XYPosition): void;
   openImport(point?: XYPosition): void;
   openRecord(point?: XYPosition): void;
+  pasteNodesAt(point: XYPosition): void;
   smartPaste(point: XYPosition): void;
   canPasteNodes: boolean;
   copyNodes(ids: readonly string[]): void;
@@ -334,10 +336,18 @@ export function CanvasContextMenu({
           ))}
         </CtxSubmenu>
         <Sep />
+        {commands.canPasteNodes && (
+          <CtxItem
+            icon="copy"
+            label={t("canvas.ctxPasteNodes")}
+            kbd={formatShortcut(SHORTCUTS.paste)}
+            onClick={run(() => commands.pasteNodesAt(point))}
+          />
+        )}
         <CtxItem
           icon="copy"
-          label={commands.canPasteNodes ? t("canvas.ctxPasteNodes") : t("canvas.ctxPasteClipboard")}
-          kbd="Ctrl+V"
+          label={t("canvas.ctxPasteClipboard")}
+          {...(!commands.canPasteNodes ? { kbd: formatShortcut(SHORTCUTS.paste) } : {})}
           onClick={run(() => commands.smartPaste(point))}
         />
         <CtxItem icon="layers" label={t("canvas.library")} onClick={run(() => commands.openLibrary(point))} />
@@ -374,12 +384,12 @@ export function CanvasContextMenu({
         <CtxItem
           icon="check"
           label={t("canvas.ctxSelectAll")}
-          kbd="Ctrl+A"
+          kbd={formatShortcut(SHORTCUTS.selectAll)}
           disabled={!doc.nodes.length}
           onClick={run(() => commands.selectAll())}
         />
-        <CtxItem icon="undo" label={t("canvas.undo")} kbd="Ctrl+Z" disabled={!commands.canUndo} onClick={run(() => commands.undo())} />
-        <CtxItem icon="refresh" label={t("canvas.redo")} kbd="Ctrl+Y" disabled={!commands.canRedo} onClick={run(() => commands.redo())} />
+        <CtxItem icon="undo" label={t("canvas.undo")} kbd={formatShortcut(SHORTCUTS.undo)} disabled={!commands.canUndo} onClick={run(() => commands.undo())} />
+        <CtxItem icon="refresh" label={t("canvas.redo")} kbd={formatShortcut(SHORTCUTS.redo)} disabled={!commands.canRedo} onClick={run(() => commands.redo())} />
       </>
     );
   }
@@ -392,8 +402,8 @@ export function CanvasContextMenu({
       <>
         <Sep />
         <CtxItem icon="pencil" label={t("canvas.ctxRenameCard")} onClick={run(() => commands.renameNode(node.id))} />
-        <CtxItem icon="copy" label={t("canvas.ctxCopyCard")} kbd="Ctrl+C" onClick={run(() => commands.copyNodes([node.id]))} />
-        <CtxItem icon="layers" label={t("canvas.duplicate")} kbd="Ctrl+D" onClick={run(() => commands.duplicateNodes([node.id]))} />
+        <CtxItem icon="copy" label={t("canvas.ctxCopyCard")} kbd={formatShortcut(SHORTCUTS.copy)} onClick={run(() => commands.copyNodes([node.id]))} />
+        <CtxItem icon="layers" label={t("canvas.duplicate")} kbd={formatShortcut({ key: "D" })} onClick={run(() => commands.duplicateNodes([node.id]))} />
         <CtxItem icon="expand" label={t("canvas.ctxFocusCard")} onClick={run(() => commands.focusNode(node.id))} />
         <CtxItem
           icon="restore"
@@ -873,8 +883,8 @@ export function CanvasContextMenu({
           <CtxItem icon="expand" label={t("canvas.ctxMatchWidth")} onClick={run(() => commands.matchWidth(ids))} />
         </CtxSubmenu>
         <Sep />
-        <CtxItem icon="copy" label={t("canvas.ctxCopySelected")} kbd="Ctrl+C" onClick={run(() => commands.copyNodes(ids))} />
-        <CtxItem icon="layers" label={t("canvas.duplicate")} kbd="Ctrl+D" onClick={run(() => commands.duplicateNodes(ids))} />
+        <CtxItem icon="copy" label={t("canvas.ctxCopySelected")} kbd={formatShortcut(SHORTCUTS.copy)} onClick={run(() => commands.copyNodes(ids))} />
+        <CtxItem icon="layers" label={t("canvas.duplicate")} kbd={formatShortcut({ key: "D" })} onClick={run(() => commands.duplicateNodes(ids))} />
         <CtxItem icon="expand" label={t("canvas.ctxFitSelection")} onClick={run(() => commands.fitNodes(ids))} />
         <CtxItem
           icon="restore"

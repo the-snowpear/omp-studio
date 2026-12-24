@@ -736,6 +736,8 @@ export const en: LocaleDictionary = {
     "savedFile": "Saved file",
     "clipboardEmpty": "Clipboard is empty",
     "clipboardDenied": "Clipboard access is unavailable",
+    "pastingMedia": "Importing clipboard media…",
+    "pasteUnsupported": "Unsupported clipboard file type (images, videos, audio, and text are supported)",
     "captureFrameFailed": "Wait for video metadata before capturing a frame"
   },
   diagrams: {
