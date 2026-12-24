@@ -18,6 +18,7 @@ import {
   PATCHES_DIRECTORY,
   canonicalJson,
   commandBaselineHash,
+  computePatchHashes,
   derivePatchsetVersion,
   deriveRuntimeVersion,
   generateRuntimeArtifact,
@@ -341,6 +342,17 @@ test("the Runtime's reported patchset version matches series.json", async () => 
   const series = await readPatchSeries();
   const source = await readFile(join(overlayRoot, ...PATCHSET_VERSION_FILE.split("/")), "utf8");
   assert.equal(readPatchsetVersionConstant(source), series.patchsetVersion);
+});
+
+test("series.json patchsetDigest matches current overlay and seam patches", async () => {
+  const series = await readPatchSeries();
+  const patchHashes = await computePatchHashes(PATCHES_DIRECTORY, series.patches);
+  const actualDigest = seriesDigest({ overlayHash: await overlayHash(), patchHashes });
+  assert.equal(
+    series.patchsetDigest,
+    actualDigest,
+    "omp-patch/overlay or omp-patch/patches changed without running npm run omp:patches:regen",
+  );
 });
 
 test("all Runtime upstream identity constants match the source pin before compilation", async () => {
