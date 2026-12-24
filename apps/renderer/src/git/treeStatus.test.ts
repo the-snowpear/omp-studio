@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GitFileChange } from "@omp-studio/client-contract";
 import { buildGitStatusLookup } from "./treeStatus";
+import { splitGitPath } from "./workspacePaths";
 
 const changes: GitFileChange[] = [
   { path: "src/main.ts", index: "unmodified", worktree: "modified", conflicted: false },
@@ -21,5 +22,11 @@ describe("Explorer Git status paths", () => {
     expect(lookup.get("src/main.ts")).toBe("modified");
     expect(lookup.get("src")).toBe("modified");
     expect(lookup.get("outside.txt")).toBe("added");
+  });
+
+  it("splits Git paths strictly on forward slashes so literal backslashes stay in the filename", () => {
+    expect(splitGitPath("文档/说明.md")).toEqual({ name: "说明.md", dir: "文档/" });
+    expect(splitGitPath("文档\\说明.md")).toEqual({ name: "文档\\说明.md", dir: "" });
+    expect(splitGitPath("a/b\\c.md")).toEqual({ name: "b\\c.md", dir: "a/" });
   });
 });

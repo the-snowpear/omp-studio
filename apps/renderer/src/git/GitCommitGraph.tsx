@@ -7,8 +7,8 @@ import { useI18n } from "../i18n";
 import { useWideLayout } from "../layout/useWideLayout";
 import { fileTypeOf, iconNameFor } from "../explorer-types";
 import { DiffDisplayMode } from "../review/DiffLine";
-import { splitDisplayPath } from "../conversation/filePathMeta";
 import { GitDiffBody } from "./GitDiffBody";
+import { splitGitPath } from "./workspacePaths";
 
 import { buildGitGraphRows, GRAPH_COLORS, renderGraphRow, renderGraphThroughLanes, SWIMLANE_HEIGHT, SWIMLANE_WIDTH, type GraphRow } from "./gitGraphLayout";
 
@@ -119,7 +119,7 @@ export function GitCommitGraph({
   };
 
   const fileLabel = (file: GitCommitChangeRecord) => {
-    if (file.status === "renamed" && file.originalPath) return `${file.originalPath} → ${file.path}`;
+    if ((file.status === "renamed" || file.status === "copied") && file.originalPath) return `${file.originalPath} → ${file.path}`;
     return file.path;
   };
 
@@ -306,7 +306,7 @@ function CommitDetail({ row, changes, changesLoading, selectedPath, diff, failur
         {files?.length === 0 ? <div className="git-commit-note">{t("git.noFileChanges")}</div> : null}
         {files?.length ? <div className="git-commit-file-list" role="listbox" aria-label={t("git.commitFiles")}>
           {files.map((file) => {
-            const display = splitDisplayPath(file.path);
+            const display = splitGitPath(file.path);
             const ftype = fileTypeOf(display.name);
             const active = selectedPath === file.path;
             return <button type="button" role="option" aria-selected={active} key={file.path} className={`git-commit-file${active ? " is-active" : ""}`}
@@ -314,7 +314,7 @@ function CommitDetail({ row, changes, changesLoading, selectedPath, diff, failur
               <span className={`git-commit-file-status is-${file.status}`} aria-label={file.status}>{FILE_STATUS[file.status]}</span>
               <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(ftype, display.name)} extra="sm" /></span>
               <span className="git-commit-file-name">{display.name}</span>
-              <span className="git-commit-file-dir">{file.status === "renamed" && file.originalPath ? `${file.originalPath} →` : display.dir}</span>
+              <span className="git-commit-file-dir">{(file.status === "renamed" || file.status === "copied") && file.originalPath ? `${file.originalPath} →` : display.dir}</span>
             </button>;
           })}
         </div> : null}

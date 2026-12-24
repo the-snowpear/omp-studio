@@ -83,28 +83,58 @@ function nameStatus(code: string): GitCommitChangeStatus {
   }
 }
 
+export interface GitNumstatRecord {
+  readonly path: string;
+  readonly insertions?: number;
+  readonly deletions?: number;
+}
+
 export function parseNameStatus(stdout: string): GitCommitChangeRecord[] {
   const files: GitCommitChangeRecord[] = [];
-  for (const line of stdout.split(/\r?\n/u)) {
-    if (!line) continue;
-    const columns = line.split("\t");
-    const code = columns[0] ?? "";
-    if (columns.length >= 3) {
-      const originalPath = columns[1]?.replaceAll("\\", "/");
-      const path = columns[2]?.replaceAll("\\", "/");
-      if (!path) continue;
-      files.push({
-        path,
-        status: nameStatus(code),
-        ...(originalPath ? { originalPath } : {}),
-      });
-      continue;
-    }
-    const path = columns[1]?.replaceAll("\\", "/");
-    if (!path) continue;
-    files.push({ path, status: nameStatus(code) });
+  const fields = stdout.split("\0");
+  for (let i = 0; i < fields.length;) {
+    const code = fields[i++];
+    if (!code) continue;
+    const status = nameStatus(code);
+    const originalPath = status === "renamed" || status === "copied" ? fields[i++] : undefined;
+    const path = fields[i++];
+    if (!path) break;
+    files.push({ path, status, ...(originalPath ? { originalPath } : {}) });
   }
   return files;
+}
+
+/**
+ * Parse `git diff --numstat -z` output.
+ * Normal records are `added\tdeleted\tpath\0`; renames/copies have an empty
+ * third column followed by `oldPath\0newPath\0`.
+ */
+export function parseNumstatZ(stdout: string): GitNumstatRecord[] {
+  const records: GitNumstatRecord[] = [];
+  const fields = stdout.split("\0");
+  for (let i = 0; i < fields.length;) {
+    const entry = fields[i++];
+    if (!entry) continue;
+    const firstTab = entry.indexOf("\t");
+    if (firstTab < 0) continue;
+    const secondTab = entry.indexOf("\t", firstTab + 1);
+    if (secondTab < 0) continue;
+    const added = entry.slice(0, firstTab);
+    const removed = entry.slice(firstTab + 1, secondTab);
+    let path = entry.slice(secondTab + 1);
+    if (!path) {
+      // Rename or copy: skip original path and keep the destination path.
+      i += 1;
+      path = fields[i++] ?? "";
+    }
+    if (!path) break;
+    const binary = added === "-" || removed === "-";
+    records.push({
+      path,
+      ...(binary ? {} : { insertions: Number(added) || 0, deletions: Number(removed) || 0 }),
+    });
+  }
+  return records;
 }
 
 export const LOG_PRETTY_FORMAT = "%H%x00%P%x00%D%x00%s%x00%an%x00%aI%x1e";

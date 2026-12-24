@@ -8,3 +8,10 @@ export function workspacePathForRepositoryFile(path: string, workspacePrefix = "
   const prefix = `${workspacePrefix}/`;
   return path.startsWith(prefix) ? path.slice(prefix.length) : undefined;
 }
+
+/** Git paths always use `/` as the directory separator; `\` is a literal filename character. */
+export function splitGitPath(path: string): { readonly name: string; readonly dir: string } {
+  const index = path.lastIndexOf("/");
+  if (index < 0) return { name: path, dir: "" };
+  return { name: path.slice(index + 1), dir: `${path.slice(0, index)}/` };
+}

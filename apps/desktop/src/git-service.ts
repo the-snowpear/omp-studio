@@ -33,7 +33,7 @@ import type { StoredWorkspace, WorkspaceRegistry } from "@omp-studio/studio-host
 
 import { desktopText } from "./desktop-language-shared.js";
 import { GitWriteQueue, HostProcessError, HostProcessRunner } from "./git-process.js";
-import { LOG_PRETTY_FORMAT, parseLogRecords, parseNameStatus, sanitizeLogText } from "./git-log.js";
+import { LOG_PRETTY_FORMAT, parseLogRecords, parseNameStatus, parseNumstatZ, sanitizeLogText } from "./git-log.js";
 
 const DIFF_LIMIT = 2 * 1024 * 1024;
 const READ_TIMEOUT = 60_000;
@@ -83,6 +83,7 @@ interface GitServiceOptions {
   readonly preferencesPath: string;
   readonly runner?: HostProcessRunner;
   readonly queue?: GitWriteQueue;
+  readonly platform?: NodeJS.Platform;
 }
 
 function clientError(code: ClientError["code"], message: string): ClientError {
@@ -97,10 +98,28 @@ function trimLine(value: string): string {
   return value.replace(/[\r\n]+$/u, "");
 }
 
-function normalizeRelativePath(value: string): string {
-  const normalized = value.replaceAll("\\", "/").replace(/^\.\//u, "");
-  if (!normalized || normalized.startsWith("/") || /^[A-Za-z]:\//u.test(normalized)) {
+/**
+ * Validate a Git repository-relative path without rewriting path characters.
+ * Git tree/index paths always use `/` as the directory separator; on POSIX `\`
+ * is a literal filename character, while Git for Windows folds `\` to `/` in
+ * pathspecs and would address a different file.
+ */
+function assertGitRepositoryPath(value: string, platform: NodeJS.Platform = process.platform): string {
+  if (value.includes("\0")) {
+    throw clientError("INVALID_ARGUMENT", "Git path contains a NUL byte");
+  }
+  const normalized = value.replace(/^\.\//u, "");
+  if (!normalized || normalized.startsWith("/") || (platform === "win32" ? /^[A-Za-z]:/u : /^[A-Za-z]:\//u).test(normalized)) {
     throw clientError("INVALID_ARGUMENT", "Git path must be repository-relative");
+  }
+  if (platform === "win32" && normalized.includes("\\")) {
+    throw clientError(
+      "INVALID_ARGUMENT",
+      desktopText(
+        "Windows 上无法通过 Git 访问文件名包含反斜杠的路径。",
+        "Cannot access a Git path containing a backslash on Windows.",
+      ),
+    );
   }
   const parts = normalized.split("/");
   if (parts.some((part) => part.length === 0 || part === "." || part === "..")) {
@@ -114,9 +133,10 @@ function literalPathspec(path: string): string {
   return `:(literal)${path}`;
 }
 
-function workspacePrefix(workspace: string, topLevel: string): string {
+function workspacePrefix(workspace: string, topLevel: string, platform: NodeJS.Platform): string {
   const prefix = relative(topLevel, workspace);
-  return prefix ? normalizeRelativePath(prefix) : "";
+  if (!prefix) return "";
+  return assertGitRepositoryPath(sep === "\\" ? prefix.replaceAll("\\", "/") : prefix, platform);
 }
 
 function assertRef(value: string): string {
@@ -124,6 +144,12 @@ function assertRef(value: string): string {
     throw clientError("INVALID_ARGUMENT", "Invalid Git ref");
   }
   return value;
+}
+
+/** Peel refs (such as annotated tags) to a commit so `git show` never emits tag headers. */
+function commitRef(value: string): string {
+  const ref = assertRef(value);
+  return ref.endsWith("^{commit}") ? ref : `${ref}^{commit}`;
 }
 
 /** Remote URLs are positional git args: refuse option-looking or `ext::` values. */
@@ -172,7 +198,8 @@ function countBufferLines(buffer: Buffer): number | undefined {
 }
 
 /** Line count of an untracked text file inside the worktree, or undefined. */
-async function countUntrackedLines(identity: RepositoryIdentity, path: string): Promise<number | undefined> {
+async function countUntrackedLines(identity: RepositoryIdentity, path: string, platform: NodeJS.Platform): Promise<number | undefined> {
+  if (platform === "win32" && path.includes("\\")) return undefined;
   const target = resolve(identity.topLevel, ...path.split("/"));
   const escaped = relative(identity.topLevel, target);
   if (escaped === ".." || escaped.startsWith(`..${sep}`)) return undefined;
@@ -303,13 +330,15 @@ function parseStatus(stdout: string): {
     }
     if (record.startsWith("# stash ")) { stashCount = Number(record.slice(8)) || 0; continue; }
     if (record.startsWith("? ")) {
-      changes.push({ path: normalizeRelativePath(record.slice(2)), index: "unmodified", worktree: "untracked", conflicted: false });
+      const path = record.slice(2);
+      if (path) changes.push({ path, index: "unmodified", worktree: "untracked", conflicted: false });
       continue;
     }
     if (record.startsWith("1 ")) {
       const parsed = splitStatusFields(record, 8);
+      if (!parsed.path) continue;
       const xy = parsed.fields[1] ?? "..";
-      changes.push({ path: normalizeRelativePath(parsed.path), index: stateFor(xy[0] ?? "."), worktree: stateFor(xy[1] ?? "."), conflicted: xy.includes("U") });
+      changes.push({ path: parsed.path, index: stateFor(xy[0] ?? "."), worktree: stateFor(xy[1] ?? "."), conflicted: xy.includes("U") });
       continue;
     }
     if (record.startsWith("2 ")) {
@@ -317,9 +346,10 @@ function parseStatus(stdout: string): {
       const xy = parsed.fields[1] ?? "..";
       const originalPath = records[index + 1];
       if (originalPath !== undefined) index += 1;
+      if (!parsed.path) continue;
       changes.push({
-        path: normalizeRelativePath(parsed.path),
-        ...(originalPath ? { originalPath: normalizeRelativePath(originalPath) } : {}),
+        path: parsed.path,
+        ...(originalPath ? { originalPath } : {}),
         index: stateFor(xy[0] ?? "."),
         worktree: stateFor(xy[1] ?? "."),
         conflicted: xy.includes("U"),
@@ -328,7 +358,8 @@ function parseStatus(stdout: string): {
     }
     if (record.startsWith("u ")) {
       const parsed = splitStatusFields(record, 10);
-      changes.push({ path: normalizeRelativePath(parsed.path), index: "conflicted", worktree: "conflicted", conflicted: true });
+      if (!parsed.path) continue;
+      changes.push({ path: parsed.path, index: "conflicted", worktree: "conflicted", conflicted: true });
     }
   }
   return {
@@ -409,6 +440,7 @@ export class DesktopGitService implements HostGitService {
   readonly #runner: HostProcessRunner;
   readonly #queue: GitWriteQueue;
   readonly #preferences: GitPreferencesStore;
+  readonly #platform: NodeJS.Platform;
   readonly #externalListeners = new Set<(change: { workspaceId: WorkspaceId }) => void>();
   readonly #repoWatches = new Map<WorkspaceId, RepositoryWatchEntry>();
   readonly #externalSuppressUntil = new Map<WorkspaceId, number>();
@@ -417,6 +449,7 @@ export class DesktopGitService implements HostGitService {
     this.#runner = options.runner ?? new HostProcessRunner();
     this.#queue = options.queue ?? new GitWriteQueue();
     this.#preferences = new GitPreferencesStore(options.preferencesPath);
+    this.#platform = options.platform ?? process.platform;
   }
 
   onProgress(listener: (progress: OperationProgress) => void): () => void {
@@ -569,7 +602,7 @@ export class DesktopGitService implements HostGitService {
       // Status and commit paths are repository-relative even for a subdirectory workspace.
       cwd: topLevel,
       topLevel,
-      workspacePrefix: workspacePrefix(realWorkspace, topLevel),
+      workspacePrefix: workspacePrefix(realWorkspace, topLevel, this.#platform),
       commonDir,
       gitDir: resolvedGitDir,
       repositoryId: opaqueId("repo", commonDir) as GitRepositoryId,
@@ -689,14 +722,11 @@ export class DesktopGitService implements HostGitService {
   ): Promise<{ insertions: number; deletions: number }> {
     let insertions = 0;
     let deletions = 0;
-    const result = await this.#git(identity.cwd, ["diff", "--numstat", "--no-color", ...(unborn ? ["--cached", EMPTY_TREE_OID] : ["HEAD"])], { readOnly: true, timeoutMs: READ_TIMEOUT });
-    for (const line of result.stdout.split(/\r?\n/u)) {
-      if (!line) continue;
-      const [added, removed] = line.split("\t");
-      // Binary entries report "-"; anything unparseable is skipped.
-      if (added !== "-" && removed !== "-") {
-        insertions += Number(added) || 0;
-        deletions += Number(removed) || 0;
+    const result = await this.#git(identity.cwd, ["diff", "--numstat", "-z", "--no-color", ...(unborn ? ["--cached", EMPTY_TREE_OID] : ["HEAD"])], { readOnly: true, timeoutMs: READ_TIMEOUT });
+    for (const entry of parseNumstatZ(result.stdout)) {
+      if (entry.insertions !== undefined && entry.deletions !== undefined) {
+        insertions += entry.insertions;
+        deletions += entry.deletions;
       }
     }
     const untracked = changes.filter((change) => change.worktree === "untracked").slice(0, UNTRACKED_STAT_FILE_LIMIT);
@@ -704,7 +734,7 @@ export class DesktopGitService implements HostGitService {
     await Promise.all(Array.from({ length: Math.min(8, untracked.length) }, async () => {
       while (cursor < untracked.length) {
         const change = untracked[cursor++]!;
-        const lines = await countUntrackedLines(identity, change.path);
+        const lines = await countUntrackedLines(identity, change.path, this.#platform);
         if (lines !== undefined) insertions += lines;
       }
     }));
@@ -719,12 +749,11 @@ export class DesktopGitService implements HostGitService {
    */
   async #blockedFileLines(identity: RepositoryIdentity, files: ReadonlyArray<string>): Promise<string[]> {
     const stats = new Map<string, { insertions: number; deletions: number }>();
-    for (const line of (await this.#git(identity.cwd, ["diff", "--numstat", "--no-color", "HEAD"], { readOnly: true, timeoutMs: READ_TIMEOUT })).stdout.split(/\r?\n/u)) {
-      if (!line) continue;
-      const [added, removed, ...rest] = line.split("\t");
-      const path = rest.join("\t");
-      // Binary entries report "-"; anything unparseable is skipped.
-      if (path && added !== "-" && removed !== "-") stats.set(path, { insertions: Number(added) || 0, deletions: Number(removed) || 0 });
+    const numstat = await this.#git(identity.cwd, ["diff", "--numstat", "-z", "--no-color", "HEAD"], { readOnly: true, timeoutMs: READ_TIMEOUT });
+    for (const entry of parseNumstatZ(numstat.stdout)) {
+      if (entry.insertions !== undefined && entry.deletions !== undefined) {
+        stats.set(entry.path, { insertions: entry.insertions, deletions: entry.deletions });
+      }
     }
     const lines: string[] = [];
     for (const file of files) {
@@ -733,7 +762,7 @@ export class DesktopGitService implements HostGitService {
         lines.push(`${file}\t${tracked.insertions}\t${tracked.deletions}`);
         continue;
       }
-      const untracked = await countUntrackedLines(identity, file);
+      const untracked = await countUntrackedLines(identity, file, this.#platform);
       lines.push(untracked === undefined ? file : `${file}\t${untracked}\t0`);
     }
     return lines;
@@ -762,6 +791,7 @@ export class DesktopGitService implements HostGitService {
       while (cursor < paths.length) {
         const index = cursor++;
         const path = paths[index]!;
+        if (this.#platform === "win32" && path.includes("\\")) continue;
         const target = resolve(identity.topLevel, ...path.split("/"));
         const escaped = relative(identity.topLevel, target);
         if (escaped === ".." || escaped.startsWith(`..${sep}`)) continue;
@@ -788,7 +818,14 @@ export class DesktopGitService implements HostGitService {
 
   async #patch(cwd: string, args: string[]) {
     try {
-      const { stdout: patch } = await this.#runner.run({ command: "git", args, cwd, domain: "git", readOnly: true, outputLimit: DIFF_LIMIT });
+      const { stdout: patch } = await this.#runner.run({
+        command: "git",
+        args: ["-c", "core.quotePath=false", ...args],
+        cwd,
+        domain: "git",
+        readOnly: true,
+        outputLimit: DIFF_LIMIT,
+      });
       return { patch, binary: /^(?:Binary files .* differ|GIT binary patch)$/mu.test(patch), truncated: false };
     } catch (error) {
       if (error instanceof HostProcessError && error.kind === "overflow" && error.stream === "stdout") {
@@ -801,7 +838,7 @@ export class DesktopGitService implements HostGitService {
 
   async diff(input: { readonly workspaceId: WorkspaceId; readonly path: string; readonly target: "working" | "staged" }): Promise<GitDiffReadModel> {
     const identity = await this.#identity(input.workspaceId);
-    const path = normalizeRelativePath(input.path);
+    const path = assertGitRepositoryPath(input.path, this.#platform);
     const args = ["diff", "--no-ext-diff", "--no-color", "--unified=3", ...(input.target === "staged" ? ["--cached"] : []), "--", literalPathspec(path)];
     const result = await this.#patch(identity.cwd, args);
     const untracked = !result.patch && input.target === "working" &&
@@ -866,7 +903,7 @@ export class DesktopGitService implements HostGitService {
       try { canonical = await realpath(canonical); } catch { /* keep normalized path for prunable entries */ }
       const branchValue = typeof entry.branch === "string" ? entry.branch.replace(/^refs\/heads\//u, "") : undefined;
       const worktreeId = opaqueId("wt", canonical) as GitWorktreeId;
-      const workspace = workspaces.find((item) => (process.platform === "win32" ? item.canonicalPath.toLowerCase() === canonical.toLowerCase() : item.canonicalPath === canonical));
+      const workspace = workspaces.find((item) => (this.#platform === "win32" ? item.canonicalPath.toLowerCase() === canonical.toLowerCase() : item.canonicalPath === canonical));
       return {
         worktreeId,
         name: basename(canonical),
@@ -923,6 +960,7 @@ export class DesktopGitService implements HostGitService {
     try {
       stdout = (await this.#git(identity.cwd, [
         "log",
+        "--no-show-signature",
         "--topo-order",
         "--decorate=short",
         `--pretty=format:${LOG_PRETTY_FORMAT}`,
@@ -975,16 +1013,17 @@ export class DesktopGitService implements HostGitService {
   async commitChanges(input: { readonly workspaceId: WorkspaceId; readonly oid: string }): Promise<GitCommitChangesReadModel> {
     const identity = await this.#identity(input.workspaceId);
     const oid = assertRef(input.oid);
-    const subject = sanitizeLogText((await this.#git(identity.cwd, ["log", "-1", "--format=%s", oid], { readOnly: true })).stdout, 200, "(no subject)");
-    const listed = await this.#git(identity.cwd, ["show", "--name-status", "--pretty=format:", "--first-parent", "--find-renames", oid], { readOnly: true, outputLimit: 2 * 1024 * 1024 });
+    const target = commitRef(oid);
+    const subject = sanitizeLogText((await this.#git(identity.cwd, ["log", "-1", "--no-show-signature", "--format=%s", target], { readOnly: true })).stdout, 200, "(no subject)");
+    const listed = await this.#git(identity.cwd, ["show", "--no-show-signature", "--name-status", "-z", "--pretty=format:", "--first-parent", "--find-renames", target], { readOnly: true, outputLimit: 2 * 1024 * 1024 });
     return { workspaceId: input.workspaceId, oid, subject, files: parseNameStatus(listed.stdout) };
   }
 
   async commitDiff(input: { readonly workspaceId: WorkspaceId; readonly oid: string; readonly path: string }): Promise<GitCommitDiffReadModel> {
     const identity = await this.#identity(input.workspaceId);
     const oid = assertRef(input.oid);
-    const path = normalizeRelativePath(input.path);
-    const result = await this.#patch(identity.cwd, ["show", "--no-ext-diff", "--no-color", "--unified=3", "--format=", "--first-parent", oid, "--", literalPathspec(path)]);
+    const path = assertGitRepositoryPath(input.path, this.#platform);
+    const result = await this.#patch(identity.cwd, ["show", "--no-show-signature", "--no-ext-diff", "--no-color", "--unified=3", "--format=", "--first-parent", commitRef(oid), "--", literalPathspec(path)]);
     return { workspaceId: input.workspaceId, oid, path, ...result };
   }
 
@@ -1046,9 +1085,9 @@ export class DesktopGitService implements HostGitService {
     let timeoutMs = WRITE_TIMEOUT;
     let createdWorkspaceId: WorkspaceId | undefined;
     switch (operation.kind) {
-      case "stage": args = ["add", "--", ...operation.paths.map(path => literalPathspec(normalizeRelativePath(path)))]; break;
+      case "stage": args = ["add", "--", ...operation.paths.map(path => literalPathspec(assertGitRepositoryPath(path, this.#platform)))]; break;
       case "unstage": {
-        const paths = operation.paths.map(normalizeRelativePath);
+        const paths = operation.paths.map(path => assertGitRepositoryPath(path, this.#platform));
         const current = await this.#readRepository({ workspaceId });
         args = current.unborn
           ? ["rm", "--cached", "-r", "--ignore-unmatch", "--", ...paths.map(literalPathspec)]
@@ -1058,7 +1097,7 @@ export class DesktopGitService implements HostGitService {
       case "discard": {
         const current = await this.#readRepository({ workspaceId });
         if (current.revision !== operation.expectedRevision) throw clientError("STATE_VERSION_CONFLICT", "Repository state changed; review the operation again");
-        const paths = operation.paths.map(normalizeRelativePath);
+        const paths = operation.paths.map(path => assertGitRepositoryPath(path, this.#platform));
         const untrackedPaths = new Set(current.changes.filter((change) => change.worktree === "untracked").map((change) => change.path));
         const untracked = paths.filter((path) => untrackedPaths.has(path));
         const tracked = paths.filter((path) => !untrackedPaths.has(path));
@@ -1068,7 +1107,7 @@ export class DesktopGitService implements HostGitService {
       }
       case "commit": {
         if (operation.paths !== undefined && operation.amend === true) throw clientError("INVALID_ARGUMENT", "Cannot combine amend with a path-limited commit");
-        args = ["commit", "-F", "-", ...(operation.amend ? ["--amend"] : []), ...(operation.sign ? ["--gpg-sign"] : []), ...(operation.paths === undefined ? [] : ["--only", "--", ...operation.paths.map(path => literalPathspec(normalizeRelativePath(path)))])];
+        args = ["commit", "-F", "-", ...(operation.amend ? ["--amend"] : []), ...(operation.sign ? ["--gpg-sign"] : []), ...(operation.paths === undefined ? [] : ["--only", "--", ...operation.paths.map(path => literalPathspec(assertGitRepositoryPath(path, this.#platform)))])];
         stdin = operation.message;
         break;
       }

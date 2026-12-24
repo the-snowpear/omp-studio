@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import type { ClientError, CommandRequestId, WorkspaceId } from "@omp-studio/client-contract";
 import { WorkspaceRegistry } from "@omp-studio/studio-host";
 
+import { getDesktopLanguage, setDesktopLanguage } from "../src/desktop-language-shared.js";
 import { createDesktopGitService } from "../src/git-service.js";
 import { createDesktopGithubService } from "../src/github-service.js";
 import { GitWriteQueue, HostProcessError, HostProcessRunner, type ProcessRunOptions, type ProcessRunResult } from "../src/git-process.js";
@@ -47,7 +48,8 @@ test("working and commit patches share a 2 MiB byte limit and keep stderr overfl
     prefix = "";
     stream = "stdout";
     override run(options: ProcessRunOptions) {
-      if (options.args[0] !== "diff" && options.args[0] !== "show") return super.run(options);
+      const subcommand = options.args[0] === "-c" ? options.args[2] : options.args[0];
+      if (subcommand !== "diff" && subcommand !== "show") return super.run(options);
       const size = this.bytes - Buffer.byteLength(this.prefix);
       const script = "process." + this.stream + ".write(" + JSON.stringify(this.prefix) + " + 'a'.repeat(" + size + "))";
       return super.run({ ...options, command: process.execPath, args: ["-e", script] });
@@ -345,6 +347,140 @@ test("file operations treat bracketed filenames literally and preserve unselecte
   } finally { service?.dispose(); await removeGitFixture(root); }
 });
 
+test("commit history and patches preserve non-ASCII and literal paths without Git config leakage", async context => {
+  if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
+  const root = await mkdtemp(join(tmpdir(), "omp-git-history-"));
+  const project = join(root, "project"), registry = new WorkspaceRegistry(join(root, "registry.json"));
+  const previousLocale = getDesktopLanguage();
+  let service: ReturnType<typeof createDesktopGitService> | undefined;
+  try {
+    await mkdir(project);
+    const workspaceId = (await registry.upsertByPath(project)).workspaceId as WorkspaceId;
+    service = createDesktopGitService({ registry, pickDirectory: async () => undefined, preferencesPath: join(root, "preferences.json") });
+    const git = (args: string[], input?: string) => execFileAsync("git", args, { cwd: project, ...(input === undefined ? {} : { encoding: "utf8" }) });
+    const gitStdin = async (args: string[], input: string) => {
+      const runner = new HostProcessRunner();
+      return (await runner.run({ command: "git", args, cwd: project, stdin: input })).stdout.trim();
+    };
+    await git(["init", "--quiet"]);
+    await git(["config", "user.name", "OMP Test"]);
+    await git(["config", "user.email", "omp@example.invalid"]);
+    await git(["config", "core.autocrlf", "false"]);
+    await git(["config", "core.quotePath", "true"]);
+    await git(["config", "log.showSignature", "true"]);
+
+    await writeFile(join(project, "旧名.md"), "line1\nline2\nline3\n");
+    await git(["add", "."]);
+    await git(["commit", "-qm", "seed"]);
+    await git(["mv", "旧名.md", "新名.md"]);
+    await writeFile(join(project, "新名.md"), "line1\nline2\nline3\nrenamed-edit\n");
+    const expected = new Map([["文档/说明.md", "nested"]]);
+    if (process.platform !== "win32") expected.set("文档\\说明.md", "literal");
+    await mkdir(join(project, "文档"));
+    for (const [name, text] of expected) await writeFile(join(project, name), `${text}\n`);
+    await git(["add", "."]);
+    await git(["commit", "-qm", "rename and add"]);
+
+    // Verify commit history, renames, UTF-8 patch headers and POSIX backslash worktree paths.
+    const { files } = await service.commitChanges({ workspaceId, oid: "HEAD" });
+    assert.equal(files.find(file => file.path === "新名.md")?.originalPath, "旧名.md");
+    expected.set("新名.md", "renamed-edit");
+    for (const [name, text] of expected) {
+      const file = files.find(entry => entry.path === name);
+      assert.ok(file, `missing ${name}`);
+      const diff = await service.commitDiff({ workspaceId, oid: "HEAD", path: file.path });
+      assert.ok(diff.patch.includes(`+${text}`), diff.patch);
+      assert.ok(diff.patch.includes(`b/${name}`), `expected unescaped UTF-8 header for ${name}: ${diff.patch}`);
+    }
+
+    // Build a real commit tree containing both `文档/说明.md` and `文档\说明.md`, plus a synthetic
+    // gpgsig header and annotated tag, so every platform exercises the same Git object graph.
+    const nestedBlob = await gitStdin(["hash-object", "-w", "--stdin"], "nested-blob\n");
+    const literalBlob = await gitStdin(["hash-object", "-w", "--stdin"], "literal-blob\n");
+    const subTree = await gitStdin(["mktree"], `100644 blob ${nestedBlob}\t说明.md\n`);
+    const combinedTree = await gitStdin(["mktree"], `100644 blob ${literalBlob}\t文档\\说明.md\n040000 tree ${subTree}\t文档\n`);
+    const rawCommit = [
+      `tree ${combinedTree}`,
+      "author OMP Test <omp@example.invalid> 1700000000 +0000",
+      "committer OMP Test <omp@example.invalid> 1700000000 +0000",
+      "gpgsig -----BEGIN PGP SIGNATURE-----",
+      " ",
+      " fake",
+      " -----END PGP SIGNATURE-----",
+      "",
+      "signed tree with backslash",
+      "",
+    ].join("\n");
+    const signedOid = await gitStdin(["hash-object", "-t", "commit", "-w", "--stdin"], rawCommit);
+    await git(["tag", "-a", "v-signed", "-m", "annotated tag", signedOid]);
+
+    for (const ref of [signedOid, "v-signed"]) {
+      const listed = await service.commitChanges({ workspaceId, oid: ref });
+      assert.equal(listed.subject, "signed tree with backslash");
+      assert.deepEqual(listed.files, [
+        { path: "文档/说明.md", status: "added" },
+        { path: "文档\\说明.md", status: "added" },
+      ]);
+      const nestedDiff = await service.commitDiff({ workspaceId, oid: ref, path: "文档/说明.md" });
+      assert.ok(!nestedDiff.patch.includes("gpg:"), nestedDiff.patch);
+      assert.ok(nestedDiff.patch.includes("+nested-blob"), nestedDiff.patch);
+      assert.ok(nestedDiff.patch.includes("b/文档/说明.md"), nestedDiff.patch);
+    }
+
+    // Backslash rejection on Windows must be localized and never fall through to `文档/说明.md`.
+    const winService = createDesktopGitService({ registry, pickDirectory: async () => undefined, preferencesPath: join(root, "preferences-win.json"), platform: "win32" });
+    try {
+      setDesktopLanguage("zh");
+      await assert.rejects(
+        winService.commitDiff({ workspaceId, oid: signedOid, path: "文档\\说明.md" }),
+        (error: ClientError) => error.code === "INVALID_ARGUMENT" && /反斜杠/u.test(error.message),
+      );
+      setDesktopLanguage("en");
+      await assert.rejects(
+        winService.commitDiff({ workspaceId, oid: signedOid, path: "文档\\说明.md" }),
+        (error: ClientError) => error.code === "INVALID_ARGUMENT" && /backslash/iu.test(error.message),
+      );
+      await assert.rejects(winService.commitDiff({ workspaceId, oid: signedOid, path: "C:relative.md" }), { code: "INVALID_ARGUMENT" });
+      await assert.rejects(winService.commitDiff({ workspaceId, oid: signedOid, path: "bad\0name.md" }), { code: "INVALID_ARGUMENT" });
+    } finally {
+      winService.dispose();
+    }
+
+    if (process.platform !== "win32") {
+      // POSIX working tree also distinguishes `文档\说明.md` from `文档/说明.md`.
+      await writeFile(join(project, "文档\\说明.md"), "literal-working\n");
+      const repo = await service.repository({ workspaceId });
+      assert.ok(repo.changes.some(change => change.path === "文档\\说明.md"));
+      assert.ok(!repo.changes.some(change => change.path === "文档/说明.md"));
+      const workingDiff = await service.diff({ workspaceId, path: "文档\\说明.md", target: "working" });
+      assert.ok(workingDiff.patch.includes("+literal-working"), workingDiff.patch);
+    }
+
+    // `git log` stays clean under `log.showSignature=true` without leaking gpg output into fields.
+    const cleanSignedCommit = [
+      `tree ${await gitStdin(["rev-parse", "HEAD^{tree}"], "")}`,
+      "author OMP Test <omp@example.invalid> 1700000001 +0000",
+      "committer OMP Test <omp@example.invalid> 1700000001 +0000",
+      "gpgsig -----BEGIN PGP SIGNATURE-----",
+      " ",
+      " fake",
+      " -----END PGP SIGNATURE-----",
+      "",
+      "signed head subject",
+      "",
+    ].join("\n");
+    const cleanSignedOid = await gitStdin(["hash-object", "-t", "commit", "-w", "--stdin"], cleanSignedCommit);
+    await git(["checkout", "-q", cleanSignedOid]);
+    const signedLog = await service.log({ workspaceId, limit: 5 });
+    assert.equal(signedLog.commits[0]?.oid, cleanSignedOid);
+    assert.equal(signedLog.commits[0]?.subject, "signed head subject");
+  } finally {
+    setDesktopLanguage(previousLocale);
+    service?.dispose();
+    await removeGitFixture(root);
+  }
+});
+
 test("subdirectory workspaces use repository-relative paths for diffs and writes", async context => {
   if (!(await hasGit())) { context.skip("system Git is unavailable"); return; }
   const root = await mkdtemp(join(tmpdir(), "omp-git-subdirectory-"));
@@ -532,23 +668,26 @@ test("DesktopGitService surfaces blocked switch file lists and commits only list
     await execFileAsync("git", ["config", "user.email", "omp@example.invalid"], { cwd: project });
     await writeFile(join(project, "README.md"), "first\n", "utf8");
     await writeFile(join(project, "NOTES.md"), "note\n", "utf8");
-    await service.execute({ workspaceId, operation: { kind: "stage", paths: ["README.md", "NOTES.md"] } }, request("git-stage"));
+    await writeFile(join(project, "说明.md"), "第一行\n第二行\n", "utf8");
+    await service.execute({ workspaceId, operation: { kind: "stage", paths: ["README.md", "NOTES.md", "说明.md"] } }, request("git-stage"));
     await service.execute({ workspaceId, operation: { kind: "commit", message: "initial commit" } }, request("git-commit"));
     const mainBranch = (await service.repository({ workspaceId })).branch!;
 
-    // Diverge README.md on a sibling branch and add EXTRA.md there; NOTES.md
-    // stays identical so only README.md (tracked) and EXTRA.md (untracked in
+    // Diverge README.md and 说明.md on a sibling branch and add EXTRA.md there; NOTES.md
+    // stays identical so only README.md, 说明.md (tracked) and EXTRA.md (untracked in
     // the way) block a switch from a dirty working tree.
     await execFileAsync("git", ["branch", "other"], { cwd: project });
     await execFileAsync("git", ["switch", "other"], { cwd: project });
     await writeFile(join(project, "README.md"), "other\n", "utf8");
+    await writeFile(join(project, "说明.md"), "分支版本\n", "utf8");
     await writeFile(join(project, "EXTRA.md"), "extra other\n", "utf8");
-    await execFileAsync("git", ["add", "README.md", "EXTRA.md"], { cwd: project });
+    await execFileAsync("git", ["add", "README.md", "说明.md", "EXTRA.md"], { cwd: project });
     await execFileAsync("git", ["commit", "-m", "other branch readme"], { cwd: project });
     await execFileAsync("git", ["switch", mainBranch], { cwd: project });
 
     await writeFile(join(project, "README.md"), "local edit\n", "utf8");
     await writeFile(join(project, "NOTES.md"), "note local\n", "utf8");
+    await writeFile(join(project, "说明.md"), "第一行\n本地改动\n", "utf8");
     await writeFile(join(project, "EXTRA.md"), "extra local\n", "utf8");
 
     await assert.rejects(
@@ -557,8 +696,8 @@ test("DesktopGitService surfaces blocked switch file lists and commits only list
         const shaped = error as ClientError;
         assert.equal(shaped.code, "INVALID_ARGUMENT");
         assert.ok(shaped.message.startsWith("Local changes would be overwritten by checkout"));
-        // Tracked conflict carries diff-vs-HEAD counts; untracked conflict counts file lines.
-        assert.deepEqual(shaped.message.split("\n").slice(1), ["README.md\t1\t1", "EXTRA.md\t1\t0"]);
+        // Tracked conflicts carry diff-vs-HEAD counts (including non-ASCII paths); untracked counts file lines.
+        assert.deepEqual(shaped.message.split("\n").slice(1), ["README.md\t1\t1", "说明.md\t1\t1", "EXTRA.md\t1\t0"]);
         return true;
       },
     );
@@ -568,9 +707,9 @@ test("DesktopGitService surfaces blocked switch file lists and commits only list
       (error: unknown) => (error as ClientError).code === "INVALID_ARGUMENT",
     );
 
-    // The Renderer flow: stage the untracked blocker, then commit both listed paths.
+    // The Renderer flow: stage the untracked blocker, then commit all listed paths.
     await service.execute({ workspaceId, operation: { kind: "stage", paths: ["EXTRA.md"] } }, request("git-stage-blocker"));
-    await service.execute({ workspaceId, operation: { kind: "commit", message: "save blockers before switch", paths: ["README.md", "EXTRA.md"] } }, request("git-commit-paths"));
+    await service.execute({ workspaceId, operation: { kind: "commit", message: "save blockers before switch", paths: ["README.md", "说明.md", "EXTRA.md"] } }, request("git-commit-paths"));
     const after = await service.repository({ workspaceId });
     assert.deepEqual(after.changes.map((change) => change.path), ["NOTES.md"]);
 

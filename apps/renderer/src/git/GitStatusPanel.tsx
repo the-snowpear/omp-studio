@@ -19,9 +19,9 @@ import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
 import { useI18n } from "../i18n";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { DiffDisplayMode } from "../review/DiffLine";
-import { splitDisplayPath } from "../conversation/filePathMeta";
 
 import { GitCommitGraph } from "./GitCommitGraph";
+import { splitGitPath } from "./workspacePaths";
 import { GitDiffPlaceholder, GitDiffResizer, useGitDiffHeight } from "./GitDiffResizer";
 import { DiffFailure, GitDiffBody } from "./GitDiffBody";
 import { readGitPatch } from "./patchReads";
@@ -337,13 +337,18 @@ export function GitStatusPanel({ client, workspaceId, focusPath, focusTarget, fo
 
   useEffect(() => {
     if (focusPath === undefined || repository === undefined) return;
+    const changes = repository.changes;
     const normalized = focusPath.replaceAll("\\", "/");
-    const matches = (path: string) => {
+    const exactMatch = (path: string) => path === focusPath || path.endsWith(`/${focusPath}`) || focusPath.endsWith(`/${path}`);
+    const fallbackMatch = (path: string) => {
       const value = path.replaceAll("\\", "/");
       return value === normalized || value.endsWith(`/${normalized}`) || normalized.endsWith(`/${value}`);
     };
-    const workingHit = repository.changes.find((change) => change.worktree !== "unmodified" && matches(change.path));
-    const stagedHit = repository.changes.find((change) => change.index !== "unmodified" && matches(change.path));
+    const pick = (predicate: (change: (typeof changes)[number]) => boolean) =>
+      changes.find((change) => predicate(change) && exactMatch(change.path))
+      ?? changes.find((change) => predicate(change) && fallbackMatch(change.path));
+    const workingHit = pick((change) => change.worktree !== "unmodified");
+    const stagedHit = pick((change) => change.index !== "unmodified");
     const hit = focusTarget === "staged" ? stagedHit : focusTarget === "working" ? workingHit : workingHit ?? stagedHit;
     if (hit === undefined) return;
     setSelected({ path: hit.path, target: focusTarget ?? (workingHit !== undefined ? "working" : "staged") });
@@ -411,7 +416,7 @@ export function GitStatusPanel({ client, workspaceId, focusPath, focusTarget, fo
         )}
       </div>
       {changes.map((change) => {
-        const name = splitDisplayPath(change.path).name;
+        const name = splitGitPath(change.path).name;
         const ftype = fileTypeOf(name);
         return (
         <div
