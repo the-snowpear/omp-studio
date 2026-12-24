@@ -42,8 +42,20 @@ const kinds = new Set([
   "gen.video",
   "gen.speech",
   "gen.transcribe",
+  "compare",
 ]);
-const ports = new Set(["prompt", "inputs", "firstFrame", "lastFrame", "references", "audio", "text", "result"]);
+const ports = new Set([
+  "prompt",
+  "inputs",
+  "firstFrame",
+  "lastFrame",
+  "references",
+  "audio",
+  "text",
+  "imageA",
+  "imageB",
+  "result",
+]);
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 const invalid = () =>
   new Error(hostText("画布格式无效或超出大小限制", "Invalid canvas document or size limit exceeded"));
@@ -72,7 +84,7 @@ function checkDocument(d: CanvasDocument) {
       nodes.has(n.id) ||
       !kinds.has(n.kind) ||
       ![n.x, n.y].every(Number.isFinite) ||
-      [n.w, n.h].some((v) => v !== undefined && !Number.isFinite(v)) ||
+      [n.w, n.h].some((v) => v !== undefined && (!Number.isFinite(v) || v <= 0)) ||
       (n.text !== undefined && !short(n.text, 20000)) ||
       (n.title !== undefined && !short(n.title, 200))
     )

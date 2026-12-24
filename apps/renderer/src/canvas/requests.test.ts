@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CanvasDocument, CanvasNode } from "@omp-studio/studio-protocol";
 import { buildMediaRequest } from "./requests";
 import { connectionError } from "./ports";
-import { consumers, portFor } from "./kinds";
+import { consumers, openCompareSlot, portFor } from "./kinds";
 
 const node = (id: string, kind: CanvasNode["kind"], fields: Partial<CanvasNode> = {}): CanvasNode => ({
   id,
@@ -97,5 +97,21 @@ describe("canvas generation inputs", () => {
         "firstFrame",
       ),
     ).toBe("canvas.cycle");
+  });
+
+  it("wires image compare cards only to image sources with one image per A/B slot", () => {
+    const doc = draft([node("a", "image"), node("b", "image"), node("txt", "text"), node("cmp", "compare")]);
+    expect(consumers("image")).toContain("compare");
+    expect(openCompareSlot(doc.edges, "cmp")).toBe("imageA");
+    expect(connectionError(doc, "a", "cmp", "imageA")).toBeUndefined();
+    expect(connectionError(doc, "txt", "cmp", "imageA")).toBe("canvas.portType");
+
+    const withA = { ...doc, edges: [{ id: "ea", source: "a", target: "cmp", targetPort: "imageA" as const }] };
+    expect(openCompareSlot(withA.edges, "cmp")).toBe("imageB");
+    expect(connectionError(withA, "b", "cmp", "imageA")).toBe("canvas.portLimit");
+    expect(connectionError(withA, "b", "cmp", "imageB")).toBeUndefined();
+
+    const full = { ...withA, edges: [...withA.edges, { id: "eb", source: "b", target: "cmp", targetPort: "imageB" as const }] };
+    expect(openCompareSlot(full.edges, "cmp")).toBeUndefined();
   });
 });

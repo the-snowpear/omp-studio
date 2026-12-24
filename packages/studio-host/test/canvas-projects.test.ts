@@ -317,3 +317,33 @@ test("canvas creation rolls back its workspace and directory when the document c
   assert.deepEqual(await store.list(), []);
   assert.deepEqual(await readdir(directory), []);
 });
+
+test("canvas documents persist compare nodes, imageA/imageB wires, and custom sizes while rejecting non-positive dimensions", async t => {
+  const { store } = await fixture(t);
+  const project = await store.create({ name: "Compare & Resize" });
+  const { document } = await store.read(project.projectId);
+  const valid: CanvasDocument = {
+    ...document,
+    nodes: [
+      { id: "a", kind: "image", artifactId: "art-a", x: 0, y: 0, w: 320, h: 240 },
+      { id: "b", kind: "image", artifactId: "art-b", x: 0, y: 300, w: 320, h: 240 },
+      { id: "cmp", kind: "compare", x: 420, y: 80, w: 520, h: 440, params: { mode: "curtain-x", split: 45, hoverFollow: true } },
+    ],
+    edges: [
+      { id: "ea", source: "a", target: "cmp", targetPort: "imageA" },
+      { id: "eb", source: "b", target: "cmp", targetPort: "imageB" },
+    ],
+  };
+  const saved = await store.save(project.projectId, valid, 0);
+  assert.equal(saved.revision, 1);
+  const reloaded = (await store.read(project.projectId)).document;
+  assert.deepEqual(reloaded.nodes, valid.nodes);
+  assert.deepEqual(reloaded.edges, valid.edges);
+
+  await assert.rejects(
+    store.save(project.projectId, { ...reloaded, nodes: [{ id: "bad", kind: "text", x: 0, y: 0, w: 0 }] }, 1),
+  );
+  await assert.rejects(
+    store.save(project.projectId, { ...reloaded, nodes: [{ id: "bad", kind: "text", x: 0, y: 0, h: -20 }] }, 1),
+  );
+});

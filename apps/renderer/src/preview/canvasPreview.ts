@@ -10,9 +10,14 @@ import { PREVIEW_MEDIA_INPUTS, getPreviewMediaDetails } from "./mediaWorkbenchPr
 import { PREVIEW_ARTIFACTS } from "./mediaPreview";
 import { previewMediaUrl } from "./mediaFixtureUrls";
 import clipUrl from "./assets/canvas-landscape.webm?url";
+import altImageUrl from "./assets/landscape.svg?url";
 
-export function canvasPreviewUrl(kind: string) {
-  return kind === "video" ? clipUrl : previewMediaUrl(kind);
+export function canvasPreviewUrl(kind: string, artifactId?: string) {
+  if (kind === "video") return clipUrl;
+  if (kind === "image" && artifactId && artifactId !== PREVIEW_MEDIA_INPUTS[1]?.artifactId) {
+    return altImageUrl;
+  }
+  return previewMediaUrl(kind);
 }
 
 const entries = new Map<string, { project: CanvasProject; document: CanvasDocument }>();

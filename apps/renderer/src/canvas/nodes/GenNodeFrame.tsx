@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Handle, Position } from "@xyflow/react";
 import {
   canvasRunActive as activeRun,
@@ -25,7 +25,7 @@ import { inputs } from "../ports";
 import { buildMediaRequest } from "../requests";
 import { reconcileJob } from "../jobs";
 import type { CanvasMedia } from "../useCanvasSession";
-import { BufferContext, DraftText } from "./NodeFields";
+import { ActionsContext, BufferContext, DraftText } from "./NodeFields";
 
 type Generation = {
   media: CanvasMedia | undefined;
@@ -116,7 +116,9 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
   const { t, resolvedLanguage } = useI18n(),
     { preview } = usePreviewMode();
   const buffer = useContext(BufferContext)!,
-    gen = useContext(GenerationContext)!;
+    gen = useContext(GenerationContext)!,
+    actions = useContext(ActionsContext);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const doc = useSyncExternalStore(buffer.subscribe, buffer.get);
   const saveStatus = useSyncExternalStore(buffer.subscribeStatus, buffer.getStatus);
   const wire = useWireSource();
@@ -176,6 +178,33 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
       setReview(undefined);
     }
   }
+  const actionRef = useRef(action);
+  actionRef.current = action;
+  const builtRef = useRef(built);
+  builtRef.current = built;
+  const canRun = !busy && !reason && !pending && !canResume && "request" in built;
+
+  useEffect(() => {
+    if (!actions?.registerGen) return;
+    actions.registerGen(item.id, {
+      run: () => {
+        if ("request" in builtRef.current) setReview(builtRef.current.request);
+      },
+      cancel: () => void actionRef.current("cancel"),
+      resume: () => void actionRef.current("resume"),
+      closeJob: () => void actionRef.current("close"),
+      toggleParams: () => {
+        const el = detailsRef.current;
+        if (el) el.open = !el.open;
+      },
+      canRun,
+      get paramsOpen() {
+        return !!detailsRef.current?.open;
+      },
+    });
+    return () => actions.registerGen?.(item.id, null);
+  }, [actions, item.id, canRun]);
+
   const fields = fieldNames[type].filter((k) =>
     (
       choice?.parameters ??
@@ -286,7 +315,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
           />
         )}
         {fields.length > 0 && (
-          <details className="cnv-params">
+          <details ref={detailsRef} className="cnv-params">
             <summary data-marker="none">
               <Icon name="sliders" extra="sm" />
               {t("canvas.parameters")}
@@ -438,7 +467,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
                 return (
                   <span key={id} style={{ "--k": KIND[n?.kind ?? "image"].hue } as CSSProperties}>
                     {n?.kind === "image" ? (
-                      <img alt="" src={preview ? canvasPreviewUrl("image") : artifactUrl(id)} />
+                      <img alt="" src={preview ? canvasPreviewUrl("image", id) : artifactUrl(id)} />
                     ) : (
                       <Icon name={KIND[n?.kind ?? "image"].icon} extra="sm" />
                     )}

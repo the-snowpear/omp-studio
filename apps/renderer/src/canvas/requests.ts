@@ -34,6 +34,21 @@ function edgeIndex(edges: CanvasDocument["edges"]): ReadonlyMap<string, readonly
   return index;
 }
 
+export function compiledPrompt(node: CanvasNode, doc: CanvasDocument): string {
+  const port: "prompt" | "text" = node.kind === "gen.speech" ? "text" : "prompt";
+  const sources = nodeIndex(doc.nodes);
+  const incoming = edgeIndex(doc.edges).get(node.id) ?? [];
+  const upstream = incoming
+    .filter((e) => e.targetPort === port)
+    .flatMap((e) => sources.get(e.source) ?? [])
+    .sort((a, b) => a.y - b.y)
+    .map((n) => n.text);
+  return [...upstream, node.params?.[port]]
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .join("\n\n")
+    .trim();
+}
+
 export function buildMediaRequest(
   node: CanvasNode,
   doc: CanvasDocument,
@@ -43,23 +58,14 @@ export function buildMediaRequest(
   const upstream = (port: CanvasPort) =>
     incoming.filter((e) => e.targetPort === port).flatMap((e) => sources.get(e.source) ?? []);
   const p = node.params ?? {};
-  const text = (port: "prompt" | "text") =>
-    [
-      ...upstream(port)
-        .sort((a, b) => a.y - b.y)
-        .map((n) => n.text),
-      p[port],
-    ]
-      .filter((v) => typeof v === "string" && v.trim())
-      .join("\n\n")
-      .trim();
+  const text = () => compiledPrompt(node, doc);
   const ids = (port: CanvasPort) => upstream(port).flatMap((n) => (n.artifactId ? [n.artifactId] : []));
   const fields = (...keys: string[]) =>
     Object.fromEntries(keys.filter((k) => p[k] !== undefined && p[k] !== "").map((k) => [k, p[k]]));
   const model = node.model ? { model: node.model } : {};
   switch (node.kind) {
     case "gen.image": {
-      const prompt = text("prompt"),
+      const prompt = text(),
         inputArtifacts = ids("inputs");
       return prompt
         ? {
@@ -75,7 +81,7 @@ export function buildMediaRequest(
     }
     case "gen.video": {
       if (!node.model) return { error: "canvas.needModel" };
-      const prompt = text("prompt"),
+      const prompt = text(),
         firstFrame = ids("firstFrame")[0],
         lastFrame = ids("lastFrame")[0];
       const references = upstream("references").flatMap((n) =>
@@ -94,7 +100,7 @@ export function buildMediaRequest(
       };
     }
     case "gen.speech": {
-      const value = text("text");
+      const value = text();
       return value
         ? {
             request: {

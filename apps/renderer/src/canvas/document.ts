@@ -7,6 +7,7 @@ import {
   type CanvasNodeKind,
   type CanvasProject,
 } from "@omp-studio/studio-protocol";
+import { NODE_BOUNDS } from "./sizing";
 import type { CanvasRepository } from "./useCanvasProjects";
 
 export type FlowNode = Node<{ item: CanvasNode }, "item">;
@@ -15,7 +16,7 @@ export type FlowNode = Node<{ item: CanvasNode }, "item">;
 export type FlowEdgeData = { from: CanvasNodeKind; to: CanvasNodeKind; live: boolean; result: boolean };
 export type FlowEdge = Edge<FlowEdgeData, "flow">;
 export function defaultWidth(kind: CanvasNodeKind) {
-  return kind.startsWith("gen.") ? 304 : kind === "audio" ? 280 : kind === "text" ? 248 : 260;
+  return NODE_BOUNDS[kind].defaultWidth;
 }
 export function toFlow(doc: CanvasDocument): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const kinds = new Map(doc.nodes.map((n) => [n.id, n]));
@@ -25,10 +26,8 @@ export function toFlow(doc: CanvasDocument): { nodes: FlowNode[]; edges: FlowEdg
       type: "item",
       data: { item },
       position: { x: item.x, y: item.y },
-      style: {
-        width: item.w ?? defaultWidth(item.kind),
-        ...(item.h ? { height: item.h } : {}),
-      },
+      width: item.w ?? defaultWidth(item.kind),
+      ...(item.h !== undefined ? { height: item.h } : {}),
     })),
     edges: doc.edges.map((e) => {
       const target = kinds.get(e.target);

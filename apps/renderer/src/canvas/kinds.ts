@@ -1,7 +1,7 @@
-import type { CanvasGenKind, CanvasNodeKind, CanvasPort } from "@omp-studio/studio-protocol";
+import type { CanvasEdge, CanvasGenKind, CanvasNodeKind, CanvasPort } from "@omp-studio/studio-protocol";
 import type { IconName } from "../icons";
-import { ACCEPTS, inputs } from "./ports";
-export { ACCEPTS } from "./ports";
+import { ACCEPTS, inputs, type CanvasInputKind } from "./ports";
+export { ACCEPTS, type CanvasInputKind } from "./ports";
 
 /** One row per node kind: what it is called, how it is drawn, and its hue. The
  *  hue is a CSS colour expression; nodes, ports, wires and the add palette all
@@ -18,20 +18,42 @@ export const KIND: Record<
   "gen.video": { label: "genVideo", hint: "hintGenVideo", icon: "gen-video", hue: "var(--tint-rose)", gen: true },
   "gen.speech": { label: "speech", hint: "hintSpeech", icon: "speaker", hue: "var(--tint-green)", gen: true },
   "gen.transcribe": { label: "transcribe", hint: "hintTranscribe", icon: "transcribe", hue: "var(--tint-blue)", gen: true },
+  compare: { label: "compare", hint: "hintCompare", icon: "columns", hue: "var(--tint-indigo)", gen: false },
 };
 
 export const GEN_KINDS: readonly CanvasGenKind[] = ["gen.image", "gen.video", "gen.speech", "gen.transcribe"];
+export const INPUT_KINDS: readonly CanvasInputKind[] = [...GEN_KINDS, "compare"];
 
 export const isGen = (kind: CanvasNodeKind): kind is CanvasGenKind => kind.startsWith("gen.");
+export const isCompare = (kind: CanvasNodeKind): kind is "compare" => kind === "compare";
+export const hasInputs = (kind: CanvasNodeKind): kind is CanvasInputKind => isGen(kind) || kind === "compare";
 
-/** The first port of `target` that takes a `source` node, if any. */
-export function portFor(target: CanvasNodeKind, source: CanvasNodeKind): CanvasPort | undefined {
-  return isGen(target) ? inputs[target].find((port) => ACCEPTS[port].includes(source)) : undefined;
+/** The first port of `target` that takes a `source` node, if any. For a compare
+ *  card with existing edges, prefers whichever A/B slot is still open. */
+export function portFor(
+  target: CanvasNodeKind,
+  source: CanvasNodeKind,
+  occupiedPorts?: ReadonlySet<CanvasPort>,
+): CanvasPort | undefined {
+  if (!hasInputs(target)) return undefined;
+  const matching = inputs[target].filter((port) => ACCEPTS[port].includes(source));
+  if (occupiedPorts?.size) {
+    const free = matching.find((port) => !occupiedPorts.has(port));
+    if (free) return free;
+  }
+  return matching[0];
 }
 
-/** Generators a node of this kind can feed, in palette order. */
-export function consumers(source: CanvasNodeKind): CanvasGenKind[] {
-  return GEN_KINDS.filter((kind) => portFor(kind, source));
+export function openCompareSlot(edges: readonly CanvasEdge[], compareNodeId: string): "imageA" | "imageB" | undefined {
+  const taken = new Set(edges.filter((e) => e.target === compareNodeId).map((e) => e.targetPort));
+  if (!taken.has("imageA")) return "imageA";
+  if (!taken.has("imageB")) return "imageB";
+  return undefined;
+}
+
+/** Nodes with inputs that a node of this kind can feed, in palette order. */
+export function consumers(source: CanvasNodeKind): CanvasInputKind[] {
+  return INPUT_KINDS.filter((kind) => portFor(kind, source));
 }
 
 /** Node kinds that can fill this port, for a wire pulled backwards out of it. */

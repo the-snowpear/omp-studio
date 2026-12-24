@@ -50,6 +50,7 @@ export function QuickAdd({
       node("gen.speech", "make"),
       node("gen.transcribe", "make"),
       node("text", "bring"),
+      node("compare", "bring"),
       { id: "library", group: "bring", label: t("canvas.library"), hint: t("canvas.hintLibrary"), icon: "layers", hue: "var(--tint-indigo)" },
       { id: "import", group: "bring", label: t("canvas.import"), hint: t("canvas.hintImport"), icon: "folder-open", hue: "var(--tint-cyan)" },
       { id: "record", group: "bring", label: t("canvas.record"), hint: t("canvas.hintRecord"), icon: "mic", hue: "var(--tint-teal)" },

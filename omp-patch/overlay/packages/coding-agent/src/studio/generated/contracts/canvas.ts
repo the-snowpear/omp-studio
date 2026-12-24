@@ -5,10 +5,22 @@ export type CanvasAssetKind = "image" | "video" | "audio";
 
 export type CanvasGenKind = "gen.image" | "gen.video" | "gen.speech" | "gen.transcribe";
 
-export type CanvasNodeKind = CanvasAssetKind | "text" | CanvasGenKind;
+export type CanvasToolKind = "compare";
+
+export type CanvasNodeKind = CanvasAssetKind | "text" | CanvasGenKind | CanvasToolKind;
 
 /** 输入端口；"result" 表示生成节点 → 结果节点的派生连线，不参与请求构造 */
-export type CanvasPort = "prompt" | "inputs" | "firstFrame" | "lastFrame" | "references" | "audio" | "text" | "result";
+export type CanvasPort =
+	| "prompt"
+	| "inputs"
+	| "firstFrame"
+	| "lastFrame"
+	| "references"
+	| "audio"
+	| "text"
+	| "imageA"
+	| "imageB"
+	| "result";
 
 export interface CanvasRunState {
 	readonly jobId: string;

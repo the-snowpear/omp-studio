@@ -40,7 +40,18 @@ vi.mock("./nodes/CanvasNodeView", async () => {
     KindTile: () => null,
     CanvasNodeView: ({ data: { item } }: { data: { item: CanvasNode } }) => {
       const actions = useContext(ActionsContext)!;
-      return <button onClick={() => actions.extend(item.id, "gen.image")}>Extend {item.id}</button>;
+      return (
+        <div>
+          <button onClick={() => actions.extend(item.id, "gen.image")}>Extend {item.id}</button>
+          <button onClick={() => actions.previewResize(item.id, { x: item.x, y: item.y, w: 420, h: 360, setsH: true })}>
+            PreviewResize {item.id}
+          </button>
+          <button onClick={() => actions.commitResize(item.id, { x: item.x, y: item.y, w: 420, h: 360, setsW: true, setsH: true })}>
+            CommitResize {item.id}
+          </button>
+          <button onClick={() => actions.cancelResize(item.id)}>CancelResize {item.id}</button>
+        </div>
+      );
     },
   };
 });
@@ -181,4 +192,79 @@ it("aborts pending imports and ignores late upload completion after switching aw
   expect(uploadMediaBlob).toHaveBeenCalledTimes(1);
   expect(repo.save).not.toHaveBeenCalled();
   expect(saved().nodes).toEqual(initial.nodes);
+});
+
+it("previews node resizing without saving, commits once, and clears height cleanly on undo", async () => {
+  const initial = document(), { repo, saved } = repository(initial);
+  mount(initial, repo);
+
+  fireEvent.click(screen.getByRole("button", { name: "PreviewResize note" }));
+  await autosave();
+  expect(repo.save).not.toHaveBeenCalled();
+  expect(flowProps.nodes![0]).toMatchObject({ width: 420, height: 360, resizing: true });
+
+  fireEvent.click(screen.getByRole("button", { name: "CancelResize note" }));
+  await autosave();
+  expect(repo.save).not.toHaveBeenCalled();
+  expect(flowProps.nodes![0]!.height).toBeUndefined();
+
+  fireEvent.click(screen.getByRole("button", { name: "PreviewResize note" }));
+  fireEvent.click(screen.getByRole("button", { name: "CommitResize note" }));
+  await autosave();
+  expect(repo.save).toHaveBeenCalledTimes(1);
+  expect(saved().nodes[0]).toMatchObject({ w: 420, h: 360 });
+
+  fireEvent.keyDown(editor(), { key: "z", ctrlKey: true });
+  await autosave();
+  expect(saved().nodes[0]!.w).toBeUndefined();
+  expect(saved().nodes[0]!.h).toBeUndefined();
+  expect(flowProps.nodes![0]!.height).toBeUndefined();
+});
+
+it("offers tailored context menus for cards, multi-selection image compare, and empty pane actions", async () => {
+  const imgA: CanvasNode = { id: "img-a", kind: "image", artifactId: "a", name: "a.png", x: 0, y: 0 };
+  const imgB: CanvasNode = { id: "img-b", kind: "image", artifactId: "b", name: "b.png", x: 0, y: 320 };
+  const multiText: CanvasNode = { id: "txt", kind: "text", text: "First scene\n\nSecond scene", x: 300, y: 0 };
+  const initial = document([imgA, imgB, multiText]);
+  const { repo, saved } = repository(initial);
+  mount(initial, repo);
+
+  // Multi-select the two images and open selection context menu -> one-click compare card wired to A & B.
+  act(() => flowProps.onSelectionContextMenu!(
+    { preventDefault: vi.fn(), clientX: 120, clientY: 120 } as unknown as React.MouseEvent,
+    [flowProps.nodes![0]!, flowProps.nodes![1]!],
+  ));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Compare selected 2 images" }));
+  await autosave();
+  const cmp = saved().nodes.find((n) => n.kind === "compare")!;
+  expect(cmp).toBeDefined();
+  expect(saved().edges).toEqual(expect.arrayContaining([
+    expect.objectContaining({ source: "img-a", target: cmp.id, targetPort: "imageA" }),
+    expect.objectContaining({ source: "img-b", target: cmp.id, targetPort: "imageB" }),
+  ]));
+
+  // Right-click text card -> split by blank lines into two cards.
+  act(() => flowProps.onNodeContextMenu!(
+    { preventDefault: vi.fn(), clientX: 200, clientY: 200, target: window.document.body } as unknown as React.MouseEvent,
+    flowProps.nodes!.find((n) => n.id === "txt")!,
+  ));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Split by blank lines" }));
+  await autosave();
+  const texts = saved().nodes.filter((n) => n.kind === "text");
+  expect(texts.map((n) => n.text)).toEqual(["First scene", "Second scene"]);
+});
+
+it("copies selected nodes and their internal wires with Ctrl+C and pastes with Ctrl+V", async () => {
+  const gen: CanvasNode = { id: "gen", kind: "gen.image", x: 360, y: 0, w: 400 };
+  const initial = document([note, gen], [{ id: "e1", source: "note", target: "gen", targetPort: "prompt" }]);
+  const { repo, saved } = repository(initial);
+  mount(initial, repo);
+
+  fireEvent.keyDown(editor(), { key: "a", ctrlKey: true });
+  fireEvent.keyDown(editor(), { key: "c", ctrlKey: true });
+  fireEvent.keyDown(editor(), { key: "v", ctrlKey: true });
+  await autosave();
+  expect(saved().nodes.length).toBe(4);
+  expect(saved().edges.length).toBe(2);
+  expect(saved().nodes.filter((n) => n.kind === "gen.image").map((n) => n.w)).toEqual([400, 400]);
 });

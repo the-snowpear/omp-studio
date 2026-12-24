@@ -1,17 +1,18 @@
-import { memo, useContext, useRef, useState, type CSSProperties } from "react";
+import { memo, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Handle, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
 import type { CanvasNode, CanvasNodeKind } from "@omp-studio/studio-protocol";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { usePreviewMode } from "../../preview/PreviewContext";
 import { hostErrorMessage } from "../../hostError";
-import { canvasPreviewUrl } from "../../preview/canvasPreview";
-import { artifactUrl } from "../../media/artifactUrl";
 import type { FlowNode } from "../document";
-import { KIND, consumers, isGen, waveform } from "../kinds";
+import { KIND, consumers, hasInputs, isCompare, isGen, waveform } from "../kinds";
 import { useWireSource } from "../CanvasEdge";
+import { captureVideoFrameFile, nodeMediaUrl } from "../mediaClipboard";
+import { CardResizer, type LiveResize } from "./CardResizer";
+import { CompareNodeFrame } from "./CompareNodeFrame";
 import { GenNodeFrame } from "./GenNodeFrame";
-import { ActionsContext, BufferContext, DraftText } from "./NodeFields";
+import { ActionsContext, BufferContext, DraftText, nodeTitle } from "./NodeFields";
 
 /** The coloured square that names a node's kind, on cards, menus and the palette. */
 export function KindTile({ kind, size = "md" }: { kind: CanvasNodeKind; size?: "sm" | "md" | "lg" }) {
@@ -26,44 +27,66 @@ export const CanvasNodeView = memo(function CanvasNodeView({ data: { item }, sel
   const { t } = useI18n();
   const label = t(`canvas.${KIND[item.kind].label}`);
   const wire = useWireSource();
+  const cardRef = useRef<HTMLElement>(null);
+  const [liveResize, setLiveResize] = useState<LiveResize | null>(null);
+  const [naturalRatio, setNaturalRatio] = useState<number | undefined>(undefined);
+
   /* While a wire is being pulled, cards that could take it stay lit and the
      rest step back, so the eligible targets read at a glance. */
   const wireState = !wire
     ? undefined
     : wire.node === item.id
       ? "source"
-      : wire.handle === "source" && isGen(item.kind) && consumers(wire.kind).includes(item.kind)
+      : wire.handle === "source" && hasInputs(item.kind) && consumers(wire.kind).includes(item.kind)
         ? "eligible"
-        : wire.handle === "target" && !isGen(item.kind)
+        : wire.handle === "target" && !hasInputs(item.kind)
           ? "eligible"
           : "muted";
+  const hasFixedH = item.h !== undefined || !!liveResize?.setsH;
+  const hasResizedW = item.w !== undefined || liveResize !== null;
   return (
     <article
+      ref={cardRef}
       className="cnv-node"
       data-kind={item.kind}
       data-family={isGen(item.kind) ? "gen" : item.kind}
       data-wire={wireState}
+      data-fixed-h={hasFixedH || undefined}
+      data-resized-w={hasResizedW || undefined}
+      data-resizing={liveResize ? true : undefined}
       style={{ "--k": KIND[item.kind].hue } as CSSProperties}
     >
+      <CardResizer
+        item={item}
+        cardRef={cardRef}
+        disabled={!!wire}
+        aspectRatio={naturalRatio}
+        live={liveResize}
+        onLive={setLiveResize}
+      />
       {isGen(item.kind) ? (
         <GenNodeFrame item={item} />
+      ) : isCompare(item.kind) ? (
+        <CompareNodeFrame item={item} />
       ) : item.kind === "text" ? (
         <TextCard item={item} label={label} />
       ) : item.kind === "audio" ? (
         <AudioCard item={item} label={label} />
       ) : (
-        <MediaCard item={item} label={label} selected={selected} />
+        <MediaCard item={item} label={label} selected={selected} onAspect={setNaturalRatio} />
       )}
-      {!isGen(item.kind) && (
+      {!hasInputs(item.kind) && (
         <Handle type="target" position={Position.Left} id="result" isConnectable={false} className="cnv-result-handle" />
       )}
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="out"
-        className="cnv-port-out"
-        isConnectable={!isGen(item.kind)}
-      />
+      {!isCompare(item.kind) && (
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="out"
+          className="cnv-port-out"
+          isConnectable={!isGen(item.kind)}
+        />
+      )}
       <QuickBar item={item} />
     </article>
   );
@@ -71,27 +94,53 @@ export const CanvasNodeView = memo(function CanvasNodeView({ data: { item }, sel
 
 function useMediaUrl(item: CanvasNode) {
   const { preview } = usePreviewMode();
-  return item.artifactId ? (preview ? canvasPreviewUrl(item.kind) : artifactUrl(item.artifactId)) : undefined;
+  return nodeMediaUrl(item.kind, item.artifactId, preview);
 }
 
 function CardHead({ item, label, meta }: { item: CanvasNode; label: string; meta?: string | undefined }) {
   return (
     <header className="cnv-card-head">
       <KindTile kind={item.kind} size="sm" />
-      <b>{item.title ?? label}</b>
+      <b>{nodeTitle(item, label)}</b>
       {meta && <small>{meta}</small>}
     </header>
   );
 }
 
-function MediaCard({ item, label, selected }: { item: CanvasNode; label: string; selected: boolean }) {
+function MediaCard({
+  item,
+  label,
+  selected,
+  onAspect,
+}: {
+  item: CanvasNode;
+  label: string;
+  selected: boolean;
+  onAspect(ratio: number | undefined): void;
+}) {
   const url = useMediaUrl(item);
+  const actions = useContext(ActionsContext);
   const [size, setSize] = useState("");
   const video = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (item.kind !== "video" || !actions?.registerVideo) return;
+    actions.registerVideo(item.id, {
+      captureFrame: () => (video.current ? captureVideoFrameFile(video.current, item.name ?? "video") : Promise.resolve(null)),
+    });
+    return () => actions.registerVideo?.(item.id, null);
+  }, [item.id, item.kind, item.name, actions]);
+
   return (
     <div className="cnv-media">
       <CardHead item={item} label={label} meta={size} />
-      <div className="cnv-frame">
+      <div
+        className="cnv-frame"
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          actions?.inspect(item.id);
+        }}
+      >
         {item.kind === "image" ? (
           <img
             src={url}
@@ -99,7 +148,14 @@ function MediaCard({ item, label, selected }: { item: CanvasNode; label: string;
             loading="lazy"
             decoding="async"
             draggable={false}
-            onLoad={(e) => setSize(`${e.currentTarget.naturalWidth}×${e.currentTarget.naturalHeight}`)}
+            onLoad={(e) => {
+              const nw = e.currentTarget.naturalWidth;
+              const nh = e.currentTarget.naturalHeight;
+              if (nw > 0 && nh > 0) {
+                setSize(`${nw}×${nh}`);
+                onAspect(nw / nh);
+              }
+            }}
           />
         ) : (
           /* Hovering previews the clip silently, the way a contact sheet would;
@@ -114,8 +170,10 @@ function MediaCard({ item, label, selected }: { item: CanvasNode; label: string;
             playsInline
             controls={selected}
             onLoadedMetadata={(e) => {
-              const d = e.currentTarget.duration;
+              const el = e.currentTarget;
+              const d = el.duration;
               if (Number.isFinite(d)) setSize(`${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, "0")}`);
+              if (el.videoWidth > 0 && el.videoHeight > 0) onAspect(el.videoWidth / el.videoHeight);
             }}
             onPointerEnter={() => {
               if (!selected) void video.current?.play().catch(() => {});
@@ -281,13 +339,15 @@ function TextCard({ item, label }: { item: CanvasNode; label: string }) {
   );
 }
 
-/** Floating actions over the one selected card: extend it into a generator
- *  that takes it as input (wired up and placed to its right), duplicate, remove. */
+/** Floating actions over the one selected card: extend it into a consumer
+ *  (wired up and placed to its right), inspect, reset custom size, duplicate, remove. */
 function QuickBar({ item }: { item: CanvasNode }) {
   const { t } = useI18n();
   const actions = useContext(ActionsContext);
   if (!actions) return null;
-  const next = isGen(item.kind) ? [] : consumers(item.kind);
+  const next = hasInputs(item.kind) ? [] : consumers(item.kind);
+  const canInspect = item.kind === "image" || item.kind === "video" || item.kind === "compare";
+  const hasCustomSize = item.w !== undefined || item.h !== undefined;
   // No isVisible: React Flow shows it only while this is the one selected node.
   return (
     <NodeToolbar position={Position.Top} offset={12} className="cnv-quickbar">
@@ -304,6 +364,26 @@ function QuickBar({ item }: { item: CanvasNode }) {
         </button>
       ))}
       {next.length > 0 && <i aria-hidden="true" />}
+      {canInspect && (
+        <button
+          type="button"
+          aria-label={t("canvas.inspectFullscreen")}
+          data-tip={t("canvas.inspectFullscreen")}
+          onClick={() => actions.inspect(item.id)}
+        >
+          <Icon name="maximize" extra="sm" />
+        </button>
+      )}
+      {hasCustomSize && (
+        <button
+          type="button"
+          aria-label={t("canvas.resetSize")}
+          data-tip={t("canvas.resetSize")}
+          onClick={() => actions.resetSize(item.id, "both")}
+        >
+          <Icon name="restore" extra="sm" />
+        </button>
+      )}
       <button
         type="button"
         aria-label={t("canvas.duplicate")}

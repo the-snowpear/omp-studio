@@ -1,10 +1,13 @@
 import type { CanvasDocument, CanvasGenKind, CanvasNodeKind, CanvasPort } from "@omp-studio/studio-protocol";
 
-export const inputs: Record<CanvasGenKind, readonly CanvasPort[]> = {
+export type CanvasInputKind = CanvasGenKind | "compare";
+
+export const inputs: Record<CanvasInputKind, readonly CanvasPort[]> = {
   "gen.image": ["prompt", "inputs"],
   "gen.video": ["prompt", "firstFrame", "lastFrame", "references"],
   "gen.speech": ["text"],
   "gen.transcribe": ["audio"],
+  compare: ["imageA", "imageB"],
 };
 export const ACCEPTS: Record<CanvasPort, readonly CanvasNodeKind[]> = {
   prompt: ["text"],
@@ -14,6 +17,8 @@ export const ACCEPTS: Record<CanvasPort, readonly CanvasNodeKind[]> = {
   lastFrame: ["image"],
   references: ["image", "video", "audio"],
   audio: ["audio"],
+  imageA: ["image"],
+  imageB: ["image"],
   result: [],
 };
 export function connectionError(doc: CanvasDocument, source: string, target: string, port: CanvasPort | null) {
@@ -23,7 +28,7 @@ export function connectionError(doc: CanvasDocument, source: string, target: str
     !port ||
     !from ||
     !to ||
-    !inputs[to.kind as CanvasGenKind]?.includes(port) ||
+    !inputs[to.kind as CanvasInputKind]?.includes(port) ||
     !ACCEPTS[port]?.includes(from.kind)
   )
     return "canvas.portType";
@@ -31,7 +36,7 @@ export function connectionError(doc: CanvasDocument, source: string, target: str
   const same = existing.filter((e) => e.targetPort === port);
   if (
     same.some((e) => e.source === source) ||
-    (["audio", "firstFrame", "lastFrame"].includes(port) && same.length) ||
+    (["audio", "firstFrame", "lastFrame", "imageA", "imageB"].includes(port) && same.length) ||
     (port === "inputs" && same.length >= 8) ||
     (["references", "firstFrame", "lastFrame"].includes(port) &&
       existing.filter((e) => ["references", "firstFrame", "lastFrame"].includes(e.targetPort)).length >= 8)
