@@ -26,6 +26,8 @@ Public documentation for OMP Studio.
 | [dictation.md](dictation.md) | 工作台与 BTW 语音输入、原生模式、麦克风配置和内存恢复 |
 | [btw.md](btw.md) | BTW 原生功能对齐、话题历史、图片、子代理与快捷键 |
 | [fonts.md](fonts.md) | Independent interface, terminal and output font preferences |
+| [releases/v0.2.22.md](releases/v0.2.22.md) | 0.2.22 无限画布缩放/对比卡/右键菜单/剪贴板直贴、背景透出与 Git 特殊路径修复及平台下载 |
+| [reviews/v0.2.22-release-review.md](reviews/v0.2.22-release-review.md) | 0.2.22 发布审查、Runtime `19.8.2-studio.4` 补丁升级与门禁验收记录 |
 | [releases/v0.2.21.md](releases/v0.2.21.md) | 0.2.21 文件编辑与冲突比较、选区加入对话、长消息阅读及平台下载 |
 | [reviews/v0.2.21-release-review.md](reviews/v0.2.21-release-review.md) | 0.2.21 发布审查、隔离临时目录后的验证结果与验收范围 |
 | [releases/v0.2.20.md](releases/v0.2.20.md) | 0.2.20 OMP 19.8.2、Electron 45.8.2、Precise/Aside/音频/Wrapped、WSL 文件操作与平台下载 |

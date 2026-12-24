@@ -5,10 +5,24 @@ All notable changes to OMP Studio are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.22] - 2026-12-25
+
+### Added
+
+- 无限画布支持 8 方向自由缩放卡片（拖拽四角按住 `Shift` 保持比例、`Esc` 取消、双击边角或通过工具条/右键菜单重置）、新增图片对比卡（支持横向/纵向卷帘、并排、上下、叠加混合、像素差异与导出对比 PNG）以及覆盖画布、单卡、多选和连线的分级右键菜单（含对齐分布、自动排版、视频截帧、提示词提取与跨卡复制参数）。
+  Added 8-direction card resizing in Infinite Canvas (hold `Shift` on corners to lock aspect ratio, `Esc` to cancel, double-click or menu to reset), an Image Compare card (horizontal/vertical curtain, side-by-side, stacked, overlay blend, pixel diff, and PNG snapshot export), and tailored context menus for the pane, single cards, multi-selections and edges (alignment, distribution, auto-arrange, video frame capture, prompt extraction and parameter copy).
+- 无限画布支持直接粘贴系统剪贴板中的截图、本地复制的图片/视频/音频/文本文件以及纯文本生成对应卡片；在文本框编辑时粘贴媒体会自动在旁创建媒体卡片。
+  Added direct OS clipboard pasting in Infinite Canvas for screenshots, copied local image/video/audio/text files and plain text; pasting media while editing a text card spawns a media card beside it.
+
+### Changed
+
+- 因画布协议镜像同步更新，内置 Runtime 补丁集递增至 `19.8.2-studio.4`（上游 OMP 仍固定于 `19.8.2` / `e3b95344b3f24c7bbe42c9e482b05419cd337a00`），并在工具链测试中补齐 `series.json` 摘要漂移拦截。
+  Advanced the bundled Runtime patchset to `19.8.2-studio.4` after syncing the Canvas protocol mirror (upstream OMP remains pinned at `19.8.2` / `e3b95344b3f24c7bbe42c9e482b05419cd337a00`) and added a tooling test guarding `series.json` digest drift.
 
 ### Fixed
 
+- 修复 Git 提交历史、差异补丁与分支冲突统计对中文及特殊字符文件名的路径处理问题，并在签名提交配置或带注释标签下保持历史读取稳定（[#134](https://github.com/the-snowpear/omp-studio/issues/134)）。
+  Preserved non-ASCII and special Git filenames across commit history, diff headers and blocked-switch line stats, and kept history reads intact under `log.showSignature=true` or annotated tags ([#134](https://github.com/the-snowpear/omp-studio/issues/134)).
 - 修复启用背景（预设、图片或视频）后，持久工作台外壳、顶栏与二级页面遮挡背景层或层级透明度不一致的问题，并隐藏被画布前景对话覆盖的低层窗口以避免透视重影（[#128](https://github.com/the-snowpear/omp-studio/pull/128)）。
   Fixed enabled backgrounds (presets, images or videos) being obscured by opaque containers or mismatched shell translucency across the persistent workspace shell, top bar, navigation rail, secondary pages and maximized conversations, and hid occluded lower windows behind layered canvas conversations to prevent bleed-through ([#128](https://github.com/the-snowpear/omp-studio/pull/128)).
 

@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.21** Select code in a file and press **Ctrl / Cmd + Shift + L** to add it to a chat draft. Compare your edits with the latest copy on disk before saving. Long messages now fold and remember where you were reading when you switch chats. [Release notes](docs/releases/v0.2.21.md)
+> **0.2.22** Infinite Canvas adds 8-direction card resizing, an image compare card, tailored context menus and direct OS clipboard pasting for media and text. Also fixes backdrop visibility and occluded window bleed-through, plus non-ASCII and special filenames in Git history and diffs. [Release notes](docs/releases/v0.2.22.md)
 >
 > Screenshots use this version’s app components with isolated demo data. Accounts, model names and usage figures are examples. Bring your own model accounts; no provider keys are bundled.
 
