@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ConversationWorkspaceStore } from "../conversationWorkspace/store";
 import { DockStore, toolWindowMinimum } from "./store";
 import { snapCells, snapDividers, resizeSnapTree, windowSnapHit, SNAP_TEMPLATES, snapTemplateFits, snapTree } from "./snap";
+import { isWindowOccludedBy } from "./windowOrder";
 
 afterEach(() => window.dispatchEvent(new Event("pagehide")));
 
@@ -310,5 +311,14 @@ describe("unified workbench windows", () => {
     expect(restoredDock.getSnapshot().layout.floats.find(value => value.id === group.id)?.rect).toEqual(rect);
     restored.manager.float(id);
     expect(restoredDock.getSnapshot().layout.floats.find(value => value.id === group.id)?.rect).toEqual(rect);
+  });
+  it("treats only lower-ranked registered windows as occluded by a layered canvas view", () => {
+    const order = ["conversation:lower", "tool:doc:t1", "conversation:max", "conversation:above"];
+    expect(isWindowOccludedBy(order, "conversation:max", "conversation:lower")).toBe(true);
+    expect(isWindowOccludedBy(order, "conversation:max", "tool:doc:t1")).toBe(true);
+    expect(isWindowOccludedBy(order, "conversation:max", "conversation:max")).toBe(false);
+    expect(isWindowOccludedBy(order, "conversation:max", "conversation:above")).toBe(false);
+    expect(isWindowOccludedBy(order, "conversation:max", "tool:doc:unregistered")).toBe(false);
+    expect(isWindowOccludedBy(order, null, "conversation:lower")).toBe(false);
   });
 });

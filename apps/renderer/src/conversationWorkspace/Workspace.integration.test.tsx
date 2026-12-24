@@ -1445,11 +1445,29 @@ describe("conversation windows", () => {
     expect(after[0]! - before[0]!).toBe(-(after[1]! - before[1]!));
     expect(after).not.toEqual(before);
     const a = mainBody.closest<HTMLElement>(".dock-conversation-window")!;
+    const b = frames.find(frame => frame !== a)!;
     const previousWidth = a.style.width;
     fireEvent.click(within(a).getByRole("button", { name: "Maximize window" }));
     await waitFor(() => expect(mainBody.closest(".cw-main-conversation.is-maximized")).not.toBeNull());
+    // The covered sibling and partition divider stay out of paint/focus while the maximized view covers the canvas.
+    expect(b.hidden).toBe(true);
+    expect(b.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByRole("separator", { name: "Resize window partitions" })).toBeNull();
+    // Raising the sibling via its window tab reveals it above the maximized view without losing state.
+    const tabs = within(screen.getByRole("tablist", { name: "Window tabs" })).getAllByRole("tab");
+    const tabForB = tabs.find(tab => tab.getAttribute("aria-selected") !== "true")!;
+    const tabForA = tabs.find(tab => tab.getAttribute("aria-selected") === "true")!;
+    fireEvent.click(tabForB);
+    await waitFor(() => expect(b.hidden).toBe(false));
+    expect(b.hasAttribute("inert")).toBe(false);
+    fireEvent.click(tabForA);
+    await waitFor(() => expect(b.hidden).toBe(true));
+    expect(b.hasAttribute("inert")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Restore window" }));
     await waitFor(() => expect(mainBody.closest(".cw-snap-surface > .dock-conversation-window")?.classList.contains("is-maximized")).toBe(false));
+    expect(b.hidden).toBe(false);
+    expect(b.hasAttribute("inert")).toBe(false);
+    expect(screen.getByRole("separator", { name: "Resize window partitions" })).not.toBeNull();
     expect(mainBody.closest<HTMLElement>(".dock-conversation-window")!.style.width).toBe(previousWidth);
     expect(mainBody.querySelector("[contenteditable=true]")).toBe(mainEditor);
     expect(document.querySelectorAll("#sidebar, #sidePanel, #bottomPanel, .bp-reveal")).toHaveLength(4);
@@ -1559,6 +1577,15 @@ describe("conversation windows", () => {
     await waitFor(() => expect(windows()).toHaveLength(1));
     expect(frontEditor()).toBe(editor);
     expect(windowTabs()).toHaveLength(3);
+    expect(windows()[0]!.hidden).toBe(false);
+    // Focusing the maximized view hides the lower floating window so it cannot bleed through a translucent backdrop.
+    fireEvent.click(windowTabs()[1]!);
+    await waitFor(() => expect(windows()[0]!.hidden).toBe(true));
+    expect(windows()[0]!.hasAttribute("inert")).toBe(true);
+    // Raising the floating window from its tab brings it cleanly back on top.
+    fireEvent.click(windowTabs()[2]!);
+    await waitFor(() => expect(windows()[0]!.hidden).toBe(false));
+    expect(windows()[0]!.hasAttribute("inert")).toBe(false);
     fireEvent.click(within(windows()[0]!).getByRole("button", { name: "Close conversation view" }));
     const maximizedTab = () => within(document.querySelector<HTMLElement>(".cw-tab.is-maximized")!);
     for (const language of ["zh", "en", "zh"] as const) {

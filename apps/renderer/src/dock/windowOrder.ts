@@ -85,6 +85,19 @@ export class WindowFocusStore {
   }
 }
 
+/** A window strictly below a full-canvas layer is covered until raised above it. */
+export function isWindowOccludedBy(
+  order: readonly string[],
+  coverId: string | null | undefined,
+  windowId: string | undefined,
+): boolean {
+  if (!coverId || !windowId || windowId === coverId) return false;
+  const coverIndex = order.indexOf(coverId);
+  if (coverIndex < 0) return false;
+  const windowIndex = order.indexOf(windowId);
+  return windowIndex >= 0 && windowIndex < coverIndex;
+}
+
 export const WindowFocusContext = createContext<WindowFocusStore | null>(null);
 export const WindowOwnerContext = createContext<string | null>(null);
 const standalone = new WeakMap<Document, WindowFocusStore>();

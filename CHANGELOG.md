@@ -5,6 +5,13 @@ All notable changes to OMP Studio are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- 修复启用背景（预设、图片或视频）后，持久工作台外壳、顶栏与二级页面遮挡背景层或层级透明度不一致的问题，并隐藏被画布前景对话覆盖的低层窗口以避免透视重影（[#128](https://github.com/the-snowpear/omp-studio/pull/128)）。
+  Fixed enabled backgrounds (presets, images or videos) being obscured by opaque containers or mismatched shell translucency across the persistent workspace shell, top bar, navigation rail, secondary pages and maximized conversations, and hid occluded lower windows behind layered canvas conversations to prevent bleed-through ([#128](https://github.com/the-snowpear/omp-studio/pull/128)).
+
 ## [0.2.21] - 2026-12-22
 
 ### Added

@@ -38,6 +38,7 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
   color: var(--text);
   scrollbar-width: thin;
 }
+.dock-float[hidden],
 .dock-panel-content[hidden],
 .dock-slot[hidden],
 .dock-card-region[hidden],

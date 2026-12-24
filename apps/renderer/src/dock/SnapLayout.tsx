@@ -6,6 +6,7 @@ import { beginDockResize } from "./gestures";
 import type { DockRect as Rect } from "./types";
 import { snapTree, resizeSnapTree, snapCells, snapCellCount, snapDividers, SNAP_TEMPLATES, WINDOW_MINIMUM, type WindowSnapLayout, type SnapNode, type SnapTemplate } from "./snap";
 import { focusWindowId, type WorkbenchWindow, type WorkbenchWindows } from "./windows";
+import { isWindowOccludedBy } from "./windowOrder";
 
 const TEMPLATE_NAMES: Record<SnapTemplate, [string, string]> = {
   halves: ["左右各半", "Two equal columns"],
@@ -81,10 +82,28 @@ function paintSnap(manager: WorkbenchWindows, surface: HTMLElement, layout: Wind
   onMeasure();
 }
 
-export function SnapDividers({ manager, layout, size, locked, onMeasure }: { manager: WorkbenchWindows; layout: WindowSnapLayout; size: Pick<Rect, "width" | "height">; locked: boolean; onMeasure: () => void }) {
+function visibleSnapWindowIds(
+  manager: WorkbenchWindows,
+  layout: WindowSnapLayout,
+  order: readonly string[],
+  coverWindowId: string | null | undefined,
+): string[] {
+  const visible: string[] = [];
+  for (const id of Object.values(layout.members)) {
+    const record = manager.get(id);
+    if (!record || record.maximized || record.placement !== "float" || !manager.visible(record)) continue;
+    const focusId = focusWindowId(record);
+    if (!isWindowOccludedBy(order, coverWindowId, focusId)) visible.push(focusId);
+  }
+  return visible;
+}
+
+export function SnapDividers({ manager, layout, size, locked, coverWindowId, onMeasure }: { manager: WorkbenchWindows; layout: WindowSnapLayout; size: Pick<Rect, "width" | "height">; locked: boolean; coverWindowId?: string | null; onMeasure: () => void }) {
   const { resolvedLanguage } = useI18n();
   const order = useSyncExternalStore(manager.focus.subscribe, manager.focus.getSnapshot).order;
-  const zIndex = Math.max(31, ...Object.values(layout.members).map(id => { const record = manager.get(id); return 32 + Math.max(0, order.indexOf(record ? focusWindowId(record) : id)) * 2; }));
+  const visibleMembers = visibleSnapWindowIds(manager, layout, order, coverWindowId);
+  if (coverWindowId && !visibleMembers.length) return null;
+  const zIndex = Math.max(31, ...visibleMembers.map(focusId => 32 + Math.max(0, order.indexOf(focusId)) * 2));
   const text = (zh: string, en: string) => resolvedLanguage === "zh" ? zh : en;
   return <>{snapDividers(layout.template, layout.tree, size).map(divider => {
     const ratio = divider.ratio;
@@ -114,8 +133,10 @@ export function SnapDividers({ manager, layout, size, locked, onMeasure }: { man
   })}</>;
 }
 
-export function SnapAssist({ manager, layout, cell, size }: { manager: WorkbenchWindows; layout: WindowSnapLayout; cell: number | null; size: Pick<Rect, "width" | "height"> }) {
+export function SnapAssist({ manager, layout, cell, size, coverWindowId }: { manager: WorkbenchWindows; layout: WindowSnapLayout; cell: number | null; size: Pick<Rect, "width" | "height">; coverWindowId?: string | null }) {
   const { resolvedLanguage } = useI18n();
+  const order = useSyncExternalStore(manager.focus.subscribe, manager.focus.getSnapshot).order;
+  if (coverWindowId && !visibleSnapWindowIds(manager, layout, order, coverWindowId).length) return null;
   const recent = manager.focus.recentIds();
   const candidates = manager.getSnapshot().records.filter(view => view.placement !== "native" && !Object.values(layout.members).includes(view.id)).sort((a, b) => {
     const index = (id: string) => { const position = recent.indexOf(id); return position < 0 ? recent.length : position; };

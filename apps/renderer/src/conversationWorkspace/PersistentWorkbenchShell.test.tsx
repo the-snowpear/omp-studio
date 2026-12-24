@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
 import { __resetAppSettingsForTests, updateAppSettings } from "../settings/appSettings";
+import { __resetBackgroundSettingsForTests, DEFAULT_BACKGROUND_SETTINGS } from "../background/backgroundSettings";
 import { closeConversationTestClients, host, mount, selector } from "../test/conversationHost";
 import { ConversationWorkspaceStore } from "./store";
 import { useConversationView } from "./Context";
@@ -35,6 +36,7 @@ afterEach(async () => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   __resetAppSettingsForTests(null);
+  __resetBackgroundSettingsForTests(null);
   terminalOwner = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -322,4 +324,39 @@ it("prunes a discarded draft document even when it owns a floating tool window",
   store.discardDraft(documentId);
   expect(store.mountedDocuments().some(doc => doc.id === documentId)).toBe(false);
   expect(store.getSnapshot().documents.some(doc => doc.id === documentId)).toBe(false);
+});
+
+it.each(["app", "workbench"] as const)("keeps the backdrop layer synchronized across persistent shell routes (scope=%s)", async scope => {
+  __resetBackgroundSettingsForTests(JSON.stringify({
+    ...DEFAULT_BACKGROUND_SETTINGS,
+    enabled: true,
+    activeId: "preset:aurora",
+    scope,
+  }));
+  const h = host();
+  seedHistory(h);
+  await mount(h.client);
+  const before = shellNodes();
+  expect(document.querySelector(".conversation-workspace .app-backdrop")).not.toBeNull();
+  expect(document.documentElement.dataset.backdrop).toBe("on");
+  expect(document.documentElement.dataset.backdropScope).toBe(scope);
+
+  fireEvent.click(document.querySelector('.app-rail [data-route="home"]')!);
+  await waitFor(() => expect(document.querySelector(".cw-page-slot.is-open")).not.toBeNull());
+  expectSameShell(before);
+  if (scope === "app") {
+    expect(document.querySelector(".conversation-workspace .app-backdrop")).not.toBeNull();
+    expect(document.documentElement.dataset.backdrop).toBe("on");
+    expect(document.documentElement.dataset.backdropScope).toBe("app");
+  } else {
+    expect(document.querySelector(".conversation-workspace .app-backdrop")).toBeNull();
+    expect(document.documentElement.dataset.backdrop).toBeUndefined();
+  }
+
+  fireEvent.click(document.querySelector('.app-rail [data-route="workbench"]')!);
+  await waitFor(() => expect(document.querySelector(".cw-page-slot.is-open")).toBeNull());
+  expectSameShell(before);
+  expect(document.querySelector(".conversation-workspace .app-backdrop")).not.toBeNull();
+  expect(document.documentElement.dataset.backdrop).toBe("on");
+  expect(document.documentElement.dataset.backdropScope).toBe(scope);
 });

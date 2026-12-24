@@ -11,6 +11,8 @@ export type WorkspaceContextValue = {
   snapLayer: HTMLElement | null;
   /** The row holding the conversation tabs and the shared title; the top bar takes its size tier from this width. */
   titleRow: HTMLElement | null;
+  /** The focus window ID of a layered canvas view currently covering the canvas, if any. */
+  canvasCoverWindowId?: string | null;
 };
 export const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 export const ShellReadinessContext = createContext(true);

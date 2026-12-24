@@ -12,7 +12,7 @@ import { WindowFrame } from "../dock/WindowFrame";
 import { conversationWindowTint } from "../dock/windowTint";
 import { MinimizedCapsule } from "../dock/MinimizedCapsule";
 import { WindowPinButton } from "../dock/DockMenus";
-import { WindowFocusContext, WindowOwnerContext, useWindowOrder } from "../dock/windowOrder";
+import { WindowFocusContext, WindowOwnerContext, isWindowOccludedBy, useWindowOrder } from "../dock/windowOrder";
 import { clampFloat } from "../dock/model";
 import { workbenchBounds } from "../dock/workbenchGeometry";
 import { WORKBENCH_PANELS } from "../panels/registry";
@@ -134,9 +134,10 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
   const [titleRow, setTitleRow] = useState<HTMLDivElement | null>(null);
   const [tabAdd, setTabAdd] = useState<HTMLElement | null>(null);
   const windowed = store.showsWindowTabs();
+  const canvasCoverWindowId = !pageVisible && windowed && front ? `conversation:${front.id}` : null;
   const snapped = state.snap && store.manager.getSnapshot().records.some(view => Object.values(state.snap!.members).includes(view.id) && store.manager.visible(view));
   const snapSize = store.manager.size();
-  const context = useMemo(() => ({ store, slots, snapLayer, titleRow }), [store, slots, snapLayer, titleRow]);
+  const context = useMemo(() => ({ store, slots, snapLayer, titleRow, canvasCoverWindowId }), [store, slots, snapLayer, titleRow, canvasCoverWindowId]);
   const rootStyle = { "--sidebar-w": `${state.sidebarVisible ? state.sidebarWidth : 0}px`, "--panel-w": `${state.panelWidth}px`, "--cw-bottom-height": `${state.bottomHeight}px` } as CSSProperties;
   return <WorkspaceShellProvider store={store} preview={preview}><WindowFocusContext.Provider value={store.windows}><WorkspaceContext.Provider value={context}>
     <ToastHost message={removalMessage} icon={removed?.cleanupWarning !== undefined ? "alert" : "trash"} onDismiss={() => store.setDeletionNotice(null)} />
@@ -158,8 +159,8 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
               {!front && !pageVisible && !snapped ? <WorkspaceEmpty store={store} /> : null}
               {snapped && state.snap ? <div className={`cw-snap-viewport${snapSize.width > store.geometry.canvas.width || snapSize.height > store.geometry.canvas.height ? " is-scrollable" : ""}`}>
                 <div className="cw-snap-surface" ref={setSnapLayer} style={{ width: snapSize.width, height: snapSize.height }}>
-                  {!pageVisible ? <><SnapDividers manager={store.manager} layout={state.snap} size={snapSize} locked={layoutLocked} onMeasure={() => { for (const record of store.manager.getSnapshot().records) store.hosts.existing(record.content.documentId)?.tools?.hosts.flush(); }} />
-                  <SnapAssist manager={store.manager} layout={state.snap} cell={state.snapAssistCell} size={snapSize} /></> : null}
+                  {!pageVisible ? <><SnapDividers manager={store.manager} layout={state.snap} size={snapSize} locked={layoutLocked} coverWindowId={canvasCoverWindowId} onMeasure={() => { for (const record of store.manager.getSnapshot().records) store.hosts.existing(record.content.documentId)?.tools?.hosts.flush(); }} />
+                  <SnapAssist manager={store.manager} layout={state.snap} cell={state.snapAssistCell} size={snapSize} coverWindowId={canvasCoverWindowId} /></> : null}
                 </div>
               </div> : null}
             </div>
@@ -170,7 +171,7 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
         </div>
       </div>
     </div>
-    {createPortal(<div className="dock-floating-layer">{state.views.filter(view => !onCanvas(view) && view.placement !== "docked").map((view, order) => <ConversationWindow key={view.id} viewId={view.id} store={store} hosts={hosts} bounds={bounds} order={order} snapLayer={snapLayer} />)}</div>, document.body)}
+    {createPortal(<div className="dock-floating-layer">{state.views.filter(view => !onCanvas(view) && view.placement !== "docked").map((view, order) => <ConversationWindow key={view.id} viewId={view.id} store={store} hosts={hosts} bounds={bounds} order={order} snapLayer={snapLayer} canvasCoverWindowId={canvasCoverWindowId} />)}</div>, document.body)}
     {!pageVisible && !windowed && state.views.some(view => view.minimized && view.placement !== "native") ? <div className="dock-pinned-capsules" role="group" aria-label={zh ? "最小化的对话" : "Minimized conversations"}>{state.views.filter(view => view.minimized && view.placement !== "native").map(view => <MinimizedConversationCapsule key={view.id} view={view} store={store} hosts={hosts} locked={layoutLocked} />)}</div> : null}
 
     {visitedReal && selection.realDocuments.map(entry => <PreviewSurface key={`real:${entry.key}`} preview={false}><ConversationDocumentHost state={selection.realState} enabled={!preview} record={entry.document} viewId={entry.view?.id} client={client} store={real} hosts={real.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
@@ -404,19 +405,24 @@ function HeaderSlot({ hosts, id, kind, fallback }: { hosts: DocumentHosts; id: s
   return <span className={`cw-window-${kind}-slot`} ref={slot}>{fallback ? <span className="cw-window-title-placeholder">{fallback}</span> : null}</span>;
 }
 
-function ConversationWindow({ viewId, ...props }: { viewId: string; store: ConversationWorkspaceStore; hosts: DocumentHosts; bounds: ConversationView["rect"]; order: number; snapLayer: HTMLElement | null }) {
+function ConversationWindow({ viewId, ...props }: { viewId: string; store: ConversationWorkspaceStore; hosts: DocumentHosts; bounds: ConversationView["rect"]; order: number; snapLayer: HTMLElement | null; canvasCoverWindowId: string | null }) {
   const { store } = props;
   const view = useSyncExternalStore(store.subscribe, () => store.getSnapshot().views.find(view => view.id === viewId));
   return view ? <ConversationFrame view={view} {...props} /> : null;
 }
 
-function ConversationFrame({ view, store, hosts, bounds, order, snapLayer }: { view: ConversationView; store: ConversationWorkspaceStore; hosts: DocumentHosts; bounds: ConversationView["rect"]; order: number; snapLayer: HTMLElement | null }) {
+function ConversationFrame({ view, store, hosts, bounds, order, snapLayer, canvasCoverWindowId }: { view: ConversationView; store: ConversationWorkspaceStore; hosts: DocumentHosts; bounds: ConversationView["rect"]; order: number; snapLayer: HTMLElement | null; canvasCoverWindowId: string | null }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const record = store.documentFor(view.id);
   const windowRecord = store.manager.get(view.id);
   const frame = useRef<HTMLDivElement>(null);
   const native = view.placement === "native" && !!globalThis.ompStudioChrome?.prepareFloatWindow;
+  const windowId = `conversation:${view.id}`;
+  const occluded = useSyncExternalStore(
+    store.windows.subscribe,
+    () => !native && isWindowOccludedBy(store.windows.getSnapshot().order, canvasCoverWindowId, windowId),
+  );
   const cell = store.snapCell(view.id), snap = store.getSnapshot().snap;
   const snapped = cell !== undefined && !!snap && !native && !view.maximized;
   const locked = useConversationLayoutLocked(store, view.documentId);
@@ -430,10 +436,11 @@ function ConversationFrame({ view, store, hosts, bounds, order, snapLayer }: { v
   const content = (area: ConversationView["rect"], nativeKey?: string) => {
     const rect = snapped && snap ? snapCells(snap.template, snap.tree, store.manager.size())[cell!]! : nativeKey || view.maximized ? { x: 0, y: 0, width: area.width, height: area.height } : clampFloat({ ...view.rect, width: Math.max(MIN_VIEW.width, view.rect.width) }, { width: area.width, height: area.height }, MIN_VIEW.height);
     return <WindowOwnerContext.Provider value={record.id}><WindowFrame title={record.title} icon="message" tint={conversationWindowTint(record.id, store)} rect={rect} bounds={area} minWidth={MIN_VIEW.width} minHeight={MIN_VIEW.height}
-      maximized={view.maximized} nativeKey={nativeKey} order={order} frameRef={frame} windowId={`conversation:${view.id}`} visible={!view.minimized} locked={locked} resizable={!snapped}
+      maximized={view.maximized} nativeKey={nativeKey} order={order} frameRef={frame} windowId={windowId} visible={!view.minimized} occluded={occluded} locked={locked} resizable={!snapped}
       frameProps={{ className: `dock-conversation-window${snapped ? " is-snapped" : ""}`, ...{ "data-conversation-view": view.id, "data-conversation-owner": view.documentId, "data-workbench-surface": view.pin === "none" ? "" : undefined, "data-dock-region": "float" }, style: snapped ? { position: "absolute" } : undefined }}
       onTitleDrag={event => { if (!nativeKey) dragConversation(event, store, { viewId: view.id }, zh); }}
       onRectChange={rect => store.setWindow(view.id, { rect })}
+      onMeasure={() => hosts.existing(view.documentId)?.tools?.hosts.flush()}
       onControl={action => { if (nativeKey) void globalThis.ompStudioChrome!.controlFloatWindow!({ key: nativeKey, action }); else control(action); }}
       onClose={() => store.close(view.id)} closeLabel={zh ? "关闭对话视图" : "Close conversation view"}
       titleContent={<HeaderSlot hosts={hosts} id={view.documentId} kind="title" fallback={record.title} />}

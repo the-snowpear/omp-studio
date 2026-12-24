@@ -2,6 +2,7 @@ import { shallowEqual } from "./equality";
 import { isFilePanelId } from "./types";
 import { leftCardResize, type LeftCardShares } from "./leftCards";
 import { WindowFrame } from "./WindowFrame";
+import { isWindowOccludedBy } from "./windowOrder";
 import { panelWindowTint } from "./windowTint";
 import { MinimizedCapsule } from "./MinimizedCapsule";
 import { WindowSnapButton } from "./SnapLayout";
@@ -39,6 +40,8 @@ import { PanelGlyph, closePanels, definitionFor, focusInstancePanel } from "./pa
 import "./dock.css";
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+const NO_SUBSCRIBE = () => () => {};
+const EMPTY_ORDER: readonly string[] = [];
 const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 const POPUP = '[data-dock-menu], .menu, [role="menu"], [role="dialog"], dialog, .app-select-popup, [role="listbox"]';
 const scopeKey = (scope: { target: string; project: string | null; session: string }, preview: boolean) => JSON.stringify([scope.target, scope.project, scope.session, preview]);
@@ -846,6 +849,11 @@ function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { group: 
   if (!nativeKey && manager && group.maximized) bounds = manager.geometry.canvas;
   if (snapped && workspace?.snapLayer) bounds = { x: 0, y: 0, width: workspace.snapLayer.clientWidth, height: workspace.snapLayer.clientHeight };
   const modal = !nativeKey && !!modalPanel && group.panels.includes(modalPanel);
+  const windowId = `tool:${store.documentId ?? "standalone"}:${group.id}`;
+  const occluded = useSyncExternalStore(
+    workspace?.store.windows.subscribe ?? NO_SUBSCRIBE,
+    () => !nativeKey && !modal && isWindowOccludedBy(workspace?.store.windows.getSnapshot().order ?? EMPTY_ORDER, workspace?.canvasCoverWindowId, windowId),
+  );
   const text = useLabels();
   const { t } = useI18n();
   const frame = useRef<HTMLDivElement>(null);
@@ -881,7 +889,7 @@ function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { group: 
     titleContent={definitionFor(definitions, group.active).glyph ? <><i className="dock-window-mark"><PanelGlyph definition={definitionFor(definitions, group.active)} /></i><span>{title}</span></> : undefined}
     {...(closesPages ? { closeLabel: group.panels.some(isDiagramPanelId) ? group.panels.length === 1 ? t("diagrams.close") : text("关闭整个浮窗", "Close window group") : group.panels.every(isFilePanelId) ? text("关闭文件", "Close file") : containsConversation ? text("关闭整个浮窗", "Close window group") : group.panels.length > 1 ? text("关闭网页并隐藏其余工具", "Close pages and hide other tools") : text("关闭网页", "Close page") } : {})} rect={rect} bounds={bounds} minHeight={minHeight} minWidth={manager ? 360 : 320} resizable={!snapped}
     maximizeButton={!nativeKey && managed && manager ? <WindowSnapButton manager={manager} window={managed} locked={preferences.locked} onMaximize={() => control("maximize")} /> : undefined}
-    frameRef={frame} nativeKey={nativeKey} maximized={group.maximized} locked={preferences.locked} order={order} windowId={`tool:${store.documentId ?? "standalone"}:${group.id}`} visible={!group.minimized}
+    frameRef={frame} nativeKey={nativeKey} maximized={group.maximized} locked={preferences.locked} order={order} windowId={windowId} visible={!group.minimized} occluded={occluded}
     onTitleDrag={dragTitle} onTitleContextMenu={event => menu.onContextMenu(event, group.panels, group.id)} onTitleKeyDown={event => menu.onKeyDown(event, group.panels, group.id)}
     onControl={control} onClose={() => closePanels(store, definitions, group.panels)}
     onRectChange={rect => store.dispatch({ type: "float", groupId: group.id, rect })} onMeasure={() => hosts.flush()}

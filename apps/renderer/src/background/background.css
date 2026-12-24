@@ -149,17 +149,15 @@ body {
 }
 
 /* ---------- 结构壳透出 ----------
-   只给「每个区域最外层」那一层底色：.app-body / .topbar / .composer-region 都是
-   嵌套在 .main-col 里的实心底，若也上色会叠成两三层白纱，把壁纸洗到看不见。 */
+   结构层遵循「单一壳底色」：每个顶层区域只在最外层铺一层 `--bd-shell` 底色，
+   纯布局包装壳与内嵌子条（.conversation-workspace / .app-body /
+   .cw-main-conversation.is-maximized / .topbar / .cw-tab-strip /
+   .composer-region / .page-head 等）保持透明，既不遮挡 z-index:-1 的
+   .app-backdrop，也不叠出多层白纱把壁纸洗没。 */
 
-:root[data-backdrop="on"] .app-body {
-  background: transparent;
-}
-
-:root[data-backdrop="on"] .main-col {
-  background: color-mix(in srgb, var(--bg) var(--bd-shell, 100%), transparent);
-}
-
+:root[data-backdrop="on"] .conversation-workspace,
+:root[data-backdrop="on"] .app-body,
+:root[data-backdrop="on"] .cw-main-conversation.is-maximized,
 :root[data-backdrop="on"] .topbar,
 :root[data-backdrop="on"] .cw-tab-strip,
 :root[data-backdrop="on"] .composer-region,
@@ -168,12 +166,29 @@ body {
   background: transparent;
 }
 
-:root[data-backdrop="on"][data-backdrop-scope="app"] .app-titlebar {
+/* 工作台主内容壳（含持久壳提升到 .main-col 外的顶栏行与空工作台）：
+   workbench 与 app 两种范围下共用同一档 --bd-shell，保证顶栏与正文无明暗断层。 */
+:root[data-backdrop="on"] .main-col,
+:root[data-backdrop="on"] .cw-conversation-title-row,
+:root[data-backdrop="on"] .cw-idle {
+  background: color-mix(in srgb, var(--bg) var(--bd-shell, 100%), transparent);
+}
+
+/* 仅工作台范围下，左侧主导航轨保持实心原色，不因 --surface-2 变半透明而漏底。 */
+:root[data-backdrop="on"][data-backdrop-scope="workbench"] .app-rail {
+  background: color-mix(in srgb, var(--bg-inset) 58%, var(--bd-surface-2-base));
+}
+
+/* 整应用范围下，标题栏与二级页外壳各自铺一层 --bd-shell 底色。
+   .cw-page-slot.is-open（持久壳）与 .app-shell > .page（旧壳）互斥，不会双层叠加。 */
+:root[data-backdrop="on"][data-backdrop-scope="app"] .app-titlebar,
+:root[data-backdrop="on"][data-backdrop-scope="app"] .cw-page-slot.is-open,
+:root[data-backdrop="on"][data-backdrop-scope="app"] .app-shell > .page {
   background: color-mix(in srgb, var(--bg) var(--bd-shell, 100%), transparent);
 }
 
 /* 二级页头部不再整条铺底色：只给标签组一个圆角玻璃胶囊，避免出现带直角的
-   浅色长条。标题、返回、主题按钮直接落在背景上。 */
+   浅色长条。标题、返回、主题按钮直接落在二级页壳底色上。 */
 :root[data-backdrop="on"] .page-head {
   background: transparent;
   border-bottom-color: color-mix(in srgb, var(--border) 55%, transparent);
@@ -195,6 +210,14 @@ body {
   pointer-events: none;
 }
 
+/* 二级页粘性标签栏在滚动时会覆盖正文，保留高不透明度玻璃面避免实心色带割裂。 */
+:root[data-backdrop="on"][data-backdrop-scope="app"] .page-tabbar {
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--border) 55%, transparent);
+  backdrop-filter: blur(14px) saturate(1.05);
+}
+
+:root[data-backdrop="on"][data-backdrop-scope="app"] .app-rail,
 :root[data-backdrop="on"][data-backdrop-scope="app"] .sidebar {
   background: color-mix(in srgb, var(--bg-inset) var(--bd-shell, 100%), transparent);
 }

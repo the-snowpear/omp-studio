@@ -1,6 +1,6 @@
 import { useSurfaceDocument } from "./SurfaceContext";
 import { useWindowOrder } from "./windowOrder";
-import { useRef, type HTMLAttributes, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, type HTMLAttributes, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Icon, type IconName } from "../icons";
 import { useI18n } from "../i18n";
 import { WindowCaptionButtons } from "../workbench/WindowCaptionButtons";
@@ -12,11 +12,11 @@ import "./dock.css";
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 
 /** The same window chrome and eight resize handles host tools and conversations. */
-export function WindowFrame({ title, icon, tint = "violet", titleContent, titleExtra, controls, maximizeButton, children, tabs, menu, rect, bounds, minWidth = 320, minHeight = 200, maximized = false, nativeKey, locked = false, order = 0, windowId, visible = true, preview = false, resizable = true, frameRef, frameProps, onTitleDrag, onTitleContextMenu, onTitleKeyDown, onRectChange, onMeasure, onControl, onClose, closeLabel }: {
+export function WindowFrame({ title, icon, tint = "violet", titleContent, titleExtra, controls, maximizeButton, children, tabs, menu, rect, bounds, minWidth = 320, minHeight = 200, maximized = false, nativeKey, locked = false, order = 0, windowId, visible = true, occluded = false, preview = false, resizable = true, frameRef, frameProps, onTitleDrag, onTitleContextMenu, onTitleKeyDown, onRectChange, onMeasure, onControl, onClose, closeLabel }: {
   title: string; icon: IconName; titleContent?: ReactNode; titleExtra?: ReactNode; controls?: ReactNode; children: ReactNode; tabs?: ReactNode; menu?: ReactNode;
   tint?: WindowTint;
   rect: DockRect; bounds: DockRect; minWidth?: number; minHeight?: number; maximized?: boolean; nativeKey?: string | undefined; locked?: boolean; order?: number;
-  windowId?: string; visible?: boolean;
+  windowId?: string; visible?: boolean; occluded?: boolean;
   preview?: boolean; resizable?: boolean; maximizeButton?: ReactNode;
   frameRef?: RefObject<HTMLDivElement | null>; frameProps?: HTMLAttributes<HTMLDivElement>;
   onTitleDrag?: (event: PointerEvent<HTMLElement>) => void;
@@ -31,6 +31,14 @@ export function WindowFrame({ title, icon, tint = "violet", titleContent, titleE
   const nativeTitlebarDrag = nativeControls || customNativeControls;
   const stacking = useWindowOrder(order, { id: windowId, visible: visible && !preview });
   const ownRef = useRef<HTMLDivElement>(null), frame = frameRef ?? ownRef;
+  const previousOccluded = useRef(occluded);
+  const measureRef = useRef(onMeasure);
+  measureRef.current = onMeasure;
+  useLayoutEffect(() => {
+    if (previousOccluded.current === occluded) return;
+    previousOccluded.current = occluded;
+    measureRef.current?.();
+  }, [occluded]);
   const { resolvedLanguage } = useI18n();
   const text = (zh: string, en: string) => resolvedLanguage === "zh" ? zh : en;
   const resize = (event: PointerEvent<HTMLElement>, direction: string) => {
@@ -50,6 +58,7 @@ export function WindowFrame({ title, icon, tint = "violet", titleContent, titleE
     }, () => onRectChange(next), () => { Object.assign(element.style, previous); onMeasure?.(); });
   };
   return <div {...frameProps} ref={frame} tabIndex={-1} role={frameProps?.role ?? "region"} aria-label={frameProps?.["aria-label"] ?? text(`${title} 浮窗`, `${title} floating window`)}
+    hidden={occluded || frameProps?.hidden} inert={occluded || frameProps?.inert}
     className={`dock-float${nativeKey ? " dock-native-float" : ""}${maximized ? " is-maximized" : ""}${stacking.active ? " is-active-window" : ""}${frameProps?.className ? ` ${frameProps.className}` : ""}`}
     data-dock-order={stacking.index} data-dock-window={stacking.id} data-window-tint={tint}
     onPointerDownCapture={event => { frameProps?.onPointerDownCapture?.(event); if (!preview) stacking.raise(); }}

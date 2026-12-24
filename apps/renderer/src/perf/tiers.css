@@ -53,6 +53,10 @@
   --code-bg: color-mix(in srgb, var(--bd-code-base) 92%, transparent);
 }
 
+:root[data-perf-tier~="L2"][data-backdrop="on"][data-backdrop-scope="app"] .page-tabbar {
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+}
+
 :root[data-perf-tier~="L2"] *,
 :root[data-perf-tier~="L2"] *::before,
 :root[data-perf-tier~="L2"] *::after {
