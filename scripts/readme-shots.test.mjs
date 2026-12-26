@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  DEFAULT_VIEWPORT,
   SHOTS,
   isValidPngBuffer,
   isValidWebpBuffer,
@@ -150,5 +151,9 @@ test("every WebP screenshot referenced by README.md and README.en.md is declared
     assert.ok(refs.length > 0, `expected WebP screenshot references in ${readmeFile}`);
     const uncovered = refs.filter((ref) => !generated.has(ref));
     assert.deepEqual(uncovered, [], `${readmeFile} references WebP screenshots missing from SHOTS`);
+  }
+  for (const shot of SHOTS) {
+    const vp = shot.viewport ?? DEFAULT_VIEWPORT;
+    assert.equal(vp.width * 10, vp.height * 16, `${shot.id} viewport must stay 16:10`);
   }
 });

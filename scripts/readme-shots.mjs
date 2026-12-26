@@ -37,9 +37,69 @@ export const THEMES = Object.freeze(["light", "dark"]);
  */
 export const SHOTS = Object.freeze([
   { id: "workbench", route: "workbench", readme: true, website: true },
-  { id: "home", route: "home", readme: true, website: true },
+  {
+    id: "home",
+    route: "home",
+    readme: true,
+    website: true,
+    async prepare(page) {
+      // HomePage is lazy-loaded; wait for project cards and the Token chart to mount first.
+      await page.locator("#projGrid .proj-card").first().waitFor({ timeout: 15_000 });
+      await page.locator(".tk-card .tk-chart").waitFor({ timeout: 15_000 });
+      // Keep a single row of 3 representative projects (Local + SSH + WSL) so the
+      // Token usage curve and heatmap top row fit completely inside the 16:10 frame.
+      await page.evaluate(() => {
+        const cards = Array.from(document.querySelectorAll("#projGrid .proj-card"));
+        if (cards.length <= 3) return;
+        const keep = new Set([0, 3, 4].filter((idx) => idx < cards.length));
+        for (let idx = 0; keep.size < 3 && idx < cards.length; idx += 1) keep.add(idx);
+        cards.forEach((card, idx) => {
+          if (!keep.has(idx)) card.style.display = "none";
+        });
+      });
+    },
+  },
   { id: "history", route: "history", readme: true, website: true },
-  { id: "agent-hub", route: "agent-hub", readme: true, website: true },
+  {
+    id: "agent-hub",
+    route: "agent-hub",
+    readme: true,
+    website: true,
+    viewport: { width: 1440, height: 900 },
+    async prepare(page) {
+      const orbitTab = page.locator('.ad-tabs [role="tab"]').filter({ hasText: /星图|Orbit/i }).first();
+      await orbitTab.click();
+      await page.locator(".ad-orbit-svg .ad-orbit-node").first().waitFor({ timeout: 15_000 });
+      await page.evaluate(() => {
+        const deck = document.querySelector(".hub-cols.is-deck");
+        if (deck) deck.style.minHeight = "525px";
+      });
+      await page.waitForTimeout(450);
+      const zoomIn = page.locator(".ad-orbit-zoom button").nth(1);
+      if (await zoomIn.count()) {
+        await zoomIn.click();
+        await page.waitForTimeout(250);
+      }
+      const depsNode = page.locator('.ad-orbit-svg .ad-orbit-node[data-node="agent-019fcb01"]').first();
+      if (await depsNode.count()) {
+        await depsNode.click();
+      }
+      // Move pointer off the SVG so hover-focus dimming does not fade sibling agents.
+      await page.mouse.move(8, 8);
+      // Align scroll AFTER clicks (Playwright clicks can scroll elements into view).
+      await page.evaluate(() => {
+        const deck = document.querySelector(".hub-cols.is-deck");
+        const scroller = deck?.closest(".page-body");
+        const tabbar = document.querySelector(".hub-page > .page-tabbar");
+        const mainBanner = document.querySelector(".hub-main");
+        if (scroller && mainBanner) {
+          const topEdge = tabbar ? tabbar.getBoundingClientRect().bottom + 14 : scroller.getBoundingClientRect().top + 14;
+          const delta = mainBanner.getBoundingClientRect().top - topEdge;
+          if (Math.abs(delta) > 1) scroller.scrollTop += delta;
+        }
+      });
+    },
+  },
   { id: "model-config", route: "model-config", readme: true, website: true },
   { id: "capabilities", route: "capabilities", readme: true, website: true },
   { id: "settings", route: "settings", readme: true, website: true },
@@ -732,6 +792,11 @@ export async function runReadmeShots(options, rootDir = path.resolve(path.dirnam
         try {
           for (const row of subset) {
             pageErrors.length = 0;
+            const targetViewport = row.shot.viewport ?? DEFAULT_VIEWPORT;
+            const currentViewport = page.viewportSize();
+            if (!currentViewport || currentViewport.width !== targetViewport.width || currentViewport.height !== targetViewport.height) {
+              await page.setViewportSize(targetViewport);
+            }
             const url = new URL(baseUrl);
             url.searchParams.set("preview", "1");
             url.searchParams.set("marks", "off");
