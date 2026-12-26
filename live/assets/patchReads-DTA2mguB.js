@@ -1,0 +1,1 @@
+const a=new WeakMap;function u(t,i,s,r,o){let e=a.get(t);e||(e=new Map,a.set(t,e));const n=JSON.stringify([i,s,r,o]),f=e.get(n);if(f)return f;const g=t.query("git.diff.get",{workspaceId:i,path:s,target:r}).finally(()=>e.delete(n));return e.set(n,g),g}export{u as r};
