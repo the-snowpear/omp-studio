@@ -39,6 +39,8 @@
   ],
   "scripts": {
     "preview": "node scripts/preview.mjs",
+    "shots:readme": "node scripts/readme-shots.mjs",
+    "shots:readme:check": "node scripts/readme-shots.mjs --check",
     "worktree:setup": "node scripts/setup-worktree.mjs",
     "models:catalog:generate": "node scripts/model-catalog.mjs",
     "models:catalog:check": "node scripts/model-catalog.mjs --check",

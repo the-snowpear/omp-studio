@@ -1,25 +1,21 @@
 // Renders 1200x630 Open Graph / Twitter share cards for both zh-CN and en pages.
 // Usage: node tools/og-image.mjs
-import { readFileSync, readdirSync } from "node:fs";
-import os from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { chromium } from "playwright-core";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
+const REPO = path.resolve(ROOT, "..");
 const PUB = path.join(ROOT, "public");
 const SHOTS = path.join(ROOT, "shared", "shots");
 
 const dataUrl = (file, mime) =>
   `data:${mime};base64,${readFileSync(file).toString("base64")}`;
 
-const iconUrl = dataUrl(path.join(PUB, "icon-192.png"), "image/png");
-
-const cache = path.join(os.homedir(), "AppData/Local/ms-playwright");
-const revision = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.slice(9)) - Number(a.slice(9)))[0];
-const exe = path.join(cache, revision ?? "", "chrome-win64/chrome.exe");
-
-const cards = [
+const CARDS = [
   {
+    key: "zh",
     out: path.join(PUB, "og-image.png"),
     lang: "zh-CN",
     eyebrow: "oh-my-pi (omp) · 开源 AI 编程工作台",
@@ -28,6 +24,7 @@ const cards = [
     pills: ["Windows · macOS · Linux", "Agent Hub", "MCP · Skills · SSH"],
   },
   {
+    key: "en",
     out: path.join(PUB, "og-image-en.png"),
     lang: "en",
     eyebrow: "oh-my-pi (omp) · Open-Source AI Coding Workbench",
@@ -37,14 +34,31 @@ const cards = [
   },
 ];
 
-const browser = await chromium.launch({ executablePath: exe });
-const page = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 });
+export async function generateOgImages({ browser: sharedBrowser, langs = ["zh", "en"] } = {}) {
+  const iconUrl = dataUrl(path.join(PUB, "icon-192.png"), "image/png");
+  let browser = sharedBrowser;
+  let ownsBrowser = false;
 
-for (const c of cards) {
-  const folder = c.lang === "en" ? "en" : "";
-  const lightShot = dataUrl(path.join(SHOTS, folder, "workbench-light.webp"), "image/webp");
-  const darkShot = dataUrl(path.join(SHOTS, folder, "model-config-dark.webp"), "image/webp");
-  await page.setContent(`<!doctype html>
+  if (!browser) {
+    const { loadPlaywright, resolveChromiumExecutable } = await import("../../scripts/readme-shots.mjs");
+    const playwright = loadPlaywright(REPO);
+    const executablePath = resolveChromiumExecutable(playwright.chromium);
+    browser = await playwright.chromium.launch({
+      executablePath,
+      headless: true,
+      args: ["--force-color-profile=srgb", "--hide-scrollbars"],
+    });
+    ownsBrowser = true;
+  }
+
+  const page = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 });
+  try {
+    for (const c of CARDS) {
+      if (!langs.includes(c.key)) continue;
+      const folder = c.lang === "en" ? "en" : "";
+      const lightShot = dataUrl(path.join(SHOTS, folder, "workbench-light.webp"), "image/webp");
+      const darkShot = dataUrl(path.join(SHOTS, folder, "model-config-dark.webp"), "image/webp");
+      await page.setContent(`<!doctype html>
 <html lang="${c.lang}">
 <head>
 <meta charset="utf-8">
@@ -52,7 +66,7 @@ for (const c of cards) {
   * { box-sizing: border-box; margin: 0; }
   body {
     width: 1200px; height: 630px; overflow: hidden;
-    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
     color: #15141a;
     background:
       radial-gradient(58% 68% at 14% 16%, #d9cffb 0%, transparent 72%),
@@ -114,8 +128,29 @@ for (const c of cards) {
   </div>
 </body>
 </html>`);
-  await page.waitForTimeout(150);
-  await page.screenshot({ path: c.out });
-  console.log("wrote", c.out);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: c.out, animations: "disabled", caret: "hide" });
+      console.log(`  ✓ og-image       ${c.key} -> ${path.relative(REPO, c.out).split(path.sep).join("/")}`);
+    }
+  } finally {
+    await page.close();
+    if (ownsBrowser) await browser.close();
+  }
 }
-await browser.close();
+
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  const selfPath = path.resolve(fileURLToPath(import.meta.url));
+  const invokedPath = path.resolve(process.argv[1]);
+  return process.platform === "win32"
+    ? selfPath.toLowerCase() === invokedPath.toLowerCase()
+    : selfPath === invokedPath;
+}
+
+if (isMainModule()) {
+  generateOgImages().catch((error) => {
+    console.error(`[og] ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  });
+}

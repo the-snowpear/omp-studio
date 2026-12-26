@@ -1,0 +1,111 @@
+name: Refresh README & website screenshots
+
+# 手动触发：基于最新预览夹具重新生成中英文浅/深色 README 与官网截图。
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Optional comma-separated shot ids (leave empty for all)"
+        required: false
+        default: ""
+        type: string
+      readme_only:
+        description: "Only update docs/readme/ (skip website/shared/shots and OG cards)"
+        required: false
+        default: false
+        type: boolean
+      open_pr:
+        description: "Commit updated screenshots to a branch and open a pull request"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: readme-shots-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  capture:
+    name: Capture bilingual light & dark screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install CJK fonts for Chinese screenshots
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+
+      - name: Install dependencies and apply overlay
+        run: |
+          npm ci
+          npm run omp:overlay:apply
+          npm run build:packages
+          npm --prefix website install --no-audit --no-fund --no-save
+
+      - name: Install Playwright Chromium
+        run: npx --prefix website playwright-core install --with-deps chromium
+
+      - name: Capture and verify screenshots
+        env:
+          INPUT_ONLY: ${{ inputs.only }}
+          INPUT_README_ONLY: ${{ inputs.readme_only }}
+        run: |
+          args=()
+          if [ -n "$INPUT_ONLY" ]; then
+            args+=(--only "$INPUT_ONLY")
+          fi
+          if [ "$INPUT_README_ONLY" = "true" ]; then
+            args+=(--readme-only)
+          fi
+          npm run shots:readme -- "${args[@]}"
+          npm run shots:readme:check -- "${args[@]}"
+
+      - name: Upload refreshed screenshots artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: readme-shots
+          retention-days: 14
+          path: |
+            docs/readme/*.webp
+            docs/readme/en/*.webp
+            website/shared/shots/*.webp
+            website/shared/shots/en/*.webp
+            website/public/og-image.png
+            website/public/og-image-en.png
+
+      - name: Open pull request with updated screenshots
+        if: inputs.open_pr == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet -- docs/readme website/shared/shots website/public/og-image.png website/public/og-image-en.png; then
+            echo "No screenshot changes to commit."
+            exit 0
+          fi
+          branch="chore/refresh-readme-shots"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add docs/readme website/shared/shots website/public/og-image.png website/public/og-image-en.png
+          git commit -m "docs: refresh README and website screenshots"
+          git push --force origin "$branch"
+          if ! gh pr list --head "$branch" --state open --json number --jq '.[0].number' | grep -q .; then
+            gh pr create \
+              --base "${GITHUB_REF_NAME}" \
+              --head "$branch" \
+              --title "docs: refresh README and website screenshots" \
+              --body "Automatically refreshed bilingual light/dark screenshots via \`npm run shots:readme\`."
+          fi

@@ -57,6 +57,7 @@ Choose other commands as needed; these are alternatives, not a checklist:
 | `npm run build` | Production build, no tests |
 | `npm test` | Build and run all workspace tests |
 | `npm run test:tooling` | Build script dependencies and test packaging, signatures and updates |
+| `npm run shots:readme` | Rebuild live embed and refresh bilingual light/dark README & website screenshots (+ OG cards) |
 | `npm run pack:win` / `npm run pack:mac` / `npm run pack:linux` | Build and audit a desktop package on its native platform |
 
 `scripts/check.mjs` is the only check entry point. Compilation is incremental
@@ -118,6 +119,26 @@ them using the normal Runtime workflow before starting production preview.
 When you add a list, tree, or page, wire **both** paths. Do not fall back to
 mock data when the real model is empty. Release builds keep
 `PREVIEW_MODE_SWITCH_ENABLED` at `false`; turn it on only for fixture work.
+
+### Refreshing README & website screenshots
+
+All bilingual (`zh` / `en`) and themed (`light` / `dark`) product screenshots in
+`docs/readme/` and `website/shared/shots/`, plus `website/public/og-image*.png`,
+are generated from a single manifest in `scripts/readme-shots.mjs`:
+
+```powershell
+npm run shots:readme                              # rebuild live embed, capture all shots + OG cards
+npm run shots:readme -- --dev --only workbench    # fast Vite dev server for iterating on specific routes
+npm run shots:readme -- --readme-only             # update docs/readme/ only
+npm run shots:readme:check                        # verify all expected WebP/PNG assets exist and are valid
+```
+
+The script resolves Playwright (`playwright` or `website/node_modules/playwright-core`)
+and Chromium cross-platform, starts an ephemeral local HTTP server automatically,
+and encodes WebP directly in Chromium without requiring Python or Pillow. If
+Chromium is not installed yet, run `npx --prefix website playwright-core install chromium`.
+You can also trigger `.github/workflows/readme-shots.yml` manually from GitHub Actions
+to generate an artifact or open a pull request.
 
 ## Changing the Runtime fork
 
