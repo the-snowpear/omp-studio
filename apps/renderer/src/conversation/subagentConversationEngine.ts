@@ -126,8 +126,12 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
       const work = store.preparePage(page, () => !disposed && current === token);
       if (work) await work;
       if (!disposed && current === token) store.prepend(page);
+    } catch (cause) {
+      if (disposed || current !== token) return;
+      const error = asClientError(cause);
+      if (isStaleCursorError(error)) await hydrate(true);
+      else store.setError(error, "loadOlder");
     }
-    catch (cause) { if (disposed || current !== token) return; const error = asClientError(cause); if (isStaleCursorError(error)) await hydrate(true); else store.setError(error); }
     finally { if (!disposed && current === token) { loadingOlder = false; publish(); } }
   }
   function setActive(next: boolean, online: boolean): void {

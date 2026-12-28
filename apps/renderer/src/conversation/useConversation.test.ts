@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ConversationTranscriptReadPage, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import type { ConversationOpenResult, RuntimeEpoch } from "@omp-studio/studio-protocol";
 import { acquireProjectReads, bindProjectReads } from "../conversationWorkspace/projectReads";
@@ -79,6 +79,23 @@ describe("useConversation hold lifecycle (W03)", () => {
     };
     return { client, release: () => { const batch = pending; pending = []; for (const done of batch) done(opened(target, `hello ${target}`)); } };
   }
+
+  it("keeps the current transcript readable when fetching earlier messages fails and allows a retry", async () => {
+    const result = opened(sessionA, "current answer");
+    const query = vi.fn()
+      .mockResolvedValueOnce({ ...result, page: { ...result.page, hasMoreBefore: true, olderCursor: "older" } })
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce({ ...result.page, items: [] });
+    const client: ConversationClient = { query, subscribe: () => () => {} };
+    const hook = renderHook(() => useConversation({ preview: false, client, identity: { sessionId: sessionA, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true }));
+    await vi.waitFor(() => expect(hook.result.current.state.hydrateStatus).toBe("ready"));
+    await act(async () => hook.result.current.loadOlder());
+    expect(hook.result.current.state).toMatchObject({ hydrateStatus: "ready", hasMoreBefore: true, error: { message: "Offline" } });
+    expect(hook.result.current.rows[0]).toMatchObject({ text: "current answer" });
+    await act(async () => hook.result.current.loadOlder());
+    expect(hook.result.current.state.error).toBeUndefined();
+    expect(hook.result.current.state.hasMoreBefore).toBe(false);
+  });
 
   it("reloads the same conversation after SSH recovery without remounting its engine", async () => {
     const { client, release } = gatedClient();

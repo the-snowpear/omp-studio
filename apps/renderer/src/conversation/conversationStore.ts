@@ -279,7 +279,12 @@ export class ConversationStore {
   /** The revalidated archive is the exact cached page already on screen. */
   confirmHydrated(): void { this.status = "ready"; this.error = undefined; this.resyncRequired = false; this.publishNow(); }
   setUnavailable(reason: string): void { this.status = "unavailable"; this.unavailableReason = reason; this.publishNow(); }
-  setError(error: { readonly code: string; readonly message: string }): void { this.status = "error"; this.error = error; this.publishNow(); }
+  setError(error: NonNullable<ConversationState["error"]>, operation: "hydrate" | "loadOlder" = "hydrate"): void {
+    // A failed history request does not invalidate the visible live transcript.
+    if (operation === "hydrate") this.status = "error";
+    this.error = error;
+    this.publishNow();
+  }
   requireResync(reason: string): void { this.status = "resyncing"; this.resyncRequired = true; this.notices = [...this.notices.slice(-(NOTICE_LIMIT - 1)), { id: `resync:${this.generation}:${Date.now()}`, level: "warning", message: reason, source: "conversation" }]; this.publishNow(); }
 
   /** Stage immutable projection work before publishing a large page. At commit,
@@ -404,6 +409,7 @@ export class ConversationStore {
   }
 
   prepend(page: ConversationPage): void {
+    this.error = undefined;
     const existing = new Set(this.items.map((item) => item.itemId));
     const combined = [...page.items.filter((item) => !existing.has(item.itemId)), ...this.items];
     const bounded = pageItems(combined, this.maxRows, this.maxBytes);
