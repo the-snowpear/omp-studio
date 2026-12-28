@@ -1,6 +1,7 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { entry, id, resident } from "./directory/__tests__/fixture";
+import { useViewedConversation } from "../notifications/useActivityCoordinator";
+import { A, entry, id, resident } from "./directory/__tests__/fixture";
 import { mountSidebar } from "./directory/__tests__/sidebarFixture";
 
 const entries = [entry("Pinned", 1, { pinned: true }), entry("Working", 2), entry("Recent", 3)];
@@ -8,6 +9,11 @@ const completed = resident("Working", "idle", { lastTurnOutcome: "completed" });
 const start = () => mountSidebar({ entries, residents: [resident("Working", "running")] });
 const chip = () => screen.queryByRole("status", { name: "已完成" });
 const natural = ["Pinned", "Recent", "Working"];
+
+function Viewer({ hub }: { hub: Awaited<ReturnType<typeof start>>["hub"] }) {
+  useViewedConversation(null, "Working", () => hub.viewSession({ targetId: null, workspaceId: A, sessionId: id("Working") }));
+  return null;
+}
 
 describe("AppSidebar unread completion badge", () => {
   it("returns the same row to its natural activity rank, below newer idle rows and user pins", async () => {
@@ -21,12 +27,21 @@ describe("AppSidebar unread completion badge", () => {
     expect(row?.classList.contains("has-completed")).toBe(true);
   });
 
-  it("clears on opening the conversation without moving the row", async () => {
+  it("keeps the marker if opening fails and clears it when the session actually gains focus", async () => {
     const view = await start();
     view.residents([completed]);
     const row = chip()!.closest(".thread-row");
-    fireEvent.click(screen.getByText("Working"));
+    view.run.mockRejectedValueOnce(new Error("Connection lost"));
+    await act(async () => fireEvent.click(screen.getByText("Working")));
+    expect(view.run).toHaveBeenCalledWith("open", expect.objectContaining({ sessionId: "Working" }));
+    expect(chip()?.closest(".thread-row")).toBe(row);
+    view.focus(id("Working"));
+    expect(row?.querySelector(".thread.active")).toBeTruthy();
+    expect(chip()).toBeTruthy();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    render(<Viewer hub={view.hub} />);
     expect(chip()).toBeNull();
+    expect(row?.querySelector(".t-unread")).toBeNull();
     expect(view.rows()[2]).toBe(row);
     expect(row?.querySelector(".t-meta")).not.toBeNull();
     expect(view.titles()).toEqual(natural);
@@ -45,12 +60,16 @@ describe("AppSidebar unread completion badge", () => {
     const view = await start();
     view.focus(id("Working"));
     const active = screen.getByText("Working").closest(".thread");
-    act(() => view.hub.setWindowFocused(false));
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    render(<Viewer hub={view.hub} />);
+    focused.mockReturnValue(false);
+    fireEvent.blur(window);
     view.residents([completed]);
     expect(chip()?.closest(".thread")).toBe(active);
     expect(active?.getAttribute("aria-current")).toBe("page");
-    act(() => view.hub.setWindowFocused(true));
-    expect(chip()).toBeNull();
+    focused.mockReturnValue(true);
+    fireEvent.focus(window);
+    await waitFor(() => expect(chip()).toBeNull());
     expect(view.rows()[2]?.querySelector(".thread")).toBe(active);
     expect(view.titles()).toEqual(natural);
   });
@@ -68,9 +87,7 @@ describe("AppSidebar unread completion badge", () => {
     expect(dot?.getAttribute("data-tip")).toBe("Completed, unread");
     view.setLanguage("zh");
     expect(dot?.getAttribute("data-tip")).toBe("已完成，尚未查看");
-    fireEvent.click(row.querySelector(".thread")!);
-    expect(row.querySelector(".t-unread")).toBeNull();
-    expect(chip()).toBeNull();
+    expect(chip()?.closest(".thread-row")).toBe(row);
   });
 
   it.each([false, true])("applies mode changes to existing results using their original completion time (preview=%s)", async preview => {
@@ -121,7 +138,11 @@ describe("AppSidebar unread completion badge", () => {
     "does not mark a %s turn as completed", async reason => {
       const view = await mountSidebar({ entries,
         residents: [resident("Working", reason === "compacting" || reason === "waiting" ? reason : "running")] });
-      if (reason === "focused") view.focus(id("Working"));
+      if (reason === "focused") {
+        view.focus(id("Working"));
+        vi.spyOn(document, "hasFocus").mockReturnValue(true);
+        render(<Viewer hub={view.hub} />);
+      }
       view.residents([reason === "interrupted" ? resident("Working", "idle", { lastTurnOutcome: "interrupted" })
         : reason === "failed" ? { ...completed, lastTurnError: true }
         : reason === "unreported" ? resident("Working", "idle") : completed]);

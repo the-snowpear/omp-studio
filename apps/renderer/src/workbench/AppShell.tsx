@@ -1091,18 +1091,10 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const directoryTarget = previewMode.preview
     ? (previewThread?.project ?? findPreviewProject(previewProjectId, zh))?.remote?.targetId ?? null : executionTarget.id;
   const directoryDraftId = activeDraftId || activeDraftRecord?.kind === "new-chat" ? composerDraftOwner : undefined;
-  useLayoutEffect(() => {
-    if (!realDirectory || mdi?.active === false) return;
-    const focus = () => realDirectory.setWindowFocused(true);
-    const blur = () => realDirectory.setWindowFocused(false);
-    realDirectory.setWindowFocused(document.hasFocus());
-    window.addEventListener("focus", focus);
-    window.addEventListener("blur", blur);
-    return () => {
-      window.removeEventListener("focus", focus);
-      window.removeEventListener("blur", blur);
-    };
-  }, [realDirectory, mdi?.active, document, window]);
+  const onSessionView = useCallback((sessionId: string) => {
+    if (!realDirectory || !directoryWorkspaceId || directorySessionId !== sessionId) return;
+    return realDirectory.viewSession({ targetId: directoryTarget, workspaceId: directoryWorkspaceId, sessionId: directorySessionId });
+  }, [realDirectory, directoryTarget, directoryWorkspaceId, directorySessionId]);
   useLayoutEffect(() => {
     if (!directory || mdi?.active === false) return;
     const ref = directoryWorkspaceId && state.route === "workbench" ? {
@@ -3912,6 +3904,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             onNewPureChat={newPureChat}
             onChooseAgentWorkspace={() => void sessionAction(() => pickProject())}
             workbenchVisible={!workbenchHidden && (!mdi || mdi.visible)}
+            onSessionView={onSessionView}
             viewedSessionName={threadTitle}
             railMode={layout.railMode}
             onOpenWorktree={openManagedWorktree}

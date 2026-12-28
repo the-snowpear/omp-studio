@@ -193,7 +193,7 @@ export class ConversationDirectoryHub extends DirectoryCollection {
   readonly memory: ForkTreeMemory;
   private language: Locale;
   private focused: DirectoryFocus | undefined;
-  private foreground = true;
+  private viewed: SessionScope | undefined;
   private navigation = 0;
   private waitingForInventory: (() => void) | undefined;
 
@@ -261,8 +261,10 @@ export class ConversationDirectoryHub extends DirectoryCollection {
           controller.restoreCached(store, cached);
           this.options.retained?.delete(key);
         }
+        if (this.viewed?.targetId === targetId && this.viewed.workspaceId === project.workspaceId) {
+          controller.setFocused(project.workspaceId, this.viewed.sessionId);
+        }
         if (this.focused?.targetId === targetId && this.focused.workspaceId === project.workspaceId) {
-          if (this.foreground) controller.setFocused(project.workspaceId, this.focused.sessionId);
           store.setActive(this.focused.sessionId, this.focused.draftId, true);
         }
         projects.push(project);
@@ -283,34 +285,29 @@ export class ConversationDirectoryHub extends DirectoryCollection {
     });
   }
 
+  /** Selection moves immediately, even if the destination is still loading. */
   setFocused(ref?: DirectoryFocus) {
     this.cancelNavigation();
     if (this.focused && (this.focused.targetId !== ref?.targetId || this.focused.workspaceId !== ref?.workspaceId)) {
-      const { targetId, workspaceId } = this.focused;
-      const target = this.controllers.get(targetId);
-      target?.setFocused();
-      target?.getProject(workspaceId)?.setActive();
+      this.getProject(this.focused.targetId, this.focused.workspaceId)?.setActive();
     }
     this.focused = ref;
-    if (!ref) return;
-    const target = this.controllers.get(ref.targetId);
-    if (this.foreground) target?.setFocused(ref.workspaceId, ref.sessionId);
-    target?.getProject(ref.workspaceId)?.setActive(ref.sessionId, ref.draftId, true);
+    if (ref) this.getProject(ref.targetId, ref.workspaceId)?.setActive(ref.sessionId, ref.draftId, true);
   }
 
-  /** Losing OS focus keeps the selected row highlighted, but a turn that
-   * finishes while the operator is elsewhere is still unread. */
-  setWindowFocused(foreground: boolean) {
-    if (this.foreground === foreground) return;
-    this.foreground = foreground;
-    if (!this.focused) return;
-    const { targetId, workspaceId, sessionId } = this.focused;
-    const target = this.controllers.get(targetId);
-    if (foreground) target?.setFocused(workspaceId, sessionId);
-    else target?.setFocused();
+  /** Only a visible, loaded transcript owns read focus. A departing window
+   * must not release the next window's view of the same session. */
+  viewSession(ref: SessionScope) {
+    if (this.viewed) this.controllers.get(this.viewed.targetId)?.setFocused();
+    this.viewed = ref;
+    this.controllers.get(ref.targetId)?.setFocused(ref.workspaceId, ref.sessionId);
+    return () => {
+      if (this.viewed !== ref) return;
+      this.viewed = undefined;
+      this.controllers.get(ref.targetId)?.setFocused();
+    };
   }
 
-  markViewed(ref: SessionScope) { this.controllers.get(ref.targetId)?.markViewed(ref.workspaceId, ref.sessionId); }
   tombstone(ref: SessionScope) { this.controllers.get(ref.targetId)?.tombstone(ref.workspaceId, ref.sessionId); }
   restore(ref: SessionScope) { return this.controllers.get(ref.targetId)?.restore(ref.workspaceId, ref.sessionId); }
 
@@ -394,9 +391,7 @@ export class ConversationDirectoryHub extends DirectoryCollection {
     if ((action === "reveal" || action === "openEditor") && !row.capabilities.localFiles) return false;
     const generation = owner.connectionGeneration;
     const valid = () => current() && client === owner.client && generation === owner.connectionGeneration && this.owns(row);
-    const performed = await run(client, valid);
-    if (performed && opening && row.sessionId && valid()) owner.markViewed(workspaceId, row.sessionId);
-    return performed;
+    return run(client, valid);
   }
 
   async dispatch(action: DirectoryAction, target: DirectoryActionTarget, handler = this.options.actions?.[action]): Promise<boolean> {
