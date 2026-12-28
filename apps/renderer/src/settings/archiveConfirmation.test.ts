@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearArchiveConfirmationSuppression, shouldConfirmArchive, suppressArchiveConfirmation } from "./archiveConfirmation";
 import { __resetAppSettingsForTests, getAppSettings, resetAppSettings, updateAppSettings } from "./appSettings";
-import { getPreviewArchiveConfirmation, setPreviewArchiveConfirmation } from "../preview/archiveConfirmationPreview";
+import { getPreviewSidebarSettings, updatePreviewSidebarSettings } from "../preview/sidebarSettingsPreview";
 
 afterEach(() => {
   __resetAppSettingsForTests(null);
-  setPreviewArchiveConfirmation(true);
+  updatePreviewSidebarSettings({ confirmBeforeArchive: true });
   vi.restoreAllMocks();
 });
 
@@ -49,11 +49,11 @@ describe("archive confirmation preference and shared deadline", () => {
   it("keeps preview preference changes and deadlines out of real settings", () => {
     suppressArchiveConfirmation("real");
     suppressArchiveConfirmation("preview");
-    setPreviewArchiveConfirmation(false);
-    setPreviewArchiveConfirmation(true);
+    updatePreviewSidebarSettings({ confirmBeforeArchive: false });
+    updatePreviewSidebarSettings({ confirmBeforeArchive: true });
     expect(getAppSettings().confirmBeforeArchive).toBe(true);
     expect(localStorage.getItem("omp.appSettings")).toBeNull();
-    expect(shouldConfirmArchive(getPreviewArchiveConfirmation(), "preview")).toBe(true);
+    expect(shouldConfirmArchive(getPreviewSidebarSettings().confirmBeforeArchive, "preview")).toBe(true);
     expect(shouldConfirmArchive(true, "real")).toBe(false);
     clearArchiveConfirmationSuppression("real");
   });

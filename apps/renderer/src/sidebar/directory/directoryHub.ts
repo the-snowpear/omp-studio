@@ -3,6 +3,7 @@ import { sessionComposerDraftBook, type ComposerDraftBook } from "../../composer
 import type { Outbox } from "../../composer/outbox";
 import { translate, type Locale } from "../../i18n";
 import { registerRendererResource } from "../../rendererResources";
+import { DEFAULT_APP_SETTINGS, type CompletionRetention } from "../../settings/appSettings";
 import { ensureSelectedSessionActive } from "../../sessionLifecycle";
 import type { TargetRegistry } from "../../workspaces/ExecutionTargets";
 import { buildRemoteHostBadge } from "../../workspaces/remoteHostBadge";
@@ -21,7 +22,8 @@ import type {
 type Listener = () => void;
 
 /** Shared read surface only. Preview has its own stores and never receives a client. */
-export class DirectoryCollection {
+export abstract class DirectoryCollection {
+  private completionRetention = DEFAULT_APP_SETTINGS.completionRetention;
   private readonly stores = new Map<string, ProjectDirectoryStore>();
   private readonly subscriptions = new Map<string, () => void>();
   private readonly listeners = new Set<Listener>();
@@ -42,6 +44,7 @@ export class DirectoryCollection {
     this.timestamp = now();
     this.timer = setInterval(() => {
       this.timestamp = now();
+      this.applyRetention(this.timestamp);
       this.tick();
       for (const listener of this.clockListeners) listener();
     }, 30_000);
@@ -52,6 +55,20 @@ export class DirectoryCollection {
     }));
   }
 
+  setCompletionRetention(retention: CompletionRetention) {
+    if (retention === this.completionRetention) return;
+    // Settle the old policy too: the deadline can fall between clock ticks.
+    const now = this.now();
+    this.applyRetention(now);
+    this.completionRetention = retention;
+    this.applyRetention(now);
+  }
+
+  private applyRetention(now: number) {
+    if (this.completionRetention === "10m") this.batch(() => this.expireCompletions(now - 10 * 60_000));
+  }
+
+  protected abstract expireCompletions(cutoff: number): void;
   protected tick() {}
   getSnapshot = () => this.snapshot;
   getRows = () => this.flat ??= this.snapshot.flatMap(flatProjectRows);
@@ -296,6 +313,10 @@ export class ConversationDirectoryHub extends DirectoryCollection {
   markViewed(ref: SessionScope) { this.controllers.get(ref.targetId)?.markViewed(ref.workspaceId, ref.sessionId); }
   tombstone(ref: SessionScope) { this.controllers.get(ref.targetId)?.tombstone(ref.workspaceId, ref.sessionId); }
   restore(ref: SessionScope) { return this.controllers.get(ref.targetId)?.restore(ref.workspaceId, ref.sessionId); }
+
+  protected override expireCompletions(cutoff: number) {
+    for (const target of this.controllers.values()) target.expireCompletions(cutoff);
+  }
 
   protected override tick() {
     for (const target of this.controllers.values()) target.tick();

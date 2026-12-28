@@ -65,6 +65,7 @@ const localKeys: Array<[string, ActiveSettingsGroup, string, string?]> = [
   ["light", "appearance", "settings.general.light"],
   ["conversation.width", "appearance", "settings.conversationWidth.title", "conversation reading width 阅读宽度"],
   ["background", "appearance", "settings.background.title", "wallpaper 背景 图片 video"], ["font", "appearance", "settings.fonts.title", "fonts 字体 字号"],
+  ["completionRetention", "interaction", "settings.interaction.completionRetention", "侧栏 未读 绿点 直到查看 10 分钟 sidebar unread completed until viewed 10 minutes completionRetention"],
   ["confirmBeforeArchive", "interaction", "settings.interaction.confirmBeforeArchive", "归档 archive 确认 confirmation confirmBeforeArchive"],
   ["streaming", "interaction", "settings.general.streaming"], ["streaming.rate", "interaction", "settings.general.streamingCadence"],
   ["tool.activity", "interaction", "settings.general.toolActivity"], ["thinking", "interaction", "settings.interaction.showThinkingSummary"],

@@ -86,7 +86,7 @@ import { getAppSettings, useAppSettings } from "../settings/appSettings";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { SessionArchiveCoordinator, archiveIds, isArchiving } from "../sidebar/sessionArchiveCoordinator";
 import { shouldConfirmArchive, suppressArchiveConfirmation } from "../settings/archiveConfirmation";
-import { getPreviewArchiveConfirmation } from "../preview/archiveConfirmationPreview";
+import { getPreviewSidebarSettings } from "../preview/sidebarSettingsPreview";
 import { applyLightLevel } from "../lux/lightLevel";
 import { LightLevelContext } from "../lux/LuxRise";
 import { LuxAmbient } from "../lux/LuxAmbient";
@@ -1427,7 +1427,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     const snapshot = archiveStoreForTarget(owner).getSnapshot(target.kind === "preview" ? undefined : target.workspaceId);
     if (archiveIds(target).some(id => snapshot.archivingIds.has(id))) return;
     setSessionActionError(undefined);
-    const enabled = target.kind === "preview" ? getPreviewArchiveConfirmation() : getAppSettings().confirmBeforeArchive;
+    const { confirmBeforeArchive: enabled } = target.kind === "preview" ? getPreviewSidebarSettings() : getAppSettings();
     if (shouldConfirmArchive(enabled, target.kind === "preview" ? "preview" : "real")) {
       setArchiveSuppressChecked(true);
       setArchivePending(target);

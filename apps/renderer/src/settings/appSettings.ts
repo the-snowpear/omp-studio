@@ -18,6 +18,7 @@ export type AppTheme = "light" | "dark";
 export type InfoDensity = "compact" | "standard" | "cozy";
 export type AgentRosterDensity = "standard" | "minimal";
 export type ToolActivityDetail = "full" | "concise" | "hidden";
+export type CompletionRetention = "untilViewed" | "10m";
 export type StartupPage = "home" | "workbench" | "last";
 export type StreamingCadenceHz = 30 | 60 | 90 | 120;
 export type ConversationWidthMode = "standard" | "wide" | "full" | "custom";
@@ -58,6 +59,7 @@ export interface AppSettings {
   /** 流式快照发布上限；实际频率仍受浏览器/显示器 RAF 限制。 */
   readonly streamingCadenceHz: StreamingCadenceHz;
   readonly toolActivity: ToolActivityDetail;
+  readonly completionRetention: CompletionRetention;
   readonly confirmBeforeArchive: boolean;
   readonly restoreLastProject: boolean;
   readonly restoreLastSession: boolean;
@@ -111,6 +113,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   streaming: true,
   streamingCadenceHz: 60,
   toolActivity: "concise",
+  completionRetention: "untilViewed",
   confirmBeforeArchive: true,
   restoreLastProject: true,
   restoreLastSession: true,
@@ -207,6 +210,7 @@ function parseStoredSettings(raw: string | null): AppSettings {
       streaming: pickBoolean(value.streaming) ?? DEFAULT_APP_SETTINGS.streaming,
       streamingCadenceHz: pickNumber(value.streamingCadenceHz, STREAMING_CADENCE_HZ) ?? DEFAULT_APP_SETTINGS.streamingCadenceHz,
       toolActivity: pick(value.toolActivity, TOOL_ACTIVITY) ?? DEFAULT_APP_SETTINGS.toolActivity,
+      completionRetention: pick(value.completionRetention, ["untilViewed", "10m"] as const) ?? DEFAULT_APP_SETTINGS.completionRetention,
       confirmBeforeArchive: pickBoolean(value.confirmBeforeArchive) ?? DEFAULT_APP_SETTINGS.confirmBeforeArchive,
       restoreLastProject: pickBoolean(value.restoreLastProject) ?? DEFAULT_APP_SETTINGS.restoreLastProject,
       restoreLastSession: pickBoolean(value.restoreLastSession) ?? DEFAULT_APP_SETTINGS.restoreLastSession,
@@ -336,7 +340,7 @@ export function resetAppSettings(keys: readonly (keyof AppSettings)[]): void {
   updateAppSettings(patch);
 }
 
-function subscribeAppSettings(listener: () => void): () => void {
+export function subscribeAppSettings(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

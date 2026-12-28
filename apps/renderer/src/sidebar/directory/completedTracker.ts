@@ -2,12 +2,25 @@ import type { ResidentSessionRow, SessionId, WorkspaceId } from "@omp-studio/cli
 import { sessionKey } from "./identity";
 import type { SessionScopeKey, TargetId } from "./types";
 
-const COMPLETED_TTL = 10 * 60_000;
+/** A terminal belongs to a turn, not a phase. Compaction can hide running,
+ * and cancellation can leave the previous turn's successful terminal in place. */
+function completionChange(prior: ResidentSessionRow | undefined, row: ResidentSessionRow, modern: boolean) {
+  const { phase, attention, lastTurnOutcome } = row;
+  if (phase === "running" || phase === "waiting" || row.lastTurnError || lastTurnOutcome === "interrupted"
+    || attention?.wait || attention?.ptyWaiting || attention?.terminal?.kind === "error") return "clear";
+  if (!prior || phase !== "idle") return "keep";
+  if (attention) {
+    const terminal = attention.terminal;
+    return terminal?.kind === "completed" && terminal.id !== prior.attention?.terminal?.id ? "complete" : "keep";
+  }
+  // Without event identity only a witnessed running → idle transition is evidence.
+  return prior.phase === "running" && (!modern || lastTurnOutcome === "completed") ? "complete" : "keep";
+}
 
 /** One observer per target. Missing workers and connection resets break the transition chain. */
 export class CompletedTracker {
   private previous = new Map<SessionScopeKey, ResidentSessionRow>();
-  private readonly unread = new Map<SessionScopeKey, { workspaceId: WorkspaceId; expires: number }>();
+  private readonly unread = new Map<SessionScopeKey, { workspaceId: WorkspaceId; completedAt: number }>();
 
   constructor(private readonly targetId: TargetId, private readonly now: () => number = Date.now) {}
 
@@ -21,17 +34,11 @@ export class CompletedTracker {
     for (const row of rows) {
       const key = sessionKey(this.targetId, row.workspaceId, row.sessionId);
       next.set(key, row);
-      const prior = this.previous.get(key);
-      // A retry or cancellation can retain the previous successful outcome.
-      // Use the terminal event when available, and keep the older Host fallback.
-      const { attention } = row;
-      const completed = attention
-        ? attention.terminal?.kind === "completed" && row.lastTurnOutcome !== "interrupted" && !attention.wait && !attention.ptyWaiting
-        : modern ? row.lastTurnOutcome === "completed" : row.lastTurnOutcome !== "interrupted";
-      if (row.phase !== "idle" || row.lastTurnError || !completed || focused === key) {
+      const change = focused === key ? "clear" : completionChange(this.previous.get(key), row, modern);
+      if (change === "clear") {
         if (this.unread.delete(key)) changed.add(row.workspaceId);
-      } else if (prior?.phase === "running" && (!attention || attention.terminal?.id !== prior.attention?.terminal?.id)) {
-        this.unread.set(key, { workspaceId: row.workspaceId, expires: this.now() + COMPLETED_TTL });
+      } else if (change === "complete") {
+        this.unread.set(key, { workspaceId: row.workspaceId, completedAt: this.now() });
         changed.add(row.workspaceId);
       }
     }
@@ -52,11 +59,10 @@ export class CompletedTracker {
     this.markViewed(workspaceId, sessionId);
   }
 
-  expire(): Set<WorkspaceId> {
+  expire(cutoff: number): Set<WorkspaceId> {
     const changed = new Set<WorkspaceId>();
-    const now = this.now();
-    for (const [key, { workspaceId, expires }] of this.unread) {
-      if (expires > now) continue;
+    for (const [key, { workspaceId, completedAt }] of this.unread) {
+      if (completedAt > cutoff) continue;
       this.unread.delete(key);
       changed.add(workspaceId);
     }

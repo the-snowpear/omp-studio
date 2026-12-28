@@ -55,14 +55,62 @@ describe("AppSidebar unread completion badge", () => {
     expect(view.titles()).toEqual(natural);
   });
 
-  it("quietly returns to relative time at ten minutes", async () => {
+  it.each([false, true])("keeps the unread dot until viewed across language changes by default (preview=%s)", async preview => {
+    vi.useFakeTimers();
+    const view = preview ? await mountSidebar({ preview, marks: false, limit: 30 }) : await start();
+    if (!preview) view.residents([completed]);
+    const row = chip()!.closest(".thread-row")!;
+    const dot = row.querySelector(".t-gutter .t-unread");
+    expect(dot?.getAttribute("data-tip")).toBe("已完成，尚未查看");
+    act(() => vi.advanceTimersByTime(30 * 60_000));
+    view.setLanguage("en");
+    expect(screen.getByRole("status", { name: "Completed" }).closest(".thread-row")).toBe(row);
+    expect(dot?.getAttribute("data-tip")).toBe("Completed, unread");
+    view.setLanguage("zh");
+    expect(dot?.getAttribute("data-tip")).toBe("已完成，尚未查看");
+    fireEvent.click(row.querySelector(".thread")!);
+    expect(row.querySelector(".t-unread")).toBeNull();
+    expect(chip()).toBeNull();
+  });
+
+  it.each([false, true])("applies mode changes to existing results using their original completion time (preview=%s)", async preview => {
+    vi.useFakeTimers();
+    const view = preview ? await mountSidebar({ preview }) : await start();
+    const source = view.preview || view.hub;
+    source.setCompletionRetention("10m");
+    if (!preview) view.residents([completed]);
+    act(() => vi.advanceTimersByTime(5 * 60_000));
+    act(() => source.setCompletionRetention("untilViewed"));
+    act(() => vi.advanceTimersByTime(6 * 60_000));
+    expect(chip()).toBeTruthy();
+    act(() => source.setCompletionRetention("10m"));
+    expect(chip()).toBeNull();
+    act(() => source.setCompletionRetention("untilViewed"));
+    expect(chip()).toBeNull();
+  });
+
+  it("does not extend a timed marker past its deadline between directory ticks", async () => {
     vi.useFakeTimers();
     const view = await start();
+    view.hub.setCompletionRetention("10m");
+    act(() => vi.advanceTimersByTime(1_000));
     view.residents([completed]);
+    act(() => vi.advanceTimersByTime(10 * 60_000));
+    act(() => view.hub.setCompletionRetention("untilViewed"));
+    expect(chip()).toBeNull();
+  });
+
+  it("quietly returns to relative time at ten minutes when selected", async () => {
+    vi.useFakeTimers();
+    const view = await start();
+    view.hub.setCompletionRetention("10m");
+    view.residents([completed]);
+    const beforeExpiry = view.store.recomputations;
     const row = chip()!.closest(".thread-row");
     act(() => vi.advanceTimersByTime(599_999));
     expect(chip()).toBeTruthy();
     act(() => vi.advanceTimersByTime(1));
+    expect(view.store.recomputations).toBe(beforeExpiry);
     expect(chip()).toBeNull();
     expect(view.rows()[2]).toBe(row);
     expect(row?.querySelector(".t-meta")).not.toBeNull();

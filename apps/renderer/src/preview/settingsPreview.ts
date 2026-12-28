@@ -6,10 +6,10 @@
  * Host、不伪造 Studio Bridge 能力。真实模式不 import 本模块的运行态。
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { getAppSettings, type AppSettings } from "../settings/appSettings";
-import { setPreviewArchiveConfirmation, usePreviewArchiveConfirmation } from "./archiveConfirmationPreview";
+import { DEFAULT_PREVIEW_SIDEBAR_SETTINGS, getPreviewSidebarSettings, subscribePreviewSidebarSettings, updatePreviewSidebarSettings } from "./sidebarSettingsPreview";
 import type { RuntimeDemoApi } from "../settings/tabs";
 import type { UpdatePrefs } from "../settings/updates";
 
@@ -44,7 +44,7 @@ export const PREVIEW_APP_SETTINGS: AppSettings = {
   streaming: true,
   streamingCadenceHz: 60,
   toolActivity: "full",
-  confirmBeforeArchive: true,
+  ...DEFAULT_PREVIEW_SIDEBAR_SETTINGS,
   restoreLastProject: true,
   restoreLastSession: true,
   startupPage: "last",
@@ -120,16 +120,16 @@ export function usePreviewAppSettings(): {
   app: AppSettings;
   patch: (next: Partial<AppSettings>) => void;
 } {
-  const confirmBeforeArchive = usePreviewArchiveConfirmation();
+  const sidebar = useSyncExternalStore(subscribePreviewSidebarSettings, getPreviewSidebarSettings, getPreviewSidebarSettings);
   const [app, setApp] = useState<AppSettings>(() => {
     const appearance = getAppSettings();
     return { ...PREVIEW_APP_SETTINGS, theme: appearance.theme, density: appearance.density, language: appearance.language };
   });
   const patch = useCallback((next: Partial<AppSettings>) => {
-    if (next.confirmBeforeArchive !== undefined) setPreviewArchiveConfirmation(next.confirmBeforeArchive);
+    updatePreviewSidebarSettings(next);
     setApp((previous) => ({ ...previous, ...next }));
   }, []);
-  return { app: { ...app, confirmBeforeArchive }, patch };
+  return { app: { ...app, ...sidebar }, patch };
 }
 
 /** Runtime 设置的演示读写面。 */
