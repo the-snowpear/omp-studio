@@ -59,7 +59,7 @@ const DESC_KEYS: Readonly<Record<string, string>> = {
 const PENDING_SETTLE_MS = 1500;
 const EMBER_COUNT = 6;
 
-function heatOf(id: string, index: number, count: number): number {
+export function heatOf(id: string, index = 0, count = 1): number {
   return LEVEL_HEAT[id] ?? (count > 1 ? index / (count - 1) : 0);
 }
 
@@ -67,7 +67,7 @@ function toneOf(id: string): string {
   return KNOWN_TONES.has(id) ? id : "medium";
 }
 
-function toneVar(id: string): string {
+export function toneVar(id: string): string {
   return `var(--think-c-${toneOf(id)})`;
 }
 

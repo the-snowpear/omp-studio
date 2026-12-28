@@ -1147,7 +1147,7 @@ export function AgentHubPage({
             available={viewingLive && connOnline}
             capabilities={capabilities}
             running={agent.status === "running"}
-            previewModel={agent.resolvedModel}
+            model={agent.resolvedModel}
             previewSaved={!agent.hasLiveSession}
           />
         }

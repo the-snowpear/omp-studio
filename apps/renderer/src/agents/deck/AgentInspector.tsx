@@ -126,7 +126,7 @@ export function AgentInspector({ row, rows, lane, now, actions, marks = true, on
       {notice ? <p className="ad-ins-note" data-kind={notice.kind} role="status">{notice.detail || d(notice.key, notice.params)}</p> : null}
     </div>
 
-    {!row.main && modelContext ? <section className="ad-ins-section"><AgentModelDetails client={modelContext.client} sessionId={modelContext.sessionId} agentId={row.id} available={modelContext.online && modelContext.viewingLive} capabilities={modelContext.capabilities} running={row.tone === "running"} previewModel={row.model} previewSaved={row.agent.status === "parked"} /></section> : null}
+    {!row.main && modelContext ? <section className="ad-ins-section"><AgentModelDetails client={modelContext.client} sessionId={modelContext.sessionId} agentId={row.id} available={modelContext.online && modelContext.viewingLive} capabilities={modelContext.capabilities} running={row.tone === "running"} model={row.model} previewSaved={row.agent.status === "parked"} /></section> : null}
     <section className="ad-ins-section">
       <h4>{d("inspector.stage")}</h4>
       <div className="ad-ins-now" data-running={row.tone === "running" || undefined}>

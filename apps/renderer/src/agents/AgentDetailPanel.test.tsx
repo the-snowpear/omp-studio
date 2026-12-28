@@ -14,6 +14,8 @@ import { locatePanel } from "../dock/model";
 import { DockStore } from "../dock/store";
 import { conversationPages } from "@omp-studio/testkit";
 import type { SessionId } from "@omp-studio/client-contract";
+import { I18nProvider } from "../i18n";
+import { selectOption } from "../test/selectOption";
 
 const PREVIEW_DOCK_AGENTS = getPreviewDockAgents();
 
@@ -182,5 +184,76 @@ describe("Agent dock entry points", () => {
     expect(onMain).toHaveBeenCalledOnce();
     expect(query).not.toHaveBeenCalled();
     expect(command).not.toHaveBeenCalled();
+  });
+});
+
+describe("Thinking level in the agent header", () => {
+  const live = "live" as SessionId;
+  type Reading = { agentId: string; source: string; configuredThinking?: string; effectiveThinking?: string; thinkingLevels?: string[]; controllable?: boolean };
+
+  function runtime(readings: Record<string, Reading>) {
+    const commands: Record<string, unknown> = {};
+    let serial = 0;
+    const command = vi.fn(async (kind: string, input: { agentId: string; effort?: string }) => {
+      if (kind === "agent.effort.set") readings[input.agentId] = { ...readings[input.agentId]!, configuredThinking: input.effort!, effectiveThinking: input.effort! };
+      const requestId = `r${++serial}`;
+      commands[requestId] = { status: "completed", result: { result: readings[input.agentId] } };
+      return { requestId };
+    });
+    const capabilities = [{ id: "agent.model.inspect", grade: "stable", version: 1, evidence: "test" }];
+    return { command, client: { command, query: vi.fn(async () => conversationPages.userAssistant), getState: () => ({ commands }),
+      bootstrap: async () => ({ capabilityManifest: { capabilities } }), subscribe: () => () => {} } as unknown as StudioClient };
+  }
+  const panel = (client: StudioClient, agentId: string, { connected = true, language = "en" as "zh" | "en" } = {}) =>
+    <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><AgentDetailPanel target={{ agentId }} scope="live"
+      agents={PREVIEW_DOCK_AGENTS} visible client={client} conversationClient={null} runtimeConnected={connected} canSend={false} canBtw={false}
+      parentSessionId={live} liveSessionId={live} onMain={vi.fn()} onOpenHub={vi.fn()} onRevealSource={async () => false} /></PreviewModeProvider></I18nProvider>;
+  const tag = () => document.querySelector(".agent-detail-identity .think-tag");
+  const shown = () => tag()?.querySelector(".think-tag-text")?.textContent;
+  const first = "agent-019fcb01", second = "agent-019fcb17";
+
+  beforeEach(() => localStorage.setItem("omp.previewMode", "0"));
+
+  it("tells auto from a fixed level and never carries a level over to another agent or connection", async () => {
+    const { client } = runtime({
+      [first]: { agentId: first, source: "live", configuredThinking: "auto", effectiveThinking: "xhigh" },
+      [second]: { agentId: second, source: "live", configuredThinking: "high", effectiveThinking: "high" },
+    });
+    const view = render(panel(client, first));
+    await waitFor(() => expect(shown()).toBe("AutoXHigh"));
+    expect(tag()?.getAttribute("data-tip")).toBe("Thinking level: auto, currently XHigh");
+    view.rerender(panel(client, first, { language: "zh" }));
+    expect(tag()?.getAttribute("data-tip")).toBe("思考档位：自动判档，当前 XHigh");
+    view.rerender(panel(client, first));
+    view.rerender(panel(client, second));
+    expect(tag()).toBeNull();
+    await waitFor(() => expect(shown()).toBe("High"));
+    view.rerender(panel(client, second, { connected: false }));
+    expect(tag()).toBeNull();
+    view.rerender(panel(client, second));
+    await waitFor(() => expect(shown()).toBe("High"));
+  });
+
+  it("shows no level for a saved configuration and a dash while auto is unresolved", async () => {
+    const { client, command } = runtime({
+      [first]: { agentId: first, source: "saved", configuredThinking: "high" },
+      [second]: { agentId: second, source: "live", configuredThinking: "auto" },
+    });
+    const view = render(panel(client, first));
+    await waitFor(() => expect(command).toHaveBeenCalled());
+    await act(async () => {});
+    expect(tag()).toBeNull();
+    view.rerender(panel(client, second));
+    await waitFor(() => expect(shown()).toBe("Auto—"));
+  });
+
+  it("follows a switch made in the details fold", async () => {
+    const { client } = runtime({ [second]: { agentId: second, source: "live", configuredThinking: "auto", effectiveThinking: "high", controllable: true, thinkingLevels: ["auto", "low", "high"] } });
+    render(panel(client, second));
+    await waitFor(() => expect(shown()).toBe("AutoHigh"));
+    fireEvent.click(screen.getByRole("tab", { name: "Details" }));
+    fireEvent.click(document.querySelector(".agent-model-details summary")!);
+    selectOption(await screen.findByRole("combobox", { name: "Thinking effort" }), "low");
+    await waitFor(() => expect(shown()).toBe("Low"));
   });
 });

@@ -5,6 +5,13 @@ All notable changes to OMP Studio are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- 子 Agent 对话顶部在模型名旁显示当前思考档位，区分自动判档（如 `Auto · XHigh`）与固定档位（如 `High`），与「模型与思考」详情共用同一份实时读数；未连接、已停靠或读取失败时不显示（[#140](https://github.com/the-snowpear/omp-studio/issues/140)）。
+  The subagent conversation header now shows the current thinking level beside the model name, telling auto (`Auto · XHigh`) from a fixed level (`High`). It shares one live reading with the Models and thinking details, and stays hidden while the agent is offline, parked or unreadable ([#140](https://github.com/the-snowpear/omp-studio/issues/140)).
+
 ## [0.2.22] - 2026-12-25
 
 ### Added

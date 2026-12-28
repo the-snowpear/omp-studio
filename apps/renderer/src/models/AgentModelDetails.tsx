@@ -1,143 +1,36 @@
-import { useEffect, useRef, useState } from "react";
-import type {
-  ClientBootstrap,
-  StudioClient,
-} from "@omp-studio/client-contract";
-import type { AgentModelInspection } from "@omp-studio/studio-protocol";
+import { useState } from "react";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { previewAgentModel } from "../preview/agentModelPreview";
-import { hostErrorMessage, waitReceipt } from "../hostError";
+import { hostErrorMessage } from "../hostError";
 import { Icon } from "../icons";
 import { AppSelect } from "../AppSelect";
+import { useAgentModelInspection, type AgentModelSource, type AgentModelState } from "./useAgentModelInspection";
 import "./agentModelDetails.css";
-export function AgentModelDetails({
-  client,
-  sessionId,
-  agentId,
-  available,
-  capabilities,
-  running,
-  previewModel,
-  previewSaved = false,
-}: {
-  client?: StudioClient | undefined;
-  sessionId?: string | undefined;
-  agentId: string;
-  available: boolean;
-  capabilities?: ClientBootstrap["capabilityManifest"] | undefined;
-  running: boolean;
-  previewModel?: string | undefined;
-  previewSaved?: boolean;
+
+/** Reads the agent's models once the fold is opened. */
+export function AgentModelDetails(source: AgentModelSource) {
+  const [open, setOpen] = useState(false);
+  return <AgentModelFold inspection={useAgentModelInspection(source, open)} open={open} onOpen={setOpen} />;
+}
+
+/** The fold on its own, for a view that already holds the agent's reading. */
+export function AgentModelFold({ inspection, open, onOpen }: {
+  inspection: AgentModelState;
+  open: boolean;
+  onOpen: (open: boolean) => void;
 }) {
   const { preview, marks } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const [open, setOpen] = useState(false);
-  const [data, setData] = useState<AgentModelInspection>();
-  const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
-  const [changing, setChanging] = useState(false);
-  const epoch = useRef(0);
-  const enabled =
-    preview ||
-    !!(
-      client &&
-      sessionId &&
-      available &&
-      capabilities?.capabilities.some(
-        (row) =>
-          row.id === "agent.model.inspect" && row.grade !== "unavailable",
-      )
-    );
-  async function change(kind: "agent.model.set" | "agent.effort.set", value: string) {
-    if (!data) return;
-    const current = epoch.current;
-    setChanging(true); setError("");
-    try {
-      if (preview) {
-        setData(current => current && (kind === "agent.model.set"
-          ? { ...current, selectedModel: value, servingModel: value, usingFallback: false }
-          : { ...current, configuredThinking: value, effectiveThinking: value === "auto" ? "high" : value }));
-      } else {
-        const handle = kind === "agent.model.set"
-          ? await client!.command(kind, { sessionId: sessionId!, agentId, model: value })
-          : await client!.command(kind, { sessionId: sessionId!, agentId, effort: value });
-        const next = (await waitReceipt<{ result: AgentModelInspection }>(client!, handle.requestId)).result;
-        if (current === epoch.current) setData(next);
-      }
-    } catch (cause) { if (current === epoch.current) setError(hostErrorMessage(cause, zh ? "模型切换失败" : "Could not change the agent model")); }
-    finally { setChanging(false); }
-  }
-  useEffect(() => {
-    const current = ++epoch.current;
-    let reading = false;
-    setError("");
-    if (!enabled) { setData(undefined); return; }
-    if (!open) return;
-    if (preview) {
-      setData(current => current?.agentId === agentId ? current : previewAgentModel(agentId, previewModel, previewSaved));
-      return;
-    }
-    setData(undefined);
-    async function load() {
-      if (reading || document.hidden) return;
-      reading = true;
-      try {
-        const handle = await client!.command("agent.model.inspect", {
-          sessionId: sessionId!,
-          agentId,
-        });
-        const next = (
-          await waitReceipt<{ result: AgentModelInspection }>(
-            client!,
-            handle.requestId,
-          )
-        ).result;
-        if (current === epoch.current) {
-          setData(next);
-          setError("");
-        }
-      } catch (cause) {
-        if (current === epoch.current)
-          setError(
-            hostErrorMessage(
-              cause,
-              zh ? "代理模型详情读取失败" : "Cannot read agent model details",
-            ),
-          );
-      } finally {
-        reading = false;
-      }
-    }
-    void load();
-    const timer = running ? setInterval(() => void load(), 3000) : undefined;
-    const onVisibility = () => {
-      if (!document.hidden) void load();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      epoch.current++;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [
-    client,
-    sessionId,
-    agentId,
-    enabled,
-    open,
-    preview,
-    previewModel,
-    previewSaved,
-    running,
-    refresh,
-    zh,
-  ]);
+  const { enabled, data, failure, changing, change, refresh } = inspection;
+  const error = failure && hostErrorMessage(failure.cause, failure.action === "change"
+    ? (zh ? "模型切换失败" : "Could not change the agent model")
+    : (zh ? "代理模型详情读取失败" : "Cannot read agent model details"));
   return (
     <details
       className="hub-dossier-fold agent-model-details"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      open={open}
+      onToggle={(event) => onOpen(event.currentTarget.open)}
     >
       <summary data-marker="none">
         <Icon name="cpu" extra="sm" />
@@ -246,7 +139,7 @@ export function AgentModelDetails({
         className="btn small ghost amd-refresh"
         type="button"
         disabled={!enabled}
-        onClick={() => setRefresh((value) => value + 1)}
+        onClick={refresh}
       >
         <Icon name="refresh" extra="sm" />
         {zh ? "刷新模型详情" : "Refresh model details"}

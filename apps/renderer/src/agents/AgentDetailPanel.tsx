@@ -19,7 +19,9 @@ import { AgentSwitcher } from "./AgentSwitcher";
 import { deckTone } from "./deck/deckModel";
 import { TaskStepsView } from "./TaskStepsView";
 import { previewTaskStepsForAgent } from "../preview/taskStepsPreview";
-import { AgentModelDetails } from "../models/AgentModelDetails";
+import { AgentModelFold } from "../models/AgentModelDetails";
+import { liveThinking, useAgentModelInspection } from "../models/useAgentModelInspection";
+import { ThinkingTag } from "../composer/ThinkingTag";
 import { AgentPolicyBadges } from "./AgentPolicyBadges";
 import { AgentPeersPane } from "./AgentPeersPane";
 import { agentFocusSupported, useAgentViewFocus } from "./useAgentViewFocus";
@@ -97,6 +99,14 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
   const duration = agent ? subagentDurationMs(agent) : undefined;
   const name = agent?.displayName ?? target.displayName ?? target.agentId;
   const model = agent?.resolvedModel ?? target.resolvedModel;
+  // The header and the details fold show one reading, so a switch made in the fold is in the header at once.
+  const inspection = useAgentModelInspection({
+    client, sessionId: parentSessionId, agentId: target.agentId, available: runtimeConnected && !historical,
+    capabilities: modelCapabilities, running: agent?.status === "running", model, previewSaved: agent?.hasLiveSession === false,
+  }, visible);
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const modelFold = <AgentModelFold inspection={inspection} open={modelsOpen} onOpen={setModelsOpen} />;
+  const thinking = liveThinking(inspection);
   const task = agent?.assignment ?? target.task;
   const taskSteps = preview ? previewTaskStepsForAgent(target.agentId, zh) : agent?.taskSteps;
   const status = agent ? demo?.status ?? agentStatusText(agent.status, zh) : undefined;
@@ -147,7 +157,10 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
           <Icon name="chevron-r" extra="sm" />
         </div>
         <h2 title={name}>{name}</h2>
-        <span className="agent-detail-model" title={`${!contextAvailable ? (zh ? "最近记录模型" : "Last recorded model") : (zh ? "实际模型" : "Model")}: ${model ?? (zh ? "模型未知" : "Unknown model")}`}>{model ?? (zh ? "模型未知" : "Unknown model")}</span>
+        <span className="agent-detail-engine">
+          <span className="agent-detail-model" title={`${!contextAvailable ? (zh ? "最近记录模型" : "Last recorded model") : (zh ? "实际模型" : "Model")}: ${model ?? (zh ? "模型未知" : "Unknown model")}`}>{model ?? (zh ? "模型未知" : "Unknown model")}</span>
+          {thinking ? <ThinkingTag {...thinking} /> : null}
+        </span>
         {preview && marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
         {agent ? <span className={`agent-status is-${inactive ? "inactive" : demo?.tone ?? agent.status}`} title={status}><span>{status}</span></span> : null}
         <SubagentSourceBadges agent={agent} />
@@ -179,10 +192,10 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
         {...(viewState === undefined ? {} : { viewState })} {...(workspaceId === undefined ? {} : { workspaceId })}
         {...(loadMentions === undefined ? {} : { loadMentions })} {...(pendingInteractionSessionId === undefined ? {} : { pendingInteractionSessionId })} />
     </div>
-    {shown === "details" ? <div className="agent-detail-metadata"><AgentPeersPane client={client} available={peersAvailable} visible={visible} sessionId={parentSessionId} /><AgentModelDetails client={client} sessionId={parentSessionId} agentId={target.agentId} available={runtimeConnected && !historical} capabilities={modelCapabilities} running={agent?.status === "running"} previewModel={model} />{taskSteps ? <TaskStepsView state={taskSteps} zh={zh} /> : null}<SubagentRuntimeSections agent={agent} /><dl>{metrics.filter(([, value]) => value !== undefined && value !== "").map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div> : null}
+    {shown === "details" ? <div className="agent-detail-metadata"><AgentPeersPane client={client} available={peersAvailable} visible={visible} sessionId={parentSessionId} />{modelFold}{taskSteps ? <TaskStepsView state={taskSteps} zh={zh} /> : null}<SubagentRuntimeSections agent={agent} /><dl>{metrics.filter(([, value]) => value !== undefined && value !== "").map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div> : null}
     {btwVisited ? <div className="agent-detail-btw" hidden={shown !== "btw"}><AgentBtwPane client={preview ? undefined : client} sessionId={parentSessionId} agentId={target.agentId} {...(viewState ? { viewState: viewState.btw } : {})}
       available={visible && shown === "btw" && canBtw && runtimeConnected && !historical && agent?.hasLiveSession === true} /></div> : null}
-    {wide ? <aside className="agent-detail-aside" aria-label={zh ? "子 Agent 详情" : "Agent details"}><AgentModelDetails client={client} sessionId={parentSessionId} agentId={target.agentId} available={runtimeConnected && !historical} capabilities={modelCapabilities} running={agent?.status === "running"} previewModel={model} />
+    {wide ? <aside className="agent-detail-aside" aria-label={zh ? "子 Agent 详情" : "Agent details"}>{modelFold}
       <AgentPeersPane client={client} available={peersAvailable} visible={visible} sessionId={parentSessionId} />
       <div className="agent-detail-stats">
         {([[zh ? "运行时间" : "Duration", metric(4)], ["Tokens", metric(5)], [zh ? "费用" : "Cost", metric(6)]] as const).map(([label, stat]) =>
