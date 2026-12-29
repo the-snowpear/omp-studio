@@ -303,20 +303,9 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
     id: conversationPanelId(view.id), title: record.title, icon: "message", initialHeight: 400, minHeight: 280, content,
     close: { run: () => store.close(view.id), label: resolvedLanguage === "zh" ? `关闭 ${record.title}` : `Close ${record.title}`, tip: resolvedLanguage === "zh" ? "关闭对话视图" : "Close conversation view" },
   }], [panels, view?.id, content, record.title, store, resolvedLanguage]);
-  const releaseClient = useRef(new Map<StudioClient, ReturnType<typeof setTimeout>>());
-  useLayoutEffect(() => {
-    const unregister = store.mountDocumentClient(record.id, client);
-    clearTimeout(releaseClient.current.get(client));
-    releaseClient.current.delete(client);
-    return () => {
-      unregister();
-      releaseClient.current.set(client, setTimeout(() => {
-        releaseClient.current.delete(client);
-        void client.close();
-        if (!store.mountedViews().some(entry => entry.document.id === record.id)) void terminalStore.disposeConversation(record.id);
-      }, 0));
-    };
-  }, [client, record.id, store, terminalStore]);
+  useLayoutEffect(() => store.mountDocumentClient(record.id, client, () => {
+    void terminalStore.disposeConversation(record.id);
+  }), [client, record.id, store, terminalStore]);
   const targetSelection = useRef(0);
   useLayoutEffect(() => () => { targetSelection.current++; }, [ownerKey, enabled, viewId]);
   const onSelectTarget = async (targetId: string | null, workspaceId?: WorkspaceId) => {
