@@ -229,18 +229,22 @@ describe("Thinking level in the agent header", () => {
           onMain={vi.fn()} onOpenHub={vi.fn()} onRevealSource={async () => false} />
       </PreviewModeProvider></I18nProvider>;
     };
-    const expectTitles = (title: string) => {
+    const expectTitles = (label: string, model: string) => {
+      const title = `${label}: ${model}`;
       expect(document.querySelector(".agent-roster-row")?.getAttribute("title")).toContain(title);
       expect(document.querySelector(".agent-detail-model")?.getAttribute("title")).toBe(title);
+      const terms = [...document.querySelectorAll(".agent-detail-metadata dt")].map(node => node.textContent);
+      expect(terms).toContain(label);
     };
     const view = render(draw("zh"));
-    expectTitles("最近记录模型: example/archived");
+    fireEvent.click(screen.getByRole("tab", { name: "详情" }));
+    expectTitles("最近记录模型", "example/archived");
     view.rerender(draw("en"));
-    expectTitles("Last recorded model: example/archived");
+    expectTitles("Last recorded model", "example/archived");
     view.rerender(draw("zh"));
-    expectTitles("最近记录模型: example/archived");
+    expectTitles("最近记录模型", "example/archived");
     view.rerender(draw("zh", true));
-    expectTitles("实际模型: example/live");
+    expectTitles("实际模型", "example/live");
   });
 
   it("tells auto from a fixed level and never carries a level over to another agent or connection", async () => {

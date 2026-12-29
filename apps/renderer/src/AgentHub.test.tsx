@@ -609,6 +609,30 @@ describe("AgentHubPage conversation preview", () => {
     expect(document.querySelector("#hubAgentComposer")).toBeNull();
   });
 
+  it("labels parked preview agents as last recorded models across zh -> en -> zh switching", () => {
+    localStorage.setItem("omp.previewMode", "1");
+    const draw = (language: "zh" | "en") => (
+      <I18nProvider forcedLanguage={language}>
+        <PreviewModeProvider switchEnabled>
+          <AgentHubPage onOpenMain={() => undefined} />
+        </PreviewModeProvider>
+      </I18nProvider>
+    );
+    const view = render(draw("zh"));
+    fireEvent.click(screen.getByRole("button", { name: "平铺" }));
+    fireEvent.click(document.querySelector('[data-hub-id="agent-019fc9d2"]')!);
+    const expectLabels = (actual: string, recorded: string) => {
+      expect(document.querySelector('[data-hub-id="agent-019fcb01"] .hub-model')?.getAttribute("title")).toBe(`${actual}: gemini-3.6-flash`);
+      expect(document.querySelector('[data-hub-id="agent-019fc9d2"] .hub-model')?.getAttribute("title")).toBe(`${recorded}: anthropic/claude-sonnet-4.5`);
+      expect(document.querySelector(".hub-dossier-model-name")?.getAttribute("title")).toBe(`${recorded}: anthropic/claude-sonnet-4.5`);
+    };
+    expectLabels("实际模型", "最近记录模型");
+    view.rerender(draw("en"));
+    expectLabels("Actual model", "Last recorded model");
+    view.rerender(draw("zh"));
+    expectLabels("实际模型", "最近记录模型");
+  });
+
   it("does not send Host commands from preview roster write actions", () => {
     const query = vi.fn();
     const command = vi.fn();

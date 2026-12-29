@@ -404,7 +404,7 @@ export function fromPreviewAgent(agent: PreviewAgent): HubAgent {
       : {}),
     startedAt: agent.createdAt,
     lastActivity: agent.lastActivity,
-    hasLiveSession: agent.status !== "aborted",
+    hasLiveSession: agent.status === "running" || agent.status === "idle",
     hasTranscript: Boolean(agent.hasTranscript),
     generation: 1,
   };

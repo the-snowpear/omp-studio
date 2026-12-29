@@ -112,11 +112,12 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
   const task = agent?.assignment ?? target.task;
   const taskSteps = preview ? previewTaskStepsForAgent(target.agentId, zh) : agent?.taskSteps;
   const status = agent ? demo?.status ?? agentStatusText(agent.status, zh) : undefined;
+  const modelLabel = model ? agentModelLabel(modelSource, zh) : zh ? "模型" : "Model";
   const metrics = [
     [zh ? "Agent" : "Agent", target.agentId],
     [zh ? "父 Agent" : "Parent agent", parent?.displayName ?? agent?.parentAgentId],
     [zh ? "任务" : "Task", task],
-    [zh ? "模型" : "Model", model ?? (agent ? (zh ? "模型未知" : "Unknown model") : undefined)],
+    [modelLabel, model ?? (agent ? (zh ? "模型未知" : "Unknown model") : undefined)],
     [zh ? "运行时间" : "Duration", demo?.duration ?? (duration === undefined ? undefined : formatSubagentDuration(duration))],
     ["Tokens", demo?.tokens ?? agent?.usage?.tokens.toLocaleString()],
     [zh ? "费用" : "Cost", demo?.cost ?? (agent?.usage === undefined ? target.cost : formatAgentCost(agent.usage.cost))],
@@ -128,7 +129,7 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
   const present = (rows: readonly (readonly [string, string | undefined])[]) => rows.filter((row): row is readonly [string, string] => row[1] !== undefined && row[1] !== "");
   const runRows = present([
     [zh ? "状态" : "Status", status],
-    [model ? agentModelLabel(modelSource, zh) : zh ? "模型" : "Model", metric(3)],
+    [modelLabel, metric(3)],
     [zh ? "模型角色" : "Role", agent?.modelRole],
     [zh ? "父 Agent" : "Parent", metric(1)],
     [zh ? "请求" : "Requests", agent?.usage?.requests.toLocaleString()],
