@@ -6,7 +6,7 @@ import { PreviewModeProvider, WorkbenchLanguage } from "./preview/PreviewContext
 import { BackgroundProvider } from "./background/BackgroundProvider";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { __resetAppSettingsForTests, getAppSettings, updateAppSettings } from "./settings/appSettings";
-import { getPreviewArchiveConfirmation, setPreviewArchiveConfirmation } from "./preview/archiveConfirmationPreview";
+import { getPreviewSidebarSettings, updatePreviewSidebarSettings } from "./preview/sidebarSettingsPreview";
 import { BACKGROUND_STORAGE_KEY } from "./background/backgroundSettings";
 import { setSettingsIntent } from "./pageIntents";
 import { SettingsPage, type RuntimeSettingsApi } from "./SettingsPage";
@@ -26,7 +26,7 @@ afterEach(() => {
   window.localStorage.removeItem(BACKGROUND_STORAGE_KEY);
   window.sessionStorage.removeItem("omp.settingsIntent");
   __resetAppSettingsForTests(null);
-  setPreviewArchiveConfirmation(true);
+  updatePreviewSidebarSettings({ confirmBeforeArchive: true, completionRetention: "untilViewed" });
   __resetUpdatesForTests();
   vi.unstubAllGlobals();
 });
@@ -185,6 +185,30 @@ describe("settings navigation and real preferences", () => {
     expect(screen.getByRole("combobox", { name: "鼠标右键行为" }).textContent).toBe("有选区即复制，无选区即粘贴");
   });
 
+  it.each([false, true])("defaults to until viewed and keeps the sidebar preference isolated (preview=%s)", async preview => {
+    __resetAppSettingsForTests('{"notifyTaskDone":false}');
+    localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
+    const surface = (language: "zh" | "en") => <PreviewModeProvider switchEnabled><I18nProvider forcedLanguage={language}><BackgroundProvider preview={preview} theme="light">
+      <SettingsPage onSetApprovalMode={vi.fn()} />
+    </BackgroundProvider></I18nProvider></PreviewModeProvider>;
+    const view = render(surface("zh"));
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "未读" } });
+    fireEvent.click(screen.getByRole("button", { name: /侧栏「已完成」标记保留时间.*对话与输入/ }));
+    const control = await screen.findByRole("combobox", { name: "侧栏「已完成」标记保留时间" });
+    expect(control.textContent).toBe("直到查看");
+    selectOption(control, "10 分钟");
+    view.rerender(surface("en"));
+    expect(screen.getByRole("combobox", { name: "Keep completion markers in the sidebar" })).toBe(control);
+    expect(control.textContent).toBe("10 minutes");
+    view.rerender(surface("zh"));
+    expect(control.textContent).toBe("10 分钟");
+    view.unmount();
+    __resetAppSettingsForTests(localStorage.getItem("omp.appSettings"));
+    expect(getAppSettings().completionRetention).toBe(preview ? "untilViewed" : "10m");
+    expect(getPreviewSidebarSettings().completionRetention).toBe(preview ? "10m" : "untilViewed");
+    expect(getAppSettings().notifyTaskDone).toBe(false);
+  });
+
   it.each([false, true])("saves and searches the archive confirmation preference (preview=%s)", async preview => {
     const mounted = renderSettings({ preview });
     openTab("对话与输入");
@@ -194,7 +218,7 @@ describe("settings navigation and real preferences", () => {
     expect(control.getAttribute("aria-checked")).toBe("false");
     expect(getAppSettings().confirmBeforeArchive).toBe(preview);
     if (preview) {
-      expect(getPreviewArchiveConfirmation()).toBe(false);
+      expect(getPreviewSidebarSettings().confirmBeforeArchive).toBe(false);
       expect(localStorage.getItem("omp.appSettings")).toBeNull();
     } else {
       expect(localStorage.getItem("omp.appSettings")).toContain('"confirmBeforeArchive":false');

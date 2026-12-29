@@ -1,5 +1,5 @@
 /* ============================================================
-   思考强度滑条（composer/ThinkingSlider.tsx）
+   思考强度滑条（composer/ThinkingSlider.tsx）与只读档位标记（composer/ThinkingTag.tsx）
    ------------------------------------------------------------
    A thick capsule. The filled part is the whole level spectrum clipped at the
    handle, so every level keeps its own colour along the way: cool grey for
@@ -27,7 +27,8 @@
 
 /* ---------- Palette ---------- */
 .think-pop,
-.think-track {
+.think-track,
+.think-tag {
   --think-c-keep: color-mix(in oklab, var(--text-faint) 45%, var(--surface-3));
   --think-c-off: color-mix(in oklab, var(--text-faint) 60%, var(--surface-3));
   --think-c-auto: color-mix(in oklab, var(--green) 55%, var(--blue));
@@ -385,3 +386,51 @@
   font-weight: var(--fw-semibold);
   text-shadow: 0 0 calc(8px * var(--lux-k)) color-mix(in srgb, var(--think-tick-c) calc(55% * var(--lux-k)), transparent);
 }
+
+/* ==========================================================
+   Tag: a level that is reported, not picked
+   ----------------------------------------------------------
+   The slider at reading size: the same capsule, filled as far as the level is
+   hot and in its colour, then the level in words. Nothing in it loops, because
+   the level is a reading; the agent's status dot beside it already says that
+   the agent is alive. A new level sweeps the colour and rolls the word.
+   ========================================================== */
+.think-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-6);
+  height: 18px;
+  padding: 0 var(--sp-8) 0 var(--sp-6);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--think-heat) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--think-heat) 22%, transparent);
+  color: color-mix(in oklab, var(--think-heat) 78%, var(--text));
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+  line-height: 1;
+  white-space: nowrap;
+  animation: var(--motion-reveal);
+  transition:
+    --think-heat var(--dur-slower) var(--ease),
+    --think-k var(--dur-slower) var(--ease-emphasis);
+}
+.think-tag-bar {
+  position: relative;
+  width: 16px;
+  height: 5px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--think-heat) 20%, var(--surface-3));
+  box-shadow: 0 0 calc(8px * var(--think-glow)) color-mix(in srgb, var(--think-heat) calc(55% * var(--lux-k)), transparent);
+}
+.think-tag-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--think-heat) 60%, transparent), var(--think-heat));
+  clip-path: inset(0 calc((1 - var(--think-k)) * (100% - 5px)) 0 0 round var(--r-full));
+}
+.think-tag-text { display: inline-flex; align-items: center; }
+.think-tag-mode { color: var(--text-3); font-weight: var(--fw-regular); }
+.think-tag-mode::after { content: "·"; margin: 0 var(--sp-4); color: var(--text-faint); }

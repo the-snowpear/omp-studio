@@ -21,7 +21,7 @@ function previewTimestamp(time: string, origin: number) {
 export class PreviewDirectorySource extends DirectoryCollection {
   readonly memory = new ForkTreeMemory(false);
   private readonly registries = new Map<TargetId, RowIdentityRegistry>();
-  private readonly completed = new Map<SessionScopeKey, number>();
+  private readonly completed = new Set<SessionScopeKey>();
   private readonly hidden = new Set<SessionScopeKey>();
   private readonly origin: number;
   private revision = 0;
@@ -92,7 +92,7 @@ export class PreviewDirectorySource extends DirectoryCollection {
 
   markViewed(ref: SessionScope) {
     if (this.completed.delete(sessionKey(ref.targetId, ref.workspaceId, ref.sessionId))) {
-      this.getProject(ref.targetId, ref.workspaceId)?.refresh();
+      this.getProject(ref.targetId, ref.workspaceId)?.clearReadBadges();
     }
   }
 
@@ -167,7 +167,7 @@ export class PreviewDirectorySource extends DirectoryCollection {
           ...(thread.forkOf && { parentSessionId: previewSessionId(thread.forkOf) as SessionId }),
           ...(thread.originLeafId && { originLeafId: thread.originLeafId }),
         });
-        if (revision === 1 && thread.recentlyEnded) this.completed.set(key, this.origin + 600_000);
+        if (revision === 1 && thread.recentlyEnded) this.completed.add(key);
         const wait = thread.id === "t3" ? this.deckWait : thread.wait;
         if (wait || thread.status === "running") residents.push({
           sessionId, workspaceId, lastActivityAt: time, pendingMessages: 0,
@@ -182,13 +182,13 @@ export class PreviewDirectorySource extends DirectoryCollection {
     }));
   }
 
-  protected override tick() {
-    let changed = false;
-    for (const [id, expires] of this.completed) if (expires <= this.now()) {
-      this.completed.delete(id);
-      changed = true;
+  protected override expireCompletions(cutoff: number) {
+    // All demo completions are seeded together at startup.
+    if (this.origin > cutoff || !this.completed.size) return;
+    this.completed.clear();
+    for (const { headerRow } of this.getSnapshot()) {
+      this.getProject(headerRow.targetId, headerRow.workspaceId)?.clearReadBadges();
     }
-    if (changed) this.refresh();
   }
 
   override dispose() {

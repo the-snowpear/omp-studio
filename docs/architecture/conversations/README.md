@@ -75,7 +75,7 @@ flowchart TD
 
 [常驻会话](../../../apps/desktop/src/runtime-session.ts) 通过同一条对话事件订阅处理投递、工具集成和[提醒身份](../../../apps/desktop/src/resident-attention.ts)。[共享比较规则](../../../packages/client-contract/src/read-models.ts) 忽略单纯的时间戳跳动，保留结局、新等待周期和终态事件的变化。
 
-- **侧栏**按目标和项目隔离。后台运行转为空闲时，[完成徽章](../../../apps/renderer/src/sidebar/directory/completedTracker.ts) 优先核对新的成功终态，重放上一轮结果不会重新点亮。旧 Host 沿用其能提供的结局信息。已读和徽章过期不参与排序。
+- **侧栏**按目标和项目隔离。[完成标记](../../../apps/renderer/src/sidebar/directory/completedTracker.ts) 只认连续观测到的新成功终态，即使压缩掩盖了运行阶段也能识别。单独压缩、重放旧结果和重连基线不点亮标记。没有终态 ID 的旧 Host 只在运行转空闲时按可用的结局信息判断。绿点与「已完成」默认保留到查看或再次发送；在「设置 → 对话与输入 → 会话操作」可选 10 分钟自动清除。侧栏选中不等于已读：真实会话以[工作台正文](../../../apps/renderer/src/workbench/WorkbenchCanvas.tsx)加载完成并在前台可见为准。目录按原完成时间处理过期，不改变排序，也不依赖系统通知。
 - **系统提醒**按目标和会话区分。[活动协调器](../../../apps/renderer/src/notifications/useActivityCoordinator.ts) 从所属项目目录补齐标题。只有实际加载的正文在可见、获得焦点的窗口内，才会自动确认该会话已读。切换语言、更新工具进度或重新挂载通知组件都不代表新消息。
 
 <a id="tools"></a>

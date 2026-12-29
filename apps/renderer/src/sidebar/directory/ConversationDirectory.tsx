@@ -140,7 +140,7 @@ export const ConversationDirectory = memo(function ConversationDirectory({ direc
       setPreviewPath(undefined);
       const opening = action === "open" || action === "switch";
       const cached = target.capabilities.connection !== "connected";
-      if (opening && !cached && target.sessionId) directory.markViewed({ ...target, sessionId: target.sessionId });
+      // The foreground document acknowledges a view, not the request to open it.
       perform(target.rowKey, () => actions.run(action, target),
         opening ? "openTargetHistoryFailed" : "actionFailed", cached || (opening && !!target.targetId));
     },

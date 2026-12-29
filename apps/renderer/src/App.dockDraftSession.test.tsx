@@ -93,8 +93,9 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
     sessionTitle: entries.find(entry => entry.sessionId === sessionId)?.title ?? "Lifecycle conversation", isStreaming: false, isCompacting: false, pendingMessages: 0 });
   const residents = { generatedAt: "2026-12-01T00:00:00.000Z", residents: [] };
   const contexts = new Map<ClientContextScope, Set<(event: ClientEvent) => void>>();
+  const rootListeners = new Set<(event: ClientEvent) => void>();
   function transport(scope?: ClientContextScope): ClientTransport {
-    const listeners = new Set<(event: ClientEvent) => void>();
+    const listeners = scope ? new Set<(event: ClientEvent) => void>() : rootListeners;
     if (scope) contexts.set(scope, listeners);
     return {
       openContext: async next => transport(next),
@@ -169,15 +170,17 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
   }
   const client = new StudioClientImpl(transport());
   clients.push(client);
-  const move = (sessionId: SessionId, destination: WorkspaceId) => {
+  const publishResident = (sessionId: SessionId, destination: WorkspaceId, phase: "running" | "idle" = "idle") => {
     const event: ClientEvent = {
       kind: "residents.changed", authorityEpoch: base.authority.authorityEpoch, cursor: String(++cursor) as ClientEvent["cursor"],
       stateVersion: base.snapshot!.stateVersion, occurredAt: residents.generatedAt,
-      residents: { ...residents, residents: [{ sessionId, workspaceId: destination, phase: "idle", pendingMessages: 0, lastActivityAt: residents.generatedAt }] },
+      residents: { ...residents, residents: [{ sessionId, workspaceId: destination, phase, pendingMessages: 0, lastActivityAt: residents.generatedAt,
+        ...(phase === "idle" && { lastTurnOutcome: "completed" as const }) }] },
     };
+    for (const listener of rootListeners) listener(event);
     for (const listeners of contexts.values()) for (const listener of listeners) listener(event);
   };
-  return { client, workspaceId, entries, commands, contexts, move };
+  return { client, workspaceId, entries, commands, contexts, publishResident };
 }
 async function openHistoryPage(archived = false) {
   fireEvent.click(document.querySelector<HTMLButtonElement>('.app-rail-btn[data-route="history"]')!);
@@ -206,6 +209,30 @@ function setupDomEnv() {
 }
 
 describe("AppShell draft adoption and formal session switching", () => {
+  it("keeps the selected session unread until its foreground transcript loads", async () => {
+    setupDomEnv();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const h = lifecycleHost();
+    const { sessionId, title } = h.entries[1]!;
+    await mountDraft(h);
+    const row = await sidebarRow(title);
+    act(() => h.publishResident(sessionId, h.workspaceId, "running"));
+    act(() => h.publishResident(sessionId, h.workspaceId, "idle"));
+    expect(row.querySelector(".t-unread")).toBeTruthy();
+
+    const pending = Promise.withResolvers<void>();
+    const open = h.client.openContext.bind(h.client);
+    vi.spyOn(h.client, "openContext").mockImplementation(async scope => {
+      if (scope.sessionId === sessionId) await pending.promise;
+      return open(scope);
+    });
+    fireEvent.click(row.querySelector(".thread")!);
+    await waitFor(() => expect(row.querySelector(".thread.active")).toBeTruthy());
+    expect(row.querySelector(".t-unread")).toBeTruthy();
+    await act(async () => pending.resolve());
+    await waitFor(() => expect(row.querySelector(".t-unread")).toBeNull());
+    expect(row.querySelector(".thread.active")).toBeTruthy();
+  });
   it("preserves session B's saved Dock layout and session A's undo/pins when switching formal A -> formal B", async () => {
     setupDomEnv();
     const workspaceId = "ws-formal" as WorkspaceId;
@@ -891,7 +918,7 @@ describe("Composer draft persistence through desktop restart", () => {
     typeDraft(editor, "Keep this draft");
     const book = sessionComposerDraftBook(null, false);
     await waitFor(() => expect(book.getRecord(row.sessionId)?.workspaceId).toBe(h.workspaceId));
-    act(() => h.move(row.sessionId, destination));
+    act(() => h.publishResident(row.sessionId, destination));
     await waitFor(() => expect([...h.contexts.keys()]).toContainEqual({ workspaceId: destination, sessionId: row.sessionId }));
     await waitFor(() => expect(activeEditor()?.textContent).toBe("Keep this draft"));
     expect(book.getRecord(row.sessionId)?.workspaceId).toBe(destination);

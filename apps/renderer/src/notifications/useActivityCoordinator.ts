@@ -27,33 +27,44 @@ import {
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { activityHub, type ActivitySessionEntry } from "./activityStore";
 
-/** Only a mounted, visible transcript can acknowledge a reminder. */
-export function useViewedConversation(targetId: string | null, sessionId: string | undefined): void {
+/** Notifications and the directory share transcript visibility, not reminder preferences. */
+export function useViewedConversation(targetId: string | null, sessionId: string | undefined,
+  onView?: (sessionId: string) => (() => void) | undefined): void {
   const surface = useSurfaceDocument();
   useLayoutEffect(() => {
     if (!sessionId) return;
     const win = surface.defaultView;
+    let release: (() => void) | undefined;
+    const blur = () => {
+      release?.();
+      release = undefined;
+    };
     const sync = () => {
-      if (surface.hidden || !surface.hasFocus()) return;
+      if (surface.hidden || !surface.hasFocus()) return blur();
+      release ??= onView?.(sessionId);
       activityHub.setFocusedSession(sessionId, targetId, surface);
       if (activityHub.isViewed(targetId, sessionId)) activityHub.markSessionRead(sessionId, targetId);
     };
     let frame: number | undefined;
     const focus = () => {
       if (frame !== undefined) win?.cancelAnimationFrame(frame);
+      if (surface.hidden) return blur();
       frame = win?.requestAnimationFrame(sync);
     };
     sync();
     win?.addEventListener("focus", focus);
+    win?.addEventListener("blur", blur);
     surface.addEventListener("visibilitychange", focus);
     return () => {
+      blur();
       if (frame !== undefined) win?.cancelAnimationFrame(frame);
       win?.removeEventListener("focus", focus);
+      win?.removeEventListener("blur", blur);
       surface.removeEventListener("visibilitychange", focus);
       const hub = activityHub.getSnapshot();
       if (hub.focusedSessionId === sessionId && hub.focusedTargetId === targetId) activityHub.setFocusedSession(undefined);
     };
-  }, [surface, sessionId, targetId]);
+  }, [surface, sessionId, targetId, onView]);
 }
 
 interface PriorResident {

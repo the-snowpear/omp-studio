@@ -85,7 +85,7 @@ import { getAppSettings, useAppSettings } from "../settings/appSettings";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { SessionArchiveCoordinator, archiveIds, isArchiving } from "../sidebar/sessionArchiveCoordinator";
 import { shouldConfirmArchive, suppressArchiveConfirmation } from "../settings/archiveConfirmation";
-import { getPreviewArchiveConfirmation } from "../preview/archiveConfirmationPreview";
+import { getPreviewSidebarSettings } from "../preview/sidebarSettingsPreview";
 import { applyLightLevel } from "../lux/lightLevel";
 import { LightLevelContext } from "../lux/LuxRise";
 import { LuxAmbient } from "../lux/LuxAmbient";
@@ -1089,18 +1089,10 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const directoryTarget = previewMode.preview
     ? (previewThread?.project ?? findPreviewProject(previewProjectId, zh))?.remote?.targetId ?? null : executionTarget.id;
   const directoryDraftId = activeDraftId || activeDraftRecord?.kind === "new-chat" ? composerDraftOwner : undefined;
-  useLayoutEffect(() => {
-    if (!realDirectory || mdi?.active === false) return;
-    const focus = () => realDirectory.setWindowFocused(true);
-    const blur = () => realDirectory.setWindowFocused(false);
-    realDirectory.setWindowFocused(document.hasFocus());
-    window.addEventListener("focus", focus);
-    window.addEventListener("blur", blur);
-    return () => {
-      window.removeEventListener("focus", focus);
-      window.removeEventListener("blur", blur);
-    };
-  }, [realDirectory, mdi?.active, document, window]);
+  const onSessionView = useCallback((sessionId: string) => {
+    if (!realDirectory || !directoryWorkspaceId || directorySessionId !== sessionId) return;
+    return realDirectory.viewSession({ targetId: directoryTarget, workspaceId: directoryWorkspaceId, sessionId: directorySessionId });
+  }, [realDirectory, directoryTarget, directoryWorkspaceId, directorySessionId]);
   useLayoutEffect(() => {
     if (!directory || mdi?.active === false) return;
     const ref = directoryWorkspaceId && state.route === "workbench" ? {
@@ -1425,7 +1417,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     const snapshot = archiveStoreForTarget(owner).getSnapshot(target.kind === "preview" ? undefined : target.workspaceId);
     if (archiveIds(target).some(id => snapshot.archivingIds.has(id))) return;
     setSessionActionError(undefined);
-    const enabled = target.kind === "preview" ? getPreviewArchiveConfirmation() : getAppSettings().confirmBeforeArchive;
+    const { confirmBeforeArchive: enabled } = target.kind === "preview" ? getPreviewSidebarSettings() : getAppSettings();
     if (shouldConfirmArchive(enabled, target.kind === "preview" ? "preview" : "real")) {
       setArchiveSuppressChecked(true);
       setArchivePending(target);
@@ -3907,6 +3899,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             onNewPureChat={newPureChat}
             onChooseAgentWorkspace={() => void sessionAction(() => pickProject())}
             workbenchVisible={!workbenchHidden && (!mdi || mdi.visible)}
+            onSessionView={onSessionView}
             viewedSessionName={threadTitle}
             railMode={layout.railMode}
             onOpenWorktree={openManagedWorktree}

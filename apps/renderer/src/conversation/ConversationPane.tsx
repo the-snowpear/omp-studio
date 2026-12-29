@@ -600,7 +600,7 @@ function XdevMountNotice({ level, groups, zh }: { level: string; groups: XdevMou
 function StatusBanner({ state, zh }: { state: ConversationState; zh: boolean }) {
   // 加载态不在这里出声：切换会话的空窗由骨架屏（.convo-veil）兜住，
   // 再加一条"正在加载对话"横幅等于把同一件事说两遍，且横幅会撑高文档。
-  if (state.hydrateStatus === "error" && state.error) {
+  if (state.error) {
     return (
       <div className="convo-notice error" role="alert">
         {zh ? `加载失败：${state.error.message}` : `Failed to load: ${state.error.message}`}

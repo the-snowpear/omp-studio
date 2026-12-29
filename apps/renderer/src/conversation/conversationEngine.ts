@@ -206,7 +206,12 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
       const work = store.preparePage(page, () => !disposed && token === run);
       if (work) await work;
       if (!disposed && token === run) { store.prepend(page); void loadThumbs(token, identity!.sessionId); }
-    } catch (cause) { if (disposed || token !== run) return; const error = asClientError(cause); if (isStaleCursorError(error)) await hydrate(true); else store.setError(error); }
+    } catch (cause) {
+      if (disposed || token !== run) return;
+      const error = asClientError(cause);
+      if (isStaleCursorError(error)) await hydrate(true);
+      else store.setError(error, "loadOlder");
+    }
     finally { if (!disposed && token === run) { loadingOlder = false; publish(); metadataSnapshot = { ...store.getMetadataSnapshot(), demo: input.preview, loadingOlder, identityKey: identityKey(store.getMetadataSnapshot().state.identity) }; for (const listener of metadataListeners) listener(); } }
   }
 

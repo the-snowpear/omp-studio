@@ -635,8 +635,11 @@ export class TargetDirectoryController {
     return this.reconcile(workspaceId);
   }
 
+  expireCompletions(cutoff: number) {
+    for (const workspace of this.completed.expire(cutoff)) this.stores.get(workspace)?.clearReadBadges();
+  }
+
   tick() {
-    for (const workspace of this.completed.expire()) this.stores.get(workspace)?.clearReadBadges();
     for (const workspace of this.identities.awaiting.due(this.now())) void this.reconcile(workspace);
   }
 

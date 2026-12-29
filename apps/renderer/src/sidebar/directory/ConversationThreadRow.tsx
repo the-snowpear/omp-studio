@@ -81,7 +81,8 @@ export const ConversationThreadRow = memo(function ConversationThreadRow({ store
       data-window-drag={actions && draggable ? "" : undefined}
       onPointerDown={event => { if (actions) events.press(event, row); }}
       onClick={() => { if (!pending) events.invoke("open", row); }}>
-      <ThreadSpin running={running && !archiving && !cached} errored={errored} branch={row.forks ? row.folded ? "folded" : "open" : undefined} />
+      <ThreadSpin status={cached && status.kind === "running" ? "none" : status.kind} errored={errored}
+        branch={row.forks ? row.folded ? "folded" : "open" : undefined} />
       {row.pinned && <span className="t-pin" role="img" aria-label={t("history.pinned")}><Icon name="pin" extra="sm" /></span>}
       <TitleMark row={row} store={store} />
       <span className="t-title"><span className="t-scroll">{title}</span></span>

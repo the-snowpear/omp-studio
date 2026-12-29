@@ -4,6 +4,8 @@ import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PreviewDirectorySource } from "../preview/directoryPreview";
 import { defaultPreviewSelection } from "../preview/fixtures";
+import { getPreviewSidebarSettings, subscribePreviewSidebarSettings } from "../preview/sidebarSettingsPreview";
+import { getAppSettings, subscribeAppSettings } from "../settings/appSettings";
 import { ConversationDirectoryHub } from "../sidebar/directory/directoryHub";
 import type { DirectoryCatalog, TargetId } from "../sidebar/directory/types";
 import { SidebarProjectList } from "../sidebar/expandMemory";
@@ -49,10 +51,16 @@ export function useDirectoryOwner(enabled: boolean, workspace?: ConversationWork
       },
       connect: id => inputs.current.connect(id), language: resolvedLanguage, retained: retained.current,
     });
+    const read = preview ? getPreviewSidebarSettings : getAppSettings;
+    const subscribe = preview ? subscribePreviewSidebarSettings : subscribeAppSettings;
+    const syncRetention = () => directory.setCompletionRetention(read().completionRetention);
+    syncRetention();
+    const unsubscribe = subscribe(syncRetention);
     directory.bindLayout(layout);
     workspace?.attachDirectory(directory);
     setSource(directory);
     return () => {
+      unsubscribe();
       workspace?.attachDirectory(undefined);
       directory.dispose();
     };

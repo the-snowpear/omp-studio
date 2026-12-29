@@ -5,7 +5,7 @@ import { clearArchiveConfirmationSuppression } from "./settings/archiveConfirmat
 import { App } from "./App";
 import { createArchiveConfirmationFixture } from "./test/archiveConfirmationFixture";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
-import { setPreviewArchiveConfirmation } from "./preview/archiveConfirmationPreview";
+import { updatePreviewSidebarSettings } from "./preview/sidebarSettingsPreview";
 import { defaultPreviewSelection, findPreviewThread } from "./preview/fixtures";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
 import { ONBOARDING_STORAGE_KEY, ONBOARDING_TOUR_ID } from "./onboarding/onboardingState";
@@ -21,7 +21,7 @@ beforeEach(() => {
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(ONBOARDING_STORAGE_KEY, ONBOARDING_TOUR_ID);
   __resetAppSettingsForTests(JSON.stringify({ language: "en", startupPage: "workbench", restoreLastSession: false, rememberLayout: false }));
-  setPreviewArchiveConfirmation(true);
+  updatePreviewSidebarSettings({ confirmBeforeArchive: true });
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -41,7 +41,7 @@ afterEach(async () => {
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
   __resetAppSettingsForTests(null);
-  setPreviewArchiveConfirmation(true);
+  updatePreviewSidebarSettings({ confirmBeforeArchive: true });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

@@ -3,6 +3,7 @@ import { sessionComposerDraftBook, type ComposerDraftBook } from "../../composer
 import type { Outbox } from "../../composer/outbox";
 import { translate, type Locale } from "../../i18n";
 import { registerRendererResource } from "../../rendererResources";
+import { DEFAULT_APP_SETTINGS, type CompletionRetention } from "../../settings/appSettings";
 import { ensureSelectedSessionActive } from "../../sessionLifecycle";
 import type { TargetRegistry } from "../../workspaces/ExecutionTargets";
 import { buildRemoteHostBadge } from "../../workspaces/remoteHostBadge";
@@ -21,7 +22,8 @@ import type {
 type Listener = () => void;
 
 /** Shared read surface only. Preview has its own stores and never receives a client. */
-export class DirectoryCollection {
+export abstract class DirectoryCollection {
+  private completionRetention = DEFAULT_APP_SETTINGS.completionRetention;
   private readonly stores = new Map<string, ProjectDirectoryStore>();
   private readonly subscriptions = new Map<string, () => void>();
   private readonly listeners = new Set<Listener>();
@@ -42,6 +44,7 @@ export class DirectoryCollection {
     this.timestamp = now();
     this.timer = setInterval(() => {
       this.timestamp = now();
+      this.applyRetention(this.timestamp);
       this.tick();
       for (const listener of this.clockListeners) listener();
     }, 30_000);
@@ -52,6 +55,20 @@ export class DirectoryCollection {
     }));
   }
 
+  setCompletionRetention(retention: CompletionRetention) {
+    if (retention === this.completionRetention) return;
+    // Settle the old policy too: the deadline can fall between clock ticks.
+    const now = this.now();
+    this.applyRetention(now);
+    this.completionRetention = retention;
+    this.applyRetention(now);
+  }
+
+  private applyRetention(now: number) {
+    if (this.completionRetention === "10m") this.batch(() => this.expireCompletions(now - 10 * 60_000));
+  }
+
+  protected abstract expireCompletions(cutoff: number): void;
   protected tick() {}
   getSnapshot = () => this.snapshot;
   getRows = () => this.flat ??= this.snapshot.flatMap(flatProjectRows);
@@ -176,7 +193,7 @@ export class ConversationDirectoryHub extends DirectoryCollection {
   readonly memory: ForkTreeMemory;
   private language: Locale;
   private focused: DirectoryFocus | undefined;
-  private foreground = true;
+  private viewed: SessionScope | undefined;
   private navigation = 0;
   private waitingForInventory: (() => void) | undefined;
 
@@ -244,8 +261,10 @@ export class ConversationDirectoryHub extends DirectoryCollection {
           controller.restoreCached(store, cached);
           this.options.retained?.delete(key);
         }
+        if (this.viewed?.targetId === targetId && this.viewed.workspaceId === project.workspaceId) {
+          controller.setFocused(project.workspaceId, this.viewed.sessionId);
+        }
         if (this.focused?.targetId === targetId && this.focused.workspaceId === project.workspaceId) {
-          if (this.foreground) controller.setFocused(project.workspaceId, this.focused.sessionId);
           store.setActive(this.focused.sessionId, this.focused.draftId, true);
         }
         projects.push(project);
@@ -266,36 +285,35 @@ export class ConversationDirectoryHub extends DirectoryCollection {
     });
   }
 
+  /** Selection moves immediately, even if the destination is still loading. */
   setFocused(ref?: DirectoryFocus) {
     this.cancelNavigation();
     if (this.focused && (this.focused.targetId !== ref?.targetId || this.focused.workspaceId !== ref?.workspaceId)) {
-      const { targetId, workspaceId } = this.focused;
-      const target = this.controllers.get(targetId);
-      target?.setFocused();
-      target?.getProject(workspaceId)?.setActive();
+      this.getProject(this.focused.targetId, this.focused.workspaceId)?.setActive();
     }
     this.focused = ref;
-    if (!ref) return;
-    const target = this.controllers.get(ref.targetId);
-    if (this.foreground) target?.setFocused(ref.workspaceId, ref.sessionId);
-    target?.getProject(ref.workspaceId)?.setActive(ref.sessionId, ref.draftId, true);
+    if (ref) this.getProject(ref.targetId, ref.workspaceId)?.setActive(ref.sessionId, ref.draftId, true);
   }
 
-  /** Losing OS focus keeps the selected row highlighted, but a turn that
-   * finishes while the operator is elsewhere is still unread. */
-  setWindowFocused(foreground: boolean) {
-    if (this.foreground === foreground) return;
-    this.foreground = foreground;
-    if (!this.focused) return;
-    const { targetId, workspaceId, sessionId } = this.focused;
-    const target = this.controllers.get(targetId);
-    if (foreground) target?.setFocused(workspaceId, sessionId);
-    else target?.setFocused();
+  /** Only a visible, loaded transcript owns read focus. A departing window
+   * must not release the next window's view of the same session. */
+  viewSession(ref: SessionScope) {
+    if (this.viewed) this.controllers.get(this.viewed.targetId)?.setFocused();
+    this.viewed = ref;
+    this.controllers.get(ref.targetId)?.setFocused(ref.workspaceId, ref.sessionId);
+    return () => {
+      if (this.viewed !== ref) return;
+      this.viewed = undefined;
+      this.controllers.get(ref.targetId)?.setFocused();
+    };
   }
 
-  markViewed(ref: SessionScope) { this.controllers.get(ref.targetId)?.markViewed(ref.workspaceId, ref.sessionId); }
   tombstone(ref: SessionScope) { this.controllers.get(ref.targetId)?.tombstone(ref.workspaceId, ref.sessionId); }
   restore(ref: SessionScope) { return this.controllers.get(ref.targetId)?.restore(ref.workspaceId, ref.sessionId); }
+
+  protected override expireCompletions(cutoff: number) {
+    for (const target of this.controllers.values()) target.expireCompletions(cutoff);
+  }
 
   protected override tick() {
     for (const target of this.controllers.values()) target.tick();
@@ -373,9 +391,7 @@ export class ConversationDirectoryHub extends DirectoryCollection {
     if ((action === "reveal" || action === "openEditor") && !row.capabilities.localFiles) return false;
     const generation = owner.connectionGeneration;
     const valid = () => current() && client === owner.client && generation === owner.connectionGeneration && this.owns(row);
-    const performed = await run(client, valid);
-    if (performed && opening && row.sessionId && valid()) owner.markViewed(workspaceId, row.sessionId);
-    return performed;
+    return run(client, valid);
   }
 
   async dispatch(action: DirectoryAction, target: DirectoryActionTarget, handler = this.options.actions?.[action]): Promise<boolean> {

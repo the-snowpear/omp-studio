@@ -457,6 +457,13 @@
   border-radius: var(--r-full);
   animation: omp-spin var(--loop-spin) linear infinite;
 }
+.thread .t-unread {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--green);
+  box-shadow: 0 0 0 2px var(--green-soft);
+}
 .thread .t-err {
   display: inline-flex;
   align-items: center;

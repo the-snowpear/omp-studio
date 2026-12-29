@@ -387,7 +387,38 @@ describe("unread completion", () => {
     expect(threads(store)[0]?.completed).toBe(false);
   });
 
-  it("requires a live background running → idle completion, clears on viewing, sending and ten minutes without reordering", async () => {
+  it("distinguishes a fresh success from compaction, cancellation and a replayed result", async () => {
+    const server = host();
+    server.index.mockReturnValue(page(A, 1, [entry("s")]));
+    const directory = target();
+    const store = directory.project({ workspaceId: A, name: "A" });
+    await directory.connect(server.client);
+    const observe = (phase: ResidentSessionRow["phase"], terminalId: string, patch: Partial<ResidentSessionRow> = {}) => {
+      directory.setResidents([resident("s", phase, {
+        lastTurnOutcome: "completed", attention: { terminal: { id: terminalId, kind: "completed" } }, ...patch,
+      })]);
+      return threads(store)[0]?.completed;
+    };
+    expect(observe("idle", "previous")).toBe(false);
+    observe("compacting", "previous");
+    expect(observe("idle", "previous")).toBe(false);
+    observe("running", "previous");
+    observe("compacting", "previous");
+    expect(observe("idle", "new")).toBe(true);
+    observe("compacting", "new");
+    expect(observe("idle", "new")).toBe(true);
+    directory.markViewed(A, id("s"));
+    expect(observe("idle", "new")).toBe(false);
+    // A coalesced turn can change just the terminal ID, not the directory fields.
+    expect(observe("idle", "short")).toBe(true);
+    expect(observe("running", "short")).toBe(false);
+    expect(observe("idle", "short")).toBe(false);
+    observe("compacting", "short");
+    expect(observe("idle", "aborted", { lastTurnOutcome: "interrupted" })).toBe(false);
+    expect(observe("idle", "aborted")).toBe(false);
+  });
+
+  it("clears background completions on viewing and sending without reordering", async () => {
     let now = 0;
     const server = host();
     server.index.mockReturnValue(page(A, 1, [entry("s", 10), entry("other", 20)]));
@@ -408,16 +439,10 @@ describe("unread completion", () => {
     expect(store.recomputations).toBe(beforeRead);
     expect(titles(store)).toEqual(["other", "s"]);
     finish();
-    now = 599_999;
+    now = 60 * 60_000;
     directory.tick();
     expect(completed()).toBe(true);
-    const beforeExpiry = store.recomputations;
-    now++;
-    directory.tick();
-    expect(completed()).toBe(false);
-    expect(store.recomputations).toBe(beforeExpiry);
     expect(titles(store)).toEqual(["other", "s"]);
-    finish();
     directory.observeOutbox({ id: "next", workspaceId: A, sessionId: id("s"), phase: "queued" });
     directory.observeOutbox({ id: "next", workspaceId: A, sessionId: id("s"), phase: "cancelled" });
     expect(completed()).toBe(false);

@@ -50,6 +50,11 @@ export function LocalSettings({ ctl, section }: { ctl: SettingsCtl; section: "ge
 
   if (section === "interaction") return <>
     <SettingSection title={t("settings.interaction.sectionSessionActions")}>
+      <SettingRow label={t("settings.interaction.completionRetention")} desc={t("settings.interaction.completionRetentionDesc")} source={source("completionRetention")}>
+        <Select label={t("settings.interaction.completionRetention")} value={app.completionRetention}
+          options={[["untilViewed", t("settings.interaction.untilViewed")], ["10m", t("settings.interaction.tenMinutes")]]}
+          onChange={completionRetention => updateApp({ completionRetention })} />
+      </SettingRow>
       <SettingRow label={t("settings.interaction.confirmBeforeArchive")} desc={t("settings.interaction.confirmBeforeArchiveDesc")} source={source("confirmBeforeArchive")}>
         <Switch label={t("settings.interaction.confirmBeforeArchive")} checked={app.confirmBeforeArchive} onChange={confirmBeforeArchive => updateApp({ confirmBeforeArchive })} />
       </SettingRow>
