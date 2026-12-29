@@ -1,3 +1,4 @@
+import { agentModelTitle } from "./agentModelLabel";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { previewAgentDisplay } from "../preview/agentDockPreview";
 
@@ -47,8 +48,9 @@ export function agentPresentation(agent: StudioAgentSnapshot, preview: boolean, 
   // Waiting comes from the explicit demo adapter only. Runtime lifecycle alone
   // cannot associate a pending interaction with an individual child Agent.
   const compactStatus = tone === "waiting" ? zh ? "待处理" : "Waiting" : agentStatusText(agent.status, zh);
-  const model = agent.resolvedModel;
+  const model = agent.resolvedModel?.trim() || undefined;
   return { demo, tone, status, compactStatus, model,
+    modelTitle: agentModelTitle(agent, model, zh),
     modelLabel: model?.includes("/") ? model.slice(model.indexOf("/") + 1) : model ?? (zh ? "模型未知" : "Unknown model"),
   };
 }

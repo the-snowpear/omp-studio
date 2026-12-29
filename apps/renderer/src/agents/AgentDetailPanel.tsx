@@ -13,6 +13,7 @@ import type { SubagentConversationClient } from "../conversation/subagentConvers
 import type { SubagentViewState } from "../conversation/subagentViewState";
 import { AgentBtwPane } from "../btw/AgentBtwPane";
 import { useWideLayout } from "../layout/useWideLayout";
+import { agentModelLabel, agentModelTitle } from "./agentModelLabel";
 import { agentStatusText } from "./agentPresentation";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentSwitcher } from "./AgentSwitcher";
@@ -98,7 +99,8 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
   const policies = preview ? getPreviewDockAgents(zh).find(row => row.agentId === target.agentId) : agent;
   const duration = agent ? subagentDurationMs(agent) : undefined;
   const name = agent?.displayName ?? target.displayName ?? target.agentId;
-  const model = agent?.resolvedModel ?? target.resolvedModel;
+  const model = (agent ? agent.resolvedModel : target.resolvedModel)?.trim() || undefined;
+  const modelSource = contextAvailable && !inactive ? agent : undefined;
   // The header and the details fold show one reading, so a switch made in the fold is in the header at once.
   const inspection = useAgentModelInspection({
     client, sessionId: parentSessionId, agentId: target.agentId, available: runtimeConnected && !historical,
@@ -126,7 +128,7 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
   const present = (rows: readonly (readonly [string, string | undefined])[]) => rows.filter((row): row is readonly [string, string] => row[1] !== undefined && row[1] !== "");
   const runRows = present([
     [zh ? "状态" : "Status", status],
-    [zh ? "模型" : "Model", metric(3)],
+    [model ? agentModelLabel(modelSource, zh) : zh ? "模型" : "Model", metric(3)],
     [zh ? "模型角色" : "Role", agent?.modelRole],
     [zh ? "父 Agent" : "Parent", metric(1)],
     [zh ? "请求" : "Requests", agent?.usage?.requests.toLocaleString()],
@@ -158,7 +160,7 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
         </div>
         <h2 title={name}>{name}</h2>
         <span className="agent-detail-engine">
-          <span className="agent-detail-model" title={`${!contextAvailable ? (zh ? "最近记录模型" : "Last recorded model") : (zh ? "实际模型" : "Model")}: ${model ?? (zh ? "模型未知" : "Unknown model")}`}>{model ?? (zh ? "模型未知" : "Unknown model")}</span>
+          <span className="agent-detail-model" title={agentModelTitle(modelSource, model, zh)}>{model ?? (zh ? "模型未知" : "Unknown model")}</span>
           {thinking ? <ThinkingTag {...thinking} /> : null}
         </span>
         {preview && marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}

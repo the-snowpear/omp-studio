@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { AgentDetailPanel } from "./AgentDetailPanel";
+import { mergeAgentRosters } from "../conversation/persistedSessionAgents";
 import { AgentRosterPanel } from "./AgentRosterPanel";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { getPreviewDockAgents } from "../preview/agentDockPreview";
@@ -213,6 +214,34 @@ describe("Thinking level in the agent header", () => {
   const first = "agent-019fcb01", second = "agent-019fcb17";
 
   beforeEach(() => localStorage.setItem("omp.previewMode", "0"));
+
+  it("labels archived models in the active roster and detail across language and live model changes", () => {
+    const { client } = runtime({});
+    const { resolvedModel: _previous, ...base } = PREVIEW_DOCK_AGENTS.find(agent => agent.agentId === first)!;
+    const liveAgent = { ...base, hasLiveSession: true };
+    const archive = { ...base, hasLiveSession: false, resolvedModel: "example/archived" };
+    const draw = (language: "zh" | "en", switched = false) => {
+      const agents = mergeAgentRosters([switched ? { ...liveAgent, resolvedModel: "example/live" } : liveAgent], [archive]);
+      return <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled>
+        <AgentRosterPanel agents={agents} visible ready onOpen={vi.fn()} onMain={vi.fn()} />
+        <AgentDetailPanel target={{ agentId: first }} scope="live" agents={agents} visible client={client}
+          conversationClient={null} runtimeConnected canSend={false} canBtw={false} parentSessionId={live} liveSessionId={live}
+          onMain={vi.fn()} onOpenHub={vi.fn()} onRevealSource={async () => false} />
+      </PreviewModeProvider></I18nProvider>;
+    };
+    const expectTitles = (title: string) => {
+      expect(document.querySelector(".agent-roster-row")?.getAttribute("title")).toContain(title);
+      expect(document.querySelector(".agent-detail-model")?.getAttribute("title")).toBe(title);
+    };
+    const view = render(draw("zh"));
+    expectTitles("最近记录模型: example/archived");
+    view.rerender(draw("en"));
+    expectTitles("Last recorded model: example/archived");
+    view.rerender(draw("zh"));
+    expectTitles("最近记录模型: example/archived");
+    view.rerender(draw("zh", true));
+    expectTitles("实际模型: example/live");
+  });
 
   it("tells auto from a fixed level and never carries a level over to another agent or connection", async () => {
     const { client } = runtime({

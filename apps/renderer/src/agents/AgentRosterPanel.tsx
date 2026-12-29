@@ -53,13 +53,13 @@ export function AgentRosterPanel({ agents, selectedId, openedIds = [], visible, 
       : <div className="agent-roster-list">{wide ? <div className="agent-roster-head" aria-hidden="true">
         <span>Agent</span><span>{zh ? "状态" : "Status"}</span><span>{zh ? "模型" : "Model"}</span><span>{zh ? "当前活动" : "Activity"}</span><span>{zh ? "运行时间" : "Time"}</span><span>Tokens</span>
       </div> : null}{agentRosterRows(agents).map(({ agent, depth }) => {
-        const { demo, status, compactStatus, tone, model, modelLabel } = agentPresentation(agent, preview, zh);
+        const { demo, status, compactStatus, tone, modelTitle, modelLabel } = agentPresentation(agent, preview, zh);
         const duration = subagentDurationMs(agent, now);
         const time = demo?.duration ?? (duration === undefined ? undefined : formatSubagentDuration(duration));
         const tokens = demo?.tokens ?? (agent.usage === undefined ? undefined : metricsFromUsage(agent.usage).tokens);
         const activity = agent.stage ?? agent.summary;
         const main = agent.kind === "main";
-        const detail = [agent.displayName, status, `${zh ? "模型" : "Model"}: ${model ?? modelLabel}${agent.modelIsFallback ? zh ? "（回退模型）" : " (fallback)" : ""}`,
+        const detail = [agent.displayName, status, `${modelTitle}${agent.modelIsFallback ? zh ? "（回退模型）" : " (fallback)" : ""}`,
           agent.modelRole, agent.assignment, activity, time, tokens ? `${tokens} tokens` : undefined].filter(Boolean).join("\n");
         return <button key={agent.agentId} type="button" className={`agent-roster-row${selectedId === agent.agentId ? " is-selected" : ""}${openedIds.includes(agent.agentId) ? " is-opened" : ""}${depth ? " is-child" : ""}`}
           title={detail}
@@ -72,13 +72,13 @@ export function AgentRosterPanel({ agents, selectedId, openedIds = [], visible, 
             <span className="agent-roster-cell is-identity"><strong title={agent.displayName}>{agent.displayName}<SubagentRosterMarks agent={agent} /></strong>
               {!minimal && agent.assignment ? <span className="agent-roster-task" title={agent.assignment}>{agent.assignment}</span> : null}</span>
             <span className="agent-roster-cell"><span className={`agent-status is-${tone}`} title={status}><span>{status}</span></span></span>
-            <span className="agent-roster-cell agent-roster-model" title={`${zh ? "实际模型" : "Actual model"}: ${model ?? modelLabel}`}><span>{modelLabel}</span>{agent.modelIsFallback ? <Icon name="undo" extra="sm" /> : null}</span>
+            <span className="agent-roster-cell agent-roster-model" title={modelTitle}><span>{modelLabel}</span>{agent.modelIsFallback ? <Icon name="undo" extra="sm" /> : null}</span>
             <span className="agent-roster-cell agent-roster-activity" title={activity}>{activity ? <><Icon name="terminal" extra="sm" /><span>{activity}</span></> : <span className="agent-roster-none">—</span>}</span>
             <span className="agent-roster-cell is-number">{time ?? "—"}</span>
             <span className="agent-roster-cell is-number">{tokens ?? "—"}</span>
           </> : minimal ? <>
             <strong className="agent-roster-name">{agent.displayName}</strong>
-            <span className="agent-roster-model" title={`${zh ? "实际模型" : "Actual model"}: ${model ?? modelLabel}`}><span>{modelLabel}</span>{agent.modelIsFallback ? <Icon name="undo" extra="sm" /> : null}</span>
+            <span className="agent-roster-model" title={modelTitle}><span>{modelLabel}</span>{agent.modelIsFallback ? <Icon name="undo" extra="sm" /> : null}</span>
             <span className={`agent-status is-${tone}`} title={status}><span>{compactStatus}</span></span>
           </> : <>
           <span className="agent-roster-copy"><span className="agent-roster-title"><strong title={agent.displayName}>{agent.displayName}<SubagentRosterMarks agent={agent} /></strong>

@@ -1,3 +1,4 @@
+import type { RosterAgent } from "../../conversation/persistedSessionAgents";
 import type { StudioAgentSnapshot, StudioJobSnapshot } from "@omp-studio/studio-protocol";
 import type { PreviewAgent, PreviewJob, PreviewMetrics } from "../../hubPreview";
 import type { SubagentComposerAgent } from "../../conversation/subagentComposerGate";
@@ -236,7 +237,7 @@ export function activityPill(
   return { cls: "parked", label: agent.status };
 }
 
-export function toHubAgent(agent: StudioAgentSnapshot, children: string[]): HubAgent {
+export function toHubAgent(agent: RosterAgent, children: string[]): HubAgent {
   const usage = agent.usage;
   const metrics: PreviewMetrics | undefined = usage
     ? {
@@ -280,10 +281,11 @@ export function toHubAgent(agent: StudioAgentSnapshot, children: string[]): HubA
     ...(agent.peerMessagingEnabled === undefined ? {} : { peerMessagingEnabled: agent.peerMessagingEnabled }),
     ...(agent.allowedSlashCommands === undefined ? {} : { allowedSlashCommands: agent.allowedSlashCommands }),
     ...(agent.modelRole !== undefined ? { modelRole: agent.modelRole } : {}),
-    ...(agent.resolvedModel !== undefined
+    ...(agent.modelFromHistory ? { modelFromHistory: true } : {}),
+    ...(agent.resolvedModel?.trim()
       ? { resolvedModel: agent.resolvedModel }
       : {}),
-    ...(agent.modelIsFallback === true && agent.resolvedModel !== undefined
+    ...(agent.modelIsFallback === true && agent.resolvedModel?.trim()
       ? { fallback: agent.resolvedModel }
       : {}),
     ...(metrics ? { metrics } : {}),

@@ -1,3 +1,4 @@
+import { agentModelTitle } from "../agentModelLabel";
 import { useI18n } from "../../i18n";
 import { CompletionRing } from "../../conversation/JobWidget";
 import { Icon, type IconName } from "../../icons";
@@ -93,12 +94,12 @@ function ModelLine({ agent }: { agent: HubAgent }) {
   const zh = useI18n().resolvedLanguage === "zh";
   if (agent.fallback)
     return (
-      <span className="hub-model hub-fallback">
+      <span className="hub-model hub-fallback" title={agentModelTitle(agent, agent.fallback, zh)}>
         {zh ? "回退模型" : "Fallback"} → {agent.fallback}
       </span>
     );
   if (agent.resolvedModel)
-    return <span className="hub-model">{agent.resolvedModel}</span>;
+    return <span className="hub-model" title={agentModelTitle(agent, agent.resolvedModel, zh)}>{agent.resolvedModel}</span>;
   return null;
 }
 
@@ -243,7 +244,7 @@ function AgentNode({
         {agent.modelRole ? (
           <span className="hub-role">{agent.modelRole}</span>
         ) : null}
-        <span className="mono">
+        <span className="mono" title={agentModelTitle(agent, agent.fallback ?? agent.resolvedModel, zh)}>
           {agent.fallback
             ? `${zh ? "回退模型" : "Fallback"} → ${agent.fallback}`
             : (agent.resolvedModel ?? "")}

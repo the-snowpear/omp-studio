@@ -63,7 +63,6 @@ describe("mergeAgentRosters", () => {
       summary: "Investigating cache",
       unreadCount: 2,
       activeJobIds: ["job-1" as StudioAgentSnapshot["activeJobIds"][number]],
-      generation: 3 as StudioAgentSnapshot["generation"],
     });
     const merged = mergeAgentRosters(
       [live],
@@ -74,12 +73,21 @@ describe("mergeAgentRosters", () => {
         summary: "Old summary",
         unreadCount: 0,
         activeJobIds: [],
-        generation: 1 as StudioAgentSnapshot["generation"],
         resolvedModel: "example/model:high",
       })],
     );
     expect(merged).toHaveLength(1);
-    expect(merged[0]).toEqual({ ...live, resolvedModel: "example/model:high" });
+    expect(merged[0]).toEqual({ ...live, resolvedModel: "example/model:high", modelFromHistory: true });
+  });
+
+  it("does not borrow a previous generation's model by name, but recognizes a revived transcript", () => {
+    const startedAt = "2026-08-29T08:57:15.000Z";
+    const archived = snapshot({ resolvedModel: "example/old", startedAt });
+    const live = snapshot({ generation: 3 as StudioAgentSnapshot["generation"] });
+    expect(mergeAgentRosters([live], [archived])[0]?.resolvedModel).toBeUndefined();
+    expect(mergeAgentRosters([{ ...live, startedAt }], [archived])[0]).toMatchObject({
+      resolvedModel: "example/old", modelFromHistory: true,
+    });
   });
 
   it("fills persisted resolvedModel alongside usage and when the live value is empty or blank", () => {
@@ -119,6 +127,7 @@ describe("mergeAgentRosters", () => {
       [archived],
     );
     expect(switched[0]?.resolvedModel).toBe("example/switched-model:xhigh");
+    expect(switched[0]?.modelFromHistory).toBeUndefined();
   });
 
   it("leaves resolvedModel unset or empty cleanly when neither side has a valid model", () => {
