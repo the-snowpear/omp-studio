@@ -1,37 +1,37 @@
 {
-  "version": "0.2.22",
-  "published": "2026-12-24T18:25:49Z",
-  "page": "https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.22",
+  "version": "0.2.23",
+  "published": "2026-12-29T10:49:45Z",
+  "page": "https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.23",
   "assets": [
     {
       "platform": "win-x64",
-      "file": "OMP-Studio-Setup-0.2.22-windows-x64.exe",
-      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.22/OMP-Studio-Setup-0.2.22-windows-x64.exe",
-      "bytes": 287265133
+      "file": "OMP-Studio-Setup-0.2.23-windows-x64.exe",
+      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.23/OMP-Studio-Setup-0.2.23-windows-x64.exe",
+      "bytes": 308633332
     },
     {
       "platform": "win-arm64",
-      "file": "OMP-Studio-Setup-0.2.22-windows-arm64.exe",
-      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.22/OMP-Studio-Setup-0.2.22-windows-arm64.exe",
-      "bytes": 271664563
+      "file": "OMP-Studio-Setup-0.2.23-windows-arm64.exe",
+      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.23/OMP-Studio-Setup-0.2.23-windows-arm64.exe",
+      "bytes": 292221442
     },
     {
       "platform": "mac-arm64",
-      "file": "OMP-Studio-0.2.22-macos-arm64.dmg",
-      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.22/OMP-Studio-0.2.22-macos-arm64.dmg",
-      "bytes": 296145460
+      "file": "OMP-Studio-0.2.23-macos-arm64.dmg",
+      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.23/OMP-Studio-0.2.23-macos-arm64.dmg",
+      "bytes": 324233441
     },
     {
       "platform": "linux-x64",
-      "file": "OMP-Studio-0.2.22-linux-x64.AppImage",
-      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.22/OMP-Studio-0.2.22-linux-x64.AppImage",
-      "bytes": 315550233
+      "file": "OMP-Studio-0.2.23-linux-x64.AppImage",
+      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.23/OMP-Studio-0.2.23-linux-x64.AppImage",
+      "bytes": 344263562
     },
     {
       "platform": "linux-x64-deb",
-      "file": "OMP-Studio-0.2.22-linux-x64.deb",
-      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.22/OMP-Studio-0.2.22-linux-x64.deb",
-      "bytes": 263989984
+      "file": "OMP-Studio-0.2.23-linux-x64.deb",
+      "url": "https://github.com/the-snowpear/omp-studio/releases/download/v0.2.23/OMP-Studio-0.2.23-linux-x64.deb",
+      "bytes": 287546420
     }
   ]
 }
