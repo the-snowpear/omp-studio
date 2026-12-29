@@ -85,6 +85,7 @@ export class ConversationWorkspaceStore {
   private catalogs = new Map<string | null, WorkspaceListReadModel>();
   private archives = new Map<string | null, SessionArchiveCoordinator>();
   private documentClients = new Map<string, { client: StudioClient; prepared: boolean }>();
+  private readonly clientMounts = new WeakMap<StudioClient, { users: number }>();
   deletedPreviewSessions: ReadonlySet<string> = new Set();
   deletionNotice: { readonly title: string; readonly cleanupWarning?: string | undefined; readonly preview?: boolean } | null = null;
   catalog(target: string | null) { return this.catalogs.get(target); }
@@ -230,10 +231,23 @@ export class ConversationWorkspaceStore {
     const entry = this.documentClients.get(documentId);
     return entry?.prepared ? entry.client : undefined;
   }
-  mountDocumentClient(documentId: string, client: StudioClient) {
+  mountDocumentClient(documentId: string, client: StudioClient, onDocumentReleased: () => void) {
     const entry = { client, prepared: false };
     this.documentClients.set(documentId, entry);
-    return () => { if (this.documentClients.get(documentId) === entry) this.documentClients.delete(documentId); };
+    const mounts = this.clientMounts.get(client) ?? { users: 0 };
+    this.clientMounts.set(client, mounts);
+    mounts.users++;
+    return () => {
+      if (this.documentClients.get(documentId) === entry) this.documentClients.delete(documentId);
+      // A tool-only owner and the main view have different React keys. Let the
+      // incoming layout effect retain this same client before dropping our use.
+      setTimeout(() => {
+        if (--mounts.users > 0) return;
+        this.clientMounts.delete(client);
+        void client.close();
+        if (!this.mountedViews().some(view => view.document.id === documentId)) onDocumentReleased();
+      }, 0);
+    };
   }
   releasePreparedClients(keep?: (documentId: string) => boolean) {
     for (const [id, entry] of this.documentClients) {

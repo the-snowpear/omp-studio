@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { isInaccessible } from "@testing-library/dom";
+import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHAT_WORKSPACE_ID, type ClientContextScope, type ClientTransport, type EventCursor, type QueryInput, type SessionId } from "@omp-studio/client-contract";
 import type { RemoteApi, RemoteConnectionStatus, RemoteInventory } from "../../../desktop/src/remote/shared";
@@ -10,6 +11,11 @@ import { __resetAppSettingsForTests, updateAppSettings } from "../settings/appSe
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "../settings/startupNotice";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { PREVIEW_PROJECTS } from "../preview/fixtures";
+import { TerminalSessionsProvider } from "../terminalSessions";
+import { ExecutionTargets } from "../workspaces/ExecutionTargets";
+import { useConversationView } from "./Context";
+import { ConversationWorkspace } from "./Workspace";
+import { initializeConversationClient } from "./client";
 import { ConversationWorkspaceStore, WORKSPACE_STORAGE_KEY } from "./store";
 const ghost = () => document.querySelector<HTMLElement>(".dock-drop-ghost");
 import { createDefaultLayout, dockReducer } from "../dock/model";
@@ -219,6 +225,57 @@ function drag(element: Element, cancel = false) {
   else fireEvent.pointerUp(window, { clientX: 550, clientY: 200 });
 }
 describe("conversation windows", () => {
+  it.each([
+    { panel: "files", minimized: false }, { panel: "files", minimized: true },
+    { panel: "file-view:pdf", minimized: false }, { panel: "file-view:pdf", minimized: true },
+  ] as const)("keeps the tool owner's client readable on return to the main view ($panel, minimized=$minimized)", async ({ panel, minimized }) => {
+    const target = client({ reportContextSession: true });
+    let store!: ConversationWorkspaceStore;
+    function CaptureWorkspace() {
+      const view = useConversationView()!;
+      useLayoutEffect(() => { store = view.store; }, [view.store]);
+      return null;
+    }
+    render(<TerminalSessionsProvider><ExecutionTargets client={target}>{() =>
+      <ConversationWorkspace client={target} renderDocument={() => <CaptureWorkspace />} />
+    }</ExecutionTargets></TerminalSessionsProvider>);
+
+    const workspaceId = contractFixtures.bootstrap.residents!.residents[0]!.workspaceId;
+    const a = { targetId: null, workspaceId, sessionId: "second-session" as SessionId };
+    const b = { ...a, sessionId: "third-session" as SessionId };
+    act(() => { store.openFromDirectory(a); });
+    const main = store.getSnapshot().activeViewId!;
+    const id = store.documentFor(main)!.id;
+    const dock = store.hosts.existing(id)!.tools!.store;
+    act(() => {
+      if (panel === "files") dock.floatPanels([panel]);
+      else dock.dispatch({ type: "file-open", panel, descriptor: {
+        targetId: null, workspaceId, path: "notes.pdf", fileId: "pdf", title: "notes.pdf", scope: "conversation",
+      } });
+      if (minimized) {
+        const group = dock.getSnapshot().layout.floats.find(group => group.panels.includes(panel))!;
+        dock.dispatch({ type: "float", groupId: group.id, minimized: true });
+      }
+    });
+    act(() => { store.openFromDirectory(b); });
+    expect(store.documentFor(main)!.ref.sessionId).toBe(b.sessionId);
+    const toolClient = store.clientForConversation(a)!;
+    await initializeConversationClient(toolClient);
+    const close = vi.spyOn(toolClient, "close");
+
+    act(() => { store.openFromDirectory(a); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(store.documentFor(main)!.id).toBe(id);
+    expect(store.clientForConversation(a)).toBe(toolClient);
+    await expect(toolClient.query("session.transcript.readPage", { sessionId: a.sessionId })).resolves.toMatchObject({ sessionId: a.sessionId });
+    expect(close).not.toHaveBeenCalled();
+
+    act(() => { dock.dispatch(panel === "files" ? { type: "hide", panels: [panel] } : { type: "file-close", panels: [panel] }); });
+    act(() => { store.openFromDirectory(b); });
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(store.clientForConversation(a)).toBeUndefined();
+  });
+
   it("retires orphaned project windows on startup and persists a usable replacement", async () => {
     const saved = new ConversationWorkspaceStore(localStorage);
     saved.open({ targetId: null, workspaceId: "removed", sessionId: "lost-session" });
