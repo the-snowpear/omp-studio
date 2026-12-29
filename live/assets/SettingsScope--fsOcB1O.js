@@ -1,0 +1,1 @@
+import{j as r}from"./App-DBAMbuyw.js";import{r as t}from"./app-BFE1NEil.js";const s=t.createContext(null);function c({children:e}){const o=t.useState("global");return r.jsx(s.Provider,{value:o,children:e})}function i(e="global"){const o=t.useContext(s),n=t.useState(e);return o??n}function l(){return t.useContext(s)!==null}export{c as S,l as a,i as u};

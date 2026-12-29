@@ -1,0 +1,1 @@
+import{r as c}from"./app-BFE1NEil.js";import{c as u}from"./App-DBAMbuyw.js";function S(o,t,n,r){const e=u(r?void 0:o),s=c.useSyncExternalStore(e.subscribe,e.getSnapshot);return c.useMemo(()=>({client:o,workspaceId:t,sessionId:n,preview:r,generation:s}),[o,t,n,r,s])}export{S as u};

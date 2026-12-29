@@ -1,0 +1,1 @@
+const i=new WeakMap;function a(o,l){const e=i.get(o)??{override:null};return l&&("override"in l?e.override=l.override:l.global===void 0?delete e.global:e.global=l.global,i.set(o,e)),{model:{key:"local/qwen3",nativeOnly:!1,enabled:e.override??e.global??!1,override:e.override,configured:e.global!==void 0,madeNativeCall:!1},global:e.global}}export{a as previewTextTools};
