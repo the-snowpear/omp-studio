@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- 子代理名册与详情区分实时模型和最近记录模型。实时快照缺少模型时优先保留该代理本次运行中最后一次明确的型号，避免换模后停靠又显示旧值（[#137](https://github.com/the-snowpear/omp-studio/issues/137)，[#141](https://github.com/the-snowpear/omp-studio/pull/141)）。
+  Agent rosters and details distinguish live and last recorded models. When a snapshot omits the model, the latest explicit reading for that run takes priority over older archive data, including after a model switch and park ([#137](https://github.com/the-snowpear/omp-studio/issues/137), [#141](https://github.com/the-snowpear/omp-studio/pull/141)).
+
 ## [0.2.23] - 2026-12-29
 
 ### Added

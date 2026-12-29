@@ -1,3 +1,4 @@
+import { agentModelTitle } from "../agentModelLabel";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AvailableModelRecord, ClientBootstrap, StudioClient } from "@omp-studio/client-contract";
 import { hostErrorMessage, HostReceiptTimeout, waitReceipt } from "../../hostError";
@@ -299,7 +300,7 @@ export function HubAgentControls(props: Props) {
                 <span className="hub-control-meta">
                   <strong>{same && agent ? agent.name : target.name}</strong>
                   <code className="hub-control-id">{target.id} · g{target.generation}</code>
-                  {activeModel && <span className="hub-control-model-tag" data-tip={activeModel}>{activeModel}</span>}
+                  {activeModel && <span className="hub-control-model-tag" data-tip={agentModelTitle(agent, activeModel, zh)}>{activeModel}</span>}
                 </span>
                 {same && agent && agent.task && agent.task !== "—" && <small className="hub-control-task">{agent.task}</small>}
                 {result?.message && <small className="hub-control-err">{result.message}</small>}

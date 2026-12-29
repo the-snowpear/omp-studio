@@ -1,3 +1,4 @@
+import { agentModelTitle } from "../agents/agentModelLabel";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { SessionId } from "@omp-studio/client-contract";
@@ -168,7 +169,7 @@ function SubagentHoverPreview({ request, preview, surfaceRef, leave, close, clie
   const live = findLiveSubagent(request.agent, agents);
   const agent = preview ? request.agent : applyLiveSubagentRoster(request.agent, agents);
   const pill = preview ? request.pill : saPill(agent, zh);
-  const model = live?.resolvedModel ?? request.target?.resolvedModel;
+  const model = (live ? live.resolvedModel : request.target?.resolvedModel)?.trim();
   const scrollerRef = useRef<HTMLElement | null>(null);
   const snapshot = useSubagentConversation({ preview, previewStream: true, client: preview ? null : client,
     target: request.target ?? null, runtimeConnected,
@@ -197,7 +198,7 @@ function SubagentHoverPreview({ request, preview, surfaceRef, leave, close, clie
           <span className={`hub-act ${pill.cls}`}><span className="sa-hover-dot" aria-hidden="true" /><span className="sa-hover-status-label">{pill.label}</span></span>
         </div>
         <div className="sa-hover-meta">
-          {model ? <span className="sa-hover-model">{model}</span> : null}
+          {model ? <span className="sa-hover-model" title={agentModelTitle(live, model, zh)}>{model}</span> : null}
           {live?.modelRole ? <span className="sa-hover-role">{live.modelRole}</span> : null}
           {agent.dur ? <span className="sa-hover-duration"><Icon name="clock" extra="sm" />{agent.dur}</span> : null}
           {request.target ? <span className="sa-hover-agent-id">{request.target.agentId}</span> : null}

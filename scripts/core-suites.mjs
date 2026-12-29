@@ -90,6 +90,8 @@ export const CORE_RENDERER_SUITES = [
   "src/composer/dispatch.test.ts",
   "src/composer/serialize.test.ts",
   "src/conversation/conversationStore.test.ts",
+  "src/conversation/persistedSessionAgents.merge.test.ts",
+  "src/conversation/persistedSessionAgents.test.tsx",
   "src/conversation/conversationViewModel.tool-lifecycle.test.ts",
   "src/conversation/tools/__tests__/extractChanges.test.ts",
   "src/conversation/tools/__tests__/adapters.hydration.test.tsx",

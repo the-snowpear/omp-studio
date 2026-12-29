@@ -785,7 +785,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     const zh = resolvedLanguage === "zh";
     dock.setAgentCatalog({ scope: agentScope, open: openAgentFromCatalog, entries: dockAgents.filter(agent => agent.kind !== "main").map(agent => {
       const presentation = agentPresentation(agent, preview, zh);
-      return { agentId: agent.agentId, name: agent.displayName, model: `${zh ? "模型" : "Model"}: ${presentation.model ?? presentation.modelLabel}`,
+      return { agentId: agent.agentId, name: agent.displayName, model: presentation.modelTitle,
         status: presentation.status, tone: presentation.tone, stale: agentRosterSource !== "live" };
     }) });
   }, [dock.setAgentCatalog, agentScope, dockAgents, openAgentFromCatalog, preview, resolvedLanguage, agentRosterSource, pureChat]);

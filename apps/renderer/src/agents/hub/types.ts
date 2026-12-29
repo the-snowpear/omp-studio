@@ -48,6 +48,7 @@ export type HubAgent = Pick<StudioAgentSnapshot, "source" | "capabilities" | "qu
   } | null;
   modelRole?: string;
   resolvedModel?: string;
+  modelFromHistory?: true;
   fallback?: string | null;
   metrics?: PreviewMetrics;
   readOnly: boolean;

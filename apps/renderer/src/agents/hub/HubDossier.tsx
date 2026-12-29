@@ -1,3 +1,4 @@
+import { agentModelTitle } from "../agentModelLabel";
 import type { ReactNode } from "react";
 import { Icon } from "../../icons";
 import { AgentAvatar } from "../AgentAvatar";
@@ -114,14 +115,14 @@ export function HubDossierHead({
               {agent.fallback ? (
                 <span
                   className="hub-dossier-fallback"
-                  data-tip={zh ? "正在使用回退模型" : "Using a fallback model"}
+                  data-tip={zh ? "回退模型" : "Fallback model"}
                   aria-label={zh ? "回退模型" : "Fallback model"}
                 >
                   <Icon name="undo" extra="sm" />
                 </span>
               ) : null}
               {model ? (
-                <span className="hub-dossier-model-name" title={model}>
+                <span className="hub-dossier-model-name" title={agentModelTitle(agent, model, zh)}>
                   {model}
                 </span>
               ) : null}
