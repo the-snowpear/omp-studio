@@ -68,6 +68,8 @@ import { CreateProjectDialog, type CreatedRemoteProjectResult } from "../workspa
 import { RemoteHostPill } from "../workspaces/RemoteHostPill";
 import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import { buildRemoteHostBadge } from "../workspaces/remoteHostBadge";
+import { runtimeCanReconnect, runtimeCanRestart } from "../diagnosticsModel";
+import { ensureRuntimeConnection } from "../runtimeEnsure";
 import { AppSelect } from "../AppSelect";
 import { PlanExecutionPicker, useNativePlanReview } from "../deck/PlanExecutionPicker";
 import { usePlanNavigation } from "./usePlanNavigation";
@@ -825,6 +827,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     ? conversationIdentity?.sessionId : undefined;
   useViewedConversation(executionTarget.id, viewedSessionId, onSessionView);
   const [compactReloadHold, setCompactReloadHold] = useOwnerState(scope, false);
+  const [reconnectingSession, setReconnectingSession] = useOwnerState(scope, false);
   const compactingNow = compactPending === true || snapshot?.isCompacting === true || compactReloadHold;
   const wasCompactPending = useOwnerRef(scope, false);
   const reloadConversation = useOwnerRef(scope, convo.reload);
@@ -1834,6 +1837,41 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (!preview && !can("turn.retry")) return zh ? "当前 Runtime 不支持重试" : "Current Runtime does not support retry";
     return undefined;
   })();
+  const hasActiveDelivery = deliveries.some((row) => !["cancelled", "failed"].includes(row.entry.phase));
+  const reconnectSessionDisabledReason = preview
+    ? undefined
+    : !hostWritable
+      ? t("conversationReplay.reconnectBlockedReadOnly")
+      : running || compactingNow || snapshot?.awaitingAsyncWork === true || pendingInteraction !== null || sending || busy || sessionCreating === true || hasActiveDelivery
+        ? t("conversationReplay.reconnectBlockedBusy")
+        : !(runtimeCanRestart(runtime) || runtimeCanReconnect(runtime)) || (!executionMatches && selectedSessionId !== undefined && snapshot?.sessionId !== selectedSessionId)
+          ? t("common.unavailable")
+          : undefined;
+  const reconnectCurrentSession = useCallback(async () => {
+    if (preview) {
+      await convo.reload();
+      setStatusToast(marks ? t("conversationReplay.demoReconnected") : t("conversationReplay.reconnected"));
+      return;
+    }
+    if (reconnectingSession || reconnectSessionDisabledReason !== undefined) return;
+    setReconnectingSession(true);
+    try {
+      const result = await sessionWait(() => ensureRuntimeConnection(client, { force: true }));
+      if (!sessionCurrent()) return;
+      if (result.ok) {
+        await sessionWait(() => convo.reload());
+        if (sessionCurrent()) setStatusToast(t("conversationReplay.reconnected"));
+      } else {
+        setStatusToast(t("conversationReplay.reconnectFailed", { message: result.message }));
+      }
+    } catch (error) {
+      if (sessionCurrent()) {
+        setStatusToast(t("conversationReplay.reconnectFailed", { message: hostErrorMessage(error, t("common.unavailable")) }));
+      }
+    } finally {
+      if (sessionCurrent()) setReconnectingSession(false);
+    }
+  }, [preview, convo, marks, t, setStatusToast, reconnectingSession, reconnectSessionDisabledReason, setReconnectingSession, sessionWait, client, sessionCurrent]);
   const retryLastTurn = () => {
     if (!sessionCurrent()) return;
     if (preview || retryTurnDisabledReason !== undefined) return;
@@ -2964,6 +3002,11 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             liveEngine={convo.engine}
             {...(jumpToLatestSlot === undefined ? {} : { jumpToLatestSlot })}
             onLoadOlder={convo.loadOlder}
+            onResync={() => { void convo.reload(); }}
+            onViewSavedHistory={() => { void convo.viewSavedHistory(); }}
+            onReconnectSession={() => { void reconnectCurrentSession(); }}
+            reconnectingSession={reconnectingSession}
+            {...(reconnectSessionDisabledReason === undefined ? {} : { reconnectSessionDisabledReason })}
             onRestore={restorePending}
             onRestoreUserMessage={restoreUserMessage}
             onBranchUserMessage={branchUserMessage}

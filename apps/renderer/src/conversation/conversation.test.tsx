@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
+import { I18nProvider } from "../i18n";
 import { ConversationItemView } from "./ConversationItemView";
+import { ConversationReplayNotice } from "./ConversationReplayNotice";
 import { createMemoryThumbStore } from "./userMessageThumbs";
 import { collectRendererResources } from "../rendererResources";
 import type { ConversationOpenResult, RuntimeEpoch, SessionId } from "@omp-studio/studio-protocol";
@@ -419,5 +421,136 @@ describe("createConversationEngine dispose (W03)", () => {
     await engine.reload();
     expect(engine.getSnapshot().rows).toEqual([]);
     expect(engine.getSnapshot().state.hydrateStatus).not.toBe("ready");
+  });
+});
+
+describe("createConversationEngine replay overflow recovery (#142)", () => {
+  it("keeps persisted history ready, allows loadOlder, receives live increments, and auto-resyncs once on turn end", async () => {
+    let listener: ((event: never) => void) | undefined;
+    let openCalls = 0;
+    const paged = { ...page, olderCursor: "older" as never, hasMoreBefore: true };
+    const query = vi.fn(async (name: string) => {
+      if (name === "conversation.open") {
+        openCalls += 1;
+        return openCalls === 1
+          ? {
+              target: { kind: "session", sessionId, conversationSessionId: sessionId },
+              page: paged,
+              live: { status: "resyncRequired", watermark: 10, events: [], reason: "live conversation replay exceeded the Host byte or event limit; reopen the conversation" },
+            }
+          : {
+              target: { kind: "session", sessionId, conversationSessionId: sessionId },
+              page: { ...paged, items: [...paged.items, { kind: "message", itemId: "reply", parentId: "user", createdAt: "later", role: "assistant", content: [{ type: "text", text: "final persisted reply" }] }] },
+              live: { status: "complete", watermark: 12, events: [] },
+            };
+      }
+      if (name === "session.transcript.read") {
+        return { ...page, items: [{ kind: "message", itemId: "earlier", parentId: null, createdAt: "earlier", role: "user", content: [{ type: "text", text: "earlier message" }] }], hasMoreBefore: false };
+      }
+      throw new Error(name);
+    }) as unknown as ConversationClient["query"];
+    const source: ConversationClient = { query, subscribe: (_scope, fn) => { listener = fn as (event: never) => void; return () => {}; } };
+    const engine = createConversationEngine({ preview: false, client: source, identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [] });
+    try {
+      engine.start();
+      await vi.waitFor(() => expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"));
+      expect(engine.getSnapshot().state.resyncRequired).toBe(false);
+      expect(engine.getSnapshot().state.replayState).toMatchObject({ mode: "limited", reason: "replay-limit" });
+      expect(engine.getSnapshot().rows).toHaveLength(1);
+
+      // Pagination must work immediately while replay is limited.
+      await engine.loadOlder();
+      expect(engine.getSnapshot().rows.map(r => r.type === "user" ? r.text : "")).toEqual(["earlier message", "hello"]);
+
+      // Incremental live events after watermark still apply.
+      listener?.({
+        kind: "conversation.changed", sessionId, streamSeq: 11, eventSeq: 11,
+        update: { kind: "conversation.message.started", sessionId, turnId: "t1", messageId: "reply", role: "assistant", createdAt: "later" },
+      } as never);
+      listener?.({
+        kind: "conversation.changed", sessionId, streamSeq: 12, eventSeq: 12,
+        update: { kind: "conversation.turn.completed", sessionId, turnId: "t1" },
+      } as never);
+
+      // Turn completion triggers one automatic persisted resync and clears replayState.
+      await vi.waitFor(() => expect(openCalls).toBe(2));
+      await vi.waitFor(() => expect(engine.getSnapshot().state.replayState).toBeUndefined());
+      expect(engine.getSnapshot().state.hydrateStatus).toBe("ready");
+      expect(engine.getSnapshot().rows.at(-1)).toMatchObject({ type: "assistant" });
+    } finally {
+      engine.dispose();
+    }
+  });
+
+  it("stops in resync-failed without looping when Host keeps returning resyncRequired, and supports viewSavedHistory", async () => {
+    const query = vi.fn(async (name: string, input: { cursor?: string }) => {
+      if (name === "conversation.open") {
+        return {
+          target: { kind: "session", sessionId, conversationSessionId: sessionId },
+          page: { ...page, olderCursor: "older" as never, hasMoreBefore: true },
+          live: { status: "resyncRequired", watermark: 5, events: [], reason: "live conversation replay exceeded the Host byte or event limit; reopen the conversation" },
+        };
+      }
+      if (name === "session.transcript.readPage") {
+        return input.cursor
+          ? { sessionId, transcriptRevision: "r", branchLeafId: null, items: [{ kind: "message", itemId: "arch-old", parentId: null, createdAt: "t0", role: "user", content: [{ type: "text", text: "archive earlier" }] }], headCursor: "ah", hasMoreBefore: false }
+          : { sessionId, transcriptRevision: "r", branchLeafId: null, items: page.items, olderCursor: "arch-cursor", headCursor: "ah", hasMoreBefore: true };
+      }
+      throw new Error(name);
+    }) as unknown as ConversationClient["query"];
+    const engine = createConversationEngine({ preview: false, client: client(query), identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [] });
+    try {
+      engine.start();
+      await vi.waitFor(() => expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"));
+      await engine.reload();
+      expect(engine.getSnapshot().state.hydrateStatus).toBe("ready");
+      expect(engine.getSnapshot().state.replayState).toMatchObject({ mode: "resync-failed", reason: "replay-limit" });
+
+      await engine.viewSavedHistory();
+      expect(engine.getSnapshot().state.hydrateStatus).toBe("ready");
+      expect(engine.getSnapshot().state.replayState).toMatchObject({ mode: "saved-history" });
+      await engine.loadOlder();
+      expect(engine.getSnapshot().rows.map(r => r.type === "user" ? r.text : "")).toEqual(["archive earlier", "hello"]);
+    } finally {
+      engine.dispose();
+    }
+  });
+
+  it("renders localized replay recovery controls across zh -> en -> zh and protects in-flight reconnect", () => {
+    const onResync = vi.fn();
+    const onViewSavedHistory = vi.fn();
+    const onReconnectSession = vi.fn();
+    const notice = (lang: "zh" | "en", blocked?: string) => (
+      <I18nProvider forcedLanguage={lang}>
+        <ConversationReplayNotice
+          replayState={{ mode: "resync-failed", reason: "replay-limit" }}
+          hydrateStatus="ready"
+          onResync={onResync}
+          onViewSavedHistory={onViewSavedHistory}
+          onReconnectSession={onReconnectSession}
+          reconnectSessionDisabledReason={blocked}
+        />
+      </I18nProvider>
+    );
+    const view = render(notice("zh", "当前会话有在途任务或待确认操作，暂不允许强制重连，以免中止任务。"));
+    try {
+      expect(view.container.textContent).toContain("自动重新同步实时会话失败");
+      expect(view.getByRole("button", { name: "查看已保存历史" })).toBeTruthy();
+      const reconnectZh = view.getByRole("button", { name: "仅重连此会话" }) as HTMLButtonElement;
+      expect(reconnectZh.disabled).toBe(true);
+
+      view.rerender(notice("en"));
+      expect(view.container.textContent).toContain("Automatic live resync failed");
+      const reconnectEn = view.getByRole("button", { name: "Reconnect this session only" }) as HTMLButtonElement;
+      expect(reconnectEn.disabled).toBe(false);
+      fireEvent.click(reconnectEn);
+      expect(onReconnectSession).toHaveBeenCalledTimes(1);
+
+      view.rerender(notice("zh"));
+      fireEvent.click(view.getByRole("button", { name: "查看已保存历史" }));
+      expect(onViewSavedHistory).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+    }
   });
 });

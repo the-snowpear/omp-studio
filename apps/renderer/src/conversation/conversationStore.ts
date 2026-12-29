@@ -195,6 +195,7 @@ export class ConversationStore {
   private waitingForCompactionTurnEnd = false;
   private lastStreamSeq: number | undefined;
   private resyncRequired = false;
+  private replayState: ConversationState["replayState"] = undefined;
   private lastTurnInterrupted = false;
   private disposed = false;
   private frame: FrameHandle | undefined;
@@ -277,15 +278,26 @@ export class ConversationStore {
     this.status = status; this.error = undefined; this.resyncRequired = false; this.publishNow();
   }
   /** The revalidated archive is the exact cached page already on screen. */
-  confirmHydrated(): void { this.status = "ready"; this.error = undefined; this.resyncRequired = false; this.publishNow(); }
-  setUnavailable(reason: string): void { this.status = "unavailable"; this.unavailableReason = reason; this.publishNow(); }
+  confirmHydrated(): void { this.status = "ready"; this.error = undefined; this.resyncRequired = false; this.replayState = undefined; this.publishNow(); }
+  setUnavailable(reason: string): void { this.status = "unavailable"; this.unavailableReason = reason; this.replayState = undefined; this.publishNow(); }
   setError(error: NonNullable<ConversationState["error"]>, operation: "hydrate" | "loadOlder" = "hydrate"): void {
     // A failed history request does not invalidate the visible live transcript.
-    if (operation === "hydrate") this.status = "error";
+    if (operation === "hydrate") {
+      this.status = "error";
+      this.resyncRequired = false;
+    }
     this.error = error;
     this.publishNow();
   }
   requireResync(reason: string): void { this.status = "resyncing"; this.resyncRequired = true; this.notices = [...this.notices.slice(-(NOTICE_LIMIT - 1)), { id: `resync:${this.generation}:${Date.now()}`, level: "warning", message: reason, source: "conversation" }]; this.publishNow(); }
+  setReplayState(next: ConversationState["replayState"]): void {
+    this.replayState = next;
+    this.status = "ready";
+    this.error = undefined;
+    this.resyncRequired = false;
+    this.notices = this.notices.filter((notice) => !notice.id.startsWith("resync:"));
+    this.publishNow();
+  }
 
   /** Stage immutable projection work before publishing a large page. At commit,
    * row dependency checks reconcile any intervening live or local changes. */
@@ -325,7 +337,8 @@ export class ConversationStore {
     this.items = bounded.items; this.olderCursor = page.olderCursor; this.headCursor = page.headCursor; this.hasMoreBefore = page.hasMoreBefore || bounded.trimmed;
     this.liveMessages.clear(); this.clearLiveTools(); this.liveOrder = []; this.openTurnItems.clear(); this.messageErrors.clear(); this.compacting = undefined;
     this.waitingForCompactionTurnEnd = false;
-    this.lastStreamSeq = undefined; this.status = "ready"; this.error = undefined; this.resyncRequired = false;
+    this.lastStreamSeq = undefined; this.status = "ready"; this.error = undefined; this.resyncRequired = false; this.replayState = undefined;
+    this.notices = this.notices.filter((notice) => !notice.id.startsWith("resync:"));
     this.setLastTurnInterrupted(false);
     this.markStructureChanged();
     this.trimAncillary();
@@ -966,7 +979,7 @@ export class ConversationStore {
     return result;
   }
   private state(): ConversationState {
-    return { generation: this.generation, identity: this.identity, items: this.items, liveMessages: this.materializeMessages(), liveTools: this.liveToolsRecord(), liveOrder: this.liveOrder, ...(this.olderCursor === undefined ? {} : { olderCursor: this.olderCursor }), ...(this.headCursor === undefined ? {} : { headCursor: this.headCursor }), hasMoreBefore: this.hasMoreBefore, ...(this.rootBranchNav ? { rootBranchNav: this.rootBranchNav } : {}), hydrateStatus: this.status, ...(this.unavailableReason === undefined ? {} : { unavailableReason: this.unavailableReason }), ...(this.error === undefined ? {} : { error: this.error }), notices: this.notices, pendingUsers: this.pendingUsers, ...(this.lastStreamSeq === undefined ? {} : { lastEventSeq: this.lastStreamSeq }), resyncRequired: this.resyncRequired, lastTurnInterrupted: this.lastTurnInterrupted, userDisplays: this.userDisplays as Record<string, ComposerDoc>, userThumbs: this.userThumbs, restoringThumbs: this.restoringThumbs, openTurnItems: Object.fromEntries(this.openTurnItems), ...(this.compacting === undefined ? {} : { compacting: this.compacting }), messageErrors: Object.fromEntries(this.messageErrors) };
+    return { generation: this.generation, identity: this.identity, items: this.items, liveMessages: this.materializeMessages(), liveTools: this.liveToolsRecord(), liveOrder: this.liveOrder, ...(this.olderCursor === undefined ? {} : { olderCursor: this.olderCursor }), ...(this.headCursor === undefined ? {} : { headCursor: this.headCursor }), hasMoreBefore: this.hasMoreBefore, ...(this.rootBranchNav ? { rootBranchNav: this.rootBranchNav } : {}), hydrateStatus: this.status, ...(this.unavailableReason === undefined ? {} : { unavailableReason: this.unavailableReason }), ...(this.error === undefined ? {} : { error: this.error }), notices: this.notices, pendingUsers: this.pendingUsers, ...(this.lastStreamSeq === undefined ? {} : { lastEventSeq: this.lastStreamSeq }), resyncRequired: this.resyncRequired, ...(this.replayState === undefined ? {} : { replayState: this.replayState }), lastTurnInterrupted: this.lastTurnInterrupted, userDisplays: this.userDisplays as Record<string, ComposerDoc>, userThumbs: this.userThumbs, restoringThumbs: this.restoringThumbs, openTurnItems: Object.fromEntries(this.openTurnItems), ...(this.compacting === undefined ? {} : { compacting: this.compacting }), messageErrors: Object.fromEntries(this.messageErrors) };
   }
   private queuePublish(streaming = false): void {
     if (this.disposed) return;
@@ -1025,7 +1038,7 @@ export class ConversationStore {
     // tail forces a copy, and then only because `rows` must stay one array.
     const rows = tagTimelineStructure(transientRows.length === 0 ? this.persistedRows : [...this.persistedRows, ...transientRows], this.structureToken, this.shapeToken);
     this.snapshot = { state, rows };
-    const metadataDependencies: readonly unknown[] = [state.identity, state.items, state.rootBranchNav, state.olderCursor, state.headCursor, state.hasMoreBefore, state.hydrateStatus, state.unavailableReason, state.error, state.notices, state.pendingUsers, state.resyncRequired, state.lastTurnInterrupted, state.userDisplays, state.userThumbs, state.compacting];
+    const metadataDependencies: readonly unknown[] = [state.identity, state.items, state.rootBranchNav, state.olderCursor, state.headCursor, state.hasMoreBefore, state.hydrateStatus, state.unavailableReason, state.error, state.notices, state.pendingUsers, state.resyncRequired, state.replayState, state.lastTurnInterrupted, state.userDisplays, state.userThumbs, state.compacting];
     const metadataChanged = metadataDependencies.length !== this.metadataDependencies.length || metadataDependencies.some((value, index) => value !== this.metadataDependencies[index]);
     if (metadataChanged) { this.metadataDependencies = metadataDependencies; this.metadataSnapshot = this.snapshot; for (const listener of this.metadataListeners) listener(); }
     for (const listener of this.listeners) listener();
@@ -1059,6 +1072,7 @@ export class ConversationStore {
     this.persistedIds = new Set(); this.persistedIndexes.clear(); this.dirtyPersistedRows.clear();
     this.itemIdCache = undefined;
     this.compacting = undefined;
+    this.replayState = undefined;
     this.waitingForCompactionTurnEnd = false;
     this.queuedStreaming = false; this.queuedImmediate = false; this.lastPublishedAt = undefined;
     this.setLastTurnInterrupted(false);

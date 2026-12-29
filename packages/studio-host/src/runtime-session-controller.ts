@@ -14,6 +14,7 @@ import type {
   RuntimeEpoch,
   RuntimeId,
   SessionId,
+  OperatorStateSnapshot,
   StudioPendingInteraction,
   StudioForkGrantOperation,
   StudioForkGrantResultMap,
@@ -390,6 +391,7 @@ export class StudioRuntimeSessionController {
       throw new StudioHostError("OUTCOME_UNKNOWN", "Runtime snapshot is required before conversation open");
     }
     const branchRevision = this.#conversationBranchRevisions.get(snapshot.sessionId) ?? 0;
+    const openBarrier = this.#conversation.activitySeq();
     let page: ConversationTranscriptPage;
     let target: ConversationOpenResult["target"];
     if (input.target.kind === "session") {
@@ -420,8 +422,20 @@ export class StudioRuntimeSessionController {
     if (input.target.kind === "session" && branchRevision !== (this.#conversationBranchRevisions.get(snapshot.sessionId) ?? 0)) {
       throw new StudioHostError("CURSOR_STALE", hostText("读取期间对话分支已切换，请重新载入。", "The conversation branch changed while loading. Reopen it."));
     }
+    const current = this.bridge.projectionSnapshot();
     const replay = this.#conversation.snapshot(page.sessionId);
-    const live = replay.status === "resyncRequired"
+    const reconciled =
+      replay.status === "resyncRequired" &&
+      current !== undefined &&
+      this.#isTargetIdle(current, target) &&
+      this.#conversation.acknowledgePersisted(page.sessionId, openBarrier);
+    const live = reconciled
+      ? {
+          status: "complete" as const,
+          watermark: replay.watermark,
+          events: [],
+        }
+      : replay.status === "resyncRequired"
       ? replay
       : {
           status: "complete" as const,
@@ -435,6 +449,37 @@ export class StudioRuntimeSessionController {
           })),
         };
     return { target, page, live };
+  }
+
+  #isTargetIdle(snapshot: OperatorStateSnapshot, target: ConversationOpenResult["target"]): boolean {
+    const activeJob = (job: OperatorStateSnapshot["jobs"][number]) =>
+      job.status === "running" || job.status === "queued";
+    if (target.kind === "session") {
+      if (snapshot.isStreaming !== false || snapshot.isCompacting !== false || snapshot.awaitingAsyncWork === true) {
+        return false;
+      }
+      if (!Array.isArray(snapshot.jobs)) return true;
+      return !snapshot.jobs.some(
+        (job) => activeJob(job) && (job.ownerAgentId === "main" || job.ownerAgentId === "Main"),
+      );
+    }
+    if (!Array.isArray(snapshot.agents)) return false;
+    const agent = snapshot.agents.find((entry) => entry.agentId === target.agentId);
+    if (agent !== undefined) {
+      if (
+        agent.status === "starting" ||
+        agent.status === "running" ||
+        agent.status === "reviving" ||
+        agent.queued === true ||
+        agent.activeJobIds.length > 0
+      ) {
+        return false;
+      }
+    }
+    if (!Array.isArray(snapshot.jobs)) return true;
+    return !snapshot.jobs.some(
+      (job) => activeJob(job) && (job.ownerAgentId === target.agentId || job.agentId === target.agentId),
+    );
   }
 
   onConversationEvent(listener: (event: StudioConversationForward) => void): () => void {
@@ -456,8 +501,12 @@ export class StudioRuntimeSessionController {
     this.#conversation.resetSession(sessionId, preserveTurnId);
   }
 
-  replayConversationEvents(sessionId: SessionId, listener: (event: StudioConversationForward) => void): void {
-    this.#conversation.replay(sessionId, listener);
+  replayConversationEvents(
+    sessionId: SessionId,
+    listener: (event: StudioConversationForward) => void,
+    options?: { readonly emitResyncOnOverflow?: boolean },
+  ): void {
+    this.#conversation.replay(sessionId, listener, options);
   }
 
   onConversationResync(listener: (reason: string) => void): () => void {

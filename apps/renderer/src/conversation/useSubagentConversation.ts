@@ -5,7 +5,7 @@ import { createSubagentConversationEngine, subagentEngineInput, type SubagentCon
 import type { SubagentHubTarget } from "./subagentMeta";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 
-export type UseSubagentConversationResult = SubagentConversationSnapshot & { loadOlder: () => void; loadContent: SubagentConversationEngine["loadContent"] };
+export type UseSubagentConversationResult = SubagentConversationSnapshot & { loadOlder: () => void; reload: () => Promise<void>; viewSavedHistory: () => Promise<void>; loadContent: SubagentConversationEngine["loadContent"] };
 export function useSubagentConversation(input: { readonly preview: boolean; readonly previewStream?: boolean; readonly client: SubagentConversationClient | null; readonly target: SubagentHubTarget | null; readonly runtimeConnected: boolean; readonly parentSessionId?: SessionId; readonly liveSessionId?: SessionId; readonly visible?: boolean; readonly agentGeneration?: number }): UseSubagentConversationResult {
   const { resolvedLanguage } = useI18n();
   const previewLocale = input.preview ? resolvedLanguage : "";
@@ -22,5 +22,7 @@ export function useSubagentConversation(input: { readonly preview: boolean; read
   const snapshot = useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
   const current = useRef(engine); current.current = engine;
   const loadOlder = useRef(() => { void current.current.loadOlder(); }).current;
-  return { ...snapshot, loadOlder, loadContent: engine.loadContent };
+  const reload = useRef(() => current.current.reload()).current;
+  const viewSavedHistory = useRef(() => current.current.viewSavedHistory()).current;
+  return { ...snapshot, loadOlder, reload, viewSavedHistory, loadContent: engine.loadContent };
 }

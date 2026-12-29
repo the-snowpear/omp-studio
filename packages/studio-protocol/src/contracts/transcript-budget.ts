@@ -422,6 +422,17 @@ export function fitTranscriptFrame<T>(
   // Trim only whole older turns while the last turn fits on its own.
   let first = items.length - 1;
   while (first > 0 && !boundary(items[first]!)) first--;
+  // A trailing compaction/reset marker alone is not a complete latest turn:
+  // include the preceding message turn so large tool outputs are deferred
+  // instead of returning a bare divider with zero messages.
+  if (first > 0 && !items.slice(first).some(item => item.kind === "message")) {
+    let messageIndex = first - 1;
+    while (messageIndex >= 0 && items[messageIndex]!.kind !== "message") messageIndex--;
+    if (messageIndex >= 0) {
+      first = messageIndex;
+      while (first > 0 && !boundary(items[first]!)) first--;
+    }
+  }
   if (first > 0) {
     let accepted = frame(items.slice(first), true);
     if (fits(accepted)) {

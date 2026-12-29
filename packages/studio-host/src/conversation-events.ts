@@ -68,6 +68,7 @@ type ReplaySession = {
   readonly tools: Map<string, ToolSlot>;
   incomplete?: boolean;
   turnId?: string;
+  terminal?: boolean;
   overflowed?: boolean;
   byteSize: number;
   readonly events: Map<string, StudioConversationForward>;
@@ -106,6 +107,8 @@ export class ConversationEventFanout {
   /** Includes frames queued by the coalescer, before they receive streamSeq. */
   readonly #receivedTurns = new Map<string, string>();
   readonly #evictedTurns = new Map<string, string | undefined>();
+  readonly #lastActivity = new Map<string, number>();
+  #activitySeq = 0;
   #replayBytes = 0;
   #epoch: number | undefined;
   readonly #coalescer: ConversationCoalescer;
@@ -126,12 +129,38 @@ export class ConversationEventFanout {
   resetEpoch(epoch: number): void {
     if (this.#epoch !== undefined && this.#epoch !== epoch) {
       this.#coalescer.reset();
-      this.#replay.clear(); this.#streamSeq.clear(); this.#receivedTurns.clear(); this.#evictedTurns.clear(); this.#replayBytes = 0;
+      this.#replay.clear(); this.#streamSeq.clear(); this.#receivedTurns.clear(); this.#evictedTurns.clear(); this.#lastActivity.clear(); this.#replayBytes = 0;
     }
     this.#epoch = epoch;
   }
 
   currentTurnId(sessionId: string): string | undefined { return this.#receivedTurns.get(sessionId); }
+
+  /** Monotonic arrival counter across all sessions; used by openConversation to fence idle reconciliation. */
+  activitySeq(): number { return this.#activitySeq; }
+
+  /**
+   * Clear a stale replay overflow/eviction once persisted history has been read
+   * for an idle session with no newer live events since `maxActivitySeq`.
+   * Preserves the monotonic streamSeq watermark.
+   */
+  acknowledgePersisted(sessionId: string, maxActivitySeq?: number): boolean {
+    this.#coalescer.flushSliced(sessionId);
+    if (maxActivitySeq !== undefined && (this.#lastActivity.get(sessionId) ?? 0) > maxActivitySeq) {
+      return false;
+    }
+    if (this.#coalescer.hasPending(sessionId)) return false;
+    const session = this.#replay.get(sessionId);
+    if (session !== undefined) {
+      if (this.#hasRunningTools(session) || session.events.has("compaction")) return false;
+      if (session.overflowed || session.incomplete) {
+        this.#clear(session);
+        this.#replay.delete(sessionId);
+      }
+    }
+    this.#evictedTurns.delete(sessionId);
+    return true;
+  }
 
   /** Branch navigation invalidates replay, not the session's monotonic watermark.
    * Legacy Ask reanswers may already have started a distinct new turn. */
@@ -220,10 +249,14 @@ export class ConversationEventFanout {
     return { status: "complete", watermark, events };
   }
 
-  replay(sessionId: ConversationRuntimeEvent["sessionId"], listener: (event: StudioConversationForward) => void): void {
+  replay(
+    sessionId: ConversationRuntimeEvent["sessionId"],
+    listener: (event: StudioConversationForward) => void,
+    options?: { readonly emitResyncOnOverflow?: boolean },
+  ): void {
     const snapshot = this.snapshot(sessionId);
     if (snapshot.status === "resyncRequired") {
-      this.emitResync(snapshot.reason);
+      if (options?.emitResyncOnOverflow !== false) this.emitResync(snapshot.reason);
       return;
     }
     for (const event of snapshot.events) {
@@ -251,6 +284,8 @@ export class ConversationEventFanout {
       return false;
     }
     this.resetEpoch(Number(envelope.runtimeEpoch));
+    this.#activitySeq += 1;
+    this.#lastActivity.set(event.sessionId, this.#activitySeq);
     const turnId = turnIdOf(event);
     if (turnId !== undefined && advancesTurn(event, this.#receivedTurns.get(event.sessionId))) {
       this.#receivedTurns.set(event.sessionId, turnId);
@@ -283,8 +318,17 @@ export class ConversationEventFanout {
     const turnId = turnIdOf(event);
     if (session === undefined && this.#evictedTurns.has(sessionId)) {
       const evictedTurn = this.#evictedTurns.get(sessionId);
-      if (turnId === undefined || turnId === evictedTurn || !advancesTurn(event, evictedTurn)) return;
-      this.#evictedTurns.delete(sessionId);
+      if (event.kind === "conversation.turn.completed" || event.kind === "conversation.turn.aborted") {
+        if (turnId === undefined || evictedTurn === undefined || turnId === evictedTurn) {
+          this.#evictedTurns.delete(sessionId);
+        } else {
+          return;
+        }
+      } else if (turnId === undefined || turnId === evictedTurn || !advancesTurn(event, evictedTurn)) {
+        return;
+      } else {
+        this.#evictedTurns.delete(sessionId);
+      }
     }
     if (session === undefined) {
       session = {
@@ -300,12 +344,27 @@ export class ConversationEventFanout {
     if (turnId !== undefined && session.turnId !== turnId && advancesTurn(event, session.turnId)) {
       this.#advance(session, turnId);
     }
-    if (session.overflowed) return;
+    if (session.overflowed) {
+      if (
+        (event.kind === "conversation.turn.completed" || event.kind === "conversation.turn.aborted") &&
+        (session.turnId === undefined || session.turnId === turnId)
+      ) {
+        this.#clear(session);
+        if (turnId !== undefined) session.turnId = turnId;
+        session.overflowed = false;
+        session.incomplete = false;
+        session.terminal = true;
+        this.#store(session, "turn-terminal", structuredClone(forward));
+      }
+      return;
+    }
     switch (event.kind) {
       case "conversation.message.started":
+        session.terminal = false;
         this.#store(session, `message-started:${event.messageId}`, structuredClone(forward));
         return;
       case "conversation.message.delta":
+        session.terminal = false;
         this.#rememberDelta(session, forward, event);
         return;
       case "conversation.message.completed":
@@ -324,14 +383,18 @@ export class ConversationEventFanout {
       case "conversation.tool.started":
       case "conversation.tool.updated":
       case "conversation.tool.completed":
+        if (event.kind === "conversation.tool.started") session.terminal = false;
         return this.#rememberTool(session, forward, event);
       case "conversation.turn.completed":
       case "conversation.turn.aborted":
-        if (session.turnId !== turnId) return;
+        if (session.turnId !== undefined && session.turnId !== turnId) return;
+        if (session.turnId === undefined && turnId !== undefined) session.turnId = turnId;
         for (const [id, slot] of session.tools) {
           if (slot.turnId === turnId) this.#clearArgsPreview(session, `tool-updated:${id}`);
         }
         this.#releaseToolBuffers(session);
+        session.terminal = true;
+        if (!this.#hasRunningTools(session)) session.incomplete = false;
         this.#store(session, "turn-terminal", structuredClone(forward));
         return;
       case "conversation.compaction.started":
@@ -360,6 +423,7 @@ export class ConversationEventFanout {
     for (const key of session.events.keys()) if (!keep.has(key)) this.#delete(session, key);
     session.deltaChunks.clear();
     session.turnId = turnId;
+    session.terminal = false;
     session.overflowed = false;
     session.incomplete = false;
   }
@@ -522,6 +586,25 @@ export class ConversationEventFanout {
     session.byteSize = 0;
   }
 
+  #hasRunningTools(session: ReplaySession): boolean {
+    for (const slot of session.tools.values()) {
+      if (slot.state === "running") return true;
+    }
+    return false;
+  }
+
+  #isIdleTerminal(session: ReplaySession): boolean {
+    return session.terminal === true && !session.events.has("compaction") && !this.#hasRunningTools(session);
+  }
+
+  #pickEvictionCandidate(): [string, ReplaySession] | undefined {
+    for (const entry of this.#replay.entries()) {
+      const [, session] = entry;
+      if (this.#isIdleTerminal(session) && !session.overflowed && !session.incomplete) return entry;
+    }
+    return this.#replay.entries().next().value as [string, ReplaySession] | undefined;
+  }
+
   #enforceGlobalBudget(recentSessionId: string): void {
     const recent = this.#replay.get(recentSessionId);
     if (recent !== undefined) {
@@ -532,10 +615,14 @@ export class ConversationEventFanout {
       this.#replay.size > CONVERSATION_REPLAY_SESSION_LIMIT ||
       this.#replayBytes > CONVERSATION_REPLAY_GLOBAL_MAX_BYTES
     ) {
-      const oldest = this.#replay.entries().next().value as [string, ReplaySession] | undefined;
-      if (oldest === undefined) return;
-      const [sessionId, session] = oldest;
-      this.#evictedTurns.set(sessionId, session.turnId);
+      const candidate = this.#pickEvictionCandidate();
+      if (candidate === undefined) return;
+      const [sessionId, session] = candidate;
+      // An already-completed idle turn is persisted on disk; evicting its replay
+      // must not poison future reopens with a permanent resyncRequired flag.
+      if (!this.#isIdleTerminal(session) || session.overflowed || session.incomplete) {
+        this.#evictedTurns.set(sessionId, session.turnId);
+      }
       this.#clear(session);
       this.#replay.delete(sessionId);
     }
@@ -634,6 +721,7 @@ export class ConversationEventFanout {
     this.#streamSeq.clear();
     this.#receivedTurns.clear();
     this.#evictedTurns.clear();
+    this.#lastActivity.clear();
     this.#replayBytes = 0;
   }
 }

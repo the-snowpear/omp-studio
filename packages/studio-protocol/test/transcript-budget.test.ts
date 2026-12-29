@@ -233,3 +233,29 @@ test("media summaries do not change the continuation signature of a very large a
   const next = fitTranscriptFrame([item], frame, authority, cursor.blockIndex, 4096)!;
   assert.deepEqual((next.items[0] as ConversationMessageItem).content[0], item.content[cursor.blockIndex]);
 });
+
+test("trailing compaction divider includes the compacted latest message turn instead of returning a bare divider", () => {
+  const older: ConversationMessageItem = { ...message([text("earlier turn")], "old-user"), role: "user" };
+  const prompt: ConversationMessageItem = { ...message([text("latest question")], "last-user"), role: "user" };
+  const largeReply = message([
+    { type: "toolCall", toolCallId: "heavy", toolName: "bash", arguments: { command: "test" } },
+    { type: "toolResult", toolCallId: "heavy", toolName: "bash", isError: false, output: "L".repeat(820 * 1024) },
+    text("final answer that must stay visible"),
+  ], "last-assistant");
+  const compaction: ConversationItem = {
+    kind: "compaction",
+    itemId: "tail-compaction",
+    parentId: "last-assistant",
+    createdAt: "now",
+    summary: "Compacted history summary",
+  };
+  const fitted = fitTranscriptFrame([older, prompt, largeReply, compaction], frame, authority)!;
+  assert.equal(fitted.olderCursor, "before");
+  assert.deepEqual(fitted.items.map(item => item.itemId), ["last-user", "last-assistant", "tail-compaction"]);
+  const assistant = fitted.items[1] as ConversationMessageItem;
+  const answer = assistant.content.find(block => block.type === "text");
+  assert.ok(answer?.type === "text" && answer.text === "final answer that must stay visible");
+  const result = assistant.content.find(block => block.type === "toolResult");
+  assert.ok(result?.type === "toolResult" && result.omissions?.output?.state === "deferred");
+  assert.ok(transcriptEncodedBytes(fitted) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+});

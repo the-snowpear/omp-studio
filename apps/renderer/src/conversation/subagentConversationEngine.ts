@@ -5,7 +5,7 @@ import { previewSubagentConversationItems, previewSubagentConversationStream } f
 import { asClientError, identityKey, isStaleCursorError } from "./conversationHost";
 import { createConversationSource } from "./conversationSource";
 import { ConversationStore } from "./conversationStore";
-import type { ConversationState, TimelineRow } from "./conversationViewModel";
+import { classifyReplayReason, type ConversationState, type TimelineRow } from "./conversationViewModel";
 import type { SubagentHubTarget } from "./subagentMeta";
 import { registerRendererResource } from "../rendererResources";
 import { isZh } from "../i18n";
@@ -15,13 +15,14 @@ export type SubagentConversationEngineInput = { readonly preview: boolean; reado
 export type SubagentConversationSnapshot = { readonly state: ConversationState; readonly rows: readonly TimelineRow[]; readonly demo: boolean; readonly loadingOlder: boolean; readonly identityKey: string };
 /** Numeric-only counters for the diagnostics sampler; never rows, text or ids. */
 export type SubagentConversationEngineDiagnostics = { readonly disposed: number; readonly rows: number; readonly listeners: number; readonly openBufferEvents: number; readonly openBufferBytes: number };
-export type SubagentConversationEngine = { loadContent(cursor: TranscriptContentCursor, signal: AbortSignal): Promise<void>; getSnapshot(): SubagentConversationSnapshot; subscribe(listener: () => void): () => void; start(): void; setActive(active: boolean, connected: boolean): void; dispose(): void; loadOlder(): Promise<void>; reload(): Promise<void>; getDiagnostics(): SubagentConversationEngineDiagnostics };
+export type SubagentConversationEngine = { loadContent(cursor: TranscriptContentCursor, signal: AbortSignal): Promise<void>; getSnapshot(): SubagentConversationSnapshot; subscribe(listener: () => void): () => void; start(): void; setActive(active: boolean, connected: boolean): void; dispose(): void; loadOlder(): Promise<void>; reload(): Promise<void>; viewSavedHistory(): Promise<void>; getDiagnostics(): SubagentConversationEngineDiagnostics };
 
 let generation = 10_000;
 /** Engines created and not yet disposed; only the open subagent pane should hold one. */
 let activeEngines = 0;
 export function activeSubagentConversationEngineCount(): number { return activeEngines; }
 const OPEN_BUFFER_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_AUTO_RESYNC_ATTEMPTS = 2;
 export function createSubagentConversationEngine(input: SubagentConversationEngineInput): SubagentConversationEngine {
   const parentSessionId = input.parentSessionId ?? input.liveSessionId;
   const initialSessionId = parentSessionId ?? ("unavailable" as SessionId);
@@ -31,25 +32,42 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
   let connected = input.runtimeConnected;
   let unsubscribe: (() => void) | undefined; let conversationSessionId: SessionId | undefined; let watermark = 0; let buffered: Array<Extract<ClientEvent, { kind: "conversation.changed" }>> = []; let bufferedBytes = 0; let bufferOverflowed = false;
   let liveTarget: ConversationTarget | undefined;
+  let savedHistoryOnly = false;
+  let replayResyncOnTurnEnd = false;
+  let autoResyncAttempts = 0;
   let previewTimers: Array<ReturnType<typeof setTimeout>> = [];
   function stopPreviewStream(): void { previewTimers.forEach(clearTimeout); previewTimers = []; }
   let snapshot: SubagentConversationSnapshot = { ...store.getSnapshot(), demo: input.preview, loadingOlder, identityKey: identityKey(store.getSnapshot().state.identity) };
   const offStore = store.subscribe(() => publish());
   let unregisterDiagnostics: (() => void) | undefined;
   function publish(): void { if (disposed) return; const value = store.getSnapshot(); snapshot = { ...value, demo: input.preview, loadingOlder, identityKey: identityKey(value.state.identity) }; for (const listener of listeners) listener(); }
+  function triggerBoundedAutoResync(reason: string): void {
+    if (savedHistoryOnly) return;
+    if (autoResyncAttempts < MAX_AUTO_RESYNC_ATTEMPTS) {
+      autoResyncAttempts += 1;
+      store.requireResync(reason);
+      void hydrate(true, { autoRetry: true });
+      return;
+    }
+    store.setReplayState({ mode: "resync-failed", reason: classifyReplayReason(reason), detail: reason });
+  }
   function applyLiveEvent(event: Extract<ClientEvent, { kind: "conversation.changed" }>): void {
+    if (savedHistoryOnly) return;
     if (event.streamSeq <= watermark) return;
     if (event.streamSeq !== watermark + 1) {
-      store.requireResync(isZh() ? "子 Agent 对话流序号不连续，正在重新同步。" : "Subagent conversation stream sequence gap detected; resyncing.");
-      void hydrate(true);
+      triggerBoundedAutoResync(isZh() ? "子 Agent 对话流序号不连续，正在重新同步。" : "Subagent conversation stream sequence gap detected; resyncing.");
       return;
     }
     watermark = event.streamSeq;
     store.applyEvent(event.update, event.streamSeq);
+    if (replayResyncOnTurnEnd && (event.update.kind === "conversation.turn.completed" || event.update.kind === "conversation.turn.aborted")) {
+      replayResyncOnTurnEnd = false;
+      void hydrate(true, { autoRetry: true, fromTurnEnd: true });
+    }
   }
   function onEvent(event: ClientEvent): void {
-    if (!active || disposed) return;
-    if (event.kind === "resync.required") { store.requireResync(event.reason); void hydrate(true); return; }
+    if (!active || disposed || savedHistoryOnly) return;
+    if (event.kind === "resync.required") { triggerBoundedAutoResync(event.reason); return; }
     if (event.kind !== "conversation.changed") return;
     if (conversationSessionId === undefined) {
       const bytes = utf8ByteLength(JSON.stringify(event));
@@ -61,7 +79,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
     if (event.sessionId !== conversationSessionId) return;
     applyLiveEvent(event);
   }
-  async function hydrate(resyncing = false): Promise<void> {
+  async function hydrate(resyncing = false, options: { readonly autoRetry?: boolean; readonly fromTurnEnd?: boolean } = {}): Promise<void> {
     if (disposed || !active) return;
     const current = ++token; loadingOlder = false; buffered = []; bufferedBytes = 0; bufferOverflowed = false; conversationSessionId = undefined; watermark = 0;
     const isCurrent = () => !disposed && current === token;
@@ -82,7 +100,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
     const target: ConversationTarget = { kind: "agent", parentSessionId, agentId: input.target.agentId as AgentId };
     liveTarget = undefined;
     try {
-      if (connected && input.liveSessionId === parentSessionId) {
+      if (!savedHistoryOnly && connected && input.liveSessionId === parentSessionId) {
         liveTarget = target;
         const opened = await source.open(target, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
         const work = store.preparePage(opened.page, isCurrent);
@@ -92,12 +110,21 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
         watermark = opened.live.watermark;
         if (opened.live.status === "resyncRequired") {
           store.hydrate(opened.page, [], watermark);
-          store.requireResync(opened.live.reason);
+          const reason = classifyReplayReason(opened.live.reason);
+          const exhausted = options.fromTurnEnd === true || resyncing;
+          replayResyncOnTurnEnd = !exhausted;
+          store.setReplayState({
+            mode: exhausted ? "resync-failed" : "limited",
+            reason,
+            detail: opened.live.reason,
+          });
         } else {
+          autoResyncAttempts = 0;
+          replayResyncOnTurnEnd = false;
           store.hydrate(opened.page, opened.live.events.map((event) => ({ streamSeq: event.streamSeq, update: event.update })), watermark);
         }
         const queued = buffered; const overflowed = bufferOverflowed; buffered = []; bufferedBytes = 0; bufferOverflowed = false;
-        if (overflowed) { store.requireResync(isZh() ? "打开子 Agent 对话期间的事件缓冲已满，正在重新同步。" : "Event buffer filled while opening subagent conversation; resyncing."); void hydrate(true); return; }
+        if (overflowed) { triggerBoundedAutoResync(isZh() ? "打开子 Agent 对话期间的事件缓冲已满，正在重新同步。" : "Event buffer filled while opening subagent conversation; resyncing."); return; }
         for (const event of queued) if (event.sessionId === conversationSessionId) applyLiveEvent(event);
       } else {
         const page = await source.readArchive(parentSessionId, input.target.agentId, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
@@ -105,6 +132,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
         if (work) await work;
         if (!isCurrent()) return;
         conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
+        if (savedHistoryOnly) store.setReplayState({ mode: "saved-history" });
       }
     } catch (cause) {
       if (disposed || current !== token) return;
@@ -115,7 +143,47 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
         if (work) await work;
         if (!isCurrent()) return;
         conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
-      } catch (fallback) { if (!disposed && current === token) store.setError(asClientError(fallback ?? cause)); }
+        if (options.autoRetry || savedHistoryOnly) {
+          store.setReplayState(savedHistoryOnly
+            ? { mode: "saved-history" }
+            : { mode: "resync-failed", reason: "resync-failed", detail: asClientError(cause).message });
+        }
+      } catch (fallback) {
+        if (!disposed && current === token) {
+          if (snapshot.rows.length > 0 && (options.autoRetry || savedHistoryOnly)) {
+            store.setReplayState({ mode: "resync-failed", reason: "resync-failed", detail: asClientError(fallback ?? cause).message });
+          } else {
+            store.setError(asClientError(fallback ?? cause));
+          }
+        }
+      }
+    }
+  }
+  async function viewSavedHistory(): Promise<void> {
+    if (disposed) return;
+    if (input.preview) { store.setReplayState({ mode: "saved-history" }); return; }
+    if (input.target === null || parentSessionId === undefined || input.client === null) return;
+    const previousReason = store.getSnapshot().state.replayState?.reason;
+    savedHistoryOnly = true;
+    replayResyncOnTurnEnd = false;
+    liveTarget = undefined;
+    const current = ++token;
+    loadingOlder = false;
+    buffered = []; bufferedBytes = 0; bufferOverflowed = false;
+    const isCurrent = () => !disposed && current === token;
+    const source = createConversationSource(input.client);
+    try {
+      const page = await source.readArchive(parentSessionId, input.target.agentId, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
+      const work = store.preparePage(page, isCurrent);
+      if (work) await work;
+      if (!isCurrent()) return;
+      conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
+      store.setReplayState({ mode: "saved-history", ...(previousReason === undefined ? {} : { reason: previousReason }) });
+    } catch (cause) {
+      if (!isCurrent()) return;
+      const error = asClientError(cause);
+      if (snapshot.rows.length > 0) store.setReplayState({ mode: "resync-failed", reason: "resync-failed", detail: error.message });
+      else store.setError(error);
     }
   }
   async function loadOlder(): Promise<void> {
@@ -172,6 +240,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
       snapshot = { ...value, demo: input.preview, loadingOlder: false, identityKey: identityKey(value.state.identity) };
       buffered = []; bufferedBytes = 0; bufferOverflowed = false; loadingOlder = false;
       liveTarget = undefined; conversationSessionId = undefined; watermark = 0;
+      savedHistoryOnly = false; replayResyncOnTurnEnd = false; autoResyncAttempts = 0;
       if (started) activeEngines--;
     },
     loadOlder,
@@ -188,7 +257,13 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
         await hydrate(true);
       }
     },
-    reload: () => hydrate(true),
+    reload: () => {
+      savedHistoryOnly = false;
+      replayResyncOnTurnEnd = false;
+      autoResyncAttempts = 0;
+      return hydrate(true);
+    },
+    viewSavedHistory,
     getDiagnostics: () => ({ disposed: disposed ? 1 : 0, rows: snapshot.rows.length, listeners: listeners.size, openBufferEvents: buffered.length, openBufferBytes: bufferedBytes }),
   };
 }

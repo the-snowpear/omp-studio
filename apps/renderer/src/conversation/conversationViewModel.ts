@@ -36,6 +36,11 @@ type LiveOutput = {
 export type LiveTool = LiveOutput & { readonly invocationOrder?: number; readonly parentToolCallId?: string; readonly presentation?: "reply" | undefined; readonly replies?: readonly string[] | undefined; readonly toolCallId: string; readonly messageId: string; readonly turnId: string; readonly toolName: string; readonly arguments?: JsonValue; readonly output?: string; readonly truncated?: boolean; readonly result?: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly status: ToolStatus; readonly progress?: ToolProgress };
 export type PendingUser = { readonly requestId: string; readonly text: string; readonly draft: string; readonly status: "pending" | "failed"; readonly sessionId?: string; readonly error?: string; readonly doc?: ComposerDoc };
 export type ConversationNotice = { readonly id: string; readonly level: "info" | "warning" | "error"; readonly message: string; readonly source?: string };
+export type ConversationReplayReason = "replay-limit" | "missing-tool-frame" | "resync-failed";
+export type ConversationReplayState =
+  | { readonly mode: "limited"; readonly reason: ConversationReplayReason; readonly detail?: string }
+  | { readonly mode: "resync-failed"; readonly reason: ConversationReplayReason; readonly detail?: string }
+  | { readonly mode: "saved-history"; readonly reason?: ConversationReplayReason; readonly detail?: string };
 export type HydrateStatus = "idle" | "loading" | "ready" | "error" | "resyncing" | "unavailable";
 export type ConversationState = {
   readonly generation: number; readonly identity: ConversationIdentity | null; readonly items: readonly ConversationItem[];
@@ -43,6 +48,7 @@ export type ConversationState = {
   readonly olderCursor?: OpaqueCursor; readonly headCursor?: OpaqueCursor; readonly hasMoreBefore: boolean; readonly hydrateStatus: HydrateStatus;
   readonly unavailableReason?: string; readonly error?: { readonly code: string; readonly message: string }; readonly notices: readonly ConversationNotice[];
   readonly pendingUsers: readonly PendingUser[]; readonly lastEventSeq?: number; readonly resyncRequired: boolean;
+  readonly replayState?: ConversationReplayState;
   /** 上一轮停在中止上（`turn.aborted`）。行状态常被 `message.completed` 提前退化成
    *  `completed`，所以「还能继续」要另存一个会话级闩锁。 */
   readonly lastTurnInterrupted: boolean;
@@ -51,6 +57,12 @@ export type ConversationState = {
   readonly restoringThumbs?: ReadonlySet<string>;
   readonly compacting?: { readonly action: string }; readonly messageErrors?: { readonly [messageId: string]: ConversationMessageError };
 };
+
+export function classifyReplayReason(reason: string | undefined): ConversationReplayReason {
+  if (reason && /missing.*tool|earlier tool frame/i.test(reason)) return "missing-tool-frame";
+  if (reason && /exceeded|byte|event limit|replay/i.test(reason)) return "replay-limit";
+  return "resync-failed";
+}
 type ContentState = { readonly omittedFields?: readonly OmittedField[]; readonly contentCursor?: TranscriptContentCursor };
 
 /** Keep the address from the original projection, before the timeline coalesces

@@ -6906,6 +6906,21 @@ dialog.create-branch-modal { margin: auto; color: var(--text); overflow-y: auto;
 .convo-notice.info { background: var(--surface); }
 .convo-notice.warning { border-color: var(--amber); background: var(--amber-soft); }
 .convo-notice.error { border-color: var(--red); background: var(--red-soft); color: var(--text); }
+.convo-notice.convo-replay-notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+.convo-replay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.convo-replay-hint {
+  font-size: var(--fs-11);
+  color: var(--text-3);
+}
 /* xd:// 设备挂载通知：悬浮在对话顶部，出现/展开/收起都不推移下方内容
    （新会话的「开始一段对话」空态位置保持不动） */
 .convo-notice.xdev-mount {

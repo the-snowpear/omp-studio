@@ -7,7 +7,7 @@ import { conversationBodyReady } from "../conversationWorkspace/projectReads";
 import { useI18n } from "../i18n";
 
 export type UseConversationInput = { readonly preview: boolean; readonly client: ConversationClient | null; readonly identity: ConversationIdentity | null; readonly canRead: boolean; readonly runtimeConnected: boolean; readonly syncRevision?: number; readonly deferHydrate?: boolean; readonly previewThreadId?: string; readonly enabled?: boolean };
-export type UseConversationResult = ConversationSnapshot & { readonly engine: ConversationEngine; loadOlder: () => void; reload: () => Promise<void>; restoreFromUser: (itemId: string) => boolean; trackPending: (pending: PendingUser) => void; failPending: (requestId: string, error: string) => void; dropPending: (requestId: string) => void; settleOpenTurns: () => boolean };
+export type UseConversationResult = ConversationSnapshot & { readonly engine: ConversationEngine; loadOlder: () => void; reload: () => Promise<void>; viewSavedHistory: () => Promise<void>; restoreFromUser: (itemId: string) => boolean; trackPending: (pending: PendingUser) => void; failPending: (requestId: string, error: string) => void; dropPending: (requestId: string) => void; settleOpenTurns: () => boolean };
 
 export function retainConversationWhileRemounting(current: ConversationSnapshot, previous: ConversationSnapshot | undefined, sessionId: ConversationIdentity["sessionId"] | undefined): ConversationSnapshot {
   const remounting = current.state.hydrateStatus === "idle" || current.state.hydrateStatus === "loading";
@@ -61,6 +61,6 @@ export function useConversation(input: UseConversationInput): UseConversationRes
   if (previous.current !== undefined && previous.current.state.identity?.sessionId !== input.identity?.sessionId) previous.current = undefined;
   useEffect(() => () => { previous.current = undefined; }, [previous]);
   // An action started in A always talks to A's engine, including after A → B → A.
-  return { ...retained, engine, loadOlder: engine.loadOlder, reload: engine.reload, restoreFromUser: engine.restoreFromUser,
+  return { ...retained, engine, loadOlder: engine.loadOlder, reload: engine.reload, viewSavedHistory: engine.viewSavedHistory, restoreFromUser: engine.restoreFromUser,
     trackPending: engine.trackPending, failPending: engine.failPending, dropPending: engine.dropPending, settleOpenTurns: engine.settleOpenTurns };
 }

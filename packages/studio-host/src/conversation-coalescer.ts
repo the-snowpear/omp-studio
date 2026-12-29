@@ -325,6 +325,14 @@ export class ConversationCoalescer {
 
   getDiagnostics(): Readonly<Record<string, number>> { return { pendingItems: this.#items, pendingBytes: this.#bytes }; }
 
+  hasPending(sessionId: string): boolean {
+    if (this.#groups.some((group) => group.last.event.sessionId === sessionId)) return true;
+    for (let index = this.#outboxHead; index < this.#outbox.length; index += 1) {
+      if (this.#outbox[index]?.event.sessionId === sessionId) return true;
+    }
+    return false;
+  }
+
   /** Drop a superseded branch without flushing its delayed text into the new one. */
   resetSession(sessionId: string, preserveTurnId?: string): void {
     const retain = (event: ConversationRuntimeEvent) => event.sessionId !== sessionId

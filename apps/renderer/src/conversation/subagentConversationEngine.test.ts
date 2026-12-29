@@ -172,4 +172,46 @@ describe("subagentConversationEngine", () => {
     expect(engine.subscribe(() => undefined)).toBeTypeOf("function");
     expect(engine.getDiagnostics().listeners).toBe(0);
   });
+
+  it("keeps child transcript ready when live open reports resyncRequired and supports viewSavedHistory", async () => {
+    const parentSessionId = "parent" as SessionId;
+    const agentId = "worker" as AgentId;
+    const query = vi.fn(async (name: string) => {
+      if (name === "conversation.open") {
+        return {
+          target: { kind: "agent", parentSessionId, agentId, conversationSessionId: conversationPages.userAssistant.sessionId },
+          page: { ...conversationPages.userAssistant, olderCursor: "older", hasMoreBefore: true },
+          live: { status: "resyncRequired", watermark: 4, events: [], reason: "live conversation replay exceeded the Host byte or event limit; reopen the conversation" },
+        };
+      }
+      if (name === "agent.conversation.read") {
+        return { ...conversationPages.userAssistant, items: [{ kind: "message", itemId: "older-child", parentId: null, createdAt: "t0", role: "user", content: [{ type: "text", text: "older child" }] }], hasMoreBefore: false };
+      }
+      if (name === "session.transcript.readPage") {
+        return { ...conversationPages.userAssistant, hasMoreBefore: false };
+      }
+      throw new Error(name);
+    });
+    const engine = createSubagentConversationEngine({
+      preview: false,
+      previewItems: [],
+      client: { query: query as never, subscribe: () => () => undefined },
+      target: { agentId },
+      runtimeConnected: true,
+      parentSessionId,
+      liveSessionId: parentSessionId,
+    });
+    try {
+      engine.start();
+      await vi.waitFor(() => expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"));
+      expect(engine.getSnapshot().state.replayState).toMatchObject({ mode: "limited", reason: "replay-limit" });
+      await engine.loadOlder();
+      expect(engine.getSnapshot().rows[0]).toMatchObject({ type: "user", text: "older child" });
+      await engine.viewSavedHistory();
+      expect(engine.getSnapshot().state.hydrateStatus).toBe("ready");
+      expect(engine.getSnapshot().state.replayState).toMatchObject({ mode: "saved-history" });
+    } finally {
+      engine.dispose();
+    }
+  });
 });

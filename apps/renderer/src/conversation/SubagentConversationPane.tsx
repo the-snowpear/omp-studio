@@ -8,6 +8,7 @@ import { Icon } from "../icons";
 import { MessageQueueBar } from "../MessageQueueBar";
 import { InternalResourceRouter, MessagePreset, TranscriptContentProvider } from "../content";
 import { ConvoTranscript } from "./ConvoTranscript";
+import { ConversationReplayNotice } from "./ConversationReplayNotice";
 import {
   findSubagentComposerAgent,
   subagentComposerVisible,
@@ -168,17 +169,23 @@ function SubagentConversationSurface({
               {zh ? "已离线，显示已读取的对话。" : "Offline; showing loaded conversation."}
             </div>
           ) : null}
-          {state.hydrateStatus === "error" && state.error !== undefined ? (
+          {state.error !== undefined ? (
             <div className="convo-notice error" role="alert">{state.error.message}</div>
           ) : null}
+          <ConversationReplayNotice
+            replayState={state.replayState}
+            hydrateStatus={state.hydrateStatus}
+            onResync={() => { void snapshot.reload(); }}
+            onViewSavedHistory={() => { void snapshot.viewSavedHistory(); }}
+          />
           {state.hydrateStatus === "unavailable" && state.unavailableReason !== undefined ? (
             <div className="empty" style={{ paddingTop: 48 }}>
               <p>{state.unavailableReason}</p>
             </div>
           ) : null}
-          {state.hasMoreBefore && state.hydrateStatus === "ready" ? (
+          {state.hasMoreBefore && (state.hydrateStatus === "ready" || (state.hydrateStatus === "resyncing" && snapshot.rows.length > 0)) ? (
             <div className="convo-load-earlier">
-              <button type="button" className="btn small outline" disabled={snapshot.loadingOlder} onClick={loadOlder}>
+              <button type="button" className="btn small outline" disabled={snapshot.loadingOlder || state.hydrateStatus !== "ready"} onClick={loadOlder}>
                 {snapshot.loadingOlder
                   ? (zh ? "正在加载更早消息…" : "Loading earlier messages…")
                   : (zh ? "加载更早消息" : "Load earlier messages")}

@@ -674,3 +674,86 @@ for (const status of ["completed", "failed", "cancelled"]) {
     });
   }
 }
+
+test("overflowed turn recovers once terminal turn event arrives instead of wedging future opens", () => {
+  const fanout = new ConversationEventFanout();
+  const chunk = "x".repeat(32 * 1024);
+  let seq = 1;
+  for (let block = 0; block < Math.ceil(CONVERSATION_REPLAY_MAX_BYTES / (256 * 1024)) + 2; block += 1) {
+    for (let index = 0; index < 8; index += 1) {
+      fanout.forward(envelope(seq++, {
+        kind: "conversation.message.delta",
+        sessionId: SESSION_ID,
+        turnId: "turn-overflow",
+        messageId: "message-1",
+        blockId: `block-${block}`,
+        blockType: "text",
+        delta: chunk,
+      }));
+    }
+  }
+  assert.equal(fanout.snapshot(SESSION_ID).status, "resyncRequired");
+
+  fanout.forward(envelope(seq++, {
+    kind: "conversation.turn.completed",
+    sessionId: SESSION_ID,
+    turnId: "turn-overflow",
+  }));
+  const settled = fanout.snapshot(SESSION_ID);
+  assert.equal(settled.status, "complete");
+  assert.deepEqual(settled.events.map(e => e.envelope.event.kind), ["conversation.turn.completed"]);
+  fanout.dispose();
+});
+
+test("global eviction prefers already-terminal idle sessions and does not poison their future reopens", () => {
+  const fanout = new ConversationEventFanout();
+  let seq = 1;
+  // Session 0 completes cleanly and becomes idle.
+  fanout.forward(envelope(seq++, {
+    kind: "conversation.message.started",
+    sessionId: "idle-session" as SessionId,
+    turnId: "turn-idle",
+    messageId: "m-idle",
+    role: "assistant",
+    createdAt: CREATED_AT,
+  }));
+  fanout.forward(envelope(seq++, {
+    kind: "conversation.turn.completed",
+    sessionId: "idle-session" as SessionId,
+    turnId: "turn-idle",
+  }));
+  // Fill the global session table with active streaming child sessions.
+  for (let index = 0; index < CONVERSATION_REPLAY_SESSION_LIMIT; index += 1) {
+    fanout.forward(envelope(seq++, {
+      kind: "conversation.message.started",
+      sessionId: `active-child-${index}` as SessionId,
+      turnId: `turn-${index}`,
+      messageId: `m-${index}`,
+      role: "assistant",
+      createdAt: CREATED_AT,
+    }));
+  }
+  // Idle session was evicted cleanly without poisoning; all active sessions stayed intact.
+  const idleSnapshot = fanout.snapshot("idle-session" as SessionId);
+  assert.equal(idleSnapshot.status, "complete");
+  assert.deepEqual(idleSnapshot.events, []);
+  assert.equal(fanout.snapshot("active-child-0" as SessionId).status, "complete");
+
+  // Evicting an active session still fails closed until its turn completes.
+  fanout.forward(envelope(seq++, {
+    kind: "conversation.message.started",
+    sessionId: "active-overflow-trigger" as SessionId,
+    turnId: "turn-trigger",
+    messageId: "m-trigger",
+    role: "assistant",
+    createdAt: CREATED_AT,
+  }));
+  assert.equal(fanout.snapshot("active-child-0" as SessionId).status, "resyncRequired");
+  fanout.forward(envelope(seq++, {
+    kind: "conversation.turn.completed",
+    sessionId: "active-child-0" as SessionId,
+    turnId: "turn-0",
+  }));
+  assert.equal(fanout.snapshot("active-child-0" as SessionId).status, "complete");
+  fanout.dispose();
+});

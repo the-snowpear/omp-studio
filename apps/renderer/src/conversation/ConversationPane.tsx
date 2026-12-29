@@ -9,6 +9,7 @@ import type { UserBubbleBook } from "./userBubbleMemory";
 import { ConvoTranscript } from "./ConvoTranscript";
 import { ConversationSkeleton } from "./ConversationSkeleton";
 import { ConversationMinimap } from "./ConversationMinimap";
+import { ConversationReplayNotice, type ConversationReplayActionsProps } from "./ConversationReplayNotice";
 import {
   IDLE_CONVERSATION_SWITCH,
   nextConversationSwitch,
@@ -95,8 +96,13 @@ export function ConversationPane({
   supplement,
   afterActivity,
   previewThreadId,
+  onResync,
+  onViewSavedHistory,
+  onReconnectSession,
+  reconnectSessionDisabledReason,
+  reconnectingSession,
   ...treeActions
-}: ConversationTreeActionsProps & {
+}: ConversationTreeActionsProps & ConversationReplayActionsProps & {
   runtimeTools?: RuntimeToolScope | undefined;
   usageItems?: readonly string[] | undefined;
   snapshot?: ConversationSnapshot;
@@ -371,6 +377,15 @@ export function ConversationPane({
     <>
       {state.rootBranchNav ? <RootBranchBanner nav={state.rootBranchNav} {...treeActions} /> : null}
       {demo ? null : <StatusBanner state={state} zh={zh} />}
+      <ConversationReplayNotice
+        replayState={state.replayState}
+        hydrateStatus={state.hydrateStatus}
+        {...(onResync === undefined ? {} : { onResync })}
+        {...(onViewSavedHistory === undefined ? {} : { onViewSavedHistory })}
+        {...(onReconnectSession === undefined ? {} : { onReconnectSession })}
+        {...(reconnectSessionDisabledReason === undefined ? {} : { reconnectSessionDisabledReason })}
+        {...(reconnectingSession === undefined ? {} : { reconnectingSession })}
+      />
       {state.hasMoreBefore && (state.hydrateStatus === "ready" || state.hydrateStatus === "resyncing" && displayRows.length > 0) ? (
         <div className="convo-load-earlier" aria-busy={loadingOlder}>
           <button

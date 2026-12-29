@@ -235,3 +235,65 @@ test("approval, error, receipt publication and runtime loss are immediate barrie
   assert.deepEqual(order.slice(-3), ["text", "publication", "lost"]);
   controller.dispose(); assert.equal(controller.getConversationDiagnostics().pendingItems, 0);
 });
+
+test("openConversation reconciles stale replay overflow when the target session is idle, but fails closed while streaming", async () => {
+  let isStreaming = true;
+  let emitDuringRead = false;
+  let seq = 1;
+  let harness: ReturnType<typeof fakeBridge>;
+  harness = fakeBridge({
+    readTranscript: async () => {
+      if (emitDuringRead) {
+        harness.emit(envelope(seq++, {
+          kind: "conversation.notice",
+          sessionId: PARENT,
+          level: "info",
+          message: "arrived during read",
+        }));
+      }
+      return page(PARENT);
+    },
+  });
+  harness.bridge.projectionSnapshot = () => ({
+    sessionId: PARENT,
+    runtimeEpoch: 1,
+    isStreaming,
+    isCompacting: false,
+    awaitingAsyncWork: false,
+    jobs: [],
+    agents: [],
+  }) as never;
+
+  const controller = new StudioRuntimeSessionController(harness.bridge, new CommandLedger());
+  try {
+    // Overflow replay during an open turn (>512 events).
+    for (let index = 0; index <= 520; index += 1) {
+      harness.emit(envelope(seq++, {
+        kind: "conversation.message.started",
+        sessionId: PARENT,
+        turnId: "turn-overflow",
+        messageId: `msg-${index}`,
+        role: "assistant",
+        createdAt: AT,
+      }));
+    }
+    // While streaming, openConversation must still honestly report resyncRequired.
+    const whileStreaming = await controller.openConversation({ target: { kind: "session", sessionId: PARENT } });
+    assert.equal(whileStreaming.live.status, "resyncRequired");
+
+    // Even when idle, an event arriving during readTranscript fences reconciliation.
+    isStreaming = false;
+    emitDuringRead = true;
+    const racing = await controller.openConversation({ target: { kind: "session", sessionId: PARENT } });
+    assert.equal(racing.live.status, "resyncRequired");
+
+    // Once idle with no concurrent events, openConversation reconciles to complete.
+    emitDuringRead = false;
+    const reconciled = await controller.openConversation({ target: { kind: "session", sessionId: PARENT } });
+    assert.equal(reconciled.live.status, "complete");
+    assert.deepEqual(reconciled.live.events, []);
+    assert.ok(reconciled.live.watermark > 0);
+  } finally {
+    controller.dispose();
+  }
+});

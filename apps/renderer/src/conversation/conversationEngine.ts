@@ -6,7 +6,7 @@ import { getPreviewConversationTree, getPreviewConvoLive, PREVIEW_CONVO_IDENTITY
 import { asClientError, identityKey, isStaleCursorError, type ConversationClient, type ConversationIdentity } from "./conversationHost";
 import { createConversationSource } from "./conversationSource";
 import { canHydratePageInline, ConversationStore } from "./conversationStore";
-import type { ConversationState, PendingUser, TimelineRow } from "./conversationViewModel";
+import { classifyReplayReason, type ConversationState, type PendingUser, type TimelineRow } from "./conversationViewModel";
 import { getDefaultThumbStore, type UserThumbStore } from "./userMessageThumbs";
 import { registerRendererResource } from "../rendererResources";
 import { projectReadsFor } from "../conversationWorkspace/projectReads";
@@ -34,7 +34,7 @@ export type ConversationEngineDiagnostics = {
 export type ConversationEngine = {
   getSnapshot(): ConversationSnapshot; subscribe(listener: () => void): () => void;
   getMetadataSnapshot(): ConversationSnapshot; subscribeMetadata(listener: () => void): () => void;
-  start(): void; dispose(): void; loadOlder(): Promise<void>; reload(): Promise<void>;
+  start(): void; dispose(): void; loadOlder(): Promise<void>; reload(): Promise<void>; viewSavedHistory(): Promise<void>;
   loadContent(cursor: TranscriptContentCursor, signal: AbortSignal): Promise<void>;
   restoreFromUser(itemId: string): boolean; trackPending(pending: PendingUser): void; failPending(requestId: string, error: string): void; dropPending(requestId: string): void;
   settleOpenTurns(stoppedTurnId?: string): boolean;
@@ -47,6 +47,7 @@ let activeEngines = 0;
 export function activeConversationEngineCount(): number { return activeEngines; }
 type BufferedConversationEvent = Extract<ClientEvent, { kind: "conversation.changed" }>;
 const OPEN_BUFFER_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_AUTO_RESYNC_ATTEMPTS = 2;
 
 export function createConversationEngine(input: ConversationEngineInput): ConversationEngine {
   const generation = nextGeneration++;
@@ -70,6 +71,9 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
   });
   let liveTarget: ConversationTarget | undefined; let conversationSessionId: string | undefined; let watermark = 0;
   let buffer: BufferedConversationEvent[] = []; let bufferBytes = 0; let bufferOverflowed = false;
+  let savedHistoryOnly = false;
+  let replayResyncOnTurnEnd = false;
+  let autoResyncAttempts = 0;
   let snapshot: ConversationSnapshot = { ...store.getSnapshot(), demo: input.preview, loadingOlder: false, identityKey: identityKey(identity) };
   let unregisterDiagnostics: (() => void) | undefined;
   metadataSnapshot = { ...store.getMetadataSnapshot(), demo: input.preview, loadingOlder: false, identityKey: identityKey(identity) };
@@ -79,18 +83,33 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     snapshot = { ...store.getSnapshot(), demo: input.preview, loadingOlder, identityKey: identityKey(store.getSnapshot().state.identity) };
     for (const listener of listeners) listener();
   }
+  function triggerBoundedAutoResync(reason: string): void {
+    if (savedHistoryOnly) return;
+    if (autoResyncAttempts < MAX_AUTO_RESYNC_ATTEMPTS) {
+      autoResyncAttempts += 1;
+      store.requireResync(reason);
+      void hydrate(true, { autoRetry: true });
+      return;
+    }
+    store.setReplayState({ mode: "resync-failed", reason: classifyReplayReason(reason), detail: reason });
+  }
   function applyLiveEvent(event: BufferedConversationEvent): void {
+    if (savedHistoryOnly) return;
     if (event.streamSeq <= watermark) return;
     if (event.streamSeq !== watermark + 1) {
-      store.requireResync(isZh() ? "对话流序号不连续，正在重新同步。" : "Conversation stream sequence gap detected; resyncing.");
-      void hydrate(true);
+      triggerBoundedAutoResync(isZh() ? "对话流序号不连续，正在重新同步。" : "Conversation stream sequence gap detected; resyncing.");
       return;
     }
     watermark = event.streamSeq;
     store.applyEvent(event.update, event.streamSeq);
+    if (replayResyncOnTurnEnd && (event.update.kind === "conversation.turn.completed" || event.update.kind === "conversation.turn.aborted")) {
+      replayResyncOnTurnEnd = false;
+      void hydrate(true, { autoRetry: true, fromTurnEnd: true });
+    }
   }
   function onEvent(event: ClientEvent): void {
-    if (event.kind === "resync.required") { store.requireResync(event.reason); void hydrate(true); return; }
+    if (savedHistoryOnly) return;
+    if (event.kind === "resync.required") { triggerBoundedAutoResync(event.reason); return; }
     if (event.kind !== "conversation.changed") return;
     if (conversationSessionId === undefined) {
       const bytes = utf8ByteLength(JSON.stringify(event));
@@ -116,7 +135,7 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     store.setLoading(true);
     sessionSwitchPerformance.mark("conversation.cacheDisplay", { rows: page.items.length });
   }
-  async function hydrate(resyncing = false): Promise<void> {
+  async function hydrate(resyncing = false, options: { readonly autoRetry?: boolean; readonly fromTurnEnd?: boolean } = {}): Promise<void> {
     if (disposed) return;
     const token = ++run; loadingOlder = false; buffer = []; bufferBytes = 0; bufferOverflowed = false; conversationSessionId = undefined; watermark = 0;
     if (identity === null) { store.setUnavailable(isZh() ? "当前没有活动会话。" : "No active conversation."); return; }
@@ -144,7 +163,7 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     if (!input.canRead || input.client === null) { store.setUnavailable(isZh() ? "当前环境无法读取对话。" : "Cannot read conversations in this environment."); return; }
     store.setLoading(resyncing || initialCachedPage !== undefined);
     const source = createConversationSource(input.client);
-    const target = input.runtimeConnected && identity.runtimeEpoch !== undefined ? { kind: "session" as const, sessionId: identity.sessionId } : undefined;
+    const target = !savedHistoryOnly && input.runtimeConnected && identity.runtimeEpoch !== undefined ? { kind: "session" as const, sessionId: identity.sessionId } : undefined;
     liveTarget = target;
     try {
       if (target) {
@@ -158,13 +177,22 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
         watermark = opened.live.watermark;
         if (opened.live.status === "resyncRequired") {
           store.hydrate(opened.page, [], watermark);
-          store.requireResync(opened.live.reason);
+          const reason = classifyReplayReason(opened.live.reason);
+          const exhausted = options.fromTurnEnd === true || resyncing;
+          replayResyncOnTurnEnd = !exhausted;
+          store.setReplayState({
+            mode: exhausted ? "resync-failed" : "limited",
+            reason,
+            detail: opened.live.reason,
+          });
         } else {
+          autoResyncAttempts = 0;
+          replayResyncOnTurnEnd = false;
           store.hydrate(opened.page, opened.live.events.map((event) => ({ streamSeq: event.streamSeq, update: event.update })), watermark);
         }
         initialCachedPage = undefined;
         const buffered = buffer; const overflowed = bufferOverflowed; buffer = []; bufferBytes = 0; bufferOverflowed = false;
-        if (overflowed) { store.requireResync(isZh() ? "打开对话期间的事件缓冲已满，正在重新同步。" : "Event buffer filled while opening conversation; resyncing."); void hydrate(true); return; }
+        if (overflowed) { triggerBoundedAutoResync(isZh() ? "打开对话期间的事件缓冲已满，正在重新同步。" : "Event buffer filled while opening conversation; resyncing."); return; }
         for (const event of buffered) if (event.sessionId === conversationSessionId) applyLiveEvent(event);
       } else {
         const reading = source.readArchive(identity.sessionId, undefined, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
@@ -177,6 +205,7 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
           if (!current()) return;
           store.hydrate(page);
         }
+        if (savedHistoryOnly) store.setReplayState({ mode: "saved-history" });
         conversationSessionId = identity.sessionId;
         initialCachedPage = undefined;
       }
@@ -189,12 +218,58 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
         const work = store.preparePage(page, current);
         if (work) await work;
         if (!current()) return;
-        liveTarget = undefined; conversationSessionId = identity.sessionId; store.hydrate(page); void loadThumbs(token, identity.sessionId);
+        liveTarget = undefined; conversationSessionId = identity.sessionId; store.hydrate(page);
+        if (options.autoRetry || savedHistoryOnly) {
+          store.setReplayState(savedHistoryOnly
+            ? { mode: "saved-history" }
+            : { mode: "resync-failed", reason: "resync-failed", detail: asClientError(cause).message });
+        }
+        void loadThumbs(token, identity.sessionId);
       } catch (fallbackCause) {
         if (current()) {
-          store.setError(asClientError(fallbackCause ?? cause));
+          const hadRows = snapshot.rows.length > 0;
+          if (hadRows && (options.autoRetry || savedHistoryOnly)) {
+            store.setReplayState({ mode: "resync-failed", reason: "resync-failed", detail: asClientError(fallbackCause ?? cause).message });
+          } else {
+            store.setError(asClientError(fallbackCause ?? cause));
+          }
           if (cached) void loadThumbs(token, identity.sessionId);
         }
+      }
+    }
+  }
+  async function viewSavedHistory(): Promise<void> {
+    if (disposed) return;
+    if (input.preview) {
+      store.setReplayState({ mode: "saved-history" });
+      return;
+    }
+    if (identity === null || !input.canRead || input.client === null) return;
+    const previousReason = store.getSnapshot().state.replayState?.reason;
+    savedHistoryOnly = true;
+    replayResyncOnTurnEnd = false;
+    liveTarget = undefined;
+    const token = ++run;
+    loadingOlder = false;
+    buffer = []; bufferBytes = 0; bufferOverflowed = false;
+    const current = () => !disposed && token === run;
+    const source = createConversationSource(input.client);
+    try {
+      const page = await source.readArchive(identity.sessionId, undefined, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
+      const work = store.preparePage(page, current);
+      if (work) await work;
+      if (!current()) return;
+      conversationSessionId = identity.sessionId;
+      store.hydrate(page);
+      store.setReplayState({ mode: "saved-history", ...(previousReason === undefined ? {} : { reason: previousReason }) });
+      void loadThumbs(token, identity.sessionId);
+    } catch (cause) {
+      if (!current()) return;
+      const error = asClientError(cause);
+      if (snapshot.rows.length > 0) {
+        store.setReplayState({ mode: "resync-failed", reason: "resync-failed", detail: error.message });
+      } else {
+        store.setError(error);
       }
     }
   }
@@ -264,6 +339,7 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
       snapshot = empty; metadataSnapshot = empty;
       buffer = []; bufferBytes = 0; bufferOverflowed = false; loadingOlder = false;
       liveTarget = undefined; conversationSessionId = undefined; watermark = 0;
+      savedHistoryOnly = false; replayResyncOnTurnEnd = false; autoResyncAttempts = 0;
       initialCachedPage = undefined;
       if (started) activeEngines--;
     },
@@ -281,7 +357,13 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
         await hydrate(true);
       }
     },
-    reload: () => hydrate(true),
+    reload: () => {
+      savedHistoryOnly = false;
+      replayResyncOnTurnEnd = false;
+      autoResyncAttempts = 0;
+      return hydrate(true);
+    },
+    viewSavedHistory,
     restoreFromUser: (itemId) => input.preview && store.restoreFromUser(itemId),
     trackPending: (pending) => store.trackPending(pending),
     failPending: (requestId, error) => store.failPending(requestId, error),

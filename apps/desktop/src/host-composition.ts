@@ -1747,9 +1747,11 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     this.#replayCurrentPublication();
     const selectedSessionId = controller.publication()?.snapshot.sessionId;
     if (replayConversation && selectedSessionId !== undefined) {
+      // Do not escalate one session's bounded replay overflow into a connection-wide
+      // resync.required; the conversation pane opens and reconciles its own target.
       controller.replayConversationEvents(selectedSessionId, (event) => {
         this.#facadeContext.conversationEvents.publish(event);
-      });
+      }, { emitResyncOnOverflow: false });
     }
   }
 
