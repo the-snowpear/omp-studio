@@ -4,24 +4,37 @@ import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { getConnectionCached, readConnectionCached } from "../conversationWorkspace/projectReads";
 
 /**
- * 落盘记录只补 live 缺的度量，不改 live 的身份/状态：Agent 停靠（park）后 runtime
- * 会 dispose session，`liveUsage` 随之消失，而归档读取器仍能从 transcript 里算出真实
- * 的 token/请求数和跨度时长。少了这一步，没有 usage 的 live 行会整行盖掉有 usage 的
- * 落盘行，卡片就只剩 `usage —`。
+ * 落盘记录只补 live 缺的度量与最近记录模型，不改 live 的身份/状态：Agent 停靠（park）后 runtime
+ * 会 dispose session，`liveUsage` 随之消失，实时快照也可能缺少 `resolvedModel`，而归档读取器
+ * 仍能从 transcript 里算出真实的 token/请求数、跨度时长和模型。少了这一步，缺项的 live 行会
+ * 整行盖掉落盘行，卡片就只剩 `usage —` 或「模型未知」。
  */
+function hasResolvedModel(value: string | undefined): value is string {
+  return value !== undefined && value.trim().length > 0;
+}
+
 function fillFromPersisted(live: StudioAgentSnapshot, persisted: StudioAgentSnapshot): StudioAgentSnapshot {
   const needsUsage = live.usage === undefined && persisted.usage !== undefined;
   const needsStartedAt = live.startedAt === undefined && persisted.startedAt !== undefined;
   const needsIsolation = live.isolated === undefined && persisted.isolated !== undefined;
   const needsPatches = live.nestedPatchPaths === undefined && persisted.nestedPatchPaths !== undefined;
-  if (!needsUsage && !needsStartedAt && !needsIsolation && !needsPatches) return live;
-  return {
+  const persistedModel = !hasResolvedModel(live.resolvedModel) && hasResolvedModel(persisted.resolvedModel)
+    ? persisted.resolvedModel
+    : undefined;
+  if (!needsUsage && !needsStartedAt && !needsIsolation && !needsPatches && persistedModel === undefined) return live;
+  const next: StudioAgentSnapshot = {
     ...live,
     ...(needsUsage ? { usage: persisted.usage } : {}),
     ...(needsStartedAt ? { startedAt: persisted.startedAt } : {}),
     ...(needsIsolation ? { isolated: persisted.isolated, ...(persisted.isolated === true ? { canRevive: false } : {}) } : {}),
     ...(needsPatches ? { nestedPatchPaths: persisted.nestedPatchPaths } : {}),
   };
+  if (persistedModel !== undefined) {
+    next.resolvedModel = persistedModel;
+    if (persisted.modelIsFallback !== undefined) next.modelIsFallback = persisted.modelIsFallback;
+    else delete next.modelIsFallback;
+  }
+  return next;
 }
 
 export function mergeAgentRosters(

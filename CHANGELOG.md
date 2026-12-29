@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- 合并子代理名册时，当实时快照缺少或为空白 `resolvedModel` 时保留归档记录中的模型（并同步或清除 `modelIsFallback` 标记），已有显式实时模型时保持优先（[#137](https://github.com/the-snowpear/omp-studio/issues/137)）。
+  Preserved the archived `resolvedModel` when merging agent rosters whose live entry omits or leaves it blank (reconciling `modelIsFallback` alongside it), while keeping explicit live models authoritative ([#137](https://github.com/the-snowpear/omp-studio/issues/137)).
+
 ## [0.2.23] - 2026-12-29
 
 ### Added
