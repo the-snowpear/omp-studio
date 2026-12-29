@@ -7,13 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.23] - 2026-12-29
+
 ### Added
 
-- 侧栏用绿点和「已完成」标出后台会话的未读结果，默认保留到查看或开始新一轮对话。可在「设置 → 对话与输入 → 会话操作」改为 10 分钟后自动清除，不影响置顶或排序（[#136](https://github.com/the-snowpear/omp-studio/issues/136)）。
-  A green dot and a “Completed” label now mark unread results from background sessions until you view the session or start another turn. Choose **10 minutes** in Settings → Conversation and input → Session actions to clear them automatically. Pins and sorting are unchanged ([#136](https://github.com/the-snowpear/omp-studio/issues/136)).
-
+- 侧栏用绿点和「已完成」标出后台会话的未读结果，直到前景对话加载完成或开始新一轮对话才清除。可在「设置 → 对话与输入 → 会话操作」改为 10 分钟后自动清除，不影响置顶或排序（[#136](https://github.com/the-snowpear/omp-studio/issues/136)）。
+  A green dot and a “Completed” label now mark unread results from background sessions until the foreground transcript finishes loading or you start another turn. Choose **10 minutes** in Settings → Conversation and input → Session actions to clear them automatically. Pins and sorting are unchanged ([#136](https://github.com/the-snowpear/omp-studio/issues/136)).
 - 子 Agent 对话顶部在模型名旁显示当前思考档位，区分自动判档（如 `Auto · XHigh`）与固定档位（如 `High`），与「模型与思考」详情共用同一份实时读数；未连接、已停靠或读取失败时不显示（[#140](https://github.com/the-snowpear/omp-studio/issues/140)）。
   The subagent conversation header now shows the current thinking level beside the model name, telling auto (`Auto · XHigh`) from a fixed level (`High`). It shares one live reading with the Models and thinking details, and stays hidden while the agent is offline, parked or unreadable ([#140](https://github.com/the-snowpear/omp-studio/issues/140)).
+- Agent Hub 新增多选控制弹窗（支持按运行代次围栏对多个运行中/排队代理批量引导、停止当前轮、可视化切换模型与 `:effort`/`:fast` 后缀，或终止代理），并将详情页待办进度升级为带进度条与阶段计数的折叠卡片。
+  Added a multi-agent controls modal in Agent Hub (generation-fenced batch steer, stop current turn, model switching with a visual chat model picker and `:effort`/`:fast` suffixes, and kill) and redesigned the dossier todo progress card with a progress bar and phase counters.
+- 模型配置新增会话级角色覆盖、**神经元剂量**（`/dose`，支持预设与切换模型自动暂停，不支持模型默认折叠）与**模型指令**（用户/项目 Markdown 指令及匹配检查）；账户状态支持指定重置券确认兑换；本地交接弹窗（`/handoff --local`）新增「仅保存」并支持一键复制保存路径。
+  Added session-scoped model role overrides, **Neuron doses** (`/dose`, with presets, auto-pause across model switches and automatic collapse on unsupported models) and **Model instructions** (user/project Markdown files with live selector matching). Account status supports confirmed exact saved-reset redemption, and `/handoff --local` adds Save only with one-click path copy.
+- 新增 `tools.textToolCalls` 按模型权限面板（内联高风险提示词注入确认，纯对话自动锁定）与默认值变更（如 `steeringTarget`）双栏对比确认卡；Live 实时语音新增本机桌面通话通道、通话中切换语音模型与空闲自动挂断。
+  Added per-model `tools.textToolCalls` permission controls with an inline prompt-injection confirmation panel (locked in Chat sessions) and a side-by-side default-change review card (e.g. `steeringTarget`). Live audio adds a local desktop device route, mid-call voice model switching and idle auto-disconnect.
+
+### Changed
+
+- 上游 OMP 升级至 **19.8.14**（`b5d5c0788df0edc83b960a1765eae2158de9b53e`，涵盖 `19.8.3`–`19.8.14` 共 12 个上游版本，内置 Runtime `19.8.14-studio.11`），模型目录刷新至 `e7d372e094e2224a`（6,772 条模型），按上游移除年度回顾 Wrapped 页面，并刷新 README 与官网截图（含 Agent Hub 轨道视图与首页完整 Token 趋势图）。
+  Upgraded upstream OMP to **19.8.14** (`b5d5c0788df0edc83b960a1765eae2158de9b53e`, covering 12 releases from `19.8.3` to `19.8.14`, bundled Runtime `19.8.14-studio.11`), refreshed the model catalog to `e7d372e094e2224a` (6,772 models), retired Wrapped in line with upstream, and refreshed README and website screenshots (including Agent Hub Orbit view and the full Home Token chart).
+
+### Fixed
+
+- 修复加载更早历史消息失败时影响当前可见对话区就绪状态的问题；修复打开 Git 提交差异时丢失原文件名的问题（[#135](https://github.com/the-snowpear/omp-studio/pull/135)）。
+  Kept visible conversation transcripts ready when loading older message pages fails, and preserved original filenames when opening Git commit diffs ([#135](https://github.com/the-snowpear/omp-studio/pull/135)).
+- 修复本机 Live 语音控制管道未按换行符精确分帧的问题，并补齐设置页结构化编辑器与默认值审查同现、Live 空状态间距及 Web 路由锁定跳转等界面细节。
+  Fixed newline framing on the local Live audio control pipe and resolved UI edge cases including coexisting default-change reviews with structured setting editors, idle spacing in Live Audio, and a direct Roles shortcut when Web search routing is session-locked.
 
 ## [0.2.22] - 2026-12-25
 

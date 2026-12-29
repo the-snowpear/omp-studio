@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.22** Infinite Canvas adds 8-direction card resizing, an image compare card, tailored context menus and direct OS clipboard pasting for media and text. Also fixes backdrop visibility and occluded window bleed-through, plus non-ASCII and special filenames in Git history and diffs. [Release notes](docs/releases/v0.2.22.md)
+> **0.2.23** Upgrades upstream OMP to **19.8.14** (Runtime `19.8.14-studio.11`, 6,772 models): adds Agent Hub multi-agent controls and todo progress, Neuron doses (`/dose`), Markdown model instructions, session model roles, text-tool permission and default-change reviews, local desktop Live audio, Save-only local handoff and exact saved-reset redemption; also adds sidebar background completion markers (#136) and live thinking levels in subagent headers (#140). [Release notes](docs/releases/v0.2.23.md)
 >
 > Screenshots use this version’s app components with isolated demo data. Accounts, model names and usage figures are examples. Bring your own model accounts; no provider keys are bundled.
 
