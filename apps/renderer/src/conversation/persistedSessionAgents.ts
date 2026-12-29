@@ -40,8 +40,10 @@ function fillFromPersisted(live: StudioAgentSnapshot, persisted: StudioAgentSnap
   const sameRun = persisted && (live.generation === persisted.generation ||
     (live.startedAt !== undefined && live.startedAt === persisted.startedAt && live.hasTranscript));
   const recorded = recent?.generation === live.generation ? recent : sameRun ? persisted : undefined;
-  const fillModel = !hasResolvedModel(live.resolvedModel) && recorded && hasResolvedModel(recorded.resolvedModel);
-  if (!needsUsage && !needsStartedAt && !needsIsolation && !needsPatches && !fillModel) return live;
+  const fillModel = !hasResolvedModel(live.resolvedModel) && recorded && hasResolvedModel(recorded.resolvedModel)
+    ? recorded.resolvedModel
+    : undefined;
+  if (!needsUsage && !needsStartedAt && !needsIsolation && !needsPatches && fillModel === undefined) return live;
   const next: RosterAgent = {
     ...live,
     ...(needsUsage ? { usage: persisted.usage } : {}),
@@ -49,8 +51,8 @@ function fillFromPersisted(live: StudioAgentSnapshot, persisted: StudioAgentSnap
     ...(needsIsolation ? { isolated: persisted.isolated, ...(persisted.isolated === true ? { canRevive: false } : {}) } : {}),
     ...(needsPatches ? { nestedPatchPaths: persisted.nestedPatchPaths } : {}),
   };
-  if (fillModel) {
-    next.resolvedModel = recorded.resolvedModel;
+  if (fillModel !== undefined && recorded) {
+    next.resolvedModel = fillModel;
     next.modelFromHistory = true;
     if (recorded.modelIsFallback !== undefined) next.modelIsFallback = recorded.modelIsFallback;
     else delete next.modelIsFallback;
